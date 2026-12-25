@@ -3,7 +3,7 @@
 import { clearDocument, IndexeddbPersistence } from "y-indexeddb";
 import { applyUpdate, Doc, encodeStateAsUpdate, mergeUpdates } from "yjs";
 import { hasUnconfirmedLocalState, loadPersistedLocalState } from "./local.js";
-import { coversUpdates } from "./update-coverage.js";
+import { coversUpdates, sameBytes } from "./update-coverage.js";
 
 /** Local durability is unavailable; callers may continue with online persistence. */
 export class LocalMirrorError extends Error {
@@ -20,9 +20,13 @@ export class LocalMirrorError extends Error {
  * y-indexeddb 9.0.12 discards its initialization promise chain. Check the
  * database and persisted bytes before constructing it to contain storage denial
  * and corrupt hydration before upstream starts that discarded promise chain.
+ *
+ * `state`, if given, is what `encodeStateAsUpdate(doc)` returns now. A caller that has it saves a
+ * long document two more readings: stored bytes that equal it need no check of their own.
  */
-export async function openLocalMirror(name: string, doc: Doc) {
+export async function openLocalMirror(name: string, doc: Doc, state?: Uint8Array) {
   let database: IDBDatabase | undefined;
+  let stored: { updates: Uint8Array[]; last: IDBValidKey | undefined };
   const probe = new Doc();
   try {
     database = await new Promise<IDBDatabase>((resolve, reject) => {
@@ -35,13 +39,22 @@ export async function openLocalMirror(name: string, doc: Doc) {
       request.onerror = () => reject(request.error);
     });
     const openedDatabase = database;
-    const updates = await new Promise<Uint8Array[]>((resolve, reject) => {
+    stored = await new Promise((resolve, reject) => {
       const transaction = openedDatabase.transaction("updates", "readonly");
-      const request = transaction.objectStore("updates").getAll();
-      transaction.oncomplete = () => resolve(request.result);
+      const store = transaction.objectStore("updates");
+      const updates = store.getAll();
+      const keys = store.getAllKeys();
+      transaction.oncomplete = () => resolve({ updates: updates.result, last: keys.result.at(-1) });
       transaction.onerror = transaction.onabort = () => reject(transaction.error);
     });
-    for (const update of updates) applyUpdate(probe, update);
+    const { updates } = stored;
+    // Every opening adds the whole document again: read one of the same bytes only once.
+    const seen = state ? [state] : [];
+    for (const update of updates) {
+      if (seen.some((earlier) => sameBytes(earlier, update))) continue;
+      applyUpdate(probe, update);
+      seen.push(update);
+    }
   } catch (cause) {
     throw new LocalMirrorError(name, cause);
   } finally {
@@ -49,17 +62,63 @@ export async function openLocalMirror(name: string, doc: Doc) {
     probe.destroy();
   }
   let mirror: IndexeddbPersistence;
+  let unchanged = true;
+  const change = () => {
+    unchanged = false;
+  };
+  doc.on("update", change);
   try {
-    mirror = new IndexeddbPersistence(name, doc);
+    try {
+      mirror = new IndexeddbPersistence(name, doc);
+    } catch (cause) {
+      throw new LocalMirrorError(name, cause);
+    }
+    await waitForLocalMirror(mirror, () => (unchanged ? state : undefined));
+  } finally {
+    doc.off("update", change);
+  }
+  const bytes = stored.updates.reduce((sum, update) => sum + update.length, 0);
+  try {
+    if (stored.last !== undefined && bytes > MAX_COPIES_BYTES)
+      await fold(mirror, bytes, stored.last);
+    // Another tab that clears its copies closes this one. An edit would then throw inside it.
+    (await mirror._db).transaction("updates", "readonly");
   } catch (cause) {
+    void mirror.destroy().catch(() => {});
     throw new LocalMirrorError(name, cause);
   }
-  await waitForLocalMirror(mirror);
   return mirror;
 }
 
+/** How much a mirror may hold before it is worth asking whether most of it is repeated. */
+const MAX_COPIES_BYTES = 1024 * 1024;
+
+/**
+ * Every opening adds the whole document to the mirror, and y-indexeddb folds them only after 500
+ * updates: gigabytes for a document of a few megabytes. Fold them once they hold it four times
+ * over. The document has everything up to `last`, and one transaction swaps them, so neither a
+ * failure nor another tab can lose an edit.
+ */
+async function fold(mirror: IndexeddbPersistence, bytes: number, last: IDBValidKey) {
+  const state = encodeStateAsUpdate(mirror.doc);
+  if (bytes < state.length * 4) return;
+  const database = await mirror._db;
+  await new Promise<void>((resolve) => {
+    const transaction = database.transaction("updates", "readwrite");
+    const updates = transaction.objectStore("updates");
+    updates.add(state);
+    updates.delete(IDBKeyRange.upperBound(last));
+    // Refused (a full disk, say): what was there still is.
+    transaction.oncomplete = transaction.onabort = () => resolve();
+  });
+}
+
 /** whenSynced neither reports open failures nor waits for hydration to commit. */
-export async function waitForLocalMirror(mirror: IndexeddbPersistence) {
+export async function waitForLocalMirror(
+  mirror: IndexeddbPersistence,
+  /** The document's state, where the caller knows it. */
+  known: () => Uint8Array | undefined = () => undefined,
+) {
   let database: Awaited<IndexeddbPersistence["_db"]> | undefined;
   let finished = false;
   let failed: (cause: unknown) => void = () => {};
@@ -88,7 +147,7 @@ export async function waitForLocalMirror(mirror: IndexeddbPersistence) {
   });
   const hydration = Promise.all([opening, mirror.whenSynced]).then(async ([db]) => {
     if (finished || !db) return;
-    const state = encodeStateAsUpdate(mirror.doc);
+    const state = known() ?? encodeStateAsUpdate(mirror.doc);
     // IndexedDB queues this read behind the overlapping hydration readwrite
     // transaction. Request success (and "synced") alone cannot prove durability.
     const updates = await new Promise<Uint8Array[]>((resolve, reject) => {
@@ -97,7 +156,10 @@ export async function waitForLocalMirror(mirror: IndexeddbPersistence) {
       transaction.oncomplete = () => resolve(request.result);
       transaction.onabort = transaction.onerror = () => reject(transaction.error);
     });
-    if (!coversUpdates(mergeUpdates(updates), [state])) {
+    if (
+      !updates.some((update) => sameBytes(update, state)) &&
+      !coversUpdates(mergeUpdates(updates), [state])
+    ) {
       throw new Error("Local document hydration was not persisted");
     }
   });

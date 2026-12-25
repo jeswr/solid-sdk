@@ -43,6 +43,34 @@ export async function ensureContainer(client: MoneyClient, path: string) {
  * into a Money folder that is not the owner's alone.
  */
 export async function provision(client: MoneyClient) {
-  for (const path of ["", "accounts/", "transactions/", "statements/"])
-    await ensureContainer(client, path);
+  await ensureContainer(client, "");
+  // Each is made, sealed and checked on its own below a folder that is already sealed.
+  const made = await Promise.allSettled(
+    ["accounts/", "transactions/", "statements/"].map((path) => ensureContainer(client, path)),
+  );
+  for (const result of made) if (result.status === "rejected") throw result.reason;
+}
+/**
+ * The same client, asking for each address once. For work that goes over the same documents a few
+ * times, such as the preview of a statement. Not for anything that writes.
+ */
+export function readOnce(client: MoneyClient): MoneyClient {
+  const answers = new Map<string, Promise<Response>>();
+  return {
+    ...client,
+    fetch: async (input, init) => {
+      const url = String(input);
+      const asked = answers.get(url) ?? client.fetch(input, init);
+      answers.set(url, asked);
+      try {
+        const answer = await asked;
+        // One that a server couldn't give this time may come the next.
+        if (answer.status >= 500) answers.delete(url);
+        return answer.clone();
+      } catch (cause) {
+        answers.delete(url);
+        throw cause;
+      }
+    },
+  };
 }

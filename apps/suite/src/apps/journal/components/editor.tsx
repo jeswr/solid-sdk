@@ -8,7 +8,6 @@ import {
   MOODS,
   type Mood,
   validateEntry,
-  validatePhoto,
   wordCount,
 } from "@jeswr/solid-journal";
 import {
@@ -21,6 +20,7 @@ import {
   Input,
   SafeMarkdown,
   Textarea,
+  toast,
 } from "@jeswr/suite-ui";
 import { rasterBlobUrl } from "@jeswr/suite-ui/blob-url";
 import {
@@ -42,6 +42,7 @@ import { escapeSuggestionsFirst, TagField } from "@/apps/bookmarks/components/ta
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { dayName, entryPlaces, entryTags, promptFor, timeOfDay } from "../lib/entries";
 import { applyStyle, continueLine, type TextEdit, type TextStyle } from "../lib/format";
+import { preparePhoto } from "../lib/prepare-photo";
 import { useJournal } from "../state/journal-context";
 import { MoodIcon, moodName } from "./mood";
 import { Photo } from "./photo";
@@ -104,6 +105,7 @@ export function Editor({
   stale = false,
   open,
   close,
+  updateClosed,
   moved,
   returnFocus,
 }: {
@@ -119,6 +121,8 @@ export function Editor({
   open: boolean;
   /** Called with nothing once nothing is unsaved here. */
   close: (unfinished?: Unfinished) => void;
+  /** What a closed editor holds has changed. */
+  updateClosed: (unfinished?: Unfinished) => void;
   /** Another tab carried on with this draft, so these words are now a draft of their own. */
   moved: (id: string) => void;
   returnFocus: () => void;
@@ -131,6 +135,8 @@ export function Editor({
     start ? fieldsOf(start, new Date(start.created)) : opening,
   );
   const [photos, setPhotos] = useState<File[]>(startPhotos);
+  /** How many chosen photos are still being made ready. */
+  const [preparing, setPreparing] = useState(0);
   const [preview, setPreview] = useState(false);
   const [dating, setDating] = useState(false);
   const [error, setError] = useState("");
@@ -165,6 +171,7 @@ export function Editor({
       !entry &&
       !next.mood &&
       !next.tags.length &&
+      !next.images.length &&
       ![next.title, next.text, next.location, next.weather].some((text) => text.trim());
     const stored = drafts.stored(draftId.current);
     if (stored && stored.updated !== written.current) {
@@ -204,14 +211,19 @@ export function Editor({
     setFields(latest.current.fields);
     setKept(true);
   }, [open, drafts]);
-  const onlyHere = photos.length > 0 || kept === false;
+  const onlyHere = photos.length > 0 || preparing > 0 || kept === false;
   useEffect(() => (onlyHere ? warnBeforeLeaving() : undefined), [onlyHere]);
-  const leave = () =>
-    close(
-      kept === undefined && !photos.length
-        ? undefined
-        : { title: fields.title, text: fields.text, photos: photos.length },
-    );
+  const unfinished =
+    kept === undefined && !photos.length && !preparing
+      ? undefined
+      : { title: fields.title, text: fields.text, photos: photos.length + preparing };
+  const leave = () => close(unfinished);
+  const isOpen = useRef(open);
+  isOpen.current = open;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only photos change once it is closed
+  useEffect(() => {
+    if (!isOpen.current) updateClosed(unfinished);
+  }, [photos.length, preparing]);
   /** Changes the words where the cursor is, as typing would, so the browser can undo it. */
   const applyEdit = ({ from, to, insert, start, end }: TextEdit) => {
     const field = words.current;
@@ -231,30 +243,42 @@ export function Editor({
     const field = words.current;
     if (field) applyEdit(applyStyle(field.value, field.selectionStart, field.selectionEnd, chosen));
   };
-  const addPhotos = (chosen: File[]) => {
-    try {
-      for (const file of chosen) validatePhoto(file);
-    } catch {
-      setError("Choose JPG, PNG, WebP or GIF photos up to 10 MB each.");
-      return;
-    }
+  const addPhotos = async (chosen: File[]) => {
+    if (!chosen.length) return;
     setError("");
-    setPhotos((current) => [
-      ...new Map([...current, ...chosen].map((file) => [photoKey(file), file])).values(),
-    ]);
+    setPreparing((count) => count + chosen.length);
+    const refused: string[] = [];
+    // One at a time: several large photos decoded together can exhaust a phone's memory.
+    for (const file of chosen) {
+      const ready = await preparePhoto(file);
+      setPreparing((count) => count - 1);
+      if (ready)
+        setPhotos((current) => [
+          ...new Map([...current, ready].map((item) => [photoKey(item), item])).values(),
+        ]);
+      else refused.push(`“${file.name}”`);
+    }
+    if (!refused.length) return;
+    const problem = `${new Intl.ListFormat("en").format(refused)} couldn't be added. Choose photos that this browser can open, and GIFs up to 10 MB.`;
+    setError(problem);
+    if (!isOpen.current) toast.error(problem);
   };
   const save = () => {
+    if (preparing) return;
     // A tag still being typed is added when its field loses focus.
     flushSync(() => (document.activeElement as HTMLElement | null)?.blur());
     const { fields, photos } = latest.current;
     try {
       const { date, mood, ...rest } = fields;
-      const data = validateEntry({
-        ...rest,
-        created: date === opening.date && entry ? entry.created : new Date(date),
-        modified: new Date(),
-        ...(mood ? { mood } : {}),
-      });
+      const data = validateEntry(
+        {
+          ...rest,
+          created: date === opening.date && entry ? entry.created : new Date(date),
+          modified: new Date(),
+          ...(mood ? { mood } : {}),
+        },
+        photos.length,
+      );
       // The draft stays in this browser until the pod has the entry.
       const draft = draftId.current;
       const version = written.current;
@@ -268,7 +292,7 @@ export function Editor({
       });
       close();
     } catch {
-      setError("Write some words and choose a valid date before saving.");
+      setError("Add some words, a photo or a mood, and choose a valid date, before saving.");
     }
   };
   const when = new Date(fields.date);
@@ -303,7 +327,7 @@ export function Editor({
         onDrop={(event) => {
           if (!event.dataTransfer.files.length) return;
           event.preventDefault();
-          addPhotos([...event.dataTransfer.files]);
+          void addPhotos([...event.dataTransfer.files]);
         }}
       >
         <form
@@ -318,15 +342,17 @@ export function Editor({
               Close
             </Button>
             <p role="status" className="jn-muted jn-kept">
-              {kept === false
-                ? "This browser can't keep a draft. Save before you leave."
-                : forked
-                  ? "Also changed in another tab. Your words here are now a separate draft."
-                  : kept
-                    ? photos.length
-                      ? "Draft kept without photos"
-                      : "Draft kept in this browser until you sign out"
-                    : ""}
+              {preparing > 0
+                ? "Adding photos…"
+                : kept === false
+                  ? "This browser can't keep a draft. Save before you leave."
+                  : forked
+                    ? "Also changed in another tab. Your words here are now a separate draft."
+                    : kept
+                      ? photos.length
+                        ? "Draft kept without photos"
+                        : "Draft kept in this browser until you sign out"
+                      : ""}
             </p>
             <Button
               type="button"
@@ -336,7 +362,9 @@ export function Editor({
             >
               {preview ? "Write" : "Preview"}
             </Button>
-            <Button type="submit">Save entry</Button>
+            <Button type="submit" disabled={preparing > 0}>
+              Save entry
+            </Button>
           </header>
           <div className="jn-sheet">
             <DialogTitle className="sr-only">{entry ? "Edit entry" : "New entry"}</DialogTitle>
@@ -444,14 +472,23 @@ export function Editor({
                   );
                   if (!pasted.length) return;
                   event.preventDefault();
-                  addPhotos(pasted);
+                  void addPhotos(pasted);
                 }}
               />
             )}
             {!fields.text && !preview ? (
               <div className="jn-prompt">
                 {prompt === undefined ? (
-                  <Button type="button" variant="ghost" size="sm" onClick={() => setPrompt(0)}>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      setPrompt(0);
+                      // This button goes away: carry on where the answer is written.
+                      words.current?.focus();
+                    }}
+                  >
                     <Lightbulb size={16} aria-hidden="true" />
                     Suggest something to write about
                   </Button>
@@ -572,10 +609,10 @@ export function Editor({
                   className="sr-only"
                   aria-label="Attach photos"
                   tabIndex={-1}
-                  accept="image/jpeg,image/png,image/webp,image/gif"
+                  accept="image/*"
                   multiple
                   onChange={(event) => {
-                    addPhotos([...(event.target.files ?? [])]);
+                    void addPhotos([...(event.target.files ?? [])]);
                     event.target.value = "";
                   }}
                 />

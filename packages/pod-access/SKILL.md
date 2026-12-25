@@ -56,7 +56,7 @@ an integer from 1 to 2^31-1, default 30 s; other values throw a `RangeError` at 
 reports (`observeEtag`) a validator equal to the supplied write ETag. `checkOwnerOnly` takes an optional
 `signal` (so do `checkOwnerOnlyAuto`, `detectAccessControl`). Rejected `openStorage` promises are never cached.
 For existing resources use `checkOwnerOnly`; `forNewMember: true` judges what one made in `url` would inherit.
-Share one listing's reads with `sweep: createOwnerOnlySweep()` (also on `checkOwnerOnlyAuto`): new per listing, never kept, and never shared with a check that guards a write.
+Share one listing's reads with `sweep: createOwnerOnlySweep()` (also on `checkOwnerOnlyAuto`): new per listing, never kept, and never shared with a check that guards a write. The destination checks make their own sweeps; with `shareReads` they share one only among checks asked for before its first read (`src/looks.ts`); never carry one to a check that starts later.
 
 Use [storage-capabilities](../storage-capabilities/SKILL.md) to inspect access-control models and request/grant
 service features. Availability describes server support, not caller permission.
@@ -92,7 +92,7 @@ before storage operations; shared WAC targets still fail closed.
 On Solid, purpose/expiry and ACP groups/reserved agent IRIs passed as WebIDs are unsupported.
 ACP operations require `acpDialect: 'css' | 'ess'` from trusted deployment knowledge;
 never infer it from editable RDF. Sharing reuses the translation core's mode activation and
-serialization: CSS `acl:*`, ESS `acp:*`. Unknown dialects refuse before I/O. ESS resource
+serialization: `acl:*` on CSS and ESS alike. Unknown dialects refuse before I/O. ESS resource
 Control sharing is unsupported. Refuse `acp:access`/`acp:memberAccess`, ACR-self resource
 bindings and resource-less fragment/blank roots before listing or any edit; these must never
 be silently skipped during revocation. Resource-less canonical roots require the ESS dialect
@@ -160,9 +160,8 @@ with remote contexts refused.
 
 `createInboxReader({ fetch, pinningFetch?, clock?, maxItems?, onTruncated?, remember? })` wraps the
 client reader (`remember` pages unread children across listings). `inbox(webId)` returns the owner's inbox or null (LWS too). `list(inboxUrl, { signal? })`
-returns `InboxNotification[]` newest first, undated last, deterministic URL ties. Reuse the shared
-pure scope/parser/ordering helpers and discovery cache; never import the Node transport into the
-client entry. Fetch at most maxItems children (default 50, maximum 500; sidecars excluded), six
+returns `InboxNotification[]` newest first by the server's date (`received`), else the sender's, never later than now
+(`inboxNotificationDate`); undated last. Never import the Node transport into the client entry. Fetch at most maxItems children (default 50, maximum 500; sidecars excluded), six
 requests at a time; refuse foreign/outside/nested/query/fragment/encoded-slash members and skip
 unreadable ones. Container 404 and parse failures return []; 401/403 and other container failures
 reject; aborts reject with AbortError and start no further requests. `listPage` adds the complete
@@ -180,7 +179,8 @@ Pass the session `webId` to readers: it partitions the shared ten-minute discove
 `createInboxManager({ webId, storageRoots, fetch, pinningFetch?, clock?, maxItems? })` returns null
 unless the discovered inbox is strictly below a trusted active storage root (from the authenticated
 session, never notification RDF) and has no query. It exposes `inboxUrl`, `list()`, `listPage()`,
-`markRead(url)` and `dismiss(url)`. `read` comes from an exactly named listed
+`markRead(url)`, `dismiss(url)`, and `findOld({ isRead })` with `clear(urls)`: read assignments
+and mentions over 90 days old, in the suite's own words, and nothing else; confirm first. `read` comes from an exactly named listed
 `<notification>.read.ttl` sidecar, whatever its content (never fetch it; legacy actorless markers
 work). Read state is advisory, since a sender can create its own sidecar even claiming the owner as
 actor, and must never gate security decisions. Hide reserved sidecars, keep ordinary `%` names;
@@ -221,7 +221,7 @@ Editor only (append-only requests are refused). Accept WAC and the roles layer's
 storage root, records folder and targets to agree. Detect models from the advertised documents, never from
 `rel="acl"` alone (ESS uses it too). Pin each grant to its detected model; refuse changed/mixed/unknown models with
 `UnsupportedAccessModelError`. CSS ACP uses `acl:*` modes and resource Control. The request API keeps the roles
-layer's CSS default; do not infer a dialect from RDF. ESS query-addressed ACRs, `acp:*` modes and
+layer's CSS default; do not infer a dialect from RDF. ESS query-addressed ACRs, inactive `acp:*` modes and
 `access`/`memberAccess` management are unsupported and must refuse before grants. WAC/ACP expiry is receipt metadata
 only: report `expiryEnforced: false`, never imply revocation. Delivery through unauthenticated `publicFetch` is best
 effort and cannot roll back committed decisions; it never falls back to global fetch, and requester URLs must be
@@ -298,7 +298,7 @@ Finishing a half-applied approval refuses with exported `ApprovalRevokedError` w
 record or receipt says it was revoked; the check runs before the first target and before each
 later one. A finish racing a revoke can still re-apply one target: revoke again afterwards.
 
-`request()` (typed `AccessRequestError` codes) and `denyUnreadable` are detailed in README; `decide()` cannot yet approve single-resource requests.
+`request()` (typed `AccessRequestError` codes), `denyUnreadable`, `deny()` (use it to deny: it also works where no approval can) and what is never approvable are detailed in README; a request with no declared class for a URL in the owner's storage grants exactly that URL (`resources.ts`), plus the owner app's `companions`.
 
 `listRequests` display fields and class approval rules are in [request and notification details](references/requests-and-notifications.md).
 
@@ -392,8 +392,8 @@ its security and proof semantics must remain unchanged. `@jeswr/fetch-rdf` is an
 workspace runtime dependency for role HTTP parsing. Keep exactOptionalPropertyTypes enabled.
 
 `RoleContext.implementation` applies to both mapping helpers as well as HTTP options.
-CSS ACP managers use resource acl:Control; ESS uses acp:Read+Write on the own ACR. Validate the
-active mode vocabulary before normalization (CSS acl:*, ESS acp:*). Refuse inactive management
+CSS ACP managers use resource acl:Control; ESS uses acl:Read+Write on the own ACR. Validate the
+active mode vocabulary before normalization (acl:* on both). Refuse inactive management
 forms, foreign CSS member controls and ancestor bindings back to the selected resource. Preserve CSS
 ACR-self controls as unrelated RDF using the same dialect-aware target invariant for reads, full-set
 detachment and single-agent splitting. ESS app matchers require PublicAgent alongside client; remove

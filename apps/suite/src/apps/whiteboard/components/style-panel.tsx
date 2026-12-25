@@ -1,6 +1,11 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { type Alignment, frameName, type SceneElement } from "@jeswr/excalidraw-scene";
+import {
+  type Alignment,
+  canHoldLabel,
+  frameName,
+  type SceneElement,
+} from "@jeswr/excalidraw-scene";
 import {
   Button,
   IconButton,
@@ -320,7 +325,7 @@ function QuickActions({ selected, actions }: PanelProps) {
   const only = selected.length === 1 ? selected[0] : undefined;
   return (
     <>
-      {only && !["line", "freedraw", "image", "frame", "embeddable"].includes(only.type) && (
+      {only && (only.type === "text" || canHoldLabel(only)) && (
         <IconButton
           label={only.type === "text" ? "Edit text" : "Edit label"}
           variant="ghost"

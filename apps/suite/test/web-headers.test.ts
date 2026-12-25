@@ -14,7 +14,7 @@ it("the web build sends framing, plugin, type and referrer rules with every page
   const policy = sent.get("Content-Security-Policy")?.split("; ");
   expect(policy).toEqual(
     expect.arrayContaining([
-      "frame-ancestors 'none'",
+      "frame-ancestors 'self'",
       "object-src 'none'",
       "base-uri 'self'",
       // The least that pages without a policy of their own have.
@@ -33,7 +33,7 @@ it("next dev, which evaluates its modules, sends no script rule", async () => {
   vi.stubEnv("NODE_ENV", "development");
   vi.resetModules();
   const { WEB_HEADERS } = await import("../next.config");
-  expect(WEB_HEADERS[0]?.value).toBe("frame-ancestors 'none'; object-src 'none'; base-uri 'self'");
+  expect(WEB_HEADERS[0]?.value).toBe("frame-ancestors 'self'; object-src 'none'; base-uri 'self'");
 });
 
 it("the native export, which cannot send headers, declares none", async () => {

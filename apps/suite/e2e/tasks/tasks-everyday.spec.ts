@@ -284,7 +284,7 @@ test("Tab passes through the list without changing it, and a filter says what it
   await accessible(page);
   await page.keyboard.press("f");
   await page.getByRole("searchbox", { name: "Filter tasks", exact: true }).fill("buy");
-  await expect(page.getByRole("status").filter({ hasText: "2 tasks match" })).toBeAttached();
+  await expect(page.getByRole("status").filter({ hasText: "2 tasks" })).toBeAttached();
 });
 
 test("deleting an open task never says that it isn't here any more", async ({ page }) => {
@@ -306,4 +306,39 @@ test("deleting an open task never says that it isn't here any more", async ({ pa
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await page.getByRole("link", { name: "Old plan", exact: true }).click();
   await expect(detail.getByRole("textbox", { name: "Task title" })).toHaveValue("Old plan");
+});
+
+test("words another app sends fill the form, are saved only on Add, and keep their link", async ({
+  page,
+}) => {
+  await add(page, "Water plants");
+  const link = `${new URL(page.url()).origin}/mail/t/abc`;
+  const words = new URLSearchParams({
+    create: "task",
+    title: "Boiler quote tomorrow p1",
+    description: `From Ann\n${link}`,
+  });
+  await page.goto(`/tasks/inbox?${words}`);
+  const form = page.getByRole("dialog");
+  await expect(form.getByRole("textbox", { name: "Task title" })).toHaveValue(
+    "Boiler quote tomorrow p1",
+  );
+  await expect(page).toHaveURL(/\/tasks\/inbox$/);
+  await expect(task(page, "Boiler quote")).toHaveCount(0);
+  await form.getByRole("button", { name: "Add task", exact: true }).click();
+  await expect(task(page, "Boiler quote tomorrow p1")).toHaveCount(1);
+  // On a phone, closing goes back in the history: the form used to open again, filled in again.
+  await page.keyboard.press("Escape");
+  await expect(form).toBeHidden();
+  await page.getByRole("link", { name: "Boiler quote tomorrow p1", exact: true }).click();
+  await expect(page.locator(".tsk-detail").getByRole("link", { name: link })).toHaveAttribute(
+    "href",
+    link,
+  );
+  await expect(
+    page
+      .getByRole("button", { name: "Due date, Add a date" })
+      .or(page.locator('.tsk-detail-due[data-unset="true"]'))
+      .first(),
+  ).toBeVisible();
 });

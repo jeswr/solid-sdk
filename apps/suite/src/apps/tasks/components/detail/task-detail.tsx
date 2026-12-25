@@ -16,7 +16,6 @@ import {
   toast,
 } from "@jeswr/suite-ui";
 import { ArrowLeft, Ellipsis, Plus, X } from "lucide-react";
-import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { type CSSProperties, useEffect, useId, useRef, useState } from "react";
 import { encodeRef } from "@/lib/refs";
@@ -33,9 +32,13 @@ import { completeTask, deleteTask, skipTask } from "../../state/actions";
 import { useNow } from "../../state/clock";
 import { draftKey } from "../../state/session-draft";
 import { useTasks } from "../../state/tasks-context";
+import { undoMove } from "../../state/undo-move";
 import { useSavedDraft } from "../../state/use-saved-draft";
+import { undoToast } from "../../state/view-actions";
 import { Composer } from "../composer/composer";
 import { IssuesDetail } from "../issues/issues-detail";
+import { TaskLink } from "../task-link";
+import { DueText } from "../task-signs";
 import { TaskProgress, TreeToggle, useCollapsedTasks } from "../tree-controls";
 import { TaskAttachments } from "./attachments";
 import { TaskComments } from "./comments";
@@ -109,7 +112,9 @@ export function TaskDetail({
   const [confirmConvert, setConfirmConvert] = useState(false);
   const move = async (target: StoredProject) => {
     setMoveOpen(false);
-    await tasks.moveTaskToProject(stored, target);
+    const undo = undoMove(stored, project.url, tasks);
+    if (await tasks.moveTaskToProject(stored, target))
+      undoToast(`Moved to ${target.tracker.title || "Project"}`, [undo]);
   };
   const { open } = taskProgress(tasks.views, view.id);
   const tree = useCollapsedTasks();
@@ -246,14 +251,7 @@ export function TaskDetail({
             >
               Convert to project
             </DropdownMenuItem>
-            <DropdownMenuItem
-              disabled={!stored.etag}
-              onSelect={() => {
-                // First, so that nothing says the open task isn't here any more.
-                onClose();
-                void deleteTask(view, tasks);
-              }}
-            >
+            <DropdownMenuItem disabled={!stored.etag} onSelect={() => void deleteTask(view, tasks)}>
               Delete
             </DropdownMenuItem>
             {view.recurring && view.state === "open" && (
@@ -315,9 +313,9 @@ export function TaskDetail({
       {view.parentId && (
         <p className="tsk-detail-muted">
           Part of{" "}
-          <Link href={href(parent?.url ?? (view.parentId.split("#")[0] as string))}>
+          <TaskLink href={href(parent?.url ?? (view.parentId.split("#")[0] as string))}>
             {parent?.title ?? "parent task"}
-          </Link>
+          </TaskLink>
         </p>
       )}
       <TaskProperties
@@ -335,7 +333,7 @@ export function TaskDetail({
       />
       <section className="tsk-detail-subtasks" aria-labelledby={`${id}-subtasks`}>
         <h3 id={`${id}-subtasks`}>
-          Sub-tasks <TaskProgress tasks={tasks.views} id={view.id} />
+          Sub-tasks <TaskProgress {...taskProgress(tasks.views, view.id)} />
         </h3>
         {view.state === "closed" && open > 0 && (
           <p role="status" className="tsk-detail-muted">
@@ -410,13 +408,16 @@ export function TaskDetail({
                     }}
                   />
                 </label>
-                <Link href={href(child.url)}>{child.title}</Link>{" "}
-                {child.due && (
-                  <span className="tsk-due" data-overdue={isOverdue(child, now) || undefined}>
-                    {formatDue(child, now)}
+                <TaskLink href={href(child.url)}>{child.title}</TaskLink>{" "}
+                {(child.due || child.allDay) && (
+                  <span
+                    className="tsk-due"
+                    data-overdue={(child.state === "open" && isOverdue(child, now)) || undefined}
+                  >
+                    <DueText task={child} now={now} />
                   </span>
                 )}
-                <TaskProgress tasks={tasks.views} id={child.id} />
+                <TaskProgress {...taskProgress(tasks.views, child.id)} />
               </li>
             );
           })}

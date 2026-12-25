@@ -55,10 +55,6 @@
 .pho-sidebar :where(nav) a {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
-  min-height: 44px;
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-md);
   text-decoration: none;
   color: var(--foreground);
 }
@@ -99,6 +95,30 @@
   border-radius: var(--radius-md);
   margin-bottom: var(--space-4);
   font-size: var(--text-sm);
+}
+/* Over the page, so that the photos don't move when it goes. */
+.pho-reading {
+  position: fixed;
+  z-index: 30;
+  right: var(--space-4);
+  bottom: var(--space-4);
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  height: 36px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: var(--shadow-sm);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+.pho-reading progress {
+  width: 72px;
+  height: 4px;
+  accent-color: var(--primary);
 }
 .pho-field {
   display: grid;
@@ -164,6 +184,10 @@
   width: 100%;
   height: 100%;
 }
+/* A press belongs to the link around it: the picture may take the placeholder's place meanwhile. */
+.pho-image > * {
+  pointer-events: none;
+}
 .pho-image-placeholder {
   display: grid;
   place-items: center;
@@ -181,7 +205,7 @@
   position: absolute;
   inset-inline: 0;
 }
-.pho-month > h2 {
+.pho-month-head {
   position: sticky;
   top: 0;
   z-index: 3;
@@ -195,7 +219,12 @@
   font-weight: 600;
   letter-spacing: -0.01em;
 }
-.pho-page[data-selecting="true"] .pho-month > h2 {
+.pho-month-head > h2 {
+  margin: 0 auto 0 0;
+  font: inherit;
+  letter-spacing: inherit;
+}
+.pho-page[data-selecting="true"] .pho-month-head {
   top: 56px;
 }
 .pho-month ul {
@@ -341,6 +370,12 @@
   .pho-tile:hover .pho-select,
   .pho-tile:focus-within .pho-select {
     opacity: 1;
+  }
+}
+/* Nothing can hover on a touch screen: until something is being selected, a tap there opens the photo. */
+@media (hover: none) {
+  .pho-tile .pho-select:not([data-visible="true"]) {
+    pointer-events: none;
   }
 }
 .pho-tile-caption {
@@ -490,6 +525,9 @@
   padding: 0 var(--space-2);
   background: var(--background);
   border-bottom: 1px solid var(--border);
+}
+.pho-selection-more {
+  display: none;
 }
 .pho-selection p {
   margin: 0;
@@ -771,19 +809,105 @@
   right: var(--space-4);
   bottom: var(--space-4);
   z-index: 30;
-  width: min(360px, calc(100% - var(--space-8)));
-  max-height: calc(100dvh - var(--space-16));
-  overflow-y: auto;
-  display: grid;
-  justify-items: end;
-  gap: var(--space-2);
-  border-radius: var(--radius-lg);
+  width: min(380px, calc(100% - var(--space-8)));
 }
-.pho-dock-actions {
-  position: sticky;
-  bottom: 0;
+.pho-uploads {
   display: flex;
+  flex-direction: column;
+  max-height: min(70dvh, 520px);
+  overflow: hidden;
+  color: var(--foreground);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-2);
+}
+.dark .pho-uploads {
+  background: var(--surface-3);
+}
+.pho-uploads-line {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 56px;
+  padding-left: var(--space-3);
+}
+.pho-uploads-line > svg {
+  flex: none;
+}
+.pho-uploads-line > svg[data-problem="true"] {
+  color: var(--destructive);
+}
+.pho-uploads-text {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  padding: var(--space-2);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+.pho-uploads-text span,
+.pho-uploads-note,
+.pho-uploads small {
+  margin: 0;
+  color: var(--foreground-muted);
+  font-size: var(--text-xs);
+}
+.pho-uploads-bar {
+  flex: none;
+  width: 100%;
+  height: 4px;
+  border: 0;
+  background: var(--surface-2);
+  accent-color: var(--primary);
+  appearance: none;
+}
+.pho-uploads-bar::-webkit-progress-bar {
+  background: var(--surface-2);
+}
+.pho-uploads-bar::-webkit-progress-value {
+  background: var(--primary);
+}
+.pho-uploads-bar::-moz-progress-bar {
+  background: var(--primary);
+}
+.pho-uploads-details {
+  overflow-y: auto;
+  padding: 0 var(--space-3);
+}
+.pho-uploads-details section,
+.pho-uploads-details > p {
+  padding: var(--space-3) 0;
+}
+.pho-uploads-details header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: var(--space-2);
+}
+.pho-uploads-details h3 {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.pho-uploads-details ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: var(--text-sm);
+}
+.pho-uploads-details li {
+  display: grid;
+  padding: var(--space-1) 0;
+  overflow-wrap: anywhere;
+}
+.pho-uploads-actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: 0 var(--space-3) var(--space-3);
 }
 .pho-share-notice {
   margin: 0;
@@ -854,8 +978,8 @@ body:has(.pho-lightbox) [data-sonner-toast] {
   inset: 0;
   margin: 0;
   touch-action: none;
-  user-select: none;
   -webkit-user-select: none;
+  user-select: none;
 }
 .pho-stage[data-zoomed="true"] {
   cursor: grab;
@@ -973,6 +1097,13 @@ body:has(.pho-lightbox) [data-sonner-toast] {
 }
 .pho-next {
   right: var(--space-3);
+}
+.pho-lightbox :is(.pho-previous, .pho-next)[data-end="true"]:not(:focus-within) {
+  visibility: hidden;
+}
+.pho-lightbox :is(.pho-previous, .pho-next)[data-end="true"] button {
+  opacity: 0.4;
+  cursor: default;
 }
 .pho-lightbox :is(.pho-previous, .pho-next) button {
   width: 48px;
@@ -1147,11 +1278,17 @@ form.pho-date {
   .pho-selection > div {
     gap: 0;
   }
+  .pho-selection .pho-selection-extra {
+    display: none;
+  }
+  .pho-selection .pho-selection-more {
+    display: inline-flex;
+  }
   /* Photos run from edge to edge. */
   .pho-page > .pho-grid {
     margin-inline: calc(-1 * var(--space-3));
   }
-  .pho-month > h2 {
+  .pho-month-head {
     margin: 0;
     padding: 0 var(--space-3);
   }
@@ -1328,23 +1465,41 @@ form.pho-date {
   }
   .pho-upload-mobile {
     display: block;
-    position: fixed;
-    right: var(--space-4);
-    bottom: calc(72px + env(safe-area-inset-bottom));
-    z-index: 40;
   }
   .pho-dock {
     bottom: calc(72px + env(safe-area-inset-bottom));
   }
-  :root:has(.pho-dock) .pho-upload-mobile {
-    display: none;
+  /* Both kinds of message stand above the uploads, and toasts above the round button too. */
+  :root:has(.pho-dock) .pho-save-status {
+    bottom: calc(72px + var(--pho-dock-h, 56px) + var(--space-2) + env(safe-area-inset-bottom));
   }
-  .pho-upload-mobile > button {
-    width: 56px;
-    height: 56px;
-    padding: 0;
-    border-radius: var(--radius-full);
-    box-shadow: var(--shadow-2);
+  html:root:has(.suite-shell .pho-dock) [data-sonner-toaster][data-y-position="bottom"] {
+    bottom: calc(
+      72px +
+      max(88px + 56px, var(--pho-dock-h, 56px)) +
+      var(--space-4) +
+      env(safe-area-inset-bottom)
+    );
+  }
+  /* Beside the round upload button. */
+  .pho-reading {
+    right: auto;
+    left: var(--space-4);
+    bottom: calc(82px + env(safe-area-inset-bottom));
+  }
+  .pho-reading progress {
+    width: 48px;
+  }
+  /* More can be added while an upload goes on. */
+  :root:has(.pho-dock) .pho-upload-mobile {
+    bottom: calc(72px + 88px + env(safe-area-inset-bottom));
+  }
+  /* It would cover Storage's delete buttons, an upload's details and photos being chosen. */
+  :root:has(.pho-storage) .pho-upload-mobile,
+  :root:has(.pho-dock [aria-expanded="true"]) .pho-upload-mobile,
+  :root:has(.pho-uploads-actions) .pho-upload-mobile,
+  :root:has(.pho-selection) .pho-upload-mobile {
+    display: none;
   }
   .pho-page {
     /* The last photos can be scrolled clear of the upload button. */

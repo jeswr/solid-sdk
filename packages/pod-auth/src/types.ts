@@ -51,6 +51,24 @@ export interface RefreshTokenStore {
   get(grant: RefreshTokenGrant, options?: RefreshTokenReadOptions): Promise<string | null>;
   set(grant: RefreshTokenGrant, token: string): Promise<void>;
   delete(grant: RefreshTokenGrant): Promise<void>;
+  /**
+   * Whether a `get` rejection means the person declined to unlock the store, so the same read can
+   * succeed later. pod-auth reports such a read as `UnlockRefusedError`. Without this method every
+   * failed read counts as one that will never succeed.
+   */
+  refused?(error: unknown): boolean;
+}
+
+/** Options for one {@link PodAuth.logout} call. */
+export interface LogoutOptions {
+  scope?: "session";
+  /**
+   * Keep a refresh token the issuer did not confirm revoking (no connection, a server error, a
+   * refused unlock) only to revoke it later: nothing can restore or use its session again. The call
+   * then rejects with `RevocationPendingError`, and calling it again, on any instance of the same
+   * session scope, retries. The caller must remember to: `createAccountManager` does.
+   */
+  keepUnrevoked?: boolean;
 }
 
 export interface PodAuthOptions {
@@ -88,8 +106,9 @@ export interface PodAuthOptions {
   refreshTokens?: RefreshTokenStore;
   /**
    * Reports local retirement of a displaced native grant without confirmed issuer
-   * revocation. Receives a fixed error without credential or response details.
-   * Observer failures do not affect the new login.
+   * revocation, and an account manager's sign-out (or `logout({ keepUnrevoked: true })`) that
+   * resolved although the issuer refused to revoke a grant. Receives a fixed error without
+   * credential or response details. Observer failures do not affect the login or sign-out.
    */
   onError?: (error: Error) => void;
   /** Independent session/key/fence namespace. Keep this public identifier stable across restores. */
@@ -259,6 +278,18 @@ export interface AuthEvent {
 /** Options for one {@link PodAuth.grantResource} call. */
 export interface GrantResourceOptions {
   signal?: AbortSignal;
+  /**
+   * The user agreed to this exact resource on the consent screen before, for this same account,
+   * and the app kept that agreement and still holds it: no user gesture is needed now. It never
+   * applies to a container, which always needs the gesture. Every other check stays. The grant
+   * is for this resource alone, as with `exact`.
+   */
+  agreedBefore?: boolean;
+  /**
+   * Return a grant whose root is exactly this URL, also where a container grant covers it, so that
+   * each can be revoked without the other.
+   */
+  exact?: boolean;
 }
 
 /** Options for one {@link PodAuth.login} call. */
@@ -347,7 +378,13 @@ export interface PodAuth {
    * `scope: "session"` requires an explicit sessionScope and purges only that scope's sessions/keys.
    * Without a sessionScope, ordinary logout purges every stored session for this client configuration.
    */
-  logout(options?: { scope: "session" }): Promise<void>;
+  logout(options?: LogoutOptions): Promise<void>;
+  /**
+   * Read the stored refresh tokens a logout of this session will revoke, so that a store that asks
+   * the person to unlock does so before anything changes. Rejects with `UnlockRefusedError` when
+   * they decline. Resolves at once without a `refreshTokens` store. Agents do not provide it.
+   */
+  unlock?(): Promise<void>;
   /** Release this instance and cancel its work without deleting remembered credentials. */
   dispose?(): void;
   /**
@@ -365,13 +402,14 @@ export interface PodAuth {
   /**
    * Let the signed-in account open one resource or container on someone else's storage, which
    * the user has chosen on a screen naming its origin. Call it only from that user gesture: where
-   * the browser reports user activation, a call without one is refused. The grant receives this
+   * the browser reports user activation, a call without one is refused, unless `agreedBefore`
+   * says that this user consented to this exact resource earlier. The grant receives this
    * account's credentials for reads and writes alike, and nothing else changes: it never becomes
    * a storage, an authorization-server trust anchor or a login context, and redirects out of it
    * get no credentials. Grants stay in memory for this account and end at logout, expiry or
    * session change. Refusals reject with `ResourceGrantError`; granting a covered URL again
    * returns the covering grant (the same object), so callers granting the same or nested URLs
-   * share one grant. Interactive cores only; agents and test doubles may omit it.
+   * share one grant, unless `exact` or `agreedBefore` asks for a grant of that URL alone. Interactive cores only; agents and test doubles may omit it.
    */
   grantResource?(url: string, options?: GrantResourceOptions): Promise<ResourceGrant>;
   /**

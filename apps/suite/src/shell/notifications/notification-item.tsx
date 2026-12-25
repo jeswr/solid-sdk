@@ -237,6 +237,8 @@ export function NotificationItem({
         variant="ghost"
         size="icon-sm"
         label={`Dismiss ${item.title}`}
+        // Its tooltip would take the Escape that closes the panel.
+        tooltip={false}
         onClick={() => onDismiss(item.id)}
       >
         <X size={16} aria-hidden="true" />

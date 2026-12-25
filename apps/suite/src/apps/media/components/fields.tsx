@@ -4,7 +4,15 @@ import { type MediaEntry, type MediaKind, MediaPrivacyError } from "@jeswr/solid
 import { StorageError } from "@jeswr/storage-client";
 import { Input, Label } from "@jeswr/suite-ui";
 import { BookOpen, Clapperboard, Gamepad2, Tv } from "lucide-react";
-import { type ComponentProps, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import {
+  type ChangeEvent,
+  type ComponentProps,
+  type ReactNode,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { creatorLabel, KIND_LABELS, SHELF_KINDS, type ShelfKind } from "../lib/view";
 
 export const KIND_ICONS = { film: Clapperboard, tv: Tv, book: BookOpen, game: Gamepad2 };
@@ -15,10 +23,38 @@ export function Field({
   ...props
 }: { label: string; hint?: string } & Omit<ComponentProps<typeof Input>, "id">) {
   const id = useId();
+  const date = props.type === "date";
+  const [empty, setEmpty] = useState(!props.defaultValue);
   return (
-    <div className="media-field">
-      <Label htmlFor={id}>{label}</Label>
-      <Input id={id} aria-describedby={hint ? `${id}-hint` : undefined} {...props} />
+    <div
+      className={date ? "media-field media-date" : "media-field"}
+      data-empty={(date && empty) || undefined}
+    >
+      {date ? (
+        <div className="media-date-label">
+          <Label htmlFor={id}>{label}</Label>
+          {empty && (
+            <span className="media-small" aria-hidden="true">
+              Not set
+            </span>
+          )}
+        </div>
+      ) : (
+        <Label htmlFor={id}>{label}</Label>
+      )}
+      <Input
+        id={id}
+        aria-describedby={hint ? `${id}-hint` : undefined}
+        {...props}
+        {...(date
+          ? {
+              onChange: (event: ChangeEvent<HTMLInputElement>) => {
+                setEmpty(!event.target.value);
+                props.onChange?.(event);
+              },
+            }
+          : {})}
+      />
       {hint && (
         <p id={`${id}-hint`} className="media-small">
           {hint}
@@ -39,6 +75,7 @@ export function Choices<T extends string>({
   options,
   disabled = false,
   settle = false,
+  stacked = false,
   onChange,
 }: {
   legend: string;
@@ -47,6 +84,8 @@ export function Choices<T extends string>({
   options: readonly { value: T; label: string; icon?: ReactNode }[];
   disabled?: boolean;
   settle?: boolean;
+  /** Icons above their labels, so that all choices fit in one row. */
+  stacked?: boolean;
   onChange: (value: T) => void;
 }) {
   const name = useId();
@@ -64,6 +103,7 @@ export function Choices<T extends string>({
   return (
     <fieldset
       className="media-choices"
+      data-stacked={stacked || undefined}
       disabled={disabled}
       onKeyDown={(event) => {
         if (event.key.startsWith("Arrow")) byKeys.current = settle;
@@ -113,6 +153,7 @@ export function KindChoices({
   return (
     <Choices<MediaKind>
       legend="Kind"
+      stacked
       value={value}
       disabled={disabled ?? false}
       onChange={onChange}
@@ -132,7 +173,15 @@ export function KindChoices({
   );
 }
 /** The optional facts of a work, read from the form when it is submitted. */
-export function WorkFields({ kind, data }: { kind: MediaKind; data?: MediaEntry | undefined }) {
+export function WorkFields({
+  kind,
+  data,
+  onChange,
+}: {
+  kind: MediaKind;
+  data?: MediaEntry | undefined;
+  onChange?: () => void;
+}) {
   return (
     <div className="media-field-pair">
       <Field
@@ -140,6 +189,7 @@ export function WorkFields({ kind, data }: { kind: MediaKind; data?: MediaEntry 
         name="creator"
         defaultValue={data?.creator}
         maxLength={500}
+        onChange={onChange}
       />
       <Field
         label="Year"
@@ -149,6 +199,7 @@ export function WorkFields({ kind, data }: { kind: MediaKind; data?: MediaEntry 
         min={1000}
         max={9999}
         defaultValue={data?.year}
+        onChange={onChange}
       />
     </div>
   );
@@ -163,6 +214,11 @@ export function formReader(form: HTMLFormElement) {
       return value === undefined ? undefined : Number(value);
     },
   };
+}
+/** Fills in a field that the form itself keeps. */
+export function fillField(form: HTMLFormElement | null, name: string, value: string | number) {
+  const field = form?.elements.namedItem(name);
+  if (field instanceof HTMLInputElement) field.value = String(value);
 }
 /** What went wrong with a save, in words that say what to do. */
 export function saveError(error: unknown): string {

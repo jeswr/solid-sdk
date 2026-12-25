@@ -11,6 +11,7 @@ import { rescheduleToDay } from "../lib/views/upcoming";
 import { pendingDeletes } from "./actions";
 import { UNDO_WINDOW } from "./delayed-delete";
 import type { TasksContextValue } from "./tasks-context";
+import { undoMove } from "./undo-move";
 import { changeDue, type Undo } from "./view-actions";
 
 /** The context surface bulk writes need; `TasksContextValue` satisfies it. */
@@ -174,14 +175,19 @@ export function moveTasksToProject(
   target: StoredProject,
   tasks: BulkTasks,
 ) {
+  const undo: Undo[] = [];
   return bulkWrite(
     "Moved",
     views.filter((view) => view.projectUrl !== target.url),
     tasks,
-    async (_view, item) => {
+    async (view, item) => {
+      const back = undoMove(item, view.projectUrl, tasks);
       saved(await tasks.moveTaskToProject(item, target));
+      undo.push(back);
     },
-    undefined,
+    () => {
+      for (const run of undo) run();
+    },
     (view) => {
       const copy = tasks.cache.movedTo(view.url);
       return Boolean(

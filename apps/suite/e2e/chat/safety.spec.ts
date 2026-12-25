@@ -70,6 +70,7 @@ test("a blocked person's messages collapse, can be shown one at a time, and come
   await page.reload();
   await expect(collapsed).toHaveCount(2);
   await page.goto("/chat");
+  await page.getByRole("button", { name: "Chat settings", exact: true }).click();
   await page.getByRole("button", { name: "Blocked people (1)", exact: true }).click();
   const people = page.getByRole("dialog", { name: "Blocked people", exact: true });
   // The page's title arrives just after its content, and Next replaces its element once more.
@@ -79,6 +80,8 @@ test("a blocked person's messages collapse, can be shown one at a time, and come
   await expect(people.getByRole("button", { name: /^Unblock/ })).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(people).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "Chat settings", exact: true })).toBeHidden();
   await openLantern(page);
   await expect(page.getByRole("article").filter({ hasText: LAVENDER })).toBeVisible();
   await expect(collapsed).toHaveCount(0);
@@ -94,7 +97,9 @@ test("blocking someone takes the conversation with them out of the list", async 
     .getByRole("button", { name: /^Block/ })
     .click();
   await page.goto("/chat");
+  await page.getByRole("button", { name: "Chat settings", exact: true }).click();
   await expect(page.getByRole("button", { name: "Blocked people (1)" })).toBeVisible();
+  await page.keyboard.press("Escape");
   // The rooms Carol shares with others stay, but nothing previews what she said.
   await expect(list.getByRole("link", { name: /Lunch on Sunday/ })).toHaveCount(0);
   await expect(list.getByRole("link", { name: /Lisbon weekend/ })).toBeVisible();

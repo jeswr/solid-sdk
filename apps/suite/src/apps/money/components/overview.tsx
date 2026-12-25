@@ -16,6 +16,7 @@ import {
 import Link from "next/link";
 import { type ReactNode, useMemo, useState } from "react";
 import { encodeRef } from "@/lib/refs";
+import { inOpenAccounts, isOpen } from "../lib/data/accounts";
 import {
   categoryChanges,
   isTransfer,
@@ -29,16 +30,31 @@ import {
 } from "../lib/data/figures";
 import { overview } from "../lib/data/overview";
 import { recurringPayments } from "../lib/data/recurring";
-import { presetPeriods, reportCurrencies, reportRows, skippedIn } from "../lib/data/reports";
+import {
+  presetPeriods,
+  recordedLastMonth,
+  reportCurrencies,
+  reportRows,
+  skippedIn,
+} from "../lib/data/reports";
 import { formatMoney, type Money, money as moneyOf } from "../lib/reports";
 import { useIncompleteFigures, useMoney } from "../state/money-context";
 import { useAddTransaction } from "./add-transaction";
 import { BudgetSummary } from "./budget";
-import { CategoryIcon, categoryLook } from "./category-look";
+import { CategoryIcon, categoryLook, paymentLook } from "./category-look";
 import { PaceChart, WorthChart } from "./charts";
-import { dayHeading, dayText, monthName, monthTitle, untilText } from "./format";
+import {
+  closedText,
+  dayHeading,
+  dayText,
+  monthName,
+  monthTitle,
+  recordsStartText,
+  untilText,
+} from "./format";
 import { AccountDialog, Amount, amountText, MoneySelect } from "./money-forms";
 import { IncompleteNotice, SkippedNotice, WithheldBalance } from "./money-states";
+import { PriceChange } from "./recurring";
 import { TransactionList } from "./transaction-list";
 
 const ACCOUNT_ICONS = { savings: PiggyBank, "credit card": CreditCard, cash: Banknote };
@@ -72,12 +88,14 @@ function Card({
   );
 }
 
-function AccountList() {
+function AccountList({ closed = false }: { closed?: boolean }) {
   const money = useMoney();
   const incomplete = useIncompleteFigures();
+  const accounts = money.accounts.filter((account) => isOpen(account) !== closed);
+  if (!accounts.length) return <p className="mon-hint">All your accounts are closed.</p>;
   return (
     <ul className="mon-account-list">
-      {money.accounts.map((account) => {
+      {accounts.map((account) => {
         const Icon = ACCOUNT_ICONS[account.type as keyof typeof ACCOUNT_ICONS] ?? Landmark;
         return (
           <li key={account.id}>
@@ -86,7 +104,11 @@ function AccountList() {
             </span>
             <div>
               <Link href={`/money/a/${encodeRef(account.id)}`}>{account.label}</Link>
-              <p>{account.type.charAt(0).toUpperCase() + account.type.slice(1)}</p>
+              <p>
+                {account.closed
+                  ? closedText(account)
+                  : account.type.charAt(0).toUpperCase() + account.type.slice(1)}
+              </p>
             </div>
             {incomplete.balances ? (
               <WithheldBalance />
@@ -144,6 +166,17 @@ function Worth({ currency }: { currency: string }) {
               .
             </p>
           )}
+          {(history.left ?? []).length > 0 && (
+            <p className="mon-hint">
+              {(history.left ?? [])
+                .map(
+                  (row) =>
+                    `${row.label} is counted until it closed, ${dayText(row.date, money.today)}`,
+                )
+                .join(". ")}
+              .
+            </p>
+          )}
         </>
       )}
     </>
@@ -152,7 +185,9 @@ function Worth({ currency }: { currency: string }) {
 
 /** Everything held and owed, in one currency at a time. */
 export function WorthPanel({ currency }: { currency: string }) {
-  const several = useMoney().accounts.some((account) => account.currency !== currency);
+  const several = useMoney().accounts.some(
+    (account) => isOpen(account) && account.currency !== currency,
+  );
   return (
     <Card title={several ? `Net worth in ${currency}` : "Net worth"}>
       <Worth currency={currency} />
@@ -183,8 +218,10 @@ function Spending({ currency }: { currency: string }) {
             <Sum value={pace.spent} />
           </p>
           <p className="mon-hint">
-            {!pace.comparable
-              ? `Nothing recorded in ${names[1]} to compare with yet.`
+            {pace.recorded !== "all"
+              ? pace.since && pace.since < month
+                ? recordsStartText(pace.recorded, pace.since, "the same days last month")
+                : `Nothing recorded in ${names[1]} to compare with yet.`
               : change === 0
                 ? `The same as this point in ${names[1]}`
                 : `${text(size(pace.change))} ${change > 0 ? "more" : "less"} than this point in ${names[1]}`}
@@ -261,11 +298,15 @@ function TopCategories({ currency }: { currency: string }) {
   const { transactions, categories, today } = useMoney();
   const month = today.slice(0, 7);
   const before = monthName(shiftMonth(month, -1));
-  const rows = useMemo(() => {
+  const { rows, comparable } = useMemo(() => {
     try {
-      return categoryChanges(reportRows(transactions, categories, currency, true), currency, today);
+      const all = reportRows(transactions, categories, currency, true);
+      return {
+        rows: categoryChanges(all, currency, today),
+        comparable: recordedLastMonth(all, today).recorded === "all",
+      };
     } catch {
-      return undefined;
+      return {};
     }
   }, [transactions, categories, currency, today]);
   const largest = Math.max(1, ...(rows ?? []).map((row) => row.spent.minor));
@@ -293,13 +334,15 @@ function TopCategories({ currency }: { currency: string }) {
                   <div className="mon-bar-track" aria-hidden="true">
                     <span style={{ width: `${(row.spent.minor / largest) * 100}%` }} />
                   </div>
-                  <p className="mon-hint">
-                    {row.change.minor === 0
-                      ? `Same as this point in ${before}`
-                      : row.previous.minor === 0
-                        ? `None by this point in ${before}`
-                        : `${text(size(row.change))} ${row.change.minor > 0 ? "more" : "less"} than this point in ${before}`}
-                  </p>
+                  {comparable && (
+                    <p className="mon-hint">
+                      {row.change.minor === 0
+                        ? `Same as this point in ${before}`
+                        : row.previous.minor === 0
+                          ? `None by this point in ${before}`
+                          : `${text(size(row.change))} ${row.change.minor > 0 ? "more" : "less"} than this point in ${before}`}
+                    </p>
+                  )}
                 </div>
               </li>
             );
@@ -318,8 +361,8 @@ export function OverviewScreen() {
   const [chosen, setChosen] = useState<string>();
   const currency = chosen && currencies.includes(chosen) ? chosen : currencies[0];
   const recurring = useMemo(
-    () => recurringPayments(money.transactions, money.today),
-    [money.transactions, money.today],
+    () => recurringPayments(inOpenAccounts(money.transactions, money.accounts), money.today),
+    [money.transactions, money.accounts, money.today],
   );
   const known = new Set(money.accounts.map((account) => account.id));
   const recent = [...money.transactions]
@@ -404,7 +447,7 @@ export function OverviewScreen() {
                     );
                     return (
                       <li key={`${payment.key}-${payment.date}`}>
-                        <CategoryIcon look={categoryLook(row?.category, money.categories)} />
+                        <CategoryIcon look={paymentLook(row, money.categories)} />
                         <div>
                           <p className="mon-due-name">{payment.payee}</p>
                           <p className="mon-hint">
@@ -416,6 +459,11 @@ export function OverviewScreen() {
                                     : ""
                                 }`}
                           </p>
+                          <PriceChange
+                            payment={recurring.find(
+                              ({ key }) => payment.key === `${key}@${payment.date}`,
+                            )}
+                          />
                         </div>
                         <Sum value={payment.amount} signed={payment.amount.minor > 0} />
                       </li>
@@ -485,7 +533,7 @@ function NoAccounts() {
 export function AccountsScreen() {
   const money = useMoney();
   const [add, setAdd] = useState(false);
-  const currencies = reportCurrencies(money.accounts, []);
+  const currencies = reportCurrencies(money.accounts.filter(isOpen), []);
   return (
     <>
       <header className="mon-heading">
@@ -508,9 +556,16 @@ export function AccountsScreen() {
       <IncompleteNotice figures="balances" />
       {money.accounts.length ? (
         <div className="mon-columns">
-          <Card title="Your accounts">
-            <AccountList />
-          </Card>
+          <div className="mon-stack">
+            <Card title="Your accounts">
+              <AccountList />
+            </Card>
+            {money.accounts.some((account) => account.closed) && (
+              <Card title="Closed">
+                <AccountList closed />
+              </Card>
+            )}
+          </div>
           <div className="mon-stack">
             {currencies.map((currency) => (
               <WorthPanel key={currency} currency={currency} />

@@ -5,6 +5,12 @@ import { memo } from "react";
 import { type DrawnArea, isInArea } from "../lib/cull";
 import { linkOf } from "../lib/links";
 
+const LETTER = 7.5;
+/** A section's name, cut to its width on screen so that it doesn't run into the next one. */
+function nameWithin(name: string, width: number) {
+  const room = Math.max(3, Math.floor(width / LETTER));
+  return name.length > room ? `${name.slice(0, room - 1).trimEnd()}…` : name;
+}
 /** Section names and link marks, which stay one size on screen however far away the board is. */
 export const BoardMarks = memo(function BoardMarks({
   elements,
@@ -35,7 +41,7 @@ export const BoardMarks = memo(function BoardMarks({
                   fill="transparent"
                 />
                 <text x={x} y={y - 9 / zoom} fontSize={13 / zoom}>
-                  {frameName(e)}
+                  {nameWithin(frameName(e), width * zoom)}
                 </text>
               </g>
             )}

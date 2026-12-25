@@ -8,6 +8,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { OpenWithAccount } from "@/components/open-with-account";
 import { AppHeading } from "@/shell/app-frame";
 import type { SessionResourceGrant } from "@/shell/session/types";
+import { AskForAccess } from "@/shell/share/ask-for-access";
+import { plainFileHref } from "../../drive/lib/files/urls";
 import { countItems, dateRange } from "../lib/data/collections";
 import type { LibraryPhoto } from "../lib/data/library";
 import {
@@ -18,10 +20,10 @@ import {
   SharedLinkError,
   type SharedPhotos,
 } from "../lib/data/shared-library";
-import { photosFolder } from "../lib/data/shared-link";
+import { documentOf, photosFolder } from "../lib/data/shared-link";
 import { usePhotos } from "../state/photos-context";
 import { DensityControl, useDensity } from "./collections";
-import { downloadPhoto, fileName } from "./lightbox";
+import { downloadPhoto, fileName } from "./download";
 import { MediaSourceProvider } from "./media-source";
 import { PhotoGrid } from "./photo-grid";
 import { PhotoFacts } from "./photo-info";
@@ -89,6 +91,7 @@ function Waiting({
   kind: Kind;
   shared: ReturnType<typeof useShared>;
 }) {
+  const { session } = usePhotos();
   const { host } = new URL(url);
   const noun = NOUN[kind];
   const home = (
@@ -129,7 +132,14 @@ function Waiting({
         icon={<Lock size={24} />}
         title={`You can't open this ${noun}`}
         body="Ask the person who sent the link to share it with your account."
-        primaryAction={home}
+        primaryAction={
+          <>
+            {reason === "denied" && (
+              <AskForAccess session={session} url={documentOf(url)} viewOnly />
+            )}
+            {home}
+          </>
+        }
       />
     );
   if (reason === "unreachable")
@@ -139,6 +149,19 @@ function Waiting({
         title={`Couldn't reach ${host}`}
         body="The server may be offline, or may not allow other sites to read from it."
         primaryAction={<Button onClick={shared.retry}>Try again</Button>}
+      />
+    );
+  if (reason === "other")
+    return (
+      <EmptyState
+        icon={<Images size={24} />}
+        title={`This isn't ${kind === "albums" ? "an album" : "a photo"} from Photos`}
+        body="The link leads to something that Photos can't open."
+        primaryAction={
+          <Button asChild>
+            <Link href={plainFileHref(url)}>Open in Drive</Link>
+          </Button>
+        }
       />
     );
   return (

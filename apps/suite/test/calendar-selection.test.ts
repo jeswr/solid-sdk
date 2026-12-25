@@ -2,7 +2,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { type CalendarEvent, calendarIO } from "../src/apps/calendar/lib/model";
 import { deletedText, deleteEvent } from "../src/apps/calendar/state/deletion";
-import { newEventHref, occurrenceSource } from "../src/apps/calendar/state/editing";
+import { accountHolding, newEventHref, occurrenceSource } from "../src/apps/calendar/state/editing";
+import type { EventWrite } from "../src/apps/calendar/state/repository";
 import {
   entrySource,
   isSelected,
@@ -13,6 +14,7 @@ import type { CalendarInfo, Occurrence } from "../src/apps/calendar/state/view";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
 import { encodeRef } from "../src/lib/refs";
+import { aclBody, OWNER, PUBLIC, ROOT, wacPod } from "./drive-wac-pod";
 
 const NOW = Date.UTC(2026, 10, 1, 12);
 const work: CalendarInfo = {
@@ -110,6 +112,15 @@ describe("the open event in the address", () => {
   });
 });
 
+it("uses the account of the person whose calendar holds an event, else the reader's own", async () => {
+  const mine = await account();
+  const theirs = { ...mine, storageUrl: "https://alice.example/calendar/" };
+  const shared = { host: "alice.example", canEdit: true, account: theirs, reader: theirs };
+  const team = { ...work, container: "https://alice.example/calendar/team/", shared };
+  expect(accountHolding(mine, [work, team], `${team.container}a.ttl`)).toBe(theirs);
+  expect(accountHolding(mine, [work, team], url)).toBe(mine);
+  expect(accountHolding(mine, [work, team], `${DEMO_ROOT}notes/a.ttl`)).toBe(mine);
+});
 it("builds the address of the editor on a new event", () => {
   expect(newEventHref({ start: "2026-11-02" }, "/calendar/week?d=2026-11-02")).toBe(
     "/calendar/e/new?start=2026-11-02&return=%2Fcalendar%2Fweek%3Fd%3D2026-11-02",
@@ -125,6 +136,14 @@ it("builds the address of the editor on a new event", () => {
 });
 
 describe("the stored event behind an occurrence", () => {
+  it("is read again for a series that was deleted from here and put back", async () => {
+    const pod = await account();
+    await calendarIO(pod.fetch, pod.storageUrl).saveEvent(url, weekly, { create: true });
+    const gone = { kind: "delete", url, etag: '"1"' } as const;
+    const of = (writes: EventWrite[]) => occurrenceSource(pod, [work], writes, occurrence(weekly));
+    expect((await of([{ ...gone, confirmation: { etag: null } }])).data.name).toBe("Plan");
+    await expect(of([gone])).rejects.toThrow("no longer here");
+  });
   it("is the occurrence itself unless it repeats", async () => {
     const pod = { ...(await account()), fetch: vi.fn() };
     expect((await occurrenceSource(pod, [work], [], occurrence(single))).data.name).toBe("Plan");
@@ -166,41 +185,174 @@ describe("deleting and undoing", () => {
     const via = mutations(pod);
     const undo = await deleteEvent(pod, via, source, single.start, "all", zone);
     expect((await pod.fetch(url)).status).toBe(404);
-    await undo();
+    await undo?.();
     expect(await (await pod.fetch(url)).text()).toBe(body);
     expect(via.create).not.toHaveBeenCalled();
     // Something new at the address is not overwritten.
-    await expect(undo()).rejects.toMatchObject({ status: 412 });
+    await expect(undo?.()).rejects.toMatchObject({ status: 412 });
+  });
+  /** An event only its owner may read, in a calendar folder everyone may read. */
+  async function narrowerEvent() {
+    const wac = await wacPod();
+    const at = `${PUBLIC}clinic.ttl`;
+    wac.policies.set(`${PUBLIC}.policy`, await aclBody(PUBLIC, true));
+    await wac.fetch(at, {
+      method: "PUT",
+      headers: { "content-type": "text/turtle" },
+      body: "secret contents",
+    });
+    const rules = await aclBody(at);
+    wac.policies.set(`${at}.policy`, rules);
+    const owner = { webId: OWNER, storageUrl: ROOT, fetch: wac.fetch };
+    const via = {
+      ...mutations(owner),
+      resolve: async () => '"1"',
+      delete: vi.fn(async (gone: string) => {
+        await wac.fetch(gone, { method: "DELETE" });
+      }),
+    };
+    const source = { url: at, etag: '"1"', data: single };
+    const undo = await deleteEvent(owner, via, source, single.start, "all", zone);
+    return { wac, at, rules, undo };
+  }
+  it("puts an event back with the access rules of its own that it had", async () => {
+    const { wac, at, rules, undo } = await narrowerEvent();
+    expect((await wac.pod.fetch(at)).status).toBe(404);
+    wac.audit();
+    await undo?.();
+    expect(await (await wac.pod.fetch(at)).text()).toBe("secret contents");
+    expect(wac.policies.get(`${at}.policy`)).toBe(rules);
+    expect((await wac.anonymous(at)).status).toBe(403);
+    // Not even between two requests could anyone else read it.
+    expect(wac.exposures).toEqual([]);
+  });
+  it("restores access on a pod that sends no version with a write", async () => {
+    const { wac, at, rules, undo } = await narrowerEvent();
+    wac.intercept(async (to, init) => {
+      if (init?.method !== "PUT" || to !== at) return undefined;
+      const { status } = await wac.pod.fetch(to, init);
+      return new Response(null, { status });
+    });
+    await undo?.();
+    expect(await (await wac.pod.fetch(at)).text()).toBe("secret contents");
+    expect(wac.policies.get(`${at}.policy`)).toBe(rules);
+  });
+  it("leaves nothing behind when the access rules can't be put back", async () => {
+    for (const refuse of ["PUT", "GET"]) {
+      const { wac, at, undo } = await narrowerEvent();
+      wac.audit();
+      wac.intercept(async (to, init) =>
+        to.endsWith(".policy") && (init?.method ?? "GET") === refuse
+          ? new Response(null, { status: refuse === "PUT" ? 403 : 404 })
+          : undefined,
+      );
+      await expect(undo?.()).rejects.toThrow(refuse === "PUT" ? "403" : "access was not restored");
+      expect((await wac.pod.fetch(at)).status).toBe(404);
+      expect(wac.exposures).toEqual([]);
+    }
   });
   it.each([
-    ["the document cannot be read", async () => new Response(null, { status: 503 })],
+    ["the pod does not answer", async () => new Response(null, { status: 503 })],
+    ["the pod names no access rules", async () => new Response("", { status: 200 })],
     [
-      "the device is offline",
+      "the network is down",
       async () => {
         throw new TypeError("network");
       },
     ],
-  ])("recreates the event when %s", async (_, read) => {
+  ])("offers no undo when who could see the event is not known: %s", async (_, read) => {
     const pod = await account();
     const io = calendarIO(pod.fetch, pod.storageUrl);
     const etag = (await io.saveEvent(url, single, { create: true })) as string;
     const via = { ...mutations(pod), resolve: vi.fn(async () => etag) };
     const source = { url, etag, data: single };
     const blocked = { ...pod, fetch: read as typeof pod.fetch };
-    const undo = await deleteEvent(blocked, via, source, single.start, "all", zone);
+    expect(await deleteEvent(blocked, via, source, single.start, "all", zone)).toBeUndefined();
     expect((await pod.fetch(url)).status).toBe(404);
-    await undo();
+    expect(via.create).not.toHaveBeenCalled();
+  });
+  it("says so when neither the access rules nor the empty event can be put away", async () => {
+    const { wac, at, undo } = await narrowerEvent();
+    wac.intercept(async (to, init) => {
+      if (to.endsWith(".policy") && init?.method === "PUT")
+        return new Response(null, { status: 403 });
+      if (init?.method === "DELETE") throw new TypeError("network");
+      return undefined;
+    });
+    await expect(undo?.()).rejects.toThrow("403");
+    // What is left says nothing.
+    expect(await (await wac.pod.fetch(at)).text()).toBe("");
+  });
+  it.each([
+    ["the event", (to: string) => !to.endsWith(".acl"), 503],
+    ["the event, which has just gone", (to: string) => !to.endsWith(".acl"), 404],
+    ["its access rules", (to: string) => to.endsWith(".acl"), 403],
+  ])("offers no undo when it can't read %s", async (_, refused, status) => {
+    const pod = await account();
+    const etag = (await calendarIO(pod.fetch, pod.storageUrl).saveEvent(url, single, {
+      create: true,
+    })) as string;
+    const via = { ...mutations(pod), resolve: async () => etag };
+    const blocked = {
+      ...pod,
+      fetch: (async (input, init) =>
+        (init?.method ?? "GET") === "GET" && refused(String(input))
+          ? new Response(null, { status })
+          : pod.fetch(input, init)) as typeof pod.fetch,
+    };
+    const source = { url, etag, data: single };
+    expect(await deleteEvent(blocked, via, source, single.start, "all", zone)).toBeUndefined();
+    expect((await pod.fetch(url)).status).toBe(404);
+  });
+  it("asks nothing about access in another person's calendar, and offers no undo", async () => {
+    const pod = await account();
+    const via = { ...mutations(pod), resolve: async () => '"1"', delete: vi.fn(async () => {}) };
+    const fetch = vi.fn();
+    const source = { url, etag: '"1"', data: single };
+    expect(
+      await deleteEvent({ ...pod, fetch }, via, source, single.start, "all", zone, {
+        shared: true,
+      }),
+    ).toBeUndefined();
+    expect(via.delete).toHaveBeenCalledWith(url, '"1"');
+    expect(fetch).not.toHaveBeenCalled();
+  });
+  it("takes a deletion that is still waiting back, and says when it is too late", async () => {
+    const pod = await account();
+    const offline = { ...pod, fetch: vi.fn(async () => Promise.reject(new TypeError("network"))) };
+    const withdraw = vi.fn().mockReturnValueOnce(true).mockReturnValue(false);
+    const via = {
+      ...mutations(pod),
+      resolve: async () => '"1"',
+      delete: vi.fn(async () => {}),
+      withdrawal: () => withdraw,
+    };
+    const source = { url, etag: '"1"', data: single };
+    const undo = await deleteEvent(offline, via, source, single.start, "all", zone);
+    await undo?.();
+    await expect(undo?.()).rejects.toThrow("already deleted");
+    expect(via.create).not.toHaveBeenCalled();
+  });
+  it("makes an event again that was still waiting to be created", async () => {
+    const pod = await account();
+    const via = { ...mutations(pod), resolve: async () => "", delete: vi.fn(async () => {}) };
+    const source = { url, etag: null, data: single };
+    await (await deleteEvent(pod, via, source, single.start, "all", zone))?.();
     expect(via.create).toHaveBeenCalledWith(url, single);
-    expect((await pod.fetch(url)).status).toBe(200);
   });
   it("assumes Turtle when the server does not name the format", async () => {
     const pod = await account();
     const seen: RequestInit[] = [];
     const bare = {
       ...pod,
-      fetch: (async (_input, init = {}) => {
+      fetch: (async (input, init = {}) => {
+        const request = new Request(input, init);
+        if (request.url.endsWith(".acl")) return new Response(null, { status: 404 });
         seen.push(init);
-        const response = new Response(new Uint8Array([60]), { status: 200 });
+        const response = new Response(new Uint8Array([60]), {
+          status: 200,
+          headers: { Link: `<${url}.acl>; rel="acl"` },
+        });
         response.headers.delete("content-type");
         return response;
       }) as typeof pod.fetch,
@@ -211,7 +363,7 @@ describe("deleting and undoing", () => {
       delete: vi.fn(async () => undefined),
     };
     const source = { url, etag: '"1"', data: single };
-    await (await deleteEvent(bare, via, source, single.start, "all", zone))();
+    await (await deleteEvent(bare, via, source, single.start, "all", zone))?.();
     expect(new Headers(seen.at(-1)?.headers).get("content-type")).toBe("text/turtle");
     expect(new Headers(seen.at(-1)?.headers).get("if-none-match")).toBe("*");
   });
@@ -223,7 +375,7 @@ describe("deleting and undoing", () => {
     const at = new Date("2026-11-09T10:00Z");
     const undo = await deleteEvent(pod, via, { url, etag, data: weekly }, at, "this", zone);
     expect((await io.loadEvent(url))?.data.recurrence?.exceptDate).toEqual([at]);
-    await undo();
+    await undo?.();
     expect((await io.loadEvent(url))?.data.recurrence?.exceptDate ?? []).toEqual([]);
   });
 });

@@ -405,6 +405,59 @@ describe("moving a transfer to another month", () => {
     expect(writes).toHaveLength(1);
   });
 
+  it("a second try takes along what another app said since the first, about either copy", async () => {
+    const f = await setup();
+    const { debit, credit } = await moved(f);
+    await f.inject(NOV, extras({ debit, credit }));
+    const tried = new Map();
+    const change = edit(f, { date: "2026-12-02" });
+    let once = true;
+    const racing = intercept(f.client, async (url, init) => {
+      if (once && init?.method === "PUT" && url.endsWith(NOV)) {
+        once = false;
+        await f.inject(NOV, `<${debit.id}> <${SCHEMA}orderNumber> "ORD-9" .`);
+      }
+      return undefined;
+    });
+    await expect(updateTransfer(racing, debit, credit, change, tried)).rejects.toThrow(
+      "the old copy may still be there",
+    );
+    // Somebody writes to the new month just then: the old copy stays until all of it is there.
+    let busy = true;
+    const crossing = intercept(f.client, async (url, init) => {
+      if (busy && init?.method === "PUT" && url.endsWith(DEC)) {
+        busy = false;
+        await f.inject(DEC, `<${f.month(DEC)}#other> <${SCHEMA}name> "Other" .`);
+      }
+      return undefined;
+    });
+    await expect(updateTransfer(crossing, debit, credit, change, tried)).rejects.toThrow();
+    expect((await f.text(NOV)).join()).toContain("ORD-9");
+    // Its first answer is lost, and the resend refused: what matters is that it is all there.
+    const { client, writes } = recording(losingAnswers(f.client));
+    await updateTransfer(client, debit, credit, change, tried);
+    expect(writes.map(({ month }) => month)).toEqual([DEC, NOV]);
+    // The order number used to go with the old copy.
+    const said = (await f.text(DEC)).join("\n");
+    for (const words of ["ORD-7", "ORD-9", "Green Lane", "isRelatedTo"])
+      expect(said.split(words)).toHaveLength(2);
+    expect(said).not.toContain(NOV);
+    expect(await f.rows()).toHaveLength(2);
+    expect(await f.balances()).toEqual(["50", "150", "100", "100", "100"]);
+
+    // The new copy makes way for a changed edit, and what was said about it meanwhile stays.
+    const g = await setup();
+    const pair = await moved(g);
+    const again = new Map();
+    await expect(
+      updateTransfer(failing(g.client, NOV), pair.debit, pair.credit, change, again),
+    ).rejects.toThrow();
+    await g.inject(DEC, `<${g.month(DEC)}#move-debit> <${SCHEMA}orderNumber> "ORD-9" .`);
+    await updateTransfer(g.client, pair.debit, pair.credit, { ...change, amount: "60" }, again);
+    expect((await g.text(DEC)).join("\n").split("ORD-9")).toHaveLength(2);
+    expect(await g.balances()).toEqual(["40", "160", "100", "100", "100"]);
+  });
+
   it("finishes a stopped move whatever the second try says", async () => {
     const attempt = async (...changes: Partial<TransferEdit>[]) => {
       const f = await setup();

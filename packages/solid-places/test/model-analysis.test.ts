@@ -2,6 +2,7 @@
 import { expect, it } from "vitest";
 import {
   dayBounds,
+  directionLinks,
   groupByDay,
   historyDays,
   mapLinks,
@@ -125,6 +126,15 @@ it("builds only coordinate-based OSM links", () => {
   expect(mapLinks(90, 180).embed).toContain("180%2C90");
   expect(() => mapLinks(NaN, 0)).toThrow();
   expect(() => mapLinks(0, 181)).toThrow();
+});
+it("links to directions with the position and nothing else", () => {
+  expect(directionLinks(51.0543, -3.72051234567)).toEqual({
+    openStreetMap: "https://www.openstreetmap.org/directions?to=51.0543%2C-3.720512",
+    google: "https://www.google.com/maps/dir/?api=1&destination=51.0543%2C-3.720512",
+    apple: "https://maps.apple.com/?daddr=51.0543%2C-3.720512",
+  });
+  expect(directionLinks(1e-9, 0).apple).toBe("https://maps.apple.com/?daddr=0%2C0");
+  expect(() => directionLinks(91, 0)).toThrow("Invalid map coordinates");
 });
 it("keeps the latest visit independent of input order and includes instantaneous check-ins", () => {
   const earlier = {

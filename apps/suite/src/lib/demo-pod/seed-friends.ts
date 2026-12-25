@@ -1,36 +1,12 @@
 // AUTHORED-BY Claude Sonnet 5.5
-import { NS } from "@jeswr/suite-vocab";
-import {
-  LiteralFrom,
-  NamedNodeAs,
-  NamedNodeFrom,
-  OptionalAs,
-  SetFrom,
-  TermWrapper,
-} from "@rdfjs/wrapper";
-import { DataFactory, Store, Writer } from "n3";
+import { buildDocument } from "@/apps/docs/lib/model/document";
+import { serializeTurtle } from "@/apps/docs/lib/model/rdf-io";
 import { serializeWorkbook, workbookLayout } from "@/apps/sheets/lib/model/rdf";
 import { serializeSnapshot } from "@/apps/sheets/lib/model/snapshot";
 import { serialize } from "@/apps/tasks/lib/model/rdf";
 import { createTracker } from "@/apps/tasks/lib/model/tracker";
 import { FRIENDS_ROOT } from "./constants";
 import type { DemoSeedFile } from "./pod";
-
-const SCHEMA_NAME = "https://schema.org/name";
-
-async function turtle(subject: string, type: string, name: string): Promise<string> {
-  const dataset = new Store();
-  const node = new TermWrapper(subject, dataset, DataFactory);
-  SetFrom.subjectPredicate(node, `${NS.RDF}type`, NamedNodeAs.string, NamedNodeFrom.string).add(
-    type,
-  );
-  OptionalAs.object(node, SCHEMA_NAME, name, LiteralFrom.string);
-  const writer = new Writer({ format: "text/turtle" });
-  writer.addQuads([...dataset]);
-  return new Promise<string>((resolve, reject) =>
-    writer.end((error, value) => (error ? reject(error) : resolve(value))),
-  );
-}
 
 /**
  * The fictional friends' pod ({@link FRIENDS_ROOT}): the resources that the demo user's inbox
@@ -51,7 +27,14 @@ export async function seedFriendsPod(now: number): Promise<DemoSeedFile[]> {
   const files: DemoSeedFile[] = [
     file(
       "docs/launch.ttl",
-      await turtle(`${root}docs/launch.ttl#it`, `${NS.POD_DOCS}Document`, "Launch plan"),
+      await serializeTurtle(
+        buildDocument(`${root}docs/launch.ttl`, {
+          title: "Launch plan",
+          body: "<h2>Before the launch</h2><ul><li><p>Read every page aloud once</p></li><li><p>Ask two people who have never seen it to try it</p></li></ul><h2>On the day</h2><p>Open it together at ten, and keep the afternoon free for questions.</p>",
+          creator: friend,
+          now: new Date(now),
+        }),
+      ),
     ),
   ];
   const tracker = createTracker(

@@ -1,6 +1,9 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 
+// First, so that every component's own styles come after these and win. Next may put a component's
+// styles in one file with others, and that file loads where the first of them is imported.
+import "./globals.css";
 import { INSTALL_PROMPT_BOOT_SCRIPT } from "@jeswr/suite-sdk/pwa-boot";
 import { onest, sourceCode, sourceSerif } from "@jeswr/suite-ui/fonts";
 import { oklchToHex, tokens } from "@jeswr/suite-ui/tokens";
@@ -8,9 +11,9 @@ import type { Metadata, Viewport } from "next";
 import { NativeStartupGate } from "@/components/native-startup-gate";
 import { SkipLink } from "@/shell/i18n";
 import { suiteEnv } from "@/shell/lib/env";
+import { FIRST_VISIT_BOOT_SCRIPT } from "@/shell/lib/first-visit-boot";
 import { LOCALE_BOOT_SCRIPT } from "@/shell/lib/locale-boot";
 import { Providers } from "./providers";
-import "./globals.css";
 import "@/shell/phone/phone.css";
 
 const background = tokens.find((token) => token.name === "--background");
@@ -54,6 +57,9 @@ const LOCALE_BOOT = { __html: LOCALE_BOOT_SCRIPT };
  */
 // biome-ignore lint/style/useNamingConvention: React's raw-HTML prop shape.
 const INSTALL_PROMPT_BOOT = { __html: INSTALL_PROMPT_BOOT_SCRIPT };
+/** Web only: the phone app opens on its own start screen. */
+// biome-ignore lint/style/useNamingConvention: React's raw-HTML prop shape.
+const FIRST_VISIT_BOOT = { __html: FIRST_VISIT_BOOT_SCRIPT };
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   const app = (
     <Providers environment={suiteEnv()}>
@@ -74,6 +80,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <head>
         {/* biome-ignore lint/security/noDangerouslySetInnerHtml: a constant script from suite-i18n, no user input. */}
         <script dangerouslySetInnerHTML={LOCALE_BOOT} />
+        {native ? null : (
+          // biome-ignore lint/security/noDangerouslySetInnerHtml: a constant script, no user input.
+          <script dangerouslySetInnerHTML={FIRST_VISIT_BOOT} />
+        )}
         {native ? null : (
           // biome-ignore lint/security/noDangerouslySetInnerHtml: a constant script from suite-sdk, no user input.
           <script dangerouslySetInnerHTML={INSTALL_PROMPT_BOOT} />

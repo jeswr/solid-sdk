@@ -11,6 +11,7 @@ import { useSuiteEnvironment } from "../environment";
 import { LegacyBanner } from "../legacy/banner";
 import { demoCapabilitiesWith } from "../lib/settings-capabilities";
 import { useAccounts } from "../session/accounts-provider";
+import { accessRequestsOn } from "../share/requests-on";
 import { ShellLink } from "../shell-link";
 import { SuiteShell } from "../suite-shell";
 import { AutosaveStatus } from "./preferences";
@@ -25,7 +26,11 @@ export function SettingsLayout({ children }: { children: ReactNode }) {
   const page = settingsPages.find(({ href }) => pathname === href)?.label;
   return (
     <CapabilityProvider
-      capabilities={active?.kind === "demo" ? demoCapabilitiesWith(env.SUITE_TEST_CAPS) : {}}
+      capabilities={
+        active?.kind === "demo"
+          ? demoCapabilitiesWith({ accessRequests: accessRequestsOn({}), ...env.SUITE_TEST_CAPS })
+          : { accessRequests: accessRequestsOn({}) }
+      }
     >
       <SuiteShell
         app="home"
@@ -34,7 +39,7 @@ export function SettingsLayout({ children }: { children: ReactNode }) {
           label: t("settings.sections"),
           brand: (
             <>
-              <Settings size={24} aria-hidden="true" />
+              <Settings size={24} className="settings-brand" aria-hidden="true" />
               {t("settings.title")}
             </>
           ),
@@ -56,7 +61,7 @@ export function SettingsLayout({ children }: { children: ReactNode }) {
           {/* Below 1024px the sidebar is a drawer, so the page itself says there is more. */}
           {index ? null : (
             <ShellLink href="/settings" className="settings-all">
-              <ChevronLeft size={18} aria-hidden="true" />
+              <ChevronLeft size={18} className="suite-rtl-mirror" aria-hidden="true" />
               All settings
             </ShellLink>
           )}

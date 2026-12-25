@@ -1,27 +1,20 @@
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { startTestSiteServer } from '../../test-site/server';
-import { chromiumChannel } from '../fixtures';
+import { chromiumChannel, extensionDir } from '../fixtures';
 import { startCSSServer } from './css-server';
-
-// This package is `"type": "module"`; Playwright loads this file as ESM, where `__dirname`
-// is not defined. Derive it from `import.meta.url`.
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const TEST_SITE_PORT = 8080;
 const APP_SITE_PORT = 8081;
 
 async function discoverExtensionId(): Promise<string> {
-  const extPath = path.resolve(__dirname, '../../dist');
   const ctx = await chromium.launchPersistentContext('', {
     ...chromiumChannel,
     headless: true,
     args: [
       '--disable-crash-reporter',
       '--disable-breakpad',
-      `--disable-extensions-except=${extPath}`,
-      `--load-extension=${extPath}`,
+      `--disable-extensions-except=${extensionDir}`,
+      `--load-extension=${extensionDir}`,
     ],
   });
   let sw = ctx.serviceWorkers()[0];

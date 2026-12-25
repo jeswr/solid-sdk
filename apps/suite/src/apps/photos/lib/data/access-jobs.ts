@@ -1,9 +1,11 @@
 // AUTHORED-BY Claude Opus 5.6
 import { addGrant } from "@jeswr/pod-access/roles";
+import { FOLLOWED_FULL } from "@jeswr/suite-groups";
 import type { PodSession } from "@/lib/session/pod-session";
+import { wacView } from "@/lib/wac-view";
 import { groupDirectory } from "../../../../shell/groups/client";
 import type { PhotoStorage } from "../model";
-import { endAccess, has, type Principal, sharedWith, union } from "./access";
+import { endAccess, has, type Principal, sharedFromHere, sharedWith, union } from "./access";
 import { shareAddedPhotos } from "./album-groups";
 import { listAlbums, type StoredAlbum } from "./albums";
 import { giveAccess, libraryFiles, type NewShare, photoFiles } from "./photo-access";
@@ -65,6 +67,10 @@ export interface JobResult {
   readonly forgotten?: number;
   /** Photos that came back open to only some of the people who could open them. */
   readonly partly?: number;
+  /** Photos that came back open to everyone who could open them. */
+  readonly open?: number;
+  /** Groups were given nothing more: no more of their access can be kept track of. */
+  readonly full?: boolean;
 }
 /** An album whose photos or people can't be read, so nothing that depends on it is decided. */
 export class UnreadableAlbumError extends Error {
@@ -109,12 +115,12 @@ export async function sharingAlbums(
   );
   const read = await collect([...holding.keys()], async (url) => {
     const { name, members } = holding.get(url) as StoredAlbum;
-    return [{ url, name, members: new Set(members), who: await sharedWith(session, url) }];
+    return [{ url, name, members: new Set(members), who: await sharedFromHere(session, url) }];
   });
   for (const { url, error } of read.failures)
     throw new UnreadableAlbumError((holding.get(url) as StoredAlbum).name, error);
   for (const { url, error } of failures) {
-    const open = await sharedWith(session, url).catch((unknown: unknown) => {
+    const open = await sharedFromHere(session, url).catch((unknown: unknown) => {
       throw new UnreadableAlbumError(fileName(url), unknown);
     });
     if (who ? who.some((one) => has(open, one)) : open.length)
@@ -161,13 +167,47 @@ async function closeFile(session: PodSession, file: string, who: readonly Princi
     who.filter((one) => has(open, one)),
   );
 }
+/**
+ * Drops the records of access that groups had through an album, once the server has confirmed
+ * that it is gone. A record that stays changes nobody's access, so a failure here is no failure.
+ */
+async function forgetGroups(
+  session: PodSession,
+  match: (group: string, url: string) => boolean,
+  any: boolean,
+) {
+  if (any)
+    await groupDirectory(session)
+      .then((directory) => directory.forget(match))
+      .catch(() => {});
+}
+/** Photos that are gone for good need no record of the groups that could open them. */
+export async function forgetPurged(
+  { session, io }: Pick<JobContext, "session" | "io">,
+  items: readonly string[],
+): Promise<void> {
+  const files = new Set(
+    items.flatMap((item) => {
+      const id =
+        photoFiles(io.root, item, { contentUrl: "" }).length && fileName(item).slice(0, -4);
+      return id
+        ? ["items", "originals", "thumbs"].map((folder) => `${io.root}${folder}/${id}.`)
+        : [];
+    }),
+  );
+  await forgetGroups(
+    session,
+    (_group, url) => files.has(url.slice(0, url.lastIndexOf(".") + 1)),
+    files.size > 0,
+  );
+}
 async function close(
   job: Extract<AccessJob, { op: "close" }>,
   context: JobContext,
 ): Promise<JobResult> {
   const { session, io } = context;
   const photo = job.refs.length === 1 && documentOf(job.refs[0] as string) === job.target;
-  const onTarget = await sharedWith(session, job.target);
+  const onTarget = await sharedFromHere(session, job.target);
   // The photo's own access was not removed after all.
   const who = photo ? job.who.filter((one) => !has(onTarget, one)) : job.who;
   if (!who.length) return DONE;
@@ -217,11 +257,16 @@ async function close(
     const files = closing.flatMap(({ ref, who: leaving }) =>
       filesOf(documentOf(ref)).map((file) => ({ file, who: leaving })),
     );
+    const closed = new Set<string>();
     failed = await work(
       files,
       (done) => context.progress(done, files.length),
-      ({ file, who: leaving }) => closeFile(session, file, leaving),
+      async ({ file, who: leaving }) => {
+        await closeFile(session, file, leaving);
+        for (const one of leaving) if (one.type === "group") closed.add(`${one.id} ${file}`);
+      },
     );
+    await forgetGroups(session, (group, url) => closed.has(`${group} ${url}`), closed.size > 0);
     for (const { ref, who: leaving } of closing) {
       const before = context.sealed.get(ref);
       if (before?.length)
@@ -268,7 +313,7 @@ async function grant(
         [...files],
         { agent, role: "viewer", inherited: false, source: "" },
         {
-          fetch: session.fetch,
+          fetch: wacView(session.fetch, session.storageUrl),
           root: session.storageUrl,
           webId: session.webId,
           model: "wac",
@@ -300,7 +345,7 @@ async function open(
   context: JobContext,
 ): Promise<JobResult> {
   const { session, io } = context;
-  const now = await sharedWith(session, job.target);
+  const now = await sharedFromHere(session, job.target);
   const who = now.filter((one) =>
     job.groups ? one.type === "group" : !job.who || has(job.who, one),
   );
@@ -316,6 +361,7 @@ async function open(
   const people = who.filter(({ type }) => type !== "group");
   if (people.length)
     failed += await grant(context, files, people, (done) => context.progress(done, files.length));
+  let full = false;
   if (people.length < who.length) {
     const readable = new Set(failures.map(({ url }) => url));
     const shared = refs.filter((ref) => !readable.has(documentOf(ref)));
@@ -323,13 +369,14 @@ async function open(
     for (let at = 0; at < shared.length; at += GROUP_BATCH) {
       try {
         await shareAddedPhotos(directory, io, job.target, shared.slice(at, at + GROUP_BATCH));
-      } catch {
+      } catch (error) {
         failed += 1;
+        full ||= error instanceof Error && error.message === FOLLOWED_FULL;
       }
       context.progress(Math.min(shared.length, at + GROUP_BATCH), shared.length);
     }
   }
-  return { ...DONE, failed };
+  return { ...DONE, failed, ...(full ? { full } : {}) };
 }
 async function seal(refs: readonly string[], context: JobContext): Promise<JobResult> {
   const { session, io } = context;
@@ -348,7 +395,7 @@ async function seal(refs: readonly string[], context: JobContext): Promise<JobRe
       files,
       () => {},
       async ({ ref, file }) => {
-        const who = await sharedWith(session, file);
+        const who = await sharedFromHere(session, file);
         if (!who.length) return;
         found.set(ref, union(found.get(ref) ?? [], who));
         open.push({ file, who });
@@ -385,37 +432,31 @@ async function seal(refs: readonly string[], context: JobContext): Promise<JobRe
 async function unseal(refs: readonly string[], context: JobContext): Promise<JobResult> {
   const wanted = new Set(refs);
   const albums = await sharingAlbums(context, (members) => members.some((ref) => wanted.has(ref)));
-  const result = { failed: 0, private: 0, forgotten: 0, partly: 0 };
-  let done = 0;
+  const result = { failed: 0, private: 0, forgotten: 0, partly: 0, open: 0 };
   const emptied: string[] = [];
-  for (const ref of refs) {
+  const each = async (ref: string) => {
     const through = albums.filter((album) => album.members.has(ref));
     const before = context.sealed.get(ref);
     const who = (before ?? [])
       .filter((entry) => entry.direct || through.some((album) => has(album.who, entry.who)))
       .map((entry) => entry.who);
     const missing = union(...through.map((album) => album.who)).filter((one) => !has(who, one));
-    try {
-      if (before || missing.length) {
-        const access = await openAgain(context, ref, who, before !== undefined, through);
-        // Nothing is said of a photo that is gone again. Its record is for the next time.
-        if (access) {
-          const lost = missing.some((one) => !access.every((open) => has(open, one)));
-          const forgotten = before?.length === 0;
-          if (access.some((open) => open.length)) result.partly += lost || forgotten ? 1 : 0;
-          else {
-            result.private += lost ? 1 : 0;
-            result.forgotten += forgotten ? 1 : 0;
-          }
-          if (forgotten) emptied.push(ref);
-          else context.sealed.set(ref, undefined);
-        }
+    // Also without a record: a photo that nobody closed is still open, and that has to be said.
+    const access = await openAgain(context, ref, who, before !== undefined, through);
+    // Nothing is said of a photo that is gone again. Its record is for the next time.
+    if (access) {
+      const lost = missing.some((one) => !access.every((open) => has(open, one)));
+      const forgotten = before?.length === 0;
+      if (access.some((open) => open.length)) result[lost || forgotten ? "partly" : "open"] += 1;
+      else {
+        result.private += lost ? 1 : 0;
+        result.forgotten += forgotten ? 1 : 0;
       }
-    } catch {
-      result.failed += 1;
+      if (forgotten) emptied.push(ref);
+      else if (before) context.sealed.set(ref, undefined);
     }
-    context.progress(++done, refs.length);
-  }
+  };
+  result.failed = await work(refs, (done) => context.progress(done, refs.length), each);
   // A run that is repeated has to say it again.
   if (!result.failed) for (const ref of emptied) context.sealed.set(ref, undefined);
   return { ...DONE, ...result };
@@ -437,7 +478,7 @@ async function openAgain(
   if (failures.length || (await grant(context, files, who)))
     throw new Error("A restored photo could not be opened again");
   if (!files.length) return undefined;
-  const access = await Promise.all(files.map((file) => sharedWith(session, file)));
+  const access = await Promise.all(files.map((file) => sharedFromHere(session, file)));
   if (!sealed) return access;
   // Its files were being closed to everyone. That may have stopped halfway, so it is finished here
   // for those who can open neither the photo's document, which its sharing shows, nor an album.

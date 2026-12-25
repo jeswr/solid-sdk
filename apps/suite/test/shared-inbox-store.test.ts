@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 // AUTHORED-BY Claude Opus 5.5
 // 504-F8: one inbox read per session, superseded reads aborted, change events filtered.
 import type { SharedInboxRead } from "@jeswr/suite-sdk/shared";
@@ -8,6 +9,26 @@ const read = vi.hoisted(() => vi.fn());
 vi.mock("@jeswr/suite-sdk/shared", async (original) => ({
   ...(await original<object>()),
   readSharedInbox: read,
+}));
+
+const blocked = vi.hoisted(() => ({ list: new Set<string>(), changed: new Set<() => void>() }));
+vi.mock("../src/shell/notifications/blocked-senders", () => ({
+  createBlockedSenders: () => async () => (webId: string) => blocked.list.has(webId),
+}));
+vi.mock("../src/lib/chat-blocked", async (original) => ({
+  ...(await original<object>()),
+  onBlockedListChange: (listener: () => void) => {
+    blocked.changed.add(listener);
+    return () => blocked.changed.delete(listener);
+  },
+}));
+
+const inbox = vi.hoisted(() => ({ changed: new Set<() => void>() }));
+vi.mock("../src/lib/shared/inbox-change", () => ({
+  onInboxChange: (listener: () => void) => {
+    inbox.changed.add(listener);
+    return () => inbox.changed.delete(listener);
+  },
 }));
 
 import { INBOX_REFRESH_MS, sharedInboxStore } from "../src/lib/shared/inbox-store";
@@ -163,4 +184,38 @@ it("reloads for inbox and profile changes, throttles container revalidations, ig
   emit(ROOT);
   await vi.runAllTimersAsync();
   expect(read).toHaveBeenCalledTimes(6);
+});
+
+it("leaves out what people blocked in Chat shared, and reads again when that list changes", async () => {
+  const from = (actor?: string) => ({ url: `${INBOX}${actor}`, ...(actor ? { actor } : {}) });
+  const [bob, eve] = ["https://bob.example/#me", "https://eve.example/#me"];
+  read.mockResolvedValue({ ...ok, notifications: [from(bob), from(eve), from()] });
+  const session = makeSession({ mode: "solid", publicFetch: vi.fn() } as Partial<PodSession>);
+  const store = sharedInboxStore(session);
+  blocked.list.add(eve);
+  blocked.changed.clear();
+  const stop = store.subscribe(vi.fn());
+  await vi.runAllTimersAsync();
+  expect(store.getSnapshot()).toEqual({ ...ok, notifications: [from(bob), from()] });
+  blocked.list.clear();
+  for (const listener of blocked.changed) listener();
+  await vi.runAllTimersAsync();
+  expect(store.getSnapshot()).toMatchObject({ notifications: [{}, { actor: eve }, {}] });
+  stop();
+  expect(blocked.changed.size).toBe(0);
+});
+
+// The bell went on offering notices for a minute after they were turned on somewhere else.
+it("forgets a read, also one under way, when the inbox was turned on with nobody listening", async () => {
+  const store = sharedInboxStore(makeSession());
+  read.mockResolvedValue({ status: "none" });
+  expect((await store.current()).status).toBe("none");
+  read.mockResolvedValue(ok);
+  expect((await store.current()).status).toBe("none");
+  for (const listener of inbox.changed) listener();
+  const started = store.current();
+  for (const listener of inbox.changed) listener();
+  expect((await store.current()).status).toBe("ok");
+  await started;
+  expect((await store.current()).status).toBe("ok");
 });

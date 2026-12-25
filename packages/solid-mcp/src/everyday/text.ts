@@ -89,30 +89,23 @@ const BREAKS = new Set(
 /** Elements whose contents are never text the person wrote to be read. */
 const SKIPPED = new Set(["script", "style", "template", "noscript", "iframe", "object", "svg"]);
 
-/**
- * The readable text of a note or document body, in one pass over the input. Comments, scripts
- * and attributes are dropped; list items and ticked boxes keep a plain marker.
- */
-export function htmlToText(html: string): string {
-  const out: string[] = [];
+interface Walker {
+  /** Text between tags, from `start` up to `end` in the source. */
+  text(start: number, end: number): void;
+  tag(name: string, closing: boolean, start: number, end: number): void;
+}
+
+/** One pass over HTML, leaving out comments and elements that never hold readable text. */
+export function walkHtml(html: string, walker: Walker): void {
   let at = 0;
-  // A checklist item wraps its text in blocks of its own, which must not separate it from its box.
-  let marker = "";
   const lower = asciiLower(html);
-  const push = (value: string) => {
-    const text = entities(value).replace(/\s+/g, " ");
-    if (!text) return;
-    if (marker && !text.trim()) return;
-    out.push(marker, text);
-    marker = "";
-  };
   while (at < html.length) {
     const open = html.indexOf("<", at);
     if (open < 0) {
-      push(html.slice(at));
+      walker.text(at, html.length);
       break;
     }
-    if (open > at) push(html.slice(at, open));
+    if (open > at) walker.text(at, open);
     if (html.startsWith("<!--", open)) {
       const end = html.indexOf("-->", open + 4);
       if (end < 0) break;
@@ -121,13 +114,13 @@ export function htmlToText(html: string): string {
     }
     const tag = /^<(\/?)([a-z][a-z\d]*)/.exec(lower.slice(open, open + 24));
     if (!tag) {
-      push("<");
+      walker.text(open, open + 1);
       at = open + 1;
       continue;
     }
     const end = tagEnd(html, open);
     if (end < 0) {
-      push(html.slice(open));
+      walker.text(open, html.length);
       break;
     }
     const [, closing, name] = tag as unknown as [string, string, string];
@@ -139,22 +132,109 @@ export function htmlToText(html: string): string {
       at = close;
       continue;
     }
-    if (!BREAKS.has(name) || (marker && name !== "li")) continue;
-    out.push("\n");
-    if (name === "li") {
-      const attributes = lower.slice(open, Math.min(end, open + 500));
-      marker = closing
-        ? ""
-        : /data-type="?taskitem/.test(attributes)
-          ? `- [${/data-checked="?true/.test(attributes) ? "x" : " "}] `
-          : "- ";
-    }
+    walker.tag(name, Boolean(closing), open, at);
   }
+}
+
+/** The mark that stands for a list item's bullet or tick box. */
+function itemMarker(tag: string): string {
+  const attributes = asciiLower(tag.slice(0, 500));
+  return /data-type="?taskitem/.test(attributes)
+    ? `- [${/data-checked="?true/.test(attributes) ? "x" : " "}] `
+    : "- ";
+}
+
+/**
+ * The readable text of a note or document body. Comments, scripts and attributes are dropped;
+ * list items and ticked boxes keep a plain marker.
+ */
+export function htmlToText(html: string): string {
+  const out: string[] = [];
+  // A checklist item wraps its text in blocks of its own, which must not separate it from its box.
+  let marker = "";
+  walkHtml(html, {
+    text(start, end) {
+      const text = entities(html.slice(start, end)).replace(/\s+/g, " ");
+      if (!text || (marker && !text.trim())) return;
+      out.push(marker, text);
+      marker = "";
+    },
+    tag(name, closing, start, end) {
+      if (!BREAKS.has(name) || (marker && name !== "li")) return;
+      out.push("\n");
+      if (name === "li") marker = closing ? "" : itemMarker(html.slice(start, end));
+    },
+  });
   return visible(out.join(""))
     .split("\n")
     .map((part) => part.replace(/[ \t]+/g, " ").trim())
     .filter(Boolean)
     .join("\n");
+}
+
+export interface TextLine {
+  text: string;
+  /** Length of the bullet or tick box at the start, which has no text of its own in the source. */
+  marker: number;
+  /** Where the list item's opening tag starts, for a line that has a marker. */
+  item: number;
+  /** For each UTF-16 unit of `text`, where it comes from in the source. */
+  from: number[];
+  to: number[];
+}
+
+/** The lines {@link htmlToText} gives, each character with its place in the source. */
+export function htmlLines(html: string): TextLine[] {
+  const lines: TextLine[] = [];
+  let marker = "";
+  let item = -1;
+  let line: TextLine = { text: "", marker: 0, item: -1, from: [], to: [] };
+  const put = (value: string, from: number, to: number) => {
+    line.text += value;
+    for (let unit = 0; unit < value.length; unit++) {
+      line.from.push(from);
+      line.to.push(to);
+    }
+  };
+  const finish = () => {
+    if (line.text.endsWith(" ")) {
+      line.text = line.text.slice(0, -1);
+      line.from.pop();
+      line.to.pop();
+    }
+    if (line.text) lines.push(line);
+    line = { text: "", marker: 0, item: -1, from: [], to: [] };
+  };
+  walkHtml(html, {
+    text(start, end) {
+      const source = html.slice(start, end);
+      if (marker && !entities(source).trim()) return;
+      if (marker) {
+        finish();
+        line.item = item;
+        line.marker = marker.length;
+        put(marker, -1, -1);
+        marker = "";
+      }
+      for (const part of source.matchAll(/&(?:#x[\da-f]{1,6}|#\d{1,7}|[a-z]{2,6});|[\s\S]/giu)) {
+        const from = start + part.index;
+        for (const char of entities(part[0])) {
+          const shown = /\s/.test(char) ? " " : visible(char);
+          if (!shown || (shown === " " && (!line.text || line.text.endsWith(" ")))) continue;
+          put(shown, from, from + part[0].length);
+        }
+      }
+    },
+    tag(name, closing, start, end) {
+      if (!BREAKS.has(name) || (marker && name !== "li")) return;
+      finish();
+      if (name !== "li") return;
+      marker = closing ? "" : itemMarker(html.slice(start, end));
+      item = start;
+    },
+  });
+  finish();
+  return lines;
 }
 
 /** The closing `>` of a tag, ignoring any inside quoted attribute values. */
@@ -170,7 +250,7 @@ function tagEnd(html: string, open: number): number {
   return -1;
 }
 
-function escapeHtml(text: string): string {
+export function escapeHtml(text: string): string {
   return text.replace(
     /[&<>"']/g,
     (char) =>

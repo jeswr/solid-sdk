@@ -5,7 +5,7 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 
-import type { FetchForOptions } from "@jeswr/pod-auth";
+import type { FetchForOptions, GrantResourceOptions } from "@jeswr/pod-auth";
 import { useT } from "@jeswr/suite-i18n/react";
 import { toast } from "@jeswr/suite-ui";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
@@ -50,7 +50,7 @@ import {
   serializeAccounts,
 } from "../lib/accounts-store";
 import { suiteEnv } from "../lib/env";
-import { clearRecentItems } from "../lib/recent-items";
+import { clearRecentItems } from "../lib/recent-items-storage";
 import { clearRecentSearches } from "../lib/search-results";
 import {
   countKeptChanges,
@@ -184,7 +184,7 @@ function noticeQueuedNotes(
             discardQueuedContactChangesFor(webId);
             discardUnsavedKeys(webId);
           }
-          if (left.length && copies.documents + copies.spreadsheets + copies.queued)
+          if (left.length && Object.keys(keptCopies(copies)).length)
             void discardCopies(left)
               .catch(() => false)
               .then((gone) => {
@@ -374,6 +374,8 @@ export interface AccountsContextValue {
     sessionVersion?: number,
   ): boolean;
   isSignedInAccount?(id: string): boolean;
+  /** Whether this account only waits to be unlocked on this device; its session has not ended. */
+  isLockedAccount?(id: string): boolean;
   /** Account-bound fetch; optional only for older preview adapters. */
   fetchFor?(account: SuiteAccount, options?: FetchForOptions): typeof fetch;
   /** Live transition counter, including switches that React batches into one render. */
@@ -395,7 +397,7 @@ export interface AccountsContextValue {
   reauth(): Promise<SuiteAccount>;
   fetch: typeof fetch;
   /** Present when the active account can open resources shared from other storages. */
-  grantResource?(url: string): Promise<SessionResourceGrant>;
+  grantResource?(url: string, options?: GrantResourceOptions): Promise<SessionResourceGrant>;
   /**
    * Present while the active account's session could not be checked (offline at start-up, or its
    * sign-in provider does not answer). `status` is "ready" so saved copies and waiting changes
@@ -1490,13 +1492,15 @@ export function AccountsProvider({
     ? (sessions.current.get(active.id) ?? unchecked.current.get(active.id))
     : undefined;
   const grantResource = activeBackend?.grantResource
-    ? async (url: string) => {
+    ? async (url: string, options?: GrantResourceOptions) => {
         const account = current.current.accounts.find((a) => a.id === current.current.activeId);
         const backend = account && sessions.current.get(account.id);
         if (account && !backend && unchecked.current.has(account.id)) throw notChecked();
         if (!account || !backend?.grantResource || currentStatus.current !== "ready")
           throw new Error("Sign in to continue");
-        return backend.grantResource(account, url);
+        return options
+          ? backend.grantResource(account, url, options)
+          : backend.grantResource(account, url);
       }
     : undefined;
   return (
@@ -1508,6 +1512,12 @@ export function AccountsProvider({
         getActiveAccount,
         isActiveAccount,
         isSignedInAccount: (id) => sessions.current.has(id) && !retiring.current.has(id),
+        isLockedAccount: (id) =>
+          state.accounts.some(
+            (account) =>
+              account.id === id &&
+              backends.some((item) => item.kind === account.kind && item.locked?.(account)),
+          ),
         fetchFor: (account, options) => {
           const backend = sessions.current.get(account.id);
           if (!backend && unchecked.current.has(account.id) && !retiring.current.has(account.id))

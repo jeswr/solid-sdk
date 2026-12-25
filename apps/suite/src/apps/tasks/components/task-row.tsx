@@ -14,6 +14,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
   EditableText,
   IconButton,
@@ -28,8 +29,7 @@ import {
   Pencil,
   Repeat2,
 } from "lucide-react";
-import Link from "next/link";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import {
   type CSSProperties,
   useCallback,
@@ -40,8 +40,9 @@ import {
 } from "react";
 import { encodeRef } from "@/lib/refs";
 import type { DropContainer } from "../lib/dnd/types";
-import { formatDue, isOverdue, rowName } from "../lib/format/due";
+import { formatDue, isOverdue } from "../lib/format/due";
 import { formatTime } from "../lib/format/locale";
+import { rowName } from "../lib/format/row-name";
 import { attachmentCount } from "../lib/views/attachments";
 import { addDays, localDayKey } from "../lib/views/days";
 import { firstLine } from "../lib/views/first-line";
@@ -61,10 +62,11 @@ import {
   rescheduleMany,
 } from "../state/bulk-actions";
 import { useNow } from "../state/clock";
-import { useTaskListFocus } from "../state/list-focus";
+import { useListFocusNow } from "../state/list-focus";
 import { type MoveSubmenu, openMoveSubmenu } from "../state/menu-shortcut";
 import { useTasksShortcuts } from "../state/shortcuts";
-import { useTasks } from "../state/tasks-context";
+import { useTaskData } from "../state/task-data";
+import { useTasksNow } from "../state/tasks-context";
 import { changeTaskDepth } from "../state/tree-actions";
 import { clearTaskDue, reopenTask, rescheduleTasks, setTaskDue } from "../state/view-actions";
 import { AssigneeAvatar } from "./assignee-avatar";
@@ -76,11 +78,14 @@ import { ProjectDot } from "./project-dot";
 import { RowMenuItems } from "./row-menu-items";
 import { RowProperties } from "./row-properties";
 import { TaskCheck, useCompleting } from "./task-check";
+import { DueText, PriorityTag } from "./task-signs";
 import { TaskProgress, TreeToggle } from "./tree-controls";
 import { useRowSwipe } from "./use-row-swipe";
 import { ReschedulePopover } from "./views/reschedule-popover";
 import "./views/views.css";
 import "./selection.css";
+import { pushTask } from "../lib/route/replace-query";
+import { TaskLink } from "./task-link";
 export interface TaskRowProps {
   row: Row;
   tree?:
@@ -92,6 +97,9 @@ export interface TaskRowProps {
     | undefined;
   showProject?: boolean | undefined;
   tabIndex: number;
+  selected?: boolean | undefined;
+  /** Whether any task of the list is selected. */
+  selecting?: boolean | undefined;
   onFocus: () => void;
   onMove: (direction: -1 | 1) => void;
   /** Where the row renders, for drag and drop; omitted rows cannot be dragged. */
@@ -105,13 +113,15 @@ export function TaskRow({
   onMove,
   container,
   tree,
+  selected = false,
+  selecting = false,
 }: TaskRowProps) {
-  const tasks = useTasks();
+  const now = useTasksNow();
   const completing = useCompleting(task);
   const pathname = usePathname();
   const params = useSearchParams();
-  const router = useRouter();
   const [menuOpen, setMenuOpen] = useState(false);
+  const editFromMenu = useRef(false);
   const submenu = useRef<MoveSubmenu | undefined>(undefined);
   useEffect(() => {
     const which = submenu.current;
@@ -128,7 +138,7 @@ export function TaskRow({
   const [panel, setPanel] = useState<"labels" | "repeat">();
   const rowElement = useRef<HTMLTableRowElement>(null);
   const titleWasFocused = useRef(false);
-  const focus = useTaskListFocus();
+  const listFocus = useListFocusNow();
   const focusRow = () => requestAnimationFrame(() => rowElement.current?.focus());
   useLayoutEffect(() => {
     if (editing) rowElement.current?.querySelector<HTMLButtonElement>(".suite-editable")?.click();
@@ -137,7 +147,17 @@ export function TaskRow({
   /** The selected tasks, while their date is being chosen from this row. */
   const [scheduling, setScheduling] = useState<readonly TaskView[]>();
   const [slow, setSlow] = useState(false);
-  const saving = tasks.saving.includes(task.url);
+  const { saving, project, stored, completed, total, level } = useTaskData((tasks) => {
+    const { completed, total } = taskProgress(tasks.views, task.id);
+    return {
+      saving: tasks.saving.includes(task.url),
+      project: tasks.projects.find((project) => project.url === task.projectUrl),
+      stored: storedTask(tasks.tasks[task.projectUrl]?.items, task.url),
+      completed,
+      total,
+      level: tree ? taskLevel(task, tasks.views) : undefined,
+    };
+  });
   useEffect(() => {
     setSlow(false);
     if (!saving) return;
@@ -147,16 +167,19 @@ export function TaskRow({
   const query = new URLSearchParams(params.toString());
   query.set("task", encodeRef(task.url));
   const href = `${pathname}?${query}`;
-  const progress = taskProgress(tasks.views, task.id);
-  const labels =
-    tasks.projects
-      .find((project) => project.url === task.projectUrl)
-      ?.tracker.labels.filter((label) => task.labelIds.includes(label.id)) ?? [];
+  const labels = task.labelIds.length
+    ? (project?.tracker.labels.filter((label) => task.labelIds.includes(label.id)) ?? [])
+    : [];
+  const labelColours = useTaskData(({ projects }) =>
+    labels.map((label) => labelColour(label.name, projects)),
+  );
   const { issue, readOnly } = useIssueAccess(task);
-  const pending = readOnly || !storedTask(tasks.tasks[task.projectUrl]?.items, task.url)?.etag;
-  const now = useNow();
+  const pending = readOnly || !stored?.etag;
+  const clock = useNow();
+  const overdue = isOverdue(task, clock) && task.state === "open";
   const moves = useTaskMoves(task);
   const toggleSelected = () => {
+    const focus = listFocus();
     if (!focus) return;
     focus.toggleSelection(task.url);
     focus.announce(
@@ -169,12 +192,11 @@ export function TaskRow({
     disabled: pending || completing || editing || moves.grouped,
     // A sorted list has no manual order: its rows accept only section moves, never nesting.
     allowChild: container?.kind === "section" && moves.manual,
-    onLongPress: focus
-      ? () => {
-          longPressed.current = Date.now();
-          toggleSelected();
-        }
-      : undefined,
+    onLongPress: () => {
+      if (!listFocus()) return;
+      longPressed.current = Date.now();
+      toggleSelected();
+    },
   });
   const { ref: dragRef } = drag;
   const rowRef = useCallback(
@@ -184,18 +206,16 @@ export function TaskRow({
     },
     [dragRef],
   );
-  const selecting = (focus?.selection.size ?? 0) > 0;
-  const selected = focus?.selection.has(task.url) ?? false;
   const swipe = useRowSwipe(
     rowElement,
     pending || completing || editing || selecting || task.state === "closed"
       ? undefined
       : (action) => {
-          if (action === "complete") void completeTask(task, tasks, { animate: true });
+          if (action === "complete") void completeTask(task, now(), { animate: true });
           else setRescheduleOpen(true);
         },
   );
-  const attachments = attachmentCount(storedTask(tasks.tasks[task.projectUrl]?.items, task.url));
+  const attachments = attachmentCount(stored);
   const note = firstLine(task.description);
   const hasMeta = Boolean(
     task.due ||
@@ -203,15 +223,18 @@ export function TaskRow({
       task.recurring ||
       task.hasReminders ||
       attachments ||
-      progress.total ||
+      total ||
       orphanParentTitle ||
       labels.length ||
       (showProject && task.projectTitle) ||
       task.completedAt ||
       task.derivedFrom ||
-      task.assignee,
+      task.assignee ||
+      task.priority < 4,
   );
   const selectedTasks = () => {
+    const focus = listFocus();
+    const tasks = now();
     if (!focus?.selection.size) return [];
     const selected = focus?.selectedUrls();
     return tasks.views.filter(
@@ -222,8 +245,10 @@ export function TaskRow({
     );
   };
   const onKeyDown = useTasksShortcuts((command) => {
+    const focus = listFocus();
+    const tasks = now();
     if (command.type === "focus") return onMove(command.direction);
-    if (command.type === "open") return router.push(href);
+    if (command.type === "open") return pushTask(href);
     if (command.type === "clear") return focus?.clearSelection();
     if (command.type === "selectAll") return focus?.selectAll();
     if (command.type === "extend") return focus?.extendSelection(task.url, command.direction);
@@ -234,6 +259,14 @@ export function TaskRow({
     if (command.type === "section" || command.type === "project") {
       submenu.current = command.type;
       return setMenuOpen(true);
+    }
+    if (command.type === "nest") {
+      if (depthPlan(command.outdent)) return changeDepth(command.outdent);
+      return focus?.announce(
+        command.outdent
+          ? `'${task.title}' is not a sub-task that can move out`
+          : `'${task.title}' has no task above it to go under`,
+      );
     }
     if (pending) return;
     if (command.type === "complete") {
@@ -256,7 +289,7 @@ export function TaskRow({
         command.type === "delete"
           ? () => deleteTasks(chosen, tasks)
           : command.type === "reschedule"
-            ? () => void rescheduleMany(chosen, localDayKey(addDays(now, command.days)), tasks)
+            ? () => void rescheduleMany(chosen, localDayKey(addDays(clock, command.days)), tasks)
             : command.type === "priority"
               ? () => void prioritizeTasks(chosen, command.level, tasks)
               : undefined;
@@ -270,7 +303,7 @@ export function TaskRow({
     if (command.type === "labels") setPanel("labels");
     if (command.type === "repeat") setPanel("repeat");
     if (command.type === "reschedule")
-      void rescheduleTasks([task], localDayKey(addDays(now, command.days)), tasks);
+      void rescheduleTasks([task], localDayKey(addDays(clock, command.days)), tasks);
     if (command.type === "priority") {
       const stored = storedTask(tasks.tasks[task.projectUrl]?.items, task.url);
       if (stored)
@@ -283,22 +316,22 @@ export function TaskRow({
   });
   const depthPlan = (outdent: boolean) =>
     tree && !issue && moves.manual && !pending && !completing
-      ? planTreeMove(tasks.views, task, outdent)
+      ? planTreeMove(now().views, task, outdent)
       : undefined;
   const changeDepth = (outdent: boolean) => {
     const plan = depthPlan(outdent);
     if (plan?.parentId) tree?.setExpanded(plan.parentId, true);
-    void changeTaskDepth(tasks.cache, task, outdent, (message) => focus?.announce(message));
+    void changeTaskDepth(now().cache, task, outdent, (message) => listFocus()?.announce(message));
   };
   return (
     <tr
       className="tsk-row"
-      aria-label={rowName(task, now)}
       data-tsk-row={task.url}
       data-task-url={task.url}
       data-depth={depth}
       style={{ "--tsk-depth": depth } as CSSProperties}
-      aria-level={tree ? taskLevel(task, tasks.views) : undefined}
+      aria-label={rowName(task, clock)}
+      aria-level={level}
       aria-expanded={tree?.hasChildren ? tree.expanded : undefined}
       data-selecting={selecting || undefined}
       data-dragging={drag.dragging || undefined}
@@ -314,20 +347,6 @@ export function TaskRow({
       ref={rowRef}
       onKeyDown={(event) => {
         // Tab only ever moves on: it used to nest the task, for anyone passing through the list.
-        const outdent = event.key === "[";
-        if (
-          tree &&
-          (outdent || event.key === "]") &&
-          event.ctrlKey &&
-          !event.metaKey &&
-          !event.altKey &&
-          event.target === event.currentTarget &&
-          !event.nativeEvent.isComposing
-        ) {
-          event.preventDefault();
-          if (depthPlan(outdent)) changeDepth(outdent);
-          return;
-        }
         if (
           tree &&
           event.target === event.currentTarget &&
@@ -348,7 +367,7 @@ export function TaskRow({
             else if (task.parentId)
               document
                 .querySelector<HTMLElement>(
-                  `[data-tsk-row="${CSS.escape(tasks.views.find((parent) => parent.id === task.parentId)?.url ?? "")}"]`,
+                  `[data-tsk-row="${CSS.escape(now().views.find((parent) => parent.id === task.parentId)?.url ?? "")}"]`,
                 )
                 ?.focus();
             return;
@@ -401,6 +420,7 @@ export function TaskRow({
           aria-pressed={selected}
           aria-label={`Select '${task.title}'`}
           onClick={(event) => {
+            const focus = listFocus();
             if (event.shiftKey) focus?.selectRange(task.url, task.url);
             else focus?.toggleSelection(task.url);
           }}
@@ -411,6 +431,7 @@ export function TaskRow({
           <TreeToggle
             title={task.title}
             expanded={tree.expanded}
+            tabIndex={tabIndex}
             onToggle={() => tree.setExpanded(task.id, !tree.expanded)}
           />
         )}
@@ -438,6 +459,7 @@ export function TaskRow({
               value={task.title}
               validate={(value) => (value.trim() ? undefined : "A title is required")}
               onCommit={(value) => {
+                const tasks = now();
                 const stored = storedTask(tasks.tasks[task.projectUrl]?.items, task.url);
                 if (stored)
                   void tasks.updateTask(stored, (task) => {
@@ -449,7 +471,7 @@ export function TaskRow({
             />
           </div>
         ) : (
-          <Link
+          <TaskLink
             className="tsk-task-title"
             tabIndex={-1}
             href={href}
@@ -475,7 +497,7 @@ export function TaskRow({
             }}
           >
             {task.title}
-          </Link>
+          </TaskLink>
         )}
         {note && <p className="tsk-row-note">{note}</p>}
         {hasMeta && (
@@ -484,15 +506,17 @@ export function TaskRow({
               <button
                 type="button"
                 className="tsk-due"
+                tabIndex={tabIndex}
                 disabled={pending || completing}
                 // The accessible name must contain the visible due text (WCAG 2.5.3).
-                aria-label={`${formatDue(task, now)}, reschedule '${task.title}'`}
+                aria-label={`${overdue ? "Overdue, " : ""}${formatDue(task, clock)}, reschedule '${task.title}'`}
                 onClick={() => setRescheduleOpen(true)}
-                data-overdue={isOverdue(task, now) || undefined}
+                data-overdue={overdue || undefined}
               >
-                {formatDue(task, now)}
+                <DueText task={task} now={clock} />
               </button>
             )}
+            <PriorityTag priority={task.priority} />
             {task.recurring && (
               <span title="Recurring task">
                 <Repeat2 size={14} aria-label="Recurring task" />
@@ -513,7 +537,7 @@ export function TaskRow({
                 <Bell size={14} aria-label="Reminder set" />
               </span>
             )}
-            <TaskProgress tasks={tasks.views} id={task.id} />
+            <TaskProgress completed={completed} total={total} />
             {attachments > 0 && (
               <span
                 className="tsk-attachment-count"
@@ -525,12 +549,8 @@ export function TaskRow({
               </span>
             )}
             {orphanParentTitle && <span>↳ {orphanParentTitle}</span>}
-            {labels.slice(0, 3).map((label) => (
-              <LabelChip
-                key={label.id}
-                name={label.name}
-                colour={labelColour(label.name, tasks.projects)}
-              />
+            {labels.slice(0, 3).map((label, index) => (
+              <LabelChip key={label.id} name={label.name} colour={labelColours[index]} />
             ))}
             {labels.length > 3 && (
               <span
@@ -544,11 +564,7 @@ export function TaskRow({
             )}
             {showProject && task.projectTitle && (
               <span className="tsk-project-chip">
-                <ProjectDot
-                  colour={
-                    tasks.projects.find((project) => project.url === task.projectUrl)?.tracker.color
-                  }
-                />
+                <ProjectDot colour={project?.tracker.color} />
                 {task.projectTitle}
               </span>
             )}
@@ -566,21 +582,21 @@ export function TaskRow({
           }}
           onSelect={(dayKey) => {
             if (scheduling) {
-              focus?.clearSelection();
-              void rescheduleMany(scheduling, dayKey, tasks);
-            } else void rescheduleTasks([task], dayKey, tasks);
+              listFocus()?.clearSelection();
+              void rescheduleMany(scheduling, dayKey, now());
+            } else void rescheduleTasks([task], dayKey, now());
           }}
           onDue={
             scheduling
               ? undefined
               : (due) => {
-                  void setTaskDue(task, due, tasks);
+                  void setTaskDue(task, due, now());
                 }
           }
           onClear={
             !scheduling && (task.due || task.allDay)
               ? () => {
-                  void clearTaskDue(task, tasks);
+                  void clearTaskDue(task, now());
                 }
               : undefined
           }
@@ -601,14 +617,14 @@ export function TaskRow({
             >
               <CalendarDays size={16} aria-hidden="true" />
             </IconButton>
-            <Link
+            <TaskLink
               className="tsk-wide-action tsk-icon-link"
               href={href}
               tabIndex={-1}
               aria-label={`Edit '${task.title}'`}
             >
               <Pencil size={16} aria-hidden="true" />
-            </Link>
+            </TaskLink>
             <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
               <DropdownMenuTrigger asChild>
                 <IconButton label={`Actions for '${task.title}'`} variant="ghost" tabIndex={-1}>
@@ -618,14 +634,24 @@ export function TaskRow({
               <DropdownMenuContent
                 onCloseAutoFocus={(event) => {
                   event.preventDefault();
+                  // The details take the focus, so they open once the closed menu has given it up.
+                  if (editFromMenu.current) {
+                    editFromMenu.current = false;
+                    pushTask(href);
+                    return;
+                  }
                   if (confirmForever || rescheduleOpen || panel) return;
                   document
                     .querySelector<HTMLElement>(`[data-tsk-row="${CSS.escape(task.url)}"]`)
                     ?.focus();
                 }}
               >
-                <DropdownMenuItem asChild>
-                  <Link href={href}>Edit</Link>
+                <DropdownMenuItem
+                  onSelect={() => {
+                    editFromMenu.current = true;
+                  }}
+                >
+                  Edit
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   disabled={pending || completing}
@@ -639,7 +665,7 @@ export function TaskRow({
                   <DropdownMenuItem
                     disabled={pending || completing}
                     onSelect={() => {
-                      void reopenTask(task, tasks);
+                      void reopenTask(task, now());
                     }}
                   >
                     Reopen
@@ -651,7 +677,7 @@ export function TaskRow({
                 >
                   Edit title
                 </DropdownMenuItem>
-                {focus && (
+                {listFocus() && (
                   <DropdownMenuItem onSelect={toggleSelected}>
                     {selected ? "Deselect" : "Select"}
                   </DropdownMenuItem>
@@ -678,7 +704,7 @@ export function TaskRow({
                   <DropdownMenuItem
                     disabled={pending || completing || saving}
                     onSelect={() => {
-                      void skipTask(task, tasks);
+                      void skipTask(task, now());
                     }}
                   >
                     Skip this occurrence
@@ -692,14 +718,11 @@ export function TaskRow({
                     Complete forever
                   </DropdownMenuItem>
                 )}
-                <DropdownMenuItem
+                <MoveMenuItems
+                  task={task}
                   disabled={pending || completing}
-                  onSelect={() => {
-                    void deleteTask(task, tasks);
-                  }}
-                >
-                  Delete
-                </DropdownMenuItem>
+                  reorder={container?.kind === "section"}
+                />
                 {tree && menuOpen && (
                   <>
                     <DropdownMenuItem
@@ -716,11 +739,16 @@ export function TaskRow({
                     </DropdownMenuItem>
                   </>
                 )}
-                <MoveMenuItems
-                  task={task}
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  variant="destructive"
                   disabled={pending || completing}
-                  reorder={container?.kind === "section"}
-                />
+                  onSelect={() => {
+                    void deleteTask(task, now());
+                  }}
+                >
+                  Delete
+                </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
             <AlertDialog open={confirmForever} onOpenChange={setConfirmForever}>
@@ -742,7 +770,7 @@ export function TaskRow({
                   <AlertDialogCancel>Cancel</AlertDialogCancel>
                   <AlertDialogAction
                     onClick={() => {
-                      void completeTask(task, tasks, { forever: true, animate: true });
+                      void completeTask(task, now(), { forever: true, animate: true });
                     }}
                   >
                     Complete forever

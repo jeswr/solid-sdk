@@ -36,12 +36,19 @@ import type { PodSession } from "../src/lib/session/pod-session";
 const mocks = vi.hoisted(() => ({ error: vi.fn() }));
 vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<Record<string, unknown>>()),
-  toast: { error: mocks.error },
+  toast: Object.assign(vi.fn(), { error: mocks.error }),
 }));
 vi.mock("@/lib/refs", async () => import("../src/lib/refs"));
 vi.mock("../src/apps/music/lib/browser/audio", () => ({
   mediaPlaybackState: vi.fn(),
-  createAudioEngine: () => ({ load: vi.fn(), stop: vi.fn(), dispose: vi.fn(), volume: vi.fn() }),
+  mediaPosition: () => {},
+  createAudioEngine: () => ({
+    prepare: vi.fn(),
+    load: vi.fn(),
+    stop: vi.fn(),
+    dispose: vi.fn(),
+    volume: vi.fn(),
+  }),
 }));
 const root = "https://state.test/";
 const owner = { webId: `${root}profile#me`, mode: "demo" as const };
@@ -299,8 +306,8 @@ it("rejects positional edits captured while a failed move is still reconciling",
   const { tracks } = await fixture((fetch) => async (input, init) => {
     if (String(input).endsWith("playlists/one.ttl")) {
       if (moving && init?.method === "PUT" && ++writes === 1) return move.promise;
+      // Every read waits, whoever asks first, so that reconciling can't finish unseen.
       if (slowRead && !init?.method) {
-        slowRead = false;
         reading = true;
         await read.promise;
       }
@@ -320,12 +327,14 @@ it("rejects positional edits captured while a failed move is still reconciling",
       to: 1,
     });
   });
+  await vi.waitFor(() => expect(writes).toBe(1));
   slowRead = true;
   await act(async () => move.resolve(new Response(null, { status: 412 })));
   await vi.waitFor(() => expect(reading).toBe(true));
   await act(async () => {
     void music.edit(music.snapshot?.playlists[0] as MusicPlaylist, { kind: "remove", position: 0 });
   });
+  slowRead = false;
   await act(async () => read.resolve());
   await settled();
   expect(writes).toBe(1);
@@ -731,14 +740,22 @@ it("reports duplicate uploads as already in the library and keeps a specific aud
     body: await serializeMusic(doc.dataset),
   });
   await ready();
-  const file = { name: "song.flac", type: "audio/flac", bytes: flac().buffer };
+  const file = {
+    path: "song.flac",
+    type: "audio/flac",
+    read: async () => flac().buffer as ArrayBuffer,
+  };
   race = true;
-  await act(async () => expect(await music.importFile(file)).toBe(false));
-  expect(music.notice).toBe("This song already has an audio file. Its existing file was kept.");
-  expect(mocks.error).toHaveBeenLastCalledWith(music.notice);
+  await act(async () =>
+    expect(await music.addFiles([file])).toMatchObject({
+      added: [],
+      failed: [{ problem: "conflict" }],
+    }),
+  );
   race = false;
   await act(async () =>
-    expect(await music.importFile(file)).toMatchObject({ status: "already-owned" }),
+    expect(await music.addFiles([file])).toMatchObject({ added: [], failed: [], existing: tracks }),
   );
-  expect(music.notice).toBe("Already in your library");
+  expect(music.added).toMatchObject({ total: 1, existing: tracks });
+  expect(music.adding).toBeUndefined();
 });

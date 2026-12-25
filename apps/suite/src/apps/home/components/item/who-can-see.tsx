@@ -3,6 +3,7 @@
 "use client";
 import { Button, LoadingSkeleton } from "@jeswr/suite-ui";
 import { useEffect, useState } from "react";
+import { wacView } from "@/lib/wac-view";
 import { ShellLink } from "@/shell/shell-link";
 import { loadPermissions, type PermissionsSnapshot } from "../../lib/permissions";
 import type { HomeSession } from "../../state/use-domain-items";
@@ -51,7 +52,7 @@ function PodAccess({
     setFailed(false);
     setSnapshot(undefined);
     loadPermissions({
-      fetch: session.fetch,
+      fetch: wacView(session.fetch, session.storageUrl),
       storage: session.storageUrl,
       webId: session.webId,
       resource: url,

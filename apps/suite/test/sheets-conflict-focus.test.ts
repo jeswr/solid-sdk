@@ -411,7 +411,7 @@ it("remounts local edits after Load their version is forbidden, then keeps those
   await click(button(editor.host, "Retry"));
   expect(mocks.mount.mock.calls.at(-1)?.[1].snapshot).toEqual(local);
   await click(button(document, "Keep mine"));
-  expect(entry.status).toBe("saved");
+  await act(() => vi.waitFor(() => expect(entry.status).toBe("saved")));
   expect((await service.open(book.container)).snapshot).toEqual(local);
   await editor.unmount();
 });
@@ -601,6 +601,8 @@ it("shows View only, disables engine editing and skips autosave for a reader", a
   expect(engine.setReadOnly).toHaveBeenCalledWith(true);
   expect(editor.host.textContent).toContain("View only");
   expect(button(editor.host, "Share").disabled).toBe(true);
+  // This engine has nowhere to draw over its cells, so the panel shows the chart itself.
+  await click(editor.host.querySelector('[aria-label="Show charts"]') as Element);
   await vi.waitFor(async () => {
     await act(() => {});
     expect(editor.host.querySelector("svg title")?.textContent).toBe("Shared chart");
@@ -681,10 +683,12 @@ it("opens File version history, previews independently and restores through the 
   expect(mocks.mount.mock.calls.at(-1)?.[1].readOnly).toBe(true);
   expect(engine.load).not.toHaveBeenCalled();
   await click(button(document, "Restore this version"));
+  // The editor, and a preview for each version looked at.
+  const before = mocks.mount.mock.calls.length;
   await click(button(document, "Restore"));
   // Restore remounts the grid on a fresh collaboration instance instead of loading the
   // old cells into an engine bound to the current log.
-  await vi.waitFor(() => expect(mocks.mount.mock.calls.length).toBeGreaterThan(2));
+  await vi.waitFor(() => expect(mocks.mount.mock.calls.length).toBeGreaterThan(before));
   const opened = await service.open(book.container);
   const remounted = mocks.mount.mock.calls.at(-1)?.[1].snapshot as Snapshot;
   expect(engine.load).not.toHaveBeenCalled();

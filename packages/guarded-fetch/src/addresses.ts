@@ -193,6 +193,30 @@ const PUBLIC_IPV4_RANGE = "unicast";
  */
 const PUBLIC_IPV6_RANGES: ReadonlySet<string> = new Set(["unicast", "reserved"]);
 
+/** `localhost` or a name under it, the loopback namespace (RFC 6761). */
+export function isLocalhostName(hostname: string): boolean {
+  const lower = hostname.toLowerCase().replace(/\.+$/, "");
+  return lower === "localhost" || lower.endsWith(".localhost");
+}
+
+/**
+ * Why a host NAME is refused whatever a resolver answers for it, or `undefined` when the name
+ * alone does not settle it. `.local` is the mDNS LAN namespace (RFC 6762): never permitted, also
+ * under `allowLoopback`. `localhost` and `*.localhost` are permitted only under `allowLoopback`.
+ * A split-horizon or hostile resolver can map either to a public address, so the address check
+ * cannot stand in for this one.
+ */
+export function refusedLocalName(hostname: string, allowLoopback: boolean): string | undefined {
+  const lower = hostname.toLowerCase().replace(/\.+$/, "");
+  if (lower === "local" || lower.endsWith(".local")) {
+    return `"${hostname}" is an mDNS/link-local (.local) name denoting a private LAN target`;
+  }
+  if (!allowLoopback && isLocalhostName(hostname)) {
+    return `"${hostname}" is a loopback name (localhost/*.localhost), which denotes a private target`;
+  }
+  return undefined;
+}
+
 /**
  * Classify an IPv4/IPv6 literal STRING as public. Returns `false` for any non-public range,
  * malformed input, or a non-IP string. `allowLoopback` re-permits loopback (127/8, ::1,
@@ -250,6 +274,11 @@ function isPublicIpv6(addr: ipaddr.IPv6, allowLoopback: boolean): boolean {
     }
     const v4 = embeddedV4(addr, 12);
     return v4 !== undefined && isPublicIpv4(v4, allowLoopback);
+  }
+  // IPv4-compatible (`::a.b.c.d`, `::/96`, deprecated by RFC 4291 §2.5.5.1): no public host has
+  // one, and `ipaddr.js` reports it as `unicast`, so refuse the block whatever v4 it embeds.
+  if (addr.parts.slice(0, 6).every((part) => part === 0)) {
+    return false;
   }
   return PUBLIC_IPV6_RANGES.has(range);
 }

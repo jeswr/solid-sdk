@@ -133,12 +133,20 @@ describe("recognising a dropped export", () => {
       [new Uint8Array([0, 0, 0, 24, ...strToU8("ftypheic"), 0, 0]), "photos"],
       [zipOf({ "contacts.txt": "BEGIN:VCARD\nEND:VCARD\n" }), "contacts"],
       [zipOf({ "a/one.jpg": "x", "a/two.HEIC": "x" }), "photos"],
+      [zipOf({ "Home.ics": "x", "Work.ics": "x" }), "calendar"],
+      [zipOf({ "contacts.vcf": "x" }), "contacts"],
+      [zipOf({ "Inbox.mbox": "x" }), "mail"],
     ];
     for (const [content, app] of cases)
       expect(await detect(content), app).toEqual({ kind: "elsewhere", app });
   });
 
   it("explains what is wrong with a file that nothing can read", async () => {
+    // Mail reads only .mbox files from a ZIP.
+    expect(await detect(zipOf({ "Inbox.mbx": "x" }))).toEqual({
+      kind: "unknown",
+      reason: "archive-unrecognised",
+    });
     const locked = zipOf({ "a.csv": NETFLIX_CSV });
     // Set the encrypted flag in the local and central headers.
     const view = new DataView(locked.buffer, locked.byteOffset);

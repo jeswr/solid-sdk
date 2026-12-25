@@ -15,6 +15,8 @@ import {
   useRef,
   useState,
 } from "react";
+import { sharePodDescription } from "../../lib/session/pod-client";
+import { shellPodFetch, useShellPodCache } from "../../lib/session/use-shell-pod-cache";
 import type { SearchSource } from "../lib/search-results";
 import { AccountsContext } from "../session/accounts-context";
 import { type AccountsContextValue, useAccounts } from "../session/accounts-provider";
@@ -66,12 +68,21 @@ export function ShellSearchProvider({ children }: { children: ReactNode }) {
   const accounts = useAccounts();
   const latest = useRef(accounts);
   latest.current = accounts;
+  const savedOnly = useShellPodCache(accounts);
   const { active, status } = accounts;
-  const key = JSON.stringify([active?.id, active?.webId, active?.storageUrl, active?.kind, status]);
+  const key = JSON.stringify([
+    active?.id,
+    active?.webId,
+    active?.storageUrl,
+    active?.kind,
+    status,
+    savedOnly,
+  ]);
   const fetch: typeof globalThis.fetch = async (input, init) => {
     const usable = () => latest.current.active === active && latest.current.status === "ready";
     if (!usable()) throw new Error("Sign in to search");
-    const response = await latest.current.fetch(input, init);
+    const send = (active && shellPodFetch(active)) || latest.current.fetch;
+    const response = await send(input, init);
     if (!usable()) throw new Error("Sign in to search");
     return response;
   };
@@ -146,19 +157,20 @@ function AccountSearchSource({
 }) {
   const currentFetch = useRef(fetch);
   currentFetch.current = fetch;
+  const currentAccount = useRef(account);
+  currentAccount.current = account;
   const storageUrl = account?.storageUrl;
   const webId = account?.webId;
   useEffect(() => {
     // A new account or session never sees the previous one's index.
-    if (!ready || !storageUrl) {
+    const owner = currentAccount.current;
+    if (!ready || !owner || !storageUrl) {
       setSource(createLocalSearchSource([]));
       return;
     }
-    const pod = createPodSearchSource(
-      storageUrl,
-      (input, init) => currentFetch.current(input, init),
-      webId,
-    );
+    const send: typeof globalThis.fetch = (input, init) => currentFetch.current(input, init);
+    sharePodDescription(send, owner);
+    const pod = createPodSearchSource(storageUrl, send, webId);
     setSource(pod);
     changed.current = pod.changed;
     // Changes saved while offline are sent by a queue above this provider.

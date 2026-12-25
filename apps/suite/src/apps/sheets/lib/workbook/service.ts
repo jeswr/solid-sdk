@@ -173,7 +173,7 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
     let snapshot = validateCommentSnapshot(freshSnapshot(input.title, input.snapshot));
     if (snapshot.charts !== undefined)
       snapshot = (await import("../charts/spec")).validateChartSnapshot(snapshot);
-    const sheets = project(snapshot);
+    const sheets = await project(snapshot);
     const date = now();
     const initial: WorkbookMetadata = {
       title: input.title,
@@ -378,6 +378,13 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
       if (collaboration?.isRetired) throw new WorkbookConflictError(container);
       throw error;
     }
+    // Every cell it shows is in the log by now: a closed editor sent its last ones as it went.
+    // Saying less would make them look written without it.
+    const log = collaboration ?? merging.get(container);
+    if (log && !collaboration) await log.destroy().catch(() => {});
+    if (log) snapshot = log.stamp(snapshot);
+    const logged =
+      log && (snapshot.collaboration as { stateVector?: string } | undefined)?.stateVector;
     snapshot = validateCommentSnapshot(snapshot);
     if (snapshot.charts !== undefined)
       snapshot = (await import("../charts/spec")).validateChartSnapshot(snapshot);
@@ -388,7 +395,7 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
     if (!saveOptions.force && previousIndexEtag !== base.indexEtag)
       throw new WorkbookConflictError(container);
     const { project } = await import("./projection");
-    const sheets = project(snapshot);
+    const sheets = await project(snapshot);
     const snapshotMatch = saveOptions.force
       ? await io.etag(layout.snapshot, null)
       : base.snapshotEtag;
@@ -455,6 +462,7 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
           indexEtag,
           derived,
           ...(pendingVerification ? { pendingVerification } : {}),
+          ...(logged ? { logged } : {}),
         },
         error,
       );
@@ -484,7 +492,10 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
       () => {},
     );
     if (captured) void history?.prune(captured).catch(() => {});
-    return { metadata, version: { snapshotEtag, indexEtag, derived } };
+    return {
+      metadata,
+      version: { snapshotEtag, indexEtag, derived, ...(logged ? { logged } : {}) },
+    };
   }
 
   async function rename(
@@ -685,7 +696,8 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
         });
         return closed;
       };
-      if (typeof window !== "undefined") collaboration.watch(options.subscribe ?? (() => () => {}));
+      if (typeof window !== "undefined")
+        collaboration.watch((listener) => options.subscribe?.(listener, log) ?? (() => {}));
       return collaboration;
     },
     list,
@@ -702,9 +714,9 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
       });
       return create({ title, snapshot: workbook as unknown as Snapshot });
     },
-    async createFromXlsx({ title, data }) {
+    async createFromXlsx({ title, data, leftOut = [] }) {
       const { readXlsx } = await import("../xlsx");
-      return create({ title, snapshot: readXlsx(data, { title }) });
+      return create({ title, snapshot: readXlsx(data, { title, leftOut }) });
     },
     open,
     openShared,

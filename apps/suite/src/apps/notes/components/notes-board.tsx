@@ -63,7 +63,7 @@ export function NotesBoard({
     if (list || width.current === 0 || columns === 1) {
       delete element.dataset.packed;
       element.style.height = "";
-      // Cards in plain rows still obey an offset, which moved them out of the page.
+      // Zooming in can turn several columns into one: a card must not stay where its column was.
       for (const card of cards) card.style.top = card.style.left = "";
       return;
     }

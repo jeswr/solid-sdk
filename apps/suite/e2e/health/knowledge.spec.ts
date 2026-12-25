@@ -215,14 +215,19 @@ test("a local fictional file changes source, reprojects another owner, and disab
     XMLHttpRequest.prototype.send = () => refuse("XMLHttpRequest.send");
   });
   page.on("request", (request) => {
-    // The shell may fetch its own static assets (icons, fonts); those carry no data.
+    // The shell may fetch its own static assets (icons, fonts) and, from before the page's
+    // `fetch` was replaced above, the payloads of its own links; those carry no data.
     const url = new URL(request.url());
+    const prefetch =
+      request.method() === "GET" &&
+      url.origin === new URL(page.url()).origin &&
+      [...url.searchParams.keys()].join() === "_rsc";
     const asset =
       request.method() === "GET" &&
       url.origin === new URL(page.url()).origin &&
       !url.search &&
       /\.(?:svg|png|ico|woff2?|css|js)$/.test(url.pathname);
-    if (!asset) requests.push(`${request.method()} ${url.origin}${url.pathname}`);
+    if (!asset && !prefetch) requests.push(`${request.method()} ${url.origin}${url.pathname}`);
   });
   page.on("pageerror", (error) => {
     writes.push(`${error.name}: ${error.message}`);

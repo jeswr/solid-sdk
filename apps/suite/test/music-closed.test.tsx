@@ -175,7 +175,7 @@ it("never replaces a playlist, album, artist or song that has changed since", as
   await leave((music) => {
     void music.edit(playlist, { kind: "rename", name: "Mine" });
     void music.remove(playlist);
-    void music.editAlbum(album.id, { title: "Mine", year: 2001 });
+    void music.editAlbum(album.id, { title: "Mine", artist: album.artist, year: 2001 });
     void music.renameArtist(artist.id, "Mine");
     void music.editTrack(track("Two"), { ...details, title: "Mine" });
     void music.removeTracks([track("Two")]);
@@ -184,7 +184,7 @@ it("never replaces a playlist, album, artist or song that has changed since", as
   const other = await open();
   await act(async () => {
     await music().edit(playlist, { kind: "rename", name: "Theirs" });
-    await music().editAlbum(album.id, { title: "Theirs", year: undefined });
+    await music().editAlbum(album.id, { title: "Theirs", artist: album.artist, year: undefined });
     await music().renameArtist(artist.id, "Theirs");
     await music().editTrack(track("Two"), { ...details, title: "Theirs" });
   });

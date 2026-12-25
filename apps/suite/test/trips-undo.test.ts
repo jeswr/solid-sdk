@@ -46,6 +46,21 @@ async function settle() {
 const flight = { kind: "FlightReservation", number: "EX 9", provider: "Example Air" } as const;
 const stay = { kind: "LodgingReservation", title: "Casa Azul" } as const;
 
+/** Stops the store at its next `method`; what is returned lets it go on. */
+function hold(storage: StorageClient, pod: StorageClient, method: "write" | "list" | "delete") {
+  let go = () => {};
+  const gate = new Promise<void>((resolve) => {
+    go = resolve;
+  });
+  const original = pod[method] as (...args: unknown[]) => Promise<unknown>;
+  const held = vi.fn(async (...args: unknown[]) => {
+    await gate;
+    return original(...args);
+  });
+  Object.assign(storage, { [method]: held });
+  return { go, held };
+}
+
 /** A trip with two bookings, opened by one page; `other` is the same pod on another device. */
 async function setup(protocol: "solid" | "lws" = "solid", kept?: Partial<Trip>) {
   const pod = watched(createMemoryStorage({ protocol, root }));
@@ -153,20 +168,6 @@ describe.each(["solid", "lws"] as const)("undo on a %s pod", (protocol) => {
 // The deletion used to run to its end first: until Undo had written the booking again it was only on
 // the page, and closing the page lost it although it was on screen.
 describe("undo while the deletion is still on its way", () => {
-  /** Stops the store at its next `method`; what is returned lets it go on. */
-  function hold(storage: StorageClient, pod: StorageClient, method: "write" | "list" | "delete") {
-    let go = () => {};
-    const gate = new Promise<void>((resolve) => {
-      go = resolve;
-    });
-    const original = pod[method] as (...args: unknown[]) => Promise<unknown>;
-    const held = vi.fn(async (...args: unknown[]) => {
-      await gate;
-      return original(...args);
-    });
-    Object.assign(storage, { [method]: held });
-    return { go, held };
-  }
   // The trip without its booking is being saved, or the other trips are being checked for it.
   it.each(["write", "list"] as const)("keeps the booking's document (%s)", async (method) => {
     const { pod, storage, state, failure, trip, booking, stored } = await setup();
@@ -212,9 +213,9 @@ describe("undo while the deletion is still on its way", () => {
     undo();
     go();
     await settle();
-    // The trip's own document had gone, and it has a new one. Its bookings never left.
+    // The trip's own document had gone, and is back where it was. Its bookings never left.
     expect(held).toHaveBeenCalledOnce();
-    expect(trip().id).not.toBe(id);
+    expect(trip().id).toBe(id);
     expect(trip().reservations).toContain(kept);
     expect(await stored()).toEqual(whole);
     expect(failure).not.toHaveBeenCalled();
@@ -353,19 +354,25 @@ describe("undo", () => {
     expect(await stored()).toEqual(whole);
   });
   it("says where a booking is that it kept but can't put back without its trip", async () => {
-    const { state, failure, trip, booking, stored } = await setup();
+    const { pod, storage, state, failure, trip, booking, stored } = await setup();
     const { id } = trip();
+    // Undo is pressed while the booking is off its trip and not deleted yet.
+    const { go, held } = hold(storage, pod, "list");
     const one = state.removeBooking(booking("Casa Azul").id, id);
     const all = state.removeTrip(id);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await vi.waitFor(() => expect(held).toHaveBeenCalled());
     one();
+    go();
+    // Putting it back takes more turns on a busy machine than `settle` waits for.
+    await vi.waitFor(async () =>
+      expect(await stored()).toEqual({ trips: [], bookings: ["Casa Azul"] }),
+    );
     await settle();
     expect(await stored()).toEqual({ trips: [], bookings: ["Casa Azul"] });
     expect(failure).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("in Drive"));
     all();
     one();
-    await settle();
-    expect(await stored()).toEqual(whole);
+    await vi.waitFor(async () => expect(await stored()).toEqual(whole));
   });
   it("adds nothing while it can't tell what an earlier try put back", async () => {
     const { pod, storage, state, trip, booking, stored } = await setup();

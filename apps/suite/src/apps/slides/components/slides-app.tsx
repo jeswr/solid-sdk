@@ -21,7 +21,9 @@ function Workspace() {
       {(opening) => (
         <SlidesWorkspace
           opening={
-            state.status === "error" ? { error: true, retry: () => location.reload() } : opening
+            state.status === "error"
+              ? { error: "unreachable", retry: () => location.reload() }
+              : opening
           }
         />
       )}
@@ -47,12 +49,12 @@ function Window() {
 }
 export function SlidesApp() {
   return (
-    <AppSessionGuard>
+    <AppSessionGuard sidebar={false}>
       <PodSessionProvider>
         <Suspense>
           <Window />
         </Suspense>
-        <Toaster position="bottom-center" />
+        <Toaster />
       </PodSessionProvider>
     </AppSessionGuard>
   );

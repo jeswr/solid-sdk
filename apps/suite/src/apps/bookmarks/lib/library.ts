@@ -3,6 +3,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import { type BookmarkData, httpIriOrUndefined } from "@jeswr/solid-bookmark";
 import type { BookmarkPatch } from "@jeswr/solid-bookmark/pod";
+import { plain } from "./highlight";
 import { siteName } from "./links";
 
 export type BookmarkView = "all" | "unread" | "archived";
@@ -72,9 +73,6 @@ export function rebaseDraft(
 export function localDay(date: Date): string {
   return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
 }
-/** Capitals and accents don't matter in a search: "cafe" finds "Café". */
-const plain = (text: string) =>
-  text.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase("en-GB");
 /** Kept: making one for every comparison takes most of the time of sorting thousands. */
 const byTitle = new Intl.Collator("en-GB");
 export function visibleBookmarks(

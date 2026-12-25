@@ -8,7 +8,10 @@ vi.mock("../src/apps/docs/lib/model/type-index", () => ({
   ensureTypeRegistrations: vi.fn(),
 }));
 vi.mock("@/lib/refs", async () => import("../src/lib/refs"));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/drive",
+  useRouter: () => ({ push: vi.fn() }),
+}));
 
 import { DrivePartialFailureError } from "../src/apps/drive/lib/client/client";
 import { TrashTraversalChangedError } from "../src/apps/drive/lib/operations/operations";

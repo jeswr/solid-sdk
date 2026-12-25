@@ -7,7 +7,12 @@ import type {
   MediaRecord,
   MediaRepository,
 } from "@jeswr/solid-media-log";
-import { mediaRepository, parseLetterboxdCsv, parseMediaLog } from "@jeswr/solid-media-log";
+import {
+  mediaRepository,
+  parseLetterboxdCsv,
+  parseMediaLog,
+  parseNetflixCsv,
+} from "@jeswr/solid-media-log";
 import { StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { describe, expect, it, vi } from "vitest";
@@ -463,6 +468,22 @@ it("keeps an existing rating and review when a completion CSV omits them", async
     status: "finished",
     finished: "2026-11-09",
   });
+});
+// Netflix doesn't say whether a series was seen to its end.
+it.each([
+  "want",
+  "in-progress",
+] as const)("doesn't finish an item that is %s because of a guess", async (status) => {
+  const repo = repository();
+  const mine = { ...original, data: { title: "Slow Tide", kind: "tv", status } as const };
+  vi.mocked(repo.load).mockResolvedValue({ records: [mine], incomplete: false });
+  const store = new MediaStore(async () => repo);
+  await store.load();
+  const { entries } = parseNetflixCsv(
+    "Title,Date\nOther,12/20/26\nSlow Tide: Season 1: Three,11/10/26",
+  );
+  expect(await store.importEntries(entries)).toMatchObject({ imported: 1, skipped: 1 });
+  expect(store.getSnapshot().records[0]?.data).toEqual(mine.data);
 });
 it("rolls back a failed optimistic completion import and retains the watchlist item", async () => {
   const { repo, store } = await ready();

@@ -49,3 +49,23 @@ export function clearFormatting(editor: Editor) {
     .clearNodes()
     .run();
 }
+
+/** The sizes docs.css draws text without a size of its own at. */
+const BODY_PT = 11;
+const HEADING_PT: Record<number, number> = { 1: 24, 2: 18, 3: 14 };
+export const MIN_PT = 6;
+export const MAX_PT = 96;
+
+/** The size of the text at the caret, in points. */
+export function currentFontSize(editor: Editor): number {
+  return (
+    Number.parseFloat(editor.getAttributes("textStyle").fontSize) ||
+    HEADING_PT[editor.getAttributes("heading").level] ||
+    BODY_PT
+  );
+}
+
+export function stepFontSize(editor: Editor, by: -1 | 1): boolean {
+  const size = Math.min(MAX_PT, Math.max(MIN_PT, currentFontSize(editor) + by));
+  return editor.chain().focus().setFontSize(`${size}pt`).run();
+}

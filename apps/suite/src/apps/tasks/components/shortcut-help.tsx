@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { useShortcut } from "@/shell/shortcuts/provider";
+import { ListedShortcuts } from "@/shell/shortcuts/listed-shortcuts";
 
 /** What the row and view handlers already do, listed so `?` can show it. */
 export const TASKS_SHORTCUTS = [
@@ -19,7 +19,8 @@ export const TASKS_SHORTCUTS = [
   ["a", "Add a task to the same section"],
   ["v", "Move to a project"],
   ["s", "Move to a section"],
-  ["Ctrl+]", "Make a sub-task (Ctrl+[ moves it back out)"],
+  ["Ctrl+]", "Make a sub-task of the task above, also Alt+Shift+→"],
+  ["Ctrl+[", "Move a sub-task back out, also Alt+Shift+←"],
   ["Alt+ArrowUp", "Move up (Alt+ArrowDown moves down)"],
   ["x", "Select the task"],
   ["Shift+ArrowDown", "Select more tasks"],
@@ -29,19 +30,6 @@ export const TASKS_SHORTCUTS = [
   ["b", "Board (Shift+L goes back to the list)"],
 ] as const;
 
-function Listed({ keys, label }: { keys: string; label: string }) {
-  useShortcut({
-    id: `tasks.${keys}`,
-    keys,
-    label,
-    group: "Tasks",
-    // The focused row owns these keys; this entry never handles them.
-    when: () => false,
-    run: () => {},
-  });
-  return null;
-}
-
 export function TasksShortcutHelp() {
-  return TASKS_SHORTCUTS.map(([keys, label]) => <Listed key={keys} keys={keys} label={label} />);
+  return <ListedShortcuts group="Tasks" shortcuts={TASKS_SHORTCUTS} />;
 }

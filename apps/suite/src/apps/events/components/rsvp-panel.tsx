@@ -10,13 +10,14 @@ import {
   type Reply,
   RSVP_RESPONSE,
   type RsvpData,
+  showsGuestList,
 } from "@jeswr/solid-events";
 import { Button, Input, Label, Textarea, toast } from "@jeswr/suite-ui";
 import { Check, CircleHelp, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
 import { moment } from "../lib/format";
-import { readReceipt, responseText, writeReceipt } from "../lib/invitations";
+import { planChange, planOf, readReceipt, responseText, writeReceipt } from "../lib/invitations";
 
 const RESPONSES = [
   [RSVP_RESPONSE.yes, Check],
@@ -24,16 +25,28 @@ const RESPONSES = [
   [RSVP_RESPONSE.no, X],
 ] as const;
 
+/** Whether others can see an answer to this event. */
+const seenByOthers = (event: Invitation) => guestListAvailable(event) || showsGuestList(event);
+/** Whether the event changed so much while it was open that an answer to it may not be meant. */
+const needsAnotherLook = (shown: Invitation, now: Invitation) =>
+  (seenByOthers(now) && !seenByOthers(shown)) ||
+  now.eventStatus !== shown.eventStatus ||
+  now.publication !== shown.publication ||
+  planChange(planOf(shown), now) !== undefined;
+
 export function RsvpPanel({
   event,
   fetch,
   session,
+  again,
   onReply,
   own = false,
 }: {
   event: Invitation;
   fetch: typeof globalThis.fetch;
   session?: PodSession | undefined;
+  /** Read the event as it is now, and show it. */
+  again?: (() => Promise<Invitation>) | undefined;
   onReply(reply: Reply): void;
   /** The organiser adding themselves to their own event. */
   own?: boolean;
@@ -111,20 +124,35 @@ export function RsvpPanel({
             const generation = ++revision.current;
             setSent(response);
             setSending(true);
-            void appendRsvp(fetch, event, reply).then(
+            const send = async () => {
+              const now = (await again?.()) ?? event;
+              if (needsAnotherLook(event, now)) return undefined;
+              return appendRsvp(fetch, now, reply);
+            };
+            const settle = () => {
+              setSent(confirmed.current);
+              setSending(false);
+            };
+            void send().then(
               (result) => {
                 if (!live.current) return;
-                confirmed.current = response;
+                if (result) confirmed.current = response;
                 if (generation !== revision.current) return;
+                if (!result) {
+                  settle();
+                  toast.warning(
+                    "Your reply wasn't sent, because the host has just changed this event. Check the details, then send it.",
+                  );
+                  return;
+                }
                 setSending(false);
-                writeReceipt(session?.webId, event.url, reply);
+                writeReceipt(session?.webId, event.url, reply, event);
                 onReply(result);
                 toast.success(own ? "You're on the list" : "Your reply has been sent");
               },
               () => {
                 if (!live.current || generation !== revision.current) return;
-                setSent(confirmed.current);
-                setSending(false);
+                settle();
                 toast.error("Couldn't send your reply. Check your connection and try again.");
               },
             );
@@ -193,16 +221,24 @@ export function RsvpPanel({
             event.rsvpDeadline &&
             !sent && <p className="ev-muted">Please reply by {moment(event.rsvpDeadline)}.</p>
           )}
+          {/* Said before the button, so that it is read before answering. */}
+          {(!own || showsGuestList(event)) && (
+            <p className={seenByOthers(event) ? "ev-seen" : "ev-muted ev-small"}>
+              {guestListAvailable(event) ? (
+                "The host and the other guests can see your name, answer and note."
+              ) : showsGuestList(event) ? (
+                <>
+                  <strong>Anyone with the link can see your name and answer</strong> in the guest
+                  list. Only the host sees the rest.
+                </>
+              ) : (
+                "Only the host can see your reply."
+              )}
+            </p>
+          )}
           <Button type="submit" className="ev-full" aria-disabled={sending}>
             {sending ? "Sending…" : sent ? "Update reply" : own ? "Add me" : "Send reply"}
           </Button>
-          {!own && (
-            <p className="ev-muted ev-small">
-              {guestListAvailable(event)
-                ? "The host and the other guests can see your name, answer and note."
-                : "Only the host can see your reply."}
-            </p>
-          )}
         </form>
       )}
     </section>

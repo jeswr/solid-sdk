@@ -2,8 +2,10 @@
 // AUTHORED-BY Claude Opus 5.5
 import { Editor } from "@tiptap/react";
 import { afterEach, expect, it } from "vitest";
+import { tableCommands } from "../src/apps/docs/components/table-actions";
 import { editorActions, insertLabelledTable, runSlash } from "../src/apps/docs/editor/actions";
 import { baseExtensions } from "../src/apps/docs/editor/extensions";
+import { formattingState } from "../src/apps/docs/hooks/use-editor-changes";
 
 const editors: Editor[] = [];
 afterEach(() => {
@@ -16,6 +18,35 @@ function editor(content = "<p>Before</p>") {
 }
 const headers = (e: Editor) =>
   [...e.view.dom.querySelectorAll("th")].map((cell) => cell.textContent);
+
+it("merges the selected cells and splits them again", () => {
+  const e = editor(
+    "<table><tr><th>Name</th><th>Cost</th></tr><tr><td>Ferry</td><td>12</td></tr></table>",
+  );
+  const command = (name: string) => {
+    const [, run, disabled] = tableCommands(e).find(([label]) => label === name) ?? [];
+    return { run: run as () => void, disabled };
+  };
+  const cells: number[] = [];
+  e.state.doc.descendants((node, position) => {
+    if (node.type.name === "tableCell") cells.push(position);
+  });
+  const [anchorCell, headCell] = cells as [number, number];
+  e.commands.setTextSelection(anchorCell + 2);
+  expect(command("Merge cells").disabled).toBe(true);
+  expect(command("Split cell").disabled).toBe(true);
+  const before = formattingState(e);
+  e.commands.setCellSelection({ anchorCell, headCell });
+  // The toolbar draws its table menu again.
+  expect(formattingState(e)).not.toBe(before);
+  expect(command("Merge cells").disabled).toBe(false);
+  command("Merge cells").run();
+  expect(e.view.dom.querySelector("td")?.getAttribute("colspan")).toBe("2");
+  expect(e.view.dom.querySelector("td")?.textContent).toBe("Ferry12");
+  expect(command("Split cell").disabled).toBe(false);
+  command("Split cell").run();
+  expect(e.view.dom.querySelectorAll("td")).toHaveLength(2);
+});
 
 it("labels every header cell of an inserted table and selects the first label (sst-5afc)", () => {
   const e = editor();

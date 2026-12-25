@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createPolicyStorage } from '../src/storage.js';
 import { LARGE_RESOURCE_BYTES } from '../src/warm-transport.js';
 import { createWarmController, resolveBudget, type WarmVisit, warm } from '../src/warmer.js';
+import { failedBody } from './mocks.js';
 
 vi.mock('../src/warm-transport.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/warm-transport.js')>()),
@@ -301,5 +302,59 @@ describe('warm controller', () => {
     target.dispatchEvent(new Event('online'));
     expect(receivers).toHaveLength(1);
     controller.stop();
+  });
+});
+
+describe('warm boundaries', () => {
+  it('derives no seeds from a profile read that is not a 200', async () => {
+    const storage = solid({ [`${BASE}/a`]: () => turtle('<#a> <#b> <#c> .') });
+    const read = vi.spyOn(storage, 'read').mockResolvedValueOnce({
+      url: `${BASE}/profile/card`,
+      status: 304,
+      body: null,
+    } as Awaited<ReturnType<StorageClient['read']>>);
+    const result = await warm(WEBID, { storage }, resolveBudget(), undefined, {
+      seeds: [`${BASE}/a`],
+    });
+    expect(read.mock.calls.map(([url]) => url)).toEqual([`${BASE}/profile/card`, `${BASE}/a`]);
+    expect(result.warmed).toBe(1);
+  });
+
+  it('does not follow type index targets beyond the depth budget', async () => {
+    const solidTerms = 'http://www.w3.org/ns/solid/terms#';
+    const index = `${BASE}/index`;
+    const storage = solid({
+      [index]: () => turtle(`<#r> <${solidTerms}instance> <${BASE}/deep> .`),
+      [`${BASE}/deep`]: () => turtle('<#a> <#b> <#c> .'),
+    });
+    const read = vi.spyOn(storage, 'read');
+    const profile = `<${WEBID}> <${solidTerms}publicTypeIndex> <${index}> .`;
+    const result = await warm(WEBID, { storage }, resolveBudget({ maxDepth: 0 }), profile);
+    expect(result.warmed).toBe(1);
+    expect(read.mock.calls.map(([url]) => url)).toEqual([index]);
+  });
+
+  it('does not follow an ACL link that leaves the storage', async () => {
+    const storage = solid({
+      [`${BASE}/a`]: () =>
+        turtle('<#a> <#b> <#c> .', { link: '<https://evil.example/a.acl>; rel="acl"' }),
+    });
+    const read = vi.spyOn(storage, 'read');
+    const result = await crawl(storage, [`${BASE}/a`]);
+    expect(result.warmed).toBe(1);
+    expect(read.mock.calls.map(([url]) => url)).toEqual([`${BASE}/a`]);
+  });
+
+  it('records a binary whose body has already failed as metadata only', async () => {
+    const url = `${BASE}/photo`;
+    const storage = solid({ [url]: () => turtle('') });
+    const read = storage.read;
+    storage.read = async (...args) => ({
+      ...(await read(...args)),
+      contentType: 'image/png',
+      body: failedBody(),
+    });
+    const result = await crawl(storage, [`${BASE}/photo`]);
+    expect(result.visits).toMatchObject([{ url: `${BASE}/photo`, skipped: 'large-binary' }]);
   });
 });

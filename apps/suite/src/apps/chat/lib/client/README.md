@@ -66,7 +66,11 @@ preference transport is isolated in `preferences-store.ts` until the SDK prefere
   one Like on, or appends Undos for all matching active Likes by that WebID (re-reading the
   document when a PATCH response carries no strong ETag). Other
   participants' Likes remain intact; deleted messages are refused. Timeline chips and
-  the keyboard-accessible eight-emoji picker invalidate messages after successful writes.
+  the emoji pickers invalidate messages after successful writes. `people` lists who reacted, the
+  reader first; nobody blocked is in it or in the count.
+- `send` takes `forwarded` for a message passed on; `starredMessages()` and `saveStar()` read and
+  change the account's stars; `dayAfter()` finds the first day with messages from a date on (see the
+  model README for all three).
 - DMs have an empty name, exactly two members and a deterministic SHA-256 slug. Existing
   joined DMs reopen. Colliding DM creators load and verify the winner's exact membership,
   with bounded retries while its index is being written; they never suffix a DM.
@@ -96,7 +100,9 @@ preference transport is isolated in `preferences-store.ts` until the SDK prefere
   rewritten). After any ACL was touched, access is rechecked against the member list on the pod;
   when that cannot be confirmed the call rejects with `access-unverified`, and
   `repairAccess(room)` runs the recheck again (the Add people dialog offers it as "Check
-  access"). A failed add removes the empty folder it made. The recheck manages only the folders
+  access"). It rejects with `access-elsewhere` while the owner's own rules, or on ACP a folder
+  above, let in somebody who is not a member; that leaves a mark of its own (`elsewhere`), which
+  does not stand in the way of adding people. A failed add removes the empty folder it made. The recheck manages only the folders
   under `members/` that carry a member-container name (32 hex digits), and writes an ACL only
   at an address inside the room or member folder it governs. The room is marked "access needs
   checking" in local state (per account and room, in localStorage) before an add or a recheck
@@ -182,6 +188,14 @@ preference transport is isolated in `preferences-store.ts` until the SDK prefere
   expose failures as a small inline retry. A creation's delivery-failure toast is dropped when
   the shell account or session changed while it ran. The demo inbox e2e seeds an Offer at
   fixture level; two-user delivery belongs to sst-rn91.
+- `chat.settings`, in the same file, holds what follows a person between devices: whether they
+  want desktop alerts, and which rooms are pinned, muted, archived or marked as unread.
+  `changeSettings(update)` and `markRead` each keep the other's part, except that `markRead` also
+  clears the room's unread mark, in the same write. `unmarkRead` undoes it, unless the room was
+  read further since. Entries that can't be read are left out.
+- `describeRoom(url, { name, description })` changes what a room says of itself, for its creator
+  in their own pod only; `isAccount(webId)` says whether anything usable answers at an address,
+  and is undefined where Chat may not ask.
 - `chat.lastRead` lives in `settings/chat-preferences.json`, with schema validation,
   conditional writes and one conflict merge using monotonic markers. Unread counts cover
   the newest seven-day page, excluding own messages, deletions and edit revisions. Rooms
@@ -303,9 +317,26 @@ Chat sends nothing to another pod until the person agrees to open that exact roo
 
 ## Updates
 
-A pod on a server tells a page about changes only when it is returned to. While Chat is visible the
-open room's newest day is read every 10 s and compared with what is shown (backing off to 2 minutes
-on failure), and the list every minute. A demo pod reports its own changes and is not polled.
+A demo pod reports its own changes. A pod on a server tells a page about changes only when the page
+is returned to, so the open conversation is looked at every 2 s while people are talking, every 5 s
+a little later and every 10 s once quiet, backing off to 2 minutes on failure, and never while the
+page is hidden or offline. Other conversations' messages of today are looked at every 15 s, and the
+list is read again every minute. The full table is in `../../state/live.ts`.
+
+## Looking for new messages, and read receipts
+
+`news(room, { days, people })` says whether anything on those days differs from what `messages`
+last read, with one conditional request for each person and day (`DocumentMarks`). `newsElsewhere`
+does the same for the list, within a number of documents. How often they are asked, and when the
+pod's own notifications are used instead, is in `../../state/live.ts`.
+
+`client.receipts` (`Receipts`) writes and reads "Seen" (see the model's README). `mark(room, at)`
+writes how far the reader got, only when that takes in a message by somebody else since the last
+time. `want` names the newest own message on screen, and `refresh` asks only the members who have
+not been known to read it. It never rejects. Nothing is written or read while the setting
+(`ChatSettings.receipts`) is unknown or off; `withdraw` takes the reader's own receipts back. Nothing
+is written in a direct conversation with somebody blocked, and nobody blocked counts as a reader.
+Rooms with more than `MAX_SEEN_MEMBERS` others have no receipts.
 
 ## Blocking and reporting
 
@@ -317,7 +348,7 @@ on failure), and the list every minute. A demo pod reports its own changes and i
   out of unread counts, previews, reactions and search. Their messages stay in `messages()`; the
   timeline collapses them. A direct conversation with them, a room elsewhere that claims to be one,
   and invitations that name them alone, are not listed. The person is not told and keeps whatever
-  access they have.
+  access they have. Addresses are compared however they are spelled (`AddressSet`).
   The name they had when blocked is kept on this device, so the list does not ask their server.
 - Anything outside Chat that shows what people send calls `loadBlockedWebIds(session)`
   (`state/blocked-list.ts`) and leaves out senders in the set. It adds this device's blocks to the
@@ -326,3 +357,15 @@ on failure), and the list every minute. A demo pod reports its own changes and i
   notifier, with the reason, note, address and quoted text as its content. There is no flag verb
   in the notifier's vocabulary. Nothing goes to anyone else. A room elsewhere names its own creator,
   so it is offered only when the room is in that person's declared storage (`keeps`).
+
+## Pictures of people
+
+`photo(webId, signal)` reads the picture somebody's own profile gives (`vcard:hasPhoto`, else
+`foaf:img`), typed by its first bytes, at most 5 MB. It never asks for a profile: it uses one that
+`profile` has read, or one's own. A picture in one's own pod is read with the session; any other
+without the account, cookies or a referrer, and without following redirects. On the profile's own
+host that tells nobody anything new. On another host it is read only for a contact (or oneself),
+because whoever wrote the profile could otherwise see who looks and when, as with a tracking
+picture in an email; a private address is never asked.
+
+`roomFiles(room)` is `files` with the `dct:modified` the pod gives each file, for the details panel.

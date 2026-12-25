@@ -25,6 +25,10 @@
       "@type": "@id"
     },
     "Attendee": "sched:Attendee",
+    "bySetPos": {
+      "@id": "sched:bySetPos",
+      "@type": "xsd:integer"
+    },
     "Calendar": "sched:Calendar",
     "CalendarEvent": "sched:CalendarEvent",
     "completed": {

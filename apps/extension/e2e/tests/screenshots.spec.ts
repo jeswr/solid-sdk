@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6
-import { mkdir, writeFile } from 'node:fs/promises';
-import type { Page } from '@playwright/test';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import type { BrowserContext, Page } from '@playwright/test';
 import { expect, test } from '../fixtures';
 import {
   addDemoProfiles,
@@ -13,13 +13,49 @@ import {
   WORK_WEBID,
 } from './helpers';
 
-const output = new URL('../../docs/store-listing/screenshots/', import.meta.url);
-const viewport = { width: 1280, height: 800 };
+const listing = new URL('../../docs/store-listing/', import.meta.url);
+const icons = new URL('../../src/icons/', import.meta.url);
+const popupSize = { width: 340, height: 600 };
+/** The addresses of the local servers, which mean nothing to a reader, and what stands for them. */
+const ADDRESSES = [
+  ['http://localhost:8080', 'https://notes.example'],
+  ['http://localhost:8081', 'https://planner.example'],
+  ['localhost:3000', 'pod.example'],
+] as const;
+
+const dataUrl = async (type: string, file: URL) =>
+  `data:${type};base64,${(await readFile(file)).toString('base64')}`;
+
+/** A page of the given size in the extension's own type and colours, for composing a picture. */
+async function drawing(
+  context: BrowserContext,
+  size: { width: number; height: number },
+  body: string,
+): Promise<Buffer> {
+  const page = await context.newPage();
+  await page.setViewportSize(size);
+  const font = await dataUrl(
+    'font/woff2',
+    new URL('../../src/shared/fonts/onest-latin-wght-normal.woff2', import.meta.url),
+  );
+  await page.setContent(`<style>
+    @font-face { font-family: Onest; src: url(${font}); font-weight: 100 900; }
+    * { box-sizing: border-box; margin: 0; }
+    body { width: ${size.width}px; height: ${size.height}px; overflow: hidden; display: flex;
+      align-items: center; font-family: Onest; color: #12262b; background: #e4f3f3; }
+    h1 { font-weight: 650; letter-spacing: -.02em; line-height: 1.15; }
+    p { line-height: 1.45; color: #35535a; }
+  </style>${body}`);
+  await page.evaluate(() => document.fonts.ready);
+  const png = await page.screenshot({ type: 'png', scale: 'css', omitBackground: true });
+  await page.close();
+  return png;
+}
 
 test.describe('store listing', () => {
   test.skip(
     process.env.CAPTURE_STORE_SCREENSHOTS !== '1',
-    'Set CAPTURE_STORE_SCREENSHOTS=1 to write the five listing PNGs',
+    'Set CAPTURE_STORE_SCREENSHOTS=1 to write the listing pictures and icons',
   );
 
   test('capture the five planned surfaces with the two local demo accounts', async ({
@@ -29,17 +65,47 @@ test.describe('store listing', () => {
     test.setTimeout(120_000);
     // Preserve the previous captures if any of the five UI states fails its assertions.
     const captures = new Map<string, Buffer>();
-    async function capture(page: Page, filename: string) {
-      expect(page.viewportSize()).toEqual(viewport);
+    /** The real surface at twice its size in dots, beside what it is for. */
+    async function capture(page: Page, filename: string, title: string, text: string) {
       await page.evaluate(() => document.fonts.ready);
+      await page.evaluate((addresses) => {
+        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode())
+          for (const [local, shown] of addresses)
+            node.nodeValue = node.nodeValue!.replaceAll(local, shown);
+        // The round marks hold the first letter of the address.
+        const marks = [...document.querySelectorAll('*')].filter(
+          (element) => !element.children.length && element.textContent?.trim() === 'L',
+        );
+        for (const [index, mark] of marks.entries()) mark.textContent = ['N', 'P'][index] ?? 'N';
+        for (const option of document.querySelectorAll('option')) option.label = option.text;
+      }, ADDRESSES);
+      const { width, height } = page.viewportSize()!;
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send('Emulation.setDeviceMetricsOverride', {
+        width,
+        height,
+        deviceScaleFactor: 2,
+        mobile: false,
+      });
+      const surface = await page.screenshot({
+        type: 'png',
+        scale: 'device',
+        animations: 'disabled',
+      });
+      await cdp.detach();
+      const scale = Math.min(720 / height, 640 / width);
       captures.set(
         filename,
-        await page.screenshot({
-          type: 'png',
-          scale: 'css',
-          fullPage: false,
-          animations: 'disabled',
-        }),
+        await drawing(
+          context,
+          { width: 1280, height: 800 },
+          `<div style="width:480px;margin-left:72px"><h1 style="font-size:52px">${title}</h1>
+          <p style="font-size:24px;margin-top:24px">${text}</p></div>
+          <div style="flex:1;display:flex;justify-content:center"><img
+            src="data:image/png;base64,${surface.toString('base64')}"
+            style="width:${width * scale}px;height:${height * scale}px;border-radius:12px;box-shadow:0 12px 48px #12262b40"></div>`,
+        ),
       );
     }
     // The test pods share a portrait. Use generated monograms for the public captures.
@@ -58,14 +124,20 @@ test.describe('store listing', () => {
       .serviceWorkers()[0]
       .evaluate(() => chrome.storage.local.set({ 'solid:show-pin-nudge': true }));
     const popup = await context.newPage();
-    await popup.setViewportSize(viewport);
+    await popup.setViewportSize(popupSize);
     await popup.goto(`chrome-extension://${extensionId}/popup/popup.html`);
     await expect(signInAddress(popup)).toBeInViewport();
     await expect(popup.getByRole('button', { name: 'Sign in', exact: true })).toBeInViewport();
     await expect(popup.locator('#pin-nudge')).toBeInViewport();
-    await capture(popup, '01-sign-in.png');
 
     await popup.getByRole('button', { name: 'Got it' }).click();
+    await capture(
+      popup,
+      '05-sign-in.png',
+      'Bring your own pod',
+      'Sign in with the provider you already use, or get a free pod. No other account needed.',
+    );
+    await popup.reload();
     await addDemoProfiles(context, popup);
 
     await context.route('https://kitchen.example/lentil-soup', (route) =>
@@ -86,18 +158,23 @@ test.describe('store listing', () => {
     const recipe = await context.newPage();
     await recipe.goto('https://kitchen.example/lentil-soup');
     const saving = await openPopup(context, recipe);
-    await saving.setViewportSize(viewport);
+    await saving.setViewportSize(popupSize);
     await expect(saving.getByRole('heading', { name: 'Save this recipe' })).toBeInViewport();
-    await saving.getByText('4 ingredients, 3 steps').click();
+    await saving.locator('#save').evaluate((node) => node.scrollIntoView({ block: 'start' }));
     await expect(saving.getByRole('button', { name: 'Save recipe' })).toBeInViewport();
-    await capture(saving, '02-save-page.png');
+    await capture(
+      saving,
+      '01-save-page.png',
+      'Save it somewhere that’s yours',
+      'Keep pages, recipes and events in your own Solid pod, where any app you choose can use them.',
+    );
     await saving.close();
     await recipe.close();
 
     const personalSite = await context.newPage();
     await personalSite.goto('http://localhost:8080');
     const consent = await openOriginConsent(context, personalSite);
-    await consent.setViewportSize(viewport);
+    await consent.setViewportSize({ width: 520, height: 780 });
     await expect(consent.getByLabel('Change account')).toBeInViewport();
     await expect(consent.locator('#webid')).toHaveText('Alex Wilder');
     await expect(consent.locator('#origin')).toHaveText('http://localhost:8080');
@@ -107,7 +184,12 @@ test.describe('store listing', () => {
     const share = consent.getByRole('button', { name: 'Share', exact: true });
     await expect(share).toBeEnabled();
     await expect(share).toBeInViewport();
-    await capture(consent, '03-approve-access.png');
+    await capture(
+      consent,
+      '02-approve-access.png',
+      'You decide what a site sees',
+      'See who is asking, what for and until when. Nothing is shared until you say so.',
+    );
     await clickClosingControl(consent, share);
     await expect(personalSite.locator('#grant-origin-fixture')).toHaveAttribute(
       'data-approved',
@@ -122,7 +204,7 @@ test.describe('store listing', () => {
       targetUrl: 'http://localhost:3000/work-pod/private/notes',
     });
     const panel = await context.newPage();
-    await panel.setViewportSize(viewport);
+    await panel.setViewportSize({ width: 440, height: 800 });
     await panel.goto(`chrome-extension://${extensionId}/sidepanel/sidepanel.html`);
     const manager = panel.getByRole('region', { name: 'Sites with access' });
     const rows = manager.getByRole('article');
@@ -146,16 +228,72 @@ test.describe('store listing', () => {
     const details = expanded.getByRole('list', { name: 'Data access' });
     await expect(details).toContainText('Documents');
     await expect(details).toBeInViewport();
-    await capture(panel, '04-sites-with-access.png');
+    await capture(
+      panel,
+      '03-sites-with-access.png',
+      'Every site, in one place',
+      'Look up what each site can use and which of your accounts it knows.',
+    );
 
     await expanded.getByRole('button', { name: 'Revoke', exact: true }).click();
     const dialog = panel.getByRole('dialog', { name: 'Revoke site access?' });
     await expect(
       dialog.getByRole('button', { name: 'Revoke access', exact: true }),
     ).toBeInViewport();
-    await capture(panel, '05-revoke-access.png');
+    await capture(
+      panel,
+      '04-revoke-access.png',
+      'Change your mind any time',
+      'Take a site’s access away and its next request is refused.',
+    );
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-    await mkdir(output, { recursive: true });
-    for (const [filename, png] of captures) await writeFile(new URL(filename, output), png);
+    const screenshots = new URL('screenshots/', listing);
+    await mkdir(screenshots, { recursive: true });
+    for (const [filename, png] of captures) await writeFile(new URL(filename, screenshots), png);
+  });
+
+  test('draw the icons and the promotional pictures from the mark', async ({ context }) => {
+    const mark = await readFile(new URL('mark.svg', icons), 'utf8');
+    const image = (width: number, markup = mark) =>
+      `<img width="${width}" height="${width}" src="data:image/svg+xml;base64,${Buffer.from(markup).toString('base64')}">`;
+    const icon = (size: number, drawn: number, markup = mark) =>
+      drawing(
+        context,
+        { width: size, height: size },
+        `<style>html, body { background: transparent !important; justify-content: center; }</style>${image(drawn, markup)}`,
+      );
+    // Small icons fill their square, and the smallest gets a heavier key.
+    const close = mark.replace('viewBox="0 0 40 40"', 'viewBox="1 1 38 38"');
+    const heavy = close.replace('stroke-width="2.2"', 'stroke-width="3"');
+    await writeFile(new URL('icon16.png', icons), await icon(16, 16, heavy));
+    await writeFile(new URL('icon32.png', icons), await icon(32, 32, close));
+    await writeFile(new URL('icon48.png', icons), await icon(48, 48, close));
+    // Chrome asks for clear space around the artwork of the large one.
+    await writeFile(new URL('icon128.png', icons), await icon(128, 112));
+
+    const images = new URL('images/', listing);
+    await mkdir(images, { recursive: true });
+    await writeFile(new URL('edge-logo-300.png', images), await icon(300, 264));
+    await writeFile(
+      new URL('promo-small-440x280.png', images),
+      await drawing(
+        context,
+        { width: 440, height: 280 },
+        `<div style="margin:auto;text-align:center">${image(112)}
+        <h1 style="font-size:30px;margin-top:16px">Save it to your own pod</h1></div>`,
+      ),
+    );
+    const saving = await dataUrl('image/png', new URL('screenshots/01-save-page.png', listing));
+    await writeFile(
+      new URL('promo-large-1400x560.png', images),
+      await drawing(
+        context,
+        { width: 1400, height: 560 },
+        `<div style="width:640px;margin-left:96px">${image(96)}
+        <h1 style="font-size:60px;margin-top:24px">Save it to your own pod</h1>
+        <p style="font-size:26px;margin-top:20px">Pages, recipes and events, kept where any app you choose can use them.</p></div>
+        <div style="margin-left:140px;align-self:flex-end;width:408px;height:500px;border-radius:12px 12px 0 0;box-shadow:0 12px 48px #12262b40;background:url(${saving}) -712px -40px/1280px"></div>`,
+      ),
+    );
   });
 });

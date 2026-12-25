@@ -27,8 +27,18 @@ test.describe("app boots against local CSS", () => {
     expect(await res.text()).toContain("opener.postMessage");
   });
 
+  for (const width of [390, 1280]) {
+    test(`the root page goes on to Health in the suite at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 });
+      const suite = /solid-suite\.vercel\.app\/health\/diary\?mode=coeliac$/;
+      await page.route(suite, (route) => route.fulfill({ contentType: "text/html", body: "Health" }));
+      await page.goto("/", { waitUntil: "commit" });
+      await page.waitForURL(suite);
+    });
+  }
+
   test("renders the suite login surface", async ({ page }) => {
-    await page.goto("/");
+    await page.goto("/log");
     // Silent restore resolves to anonymous → the login area with the intro + panel.
     await expect(page.getByRole("heading", { name: "Coeliac Diary" })).toBeVisible();
     await expect(page.getByText(/Decision support, not diagnosis/i)).toBeVisible();

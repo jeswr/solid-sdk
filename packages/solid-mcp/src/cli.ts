@@ -38,6 +38,7 @@ async function main(): Promise<void> {
     // Without a configured client IRI the personal tools refuse and say how to set one.
     ...(clientIri === undefined ? {} : { clientInfo: { clientId: clientIri } }),
     fetch: await createCliFetch(config),
+    publicFetch: (url, init) => fetch(url, { ...init, credentials: "omit" }),
   });
   await server.connect(new StdioServerTransport());
   process.stderr.write(`[solid-mcp] connected (stdio). readOnly=${config.readOnly}\n`);

@@ -6,6 +6,7 @@ export {
   confirmationUrl,
   parseConfirmation,
   readConfirmation,
+  resetConfirmations,
   serializeConfirmation,
   writeConfirmation,
 } from "./confirmation-store.js";

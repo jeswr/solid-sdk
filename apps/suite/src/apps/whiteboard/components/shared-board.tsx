@@ -1,59 +1,147 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import type { Scene } from "@jeswr/excalidraw-scene";
-import { ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
+import { type Scene, serializeScene } from "@jeswr/excalidraw-scene";
+import { StorageError } from "@jeswr/storage-client";
+import { Button, ErrorState, LoadingSkeleton, toast } from "@jeswr/suite-ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { OpenWithAccount } from "@/components/open-with-account";
+import { registerOpenCopy } from "@/lib/session/open-copies";
 import type { PodSession } from "@/lib/session/pod-session";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import type { SessionResourceGrant } from "@/shell/session/types";
+import { BoardDrafts } from "../lib/drafts";
+import { downloadBoard } from "../lib/export";
+import { lookOften } from "../lib/look";
+import { remarksOf } from "../lib/remarks";
 import type { Board } from "../lib/repository";
-import { openSharedBoard, PrivateBoardError, type SharedBoard } from "../lib/shared-board";
+import {
+  isTakenAway,
+  openSharedBoard,
+  PrivateBoardError,
+  type SharedBoard,
+} from "../lib/shared-board";
+import { SharedDraft } from "../lib/shared-draft";
 import type { BoardAutosave } from "../state/autosave";
 import { BoardEditor } from "./editor";
 
-/** How often another person's board is checked for what others have drawn. */
-const LOOK_MS = 5000;
-type Opened = { board: Board; access: SharedBoard } | { error: Error };
+type Opened =
+  | { board: Board; access: SharedBoard; waiting: boolean }
+  | { error: Error; seen: boolean };
+/** What was drawn stays with the person when the board is left before the pod has taken it. */
+function tellUnsent(draft: SharedDraft, ended: boolean) {
+  const board = draft.unsent;
+  if (!board) return;
+  const { title, scene } = board;
+  const id = `whiteboard-unsent ${board.id}`;
+  if (!draft.atRisk)
+    toast.warning(
+      `Your last changes to “${title}” aren't saved yet. They are kept in this browser: open the board again to ${ended ? "keep them as your own board" : "send them"}.`,
+      { id, duration: 15_000 },
+    );
+  else
+    toast.error(`Your last changes to “${title}” couldn't be saved.`, {
+      id,
+      duration: Number.POSITIVE_INFINITY,
+      action: {
+        label: "Download the board",
+        onClick: () =>
+          void downloadBoard(
+            new Blob([serializeScene(scene)], { type: "application/json" }),
+            title,
+            "excalidraw",
+          ),
+      },
+    });
+}
 /** A board in someone else's pod, opened from its link: to look at, or to draw on together. */
 export function SharedBoardView({
   files,
   session,
   headerSlot,
   onBack,
+  onOpened,
   onCopy,
 }: {
   files: readonly [string, string];
   session: PodSession;
   headerSlot: HTMLElement | null;
   onBack: () => void;
+  /** Told the board's address and name once it has been read. */
+  onOpened: (url: string, title: string) => void;
   /** Keeps a drawing as a board of the reader's own. */
   onCopy: (title: string, scene: Scene) => void;
 }) {
   const [account, setAccount] = useState<typeof fetch>();
   const [opened, setOpened] = useState<Opened | null>(null);
   const grants = useRef<SessionResourceGrant[]>([]);
-  const unsaved = useRef(false);
   const [descriptor, canvas] = files;
-  useEffect(() => warnBeforeLeaving(() => unsaved.current), []);
+  const [draft] = useState(() => {
+    try {
+      // Under the board's own address, so it is never taken for one of the reader's boards.
+      const drafts = new BoardDrafts(localStorage, session.webId, descriptor);
+      return new SharedDraft(drafts, descriptor);
+    } catch {
+      return new SharedDraft(null, descriptor);
+    }
+  });
+  useEffect(() => warnBeforeLeaving(() => draft.atRisk), [draft]);
+  useEffect(() => {
+    const write = () => draft.write();
+    addEventListener("pagehide", write);
+    return () => removeEventListener("pagehide", write);
+  }, [draft]);
+  /** What is on screen, and how often it has been opened anew because the pod refused something. */
+  const showing = useRef<Opened | null>(null);
+  showing.current = opened;
+  const [again, setAgain] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `again` asks once more.
   useEffect(() => {
     let active = true;
     const access = openSharedBoard([descriptor, canvas], account);
     access.read(descriptor).then(
-      (board) => active && setOpened({ board, access }),
-      (error: Error) => active && setOpened({ error }),
+      (board) => {
+        if (!active) return;
+        onOpened(descriptor, board.title);
+        const shown = showing.current;
+        // Refused once, but nothing about this reader's access has changed.
+        if (shown && "board" in shown && shown.access.canEdit === access.canEdit) return;
+        const kept = access.canEdit ? draft.resume() : undefined;
+        // With the version it was drawn on, so that saving notices anything newer.
+        setOpened({
+          board: kept ? { ...board, scene: kept.scene, etag: kept.etag } : board,
+          access,
+          waiting: !!kept,
+        });
+      },
+      (error: Error) => {
+        if (!active) return;
+        const shown = showing.current;
+        if (!shown || !("board" in shown)) setOpened({ error, seen: false });
+        else if (isTakenAway(error)) setOpened({ error, seen: true });
+      },
     );
     return () => {
       active = false;
     };
-  }, [descriptor, canvas, account]);
+  }, [descriptor, canvas, account, draft, onOpened, again]);
   // Leaving the board ends the use of the account on the other pod, once the last edit is sent.
   const writers = useRef(new Set<BoardAutosave>());
   const left = useRef(false);
   const release = useCallback(() => {
     if (!left.current || writers.current.size) return;
+    draft.write();
+    const shown = showing.current;
+    tellUnsent(draft, !!shown && !("board" in shown && shown.access.canEdit));
     for (const grant of grants.current.splice(0)) grant.revoke();
-  }, []);
+  }, [draft]);
+  // Signing out waits for the last edit.
+  useEffect(
+    () =>
+      registerOpenCopy(session.webId, () =>
+        Promise.all([...writers.current].map((writer) => writer.flush())),
+      ),
+    [session.webId],
+  );
   useEffect(() => {
     left.current = false;
     return () => {
@@ -71,12 +159,6 @@ export function SharedBoardView({
     },
     [release],
   );
-  const watch = useCallback((check: () => void) => {
-    const timer = setInterval(() => {
-      if (document.visibilityState === "visible") check();
-    }, LOOK_MS);
-    return () => clearInterval(timer);
-  }, []);
   if (!opened)
     return (
       <div className="wb-page">
@@ -86,25 +168,54 @@ export function SharedBoardView({
   const grant = session.mode === "solid" ? session.grantResource : undefined;
   const withAccount = grant && !account && (
     <OpenWithAccount
-      url={files}
+      url={[...files, remarksOf(descriptor)]}
       kind="board"
       open={async () => {
-        for (const url of files) grants.current.push(await grant(url));
+        for (const url of [...files, remarksOf(descriptor)]) grants.current.push(await grant(url));
         setOpened(null);
         // A function in state would be called, so it goes in one.
         setAccount(() => session.fetch);
       }}
     />
   );
+  // Changes from before the reader lost the right to make them.
+  const failure = "error" in opened ? opened.error : undefined;
+  const gone = failure instanceof StorageError && failure.code === "not-found";
+  const refused =
+    !withAccount &&
+    ("error" in opened ? failure instanceof PrivateBoardError : !opened.access.canEdit);
+  const stranded = gone || refused ? draft.read() : undefined;
+  const rescue = stranded && (
+    <p className="wb-shared-note" role="status">
+      You can no longer change this board, and your last changes to it were not saved.{" "}
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={() => {
+          onCopy(`${stranded.title} — copy`, stranded.scene);
+          draft.drop();
+        }}
+      >
+        Keep them as my own board
+      </Button>
+    </p>
+  );
   if ("error" in opened) {
-    const { error } = opened;
+    const { error, seen } = opened;
     return (
       <div className="wb-page">
+        {rescue}
         {error instanceof PrivateBoardError ? (
           <>
-            <p role="alert">{error.message}</p>
+            <p role="alert">
+              {seen
+                ? "This board isn’t shared with you any more. Ask its owner if you still need it."
+                : error.message}
+            </p>
             {error.reason === "private" && withAccount}
           </>
+        ) : gone ? (
+          <p role="alert">This board isn’t there any more. Its owner may have deleted it.</p>
         ) : (
           <ErrorState error="unreachable" actions={{ retry: () => location.reload() }}>
             <p>This board couldn’t be opened. Check the link, or ask who sent it.</p>
@@ -113,32 +224,48 @@ export function SharedBoardView({
       </div>
     );
   }
-  const { board, access } = opened;
+  const { board, access, waiting } = opened;
+  const kept = !access.canEdit && !!withAccount && !!draft.read();
   return (
     <>
+      {rescue}
       {!access.canEdit && withAccount && (
         <details className="wb-shared-note">
           <summary>
-            You are looking at someone else’s board. Were you invited to draw on it?
+            {kept
+              ? "Your last changes to this board aren’t saved yet. Open it with your account to send them."
+              : "You are looking at someone else’s board. Were you invited to draw or comment on it?"}
           </summary>
           {withAccount}
         </details>
       )}
       <BoardEditor
-        key={`${board.id} ${account ? "account" : "anyone"}`}
+        key={`${board.id} ${account ? "account" : "anyone"} ${access.canEdit}`}
         board={board}
         repository={access}
         readOnly={!access.canEdit}
         headerSlot={headerSlot}
-        watch={watch}
+        watch={lookOften}
+        me={access.canEdit || access.remarks ? session.webId : undefined}
+        remarks={access.remarks}
+        owner={false}
         onBack={onBack}
         onWriter={onWriter}
-        onChange={(next) => setOpened({ board: next, access })}
-        retain={(_board, pending) => {
-          unsaved.current = pending;
-        }}
+        onChange={(next) =>
+          // An editor that is closing still reports its last edit, and must not come back for it.
+          setOpened((now) =>
+            now && "board" in now && now.access === access ? { board: next, access, waiting } : now,
+          )
+        }
+        retain={(next, pending) => draft.keep(next, pending)}
         onCopy={(scene) => onCopy(`${board.title} — copy`, scene)}
-        hasDraft={false}
+        onFailed={(error) => {
+          // The last edit is still tried once the board has gone from the screen.
+          if (!isTakenAway(error) || (showing.current && "error" in showing.current)) return;
+          draft.write();
+          setAgain((count) => count + 1);
+        }}
+        hasDraft={waiting}
       />
     </>
   );

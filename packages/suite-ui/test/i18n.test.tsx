@@ -217,8 +217,8 @@ it("translates sign-in controls and help while preserving host titles", () => {
   );
   expect(screen.getByRole("heading", { name: "Host title" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Continuar" })).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "¿Qué es un WebID?" }));
-  expect(screen.getByRole("heading", { name: "¿Qué es un WebID?" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "¿Qué es un ID de cuenta?" }));
+  expect(screen.getByRole("heading", { name: "¿Qué es un ID de cuenta?" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Cerrar" })).toBeTruthy();
 });
 

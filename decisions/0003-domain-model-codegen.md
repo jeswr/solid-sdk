@@ -83,7 +83,7 @@ byte-identically.
 | Scalar property `sh:hasValue` | One compatible exact IRI/canonical literal term; scalar/enum fields only. Retain strongest source severity across merged constraints; conflicting values reject. Parse grades absence/mismatch like missing required data. Build/setters throw before mutation. TypeScript retains the base scalar/enum type. Defaults, collections and nested links reject. |
 | Node-level `sh:not`, `sh:and`, `sh:or` | Closed trees over field `sh:hasValue` and qualified-minimum atoms. Nonempty well-formed lists; no shared/cyclic expression nodes or nested annotations. Logical depth ≤4; ≤16 atoms per source NodeShape. Retain each merged source IRI, severity and message; deterministic JSON and exact fidelity checks. Violation rejects parse (a composite child's Violation invariant or fixed value also rejects the containing parse whenever the link is present, optional or not) and staged writes; Warning/Info are advisory and not evaluated at runtime, and alone do not stage writes. |
 | `sh:qualifiedMinCount` + `sh:qualifiedValueShape` in invariant trees | Positive `xsd:integer` ≤16 on composite links or class-linked IRI collections. Inner paths belong to the linked entity. Atoms use SHACL semantics over the RAW data graph: `hasValue` checks the raw path objects (no maxCount/datatype/guard dropping); qualified atoms count every distinct raw linked object (any IRI scheme, blank nodes) whose own raw data satisfies the inner expression, without requiring it to parse or be typed — so negated safety rules fail closed like an external SHACL validator. Qualified context switches add no logical depth; inner logical operators do. Memoised, linear evaluation within a 10,000-read/100,000-step budget; exhaustion fails a Violation closed. Writes validate the staged affected focuses (the written node, its `sh:node` descendants, and owners found by reverse lookup along qualified chains), so unrelated invalid siblings never block a write. |
-| Other logical/qualified forms | Still rejected: `sh:xone`, qualified maxima/disjointness, `sh:node` in logical lists, complex expression paths, unknown predicates and out-of-bound nesting/counts. Full diet CLI admission now passes its consent/genetic constructs; independent Meal.hasItem collection projection and eight vocabulary domain/range gaps still block the full profile. |
+| Other logical/qualified forms | Still rejected (`sh:xone`, qualified maxima and counts of one kind of value are accepted since; see [Supported constructs](#supported-constructs)): qualified disjointness, `sh:node` in logical lists, complex expression paths, unknown predicates and out-of-bound nesting/counts. Full diet CLI admission now passes its consent/genetic constructs; independent Meal.hasItem collection projection and eight vocabulary domain/range gaps still block the full profile. |
 | Ordered config `fields.<name>.ordered: { position: <IRI>, value: <IRI> }` | Exact distinct safe predicate keys; matching direct `sh:node` to one named, single-target item NodeShape. Item shapes are owned by ordered fields, never also flat/composite entity configs. No item aliases/merged shapes, extra properties, scalar link guards or unrepresented constraints. |
 | Ordered item position | Exactly `xsd:integer`, `minCount 1`, `maxCount 1`; optional safe-integer `minInclusive <= 1` (build starts at 1). Other position constraints reject. |
 | Ordered item value | Exactly one value (`minCount 1`, `maxCount 1`), a previously validated literal datatype or explicit `sh:IRI` with existing scalar guards. Every item constraint is fidelity checked. Defaults and set-only config policies reject. Data/accessor type is `readonly T[]` with a replacing setter, including composite node lenses. |
@@ -158,3 +158,41 @@ READMEs hold the full inventory.
 | `sh:pattern` on an `xsd:string` literal for a 24-hour `HH:MM`: `^([01][0-9]\|2[0-3]):[0-5][0-9]$`, or the same with a group around it as Concord writes it | `guards.stringPattern: "time-of-day"` | As above: these two texts only. First user: solid-health `Schedule.time`. |
 | `xsd:decimal` with config `"decimal": "exact"` (opt-in, per field) | manifest `decimal: "exact"`; TS `string` holding the exact lexical, scale preserved | Closed grammar `[+-]?[0-9]+(\.[0-9]+)?`, at most 64 characters. Not available on integer subtypes or with `sh:in`/numeric bounds. Unconfigured decimals keep the JS number mapping and byte-identical output. |
 | Plain `xsd:integer` with config `"decimal": "exact"` (opt-in, per field; sst-342a) | same manifest key; TS `string` holding the exact integer lexical, every digit kept | Closed grammar `[+-]?[0-9]+`, at most 64 characters. Bounded and signed integer subtypes stay rejected; safe-integer bounds compare by exact value. First user: solid-listening `Listen.msPlayed`. |
+| Property shape with only `sh:lessThan`, `sh:lessThanOrEquals`, `sh:equals` or `sh:disjoint` | invariant `compare` | One comparison to a shape, between two different direct fields of the entity. Order needs two number, two `xsd:date` or two dateTime fields. `sh:equals` and `sh:disjoint` need two links or two literals of one datatype. |
+| `sh:qualifiedValueShape` with `sh:class`, `sh:datatype` or `sh:nodeKind`, and `sh:qualifiedMinCount`/`sh:qualifiedMaxCount` | invariant `values` with `where` | Counts up to 1000. Disjoint qualified shapes stay refused. |
+| `sh:xone` on a node shape, and in expressions | invariant `xone` | At least two members. One in a shape that says more, such as `sh:closed`, stays refused. |
+| `sh:minCount`/`sh:maxCount` in expressions, with `sh:in`, a kind of value, or numbers written as equal `sh:minInclusive` and `sh:maxInclusive`; `sh:property` for "all of these" | invariant `values`, `and` | At most 128 of these to a shape. A number matches by value and any other term exactly. |
+| `sh:or ( [ sh:nodeKind sh:IRI ] [ sh:datatype xsd:string ] )` on a property | manifest `kind: "either"`; TS `{ iri: string } \| { text: string }` | The link may have the reviewed http(s) pattern; the text may have `\S` or `sh:minLength`. No other alternatives, and never nested. |
+| `sh:in` of IRIs on a property whose ontology gives no range | closed set of IRIs, as before | The list stands in for the domain and range that admission otherwise asks for, as do the alternatives of a link-or-text property. |
+
+## Rules between fields (Concord 0.71 and 0.72)
+
+**A broken rule refuses the record.** These rules are invariants, like node-level `sh:not`,
+`sh:and` and `sh:or`. A broken Violation makes parse return undefined, and makes build and setters
+throw a `TypeError` before they change anything. No field is dropped to make a rule hold, because
+the runtime can't know which of the two values is wrong. The error's text names the shape, as
+before. Its `cause` is `{ shape, message }`, with the message from Concord.
+
+**Advice never refuses anything.** A Warning or Info rule goes into the manifest and the emitted
+shapes, and the runtime does not evaluate it. Where a property has both a must and advice, only the
+must reaches the generator. `@jeswr/concord-models` names the advice in the first lines of
+`codegen/shapes.ttl`, and the copied release still has it.
+
+**Rules read raw data, as SHACL does.** A value that the reader would drop still counts. If two
+values have no order, a rule about their order fails: a date and a dateTime, a time with a zone and
+a close one without, NaN, or a malformed value. `sh:equals` and `sh:disjoint` compare RDF terms, so
+`1.0` and `1.00` differ.
+
+**A rule can't be about a property with older addresses.** It would read only the current address,
+and data that uses an older one would escape it. The tool and the generator refuse this.
+
+**Changes through accessors are checked one at a time.** To move a start and an end together, build
+the record afresh, or change them in an order that keeps the rule true in between.
+
+**A link or text is a tagged union.** With a bare string, an app could not tell the text
+"https://example.org" from a link, and would write one as the other. A value of neither kind is
+dropped as in any other field. The class of the link is not checked, so a property that names one
+has to be bound as `"separate": true` in `concord.json`.
+
+**Counting a class whose things are in other files.** With `"separate": true` their types can't be
+seen. "At least" then counts links, and "at most" is refused.

@@ -8,13 +8,26 @@ import {
   type Mood,
   markdownToPlainText,
 } from "@jeswr/solid-journal";
-import { searchTerms } from "@/apps/bookmarks/lib/highlight";
+import { plain, searchTerms } from "@/apps/bookmarks/lib/highlight";
 import { dateLocale } from "@/lib/dates";
 
-/** The title, or the opening words of an entry without one. */
-export function entryHeading(entry: Pick<EntryData, "title" | "text">): string {
+/** The title, the opening words of an entry without one, or what an entry without words has. */
+export function entryHeading(
+  entry: Pick<EntryData, "title" | "text" | "images" | "mood" | "location"> & {
+    /** New photos that are not in the pod yet. */
+    photos?: number;
+  },
+): string {
+  const photos = (entry.images?.length ?? 0) + (entry.photos ?? 0);
+  const rest = photos
+    ? photos === 1
+      ? "Photo"
+      : `${photos} photos`
+    : entry.mood
+      ? `Feeling ${entry.mood}`
+      : entry.location?.trim();
   const first = entry.text.split("\n").find((line) => markdownToPlainText(line)) ?? "";
-  return entry.title?.trim() || excerpt(first, 60) || "Untitled entry";
+  return entry.title?.trim() || excerpt(first, 60) || rest || "Untitled entry";
 }
 const noon = (day: string) => new Date(`${day}T12:00:00Z`);
 /** "Wednesday 23 December" as the reader writes it, with the year once it is not this one. */
@@ -65,16 +78,16 @@ export function filterEntries<T extends EntryData>(
     if (tag && !entry.tags?.includes(tag)) return false;
     if (place && entry.location !== place) return false;
     if (!terms.length) return true;
-    const words = [
-      entry.title,
-      entry.text,
-      entry.mood,
-      entry.location,
-      entry.weather,
-      ...(entry.tags ?? []),
-    ]
-      .join(" ")
-      .toLocaleLowerCase("en-GB");
+    const words = plain(
+      [
+        entry.title,
+        entry.text,
+        entry.mood,
+        entry.location,
+        entry.weather,
+        ...(entry.tags ?? []),
+      ].join(" "),
+    );
     return terms.every((term) => words.includes(term));
   });
 }
@@ -179,6 +192,30 @@ export function moodMonths(entries: readonly EntryData[], timeZone: string, loca
     }));
 }
 
+export interface JournalPhoto<T> {
+  url: string;
+  entry: T;
+  /** Its place among the entry's own photos, from 1. */
+  number: number;
+}
+/** The newest `limit` photos, by the month their entries are about, and how many there are. */
+export function photosByMonth<T extends EntryData>(
+  entries: readonly T[],
+  timeZone: string,
+  limit: number,
+): { months: { month: string; name: string; photos: JournalPhoto<T>[] }[]; total: number } {
+  const all = entries.flatMap((entry) =>
+    (entry.images ?? []).map((url, index) => ({ url, entry, number: index + 1 })),
+  );
+  const months = Map.groupBy(all.slice(0, limit), ({ entry }) =>
+    dayKey(entry.created, timeZone).slice(0, 7),
+  );
+  return {
+    total: all.length,
+    months: [...months].map(([month, photos]) => ({ month, name: periodName(month, ""), photos })),
+  };
+}
+
 /** Somewhere to start. Fixed text in the app: nothing about the journal is sent or analysed. */
 export const PROMPTS = [
   "What happened today that you'd like to remember?",
@@ -193,6 +230,22 @@ export const PROMPTS = [
   "What's on your mind that you haven't said out loud?",
   "What did you eat, hear or read that was worth noting?",
   "What would you do differently tomorrow?",
+  "What's one small thing you'd like to do again?",
+  "Which part of today would you skip, and which would you repeat?",
+  "What have you been putting off, and why?",
+  "Write about a place you keep going back to.",
+  "What did someone say recently that stayed with you?",
+  "What's different from this time last year?",
+  "What are you proud of that nobody noticed?",
+  "Describe a meal, a walk or a song from this week.",
+  "What do you want more of, and what less?",
+  "Write a few lines to yourself a year from now.",
+  "What worried you lately that turned out fine?",
+  "Who would you like to thank, and what for?",
+  "What does a good ordinary day look like for you?",
+  "What are you reading, watching or making at the moment?",
+  "What did you change your mind about?",
+  "What helped you when things were hard?",
 ] as const;
 /** A different prompt each day, and the next one each time another is asked for. */
 export function promptFor(day: string, skip: number): string {

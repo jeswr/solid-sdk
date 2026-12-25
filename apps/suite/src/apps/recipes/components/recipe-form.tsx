@@ -2,7 +2,12 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { durationMinutes, type RecipeData, validateRecipe } from "@jeswr/solid-recipe";
+import {
+  durationMinutes,
+  MAX_NOTE_LENGTH,
+  type RecipeData,
+  validateRecipe,
+} from "@jeswr/solid-recipe";
 import {
   Button,
   Input,
@@ -42,18 +47,24 @@ const minutes = (value: string | undefined) => durationMinutes(value ?? "");
 export function RecipeForm({
   title,
   initial,
+  found,
   unsaved = false,
   offline,
   saving,
+  shared = false,
   onClose,
   onSave,
 }: {
   title: string;
   initial?: RecipeData | undefined;
+  /** The photo that came with an imported recipe. */
+  found?: File | undefined;
   /** The recipe came from an import, so closing would lose it even without a change. */
   unsaved?: boolean;
   offline: boolean;
   saving: boolean;
+  /** Other people can open the recipe, so a new picture is shared with it. */
+  shared?: boolean;
   onClose: () => void;
   onSave: (data: RecipeData, picture: Blob | undefined) => void;
 }) {
@@ -63,10 +74,13 @@ export function RecipeForm({
   const [dirty, setDirty] = useState(unsaved);
   const [rating, setRating] = useState(initial?.rating);
   const [photo, setPhoto] = useState<{ blob: Blob; src: string }>();
+  /** The photo being made ready: until it is, saving would leave it out. */
+  const [preparing, setPreparing] = useState<File>();
   // A picture in the pod is not something to type; one on another site can be corrected.
   const owned = !!initial?.image && pictures.owned(initial.image);
   const [address, setAddress] = useState(owned ? "" : (initial?.image ?? ""));
   const [kept, setKept] = useState(owned);
+  const latest = useRef<File>(undefined);
   const alert = useRef<HTMLParagraphElement>(null);
   useEffect(() => () => URL.revokeObjectURL(photo?.src ?? ""), [photo]);
   useEffect(() => {
@@ -84,14 +98,22 @@ export function RecipeForm({
   const choose = async (file: File | undefined) => {
     if (!file) return;
     setError("");
+    setPreparing(file);
+    latest.current = file;
     try {
       const blob = await shrinkPicture(file);
+      // Another one may have been chosen meanwhile.
+      if (latest.current !== file) return;
       setPhoto({ blob, src: rasterBlobUrl(blob) });
       setDirty(true);
     } catch (reason) {
-      setError((reason as Error).message);
+      if (latest.current === file) setError((reason as Error).message);
+    } finally {
+      setPreparing((current) => (current === file ? undefined : current));
     }
   };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the photo it opens with, once
+  useEffect(() => void choose(found), []);
   const image = kept ? initial?.image : address.trim() || undefined;
   const field = (name: string, label: string, props: React.ComponentProps<typeof Input> = {}) => (
     <div>
@@ -189,6 +211,11 @@ export function RecipeForm({
                     </Button>
                   )}
                 </div>
+                {shared && photo && (
+                  <p className="recipes-muted" role="status">
+                    You've shared this recipe, so the new photo is shared with it.
+                  </p>
+                )}
               </div>
             </div>
             <div className="recipes-fields">
@@ -237,6 +264,22 @@ export function RecipeForm({
               />
               <p className="recipes-muted" id="recipe-instructions-hint">
                 One step to a line. Times such as “simmer for 20 minutes” become timers.
+              </p>
+            </div>
+            <div>
+              <Label htmlFor="recipe-note">Notes</Label>
+              <Textarea
+                id="recipe-note"
+                name="note"
+                rows={3}
+                maxLength={MAX_NOTE_LENGTH}
+                aria-describedby="recipe-note-hint"
+                defaultValue={initial?.note}
+              />
+              <p className="recipes-muted" id="recipe-note-hint">
+                {shared
+                  ? "What you changed, or want to remember. You've shared this recipe, so people can read its notes."
+                  : "What you changed, or want to remember for next time."}
               </p>
             </div>
             <details className="recipes-more">
@@ -317,8 +360,8 @@ export function RecipeForm({
             <Button variant="outline" onClick={discard.close}>
               Cancel
             </Button>
-            <Button type="submit" disabled={offline || saving}>
-              {saving ? "Saving…" : "Save recipe"}
+            <Button type="submit" disabled={offline || saving || !!preparing}>
+              {saving ? "Saving…" : preparing ? "Adding the photo…" : "Save recipe"}
             </Button>
           </footer>
         </form>

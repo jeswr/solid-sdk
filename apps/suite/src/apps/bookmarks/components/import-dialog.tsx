@@ -13,7 +13,7 @@ import {
   Label,
   LoadingSkeleton,
 } from "@jeswr/suite-ui";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import type { BookmarkImport } from "../lib/import-file";
 import { newBookmarks } from "../lib/links";
@@ -21,11 +21,18 @@ import { useBookmarkSnapshot, useBookmarks } from "../state/bookmarks-context";
 
 const count = (number: number, noun: string) =>
   `${number.toLocaleString("en-GB")} ${noun}${number === 1 ? "" : "s"}`;
-export function ImportDialog({ onClose }: { onClose(): void }) {
+export function ImportDialog({
+  file: given,
+  onClose,
+}: {
+  file?: File | undefined;
+  onClose(): void;
+}) {
   const store = useBookmarks();
   const snapshot = useBookmarkSnapshot();
   const connection = useConnectionState();
   const [parsed, setParsed] = useState<BookmarkImport | null>(null);
+  const [name, setName] = useState("");
   const [error, setError] = useState("");
   const [reading, setReading] = useState(false);
   const { fresh, repeated, already } = useMemo(
@@ -34,6 +41,8 @@ export function ImportDialog({ onClose }: { onClose(): void }) {
   );
   const choose = async (file?: File) => {
     if (!file) return;
+    // The picker shows the name of a file chosen in it, but not of one handed over.
+    setName(file === given ? file.name : "");
     setReading(true);
     setError("");
     setParsed(null);
@@ -46,6 +55,12 @@ export function ImportDialog({ onClose }: { onClose(): void }) {
       setReading(false);
     }
   };
+  const first = useRef(given);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a file handed over is read once, on opening.
+  useEffect(() => {
+    void choose(first.current);
+    first.current = undefined;
+  }, []);
   return (
     <Dialog
       open
@@ -71,6 +86,7 @@ export function ImportDialog({ onClose }: { onClose(): void }) {
             void choose(event.target.files?.[0]);
           }}
         />
+        {name && <p>{name}</p>}
         {reading && <LoadingSkeleton preset="list" label="Reading bookmark file" />}
         {error && <p role="alert">{error}</p>}
         {parsed && (

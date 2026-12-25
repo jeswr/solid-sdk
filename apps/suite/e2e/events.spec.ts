@@ -34,10 +34,66 @@ const accessible = async (page: Page) => {
   );
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
 };
+/** A large photo, as a phone would give it: noise, which hardly compresses. */
+const photo = async (page: Page) =>
+  Buffer.from(
+    await page.evaluate(() => {
+      const canvas = Object.assign(document.createElement("canvas"), { width: 1800, height: 1200 });
+      const pen = canvas.getContext("2d") as CanvasRenderingContext2D;
+      const pixels = pen.createImageData(1800, 1200);
+      for (let at = 0; at < pixels.data.length; at++)
+        pixels.data[at] = at % 4 === 3 ? 255 : (at * 7919) % 251;
+      pen.putImageData(pixels, 0, 0);
+      return canvas.toDataURL("image/png").split(",")[1] as string;
+    }),
+    "base64",
+  );
+/** The host's own look at the page that guests open. */
+const openAsGuest = async (page: Page) => {
+  await page.getByRole("button", { name: "More actions", exact: true }).click();
+  const opened = page.waitForEvent("popup");
+  await page.getByRole("menuitem", { name: "See what guests see", exact: true }).click();
+  // The menu's link gives the page no opener, so it may arrive as a page of the same browser.
+  return opened;
+};
 
 test.describe("organising and being invited", () => {
   test.beforeEach(({ page }) => seedDemoSession(page));
   test.setTimeout(180_000);
+
+  // Calendar links here to invite people to one of its events.
+  test("a link fills in a new event, and saves nothing until the person does", async ({ page }) => {
+    const times = await page.evaluate(() =>
+      ["2027-12-10T18:30", "2027-12-10T20:00"].map((time) => new Date(time).toISOString()),
+    );
+    const query = new URLSearchParams({
+      new: "1",
+      name: "Choir practice",
+      start: times[0] as string,
+      end: times[1] as string,
+      place: "The Glasshouse",
+      description: "Bring the green book.",
+    });
+    await page.goto(`/events?${query}`);
+    const form = page.getByRole("dialog", { name: "New event" });
+    await expect(form.getByLabel("Name", { exact: true })).toHaveValue("Choir practice", {
+      timeout: 60_000,
+    });
+    await expect(form.getByLabel("Start date", { exact: true })).toHaveValue("2027-12-10");
+    await expect(form.getByLabel("Start time", { exact: true })).toHaveValue("18:30");
+    await expect(form.getByLabel("End time", { exact: true })).toHaveValue("20:00");
+    await expect(form.getByLabel("Place", { exact: true })).toHaveValue("The Glasshouse");
+    await expect(form.getByLabel(/^Description/)).toHaveValue("Bring the green book.");
+    // Neither a reload nor Back starts it again.
+    await expect(page).toHaveURL(/\/events$/);
+    await form.getByRole("button", { name: "Save draft", exact: true }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Choir practice" })).toBeVisible();
+    await saved(page);
+    await page.goto("/events");
+    await expect(card(page, OPEN_DAY)).toBeVisible();
+    await expect(form).toHaveCount(0);
+    await expect(card(page, "Choir practice")).toHaveCount(0);
+  });
 
   test("an event is written, published, answered, edited, cancelled and deleted", async ({
     page,
@@ -225,6 +281,376 @@ test.describe("organising and being invited", () => {
     await expect(card(page, "Book club at Alex's")).toContainText("You replied: Going");
   });
 
+  test("an event has a picture from the device, which its guests see at once", async ({ page }) => {
+    await page.goto("/events");
+    await expect(card(page, OPEN_DAY)).toBeVisible({ timeout: 60_000 });
+    await page.getByRole("button", { name: "New event", exact: true }).click();
+    const form = page.getByRole("dialog", { name: "New event" });
+    await form.getByLabel("Name", { exact: true }).fill("Kite morning");
+    await form.getByLabel(/^Anyone with the link/).check();
+    const input = form.getByLabel("Picture", { exact: true });
+    await input.setInputFiles({
+      name: "notes.png",
+      mimeType: "image/png",
+      buffer: Buffer.from("not a picture"),
+    });
+    await expect(form.getByRole("alert")).toContainText("can't open that picture");
+    await input.setInputFiles({
+      name: "kites.png",
+      mimeType: "image/png",
+      buffer: await photo(page),
+    });
+    const picture = form.getByRole("img", { name: "Chosen for this event" });
+    await expect(picture).toBeVisible({ timeout: 30_000 });
+    await expect(form.getByRole("alert")).toHaveCount(0);
+    const kept = (await picture.getAttribute("src")) ?? "";
+    expect(kept).toMatch(/^data:image\/(webp|jpeg);base64,/);
+    // Small enough for every guest's phone, however large the photo was.
+    expect(kept.length).toBeLessThan(164_000);
+    // Two quick presses still make one event.
+    await form.getByRole("button", { name: "Publish", exact: true }).dblclick();
+    await expect(page.getByRole("heading", { name: "Kite morning" })).toBeVisible();
+    await saved(page);
+    await page.goto("/events");
+    await expect(card(page, "Kite morning")).toHaveCount(1);
+    await expect(card(page, "Kite morning").locator("img")).toHaveAttribute("src", kept);
+    // An event without a picture leaves no gap for one.
+    await expect(card(page, OPEN_DAY).locator("img")).toHaveCount(0);
+    await card(page, "Kite morning").getByRole("link").click();
+    await expect(page.locator(".ev-cover-image")).toHaveAttribute("src", kept);
+    const guest = await openAsGuest(page);
+    await expect(guest.getByRole("heading", { name: "Kite morning" })).toBeVisible({
+      timeout: 60_000,
+    });
+    await expect(guest.locator(".ev-cover-image")).toHaveAttribute("src", kept);
+    await guest.close();
+
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    const edit = page.getByRole("dialog", { name: "Edit event" });
+    // A copy keeps the picture, and taking it off one leaves the other alone.
+    await edit.getByRole("button", { name: "Cancel", exact: true }).click();
+    await more(page, "Duplicate");
+    const copy = page.getByRole("dialog", { name: "Duplicate event" });
+    await expect(copy.getByRole("img", { name: "Chosen for this event" })).toBeVisible();
+    await copy.getByLabel("Name", { exact: true }).fill("Kite evening");
+    await copy.getByRole("button", { name: "Save draft", exact: true }).click();
+    await expect(page.getByText("Draft saved", { exact: true })).toBeVisible();
+    await expect(page.locator(".ev-cover-image")).toHaveAttribute("src", kept);
+    await saved(page);
+    await page.goto("/events");
+    await card(page, "Kite morning").getByRole("link").click();
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    await edit.getByRole("button", { name: "Remove picture" }).click();
+    await edit.getByRole("button", { name: "Save changes", exact: true }).click();
+    await expect(edit).toHaveCount(0);
+    await expect(page.getByText("Changes saved", { exact: true })).toBeVisible();
+    await saved(page);
+    await expect(page.locator(".ev-cover-image")).toHaveCount(0);
+    await page.goto("/events?show=drafts");
+    await expect(card(page, "Kite evening").locator("img")).toBeVisible();
+  });
+
+  test("the host shows guests who's coming, and takes the list away again", async ({ page }) => {
+    await page.goto("/events");
+    await expect(card(page, OPEN_DAY)).toBeVisible({ timeout: 60_000 });
+    await page.getByRole("button", { name: "New event", exact: true }).click();
+    const form = page.getByRole("dialog", { name: "New event" });
+    await form.getByLabel("Name", { exact: true }).fill("Canal walk");
+    await form.getByLabel(/^Anyone with the link/).check();
+    // Nobody but the host sees it unless the host says so.
+    await expect(form.getByLabel(/^Guests can see who's coming/)).not.toBeChecked();
+    await form.getByRole("button", { name: "Publish", exact: true }).click();
+    const replies = page.getByRole("region", { name: "Replies" });
+    await expect(replies).toContainText("Only you see this list");
+    await saved(page);
+    let guest = await openAsGuest(page);
+    await expect(guest.getByText("Only the host can see your reply.")).toBeVisible({
+      timeout: 60_000,
+    });
+    await expect(guest.getByRole("region", { name: "Who's coming" })).toHaveCount(0);
+    await guest.close();
+
+    await replies.getByRole("button", { name: "Show to guests" }).click();
+    const ask = page.getByRole("alertdialog", { name: "Show guests who's coming?" });
+    await accessible(page);
+    await ask.getByRole("button", { name: "Show to guests" }).click();
+    await expect(replies).toContainText("Guests can see who's coming");
+    await saved(page);
+    await page.getByRole("button", { name: "Add yourself", exact: true }).click();
+    await page.getByRole("button", { name: "Add me", exact: true }).click();
+    await expect(page.getByText("You're on the list", { exact: true })).toBeVisible();
+    await expect(replies).toContainText("Alice Wilder");
+    guest = await openAsGuest(page);
+    const coming = guest.getByRole("region", { name: "Who's coming" });
+    await expect(async () => {
+      await guest.reload();
+      await expect(coming).toContainText("Alice Wilder", { timeout: 5_000 });
+    }).toPass({ timeout: 60_000 });
+    await accessible(guest);
+
+    await replies.getByRole("button", { name: "Hide from guests" }).click();
+    await expect(replies).toContainText("Only you see this list");
+    await saved(page);
+    await guest.reload();
+    await expect(guest.getByRole("heading", { name: "Canal walk" })).toBeVisible();
+    await expect(coming).toHaveCount(0);
+    await guest.close();
+  });
+
+  test("a change of time or place asks whether to tell guests, and tells nobody by itself", async ({
+    page,
+  }) => {
+    await page.goto("/events");
+    await card(page, DRINKS).getByRole("link").click({ timeout: 60_000 });
+    await expect(page.getByRole("heading", { name: "3 people invited" })).toBeVisible();
+    const edit = async (field: string, value: string) => {
+      await page.getByRole("button", { name: "Edit", exact: true }).click();
+      const form = page.getByRole("dialog", { name: "Edit event" });
+      await form.getByLabel(field, { exact: true }).fill(value);
+      await form.getByRole("button", { name: "Save changes", exact: true }).click();
+      await expect(form).toHaveCount(0);
+      await saved(page);
+    };
+    const ask = page.getByRole("region", { name: "Tell your guests?" });
+    await edit("Description (optional)", "Bring a friend.");
+    await expect(page.getByText("Bring a friend.")).toBeVisible();
+    await expect(ask).toHaveCount(0);
+    await edit("Place", "The Glasshouse");
+    await expect(ask).toContainText("You changed the place.");
+    await expect(ask).toBeInViewport({ ratio: 1 });
+    await accessible(page);
+    await ask.getByRole("button", { name: "Not now", exact: true }).click();
+    await expect(ask).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: DRINKS })).toBeFocused();
+    await edit("Place", "The long barn");
+    await ask.getByRole("button", { name: "Tell 3 guests", exact: true }).click();
+    // Everyone is named: whoever heard of it, and whoever has to be told another way.
+    const told = page.getByText(/Solid inbox of|through their inbox/).first();
+    for (const name of ["Bob Meadow", "Sam", "Maya Quill"]) await expect(told).toContainText(name);
+    await expect(ask).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByRole("heading", { name: DRINKS })).toBeVisible();
+    await expect(ask).toHaveCount(0);
+  });
+
+  test("a wrong date is explained beside it, and cancelling leaves the keyboard on the event", async ({
+    page,
+  }) => {
+    await page.goto("/events");
+    await card(page, OPEN_DAY).getByRole("link").click({ timeout: 60_000 });
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    const form = page.getByRole("dialog", { name: "Edit event" });
+    await form.getByLabel("End date", { exact: true }).fill("2020-01-01");
+    await form.getByRole("button", { name: "Save changes", exact: true }).click();
+    const end = form.getByLabel("End date", { exact: true });
+    await expect(end).toBeFocused();
+    await expect(end).toHaveAttribute("aria-invalid", "true");
+    await expect(end).toHaveAccessibleDescription("The end must be after the start.");
+    await accessible(page);
+    await form.getByRole("button", { name: "Cancel", exact: true }).click();
+    await page.getByRole("button", { name: "Discard", exact: true }).click();
+    await more(page, "Cancel event");
+    await page.getByRole("alertdialog").getByRole("button", { name: "Cancel event" }).click();
+    await expect(page.getByRole("heading", { name: OPEN_DAY })).toBeFocused();
+  });
+
+  test("a draft changes who it is for, and a published event opens to its link after a question", async ({
+    page,
+  }) => {
+    await page.goto("/events?show=drafts");
+    await card(page, "Seed swap").getByRole("link").click({ timeout: 60_000 });
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    const form = page.getByRole("dialog", { name: "Edit event" });
+    await form.getByLabel(/^Anyone with the link/).check();
+    await form.getByRole("button", { name: "Save draft", exact: true }).click();
+    await expect(form).toHaveCount(0);
+    await saved(page);
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    await expect(form.getByLabel(/^Anyone with the link/)).toBeChecked();
+    await form.getByLabel(/^Only people I invite/).check();
+    await form.getByRole("button", { name: "Save draft", exact: true }).click();
+    await expect(form).toHaveCount(0);
+    await saved(page);
+
+    await page.goto("/events");
+    await card(page, DRINKS).getByRole("link").click();
+    await more(page, "Let anyone with the link open it");
+    const ask = page.getByRole("alertdialog");
+    await expect(ask).toContainText("without an account");
+    await accessible(page);
+    await ask.getByRole("button", { name: "Let anyone open it", exact: true }).click();
+    await expect(page.getByText("Anyone with the link can open it now")).toBeVisible();
+    await saved(page);
+    await page.reload();
+    await expect(page.getByRole("button", { name: "Copy invite link", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "More actions", exact: true }).click();
+    await expect(
+      page.getByRole("menuitem", { name: "Let anyone with the link open it" }),
+    ).toHaveCount(0);
+  });
+
+  test("a new event is written without scrolling past its buttons, and its address opens a map", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 375, height: 667 });
+    await page.goto("/events");
+    await expect(card(page, OPEN_DAY)).toBeVisible({ timeout: 60_000 });
+    await page.getByRole("button", { name: "New event", exact: true }).click();
+    const form = page.getByRole("dialog", { name: "New event" });
+    for (const name of ["Publish", "Save draft"])
+      await expect(form.getByRole("button", { name, exact: true })).toBeInViewport({ ratio: 1 });
+    await form.getByLabel("Name", { exact: true }).fill("Tide pools");
+    await form.getByLabel("Address", { exact: true }).fill("Harbour steps, Merewick");
+    await form.getByRole("button", { name: "Add an online link", exact: true }).click();
+    await expect(form.getByLabel("Online link", { exact: true })).toBeFocused();
+    await form.getByLabel("Online link", { exact: true }).fill("https://meet.example/tide");
+    await form.getByRole("button", { name: "Save draft", exact: true }).click();
+    const map = page.getByRole("link", { name: /Harbour steps, Merewick/ });
+    await expect(map).toHaveAttribute(
+      "href",
+      "https://www.openstreetmap.org/search?query=Harbour+steps%2C+Merewick",
+    );
+    await expect(map).toHaveAttribute("rel", /noreferrer/);
+  });
+
+  // A reload lost it all, and a phone can close the page while its camera is open.
+  test("a new event that was being written is there again after a reload", async ({ page }) => {
+    await page.goto("/events");
+    await expect(card(page, OPEN_DAY)).toBeVisible({ timeout: 60_000 });
+    const start = () =>
+      page
+        .getByRole("button", { name: "New event", exact: true })
+        .filter({ visible: true })
+        .click();
+    const form = page.getByRole("dialog", { name: "New event" });
+    const name = form.getByLabel("Name", { exact: true });
+    const kept = form.getByText("This is what you had written before.");
+    await start();
+    await name.fill("Lantern making");
+    await form.getByLabel("Start date", { exact: true }).fill("2027-12-10");
+    await form.getByLabel("Place", { exact: true }).fill("The Glasshouse");
+    await form.getByLabel("Picture", { exact: true }).setInputFiles({
+      name: "photo.png",
+      mimeType: "image/png",
+      buffer: await photo(page),
+    });
+    await expect(form.getByRole("img", { name: "Chosen for this event" })).toBeVisible();
+    await form
+      .getByRole("combobox", { name: "Guests" })
+      .fill("https://carol.demo.pod/profile/card#me");
+    await form.getByRole("combobox", { name: "Guests" }).press("Enter");
+    page.on("dialog", (dialog) => void dialog.accept());
+    await page.reload();
+
+    await start();
+    await expect(kept).toBeVisible();
+    await expect(name).toHaveValue("Lantern making");
+    await expect(form.getByLabel("Start date", { exact: true })).toHaveValue("2027-12-10");
+    await expect(form.getByLabel("Place", { exact: true })).toHaveValue("The Glasshouse");
+    await expect(form.getByRole("img", { name: "Chosen for this event" })).toBeVisible();
+    await expect(form.getByLabel("Selected people")).toContainText("carol.demo.pod");
+    await accessible(page);
+    await form.getByRole("button", { name: "Start again", exact: true }).click();
+    const discard = page.getByRole("alertdialog", { name: "Discard this event?" });
+    await discard.getByRole("button", { name: "Keep editing" }).click();
+    await expect(name).toHaveValue("Lantern making");
+    await form.getByRole("button", { name: "Start again", exact: true }).click();
+    await discard.getByRole("button", { name: "Discard" }).click();
+    await expect(kept).toHaveCount(0);
+    await expect(name).toHaveValue("");
+    await name.fill("Lantern making again");
+    await form.getByRole("button", { name: "Save draft", exact: true }).click();
+    await expect(form).toHaveCount(0);
+    await saved(page);
+    await page.goto("/events");
+    await start();
+    await expect(kept).toHaveCount(0);
+    await expect(name).toHaveValue("");
+  });
+
+  test("the host deletes a reply that shouldn't be there", async ({ page }) => {
+    await page.goto("/events");
+    await card(page, OPEN_DAY).getByRole("link").click({ timeout: 60_000 });
+    const replies = page.getByRole("region", { name: "Replies" });
+    await expect(replies).toContainText("6 going, including 3 extra guests.");
+    const remove = replies.getByRole("button", { name: "Delete the reply from Carol Wilder" });
+    await remove.click();
+    const question = page.getByRole("alertdialog", { name: "Delete this reply?" });
+    await expect(question).toContainText("can't be undone");
+    await accessible(page);
+    await question.getByRole("button", { name: "Keep" }).click();
+    await expect(remove).toBeFocused();
+    await remove.click();
+    await question.getByRole("button", { name: "Delete" }).click();
+    await expect(page.getByText("Reply deleted", { exact: true })).toBeVisible();
+    await expect(remove).toHaveCount(0);
+    await expect(replies.getByRole("heading", { name: "Replies" })).toBeFocused();
+    await expect(replies).toContainText("3 going, including 1 extra guest.");
+  });
+
+  test("the host copies who is coming, extra guests and notes included", async ({
+    page,
+    context,
+  }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.goto("/events");
+    await card(page, OPEN_DAY).getByRole("link").click({ timeout: 60_000 });
+    const replies = page.getByRole("region", { name: "Replies" });
+    await expect(replies).toContainText("6 going, including 3 extra guests.");
+    await more(page, "Copy guest list");
+    await expect(page.getByText("Guest list copied", { exact: true })).toBeVisible();
+    const text = await page.evaluate(() => navigator.clipboard.readText());
+    expect(text).toContain("Going (6, including 3 extra guests)");
+    expect(text).toContain("- Carol Wilder +2: The children want to plant something.");
+  });
+
+  test("a past event is found again and starts the next one", async ({ page }) => {
+    await page.goto("/events?show=past");
+    const last = page.getByRole("article").first();
+    await expect(last).toBeVisible({ timeout: 60_000 });
+    const name = (await last.getByRole("heading").textContent()) ?? "";
+    await last.getByRole("link").click();
+    await expect(page.getByText("Ended", { exact: true })).toBeVisible();
+    await more(page, "Duplicate");
+    const form = page.getByRole("dialog", { name: "Duplicate event" });
+    await expect(form.getByLabel("Name", { exact: true })).toHaveValue(name);
+    const day = await form.getByLabel("Start date", { exact: true }).inputValue();
+    expect(+new Date(`${day}T23:59:59`)).toBeGreaterThan(Date.now());
+    await form.getByLabel("Name", { exact: true }).fill(`${name} again`);
+    await form.getByRole("button", { name: "Save draft", exact: true }).click();
+    await expect(page.getByRole("heading", { name: `${name} again` })).toBeVisible();
+    await saved(page);
+    // Back goes to where it was opened from, and the old event is as it was.
+    await page.goto("/events?show=past");
+    await expect(card(page, name)).toBeVisible();
+    await list(page, "Drafts").click();
+    await expect(card(page, `${name} again`)).toBeVisible();
+  });
+
+  test("showing who's coming stays the host's choice after an event is opened to its link", async ({
+    page,
+  }) => {
+    await page.goto("/events");
+    await card(page, DRINKS).getByRole("link").click({ timeout: 60_000 });
+    await page.getByRole("button", { name: "Change who can open it", exact: true }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Let anyone open it" }).click();
+    const replies = page.getByRole("region", { name: "Replies" });
+    await expect(replies).toContainText("Only you see this list");
+    await saved(page);
+    await replies.getByRole("button", { name: "Show to guests" }).click();
+    const ask = page.getByRole("alertdialog", { name: "Show guests who's coming?" });
+    await expect(ask).toContainText("already answered won't be on the list");
+    await ask.getByRole("button", { name: "Show to guests" }).click();
+    await expect(replies).toContainText("Guests can see who's coming");
+    await saved(page);
+    const guest = await openAsGuest(page);
+    await expect(guest.getByRole("region", { name: "Who's coming" })).toContainText(
+      "Nobody is on the list yet",
+      { timeout: 60_000 },
+    );
+    await guest.close();
+  });
+
   for (const width of [375, 768, 1280])
     test(`events fit a ${width}px window in both themes`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
@@ -314,14 +740,98 @@ test.describe("a guest with only the link", () => {
     await page.getByRole("button", { name: "Maybe", exact: true }).click();
     await page.getByRole("button", { name: "Send reply", exact: true }).click();
     await expect(page.getByRole("heading", { name: "You replied: Maybe" })).toBeVisible();
-    const reply = sent.find(({ method }) => method === "POST");
-    expect(reply?.url).toBe(`${Pod}events/picnic/rsvps/`);
-    expect(reply?.body).toContain("Tavi Moss");
+    // The answer shows at once, while it is on its way.
+    const reply = () => sent.find(({ method }) => method === "POST");
+    await expect.poll(() => reply()?.url).toBe(`${Pod}events/picnic/rsvps/`);
+    expect(reply()?.body).toContain("Tavi Moss");
     await accessible(page);
     // Neither the cover image's host nor anyone else learns that the invitation was opened.
     expect(elsewhere).toEqual([]);
     await page.reload();
     await expect(page.getByRole("heading", { name: "You replied: Maybe" })).toBeVisible();
+  });
+
+  test("is told what changed since they answered, and changes the answer", async ({ page }) => {
+    test.setTimeout(120_000);
+    const plan = { start: "2030-06-01T12:00:00Z", place: "Willow bank", list: false };
+    const guests = ["Bo Reed"];
+    const replies: string[] = [];
+    const headers = {
+      "access-control-allow-origin": "*",
+      "access-control-allow-headers": "*",
+      "access-control-expose-headers": "*",
+    };
+    const prefixes = `@prefix s: <https://schema.org/>. @prefix ev: <https://jeswr.org/ns/events#>.
+      @prefix dct: <http://purl.org/dc/terms/>. @prefix xsd: <http://www.w3.org/2001/XMLSchema#>.`;
+    const turtle = (body: string) => ({
+      headers: { ...headers, "content-type": "text/turtle", etag: '"1"' },
+      body: `${prefixes}\n${body}`,
+    });
+    await page.route(`${Pod}**`, async (route) => {
+      const request = route.request();
+      if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+      if (request.method() === "POST") {
+        replies.push(request.postData() ?? "");
+        return route.fulfill({
+          status: 201,
+          headers: { ...headers, location: `${Pod}events/picnic/rsvps/${replies.length}.ttl` },
+        });
+      }
+      if (request.url() === Event)
+        return route.fulfill(
+          turtle(`<#it> a s:Event; s:name "Riverside picnic"; s:organizer <${Pod}profile#me>;
+            s:startDate "${plan.start}"^^xsd:dateTime; s:location "${plan.place}";
+            s:eventStatus s:EventScheduled; ev:visibility "link";
+            ev:guestListVisible ${plan.list}; ev:publication "published";
+            dct:created "2026-01-01T00:00:00Z"^^xsd:dateTime;
+            dct:modified "2026-01-01T00:00:00Z"^^xsd:dateTime.`),
+        );
+      if (plan.list && request.url() === `${Pod}events/picnic/guest-list.ttl`)
+        return route.fulfill(
+          turtle(
+            `<> dct:created "2026-01-01T00:00:00Z"^^xsd:dateTime. ${guests
+              .map(
+                (name, index) =>
+                  `<#guest-${index + 1}> a s:RsvpAction; s:object <${Event}#it>; s:name "${name}"; s:rsvpResponse s:RsvpResponseYes.`,
+              )
+              .join("\n")}`,
+          ),
+        );
+      return route.fulfill({ status: 404, headers });
+    });
+    await page.goto(Link);
+    const reply = page.getByRole("button", { name: "Send reply", exact: true });
+    await expect(page.getByText("Only the host can see your reply.")).toBeVisible({
+      timeout: 60_000,
+    });
+    await page.getByLabel("Your name", { exact: true }).fill("Tavi Moss");
+    // The host turns the list on while the form is open: the guest is told before anything goes.
+    plan.list = true;
+    await reply.click();
+    await expect(page.getByText(/Your reply wasn't sent/)).toBeVisible();
+    expect(replies).toEqual([]);
+    await expect(page.getByText(/^Anyone with the link can see your name/)).toBeVisible();
+    await expect(page.getByRole("region", { name: "Who's coming" })).toContainText("Bo Reed");
+    await accessible(page);
+    await reply.click();
+    await expect(page.getByText("Your reply has been sent")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "You replied: Going" })).toBeVisible();
+    expect(replies).toHaveLength(1);
+
+    plan.start = "2030-06-02T15:00:00Z";
+    plan.place = "The boathouse";
+    await page.reload();
+    const changed = page.getByText("The time and place have changed since you replied.");
+    await expect(changed).toBeVisible();
+    await expect(page.getByText(/It was Saturday 1 June 2030.*at Willow bank/)).toBeVisible();
+    await accessible(page);
+    await page.getByRole("button", { name: "Can't go", exact: true }).click();
+    await page.getByRole("button", { name: "Update reply", exact: true }).click();
+    // The answer is kept before the page says that the change has been seen.
+    await expect(changed).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "You replied: Can't go" })).toBeVisible();
+    expect(replies).toHaveLength(2);
+    expect(replies[1]).toContain("RsvpResponseNo");
   });
 
   test("is told to sign in when the event is for invited guests only", async ({ page }) => {

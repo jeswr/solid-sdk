@@ -3,14 +3,17 @@ import { createNodeGuardedFetch } from "@jeswr/guarded-fetch/node";
 import { ChatWriter } from "@jeswr/solid-chat-interop";
 import { createChatPodPort, createCliFetch, loadCliConfig } from "@jeswr/solid-mcp";
 // biome-ignore lint/style/useNodejsImportProtocol: agent imports allow only bare package names or relative paths
+import { readdir } from "fs/promises";
+// biome-ignore lint/style/useNodejsImportProtocol: agent imports allow only bare package names or relative paths
 import { homedir } from "os";
 // biome-ignore lint/style/useNodejsImportProtocol: agent imports allow only bare package names or relative paths
 import { dirname, resolve } from "path";
 import type { CaptureOptions } from "./capture.js";
 import { readExportJson } from "./export-file.js";
 import { parseChatgptExport, parseClaudeExport } from "./export-parsers.js";
+import { ownerIdentityKey } from "./identity-key.js";
 import { isIgnored, queueDirectory } from "./io.js";
-import { sequenceConversation } from "./queue.js";
+import { progressKey, sequenceConversation } from "./queue.js";
 
 /** Explicit export import boundaries, using the same config and guarded transport as hooks. */
 export interface ExportImportOptions
@@ -44,12 +47,25 @@ export async function runExportImport(
     const text = await readExportJson(path, command === "chatgpt-export", signal);
     const config = await loadCliConfig(options.env ?? process.env, home);
     const account = options.account === undefined ? config.account : options.account;
+    const writable = !config.readOnly && !!config.clientId;
+    const { webId } = config;
+    if (!writable || !webId) throw new Error("Export requires writable config");
+    const directory = await queueDirectory(home);
+    const target = { podRoot: new URL(config.podRoot).href, webId };
+    const provider = command === "chatgpt-export" ? "chatgpt" : "claude";
+    const known = new Set(await readdir(directory));
+    const parseOptions = {
+      account,
+      identityKey: await ownerIdentityKey(directory, webId, signal),
+      isImported: (conversationId: string) =>
+        known.has(
+          `.sequence-${progressKey({ target, conversation: { provider, conversationId } })}`,
+        ),
+    };
     const conversations =
-      command === "chatgpt-export"
-        ? parseChatgptExport(text, { account })
-        : parseClaudeExport(text, { account });
-    if (config.readOnly || !config.clientId || !config.webId)
-      throw new Error("Export requires writable config");
+      provider === "chatgpt"
+        ? parseChatgptExport(text, parseOptions)
+        : parseClaudeExport(text, parseOptions);
     const httpTransport =
       options.fetch ??
       createNodeGuardedFetch({
@@ -66,8 +82,6 @@ export async function runExportImport(
       const request = new Request(input, init);
       return httpTransport(request, { signal: AbortSignal.any([request.signal, signal]) });
     };
-    const directory = await queueDirectory(home);
-    const target = { podRoot: new URL(config.podRoot).href, webId: config.webId };
     const writer = new ChatWriter(
       createChatPodPort({ ...config, fetch: await createCliFetch(config, transport) }),
     );

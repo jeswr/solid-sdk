@@ -10,14 +10,18 @@ export type Go = (change: Partial<RecipesRoute>, options?: { replace?: boolean }
  * `useSearchParams` in step with the history API, so a change of view needs no request and
  * works offline, where a router navigation would fail in a kitchen without signal.
  */
-export function useRecipesRoute(): [RecipesRoute, Go] {
+export function useRecipesRoute(path = "/recipes"): [RecipesRoute, Go] {
   const params = useSearchParams();
   const route = useMemo(() => parseRoute(params), [params]);
-  const go = useCallback<Go>((change, { replace = false } = {}) => {
-    const href = routeHref({ ...parseRoute(new URLSearchParams(location.search)), ...change });
-    if (replace) history.replaceState(null, "", href);
-    else history.pushState(null, "", href);
-  }, []);
+  const go = useCallback<Go>(
+    (change, { replace = false } = {}) => {
+      const route = { ...parseRoute(new URLSearchParams(location.search)), ...change };
+      const href = routeHref(route, path);
+      if (replace) history.replaceState(null, "", href);
+      else history.pushState(null, "", href);
+    },
+    [path],
+  );
   return [route, go];
 }
 

@@ -34,6 +34,7 @@ import {
 } from "../src/apps/whiteboard/lib/repository";
 import { pageScene, pagesOf, pagesToShow } from "../src/apps/whiteboard/lib/sections";
 import {
+  isTakenAway,
   openSharedBoard,
   PrivateBoardError,
   sharedBoardFiles,
@@ -157,6 +158,8 @@ describe("finding", () => {
     const size = { width: 1000, height: 500 };
     const small = centreOn({ x: 0, y: 0, zoom: 0.1 }, { x: 0, y: 0, width: 100, height: 50 }, size);
     expect(small).toEqual({ zoom: 0.8, x: 460, y: 230 });
+    const beside = centreOn(small, { x: 0, y: 0, width: 100, height: 50 }, size, 200);
+    expect(beside.x - small.x).toBeCloseTo(100);
     const huge = centreOn(small, { x: 0, y: 0, width: 4000, height: 100 }, size);
     expect(huge.zoom).toBeCloseTo(0.2);
   });
@@ -495,7 +498,9 @@ describe("saving a board someone else is saving too", () => {
     await writer.refresh();
     expect(parts.repo.read).not.toHaveBeenCalled();
     parts.repo.theirs(plus(box("theirs")));
-    await writer.refresh();
+    // Asked again before the first answer: once is enough.
+    await Promise.all([writer.refresh(), writer.refresh()]);
+    expect(parts.repo.read).toHaveBeenCalledOnce();
     expect(arrivals).toHaveLength(1);
     expect(states).toEqual(["saved"]);
     // The editor hands the new drawing back; it is not sent again.
@@ -518,6 +523,42 @@ describe("saving a board someone else is saving too", () => {
     const quiet = open({ ...parts, board: await parts.repo.read() }, true, plain);
     await quiet.writer.refresh();
     expect(quiet.arrivals).toHaveLength(0);
+  });
+  it("says whether the board here is the one that the pod has now", async () => {
+    const parts = pod();
+    const replaced = vi.fn();
+    const { writer, arrivals } = open(parts, true, { ...parts.repo, replaced });
+    expect(await writer.confirm()).toBe(true);
+    parts.repo.theirs(plus(box("theirs")));
+    // One under way may have had its answer too soon, so it is asked again.
+    const [, current] = await Promise.all([writer.refresh(), writer.confirm()]);
+    expect(current).toBe(true);
+    expect(arrivals).toHaveLength(1);
+    expect(replaced.mock.calls.map(([, before, now]) => [ids(before), ids(now)])).toEqual([
+      [["a"], ["a", "theirs"]],
+    ]);
+    expect(writer.stored).toBe(parts.state.scene);
+    // A pod that can't be reached says nothing about it.
+    vi.spyOn(parts.repo, "version").mockRejectedValueOnce(new Error("offline"));
+    const failing = writer.refresh().catch(() => "failed");
+    expect(await writer.confirm()).toBe(true);
+    expect(await failing).toBe("failed");
+    writer.update(plus(box("theirs"), box("mine")));
+    expect(await writer.confirm()).toBe(false);
+  });
+  it("takes in what others draw on a board just made, before anything more is drawn here", async () => {
+    const parts = pod();
+    const unmade = { ...parts.board, id: "local:1", descriptor: "", blob: "", etag: null };
+    const { writer, arrivals } = open({ ...parts, board: unmade }, false);
+    writer.adopt(parts.board, parts.board.scene);
+    // Its address is settled once.
+    writer.adopt({ ...parts.board, etag: "other" }, null);
+    writer.update(parts.board.scene);
+    await writer.flush();
+    expect(parts.state.saves).toBe(0);
+    parts.repo.theirs(plus(box("theirs")));
+    await writer.refresh();
+    expect(arrivals).toHaveLength(1);
   });
   it("sends a large board less often, but not so seldom that much could be lost", async () => {
     vi.useFakeTimers();
@@ -682,10 +723,42 @@ describe("a board in someone else's pod", () => {
     await shared.read(id);
     expect(shared.canEdit).toBe(false);
   });
+  it.each([
+    // Community Solid Server with ACP says nothing, so the pod is asked with a change of nothing.
+    ["says nothing", undefined, 409, true],
+    ["says nothing", undefined, 403, false],
+    // Read as by anyone: that says nothing about someone who was invited to draw.
+    ["answers a stranger", 'user="read", public="read"', 409, true],
+  ])("asks whether its reader may change it when the pod %s", async (_, allow, status, may) => {
+    const ttl = await describing(canvas, "Bob’s plan");
+    const headers = { ...(allow ? { "wac-allow": allow } : {}) };
+    served[`GET ${id}`] = () =>
+      new Response(ttl, {
+        headers: { ...headers, "content-type": "text/turtle", "accept-patch": "text/n3" },
+      });
+    served[`GET ${canvas}`] = () =>
+      new Response(serializeScene(emptyScene()), { headers: { ...headers, etag: '"1"' } });
+    served[`PATCH ${id}`] = () => new Response(null, { status });
+    const shared = openSharedBoard(files, http);
+    const board = await shared.read(id);
+    expect(shared.canEdit).toBe(may);
+    served[`PUT ${canvas}`] = () => new Response(null, { status: 403 });
+    const refused = await shared.save(board, emptyScene()).catch((error) => error);
+    expect([refused.reason, isTakenAway(refused)]).toEqual(["readonly", true]);
+    // A sign-in that has run out takes nothing away.
+    served[`PUT ${canvas}`] = () => new Response(null, { status: 401 });
+    expect(isTakenAway(await shared.save(board, emptyScene()).catch((e) => e))).toBe(false);
+    served[`HEAD ${canvas}`] = () => new Response(null, { status: 404 });
+    expect(isTakenAway(await shared.version?.(board).catch((e) => e))).toBe(true);
+  });
   it("says whether signing in to it would help", async () => {
     served[`GET ${id}`] = () => new Response("no", { status: 401 });
     vi.stubGlobal("fetch", http);
-    await expect(openSharedBoard(files).read(id)).rejects.toMatchObject({ reason: "private" });
+    const closed = await openSharedBoard(files)
+      .read(id)
+      .catch((error) => error);
+    // Nobody signed in, so this is no sign-in that ran out: a public link was turned off.
+    expect([closed.reason, isTakenAway(closed)]).toEqual(["private", true]);
     served[`GET ${id}`] = () => new Response(null, { status: 403 });
     const broken = new ReadableStream({
       cancel() {

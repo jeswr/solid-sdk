@@ -54,7 +54,7 @@ export class BoardCanvasError extends Error {
   }
 }
 /** `<id>.ttl` keeps its drawing in `<id>.excalidraw` beside it; some servers add an extension. */
-function namedTogether(descriptor: string, canvas: string): boolean {
+export function namedTogether(descriptor: string, canvas: string): boolean {
   const from = new URL(descriptor);
   const to = new URL(canvas);
   const id = from.pathname.slice(from.pathname.lastIndexOf("/") + 1).replace(/\.ttl$/, "");
@@ -87,10 +87,16 @@ export interface DrawingAccess {
   remove(board: Board): Promise<void>;
 }
 /** The public storage API exposes a stream but no bounded text reader. */
-async function boundedText(body: ReadableStream<Uint8Array> | null, url: string): Promise<string> {
+export async function boundedText(
+  body: ReadableStream<Uint8Array> | null,
+  url: string,
+  most: number = LIMITS.bytes,
+  /** Whether text that is not UTF-8 is refused, and not read as well as it can be. */
+  strict = true,
+): Promise<string> {
   if (!body) return "";
   const reader = body.getReader();
-  const decoder = new TextDecoder("utf-8", { ignoreBOM: true, fatal: true });
+  const decoder = new TextDecoder("utf-8", { ignoreBOM: true, fatal: strict });
   let size = 0;
   let text = "";
   try {
@@ -98,7 +104,7 @@ async function boundedText(body: ReadableStream<Uint8Array> | null, url: string)
       const { done, value } = await reader.read();
       if (done) return text + decoder.decode();
       size += value.byteLength;
-      if (size > LIMITS.bytes) {
+      if (size > most) {
         throw new StorageError("payload-too-large", { url, method: "GET" });
       }
       text += decoder.decode(value, { stream: true });

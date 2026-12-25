@@ -17,10 +17,11 @@ export function focusCapture(): boolean {
   field.focus();
   // Behind a sidebar that is still closing nothing takes the focus, and the sidebar gives it to
   // the page once it has gone. So the box is opened outright, and has the caret afterwards.
-  if (document.activeElement !== field) {
+  const reached = document.activeElement === field;
+  // The caret alone does not open the closed box.
+  if (field.getAttribute("aria-label") === "Take a note")
     box.dispatchEvent(new CustomEvent(OPEN_CAPTURE));
-    keepCaret(box);
-  }
+  if (!reached) keepCaret(box);
   return true;
 }
 

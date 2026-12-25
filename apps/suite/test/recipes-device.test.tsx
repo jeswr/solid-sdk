@@ -1,7 +1,15 @@
 // AUTHORED-BY Claude Opus 5.6
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { deviceKey, forgetDevice, useDevice } from "../src/apps/recipes/state/device";
+import {
+  deviceKey,
+  forgetDevice,
+  noteKey,
+  readDevice,
+  useDevice,
+  writeDevice,
+} from "../src/apps/recipes/state/device";
 import { createPictures } from "../src/apps/recipes/state/pictures";
+import { allowDeviceWrites, discardUnsavedKeys } from "../src/lib/session/device-storage";
 import { act, h, mount } from "./drive-ui-dom";
 
 const ME = "https://pod.example/profile#me";
@@ -50,6 +58,43 @@ describe("what this device remembers", () => {
     expect(mine.value()).toEqual([]);
     expect(localStorage.getItem(deviceKey(ME, "ticks"))).toBeNull();
     expect(localStorage.getItem(other)).toBe('["milk"]');
+  });
+  it("goes on with what is newest when the browser has no more room", async () => {
+    const list = await open();
+    await list.add("carrots");
+    const refuse = vi
+      .spyOn(Object.getPrototypeOf(localStorage), "setItem")
+      .mockImplementation(() => {
+        throw new DOMException("full", "QuotaExceededError");
+      });
+    try {
+      await list.add("onions");
+      expect(list.value()).toEqual(["carrots", "onions"]);
+    } finally {
+      refuse.mockRestore();
+    }
+    await list.add("salt");
+    expect(JSON.parse(localStorage.getItem(deviceKey(ME, "ticks")) as string)).toEqual([
+      "carrots",
+      "onions",
+      "salt",
+    ]);
+  });
+  it("forgets unsaved notes only when they are given up", async () => {
+    const [mine, other] = [noteKey(ME, "soup"), noteKey("https://pod.example/other#me", "soup")];
+    const refuse = vi
+      .spyOn(Object.getPrototypeOf(localStorage), "setItem")
+      .mockImplementation(() => {
+        throw new DOMException("full", "QuotaExceededError");
+      });
+    for (const key of [mine, other]) writeDevice(key, { text: "Less salt" });
+    refuse.mockRestore();
+    forgetDevice(ME);
+    expect(readDevice(mine)).toEqual({ text: "Less salt" });
+    discardUnsavedKeys(ME);
+    expect(readDevice(mine)).toBeUndefined();
+    expect(readDevice(other)).toEqual({ text: "Less salt" });
+    allowDeviceWrites({ webId: ME });
   });
   it("still works until a reload when the browser blocks storage", async () => {
     const blocked = () => {

@@ -2,9 +2,9 @@
 "use client";
 import Link from "next/link";
 import { useMemo } from "react";
-import { photoOpened } from "../lib/browser/last-viewed";
 import type { LibraryPhoto } from "../lib/data/library";
 import { onThisDay } from "../lib/library/dates";
+import { openPhoto } from "./address";
 import { photoHref } from "./photo-grid";
 import { PhotoImage } from "./photo-image";
 import { scrollerOf } from "./use-viewport";
@@ -27,7 +27,12 @@ export function OnThisDay({ photos }: { photos: readonly LibraryPhoto[] }) {
                 aria-label={`${when}: ${cover.name}${items.length > 1 ? ` and ${items.length - 1} more` : ""}`}
                 data-memory={cover.ref}
                 onClick={(event) =>
-                  photoOpened("/photos", cover.ref, scrollerOf(event.currentTarget).scrollTop, true)
+                  openPhoto(event, {
+                    from: "/photos",
+                    ref: cover.ref,
+                    scrollTop: scrollerOf(event.currentTarget).scrollTop,
+                    memory: true,
+                  })
                 }
               >
                 <PhotoImage

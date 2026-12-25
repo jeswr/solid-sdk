@@ -116,7 +116,7 @@ export function FeatureClips({
   };
   return (
     <section ref={section} id="clips" className="welcome-section" aria-labelledby="clips-title">
-      <h2 id="clips-title">More features</h2>
+      <h2 id="clips-title">One thing at a time</h2>
       {current?.file ? (
         <article className="welcome-card welcome-playlist">
           {/* biome-ignore lint/a11y/useMediaCaption: The manifest's captions track is rendered conditionally below. */}
@@ -203,7 +203,6 @@ export function WelcomeVideos() {
     <>
       <section className="welcome-section" aria-labelledby="videos-title">
         <h2 id="videos-title">Watch first, if you like</h2>
-        <p>These videos are optional. The guided walkthrough covers the same ground.</p>
         <div className="welcome-video-grid">
           <VideoCard
             id="tour"
@@ -216,17 +215,16 @@ export function WelcomeVideos() {
             loading={loading}
             unavailable={unavailable}
           />
-          <VideoCard
-            id="feedback"
-            title="How to give feedback"
-            summary={
-              manifest.videos.feedback?.summary ??
-              "See how to share what worked and what got in the way."
-            }
-            entry={manifest.videos.feedback}
-            loading={loading}
-            unavailable={unavailable}
-          />
+          {manifest.videos.feedback && (
+            <VideoCard
+              id="feedback"
+              title="How to give feedback"
+              summary={manifest.videos.feedback.summary}
+              entry={manifest.videos.feedback}
+              loading={loading}
+              unavailable={unavailable}
+            />
+          )}
         </div>
       </section>
       <FeatureClips clips={manifest.clips} loading={loading} unavailable={unavailable} />

@@ -557,7 +557,7 @@ describe("writing", () => {
     const found = await one(rdf("recipes/soup.ttl", await serializeRecipe(url, soup)));
     expect(found).toMatchObject({
       group: "Dinner",
-      text: "Warm\nIngredients: 1 leek, 2 potatoes\nChop\nSimmer",
+      text: "Warm\nIngredients: 1 leek; 2 potatoes\nChop\nSimmer",
     });
     expect(facts(found)).toEqual({
       "preparation time": "10 minutes",
@@ -668,6 +668,85 @@ describe("money", () => {
     expect(titled["Food budget"]?.text).toContain("That is £5.00 over.");
     expect(titled["Fun budget"]?.text).toContain("£30.00 is left.");
   });
+
+  const categories = rdf(
+    "money/categories.ttl",
+    `<#bills> a fin:BudgetCategory; skos:prefLabel "Bills".
+     <#food> a fin:BudgetCategory; skos:prefLabel "Food"; skos:broader <#bills>.
+     <#home> a fin:BudgetCategory; skos:prefLabel "Household".`,
+  );
+  const part = (value: string, category?: string) =>
+    `[ a fin:MonetaryAmount; schema:value ${value}; schema:currency "GBP" ${category ? `; pm:category <../categories.ttl#${category}>` : ""} ]`;
+  const split = (...parts: string[]) =>
+    rdf(
+      "money/transactions/2026-12.ttl",
+      `<#shop> a fin:Transaction; pm:account <../accounts/Current.ttl#account>; schema:description "Shop"; fin:postingTime "2026-12-05"^^xsd:date; ${amount("-55.00")}; s:hasPart ${parts.join(", ")}.`,
+    );
+  const budget = rdf(
+    "money/budgets/2026-12.ttl",
+    `<#budget> a fin:Budget; s:temporalCoverage "2026-12"; s:hasPart <#a>.
+     <#a> s:about <../categories.ttl#food>; ${amount("100.00")}.`,
+  );
+  // Ask compared the payment's own category, which a split one hasn't, and said nothing was spent.
+  it("counts each part of a split payment in its own category", async () => {
+    const items = await read(
+      account("Current"),
+      categories,
+      split(part("-30.00", "food"), part("-10.00", "food"), part("-10.00", "home"), part("-5.00")),
+      budget,
+    );
+    expect(items.find(({ title }) => title === "Food budget")?.text).toBe(
+      "This month you planned £100.00 for food and have spent £40.00. £60.00 is left.",
+    );
+    const payments = items.filter(({ kind }) => kind === "transaction");
+    expect(payments.map(({ title, amount, group }) => [title, amount?.value, group])).toEqual([
+      ["Shop", -40, "Food"],
+      ["Shop", -10, "Household"],
+      ["Shop", -5, undefined],
+    ]);
+    for (const { part } of payments) expect(part).toEqual({ payment: payments[0]?.url });
+    expect(facts(payments[0])).toMatchObject({ "part of": "Bills", account: "Current" });
+    // Each is an item of its own; the first keeps the address of the payment.
+    expect(new Set(payments.map(({ url }) => url)).size).toBe(3);
+    expect(payments[0]?.url).toBe(`${ROOT}money/transactions/2026-12.ttl#shop`);
+  });
+
+  it("counts a payment whose parts don't add up as a whole", async () => {
+    const items = await read(
+      account("Current"),
+      categories,
+      split(part("-30.00", "food"), part("-10.00", "home")),
+      budget,
+    );
+    const payment = items.find(({ title }) => title === "Shop");
+    expect(payment?.amount?.value).toBe(-55);
+    expect(payment).not.toHaveProperty("group");
+    expect(items.find(({ title }) => title === "Food budget")?.text).toContain("spent £0.00");
+  });
+
+  // Ask gave the last balance of a closed account as what is in it now.
+  it("says when an account is closed", async () => {
+    const closed = (key: string, more = "") =>
+      rdf(
+        `money/accounts/${key}.ttl`,
+        `<#account> a fin:FinancialAccount, fin:ClosedFinancialAccount; skos:prefLabel "${key}"${more}. <#opening> a fin:Balance; pm:ofAccount <#account>; pm:asOf "2026-12-01T00:00:00Z"^^xsd:dateTime; ${amount("445.00")}.`,
+      );
+    const items = await read(
+      account("Current"),
+      closed("Old", '; s:endDate "2026-12-10"^^xsd:date'),
+      closed("Undated"),
+    );
+    const titled = Object.fromEntries(items.map((item) => [item.title, item]));
+    expect(titled.Old?.text).toBe("Closed on 10 December 2026. The last balance was £445.00.");
+    expect(facts(titled.Old)).toEqual({
+      type: "account",
+      closed: "2026-12-10",
+      "last balance": "£445.00",
+    });
+    expect(titled.Undated?.text).toBe("This account is closed. The last balance was £445.00.");
+    expect(facts(titled.Undated)).toMatchObject({ closed: "yes" });
+    expect(facts(titled.Current)).toEqual({ type: "account", balance: "£100.00" });
+  });
 });
 
 describe("photos, films and everything else", () => {
@@ -731,7 +810,7 @@ describe("photos, films and everything else", () => {
       ),
       rdf("thing", `<> a <https://example.org/ns#Thing>; schema:name "At the top".`),
       rdf(
-        "integrations/song.ttl",
+        "integrations/spotify/music/song.ttl",
         `<#it> a schema:MusicRecording; schema:name "Tide"; schema:byArtist "The Buoys".`,
       ),
       rdf("sheets/a/sheets/1.ttl", `<#it> a <https://example.org/ns#Table>; dct:title "Columns".`),
@@ -744,11 +823,11 @@ describe("photos, films and everything else", () => {
       ["Walks", "health", "Steps by day"],
       ["Boat", "drive", undefined],
       ["At the top", "drive", undefined],
-      ["Tide", "music", undefined],
       ["Away", "drive", undefined],
+      ["Tide", "music", undefined],
     ]);
     expect(items[1]?.href).toMatch(/^\/drive\/p\//);
-    expect(facts(items[3])).toEqual({ type: "song", by: "The Buoys" });
+    expect(facts(items[4])).toEqual({ type: "song", by: "The Buoys" });
   });
 });
 

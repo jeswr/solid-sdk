@@ -7,7 +7,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { boundedFetch } from "./auth.js";
+import { boundedFetch } from "../../e2e/support/auth.js";
 
 export type System = "wac" | "acp";
 export const cssDirectory = realpathSync(

@@ -1,7 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Solid",
-  "version": "0.2.0",
+  "version": "0.3.0",
+  "minimum_chrome_version": "140",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAivtuQP2w3AxZ/8dBdOYDSwtknAIMzs1TE2hmiCHXe9Zndt/zrn/MsBybc9E27jwZVn41hNKHI1zsFpIyaKezVBUQrSMzE/i6z3Qto4/oz2TBSWkiaz/f18V6qskPBZASoB3/slTTS+7Yx5JpaUOHbB7pN2lgLlKtyxHJ1H4+4htpPNltseZFPu/ID4yVGuLeGgfNUpM3IxMf6Ttt2syq+s24tCrNZY5YJoYPog2+9wTIOgBPvmar099++gxim84WfTtopyz2252cJRl/nkVk/fygGZFZ1PkbERmUWdgQ8XXl7uprfHAwyObCGdUbLnBEVNVVgburf/CsfI8G/WXK+wIDAQAB",
   "description": "Save bookmarks, recipes and events from any page to your own Solid pod, and sign in to Solid apps with one account.",
   "permissions": ["storage", "identity", "sidePanel", "contextMenus", "scripting", "alarms"],
@@ -44,8 +45,7 @@
       "matches": ["<all_urls>"],
       "js": ["content/content-script.js"],
       "run_at": "document_start",
-      "world": "ISOLATED",
-      "all_frames": true
+      "world": "ISOLATED"
     },
     {
       "matches": ["<all_urls>"],

@@ -46,6 +46,17 @@ describe("list", () => {
     expect(entries.every((e) => e.valid)).toBe(true);
   });
 
+  it("follows only the members stated of the container itself", async () => {
+    const fetch = stubFetch({
+      "https://registry.example/apps/": `<#note> <http://www.w3.org/ns/ldp#contains> <other>.
+<> <http://www.w3.org/ns/ldp#contains> <app-a>.`,
+      "https://registry.example/apps/app-a": VALID_FLAT,
+      "https://registry.example/apps/other": VALID_FLAT,
+    });
+    const entries = await list("https://registry.example/apps/", { fetch });
+    expect(entries.map((e) => e.source)).toEqual(["https://registry.example/apps/app-a"]);
+  });
+
   it("skips broken container members without sinking the listing", async () => {
     const fetch = stubFetch({
       "https://registry.example/apps/": CONTAINER_LISTING,

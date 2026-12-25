@@ -43,7 +43,9 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useHandedFile } from "@/lib/handed-file";
 import { saveNatively } from "@/lib/native/save-file";
+import { usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading } from "@/shell/app-frame";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { searchTerms } from "../lib/highlight";
@@ -58,6 +60,7 @@ import {
   rebaseDraft,
   visibleBookmarks,
 } from "../lib/library";
+import { dropUnsent, holdUnsent, unsentKey } from "../lib/unsent-links";
 import {
   type BookmarkLayout,
   type LibraryFilters,
@@ -77,6 +80,7 @@ import { SaveButtonDialog } from "./save-button-dialog";
 import { fromSidebar, SideLink } from "./side-link";
 import { escapeSuggestionsFirst, TagField } from "./tag-field";
 import { TagManager } from "./tag-manager";
+import { useTopOnChange } from "./use-top-on-change";
 import { type AddressMode, useUrlQuery } from "./use-url-query";
 
 const PAGE = 50;
@@ -95,6 +99,7 @@ export function Library() {
   const [site, setSite] = useState<string>();
   const filters = useMemo(() => ({ ...readFilters(query), search, site }), [query, search, site]);
   const { view, tags: chosen } = filters;
+  useTopOnChange(JSON.stringify(filters));
   const [everyTag, setEveryTag] = useState(false);
   const [preferences, setPreferences] = useState(() => readPreferences(() => localStorage));
   const { sort, layout } = preferences;
@@ -106,6 +111,8 @@ export function Library() {
   >([]);
   const editor = editors[0];
   const [dialog, setDialog] = useState<"import" | "tag" | "tags" | "button">();
+  const session = usePodSessionState();
+  const [handed, setHanded] = useState<File>();
   const [bulkTags, setBulkTags] = useState<string[]>([]);
   const [registrationHintDismissed, setRegistrationHintDismissed] = useState(false);
   const [filterNotice, setFilterNotice] = useState("");
@@ -138,6 +145,10 @@ export function Library() {
   const shownTags = everyTag ? tagChoices : commonTags(tagChoices, TAGS, chosen);
   const filtered = view !== "all" || chosen.length > 0 || search !== "" || !!site;
   const editable = snapshot.status === "ready" && connection === "online";
+  useHandedFile("bookmarks", editable, (file) => {
+    setHanded(file);
+    setDialog("import");
+  });
   const unreadable = snapshot.skipped.filter(
     ({ reason }) => reason !== "not-found" && reason !== "not-rdf",
   ).length;
@@ -201,7 +212,21 @@ export function Library() {
     if (!store) return;
     const [only] = snapshot.items.filter((item) => item.id === ids[0]);
     const toastId = crypto.randomUUID();
-    const undo = store.remove(ids, () => toast.dismiss(toastId), undoHovered);
+    // One still being saved must not be saved again by the next page.
+    const key = session.status === "ready" ? unsentKey(session.session) : "";
+    const unsent = ids.flatMap((id) => dropUnsent(key, id) ?? []);
+    const restore = store.remove(ids, () => toast.dismiss(toastId), undoHovered);
+    const undo = () => {
+      for (const item of unsent) holdUnsent(key, item);
+      restore();
+      // Its save may have ended before Undo. One that failed is not in the list, and stays held.
+      if (unsent.length)
+        void store.settled().then(() => {
+          const listed = store.getSnapshot().items;
+          for (const { id } of unsent)
+            if (listed.some((item) => item.id === id)) dropUnsent(key, id);
+        });
+    };
     stopSelecting();
     const what = ids.length === 1 && only ? `'${bookmarkTitle(only.data)}'` : plural(ids.length);
     toast(`Deleted ${what}`, {
@@ -778,7 +803,15 @@ export function Library() {
           onFailed={(draft, opening) => reopen(editor.item, draft, opening)}
         />
       )}
-      {dialog === "import" && <ImportDialog onClose={() => setDialog(undefined)} />}
+      {dialog === "import" && (
+        <ImportDialog
+          file={handed}
+          onClose={() => {
+            setHanded(undefined);
+            setDialog(undefined);
+          }}
+        />
+      )}
       {dialog === "button" && <SaveButtonDialog onClose={() => setDialog(undefined)} />}
       {dialog === "tags" && (
         <TagManager

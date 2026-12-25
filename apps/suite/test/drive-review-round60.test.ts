@@ -53,6 +53,7 @@ it.each([
     http: f.fetch,
     access,
     readRdf: client.readRdf,
+    onVersion: () => {},
     putFolder: async () => {
       throw new Error("Unexpected PUT");
     },

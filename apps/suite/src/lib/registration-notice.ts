@@ -6,7 +6,5 @@ import { toast } from "@jeswr/suite-ui";
  * never a blocker. One wording for every app that registers (Slides, Templates, Wallet, Boards).
  */
 export function warnRegistrationFailed(collection: string): void {
-  toast.warning(
-    `${collection} couldn't be registered in your Type Index, so other apps may not find them. They're still saved in your pod.`,
-  );
+  toast.warning(`${collection} are saved in your pod, but other apps may not find them yet.`);
 }

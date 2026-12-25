@@ -7,11 +7,15 @@ import { changedBlocks, SlideText } from "../../src/apps/slides/lib/text/documen
 import { slideTextExtensions } from "../../src/apps/slides/lib/text/extensions";
 import {
   parseSlideMarkdown,
+  slideParts,
   type TextMark,
   type TextNode,
   writeSlideBlock,
 } from "../../src/apps/slides/lib/text/markdown";
 import "../drive-ui-dom";
+
+// Not among the globals the shared harness sets up.
+Object.assign(globalThis, { DOMParser: (window as Window & typeof globalThis).DOMParser });
 
 const schema = getSchema(slideTextExtensions());
 const types = (markdown: string) =>
@@ -35,6 +39,8 @@ const DECKS = [
   "Setext heading\n===\n\nbody  \nwith a break",
   "```js\nconst a = `b`;\n```\n\n    indented code",
   "| a | b |\n| - | - |\n| 1 | 2 |\n\nafter",
+  "Before\n\n| a | **b** |\n|:-:|--:|\n| 1 \\| 2 | x<br>y |\n| [l](https://a.example) |\n\n- after",
+  "> | a |\n> | - |\n> | b |",
   "<u>html</u> and ![image](https://x.example/a.png)",
   "- [ ] task\n- [x] done",
   "#### Too deep\n\nBody\n",
@@ -167,7 +173,6 @@ describe("what the editor models", () => {
     "text <strong>open",
     "text <strong>wrong</em>",
     "text <u>u</u>",
-    "&copy; 2026",
     "&#0; nul",
     "![a](https://x.example/a.png)",
     "#### Four",
@@ -286,6 +291,84 @@ describe("writing edited blocks", () => {
   ])("writes %s", (_name, node, expected) => {
     expect(writeSlideBlock(node)).toBe(expected);
   });
+  const cell = (...content: TextNode[]): TextNode => ({ type: "tableCell", content });
+  const table = (...rows: TextNode[][]): TextNode => ({
+    type: "table",
+    content: rows.map((content) => ({ type: "tableRow", content })),
+  });
+  it("writes a table with its line breaks, bars and columns to one side", () => {
+    const right = { ...cell(paragraph(text("4"))), attrs: { align: "right" } };
+    const odd = { ...cell(paragraph(text("x"))), attrs: { align: "justify" } };
+    const written = writeSlideBlock(
+      table(
+        [cell(paragraph(text("a|b", bold))), cell(paragraph(text("Cost")))],
+        [cell(paragraph(text("one")), paragraph(text("two"))), right],
+        [odd, cell(paragraph())],
+      ),
+    ) as string;
+    expect(written).toBe("| **a\\|b** | Cost |\n| --- | --: |\n| one<br>two | 4 |\n| x |  |");
+    // Read again it is the same table, and written again the same words.
+    expect(only(written).content?.map((row) => row.content?.length)).toEqual([2, 2, 2]);
+    expect(writeSlideBlock(only(written))).toBe(written);
+    // Code can hold a bar too.
+    const code = writeSlideBlock(table([cell(paragraph(text("a|b", { type: "code" })))])) as string;
+    expect(code).toBe("| `a\\|b` |\n| --- |");
+    expect(writeSlideBlock(only(code))).toBe(code);
+  });
+  it("leaves what a merged cell covered empty, and fills short rows", () => {
+    const wide = { ...cell(paragraph(text("wide"))), attrs: { colspan: 2, rowspan: 2 } };
+    const one = (words: string) => cell(paragraph(text(words)));
+    expect(writeSlideBlock(table([wide, one("a")], [one("b")], [one("c")]))).toBe(
+      "| wide |  | a |\n| --- | --- | --- |\n|  |  | b |\n| c |  |  |",
+    );
+    expect(writeSlideBlock(table([cell()], []))).toBe("|  |\n| --- |\n|  |");
+    expect(
+      writeSlideBlock({
+        type: "table",
+        content: [{ type: "tableRow" }, { type: "tableRow", content: [one("a")] }],
+      }),
+    ).toBe("|  |\n| --- |\n| a |");
+  });
+  it("parts a slide's text at its tables, and at nothing else", () => {
+    const plain = "a\n\n> | a |\n> | - |";
+    expect(slideParts(plain)).toEqual([plain]);
+    const parts = slideParts("# A\n\nb\n\n| a |\n| - |\n| 1 |\n\nc\n\n- d");
+    expect(parts.map((part) => (typeof part === "string" ? part.trim() : part.type))).toEqual([
+      "# A\n\nb",
+      "table",
+      "c\n\n- d",
+    ]);
+  });
+  it.each([
+    ["&copy; 2026", "\u00a9 2026"],
+    ["&euro;5 &euro;6", "\u20ac5 \u20ac6"],
+    ["H<sub>2</sub>O", "H2O"],
+    ["<u>x</u>", "x"],
+    ["![A map](https://x.example/a.png)", "A map"],
+    ["[Plan](plan.html)", "Plan"],
+    ["Two <script>1</script>", "Two"],
+    ["&wibble; to know", "&wibble; to know"],
+  ])("shows a table as one, with %j in a cell", (cell, words) => {
+    // One symbol or picture used to undo the whole table.
+    const markdown = `| ${cell} |\n| :-: |\n| 1 |`;
+    const [table, ...others] = slideParts(markdown) as TextNode[];
+    expect(others).toEqual([]);
+    expect(table?.type).toBe("table");
+    const [head] = table?.content?.[0]?.content ?? [];
+    expect(head?.attrs).toEqual({ align: "center" });
+    const said = head?.content?.[0]?.content ?? [];
+    expect(said.map(({ text }) => text).join("")).toBe(words);
+    // The deck still holds what its author wrote.
+    const text = new SlideText(schema);
+    expect(text.write(doc(text.read(markdown)))).toBe(markdown);
+  });
+  it("finds the address of a link that is written on the other side of a table", () => {
+    const [before, , after] = slideParts(
+      "See [the site][s].\n\n| a |\n| - |\n\n[s]: https://example.org\n\nEnd",
+    ) as string[];
+    expect(renderSlideMarkdown(before as string)).toContain('href="https://example.org"');
+    expect(renderSlideMarkdown(after as string).trim()).toBe("<p>End</p>");
+  });
   it("uses another marker straight after a list", () => {
     const list: TextNode = { type: "bulletList", content: [item(paragraph(text("b")))] };
     expect(writeSlideBlock(list, "- a")).toBe("* b");
@@ -338,6 +421,13 @@ describe("writing edited blocks", () => {
         return text(Array.from({ length: 1 + random(4) }, () => pick(words)).join(""), ...marks);
       });
     const block = (depth: number): TextNode => {
+      // Only the outermost block can be a table.
+      if (depth === 2 && random(6) === 0)
+        return table(
+          ...Array.from({ length: 1 + random(3) }, () =>
+            [0, 1].map(() => cell(paragraph(...inline()))),
+          ),
+        );
       const kind = random(depth ? 7 : 3);
       if (kind === 3) return { type: "blockquote", content: [block(0), block(0)] };
       if (kind === 4 || kind === 5)

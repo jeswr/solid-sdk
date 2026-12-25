@@ -15,7 +15,8 @@
  *   --mode full     online; policy + existence + age            (use in CI)
  *
  * Inputs:
- *   <name>...            explicit package names
+ *   <name>...            explicit package names; a version is ignored (moment@2, @scope/pkg@^1,
+ *                        alias@npm:pkg@1, and for pypi requests==2.0 or requests[extra]>=2)
  *   --scan <path>        read deps from a package.json (npm) — names auto-extracted
  *   --ecosystem npm|pypi (default npm; inferred as npm when --scan is a package.json)
  *
@@ -92,6 +93,17 @@ function resolveNpmAlias(name, spec) {
   return at > 0 ? target.slice(0, at) : target; // at > 0 keeps a leading @scope intact
 }
 
+// A name typed as it would be for an install (`moment@2.30.1`, `@scope/pkg@^1`,
+// `alias@npm:moment@2`, `requests==2.0`) must be checked by its bare name: with the version
+// attached it matched nothing on the denylist and passed.
+function nameFromArgument(ecosystem, argument) {
+  if (ecosystem === "pypi") return argument.trim().split(/[\s[<>=!~;@]/, 1)[0];
+  const spec = argument.trim().replace(/^npm:/, "");
+  const at = spec.indexOf("@", 1); // from 1, so a leading @scope stays part of the name
+  if (at < 0) return spec;
+  return resolveNpmAlias(spec.slice(0, at), spec.slice(at + 1));
+}
+
 function namesFromPackageJson(path) {
   const pkg = JSON.parse(readFileSync(path, "utf8"));
   const groups = [
@@ -151,7 +163,7 @@ const deny = new Set(ecoPolicy.deny ?? []);
 const allow = new Set(ecoPolicy.allow ?? []);
 const allowlistMode = (policy.mode ?? "denylist") === "allowlist";
 
-let names = o.names.slice();
+let names = o.names.map((argument) => nameFromArgument(o.ecosystem, argument));
 if (o.scan) names.push(...namesFromPackageJson(o.scan));
 names = [...new Set(names)];
 if (names.length === 0) {

@@ -4,7 +4,7 @@
  * plain text. Pure functions over inert data. They never fetch, never render and never decide
  * trust; `importEmail` and the review step in the app do that.
  */
-import { parseReservationTime } from "./model.js";
+import { isPrice, parseReservationTime } from "./model.js";
 import { airport, atZone, isTimeZone, zonedTime, zoneOfPlace } from "./places.js";
 import { type ReservationInput, type ReservationKind, reservationKinds } from "./types.js";
 
@@ -156,6 +156,13 @@ export function bookingsFromMarkup(items: readonly MarkupNode[]): ReservationInp
             : [text(item, "startTime"), text(item, "endTime")];
       booking.start = time(start, zone);
       booking.end = time(end, zone);
+    }
+    const price = text(item, "totalPrice", "price");
+    const currency = text(item, "priceCurrency");
+    // Only a plain amount: "1.234" is a thousand to some senders, and "from 12" is no price.
+    if (price && /^\d{1,9}(?:\.\d{1,2})?$/.test(price) && isPrice(Number(price), currency)) {
+      booking.price = Number(price);
+      booking.currency = currency;
     }
     // Nothing to go on: no time, no reference and no name would only be an empty card.
     if (booking.start || booking.reservationNumber || booking.title || booking.number)
@@ -322,7 +329,53 @@ export function bookingFromText(
   raw: string,
   { today }: ReadTextOptions,
 ): ReservationInput | undefined {
-  const source = raw.slice(0, MAX_TEXT).replace(/[^\S\n]+/g, " ");
+  return readWords(plain(raw), today);
+}
+const plain = (raw: string) => raw.slice(0, MAX_TEXT).replace(/[^\S\n]+/g, " ");
+/** A line that opens the way back, as in "Return: Sunday 10 January". */
+const WAY_BACK = /^ ?(?:your )?(?:return|inbound|homeward)\b/gim;
+const JOURNEYS: ReadonlySet<string> = new Set([
+  "FlightReservation",
+  "TrainReservation",
+  "BusReservation",
+]);
+/**
+ * As `bookingFromText`, with the way back as a booking of its own when the words give it a line and
+ * a date. Anything less certain stays one booking.
+ */
+export function bookingsFromText(raw: string, { today }: ReadTextOptions): ReservationInput[] {
+  const source = plain(raw);
+  const whole = readWords(source, today);
+  if (!whole) return [];
+  if (!JOURNEYS.has(whole.kind)) return [whole];
+  // "Return flights to Lisbon" may be the subject, so more than one line is tried.
+  for (const { index } of [...source.matchAll(WAY_BACK)].slice(0, 5)) {
+    const out = readWords(source.slice(0, index), today, whole.kind);
+    const back = readWords(source.slice(index), today, whole.kind);
+    if (!out?.start || !back?.start || back.start < out.start) continue;
+    if (!out.from || !out.to) continue;
+    if (!back.from && !back.to) {
+      back.from = out.to;
+      back.to = out.from;
+      if (out.fromCode && out.toCode) {
+        back.fromCode = out.toCode;
+        back.toCode = out.fromCode;
+      }
+    }
+    // The same journey told twice is one booking.
+    if (back.from === out.from || back.to === out.to) continue;
+    const shared = whole.reservationNumber;
+    return [out, back].map((leg) =>
+      shared && !leg.reservationNumber ? { ...leg, reservationNumber: shared } : leg,
+    );
+  }
+  return [whole];
+}
+function readWords(
+  source: string,
+  today: string,
+  known?: ReservationKind,
+): ReservationInput | undefined {
   const reservationNumber = reference(source);
   const flight =
     /\bflight(?: ?(?:number|no\.?|#))?[: ]+([A-Z][A-Z\d]|\d[A-Z]) ?(\d{1,4})\b/i.exec(source) ??
@@ -332,11 +385,8 @@ export function bookingFromText(
     );
   const scores = SIGNS.map(([kind, signs]) => ({ kind, score: source.match(signs)?.length ?? 0 }));
   const best = scores.reduce((top, next) => (next.score > top.score ? next : top));
-  const kind: ReservationKind = best.score
-    ? best.kind
-    : flight
-      ? "FlightReservation"
-      : "EventReservation";
+  const kind: ReservationKind =
+    known ?? (best.score ? best.kind : flight ? "FlightReservation" : "EventReservation");
   const booking: ReservationInput = { kind };
   if (reservationNumber) booking.reservationNumber = reservationNumber;
   if (kind === "FlightReservation") {
@@ -359,10 +409,7 @@ export function bookingFromText(
       break;
     }
   }
-  if (
-    ["TrainReservation", "BusReservation", "FlightReservation"].includes(kind) &&
-    !booking.fromCode
-  ) {
+  if (JOURNEYS.has(kind) && !booking.fromCode) {
     const route = ROUTE_WORDS.exec(source) ?? ROUTE_ARROW.exec(source);
     if (route) {
       booking.from = route[1];

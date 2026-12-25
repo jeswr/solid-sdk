@@ -6,12 +6,19 @@ import { StorageError } from "@jeswr/storage-client";
 import type { Outbox, OutboxItem, ReplayDelegate } from "@jeswr/suite-sdk/offline";
 import { isomorphic } from "rdf-isomorphic";
 import { z } from "zod";
+import { formatDue } from "../lib/format/due";
 import { IssuesTaskStore } from "../lib/issues/store";
 import { ModelError } from "../lib/model/errors";
 import { RdfIO, type Resource } from "../lib/model/io";
 import { DataFactory, NS, node, parse, SCHEMA, serialize } from "../lib/model/rdf";
 import type { TaskStore } from "../lib/model/store";
-import { createTask, TaskItem, taskDetails, validateTask } from "../lib/model/task";
+import {
+  createTask,
+  type TaskDetails,
+  TaskItem,
+  taskDetails,
+  validateTask,
+} from "../lib/model/task";
 import { TaskTracker } from "../lib/model/tracker";
 import { archiveJournalKey } from "./archive-journal";
 import { CACHE_PREFIX, cacheKey, purgeCacheKey, replayStateOnly } from "./offline-cache-key";
@@ -121,10 +128,23 @@ export class OfflineRefusal extends Error {
     this.name = "OfflineRefusal";
   }
 }
+const refusals: Record<number, string> = {
+  401: "Sign in again to save this",
+  403: "You don't have permission to do that",
+  404: "This was moved or deleted somewhere else",
+  409: "This changed somewhere else. Try again.",
+  410: "This was moved or deleted somewhere else",
+  412: "This changed somewhere else. Try again.",
+  507: "Your storage is full, so that wasn't saved",
+};
 /** The text of a failed change's toast (sst-3j3j: never the generic transport text for a refusal). */
 export function failureMessage(error: unknown): string {
   if (error instanceof ModelError && error.cause instanceof OfflineRefusal)
     return error.cause.message;
+  if (error instanceof ModelError)
+    return error.status === 0
+      ? "That wasn't saved: your storage can't be reached. Try again when you're connected."
+      : (refusals[error.status] ?? "Your storage couldn't save that. Try again.");
   return error instanceof Error ? error.message : "Couldn't save your changes";
 }
 const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -137,6 +157,14 @@ const conflictError = (url: string, etag: string | null = null) =>
     etag,
     message: "Title, due date or completion changed elsewhere",
   });
+
+/** A task in a few words: 'Pay rent', due Fri 6 Nov, completed. */
+function version({ title, dueDate, allDay, state }: TaskDetails): string {
+  const due = formatDue({ due: dueDate, allDay }, new Date());
+  return [`'${title}'`, due && `due ${due}`, state === "closed" && "completed"]
+    .filter(Boolean)
+    .join(", ");
+}
 
 /** A session-owned transport adapter. The shell's durable outbox owns every queued write. */
 export class TasksOffline {
@@ -172,15 +200,16 @@ export class TasksOffline {
   };
   // Writes inside one scope (a project move) replay in order across resources: a source
   // delete never replays before the destination create it depends on has succeeded.
-  private scope: string[] | undefined;
-  readonly together = async <T>(run: () => Promise<T>): Promise<T> => {
-    const outer = this.scope;
-    this.scope = outer ?? [];
-    try {
-      return await run();
-    } finally {
-      this.scope = outer;
-    }
+  // The scope belongs to the requests, not to the time: an unrelated edit made while a move runs
+  // neither waits for the move nor fails with it (sst-s5i9 F10).
+  readonly ordered = (): { fetch: typeof globalThis.fetch; start: () => void } => {
+    let scope: string[] = [];
+    return {
+      fetch: (input, init) => this.send(input, init, scope),
+      start: () => {
+        scope = [];
+      },
+    };
   };
   // A later queued delete must compare the server generation of its own earlier
   // write, including when the app reloads between deliveries.
@@ -572,7 +601,12 @@ export class TasksOffline {
     }
     return serialize(dataset);
   }
-  readonly fetch: typeof fetch = async (input, init) => {
+  readonly fetch: typeof fetch = (input, init) => this.send(input, init);
+  private async send(
+    input: Parameters<typeof fetch>[0],
+    init: Parameters<typeof fetch>[1],
+    scope?: string[],
+  ): Promise<Response> {
     if (this.cleared) throw new Error("The Tasks account is no longer active");
     const url = String(input);
     const method = init?.method ?? "GET";
@@ -653,7 +687,7 @@ export class TasksOffline {
     // entry that would fail permanently (sst-l9od, int10 591-F8).
     if (!this.ownStorage(url)) {
       // A move whose earlier step queued must not run this step ahead of it.
-      if (this.options.online() && !this.scope?.length)
+      if (this.options.online() && !scope?.length)
         return this.passThrough(input, init, url, method);
       throw new OfflineRefusal("Reconnect to edit a project shared from another pod");
     }
@@ -666,7 +700,7 @@ export class TasksOffline {
     const headers = new Headers(init?.headers);
     const creating = headers.get("If-None-Match") === "*";
     // Once a write in this scope is queued, later writes in it queue behind it.
-    if (this.options.online() && !this.waiting(url) && !this.scope?.length) {
+    if (this.options.online() && !this.waiting(url) && !scope?.length) {
       try {
         // A view may still hold the synthetic validator of a change that has since replayed;
         // send the pod's ETag it was confirmed as, not a guaranteed 412 (int10 591-F13).
@@ -708,8 +742,8 @@ export class TasksOffline {
         .filter((item) => item.guard?.tag === TASKS_REPLAY && item.url === url)
         .slice(-1)
         .map((item) => item.id)
-        .concat(this.scope ?? []),
-      requires: [...(this.scope ?? [])],
+        .concat(scope ?? []),
+      requires: [...(scope ?? [])],
     };
     const queued = await outbox.enqueue({
       op: creating ? "create" : method === "DELETE" ? "delete" : "write",
@@ -732,10 +766,10 @@ export class TasksOffline {
     });
     const etag = `"tasks-offline-${intent.revision}"`;
     await this.remember(url, after, etag, true);
-    this.scope?.push(queued.id);
+    scope?.push(queued.id);
     this.options.onEnqueue?.();
     return new Response(null, { status: 204, headers: { ETag: etag } });
-  };
+  }
 
   async conflictSummary(id: string): Promise<string> {
     const body = await this.options.outbox()?.localBody(id);
@@ -749,6 +783,8 @@ export class TasksOffline {
         : taskDetails(intent.url, await parse(intent.url, intent.before));
     const after = taskDetails(intent.url, current.dataset);
     if (!before || !after) return "Title changed elsewhere";
+    const mine =
+      intent.after === null ? null : taskDetails(intent.url, await parse(intent.url, intent.after));
     const changed = [
       !equal(before.title, after.title) ? "Title" : "",
       !equal(before.dueDate, after.dueDate) || !equal(before.allDay, after.allDay)
@@ -756,9 +792,8 @@ export class TasksOffline {
         : "",
       before.state !== after.state ? "Completion" : "",
     ].filter(Boolean);
-    return changed.length
-      ? `${changed.join(", ")} changed elsewhere`
-      : "This task changed elsewhere";
+    // What each choice keeps, so nobody has to pick between two versions they cannot see.
+    return `${changed.join(", ") || "This task"} changed elsewhere. Mine: ${mine ? version(mine) : "deleted"}. Theirs: ${version(after)}.`;
   }
 
   /** Changes that failed only because an earlier one had not synced get another try. */
@@ -1020,7 +1055,7 @@ export class OfflineTaskStore extends IssuesTaskStore {
   constructor(
     options: ConstructorParameters<typeof IssuesTaskStore>[0],
     private readonly online: () => boolean,
-    private readonly together: <T>(run: () => Promise<T>) => Promise<T> = (run) => run(),
+    private readonly inOrder?: TasksOffline["ordered"],
     private readonly saved?: Pick<TasksOffline, "savedMember" | "keepMember">,
   ) {
     super(options);
@@ -1032,21 +1067,18 @@ export class OfflineTaskStore extends IssuesTaskStore {
     return this.saved?.keepMember(url, modified) ?? true;
   }
   /** A move's writes stay ordered across resources if any of them has to queue. */
-  override prepareTaskMove(...args: Parameters<TaskStore["prepareTaskMove"]>) {
-    const move = super.prepareTaskMove(...args);
-    const run = move.run.bind(move);
-    move.run = () => this.together(run);
-    return move;
+  protected override ordered() {
+    return this.inOrder?.() ?? super.ordered();
   }
   /** A half-queued delete replays task DELETEs after the UI rolled back; refuse before any write. */
   override async deleteProject(...args: Parameters<TaskStore["deleteProject"]>) {
     if (!this.online()) throw new OfflineRefusal("Reconnect to delete this project");
     return super.deleteProject(...args);
   }
-  override async bootstrapInbox() {
+  override async bootstrapInbox(...later: Parameters<TaskStore["bootstrapInbox"]>) {
     if (this.online()) {
       try {
-        return await super.bootstrapInbox();
+        return await super.bootstrapInbox(...later);
       } catch (error) {
         if (!(error instanceof ModelError && error.status === 0) && !networkError(error))
           throw error;

@@ -2,7 +2,7 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button, EmptyState, ErrorState, LoadingSkeleton, Toaster } from "@jeswr/suite-ui";
-import { ClipboardList, FileText, Plus } from "lucide-react";
+import { ClipboardList, FileText, Plus, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { type ReactNode, Suspense } from "react";
@@ -10,7 +10,7 @@ import { useRoutePathname } from "@/lib/route-params";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
 import { useConnectionState } from "@/shell/sync/offline-provider";
-import { formHref, formParam } from "../lib/form-url";
+import { formHref, formParam, TRASH } from "../lib/form-url";
 import { FormsProvider, useForms } from "./forms-context";
 import { useMakeForm } from "./use-make-form";
 
@@ -18,6 +18,7 @@ function Sidebar() {
   const { entries, library } = useForms();
   const params = useSearchParams();
   const open = params.get("form");
+  const inTrash = !open && params.get("view") === "trash";
   const { make, making } = useMakeForm();
   const folder = library?.store.formsFolder ?? "";
   return (
@@ -26,7 +27,7 @@ function Sidebar() {
         <Plus size={16} aria-hidden="true" /> New form
       </Button>
       <nav aria-label="Forms">
-        <Link href="/forms" aria-current={open ? undefined : "page"}>
+        <Link href="/forms" aria-current={open || inTrash ? undefined : "page"}>
           <ClipboardList size={18} aria-hidden="true" />
           All forms
         </Link>
@@ -45,6 +46,10 @@ function Sidebar() {
             ))}
           </ul>
         )}
+        <Link href={TRASH} aria-current={inTrash ? "page" : undefined}>
+          <Trash2 size={18} aria-hidden="true" />
+          Trash
+        </Link>
       </nav>
     </div>
   );
@@ -72,7 +77,7 @@ function OwnForms({ children }: { children: ReactNode }) {
           {children}
         </div>
       </AppFrame>
-      <Toaster fallback position="bottom-center" />
+      <Toaster fallback />
     </FormsProvider>
   );
 }

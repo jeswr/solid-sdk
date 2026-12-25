@@ -12,6 +12,7 @@ import {
   prioritizeTasks,
   rescheduleMany,
 } from "../../src/apps/tasks/state/bulk-actions";
+import { UNDO_WINDOW } from "../../src/apps/tasks/state/delayed-delete";
 import type { TasksCache } from "../../src/apps/tasks/state/tasks-cache";
 import { frameCache } from "./tasks-frame-fixtures";
 
@@ -138,7 +139,10 @@ describe("bulk writes", () => {
     await cache.loadTasks(home);
     await moveTasksToProject(views(), home, context(cache));
     expect(await store.listTasks(home.tracker.stateStore as string)).toHaveLength(2);
-    expect(success).toHaveBeenLastCalledWith("Moved 2 tasks", undefined);
+    expect(success).toHaveBeenLastCalledWith("Moved 2 tasks", {
+      duration: UNDO_WINDOW,
+      action: { label: "Undo", onClick: expect.any(Function) },
+    });
     const moved = cache.getSnapshot().views;
     await moveTasksToProject(moved, home, context(cache));
     expect(success).toHaveBeenLastCalledWith("Moved 0 tasks", undefined);

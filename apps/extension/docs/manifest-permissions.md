@@ -7,11 +7,11 @@ consent, independently checked by the worker, controls which pages can use that 
 
 | Permission | Purpose |
 |---|---|
-| `storage` | Settings, recent-account display metadata, client IDs, transient PKCE parameters, and separate `solid:origin-grants` / `solid:formfill-grants` tables. Local storage is restricted to trusted extension contexts; page scripts and content scripts do not read grants directly. The origin table contains `{origin, profileId, scope: {pods, classes?}, createdAt, expiresAt?}`; class grants nest under their parent. Tokens and non-extractable DPoP keys remain in worker-owned profile IndexedDB. Legacy implicit grants do not authorize access. |
+| `storage` | Settings, recent-account display metadata, client IDs, transient PKCE parameters, and separate `solid:origin-grants` / `solid:formfill-grants` tables. Local storage is restricted to trusted extension contexts (`storage.local.setAccessLevel`, which browsers have from version 140, the manifest's minimum); page scripts and content scripts do not read grants directly. The origin table contains `{origin, profileId, scope: {pods, classes?}, createdAt, expiresAt?}`; class grants nest under their parent. Tokens and non-extractable DPoP keys remain in worker-owned profile IndexedDB. Legacy implicit grants do not authorize access. |
 | `identity` | Solid-OIDC authorization-code + PKCE through `chrome.identity.launchWebAuthFlow`. |
 | `sidePanel` | The persistent account surface and its “Sites with access” grants manager. |
-| `contextMenus` | The toolbar's “Open Solid side panel” menu entry, “Save page / link / selection to your pod” on web pages, and the “Fill from pod” entry on editable controls. Form-fill clicks are routed only to the clicked tab and frame. |
-| `scripting` | Register the MAIN-world fetch-patch entry only for explicitly granted origins, with one exact `scheme://host:port/*` match per origin (including explicit default ports), no wildcard hosts or schemes, top frame only. Also read a page once, in the isolated world and top frame, when the person opens the save form for it. Reconcile on worker wake, install/update, grant changes, and expiry. Remove the legacy `solid-main-world-inject` all-origins registration. |
+| `contextMenus` | The toolbar's “Open Solid side panel” menu entry, “Save page / link / selection to your pod” on web pages, and, while someone is signed in, the “Fill from pod” entry on editable controls of https pages. Form-fill clicks are routed only to the clicked tab and frame. |
+| `scripting` | Register the MAIN-world fetch-patch entry only for explicitly granted origins, with one exact `scheme://host:port/*` match per origin (including explicit default ports), no wildcard hosts or schemes, top frame only. Register `content/formfill.js` for all http(s) frames while someone is signed in and add it to tabs already open (`src/background/formfill-register.ts`); remove it at sign-out. Also read a page once, in the isolated world and top frame, when the person opens the save form for it. Reconcile on worker wake, install/update, grant changes, and expiry. Remove the legacy `solid-main-world-inject` all-origins registration. |
 | `alarms` | Wake the worker at the earliest origin-grant expiry to unregister scripts and clear page capabilities. Alarms are a cleanup mechanism: every request independently checks expiry, even if the alarm is late. |
 
 No `tabs` permission is requested. Existing host access permits tab-URL visibility for
@@ -58,7 +58,8 @@ results. Registration failure does not confer authority.
 ## Manifest content scripts: `["<all_urls>"]`
 
 The ISOLATED bridge and MAIN-world **stub** remain available on arbitrary pages so a new
-app can request consent. Without an origin grant `window.solid` has only `login` and
+app can request consent, in the top frame only. On an ungranted page neither asks the worker
+anything, so ordinary pages never wake it. Without an origin grant `window.solid` has only `login` and
 `requestAccess`, plus the credential-free DOM presence marker/event. There is no `webId`,
 `fetch`, client-ID setter, logout or class-management API, and native `window.fetch` is
 preserved. The stub enables these capabilities only after a grant-backed state response.
@@ -128,7 +129,7 @@ never a URL a listing or fact supplies, never a redirect). Only the chosen addre
 used; nothing read is stored. When the graph cannot be read in full, the preview receives
 a reason code (`addressNotice`: `unreadable` or `over-budget`) and no address.
 
-The ISOLATED script runs in all HTTP(S) frames so an editable context-menu click can be
+While someone is signed in, the ISOLATED form-fill script runs in all HTTP(S) frames so an editable context-menu click can be
 routed by `frameId`. The worker derives the requesting origin from Chrome's sender origin
 and document URL, cross-checks the tab's top origin, and refuses opaque, insecure and
 cross-origin frames before loading data. The content script also refuses locally and

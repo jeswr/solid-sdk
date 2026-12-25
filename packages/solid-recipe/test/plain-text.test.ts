@@ -132,9 +132,11 @@ describe("page source", () => {
       () => shoppingList([{ from: "x", line: "(".repeat(300_000) }]),
     ],
   ])("reads a hostile page in a moment: %s", (_, work) => {
-    const start = performance.now();
+    // This thread's own time: the other test files share the machine.
+    const start = process.threadCpuUsage();
     work();
-    expect(performance.now() - start).toBeLessThan(2000);
+    const { user, system } = process.threadCpuUsage(start);
+    expect((user + system) / 1000).toBeLessThan(2000);
   });
   it("falls back to the words on a page without structured data", () => {
     expect(
@@ -179,4 +181,40 @@ describe("page source", () => {
       instructions: ["Sauce:", "Melt.", "Stir.", "Bake:", "Bake."],
     });
   });
+});
+
+it("keeps the steps that go on after a note in the middle of the method", () => {
+  const read = (method: string) =>
+    recipeFromText(`Bread\nIngredients\n500 g flour\nMethod\n${method}`).instructions;
+  expect(read("1. Mix.\nNote:\nIt is sticky.\n2. Bake.\nNotes\nFreezes well.")).toEqual([
+    "Mix.",
+    "Note:",
+    "It is sticky.",
+    "Bake.",
+  ]);
+  expect(read("1. Mix.\nNote\n1. Sift it.\n2. Rest it.\n3. Bake.")).toEqual(["Mix."]);
+  expect(read("1. Mix.\n2. Rest.\nNote\n1. Cover it.\n3. Bake.")).toContain("Bake.");
+  // The number can have a line to itself, with or without a word.
+  for (const [one, two] of [
+    ["Step 1", "Step 2"],
+    ["Step 1", "2"],
+    ["1", "2"],
+    ["1.", "2."],
+  ])
+    expect(read(`${one}\nMix.\nNote\nIt is sticky.\n${two}\nBake.`)).toEqual([
+      "Mix.",
+      "Note",
+      "It is sticky.",
+      "Bake.",
+    ]);
+  // Notes may have more numbers of their own than there were steps before them.
+  expect(read("1. Mix.\n2. Rest.\nNotes\n1. a\n2. b\n3. c\n3. Bake.\n4. Cool.")).toContain("Bake.");
+  // Neither ratings nor numbered comments are steps.
+  expect(read("1\nMix.\n2\nBake.\nReviews\n5\nLovely!\n3\nToo dry.")).toEqual(["Mix.", "Bake."]);
+  expect(read("1. Mix.\n2. Bake.\nComments\n4. Ann\n3. Bob")).toEqual(["Mix.", "Bake."]);
+  // A rating isn't a step.
+  expect(read("1. Mix.\nReviews\n2\nLovely!")).toEqual(["Mix."]);
+  // Notes with numbers of their own, and a method without any, still end there.
+  expect(read("1. Mix.\n2. Bake.\nNotes\n1. Freezes well.\n2. Keeps.")).toEqual(["Mix.", "Bake."]);
+  expect(read("Mix.\nBake.\nNotes\nFreezes well.")).toEqual(["Mix.", "Bake."]);
 });

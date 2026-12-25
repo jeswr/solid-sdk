@@ -17,9 +17,8 @@ vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<Record<string, unknown>>()),
   toast: { success: vi.fn(), error: vi.fn(), dismiss: vi.fn() },
 }));
-vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
-  useTasks: () => ({
-    ...useSyncExternalStore(cache.subscribe, cache.getSnapshot),
+vi.mock("../../src/apps/tasks/state/tasks-context", async () => ({
+  ...(await import("./tasks-context-mock")).tasksContext(() => ({
     cache,
     webId,
     inboxUrl: cache.inboxUrl,
@@ -27,7 +26,7 @@ vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
     updateTask: cache.updateTask.bind(cache),
     moveTaskToProject: cache.moveTaskToProject.bind(cache),
     addSection: cache.addSection,
-  }),
+  })),
 }));
 
 import { BoardView } from "../../src/apps/tasks/components/board/board-view";
@@ -97,6 +96,10 @@ function Detail({ url }: { url: string }) {
   const stored = project && snapshot.tasks[project.url]?.items.find((item) => item.url === url);
   return stored && project ? h(TaskDetail, { stored, project, onClose: vi.fn() }) : null;
 }
+const press = (title: string, init: KeyboardEventInit) => {
+  const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+  return act(() => void row(title).dispatchEvent(event)).then(() => event);
+};
 const status = () => document.querySelector('.suite-sr-only[role="status"]')?.textContent;
 
 describe("unlimited task trees", () => {
@@ -205,7 +208,7 @@ describe("unlimited task trees", () => {
     const { host } = await mount(h(ProjectView, { inbox: true }));
     await act(() => row("Moved").focus());
     pod.requests.length = 0;
-    await key(row("Moved"), "]", false, true);
+    await press("Moved", { key: "]", ctrlKey: true });
     await settle();
     expect(document.activeElement).toBe(row("Moved"));
     expect(row("Descendant").getAttribute("aria-level")).toBe("3");
@@ -225,7 +228,7 @@ describe("unlimited task trees", () => {
     expect((await store.readTask(descendant.url)).task.parent).toBe(moved.task.id);
     expect((await store.readTask(descendant.url)).task.state).toBe("open");
     pod.requests.length = 0;
-    await key(row("Moved"), "[", false, true);
+    await press("Moved", { key: "[", ctrlKey: true });
     await settle();
     const promoted = await store.readTask(moved.url);
     expect(promoted.task.parent).toBeUndefined();
@@ -275,6 +278,35 @@ describe("unlimited task trees", () => {
     expect(pod.mutations()).toHaveLength(0);
   });
 
+  // Tab used to nest the row, so walking the page with it changed tasks (a11y T1).
+  it("leaves the row on Tab without changing anything", async () => {
+    const { create, pod } = await setup();
+    await create("First");
+    await create("Second");
+    await mount(h(ProjectView, { inbox: true }));
+    pod.requests.length = 0;
+    for (const shiftKey of [false, true])
+      expect((await press("Second", { key: "Tab", shiftKey })).defaultPrevented).toBe(false);
+    await settle();
+    expect(pod.mutations()).toHaveLength(0);
+    // Only the row the arrows stand on, and its own buttons, are on the way.
+    await act(() => row("First").focus());
+    expect(row("Second").tabIndex).toBe(-1);
+    expect([...row("Second").querySelectorAll("button")].map((item) => item.tabIndex)).toEqual(
+      [...row("Second").querySelectorAll("button")].map(() => -1),
+    );
+  });
+
+  it("says why a task cannot be nested or moved out", async () => {
+    const { create } = await setup();
+    await create("Only");
+    await mount(h(ProjectView, { inbox: true }));
+    await press("Only", { key: "]", ctrlKey: true });
+    expect(status()).toBe("'Only' has no task above it to go under");
+    await press("Only", { key: "ArrowLeft", altKey: true, shiftKey: true });
+    expect(status()).toBe("'Only' is not a sub-task that can move out");
+  });
+
   it("announces rollback and retries without indenting a second time", async () => {
     const { create, pod, failures } = await setup();
     const first = await create("First");
@@ -282,7 +314,7 @@ describe("unlimited task trees", () => {
     await mount(h(ProjectView, { inbox: true }));
     pod.intercept = (request) =>
       request.method === "PUT" ? new Response(null, { status: 503 }) : undefined;
-    await key(row("Second"), "]", false, true);
+    await press("Second", { key: "ArrowRight", altKey: true, shiftKey: true });
     await settle();
     expect(status()).toBe("Couldn't indent 'Second'.");
     expect(row("Second").getAttribute("aria-level")).toBe("1");

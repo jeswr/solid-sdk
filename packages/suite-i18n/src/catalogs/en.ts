@@ -330,6 +330,12 @@ export const en = {
       unavailable: "Sign-in isn't available here. Please try again.",
       "issuer-not-authorized":
         "That account doesn't trust this provider. Try your own provider or your WebID.",
+      "provider-unconfirmed":
+        "That provider didn't confirm the sign-in was its own, so we stopped it. Choose another provider, or ask that one to update its software.",
+      "provider-mismatch":
+        "A different provider answered this sign-in, so we stopped it. Check your provider's address, then try again.",
+      "provider-unsupported":
+        "That provider doesn't support the protected sign-in this app needs. Choose another provider.",
       "ambiguous-issuer":
         "Your WebID lists several providers. Enter your provider's address to continue.",
       cancelled: "Sign-in was cancelled.",

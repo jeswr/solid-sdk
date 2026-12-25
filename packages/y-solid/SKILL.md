@@ -9,7 +9,9 @@ description: Use when maintaining @jeswr/y-solid, its Solid store, the v2 YSolid
 Keep the append-only binary update log and write-before-delete compaction ordering.
 `SolidUpdateStore.listUpdateUrls()` parses RDF with `@jeswr/fetch-rdf` after its capped
 streaming read, then uses `@jeswr/ldp-container`'s `parseContainerMembers`. It skips
-sub-containers and sorts URLs locally. Preserve listing/update byte caps, all-3xx/opaque
+sub-containers and sorts URLs locally. With `{ revalidate: true }` it sends `If-None-Match`, but only
+once two listings at least two seconds apart had the same ETag: some servers make a container's
+ETag from its time of change in whole seconds. Loading and `sync()` always list in full. Preserve listing/update byte caps, all-3xx/opaque
 redirect refusal, and canonical checked values for resource requests. Store failures throw
 `SolidStoreError` (`operation`, `reason`, `status`, `url`) and skipped undecodable updates are
 `CorruptUpdateError`; keep their messages stable, since older callers still match the text. Scope guards come

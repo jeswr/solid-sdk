@@ -68,7 +68,13 @@ export function wacOnlyFetch(transport: typeof fetch): typeof fetch {
 export class VerifiedWacSharingAdapter extends WacSharingAdapter {
   private readonly http: typeof fetch;
   private readonly loaded = new Set<string>();
-  constructor(private readonly session: SharingSession & { mode: string }) {
+  constructor(
+    private readonly session: SharingSession & {
+      mode: string;
+      /** The folder a commenter may add to, which has its own access document already. */
+      commentsUrl?: string;
+    },
+  ) {
     const http = wacOnlyFetch(wacView(session.fetch, session.storageUrl));
     super({ ...session, fetch: http });
     this.http = http;
@@ -88,20 +94,7 @@ export class VerifiedWacSharingAdapter extends WacSharingAdapter {
     if (existing.status === 404) {
       // Creating an ACL must not silently revoke inherited collaborators. Only a
       // verified owner-only policy (or the isolated demo backend) can be narrowed here.
-      if (
-        !(await ensurePrivateTasksAccess({ ...this.session, fetch }, container, this.session.webId))
-      ) {
-        try {
-          await verifyPrivateIndexAccess(
-            container,
-            this.session.webId,
-            this.session.storageUrl,
-            fetch,
-          );
-        } catch {
-          throw new VerifiedSharingError();
-        }
-      }
+      if (!(await this.ownerOnly(container))) throw new VerifiedSharingError();
       signal.throwIfAborted();
       const response = await fetch(`${container}.acl`, {
         method: "PUT",
@@ -115,6 +108,23 @@ export class VerifiedWacSharingAdapter extends WacSharingAdapter {
     const state = await super.load(container, signal);
     this.loaded.add(container);
     return state;
+  }
+
+  /**
+   * Whether either check finds that only the owner is let in. Reading the rules up to the nearest
+   * that apply settles nearly every case in a third of the requests, so that goes first.
+   */
+  private async ownerOnly(url: string): Promise<boolean> {
+    const { mode, storageUrl, webId } = this.session;
+    const nearest = () =>
+      verifyPrivateIndexAccess(url, webId, storageUrl, this.http).then(
+        () => true,
+        () => false,
+      );
+    const whole = () => ensurePrivateTasksAccess({ ...this.session, fetch: this.http }, url, webId);
+    for (const check of mode === "demo" ? [whole, nearest] : [nearest, whole])
+      if (await check()) return true;
+    return false;
   }
 
   clearInside(container: string, agent: AgentRef, opts?: InsideOptions) {

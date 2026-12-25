@@ -11,39 +11,48 @@ import { useT } from "@jeswr/suite-i18n/react";
  * while preserving whether the person entered a WebID or a provider.
  */
 import { Button } from "@jeswr/suite-ui";
-import {
-  hostOf,
-  SignInCard,
-  type SignInProvider,
-  type SignInRecentAccount,
-} from "@jeswr/suite-ui/sign-in";
+import { SignInCard, type SignInRecentAccount, useSignInText } from "@jeswr/suite-ui/sign-in";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { NativeMigrationNotice } from "@/components/native-migration-notice";
 import { NativeOfflineNotice } from "@/components/native-offline-notice";
 import { useSolidExtension } from "@/lib/session/extension-session";
 import { preloadAppFrame } from "@/shell/app-frame-loaders";
-import { useSuiteEnvironment } from "@/shell/environment";
 import { safeNext } from "@/shell/lib/next";
 import { RECENT_PROVIDERS_KEY, recentProviders } from "@/shell/lib/preferences";
 import { hintForField, rememberedIssuer } from "@/shell/lib/sign-in-hint";
 import { DemoButton } from "@/shell/public/demo-button";
 import { PodExplainer } from "@/shell/public/pod-explainer";
-import {
-  SIGNUP_UNAVAILABLE_KEY,
-  SIGNUP_UNAVAILABLE_PARAM,
-  useRegistration,
-} from "@/shell/registration/use-registration";
+import { useProviders } from "@/shell/public/providers";
+import { useRegistration } from "@/shell/registration/use-registration";
 import { useAccounts } from "@/shell/session/accounts-provider";
 import { SignInError, type SignInHint } from "@/shell/session/types";
 import { landingFor } from "@/shell/settings/start-page";
 
+/**
+ * The address's query is known only in the browser, so the page the server sends holds the card
+ * without it: a slow line shows the ways to sign in at once. They wait for the session check,
+ * as they always do, and that runs only once the real page is here.
+ */
 export default function Page() {
   return (
-    <Suspense>
-      <SignIn />
+    <Suspense
+      fallback={
+        // Written on the server, in English whatever the visitor's language.
+        <div lang="en" dir="ltr" style={{ display: "contents" }}>
+          <SignIn params={NO_PARAMS} />
+        </div>
+      }
+    >
+      <SignInHere />
     </Suspense>
   );
+}
+
+const NO_PARAMS = new URLSearchParams();
+
+function SignInHere() {
+  return <SignIn params={useSearchParams()} />;
 }
 
 type Pending = { kind: "webid" | "provider" | "account" | "custom"; key: string } | null;
@@ -53,13 +62,12 @@ type Failure =
   | "signin.failed"
   | "signin.extensionFailed";
 
-function SignIn() {
+function SignIn({ params }: { params: Pick<URLSearchParams, "get"> }) {
   const t = useT();
-  const env = useSuiteEnvironment();
+  const text = useSignInText();
   const { signIn, signInWith, backendKinds, accounts, active, status, signingOut } = useAccounts();
   const extension = useSolidExtension();
   const router = useRouter();
-  const params = useSearchParams();
   const next = params.get("next");
   const adding = params.get("add") === "1" && active;
   const redirecting = useRef(false);
@@ -85,6 +93,7 @@ function SignIn() {
     });
   }, [next, router]);
   const registration = useRegistration();
+  const noSignUp = registration.ready && !registration.available;
   const [recent, setRecent] = useState<string[]>([]);
   const [error, setError] = useState<Failure | null>(null);
   const [pending, setPending] = useState<Pending>(null);
@@ -97,18 +106,7 @@ function SignIn() {
       /* Known providers remain available. */
     }
   }, []);
-  const providers = useMemo<SignInProvider[]>(() => {
-    const issuers = [
-      ...(env.NEXT_PUBLIC_SUITE_IDP ? [env.NEXT_PUBLIC_SUITE_IDP] : []),
-      ...env.NEXT_PUBLIC_SUITE_KNOWN_PROVIDERS,
-    ];
-    return [...new Set(issuers)].map((issuer, index) => ({
-      id: issuer,
-      issuer,
-      name:
-        index === 0 && env.NEXT_PUBLIC_SUITE_IDP ? env.NEXT_PUBLIC_SUITE_IDP_NAME : hostOf(issuer),
-    }));
-  }, [env]);
+  const providers = useProviders();
   const recentAccounts: SignInRecentAccount[] = accounts
     .filter((account) => account.kind === "solid" && account.id !== active?.id)
     .map((account) => ({
@@ -143,6 +141,21 @@ function SignIn() {
       setPending(null);
     }
   };
+  const describe = (failure: Failure) => {
+    // These talk about the account ID, which the shared catalog calls a WebID.
+    switch (failure) {
+      case "signin.errors.issuer-not-authorized":
+        return text("issuer-not-authorized");
+      case "signin.errors.ambiguous-issuer":
+        return text("ambiguous-issuer");
+      case "signin.errors.session-elsewhere":
+        return text("session-elsewhere");
+      case "signin.errors.invalid-identity":
+        return text("invalid-identity");
+      default:
+        return t(failure);
+    }
+  };
   const useExtension = extension.present && backendKinds.includes("extension");
   return (
     <>
@@ -152,11 +165,6 @@ function SignIn() {
       {adding && (
         <p role="status" className="shell-public-note">
           {t("signin.adding", { name: active.name })}
-        </p>
-      )}
-      {params.get(SIGNUP_UNAVAILABLE_PARAM) === "unavailable" && (
-        <p role="status" className="shell-public-note">
-          {t(SIGNUP_UNAVAILABLE_KEY)}
         </p>
       )}
       <fieldset
@@ -171,7 +179,7 @@ function SignIn() {
           recentProviders={recent}
           recentAccounts={recentAccounts}
           pending={pending}
-          error={error && t(error)}
+          error={error && describe(error)}
           onCancel={() => attempt.current?.abort()}
           onWebId={(input) =>
             void submit(hintForField("webid", input), { kind: "webid", key: input })
@@ -185,6 +193,18 @@ function SignIn() {
           onAccount={(account) =>
             void submit({ webId: account.webId }, { kind: "account", key: account.webId })
           }
+          newcomer={
+            <>
+              <p>{text("demoHint")}</p>
+              <DemoButton next={next} variant="default" />
+              {/* Here before the answer too: /signup has one for every case, and nothing moves. */}
+              {!noSignUp && <a href="/signup">{t("signin.create")}</a>}
+            </>
+          }
+          // /signup says where to get an account: a second list of providers here, above the
+          // buttons of the same names, left people unsure which to press.
+          // It waits for the answer, which seldom comes after someone has reached for a button.
+          signUpLinks={noSignUp}
           footer={
             <div className="shell-public-actions">
               {useExtension && (
@@ -204,18 +224,7 @@ function SignIn() {
                   {t("signin.extension")}
                 </Button>
               )}
-              <DemoButton next={next} />
-              <p className="shell-public-footer">
-                {registration.available && (
-                  <>
-                    <span>
-                      {t("signin.newHere")} <a href="/signup">{t("signin.create")}</a>
-                    </span>
-                    <span aria-hidden="true"> · </span>
-                  </>
-                )}
-                <PodExplainer />
-              </p>
+              <PodExplainer />
             </div>
           }
         />

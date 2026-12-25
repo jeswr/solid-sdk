@@ -2,22 +2,24 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { zodResolver } from "@hookform/resolvers/zod";
-import type { Transaction } from "@jeswr/solid-money";
+import { compareAmounts, type Transaction } from "@jeswr/solid-money";
 import { Button, Input, toast } from "@jeswr/suite-ui";
+import { Split } from "lucide-react";
 import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import type { PodSession } from "@/lib/session/pod-session";
-import type { AccountSummary } from "../lib/data/accounts";
+import { type AccountSummary, isOpen } from "../lib/data/accounts";
 import { isTransfer, matchMerchants, merchants, noteOf, titleOf } from "../lib/data/figures";
 import {
   addTransaction,
-  categorised,
   createTransfer,
   deleteTransaction,
-  restoreTransaction,
+  restoreRecords,
   updateTransaction,
 } from "../lib/data/ledger";
+import { supportedCurrency } from "../lib/data/reports";
+import { filedAsWhole, withParts } from "../lib/data/splits";
 import { parseMoney } from "../lib/reports";
 import { useMoney } from "../state/money-context";
 import { useAlwaysFile } from "./always-file";
@@ -32,8 +34,10 @@ import {
   MoneySelect,
   typedAmount,
 } from "./money-forms";
+import { linesOf, newLines, readSplit, SplitEditor, type SplitLine } from "./split-editor";
 import { TransferDialog } from "./transfer-dialog";
 import { useUndoable } from "./undoable";
+import { UnnamedTransferDialog } from "./unnamed-transfer-dialog";
 
 export type EntryKind = "out" | "in" | "transfer";
 const KINDS: readonly { id: EntryKind; label: string }[] = [
@@ -79,14 +83,15 @@ const readAmount = (currency: string, typed: string, transaction: Transaction | 
 const lastAccount = new WeakMap<PodSession, string>();
 function usualAccount(money: ReturnType<typeof useMoney>) {
   const last = lastAccount.get(money.session);
-  if (money.accounts.some((account) => account.id === last)) return last as string;
+  const accounts = money.accounts.filter(isOpen);
+  if (accounts.some((account) => account.id === last)) return last as string;
   const newest = money.transactions
-    .filter((row) => !isTransfer(row) && money.accounts.some((a) => a.id === row.account))
+    .filter((row) => !isTransfer(row) && accounts.some((a) => a.id === row.account))
     .reduce<Transaction | undefined>(
       (latest, row) => (!latest || row.postingTime > latest.postingTime ? row : latest),
       undefined,
     );
-  return newest?.account ?? money.accounts[0]?.id ?? "";
+  return newest?.account ?? accounts[0]?.id ?? "";
 }
 
 /** One sheet to add or edit a payment, or to move money between two accounts. */
@@ -111,6 +116,10 @@ export function TransactionDialog({
   const chosenCategory = useRef(false);
   const another = useRef(false);
   const asOpened = useRef<Entry | null>(null);
+  const [split, setSplit] = useState<SplitLine[]>();
+  const splitAsOpened = useRef<SplitLine[] | undefined>(undefined);
+  /** Why the parts couldn't be saved, until they change. */
+  const [splitError, setSplitError] = useState("");
   const latest = useRef(money);
   latest.current = money;
   const known = useMemo(
@@ -160,6 +169,9 @@ export function TransactionDialog({
         to: "",
       };
       asOpened.current = start;
+      splitAsOpened.current = linesOf(transaction);
+      setSplit(splitAsOpened.current);
+      setSplitError("");
       reset(start);
     }
     return () => {
@@ -168,9 +180,21 @@ export function TransactionDialog({
   }, [open, transaction, accountId, startKind, reset]);
   const kind = watch("kind") ?? startKind;
   const from = money.accounts.find((row) => row.id === watch("account"));
-  const others = money.accounts.filter(
-    (row) => row.id !== from?.id && row.currency === from?.currency,
-  );
+  const inUse = money.accounts.filter(isOpen);
+  const others = inUse.filter((row) => row.id !== from?.id && row.currency === from?.currency);
+  // A payment moves only between accounts in its own currency. A bank wrote an imported one down
+  // for its account, where the next statement would bring it back.
+  const accounts = !transaction
+    ? inUse
+    : transaction.derivedFrom || !money.accounts.some((row) => row.id === transaction.account)
+      ? []
+      : money.accounts.filter(
+          (row) =>
+            row.currency === transaction.currency &&
+            (isOpen(row) || row.id === transaction.account),
+        );
+  /** The chosen account was closed elsewhere meanwhile, so the one that is left is on offer. */
+  const stranded = !transaction && accounts.length === 1 && from?.closed;
   const describe = (name: string) => {
     setValue("description", name, { shouldValidate: Boolean(errors.description) });
     // A name used before brings its category, until the person picks one.
@@ -181,29 +205,61 @@ export function TransactionDialog({
     setValue("category", match?.category ?? "");
   };
   // Mounted afresh each time, so it holds both sides as they were when it was opened.
-  if (transaction && isTransfer(transaction))
-    return open ? <TransferDialog transaction={transaction} onOpenChange={onOpenChange} /> : null;
+  // It may have become a transfer since, such as by a save whose answer was lost.
+  const stored = transaction && money.transactions.find((row) => row.id === transaction.id);
+  const transfer = [transaction, stored].find((row) => row && isTransfer(row));
+  if (transfer)
+    return open ? <TransferDialog transaction={transfer} onOpenChange={onOpenChange} /> : null;
+  if (transaction && money.unnamedTransfers?.includes(transaction.id))
+    return open ? (
+      <UnnamedTransferDialog transaction={transaction} onOpenChange={onOpenChange} />
+    ) : null;
   const remove = (row: Transaction) => {
     const others = (rows: Transaction[]) => rows.filter((other) => other.id !== row.id);
     return undoable({
       message: `Deleted “${titleOf(row)}”`,
-      write: () => deleteTransaction(money.session, row),
+      write: async () => {
+        const deleted = await deleteTransaction(money.session, row);
+        return deleted && [{ rows: [deleted.row], ...deleted }];
+      },
       after: (rows) => others(rows),
       // The same record comes back, so a link to it works again.
-      undo: (deleted) => restoreTransaction(money.session, deleted),
+      undo: (deleted) => restoreRecords(money.session, deleted),
       before: (rows) => [...others(rows), row],
     });
   };
   const submit = async (input: Entry) => {
     const chosen = money.accounts.find((row) => row.id === input.account);
-    // An edit stays in its own account and currency, also when that account can't be read.
-    const own = transaction ? { id: transaction.account, currency: transaction.currency } : chosen;
+    // An edit keeps its currency, and its account unless another was chosen, also when that
+    // account can't be read.
+    const own = transaction ? { id: input.account, currency: transaction.currency } : chosen;
     if (!own)
       return setError("account", {
         message: "Money can't read that account right now. Choose another one, or try again later.",
       });
     const { value: amount, message } = readAmount(own.currency, input.amount, transaction);
     if (message !== undefined) return setError("amount", { message }, { shouldFocus: true });
+    const signed = (value: string) => (input.kind === "out" ? `-${value}` : value);
+    let parts: Transaction["parts"];
+    // A split that nobody touched stays as it is stored, also with a part without a category, or
+    // filed as a whole by another app. Sound parts of another amount are worked out again.
+    const kept =
+      transaction !== undefined &&
+      split !== undefined &&
+      split === splitAsOpened.current &&
+      (filedAsWhole(transaction) !== undefined ||
+        (transaction.parts !== undefined &&
+          compareAmounts(signed(amount), transaction.amount) === 0));
+    if (split && !kept && input.kind !== "transfer") {
+      const reading = readSplit(split, amount, own.currency);
+      if (!reading.parts) {
+        setSplitError(reading.problem?.message ?? "");
+        const { line = split.length - 1, field } = reading.problem ?? {};
+        document.getElementById(`${id}-part-${line}${field ? `-${field}` : ""}`)?.focus();
+        return;
+      }
+      parts = reading.parts.map((part) => ({ ...part, amount: signed(part.amount) }));
+    }
     const request = generation.current;
     operation.current ??= crypto.randomUUID();
     const key = operation.current;
@@ -225,28 +281,23 @@ export function TransactionDialog({
         description: input.note.trim()
           ? `${input.description}\n${input.note.trim()}`
           : input.description,
-        amount: input.kind === "out" ? `-${amount}` : amount,
+        amount: signed(amount),
         currency: own.currency,
-        ...(input.category ? { category: input.category } : {}),
       };
+      const filed = <T extends Omit<Transaction, "id">>(row: T) =>
+        kept ? row : withParts(row as T & { id: string }, parts, input.category || undefined);
       saved = await money.mutate(
         () => {
           parseMoney(own.currency, amount);
           return transaction
-            ? updateTransaction(
-                money.session,
-                transaction,
-                categorised({ ...transaction, ...value }, input.category || undefined),
-              )
-            : addTransaction(money.session, key, value);
+            ? updateTransaction(money.session, transaction, filed({ ...transaction, ...value }))
+            : addTransaction(money.session, key, filed(value));
         },
         transaction
           ? (snapshot) => ({
               ...snapshot,
               transactions: snapshot.transactions.map((row) =>
-                row.id === transaction.id
-                  ? categorised({ ...row, ...value }, input.category || undefined)
-                  : row,
+                row.id === transaction.id ? filed({ ...row, ...value }) : row,
               ),
             })
           : undefined,
@@ -254,7 +305,9 @@ export function TransactionDialog({
     }
     if (!saved || request !== generation.current) return;
     if (transaction) {
-      if (input.category) alwaysFile(transaction, input.category);
+      // It may be gone from the list it was opened in.
+      if (own.id !== transaction.account && chosen) toast.success(`Moved to ${chosen.label}`);
+      if (input.category && !split) alwaysFile(transaction, input.category);
     } else {
       lastAccount.set(money.session, own.id);
       toast(
@@ -267,17 +320,30 @@ export function TransactionDialog({
     operation.current = null;
     another.current = false;
     chosenCategory.current = false;
+    setSplit(undefined);
+    setSplitError("");
     reset({ ...input, amount: "", description: "", category: "", note: "" });
     setFocus("amount");
   };
   const errorId = `${id}-errors`;
   const typed = watch();
+  const currency = transaction?.currency ?? from?.currency;
+  const whole =
+    currency && typed.amount ? readAmount(currency, typed.amount, transaction).value : undefined;
+  // An amount in a currency that Money doesn't know can be shown, but not worked with.
+  const exact = currency !== undefined && supportedCurrency(currency);
+  const reading = split && exact ? readSplit(split, whole, currency) : undefined;
+  const editSplit = (lines: SplitLine[] | undefined) => {
+    setSplitError("");
+    setSplit(lines);
+  };
   // A new one has nothing to lose until something is typed: the rest is chosen again in a moment.
   const unsaved = transaction
-    ? Object.entries(asOpened.current ?? {}).some(
+    ? split !== splitAsOpened.current ||
+      Object.entries(asOpened.current ?? {}).some(
         ([key, value]) => typed[key as keyof Entry] !== value,
       )
-    : Boolean(typed.amount || typed.description || typed.note);
+    : Boolean(typed.amount || typed.description || typed.note || split);
   return (
     <Modal
       open={open}
@@ -286,7 +352,9 @@ export function TransactionDialog({
       discard={transaction ? "Discard your changes?" : "Discard this transaction?"}
       title={transaction ? "Edit transaction" : "Add transaction"}
       description={
-        transaction ? `In ${from?.label ?? "your account"}.` : "Money you spent, received or moved."
+        transaction
+          ? `In ${money.accounts.find((row) => row.id === transaction.account)?.label ?? "your account"}.`
+          : "Money you spent, received or moved."
       }
       initialFocus={transaction ? undefined : `${id}-amount`}
     >
@@ -303,7 +371,7 @@ export function TransactionDialog({
                 onChange={() => {
                   setValue("kind", item.id);
                   // Money is usually moved out of a current account, not off a card.
-                  const usual = money.accounts.find((row) => row.type === "current");
+                  const usual = inUse.find((row) => row.type === "current");
                   if (item.id === "transfer" && !accountId && usual) setValue("account", usual.id);
                 }}
               />
@@ -332,7 +400,7 @@ export function TransactionDialog({
                 setValue("account", value);
                 setValue("to", "");
               }}
-              options={money.accounts.map((row) => ({ value: row.id, label: row.label }))}
+              options={inUse.map((row) => ({ value: row.id, label: row.label }))}
             />
             <MoneySelect
               label="To account"
@@ -356,22 +424,65 @@ export function TransactionDialog({
               errorId={errorId}
               invalid={Boolean(errors.description)}
             />
-            <CategorySelect
-              value={watch("category")}
-              onChange={(value) => {
-                chosenCategory.current = true;
-                setValue("category", value ?? "");
-              }}
-            />
+            {split && reading && currency ? (
+              <SplitEditor
+                id={id}
+                lines={split}
+                onChange={editSplit}
+                onWhole={(category) => {
+                  editSplit(undefined);
+                  chosenCategory.current = Boolean(category);
+                  setValue("category", category);
+                  requestAnimationFrame(() => document.getElementById(`${id}-split`)?.focus());
+                }}
+                reading={reading}
+                total={whole}
+                currency={currency}
+                stored={transaction}
+                touched={split !== splitAsOpened.current}
+                invalid={Boolean(splitError)}
+              />
+            ) : split && currency ? (
+              <p className="mon-hint">
+                This payment is split, but Money doesn&apos;t know the currency {currency}, so it
+                can&apos;t change the parts.
+              </p>
+            ) : (
+              <div className="mon-entry-category">
+                <CategorySelect
+                  canAdd
+                  value={watch("category")}
+                  onChange={(value) => {
+                    chosenCategory.current = true;
+                    setValue("category", value ?? "");
+                  }}
+                />
+                {exact && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    id={`${id}-split`}
+                    onClick={() => {
+                      editSplit(newLines(typed.category));
+                      requestAnimationFrame(() => document.getElementById(`${id}-part-0`)?.focus());
+                    }}
+                  >
+                    <Split size={16} aria-hidden="true" />
+                    Split between categories
+                  </Button>
+                )}
+              </div>
+            )}
           </>
         )}
         <div className="mon-two-fields">
-          {!transaction && kind !== "transfer" && money.accounts.length > 1 && (
+          {kind !== "transfer" && (accounts.length > 1 || stranded) && (
             <MoneySelect
               label="Account"
               value={watch("account") ?? ""}
               onChange={(value) => setValue("account", value)}
-              options={money.accounts.map((row) => ({ value: row.id, label: row.label }))}
+              options={accounts.map((row) => ({ value: row.id, label: row.label }))}
             />
           )}
           <label htmlFor={`${id}-date`}>
@@ -383,7 +494,13 @@ export function TransactionDialog({
           Note (optional)
           <Input id={`${id}-note`} {...register("note")} />
         </label>
-        <FormErrors errors={errors} id={errorId} />
+        {transaction?.derivedFrom && (
+          <p className="mon-hint">This came from a statement, so its account can&apos;t change.</p>
+        )}
+        <FormErrors
+          errors={{ ...errors, ...(splitError && { split: { message: splitError } }) }}
+          id={errorId}
+        />
         <div className="mon-entry-actions">
           <Button
             type="submit"

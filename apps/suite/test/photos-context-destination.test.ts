@@ -2,7 +2,6 @@
 // The provider must hand uploads the owner-only check through the short-lived cache (Photos N12):
 // the upload panel uploads each file as its own batch, so without it every file re-walks the
 // destination containers.
-import { toast } from "@jeswr/suite-ui";
 import { expect, it, vi } from "vitest";
 import { VERIFIED_DESTINATION_TTL_MS } from "../src/apps/photos/lib/data/private-destination";
 import { PhotosProvider, usePhotos } from "../src/apps/photos/state/photos-context";
@@ -67,7 +66,9 @@ it("checks each destination container once for a run of per-file uploads", async
   const file = (name: string) => new File(["pixels"], name, { type: "image/png" });
   await act(async () => {
     state.upload([file("one.png"), file("two.png"), file("three.png")], false);
-    await vi.waitFor(() => expect(vi.mocked(toast).error).toHaveBeenCalledTimes(3));
+    await vi.waitFor(() =>
+      expect(state.uploads.items.map(({ status }) => status)).toEqual(Array(3).fill("failed")),
+    );
   });
   expect(mocks.uploads.mock.calls).toEqual([[["one.png"]], [["two.png"]], [["three.png"]]]);
   // The check is the session's own guard, and the window is the documented one.

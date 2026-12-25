@@ -47,6 +47,8 @@ export interface TrashEntry {
   readonly status?: "partial";
   /** Remaining recovery resource URLs, derived from the current recovery tree. */
   readonly remaining?: readonly string[];
+  /** The other half of a document that was put in Trash as a file and a folder. */
+  readonly pairedWith?: string;
 }
 
 export class TrashRecord extends TermWrapper {
@@ -177,6 +179,7 @@ export function trashEntries(index: TrashIndex): TrashEntry[] {
         ...(format ? { contentType: format } : {}),
         ...(size !== undefined ? { size } : {}),
         ...(record.status === "partial" ? { status: "partial" as const } : {}),
+        ...(record.pairedWith ? { pairedWith: record.pairedWith } : {}),
       });
     } catch {
       // A wrong-typed literal makes one record unreadable, never the whole trash.

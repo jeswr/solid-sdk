@@ -127,11 +127,13 @@ export function createLibraryStore(
         }
     }
     const before = shown;
-    // An unchanged bookmark stays the same object, so its row is not drawn again.
+    // An unchanged bookmark stays the same object, so its row is not drawn again. A change that is
+    // waiting makes a new object each time: without comparing them, every row of a change to
+    // thousands was drawn again twice a second until the last was saved.
     shown = new Map(
       [...items].map(([id, data]) => {
         const old = before.get(id);
-        return [id, old?.data === data ? old : { id, data }];
+        return [id, old && (old.data === data || sameValue(old.data, data)) ? old : { id, data }];
       }),
     );
     snapshot = {

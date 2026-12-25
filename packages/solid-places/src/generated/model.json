@@ -262,6 +262,22 @@
           "guards": {}
         },
         {
+          "name": "importKey",
+          "predicate": "https://jeswr.org/ns/places#importKey",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "lists",
+          "predicate": "https://jeswr.org/ns/places#list",
+          "kind": "literal",
+          "collection": "set",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "guards": {}
+        },
+        {
           "name": "saved",
           "predicate": "https://jeswr.org/ns/places#saved",
           "kind": "literal",

@@ -15,7 +15,7 @@ import {
   IconButton,
   Input,
 } from "@jeswr/suite-ui";
-import { ArrowLeft, ChevronDown, Ellipsis, Play, Share2 } from "lucide-react";
+import { ArrowLeft, ChevronDown, Ellipsis, MessageSquare, Play, Share2 } from "lucide-react";
 import { memo, useLayoutEffect, useRef, useState } from "react";
 import { BACKGROUNDS } from "../lib/palette";
 import type { CanvasPreferences } from "../lib/preferences";
@@ -118,8 +118,18 @@ export const EditorHeader = memo(function EditorHeader({
   onOnlySelected,
   onShare,
   readOnly,
+  canComment,
   selected,
   onlySelected,
+  comments,
+  listing,
+  onListing,
+  canVote,
+  lastVote,
+  onVote,
+  onResult,
+  hasVersions,
+  onVersions,
 }: {
   title: string;
   status: SaveState;
@@ -143,10 +153,26 @@ export const EditorHeader = memo(function EditorHeader({
   /** Absent while the board has no address, or can't be shared from here. */
   onShare: (() => void) | undefined;
   readOnly: boolean;
+  canComment: boolean;
   selected: boolean;
   onlySelected: boolean;
+  /** How many comments are not resolved. */
+  comments: number;
+  listing: boolean;
+  onListing: (listing: boolean) => void;
+  canVote: boolean;
+  /** The last vote that ended, if there has been one. */
+  lastVote: string | undefined;
+  onVote: () => void;
+  onResult: (id: string) => void;
+  hasVersions: boolean;
+  onVersions: () => void;
 }) {
   const phone = usePhone();
+  const failed = status === "error" || status === "conflict";
+  const [everFailed, setEverFailed] = useState(false);
+  if (failed && !everFailed) setEverFailed(true);
+  const trouble = failed ? SAVE_TEXT[status] : everFailed && status === "saved" ? "Saved" : "";
   const exports = (
     <>
       {selected && (
@@ -174,8 +200,12 @@ export const EditorHeader = memo(function EditorHeader({
         <ArrowLeft size={19} aria-hidden="true" />
       </IconButton>
       <BoardTitle title={title} onRename={onRename} />
-      <span role="status" className="wb-save" data-state={readOnly ? "readonly" : status}>
-        {readOnly ? "View only" : SAVE_TEXT[status]}
+      <span className="wb-save" data-state={readOnly ? "readonly" : status}>
+        {readOnly ? (canComment ? "Can comment" : "View only") : SAVE_TEXT[status]}
+      </span>
+      {/* Every pause saves, so only trouble is read out, and the end of it. */}
+      <span role="status" className="wb-hidden">
+        {trouble}
       </span>
       {status === "error" && (
         <Button size="sm" variant="outline" onClick={onRetry}>
@@ -188,7 +218,17 @@ export const EditorHeader = memo(function EditorHeader({
           <Play size={18} aria-hidden="true" />
         </IconButton>
       )}
-      {onShare && (
+      {!phone && (
+        <IconButton
+          label={comments ? `Comments (${comments})` : "Comments"}
+          aria-pressed={listing}
+          variant="ghost"
+          onClick={() => onListing(!listing)}
+        >
+          <MessageSquare size={18} aria-hidden="true" />
+        </IconButton>
+      )}
+      {onShare && !phone && (
         <IconButton label="Share" variant="ghost" onClick={onShare}>
           <Share2 size={18} aria-hidden="true" />
         </IconButton>
@@ -213,6 +253,10 @@ export const EditorHeader = memo(function EditorHeader({
         <DropdownMenuContent align="end" className="wb-menu">
           {phone && (
             <>
+              <DropdownMenuItem onSelect={() => onListing(true)}>
+                {comments ? `Comments (${comments})` : "Comments"}
+              </DropdownMenuItem>
+              {onShare && <DropdownMenuItem onSelect={onShare}>Share…</DropdownMenuItem>}
               <DropdownMenuItem onSelect={onShow}>Show the board</DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuLabel>Export</DropdownMenuLabel>
@@ -223,6 +267,15 @@ export const EditorHeader = memo(function EditorHeader({
           <DropdownMenuItem onSelect={onFind}>
             Find on this board<DropdownMenuShortcut>Ctrl F</DropdownMenuShortcut>
           </DropdownMenuItem>
+          {hasVersions && (
+            <DropdownMenuItem onSelect={onVersions}>Version history…</DropdownMenuItem>
+          )}
+          {canVote && <DropdownMenuItem onSelect={onVote}>Start a vote…</DropdownMenuItem>}
+          {lastVote && (
+            <DropdownMenuItem onSelect={() => onResult(lastVote)}>
+              Result of the last vote
+            </DropdownMenuItem>
+          )}
           {!readOnly && (
             <>
               <DropdownMenuItem onSelect={onImage}>Add an image…</DropdownMenuItem>
@@ -246,6 +299,12 @@ export const EditorHeader = memo(function EditorHeader({
             onCheckedChange={(snap) => onPreferences({ ...preferences, snap })}
           >
             Line up with other shapes
+          </DropdownMenuCheckboxItem>
+          <DropdownMenuCheckboxItem
+            checked={preferences.comments}
+            onCheckedChange={(shown) => onPreferences({ ...preferences, comments: shown })}
+          >
+            Show comments
           </DropdownMenuCheckboxItem>
           <DropdownMenuCheckboxItem
             checked={preferences.pen}

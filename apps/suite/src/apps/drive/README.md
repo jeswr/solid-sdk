@@ -16,9 +16,10 @@ Use Sheets to rename the workbook title.
 Restore retains the trash copy if its original workbook slug is occupied, avoiding
 broken absolute RDF links or changes to the occupying workbook.
 
-Spreadsheets and presentations in other people's pods open in Sheets and Slides
+Documents, notes, spreadsheets, presentations, albums and photos in other people's pods open in
+their own apps
 (`components/foreign-document.tsx`). Drive's page for the item recognises the address each app
-gives its documents, checks that the app may open it (`mayOpenDeck`, `opensInSheets`) and reads
+gives its documents, checks that the app may open it (`mayOpenAddress`, `opensInSheets`) and reads
 the title without the account. A private one goes on unread, because its app asks before the
 account is used. It is then listed under "Shared with you" in Slides, or "Opened from other
 people" in Sheets, but not in Drive's Shared with me. Anything else at such an address stays in

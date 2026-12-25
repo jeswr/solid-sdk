@@ -48,7 +48,7 @@ test("anchors, replies, resolves, reopens and persists a comment after editing b
   await page.keyboard.press("Control+Alt+m");
   const panel = page.getByRole("complementary", { name: "Comments", exact: true });
   await panel.getByRole("textbox", { name: "Add comment", exact: true }).fill("Check this word");
-  await panel.getByRole("button", { name: "Comment", exact: true }).click();
+  await page.keyboard.press("Control+Enter");
   const highlight = body.locator(".docs-comment-anchor");
   await expect(highlight).toHaveText("word");
   const thread = panel.getByRole("article");

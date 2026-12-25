@@ -194,3 +194,120 @@ test("a form for one person asks before using their account, and refuses everyon
   await expect(page.getByText("Quinces").first()).toBeVisible();
   await Promise.all([alice.context, bob.context, visitorContext].map((context) => context.close()));
 });
+
+test("a form decides what to ask, takes own answers, and closes for good after its last day", async ({
+  browser,
+}) => {
+  const alice = await signedIn(browser, "Alice");
+  const page = await alice.context.newPage();
+  await page.goto("/forms");
+  await page.getByRole("button", { name: /^Event RSVP/ }).click();
+  await page.getByLabel("Form title", { exact: true }).fill("Barn dance");
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  const { link, form, folder } = await openTo(page, /^Anyone with the link/);
+
+  const visitorContext = await newContext(browser);
+  const visitor = await visitorContext.newPage();
+  await visitor.goto(link);
+  await visitor.getByRole("radio", { name: "Yes", exact: true }).click();
+  await visitor.getByRole("textbox", { name: /^Your name/ }).fill("Ash");
+  await button(visitor, "Next").click();
+  await visitor.getByRole("checkbox", { name: "Other", exact: true }).click();
+  await visitor.getByRole("textbox", { name: /^Your own answer/ }).fill("Celery");
+  await button(visitor, "Send answers").click();
+  await sent(visitor);
+  await expect(visitor.getByText("Thanks for letting us know!")).toBeVisible();
+
+  await page.goto("/forms");
+  await expect(page.getByText("1 new", { exact: true })).toBeVisible();
+  await page.getByRole("link", { name: /^1 answer to Barn dance/ }).click();
+  await expect(page.getByText("Celery", { exact: true })).toBeVisible();
+
+  // The day passes while the form is open. Everyone is told, and the next time its author looks
+  // the server stops taking answers as well.
+  await page.getByRole("tab", { name: "Questions", exact: true }).click();
+  await page.getByLabel("Last day for answers (optional)").fill("2020-05-01");
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await settled(page);
+  await visitor.reload();
+  await expect(visitor.getByText(/took answers until/)).toBeVisible();
+  await page.goto("/forms");
+  await expect(page.getByText("Closed", { exact: true })).toBeVisible();
+  await expect.poll(() => status(visitor, folder, "POST")).toBe(401);
+  expect(await status(visitor, form)).toBe(401);
+  await Promise.all([alice.context, visitorContext].map((context) => context.close()));
+});
+
+test("a quiz keeps its right answers, and the files people send, from everyone but its author", async ({
+  browser,
+}) => {
+  const [alice, bob] = await Promise.all([signedIn(browser, "Alice"), signedIn(browser, "Bob")]);
+  const page = await alice.context.newPage();
+  await page.goto("/forms");
+  await page.getByRole("button", { name: /^Quiz/ }).click();
+  await page.getByLabel("Form title", { exact: true }).fill("Night sky");
+  await page
+    .getByRole("switch", { name: "Show people their marks once they have answered" })
+    .click();
+  await button(page, "Add question").click();
+  await page.getByLabel("Question", { exact: true }).fill("Your drawing");
+  await page.getByRole("combobox", { name: "Answer type" }).click();
+  await page.getByRole("option", { name: "File upload", exact: true }).click();
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  const { link, form, folder } = await openTo(page, /^Anyone with the link/);
+  const marks = new URL(`marks/${form.split("/").at(-1)}`, form).href;
+
+  const visitorContext = await newContext(browser);
+  const visitor = await visitorContext.newPage();
+  await test.step("the form that people read doesn't give the answers away", async () => {
+    await visitor.goto(link);
+    const read = await visitor.evaluate(async (url) => (await fetch(url)).text(), form);
+    expect(read).toContain("Mercury");
+    expect(read).not.toMatch(/acceptedAnswer|AssessAction|"120"/);
+    const theirs = await bob.context.newPage();
+    await theirs.goto(link);
+    for (const person of [visitor, theirs])
+      for (const url of [marks, new URL(".", marks).href, `${marks}.acl`])
+        expect(await status(person, url), url).toBe(401);
+  });
+
+  const files: string[] = [];
+  await test.step("a visitor sends a file with their answers", async () => {
+    visitor.on("response", (response) => {
+      const at = response.headers().location;
+      if (response.request().method() === "POST" && at)
+        files.push(new URL(at, response.url()).href);
+    });
+    await visitor.getByRole("textbox", { name: /^Your name/ }).fill("Ash");
+    await visitor.getByRole("radio", { name: "Mercury", exact: true }).click();
+    await visitor.locator("input[type=file]").setInputFiles({
+      name: "moon <b>.html",
+      mimeType: "text/html",
+      buffer: Buffer.from("<script>alert(1)</script>"),
+    });
+    await button(visitor, "Send answers").click();
+    await sent(visitor);
+    await expect(visitor.getByRole("region", { name: "Your marks" })).toBeHidden();
+    const stored = files.filter((url) => url.startsWith(folder) && url.includes("-file-"));
+    expect(stored).toHaveLength(1);
+    for (const method of ["GET", "HEAD", "PUT", "DELETE"])
+      expect(await status(visitor, stored[0] as string, method), method).toBe(401);
+  });
+
+  await test.step("only the author sees the marks and the file, which is never run", async () => {
+    await page.goto("/forms");
+    await page.getByRole("link", { name: /^1 answer to Night sky/ }).click();
+    await page.getByRole("tab", { name: "One by one", exact: true }).click();
+    const article = page.getByRole("article");
+    await expect(article).toContainText(/of 4/);
+    const type = page.waitForResponse((response) => response.url().includes("-file-"));
+    const downloaded = page.waitForEvent("download");
+    await article.getByRole("button", { name: /^Download moon/ }).click();
+    expect((await type).headers()["content-type"]).toContain("application/octet-stream");
+    const file = await downloaded;
+    expect(Buffer.concat(await (await file.createReadStream()).toArray()).toString()).toBe(
+      "<script>alert(1)</script>",
+    );
+  });
+  await Promise.all([alice.context, bob.context, visitorContext].map((context) => context.close()));
+});

@@ -30,6 +30,7 @@ import { AccountMenu } from "../../src/shell/account/account-menu";
 import { warnBeforeLeaving } from "../../src/shell/lib/leave-warning";
 import { AccountsContext } from "../../src/shell/session/accounts-context";
 import { demoAccount } from "../../src/shell/session/demo-backend";
+import { unsavedDrafts } from "../../src/shell/session/unsaved-drafts";
 
 const confirm = vi.fn(() => false);
 afterEach(() => {
@@ -49,6 +50,12 @@ it("has Settings, which opens without loading the page again and closes the menu
   expect(settings.hasAttribute("data-client-link")).toBe(true);
   fireEvent.click(settings);
   expect(screen.queryByRole("link", { name: "Settings" })).toBeNull();
+});
+
+it("says that reporting a problem opens GitHub", () => {
+  open();
+  const report = screen.getByRole("link", { name: /^Report a problem/ });
+  expect(report.textContent).toContain("Opens GitHub, needs an account");
 });
 
 it.each([
@@ -132,6 +139,12 @@ it("asks before a sign-out that would delete work only this device has", async (
     "[]",
   );
   sessionStorage.setItem(`suite.tasks.draft.v1:${webId}:inbox`, "{}");
+  // A link that Bookmarks is still saving, and a new event, are deleted too.
+  sessionStorage.setItem(
+    `suite.bookmarks.unsent.v1:${webId}\u0000${demoAccount.storageUrl}`,
+    "[{}]",
+  );
+  sessionStorage.setItem(`events:form:${webId}`, JSON.stringify({ id: "party" }));
   render(
     <AccountsContext.Provider value={value}>
       <AccountMenu />
@@ -142,7 +155,9 @@ it("asks before a sign-out that would delete work only this device has", async (
   menu();
   leave();
   const question = await screen.findByRole("alertdialog");
-  expect(question.textContent).toContain("Work in Journal and Tasks hasn't been saved");
+  expect(question.textContent).toContain(
+    "Work in Bookmarks, Events, Journal and Tasks hasn't been saved",
+  );
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Account: / }));
@@ -153,5 +168,15 @@ it("asks before a sign-out that would delete work only this device has", async (
   leave();
   await waitFor(() => expect(signOut).toHaveBeenCalledExactlyOnceWith(demoAccount.id));
   localStorage.clear();
+  sessionStorage.clear();
+});
+it.each([
+  ['{"id":"party","untouched":true}', undefined],
+  ["not json", undefined],
+  ["null", "Events"],
+  ['{"id":"party"}', "Events"],
+])("counts a new event as work only once somebody wrote in it: %s", (kept, apps) => {
+  sessionStorage.setItem(`events:form:${demoAccount.webId}`, kept);
+  expect(unsavedDrafts([demoAccount])).toBe(apps);
   sessionStorage.clear();
 });

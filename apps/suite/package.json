@@ -133,6 +133,7 @@
     "next": "16.4.6",
     "next-themes": "^0.4.6",
     "postal-mime": "4.1.4",
+    "qr": "0.7.2",
     "rdf-isomorphic": "2.0.1",
     "react": "19.2.7",
     "react-dom": "19.2.7",
@@ -144,6 +145,7 @@
     "y-indexeddb": "9.0.12",
     "yjs": "13.6.27",
     "zod": "4.6.6",
+    "zxing-wasm": "3.1.1",
     "@jeswr/solid-media-log": "workspace:*",
     "@jeswr/solid-publish": "workspace:*"
   },

@@ -808,3 +808,41 @@ describe("opening a collection", () => {
     await repo.registrationSettled;
   });
 });
+
+// One request after another, marking thousands of bookmarks as read took minutes on a real pod.
+it("asks for the checks and the bookmark together, and each shared rule once per change", async () => {
+  const { storage, index, repo } = setup();
+  const stored = await repo.create({ url: "https://example.org/" });
+  const acl = `${root}.acl`;
+  await storage.create(root, await writeWac(ownerPolicy(profile, true), root, acl), {
+    name: ".acl",
+    contentType: "text/turtle",
+  });
+  const asked: string[] = [];
+  const release: (() => void)[] = [];
+  const check = async (url: string) => {
+    asked.push(`check ${url}`);
+    await new Promise<void>((resolve) => release.push(resolve));
+    return true;
+  };
+  const read = storage.readRdf.bind(storage);
+  vi.spyOn(storage, "readRdf").mockImplementation((url, options) => {
+    asked.push(`read ${url}`);
+    return read(url, options);
+  });
+  const slow = createBookmarkRepository({ storage, profile, index, verifyOwnerOnly: check });
+  const initialised = slow.initialize();
+  await vi.waitFor(() => expect(release).toHaveLength(1));
+  release.pop()?.();
+  await initialised;
+  asked.length = 0;
+  const write = vi.spyOn(storage, "writeRdf");
+  const updated = slow.update(stored, { archived: true });
+  await vi.waitFor(() => expect(release).toHaveLength(2));
+  expect(asked.sort()).toEqual(
+    [`check ${stored.url}`, `check ${folder}`, `read ${stored.url}`].sort(),
+  );
+  expect(write).not.toHaveBeenCalled();
+  for (const done of release) done();
+  expect((await updated).data.archived).toBe(true);
+});

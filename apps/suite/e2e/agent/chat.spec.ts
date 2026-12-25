@@ -14,7 +14,7 @@ import { DEMO_WEBID } from "../../src/lib/demo-pod/constants";
 import { daemonDouble } from "./daemon-double";
 import { agentScreenshot, openAgent } from "./helpers";
 
-test("owner turn gets a canned daemon reply within two seconds and read state persists", async ({
+test("a daemon's reply shows within two seconds of arriving, and read state persists", async ({
   page,
 }, info) => {
   await openAgent(page, "chat/c/welcome");
@@ -33,11 +33,12 @@ test("owner turn gets a canned daemon reply within two seconds and read state pe
   await expect(
     page.getByRole("status", { name: "Your agent is thinking", exact: true }),
   ).toBeVisible();
-  const start = Date.now();
+  // From when the reply is in the pod: writing it is the double's work, not the app's.
   expect(await daemon.answerOwnerTurn("welcome")).toBe(true);
+  const start = Date.now();
   await expect(
     log.getByText("I have read your message. What would you like to do next?", { exact: true }),
-  ).toBeVisible({ timeout: 2000 });
+  ).toBeVisible();
   expect(Date.now() - start).toBeLessThan(2000);
   await expect(
     page.getByRole("status", { name: "Your agent is thinking", exact: true }),
@@ -285,6 +286,29 @@ for (const [device, viewport] of [
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
       "Book the ferry to Barreiro",
     );
+    // A sent message can be changed and asked again; the first one stays as it was.
+    await message.hover();
+    await message.getByRole("button", { name: "Edit and send again" }).click();
+    const box = page.getByRole("textbox", { name: "Message your agent" });
+    await expect(box).toBeFocused();
+    await expect(box).toHaveValue("Book the ferry to Barreiro");
+    await box.press("Control+End");
+    await box.pressSequentially(" tomorrow");
+    await page.getByRole("button", { name: "Send message" }).click();
+    await expect(page.getByRole("log")).toContainText("Book the ferry to Barreiro tomorrow");
+    await expect(message).toBeAttached();
+    await expect(box).toHaveValue("");
+    await box.press("ArrowUp");
+    await expect(box).toHaveValue("Book the ferry to Barreiro tomorrow");
+    // Words that are in the box stay there, and the message comes back once.
+    await box.fill("Is there a night boat?");
+    await box.press("ArrowUp");
+    await expect(box).toHaveValue("Is there a night boat?");
+    await message.hover();
+    for (let press = 0; press < 2; press++)
+      await message.getByRole("button", { name: "Edit and send again" }).click();
+    await expect(box).toHaveValue("Book the ferry to Barreiro\n\nIs there a night boat?");
+    await box.fill("");
     await showList(page);
     await search.fill("submarine");
     await expect(list.getByRole("status")).toHaveText("No conversation has “submarine”");
@@ -330,27 +354,55 @@ test("a link can write a message but never send it", async ({ page }) => {
   await expect(composer).toHaveValue("What did I spend?");
   await expect(composer).toBeFocused();
   await expect(page.getByRole("log")).toHaveCount(0);
+  // On a phone the message fills the screen, and the list is one tap back.
+  const back = page.getByRole("link", { name: "All conversations", exact: true });
+  if (await back.isVisible()) {
+    await back.click();
+    await expect(page.getByRole("link", { name: "New conversation", exact: true })).toBeVisible();
+    await expect(composer).toBeHidden();
+  }
   await openAgent(page, "chat?about=message-1");
   // The message as the inbox shows it, never the id in the link.
   await expect(composer).toHaveValue(/^Please help me reply to [^“]+ about “[^”]+”\. $/);
   await expect(composer).not.toHaveValue(/message-/);
 });
+test("a change that is sent again stays about the same draft", async ({ page }) => {
+  await openAgent(page, "chat/c/welcome");
+  await page.getByRole("button", { name: "Change", exact: true }).click();
+  const box = page.getByRole("textbox", { name: "Message your agent" });
+  await box.pressSequentially("make it shorter");
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  await expect(page.getByText(/^Changing: /)).toHaveCount(0);
+  await expect(page.getByRole("log").getByText("Change: make it shorter")).toBeVisible();
+  await box.press("ArrowUp");
+  await expect(box).toHaveValue("Change: make it shorter");
+  await expect(page.getByText(/^Changing: .*Dana Finch/)).toBeVisible();
+});
 test("a message that can't be saved is kept, and sent on a second try", async ({ page }) => {
   await openAgent(page, "chat/c/welcome");
-  await page.evaluate(() => {
-    const pod = window.__suiteDemoPod as unknown as { fetch: typeof fetch };
-    const real = pod.fetch;
-    pod.fetch = async (input, init) => {
-      if (init?.method === "PUT" && String(input).includes("/conversations/")) {
-        pod.fetch = real;
-        return new Response(null, { status: 503 });
-      }
-      return real(input, init);
-    };
-  });
+  const fail = () =>
+    page.evaluate(() => {
+      const pod = window.__suiteDemoPod as unknown as { fetch: typeof fetch };
+      const real = pod.fetch;
+      pod.fetch = async (input, init) => {
+        if (init?.method === "PUT" && String(input).includes("/conversations/")) {
+          pod.fetch = real;
+          return new Response(null, { status: 503 });
+        }
+        return real(input, init);
+      };
+    });
+  await fail();
   await page.getByRole("textbox", { name: "Message your agent" }).fill("Hold on to this");
   await page.getByRole("button", { name: "Send message", exact: true }).click();
   await expect(page.getByText(/^This may not have been sent\./)).toBeVisible();
+  // The up arrow takes the unsent message itself back, not a copy of it or an older one.
+  const box = page.getByRole("textbox", { name: "Message your agent" });
+  await box.press("ArrowUp");
+  await expect(box).toHaveValue("Hold on to this");
+  await expect(page.getByText(/^This may not have been sent\./)).toHaveCount(0);
+  await fail();
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
   await page.getByRole("button", { name: "Try again", exact: true }).click();
   await expect(page.getByText(/^This may not have been sent\./)).toHaveCount(0);
   await expect(page.getByRole("log").getByText("Hold on to this")).toHaveCount(1);

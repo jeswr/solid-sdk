@@ -48,13 +48,11 @@ test.beforeEach(async ({ page }) => {
   await seedDemoSession(page);
 });
 
-test("DOCX import keeps headings, lists, tables and an image and reports its footnote", async ({
-  page,
-}) => {
+test("DOCX import keeps headings, lists, tables, an image and its footnote", async ({ page }) => {
   await upload(page, fileURLToPath(new URL("./fixtures/docs-import.docx", import.meta.url)));
-  const skipped = page.getByRole("dialog", { name: "Some items weren't imported", exact: true });
+  const skipped = page.getByRole("dialog", { name: "Document imported", exact: true });
   await expect(skipped).toBeVisible();
-  await expect(skipped).toContainText("Footnotes (1) weren't imported");
+  await expect(skipped).toContainText("Footnotes moved to the end (1)");
   await audit(page);
   await skipped.getByRole("button", { name: "Open document", exact: true }).click();
   const body = page.getByRole("textbox", { name: "Document body", exact: true });
@@ -62,7 +60,10 @@ test("DOCX import keeps headings, lists, tables and an image and reports its foo
   await expect(body.locator("ul")).toContainText("Prepare launch");
   await expect(body.locator("table")).toContainText("Alice");
   await expect(body.getByRole("img", { name: "Fixture image", exact: true })).toBeVisible();
-  await expect(body).not.toContainText("This footnote must be reported");
+  // The footnote used to be dropped; it now follows the text, under its own heading.
+  await expect(body).toContainText("Source[1]");
+  await expect(body).toContainText("Notes");
+  await expect(body.locator("ol")).toContainText("This footnote must be reported");
   await audit(page);
 });
 

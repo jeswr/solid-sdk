@@ -26,11 +26,16 @@ import { base58btcDecode, base58btcEncode } from "./multibase.js";
 import type { DataIntegrityProof, KeyPair } from "./types.js";
 import {
   DC_CREATED,
+  SEC_CHALLENGE,
   SEC_CRYPTOSUITE,
+  SEC_DATA_INTEGRITY_PROOF,
+  SEC_DOMAIN,
+  SEC_MULTIBASE,
   SEC_PROOF_PURPOSE,
+  SEC_PROOF_VALUE,
   SEC_VERIFICATION_METHOD,
 } from "./vocab.js";
-import { GraphBuilder } from "./wrappers.js";
+import { GraphBuilder, type NodeRef } from "./wrappers.js";
 
 /**
  * The pluggable proof-suite interface. A suite owns ONE `cryptosuite` identifier
@@ -41,6 +46,12 @@ import { GraphBuilder } from "./wrappers.js";
 export interface ProofSuite {
   /** The `proof.cryptosuite` value this suite produces / accepts (the dispatch key). */
   readonly cryptosuite: string;
+
+  /**
+   * Proof members beyond {@link DataIntegrityProof}'s own that this suite's signature
+   * covers. A proof carrying any other member is refused as `MALFORMED`.
+   */
+  readonly signedMembers?: readonly string[];
 
   /**
    * Produce a Data Integrity `proof` over `documentQuads` (the claim graph WITHOUT
@@ -54,6 +65,8 @@ export interface ProofSuite {
    * cryptographically valid for these exact bytes. MUST NOT throw on an invalid
    * proof — return `false` (the pipeline turns that into a structured error). May
    * throw only on a programming error (e.g. an unresolvable verification method).
+   * Every member of `proof` except `proofValue`, including `challenge` and `domain`,
+   * must be covered by the check; the pipeline trusts their values once it passes.
    */
   verify(
     documentQuads: readonly Quad[],
@@ -70,6 +83,12 @@ export interface ProofSignOptions {
   readonly proofPurpose: string;
   /** The proof `created` timestamp. */
   readonly created: Date;
+  /**
+   * The verifier's one-time value and the verifier's name, for a presentation. A suite MUST put
+   * both in the returned proof and under its signature, or refuse to sign.
+   */
+  readonly challenge?: string;
+  readonly domain?: string;
 }
 
 /** Inputs to {@link ProofSuite.verify}. */
@@ -78,9 +97,13 @@ export interface ProofVerifyOptions {
    * Resolve a `verificationMethod` IRI to the public key to verify against. The
    * bundled suite needs a WebCrypto public `CryptoKey`. A caller supplies this
    * (e.g. from a DID document, a WebID profile, or an in-memory test key). If it
-   * cannot resolve, return `undefined` and verification fails closed.
+   * cannot resolve, return `undefined` and verification fails closed. `verifyCredential`
+   * also passes the purpose the key must be authorised for.
    */
-  resolveKey(verificationMethod: string): Promise<CryptoKey | undefined> | CryptoKey | undefined;
+  resolveKey(
+    verificationMethod: string,
+    proofPurpose?: string,
+  ): Promise<CryptoKey | undefined> | CryptoKey | undefined;
 }
 
 /**
@@ -120,7 +143,21 @@ export class SuiteRegistry {
  * the proof minus its `proofValue`.
  */
 export function proofOptionsQuads(proof: Omit<DataIntegrityProof, "proofValue">): Quad[] {
-  return encodedProofOptionsQuads(proof, "https://w3id.org/security#cryptosuiteString");
+  return encodedProofOptionsQuads(proof, CRYPTOSUITE_STRING);
+}
+
+const CRYPTOSUITE_STRING = "https://w3id.org/security#cryptosuiteString";
+
+/**
+ * A complete proof, `proofValue` included, as it appears inside a signed document (a credential in
+ * a presentation). Its node is fresh, so two proofs never share one.
+ */
+export function embeddedProofQuads(proof: DataIntegrityProof): Quad[] {
+  const b = new GraphBuilder();
+  const node = b.blankNode();
+  writeProofOptions(b, node, proof, CRYPTOSUITE_STRING);
+  b.addLiteral(node, SEC_PROOF_VALUE, proof.proofValue, SEC_MULTIBASE);
+  return b.quads();
 }
 
 /** The legacy xsd:string variant is verification-only; new proofs use the standard datatype. */
@@ -129,19 +166,30 @@ function encodedProofOptionsQuads(
   cryptosuiteDatatype?: string,
 ): Quad[] {
   const b = new GraphBuilder();
-  const node = { kind: "blank", value: "_:proof" } as const;
-  b.addType(node, "https://w3id.org/security#DataIntegrityProof");
+  writeProofOptions(b, { kind: "blank", value: "_:proof" }, proof, cryptosuiteDatatype);
+  return b.quads();
+}
+
+function writeProofOptions(
+  b: GraphBuilder,
+  node: NodeRef,
+  proof: Omit<DataIntegrityProof, "proofValue">,
+  cryptosuiteDatatype?: string,
+): void {
+  b.addType(node, SEC_DATA_INTEGRITY_PROOF);
   b.addLiteral(node, SEC_CRYPTOSUITE, proof.cryptosuite, cryptosuiteDatatype);
   b.addIri(node, SEC_VERIFICATION_METHOD, proof.verificationMethod);
   b.addIri(node, SEC_PROOF_PURPOSE, purposeIri(proof.proofPurpose));
   if (proof.created !== undefined) {
     b.addLiteral(node, DC_CREATED, proof.created, "http://www.w3.org/2001/XMLSchema#dateTime");
   }
-  return b.quads();
+  // Only a presentation's proof has these; without them the pre-image is what it always was.
+  if (proof.challenge !== undefined) b.addLiteral(node, SEC_CHALLENGE, proof.challenge);
+  if (proof.domain !== undefined) b.addLiteral(node, SEC_DOMAIN, proof.domain);
 }
 
-/** Resolve a bare `proofPurpose` token (e.g. `assertionMethod`) to its sec: IRI. */
-function purposeIri(purpose: string): string {
+/** Resolve a bare `proofPurpose` token (e.g. `assertionMethod`) to its sec: IRI. Package-internal. */
+export function purposeIri(purpose: string): string {
   return /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(purpose)
     ? purpose
     : `https://w3id.org/security#${purpose}`;
@@ -173,6 +221,7 @@ function algorithmFor(cryptosuite: string): AlgorithmIdentifier | EcdsaParams {
  */
 export class DataIntegritySuite implements ProofSuite {
   readonly cryptosuite: string;
+  readonly signedMembers = ["challenge", "domain"];
 
   constructor(cryptosuite: "eddsa-rdfc-2022" | "ecdsa-rdfc-2019" = "eddsa-rdfc-2022") {
     this.cryptosuite = cryptosuite;
@@ -195,6 +244,8 @@ export class DataIntegritySuite implements ProofSuite {
       verificationMethod: key.verificationMethod,
       proofPurpose: options.proofPurpose,
       created,
+      ...(options.challenge !== undefined ? { challenge: options.challenge } : {}),
+      ...(options.domain !== undefined ? { domain: options.domain } : {}),
     };
     const hash = await dataIntegrityHash(documentQuads, proofOptionsQuads(optionsNoValue));
     const algorithm = algorithmFor(this.cryptosuite);
@@ -221,13 +272,15 @@ export class DataIntegritySuite implements ProofSuite {
       return false; // a malformed proofValue is an invalid proof, not a throw.
     }
     // Reconstruct the EXACT proof-options pre-image the signer hashed (proof minus
-    // its proofValue) — so any tampering with suite/method/purpose/created breaks it.
+    // its proofValue) — so any tampering with suite/method/purpose/created/challenge/domain breaks it.
     const optionsNoValue: Omit<DataIntegrityProof, "proofValue"> = {
       type: "DataIntegrityProof",
       cryptosuite: proof.cryptosuite,
       verificationMethod: proof.verificationMethod,
       proofPurpose: proof.proofPurpose,
       ...(proof.created !== undefined ? { created: proof.created } : {}),
+      ...(proof.challenge !== undefined ? { challenge: proof.challenge } : {}),
+      ...(proof.domain !== undefined ? { domain: proof.domain } : {}),
     };
     const hash = await dataIntegrityHash(documentQuads, proofOptionsQuads(optionsNoValue));
     const algorithm = algorithmFor(this.cryptosuite);

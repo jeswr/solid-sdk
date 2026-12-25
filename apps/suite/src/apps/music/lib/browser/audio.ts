@@ -1,8 +1,10 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6 (the next song ahead of time, dropped connections)
 
 import { createPodScopedFetch } from "@jeswr/guarded-fetch";
 import { BlobTypeError, mediaBlobUrl } from "@jeswr/suite-ui/blob-url";
+import { alive, readBlob } from "../whole-file";
 
 export interface AudioStatus {
   elapsed: number;
@@ -11,7 +13,13 @@ export interface AudioStatus {
   playing: boolean;
   wantsPlay: boolean;
   loading: boolean;
+  /** How much of the file has arrived, from 0 to 1, when its size is known. */
+  arrived?: number | undefined;
+  /** The connection dropped: the song starts by itself once the pod answers again. */
+  reconnecting?: boolean | undefined;
   error: string;
+  /** This file can't be played, however often it is tried. */
+  broken?: boolean | undefined;
 }
 /** Where to start a file, and whether to wait for Play. */
 export interface LoadOptions {
@@ -19,6 +27,28 @@ export interface LoadOptions {
   paused?: boolean;
 }
 export type AudioEngine = ReturnType<typeof createAudioEngine>;
+/** Pauses between tries after a dropped connection; while the device is offline it just waits. */
+const RETRY_MS = [1_000, 3_000, 8_000, 20_000];
+const BUSY = new Set([408, 425, 429, 502, 503, 504]);
+class AnswerError extends Error {
+  constructor(readonly status: number) {
+    super("Audio unavailable");
+  }
+}
+/** Whether another try could end differently: no answer at all, or a pod that is busy. */
+const passing = (cause: unknown) =>
+  cause instanceof AnswerError
+    ? BUSY.has(cause.status)
+    : cause instanceof TypeError && !(cause instanceof BlobTypeError);
+
+interface Ahead {
+  readonly url: string;
+  readonly controller: AbortController;
+  readonly arriving: Promise<Blob>;
+  file?: Blob;
+  onPart?: (part: number) => void;
+}
+
 /** One private media element. This cut buffers the complete authenticated blob in memory. */
 export function createAudioEngine(
   fetch: typeof globalThis.fetch,
@@ -41,6 +71,13 @@ export function createAudioEngine(
   let error = "";
   let primed = false;
   let startAt = 0;
+  let arrived: number | undefined;
+  let reconnecting = false;
+  let broken = false;
+  /** The file that is expected next, fetched while this one plays. */
+  let ahead: Ahead | undefined;
+  /** A next file that could not be fetched. It is asked for again when its turn comes. */
+  let missed: string | undefined;
   const publish = () =>
     update({
       // The element can only move once the file is known; until then this is where it will start.
@@ -50,7 +87,10 @@ export function createAudioEngine(
       playing: Boolean(objectUrl) && !audio.paused,
       wantsPlay: wanted,
       loading,
+      arrived,
+      reconnecting,
       error,
+      broken,
     });
   const sample = () => {
     const now = performance.now();
@@ -130,6 +170,7 @@ export function createAudioEngine(
       "error",
       () => {
         error = "This browser couldn't play this audio format. Try another file.";
+        broken = true;
         loading = false;
         wanted = false;
         publish();
@@ -147,6 +188,28 @@ export function createAudioEngine(
       ] as const,
   );
   for (const [type, handler] of heard) audio.addEventListener(type, handler);
+  async function download(
+    url: string,
+    signal: AbortSignal,
+    progress?: (part: number) => void,
+  ): Promise<Blob> {
+    const response = await alive(createPodScopedFetch(storage, { fetch })(url, { signal }), signal);
+    if (!response.ok) throw new AnswerError(response.status);
+    return readBlob(response, signal, progress);
+  }
+  const dropAhead = () => {
+    ahead?.controller.abort();
+    ahead = undefined;
+    missed = undefined;
+  };
+  const show = (blob: Blob) => {
+    const former = objectUrl;
+    objectUrl = mediaBlobUrl(blob);
+    // Straight from one song to the next: an element that is emptied in between loses its place on
+    // the lock screen, and a phone may put the page to sleep before the next song begins.
+    audio.src = objectUrl;
+    if (former) URL.revokeObjectURL(former);
+  };
   const release = () => {
     controller?.abort();
     audio.pause();
@@ -173,34 +236,93 @@ export function createAudioEngine(
       const request = ++generation;
       listened = 0;
       previous = 0;
-      release();
-      controller = new AbortController();
+      // What was fetched ahead was for this song, or for another that is no longer next.
+      const mine = ahead?.url === url ? ahead : undefined;
+      if (mine) ahead = undefined;
+      else dropAhead();
+      const ready = mine?.file;
+      if (ready) controller?.abort();
+      else release();
+      controller = mine?.controller ?? new AbortController();
+      const { signal } = controller;
       startAt = at;
       wanted = !paused;
       error = "";
-      loading = true;
-      publish();
-      try {
-        const { signal } = controller;
-        const response = await createPodScopedFetch(storage, { fetch })(url, { signal });
-        if (!response.ok) throw new Error("Audio unavailable");
-        const blob = await readBlob(response, signal);
+      broken = false;
+      reconnecting = false;
+      arrived = undefined;
+      loading = !ready;
+      if (!ready) publish();
+      const part = (value: number) => {
         if (request !== generation) return;
-        objectUrl = mediaBlobUrl(blob);
-        audio.src = objectUrl;
-        loading = false;
+        arrived = value;
+        reconnecting = false;
         publish();
-        if (wanted) await play();
-      } catch (cause) {
-        if (request !== generation) return;
-        loading = false;
-        wanted = false;
-        error =
-          cause instanceof BlobTypeError
-            ? "This isn't an audio file. Try another file."
-            : "Couldn't load this file from your pod. Check your connection and retry.";
-        publish();
+      };
+      for (let attempt = 0; ; attempt++) {
+        try {
+          if (mine && !attempt) mine.onPart = part;
+          const blob =
+            ready ?? (await (mine && !attempt ? mine.arriving : download(url, signal, part)));
+          if (request !== generation) return;
+          show(blob);
+          loading = false;
+          reconnecting = false;
+          publish();
+          if (wanted) await play();
+          return;
+        } catch (cause) {
+          if (request !== generation) return;
+          const wait = RETRY_MS[attempt];
+          if (passing(cause) && (wait !== undefined || navigator.onLine === false)) {
+            reconnecting = true;
+            arrived = undefined;
+            publish();
+            await reconnection(wait, signal);
+            if (request !== generation) return;
+            continue;
+          }
+          // A file that was fetched ahead took over from a song that still plays.
+          if (objectUrl) release();
+          loading = false;
+          reconnecting = false;
+          wanted = false;
+          broken =
+            cause instanceof BlobTypeError ||
+            (cause instanceof AnswerError && [404, 410].includes(cause.status));
+          error =
+            cause instanceof BlobTypeError
+              ? "This isn't an audio file. Try another file."
+              : "Couldn't load this file from your pod. Check your connection and retry.";
+          publish();
+          return;
+        }
       }
+    },
+    /** Fetch the song that comes next, so that it begins without a gap or a connection. */
+    prepare(url: string | undefined) {
+      // The player asks several times a second.
+      if (url === (ahead?.url ?? missed)) return;
+      dropAhead();
+      if (!url) return;
+      const next = new AbortController();
+      const mine: Ahead = {
+        url,
+        controller: next,
+        arriving: download(url, next.signal, (part) => mine.onPart?.(part)),
+      };
+      ahead = mine;
+      mine.arriving.then(
+        (file) => {
+          mine.file = file;
+        },
+        () => {
+          // Tried again when its turn comes, which also says what is wrong.
+          if (ahead !== mine) return;
+          dropAhead();
+          missed = url;
+        },
+      );
     },
     play,
     pause,
@@ -225,16 +347,21 @@ export function createAudioEngine(
     },
     stop() {
       ++generation;
+      dropAhead();
       wanted = false;
       listened = 0;
       startAt = 0;
       release();
       loading = false;
+      reconnecting = false;
+      arrived = undefined;
       error = "";
+      broken = false;
       publish();
     },
     dispose() {
       ++generation;
+      dropAhead();
       for (const [type, handler] of heard) audio.removeEventListener(type, handler);
       release();
       audio.remove();
@@ -242,27 +369,21 @@ export function createAudioEngine(
   };
 }
 
-/** The whole body; giving up on it also stops whatever is producing it. */
-async function readBlob(response: Response, signal: AbortSignal): Promise<Blob> {
-  if (!response.body) return response.blob();
-  const reader = response.body.getReader();
-  const stop = () => void reader.cancel(signal.reason).catch(() => {});
-  signal.addEventListener("abort", stop, { once: true });
-  try {
-    const chunks: Uint8Array<ArrayBuffer>[] = [];
-    for (;;) {
-      signal.throwIfAborted();
-      const { done, value } = await reader.read();
-      if (done) break;
-      chunks.push(value);
-    }
-    signal.throwIfAborted();
-    return new Blob(chunks, { type: response.headers.get("content-type") ?? "" });
-  } finally {
-    signal.removeEventListener("abort", stop);
-  }
+/** Wait until it is worth trying again: when the device is back online, or after a while. */
+function reconnection(wait: number | undefined, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const done = () => {
+      clearTimeout(timer);
+      window.removeEventListener("online", done);
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    if (navigator.onLine !== false) timer = setTimeout(done, wait);
+    window.addEventListener("online", done);
+    signal.addEventListener("abort", done);
+  });
 }
-
 /** A fiftieth of a second of silence as an 8-bit WAV. */
 function silentClip(): Blob {
   const samples = 160;
@@ -338,4 +459,16 @@ export function mediaSession(
 export function mediaPlaybackState(playing: boolean) {
   if ("mediaSession" in navigator)
     navigator.mediaSession.playbackState = playing ? "playing" : "paused";
+}
+
+/** Where the song is, for the time and the slider that the system draws itself. */
+export function mediaPosition(position: number, duration: number) {
+  if (!("mediaSession" in navigator) || !navigator.mediaSession.setPositionState) return;
+  if (duration > 0)
+    navigator.mediaSession.setPositionState({
+      duration,
+      position: Math.min(Math.max(0, position), duration),
+      playbackRate: 1,
+    });
+  else navigator.mediaSession.setPositionState();
 }

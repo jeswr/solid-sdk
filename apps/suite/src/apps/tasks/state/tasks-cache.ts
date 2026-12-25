@@ -97,6 +97,14 @@ function projectTasks(project: StoredProject, items: StoredTask[]) {
   }
   return { items: valid, views, warningCount };
 }
+/** A task read again with nothing changed stays the object it was, so nothing redraws for it. */
+function sameItems(previous: StoredTask[] | undefined, items: StoredTask[]): StoredTask[] {
+  const before = new Map(previous?.map((item) => [item.url, item]));
+  return items.map((item) => {
+    const known = before.get(item.url);
+    return known && item.etag !== null && known.etag === item.etag ? known : item;
+  });
+}
 interface Pending {
   apply: Patch;
   urls: string[];
@@ -118,6 +126,14 @@ const LOADING_REPORT_MS = 200;
 const replaceProject = (state: TasksSnapshot, project: StoredProject): TasksSnapshot => ({
   ...state,
   projects: [...state.projects.filter((item) => item.url !== project.url), project],
+});
+/** A project just made has no tasks to wait for, so it can be typed into at once. */
+const newProject = (state: TasksSnapshot, project: StoredProject): TasksSnapshot => ({
+  ...replaceProject(state, project),
+  tasks: {
+    ...state.tasks,
+    [project.url]: state.tasks[project.url] ?? { status: "ready", items: [] },
+  },
 });
 function replaceTask(
   state: TasksSnapshot,
@@ -157,7 +173,8 @@ export class TasksCache {
   private listeners = new Set<() => void>();
   private moveListeners = new Set<(mapping: TaskMoveMapping) => void>();
   private tail: Promise<unknown> = Promise.resolve();
-  private started: Promise<void> | undefined;
+  private refused = false;
+  private started: { opening: Promise<void>; all: Promise<void> } | undefined;
   private epoch = 0;
   private reads = new Map<string, Promise<void>>();
   private dirtyReads = new Set<string>();
@@ -176,6 +193,10 @@ export class TasksCache {
   /** Where each task moved by this session went (original URL → its copy's URL). */
   private movedTasks = new Map<string, string>();
   private hiddenTasks = new Set<string>();
+  /** Deleted on screen, with its Undo still open. */
+  isHidden(url: string): boolean {
+    return this.hiddenTasks.has(url);
+  }
   /** Failed commit-time reads block queued completed deletes until an explicit strict refresh. */
   private completedDeletionBlocked = true;
   private undoOperations = new WeakMap<CompletionPlan, () => Promise<boolean | undefined>>();
@@ -209,7 +230,7 @@ export class TasksCache {
     for (const url of this.sharedProjects.keys()) if (!next.has(url)) this.forgetSharedProject(url);
     for (const url of next.keys()) this.removedSharedProjects.delete(url);
     this.sharedProjects = next;
-    await this.start();
+    await this.opened();
     if (this.baseline.status === "error") return;
     // Opening reads the list it was given meanwhile; every render hands over an equal one.
     if (!this.projectReadDropped && [...next.keys()].every((url) => this.sharedRead.has(url)))
@@ -228,6 +249,7 @@ export class TasksCache {
     this.sharedGenerations.set(url, (this.sharedGenerations.get(url) ?? 0) + 1);
     this.sharedProjects.delete(url);
     this.sharedRead.delete(url);
+    this.unopened.delete(url);
     this.projectFailures.delete(url);
     ++this.projectRead;
     this.projectReadDropped = true;
@@ -251,32 +273,62 @@ export class TasksCache {
    */
   allowSharedProject(url: string) {
     this.removedSharedProjects.delete(url);
+    this.left.delete(url);
   }
-  /** Read a project that isn't one of the user's own. */
+  /** Projects of others that could not be opened, with the reason on screen. */
+  private readonly unopened = new Set<string>();
+  /** Projects whose page has closed since: a read still under way then leaves no failure behind. */
+  private readonly left = new Set<string>();
+  /**
+   * The page of this project has closed. One that could not be opened goes with it: elsewhere it
+   * would show as a failure, and stop completed tasks being cleared.
+   */
+  leaveProject(url: string): void {
+    this.left.add(url);
+    if (this.unopened.has(url)) this.dropUnopened(url);
+  }
+  private dropUnopened(url: string): void {
+    this.unopened.delete(url);
+    const { [url]: _left, ...tasks } = this.baseline.tasks;
+    this.baseline = { ...this.baseline, tasks };
+    this.emit();
+  }
+  /**
+   * Read a project that isn't one of the user's own. Until it answers, one that could not be opened
+   * keeps saying why: the page may hold a request for access that is being written.
+   */
   async openProject(url: string): Promise<StoredProject | undefined> {
     if (!isSharedTrackerUrl(url) || this.removedSharedProjects.has(url)) return undefined;
     const generation = this.sharedGenerations.get(url) ?? 0;
     const stale = () => (this.sharedGenerations.get(url) ?? 0) !== generation;
-    await this.start();
+    await this.opened();
     if (stale()) return undefined;
     const existing = this.baseline.projects.find((project) => project.url === url);
     if (existing) return existing;
-    this.baseline = {
-      ...this.baseline,
-      tasks: { ...this.baseline.tasks, [url]: { status: "loading", items: [] } },
-    };
-    this.emit();
+    if (!this.unopened.has(url) || !this.baseline.tasks[url]) {
+      this.baseline = {
+        ...this.baseline,
+        tasks: { ...this.baseline.tasks, [url]: { status: "loading", items: [] } },
+      };
+      this.emit();
+    }
     try {
       const project = await this.store.readProject(url);
       this.validateSharedProject(project);
       if (stale()) return undefined;
       this.sharedProjects.set(url, project.tracker.title ?? "Project");
+      this.unopened.delete(url);
       this.baseline = replaceProject(this.baseline, project);
       this.projectFailures.delete(url);
       this.emit();
       return project;
     } catch (error) {
       if (stale()) return undefined;
+      if (this.left.has(url)) {
+        this.dropUnopened(url);
+        return undefined;
+      }
+      this.unopened.add(url);
       this.baseline = {
         ...this.baseline,
         tasks: { ...this.baseline.tasks, [url]: { status: "error", items: [], error } },
@@ -359,31 +411,76 @@ export class TasksCache {
     };
     for (const listener of this.listeners) listener();
   }
+  /** Open Tasks. Resolves once everything is done, a new Inbox's registration included. */
   start(): Promise<void> {
-    this.started ??= this.bootstrap();
-    return this.started;
+    if (!this.started) {
+      let finished = Promise.resolve();
+      const opening = this.bootstrap((rest) => {
+        finished = this.finishFirstUse(rest);
+      });
+      this.started = { opening, all: opening.then(() => finished) };
+    }
+    return this.started.all;
   }
-  private async bootstrap() {
+  /** Open Tasks, and wait only until its projects can be used. */
+  private opened(): Promise<void> {
+    void this.start();
+    return (this.started as NonNullable<typeof this.started>).opening;
+  }
+  private async bootstrap(finish: (rest: Promise<unknown>) => void) {
     try {
       // Read beside the Inbox checks, but publish nothing until they pass. A listing that does
       // not hold the Inbox they returned (first use, a repair, a failed read) is read again.
       const ahead = this.listProjects().catch(() => undefined);
-      const inbox = await this.store.bootstrapInbox().catch((error: unknown) => {
-        // The Inbox is listed with the repair it needs; every other project still works.
-        if (!(error instanceof ProjectFolderError)) throw error;
-        return undefined;
-      });
+      let finishing: Promise<unknown> | undefined;
+      const inbox = await this.store
+        .bootstrapInbox((rest) => {
+          finishing = rest;
+        })
+        .catch((error: unknown) => {
+          // The Inbox is listed with the repair it needs; every other project still works.
+          if (!(error instanceof ProjectFolderError)) throw error;
+          return undefined;
+        });
       const listed = await ahead;
-      const current = listed?.projects.some(
-        (project) =>
-          project.url === inbox?.url && project.etag !== null && project.etag === inbox.etag,
+      const before = listed?.projects.find((project) => project.url === inbox?.url);
+      const current = before && before.etag !== null && before.etag === inbox?.etag;
+      // On the first use of Tasks the listing found no project at all, and the Inbox was made since.
+      const first = inbox && listed && !listed.projects.length && !listed.failures.size;
+      await this.refreshProjects(
+        false,
+        undefined,
+        current ? listed : first ? { ...listed, projects: [inbox] } : undefined,
       );
-      await this.refreshProjects(false, undefined, current ? listed : undefined);
       this.resumeArchives();
+      if (finishing) finish(finishing);
     } catch (error) {
-      this.baseline = { ...this.baseline, status: "error", error };
-      this.emit();
+      this.refuse(error);
     }
+  }
+  private refuse(error: unknown) {
+    this.baseline = { ...this.baseline, status: "error", error };
+    this.emit();
+  }
+  /**
+   * A new Inbox is used while it is still being registered, which gives its tracker a new
+   * revision. Registering only helps other apps find it, so a lost connection or a busy server
+   * takes nothing away: the Inbox is not marked finished, and the next open registers it. When
+   * the pod's private index is refused, Tasks refuses, as it would on every later open.
+   */
+  private async finishFirstUse(finishing: Promise<unknown>) {
+    const { started } = this;
+    try {
+      await finishing;
+    } catch (error) {
+      if (started !== this.started || !(error instanceof ModelError && error.status === 403))
+        return;
+      this.refused = true;
+      this.refuse(error);
+      return;
+    }
+    // A failed read leaves the project as it was; saving over the old revision copes.
+    await this.refreshProjects().catch(() => {});
   }
   /**
    * An archive or restore the page left before confirming runs again, unless the pod already
@@ -400,6 +497,7 @@ export class TasksCache {
   }
   readonly retry = () => {
     this.started = undefined;
+    this.refused = false;
     this.baseline = { ...this.baseline, status: "loading" };
     this.emit();
     void this.start();
@@ -482,11 +580,22 @@ export class TasksCache {
       if (previous && !projects.some((project) => project.url === url)) projects.push(previous);
     }
     for (const url of Object.keys(tasks))
-      if (!projects.some((project) => project.url === url) && !failures.has(url)) delete tasks[url];
-    this.baseline = { ...this.baseline, projects, tasks, status: "ready", error: undefined };
+      if (!projects.some((project) => project.url === url) && !failures.has(url)) {
+        const load = tasks[url];
+        if (load && this.unopened.has(url)) tasks[url] = { ...load, refreshing: true };
+        else delete tasks[url];
+      }
+    this.baseline = {
+      ...this.baseline,
+      projects,
+      tasks,
+      // A refused index stays refused until Tasks is opened again, whatever is read meanwhile.
+      ...(this.refused ? {} : { status: "ready", error: undefined }),
+    };
     this.emit();
   }
   async retryProject(url: string): Promise<void> {
+    this.unopened.delete(url);
     await this.refreshProjects();
     const project =
       this.baseline.projects.find((item) => item.url === url) ??
@@ -509,6 +618,8 @@ export class TasksCache {
         ? existing
         : existing.then(() => {
             if (this.emitTimer !== undefined) this.emit();
+            // The read this caller asked for is the one that starts when the other ends.
+            if (force) return this.reads.get(project.url);
           });
     }
     if (
@@ -556,6 +667,33 @@ export class TasksCache {
       if (this.emitTimer !== undefined) this.emit();
     }
   }
+  /** Projects whose list could not be read again, and still shows what it had. */
+  private readonly failedReads = new Set<string>();
+  /** Reads those lists once the connection is back. */
+  readFailedAgain(): void {
+    for (const project of this.baseline.projects)
+      if (this.failedReads.has(project.url)) void this.loadTasks(project, true);
+  }
+  /**
+   * {@link loadTasks}, until the answer counts. A read that a write overtook is dropped and done
+   * again, so after a single wait the list may still be on its way.
+   */
+  async settleTasks(project: StoredProject, force = false): Promise<void> {
+    const { url } = project;
+    await this.loadTasks(project, force);
+    const waiting = () => {
+      const load = this.baseline.tasks[url];
+      return (
+        (load?.status === "loading" || load?.refreshing) &&
+        !this.projectFailures.has(url) &&
+        this.baseline.projects.some((item) => item.url === url)
+      );
+    };
+    while (waiting()) {
+      if (this.pending.length) await this.tail;
+      await this.loadTasks(project, !this.reads.has(url));
+    }
+  }
   private async readTasks(project: StoredProject, strict = false, background = false) {
     const epoch = this.epoch;
     const generation = this.taskReadGenerations.get(project.url);
@@ -582,7 +720,10 @@ export class TasksCache {
     if (background) this.emitSoon();
     else this.emit();
     try {
-      const items = await this.store.listTasks(stateStore, { strict, reuse: !strict });
+      const items = sameItems(
+        this.baseline.tasks[project.url]?.items,
+        await this.store.listTasks(stateStore, { strict, reuse: !strict }),
+      );
       if (!isCurrent()) return;
       if (epoch !== this.epoch) {
         this.dirtyReads.add(project.url);
@@ -595,6 +736,7 @@ export class TasksCache {
           [project.url]: { status: "ready", ...projectTasks(project, items) },
         },
       };
+      this.failedReads.delete(project.url);
     } catch (error) {
       this.completedDeletionBlocked = true;
       if (!isCurrent()) return;
@@ -602,10 +744,20 @@ export class TasksCache {
         this.dirtyReads.add(project.url);
         return;
       }
+      // A connection that drops while the list is read again leaves the list there to work with.
+      const kept =
+        previous?.status === "ready" && error instanceof ModelError && error.status === 0;
       this.baseline = {
         ...this.baseline,
-        tasks: { ...this.baseline.tasks, [project.url]: { status: "error", items: [], error } },
+        tasks: {
+          ...this.baseline.tasks,
+          // Also when an overtaken read had marked it: nothing is on its way any more.
+          [project.url]: kept
+            ? { ...previous, refreshing: false }
+            : { status: "error", items: [], error },
+        },
       };
+      if (kept) this.failedReads.add(project.url);
     }
     if (background) this.emitSoon();
     else this.emit();
@@ -706,8 +858,52 @@ export class TasksCache {
       // Any shared project still failing, polled now or earlier, keeps the caller backing off:
       // batches without it must not reset the delay (review F6).
       return urls.every(
-        (url) => !this.projectFailures.has(url) && this.baseline.tasks[url]?.status !== "error",
+        (url) =>
+          !this.projectFailures.has(url) &&
+          !this.failedReads.has(url) &&
+          this.baseline.tasks[url]?.status !== "error",
       );
+    } catch {
+      return false;
+    }
+  }
+  /**
+   * Look for other people's changes in the shared project that is open. Nothing is redrawn unless
+   * something did change, and a failed read leaves what is on screen. Resolves false when a read
+   * failed. Issues are read one by one each time, so they wait for the slower poll of all projects.
+   */
+  async pollOpen(url: string): Promise<boolean> {
+    if (this.pending.length) await this.tail;
+    const known = () => this.baseline.projects.find((project) => project.url === url);
+    const project = known();
+    const load = this.baseline.tasks[url];
+    if (
+      !project ||
+      isIssuesProject(project) ||
+      load?.status !== "ready" ||
+      this.projectFailures.has(url) ||
+      this.reads.has(url) ||
+      !this.sharedProjectUrls().includes(url)
+    )
+      return true;
+    try {
+      const { etag } = await this.store.readProject(url);
+      if (etag !== project.etag && known()?.etag === project.etag) await this.refreshProjects();
+      const { items } = projectTasks(
+        project,
+        await this.store.listTasks(project.tracker.stateStore as string, { reuse: true }),
+      );
+      const before = this.baseline.tasks[url]?.items ?? [];
+      const etags = new Map(before.map((item) => [item.url, item.etag]));
+      const current = known();
+      // Read once more through the fences that keep it from undoing a change made here meanwhile.
+      if (
+        current &&
+        (items.length !== before.length ||
+          items.some((item) => !etags.has(item.url) || etags.get(item.url) !== item.etag))
+      )
+        await this.loadTasks(current, true);
+      return true;
     } catch {
       return false;
     }
@@ -805,6 +1001,16 @@ export class TasksCache {
     });
     this.tail = run;
     return run;
+  }
+  private readonly savedAddresses = new Map<string, string>();
+  /** Where a project is now: a new one moves to its own address once it is saved. */
+  addressOf(url: string): string {
+    return this.savedAddresses.get(url) ?? url;
+  }
+  /** The address a project of this session had first, which names it before and after its save. */
+  firstAddressOf(url: string): string {
+    for (const [first, saved] of this.savedAddresses) if (saved === url) return first;
+    return url;
   }
   /** Projects this tab has started to create, by the address each has until it is saved. */
   private readonly creating = new Map<string, Promise<StoredProject | undefined>>();
@@ -1080,9 +1286,8 @@ export class TasksCache {
     const sectionId =
       data.sectionId ??
       project.tracker.sections.find((section) => data.categoryTypes?.includes(section.id))?.id;
-    const siblings = (snapshot.tasks[project.url]?.items ?? [])
-      .map((item) => toTaskView(item, project))
-      .filter((task) => task.sectionId === sectionId && task.parentId === data.parent)
+    const siblings = projectTasks(project, snapshot.tasks[project.url]?.items ?? [])
+      .views.filter((task) => task.sectionId === sectionId && task.parentId === data.parent)
       .sort(compareTasks("manual"));
     return siblings.length ? positionForDrop(siblings, siblings.length) : { position: 1 };
   }
@@ -2114,7 +2319,7 @@ export class TasksCache {
       attemptSignal?: AbortSignal,
     ): Promise<StoredProject | undefined> =>
       this.mutate(
-        (state) => replaceProject(state, created ?? optimistic),
+        (state) => newProject(state, created ?? optimistic),
         async () => {
           created ??= await this.store.createProject(title, false, operation);
           const current = retry ? await this.store.readProject(created.url) : created;
@@ -2128,8 +2333,16 @@ export class TasksCache {
             // Import can continue in this project even when sidebar ordering could not be saved.
             if (!onPositionFailure) throw error;
             onPositionFailure();
+          } finally {
+            // Not before: a task entered while its place is being saved waits for the project.
+            this.savedAddresses.set(url, created.url);
           }
-          return { result: project, commit: (state) => replaceProject(state, project) };
+          // Its empty folder is read after all, so that there is a copy of it offline.
+          this.dirtyReads.add(project.url);
+          return {
+            result: project,
+            commit: (state) => newProject(state, project),
+          };
         },
         onRetry ?? (() => void run()),
         [url],
@@ -2454,14 +2667,20 @@ export class TasksCache {
     }
     return this.cachedProjectTree;
   }
+  private nesting: { from: unknown[]; tree: ReturnType<typeof projectHierarchy> } | undefined;
+  /** The same tree as before while no project has changed, so the sidebar need not draw again. */
   private nestingTree(state: TasksSnapshot) {
-    return projectHierarchy(
-      state.projects.filter((project) => project.url !== this.inboxUrl),
-      // A changed task folder leaves the tracker, and so its parent link, readable.
-      [...this.projectFailures]
-        .filter(([, error]) => !(error instanceof ProjectFolderError))
-        .map(([url]) => url),
-    );
+    const projects = state.projects.filter((project) => project.url !== this.inboxUrl);
+    // A changed task folder leaves the tracker, and so its parent link, readable.
+    const failed = [...this.projectFailures]
+      .filter(([, error]) => !(error instanceof ProjectFolderError))
+      .map(([url]) => url);
+    const from = [...projects, ...failed];
+    const same =
+      from.length === this.nesting?.from.length &&
+      from.every((item, index) => item === this.nesting?.from[index]);
+    if (!this.nesting || !same) this.nesting = { from, tree: projectHierarchy(projects, failed) };
+    return this.nesting.tree;
   }
   setProjectParent(project: StoredProject, parentUrl: string | undefined) {
     const validate = (state: TasksSnapshot) => {

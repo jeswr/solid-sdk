@@ -27,7 +27,11 @@ import { followsDrawerLink } from "@/components/interim-shell/suite-frame";
 import { useRoutePathname } from "@/lib/route-params";
 import { WalkthroughDock } from "@/welcome/walkthrough";
 import { AccountMenu } from "./account/account-menu";
+import { BootFrame } from "./boot-frame";
 import { useSuiteEnvironment } from "./environment";
+import { pageMoved } from "./focus-keeper";
+import { useHeadingTitle } from "./heading-title";
+import { useBackLayer } from "./lib/back-layer";
 import { setDocumentTitle } from "./lib/document-title";
 import { parseRailPreferences } from "./lib/preferences";
 import { withCreateActions } from "./lib/registry";
@@ -35,7 +39,6 @@ import { type SearchSource, searchPageHref } from "./lib/search-results";
 import { defaultPreferences } from "./lib/settings-preferences";
 import { NotificationsBell } from "./notifications/notifications-bell";
 import { appRegistry, visibleApps } from "./registry";
-import { useRouteFocus } from "./route-focus";
 import { GlobalSearch } from "./search/global-search";
 import { useShellSearchSource } from "./search/search-context";
 import { useAccounts } from "./session/accounts-provider";
@@ -148,13 +151,20 @@ function Frame({
   const app = appRegistry
     .map((item) => ({ ...item, name: t(`apps.${item.slug}`) }))
     .find((item) => item.slug === slug);
+  const under = (path: string) => pathname === path || pathname.startsWith(`${path}/`);
   // The shell's own pages (Search, Notifications, Settings) show Home's frame but aren't Home.
   const area =
-    slug !== "home" || pathname === "/home" || pathname.startsWith("/home/")
+    slug !== "home" || under("/home")
       ? app?.name
-      : pathname === "/settings" || pathname.startsWith("/settings/")
+      : under("/settings")
         ? t("settings.title")
-        : undefined;
+        : under("/notifications")
+          ? t("notifications.title")
+          : under("/search")
+            ? t("search.label")
+            : under("/connect")
+              ? pageTitle
+              : undefined;
   const title = app
     ? [...new Set([pageTitle, ...(area ? [area] : []), "Solid Suite"])].join(" · ")
     : undefined;
@@ -162,12 +172,19 @@ function Frame({
     if (title) setDocumentTitle(title, document, "shell");
   }, [title]);
   useRecentTitle(title);
-  useRouteFocus(pathname);
+  // Pages that pass no title of their own (a Drive folder, an album) are named by their heading.
+  useHeadingTitle(
+    app && slug !== "home" && pageTitle === app.name ? `${app.name} · Solid Suite` : undefined,
+    pathname,
+  );
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the address is what moved.
+  useEffect(pageMoved, [pathname]);
   const [preferences, setPreferences] = useState<ShellPreferences>(defaultShellPreferences);
   // Below 1024px the sidebar is a modal drawer whose open state lives in memory only: closing it
   // never overwrites the saved desktop preference, and a reload never reopens it (#620 F4).
   const desktop = useDesktop();
   const [drawerOpen, setDrawerOpen] = useState(false);
+  useBackLayer(!desktop && drawerOpen, () => setDrawerOpen(false));
   const previousPathname = useRef(pathname);
   useEffect(() => {
     if (previousPathname.current === pathname) return;
@@ -338,9 +355,10 @@ function ReadyShortcuts({ hasSidebar }: { hasSidebar: boolean }) {
 }
 
 export function SuiteShell(props: SuiteShellProps) {
+  const loading = <BootFrame sidebar={props.sidebar !== null} />;
   return (
-    <Suspense>
-      <SessionGuard>
+    <Suspense fallback={loading}>
+      <SessionGuard loading={loading}>
         <ShortcutsProvider>
           <ReadyShortcuts hasSidebar={props.sidebar !== null} />
           <Frame {...props} />

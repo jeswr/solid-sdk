@@ -8,6 +8,7 @@ import { TaskStore } from "../../src/apps/tasks/lib/model/store";
 import {
   ensurePrivateIndexAccess,
   ensurePrivateTasksAccess,
+  prepareAccess,
   supportsTasksSharing,
 } from "../../src/apps/tasks/state/access";
 import { createDemoPod } from "../../src/lib/demo-pod/pod";
@@ -194,6 +195,37 @@ describe("owner access verification in a signed-in pod", () => {
     online = true;
     expect(await ensurePrivateTasksAccess(flaky, `${storageUrl}tasks/`, webId)).toBe(true);
   });
+  it("judges a name still to be created several folders down by the nearest one that exists", async () => {
+    const { session, folder, rules } = await realPod();
+    await folder(`${storageUrl}tasks/`);
+    const deep = `${storageUrl}tasks/a/b/new.ttl`;
+    expect(await ensurePrivateTasksAccess(session, deep, webId)).toBe(true);
+    await rules(`${storageUrl}tasks/`, "default");
+    expect(await ensurePrivateTasksAccess(session, deep, webId)).toBe(false);
+  });
+  it("refuses an absent name whose access document already waits for it and opens it", async () => {
+    const { session, folder, rules } = await realPod();
+    await folder(`${storageUrl}tasks/`);
+    const url = `${storageUrl}tasks/waiting.ttl`;
+    expect(await ensurePrivateTasksAccess(session, url, webId)).toBe(true);
+    await rules(url, "accessTo");
+    expect(await ensurePrivateTasksAccess(session, url, webId)).toBe(false);
+  });
+  it("learns how the pod describes itself ahead of the first check, and stays quiet if it can't", async () => {
+    const { session } = await realPod();
+    const counted = vi.fn(session.fetch);
+    prepareAccess({ ...session, fetch: counted });
+    await vi.waitFor(() => expect(counted).toHaveBeenCalled());
+    const demo = vi.fn();
+    prepareAccess(make(demo));
+    expect(demo).not.toHaveBeenCalled();
+    prepareAccess(
+      make(async () => {
+        throw new Error("offline");
+      }, "solid"),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  });
   it("lets Tasks set up its Inbox and private Type Index entry", async () => {
     const { session, put } = await realPod();
     await put(`${storageUrl}profile`);
@@ -274,7 +306,7 @@ describe("reopening the Inbox of a signed-in pod", () => {
     let inherited = 0;
     // The task folder's own walk asks for the Tasks folder's rules after the shared walk has.
     hooks.before = async (request) => {
-      if (request === `HEAD ${storageUrl}tasks/.acl` && ++inherited === 2)
+      if (request === `GET ${storageUrl}tasks/.acl` && ++inherited === 2)
         await rules(`${storageUrl}tasks/`, "default");
     };
     await expect(store.bootstrapInbox()).rejects.toMatchObject({

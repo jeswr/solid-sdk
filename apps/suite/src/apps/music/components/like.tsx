@@ -24,7 +24,8 @@ export function Like({ track, tabIndex }: { track: MusicTrack; tabIndex?: number
   return (
     <IconButton
       className="mus-like"
-      label={`${loved ? "Unlike" : "Like"} ${track.title}`}
+      // One name: whether it is pressed says the rest.
+      label={`Like ${track.title}`}
       variant="ghost"
       aria-pressed={loved}
       onClick={() => music.like(track.id, !loved)}

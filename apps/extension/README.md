@@ -6,7 +6,7 @@
 
 A Manifest V3 browser extension that **saves pages to your own pod** and brings **Solid
 sign-in to the browser itself**. [Saving](#saving-a-page) works on any page. For Solid apps it
-injects a `window.solid` consent stub into every page (`login`, `requestAccess`, and `disconnect`).
+injects a `window.solid` consent stub into every page's top frame (`login`, `requestAccess`, and `disconnect`).
 Explicit origin consent adds DPoP-authenticated `fetch`, the bound profile's `webId`,
 and class-management APIs. The toolbar account menu shows the signed-in WebID's avatar. The UI is built with
 [`@jeswr/solid-elements`](https://github.com/jeswr/solid-elements)
@@ -37,7 +37,8 @@ the folder is private are the packages' own. The form says when the page is alre
 which is best effort: it reads at most 2,000 entries, 8 seconds at a time and remembering what it
 has read, skips pods whose server chooses its own folder addresses, and never blocks a first save.
 **Undo** deletes the new resource with `If-Match`, so one that has changed since is left alone, and
-leads back to the same form with its edits.
+leads back to the same form with its edits. When the account's session has ended, the form keeps
+what was typed and offers **Sign in and save**.
 
 The form always says who can see the save. A calendar may be shared, so its readers are read from
 the pod (the calendar and its events folder) when the form opens and again at the save, which stops
@@ -289,7 +290,12 @@ folded account list. Signed out, it shows only the sign-in form. It also has
 `jeswr-theme-toggle`, a "restoring" state, and a **first-run pin nudge** (extensions can't self-pin). Light/dark themes the popup chrome and
 the web components in lockstep via the app-shell OKLCH tokens. A **Settings** button at the
 foot of the popup and the side panel opens the settings page (`chrome.runtime.openOptionsPage()`);
-it is available signed in or out.
+it is available signed in or out. **Sites with access** opens the side panel, where access is
+listed and removed; when the site in the current tab has access, the popup names it with a
+**Manage** button.
+
+When a site asks for access and nobody is signed in, the extension opens a sign-in window and then
+the usual consent window for the account that signed in. Closing either window refuses the site.
 
 ### The side panel (persistent surface)
 
@@ -299,7 +305,7 @@ same account surface as the popup through the shared `mountAccountSurface()`
 (`src/popup/account-surface.ts`) and the same save form (`src/save/save-form.ts`), which opens
 when **Save this page** is pressed because the page behind the panel can change. Both surfaces
 also share the profile controls. **Open it** by right-clicking the
-toolbar icon → **"Open Solid side panel"** (a left-click still opens the quick popup; Chrome
+toolbar icon → **"Open Solid side panel"**, or with **Sites with access** in the popup (a left-click still opens the quick popup; Chrome
 ignores open-on-action-click while a `default_popup` is set, so both surfaces coexist via the
 context-menu entry).
 
@@ -448,7 +454,7 @@ changing an origin's profile clears its old pod/class scope before fresh consent
 
 ## Fill forms from your profile
 
-On a recognised contact or address form, click the small **Fill from pod** field button,
+While you are signed in, on a recognised contact or address form, click the small **Fill from pod** field button,
 activate it with Enter/Space, or right-click a recognised field and choose **Fill from pod**.
 An extension-owned preview shows the requesting site, profile picker, and the exact values
 from your profile and linked address book. Check **Contact details** and/or **Address**, then
@@ -600,12 +606,12 @@ pnpm install --frozen-lockfile                 # from the solid-sdk root; @jeswr
 pnpm turbo run build --filter=@jeswr/app-extension # builds solid-elements, then webpack -> dist/
 ```
 
-Then in Chrome:
+Then in Chrome or Edge (`edge://extensions`), version 140 or later:
 
 1. Open `chrome://extensions`, toggle **Developer mode** (top-right).
 2. **Load unpacked** → select `apps/extension/dist/`.
 3. Pin it (puzzle-piece icon → pin) — the popup is the account menu.
-4. Click the icon, enter your account ID and sign in.
+4. Click the icon, choose your provider and sign in.
 
 ## Develop & test
 
@@ -632,14 +638,69 @@ in light/dark themes. `surfaces-a11y.spec.ts` runs axe with colour contrast and 
 on the popup and side panel sign-in forms, profile switcher and consent window at 375, 768
 and 1280 pixels in both themes.
 
-The five store-listing screenshots in `docs/store-listing/screenshots/` come from
-`e2e/tests/screenshots.spec.ts`, which uses the two seeded demo accounts and is skipped in a
-normal run. To regenerate them after a UI change:
+The store screenshots and promotional pictures in `docs/store-listing/`, and the toolbar icons,
+come from `e2e/tests/screenshots.spec.ts`, which uses the two seeded demo accounts and is skipped
+in a normal run. To regenerate them after a change to the UI or to `src/icons/mark.svg`:
 
 ```bash
 pnpm run build
 CAPTURE_STORE_SCREENSHOTS=1 pnpm exec playwright test --config e2e/playwright.config.ts screenshots.spec.ts
 ```
+
+## What it costs an ordinary page
+
+Every page gets the bridge and the stub: 12 KB of script that does nothing until the page calls it.
+The form-fill script (26 KB) is added only while someone is signed in. It finds a control's
+purpose from its name before measuring it, and rests between scans of a page that keeps changing.
+Script time over the first three seconds of a page, on one development machine:
+
+| Page | Before 0.3.0 | Signed out | Signed in |
+|---|---|---|---|
+| Plain article | 17 ms | 1 ms | not measured |
+| Shop, 300 products with a size and quantity each | 199 ms | 2 ms | 84 ms |
+| 60 forms, 480 fields | 72 ms | 1 ms | 75 ms |
+| Form on a page that never stops changing | 898 ms | 5 ms | 120 ms |
+
+The fill button sits over the end of its field, so nothing on the page moves.
+
+## Pack for the stores
+
+```bash
+pnpm run package:store   # build, check, then write store/solid-extension-{chrome,edge}-<version>.zip
+```
+
+The same source always gives the same bytes. `scripts/store-package.ts` leaves out source maps and
+the pinned `key` (a store sets its own), and refuses a package with a permission that is not on
+the approved list or not justified, a missing icon or file, a name or description over the limit,
+a development address, remote code, or text turned into code. CI packs, then runs the browser
+tests on the unpacked zip. Raise `version` in both `package.json` and `src/manifest.json` for each
+submission. [submit.md](docs/store-listing/submit.md) is the checklist for the person who submits.
+
+## Other browsers
+
+**Edge** takes the same files; its zip differs only in name. Microsoft documents every interface
+used here as supported. It has not been run in Edge itself, only in Chromium. Two things to look
+at there: MDN's compatibility data says Edge does not accept a drawn toolbar icon, in which case the
+default icon stays instead of the account photo, and Edge must keep `Alt+Shift+S` free.
+
+**Firefox** is not supported, and there is no build: none could be tested here, and an
+untested one that holds sign-in tokens should not ship. From
+[MDN's compatibility data](https://github.com/mdn/browser-compat-data) (8.1.14), what it would take:
+
+| Used here | In Firefox | Work |
+|---|---|---|
+| `background.service_worker` | Not supported | Also list the worker under `background.scripts`. Check that nothing relies on worker-only globals. |
+| `sidePanel` | Not supported | `sidebar_action` in the manifest and `sidebarAction.open()`. The page itself can stay. |
+| `storage.local.setAccessLevel` | Not supported | Content scripts could read the stored access decisions. Move them to the worker's IndexedDB, in every browser, with a migration. |
+| `MessageSender.documentId` | From 153 | Form filling refuses to work without it, so 153 is the minimum. |
+| `MAIN` world scripts | From 128 | None. |
+| `identity.launchWebAuthFlow` | Supported, with another redirect address | The hosted client document would list it. Dynamic registration needs nothing. |
+| Senders checked as `chrome-extension://<id>` | `moz-extension://<uuid>` | Take the origin from `runtime.getURL('')` in the three places that compare it. |
+| Access to all sites at installation | People can withhold it | Ask for it at first sign-in and explain why. |
+| Nothing | Data collection must be declared | `browser_specific_settings.gecko` with an ID and `data_collection_permissions`. |
+
+The manifest and sidebar are small. The storage move and a Firefox run of the browser tests are
+not: allow two to three days for one person, including the tests.
 
 ## License
 

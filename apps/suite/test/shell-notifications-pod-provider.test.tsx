@@ -52,6 +52,12 @@ vi.mock("../src/shell/notifications/request-source", async (original) => ({
   createAccessRequestSource: vi.fn(() => ({ id: "requests-fixture", list: async () => [] })),
 }));
 
+const live = vi.hoisted(() => ({ watch: vi.fn() }));
+vi.mock("../src/lib/live-watch", async (original) => ({
+  ...(await original<typeof import("../src/lib/live-watch")>()),
+  watchLive: live.watch,
+}));
+
 // Agent reader behavior is covered independently; these tests isolate the inbox/session seam.
 vi.mock("../src/shell/notifications/agent-source", () => ({
   createAgentNotificationSource: () => ({ id: "agent-fixture", list: async () => [] }),
@@ -114,6 +120,7 @@ const fencedFetch = (index: number) => {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  live.watch.mockImplementation(() => () => {});
   readers.length = 0;
   renders.length = 0;
   mounts = 0;
@@ -201,6 +208,7 @@ it("adds a ready real account's inbox using its fenced authenticated fetch and k
     storageUrl: alice.storageUrl,
     fetch: expect.any(Function),
     blocked: expect.any(Function),
+    requestsElsewhere: true,
   });
   const fetch = fencedFetch(0);
   expect(fetch).not.toBe(accounts.current.fetch);
@@ -298,6 +306,7 @@ it("rebuilds for a changed WebID on the same account id", async () => {
     storageUrl: alice.storageUrl,
     fetch: expect.any(Function),
     blocked: expect.any(Function),
+    requestsElsewhere: true,
   });
 });
 
@@ -347,10 +356,8 @@ it("keeps demo notifications and agent digest examples without reading a pod", a
   render(tree());
   await waitFor(() => expect(actions.items).toHaveLength(demoItems.length));
   expect(actions.unread).toBe(demoUnread);
-  // A request is reviewed on its own page, as on a real pod, not in the tray.
-  const request = actions.items.find((item) => item.id === "demo-request");
-  expect(request?.request).toBeUndefined();
-  expect(request?.href).toMatch(/^\/permissions\/requests\?request=/);
+  // The demo has no access requests, so it must not announce one it can't open.
+  expect(actions.items.some((item) => item.id === "demo-request")).toBe(false);
   expect(createPodNotificationSource).not.toHaveBeenCalled();
   expect(accounts.current.fetch).not.toHaveBeenCalled();
 });
@@ -424,6 +431,7 @@ it("reads access requests with a credential-free fetch for profiles outside the 
   await options?.publicFetch?.("https://profiles.example/owner", { method: "GET" });
   expect(network).toHaveBeenCalledExactlyOnceWith("https://profiles.example/owner", {
     method: "GET",
+    cache: "no-cache",
     credentials: "omit",
   });
   expect(options?.publicFetch).not.toBe(options?.fetch);
@@ -469,4 +477,44 @@ it("leaves out what a person blocked in Chat sends, as soon as they are blocked 
     .mocked(accounts.current.fetch)
     .mock.calls.filter(([, init]) => init?.method && init.method !== "GET");
   expect(writes).toEqual([]);
+});
+
+// AUTHORED-BY Claude Opus 5.6
+const withCaps = (capabilities: { liveUpdates?: boolean }) =>
+  h(CapabilityProvider, { capabilities, children: tree() });
+it("listens to the inbox by default, and to one account at a time (sst-51df)", async () => {
+  const stops: ReturnType<typeof vi.fn>[] = [];
+  live.watch.mockImplementation(() => {
+    const stop = vi.fn();
+    stops.push(stop);
+    return stop;
+  });
+  // No capability is set, as in production.
+  const view = render(tree());
+  await screen.findByText(`Shared with you as ${alice.webId}`);
+  expect(live.watch.mock.calls.at(-1)?.[0]).toMatchObject({ storageUrl: alice.storageUrl });
+  const listed = readers[0]?.list.mock.calls.length ?? 0;
+  // News is read at once, long before the next check.
+  await act(async () => live.watch.mock.calls.at(-1)?.[0].onChange());
+  expect(readers[0]?.list.mock.calls.length).toBeGreaterThan(listed);
+  const watched = live.watch.mock.calls.length;
+  accounts.current = {
+    ...accounts.current,
+    active: { ...bob, storageUrl: "https://bob.example/" },
+  };
+  view.rerender(tree());
+  await screen.findByText(`Shared with you as ${bob.webId}`);
+  for (const stop of stops.slice(0, watched)) expect(stop).toHaveBeenCalledOnce();
+  expect(live.watch.mock.calls.at(-1)?.[0]).toMatchObject({ storageUrl: "https://bob.example/" });
+  const before = live.watch.mock.calls.length;
+  accounts.current = { ...accounts.current, active: null, status: "signed-out" as never };
+  view.rerender(tree());
+  await act(async () => {});
+  for (const stop of stops) expect(stop).toHaveBeenCalledOnce();
+  expect(live.watch.mock.calls).toHaveLength(before);
+});
+it("doesn't listen when live updates are turned off, and still reads the inbox", async () => {
+  render(withCaps({ liveUpdates: false }));
+  await screen.findByText(`Shared with you as ${alice.webId}`);
+  expect(live.watch).not.toHaveBeenCalled();
 });

@@ -4,6 +4,12 @@ import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { calendarCacheKey } from "../src/apps/calendar/state/offline-cache";
+import { contactsCacheKey } from "../src/apps/contacts/state/offline-cache";
+import { readTodayCopy, saveTodayCopy } from "../src/apps/home/state/today-copy";
+import { HOME_TODAY_PREFIX } from "../src/apps/home/state/today-copy-key";
+import { CACHE_PREFIX as TASKS_CACHE_PREFIX } from "../src/apps/tasks/state/offline-cache-key";
+import { walletCacheKey } from "../src/apps/wallet/state/offline-cache-key";
 import {
   DEVICE_DATABASES,
   discardCopies,
@@ -13,6 +19,7 @@ import {
 } from "../src/lib/session/device-databases";
 import {
   clearCopiedKeys,
+  clearOfflineCopies,
   countUnsavedKeys,
   DEVICE_KEYS,
   discardUnsavedKeys,
@@ -23,6 +30,8 @@ import {
 import { closeOpenCopies, registerOpenCopy } from "../src/lib/session/open-copies";
 import { clearSavedCopies } from "../src/shell/lib/settings-offline";
 
+const todayKey = (webId: string, storageUrl: string) =>
+  `${HOME_TODAY_PREFIX}${webId}\u0000${storageUrl}`;
 const alice = {
   id: "solid:alice",
   kind: "solid" as const,
@@ -134,6 +143,7 @@ describe("purging and counting", () => {
     const keys = ({ webId }: typeof alice) => [
       `suite.notes.labels.${webId}`,
       `events:reply:${webId}:https://host.example/e.ttl`,
+      `recipes:opened:${webId}`,
     ];
     // The only copy of unsaved boards stays.
     const board = `whiteboard.drafts.v1:${encodeURIComponent(alice.webId)}:x`;
@@ -151,7 +161,7 @@ describe("purging and counting", () => {
   });
 
   it("lists everything Chat keeps, and removes the people and rooms it names", () => {
-    const kinds = /type Kind = ([^;]+);/.exec(
+    const kinds = /type Kind =([^;]+);/.exec(
       readFileSync(join("src/apps/chat/state/local-state.ts"), "utf8"),
     )?.[1];
     const names = [...(kinds ?? "").matchAll(/"([^"]+)"/g)].map(([, name]) => name as string);
@@ -174,17 +184,28 @@ describe("purging and counting", () => {
 
   it("removes Journal's drafts and what was being typed in Tasks", () => {
     const journal = `journal:draft:1:${JSON.stringify([alice.webId, alice.storageUrl, "new"])}`;
+    // From before the account moved to another storage: a diary must not outlive the session.
+    const earlier = `journal:draft:1:${JSON.stringify([alice.webId, "https://other.example/", "new"])}`;
     const elsewhere = [
-      `journal:draft:1:${JSON.stringify([alice.webId, "https://other.example/", "new"])}`,
       `journal:draft:1:${JSON.stringify([bob.webId, bob.storageUrl, "new"])}`,
       "journal:draft:1:not json",
     ];
-    for (const key of [journal, ...elsewhere]) localStorage.setItem(key, "{}");
+    for (const key of [journal, earlier, ...elsewhere]) localStorage.setItem(key, "{}");
     const typing = ({ webId }: typeof alice) => `suite.tasks.draft.v1:${webId}:composer`;
     for (const account of [alice, bob]) sessionStorage.setItem(typing(account), "{}");
+    const link = ({ webId, storageUrl }: typeof alice) =>
+      `suite.bookmarks.unsent.v1:${webId}\u0000${storageUrl}`;
+    sessionStorage.setItem(link(alice), "[]");
     purgeDeviceKeys(alice);
     expect(Object.keys(localStorage).sort()).toEqual([...elsewhere].sort());
     expect(Object.keys(sessionStorage)).toEqual([typing(bob)]);
+  });
+
+  it("removes the event an account was writing", () => {
+    const writing = ({ webId }: typeof alice) => `events:form:${webId}`;
+    for (const account of [alice, bob]) sessionStorage.setItem(writing(account), "{}");
+    purgeDeviceKeys(alice);
+    expect(Object.keys(sessionStorage)).toEqual([writing(bob)]);
   });
 
   it("counts an unsaved board once, however many tabs kept a copy", () => {
@@ -201,8 +222,47 @@ describe("purging and counting", () => {
   it("keeps what another signed-in account of the same WebID uses", () => {
     localStorage.setItem(`suite.notes.labels.${alice.webId}`, "[]");
     localStorage.setItem(`suite.recentSearches.v1.${alice.id}`, "[]");
-    purgeDeviceKeys(alice, [{ webId: alice.webId }]);
+    purgeDeviceKeys(alice, [{ webId: alice.webId, storageUrl: alice.storageUrl }]);
     expect(Object.keys(localStorage)).toEqual([`suite.notes.labels.${alice.webId}`]);
+  });
+
+  // One person's two storages: signing out of one used to leave its cards for the other's sake.
+  it("removes the copies of the storage that is signed out of, not of the person's other one", () => {
+    const second = "https://second.example/";
+    const copies = (storageUrl: string) =>
+      [walletCacheKey, contactsCacheKey, calendarCacheKey, todayKey].map((key) =>
+        key(alice.webId, storageUrl),
+      );
+    for (const key of [...copies(alice.storageUrl), ...copies(second)])
+      localStorage.setItem(key, "{}");
+    purgeDeviceKeys(alice, [{ webId: alice.webId, storageUrl: second }]);
+    expect(Object.keys(localStorage).sort()).toEqual(copies(second).sort());
+    // The same storage through another account is still in use.
+    const same = { webId: alice.webId, storageUrl: second };
+    purgeDeviceKeys({ ...alice, ...same }, [same, bob]);
+    expect(Object.keys(localStorage).sort()).toEqual(copies(second).sort());
+    purgeDeviceKeys(alice, [bob]);
+    expect(localStorage.length).toBe(0);
+  });
+
+  it("clears every storage's copy of a person, and one storage's when Offline is turned off", () => {
+    const second = "https://second.example/";
+    const [wallet, other] = [alice.storageUrl, second].map((url) =>
+      walletCacheKey(alice.webId, url),
+    ) as [string, string];
+    // Tasks doesn't follow that setting.
+    const tasks = `${TASKS_CACHE_PREFIX}${alice.webId}\u0000${alice.storageUrl}`;
+    for (const key of [wallet, other, tasks, walletCacheKey(bob.webId, bob.storageUrl)])
+      localStorage.setItem(key, "{}");
+    const today = todayKey(alice.webId, alice.storageUrl);
+    localStorage.setItem(today, "{}");
+    clearOfflineCopies(alice, localStorage);
+    expect(Object.keys(localStorage)).not.toContain(wallet);
+    expect(Object.keys(localStorage)).not.toContain(today);
+    expect(localStorage.length).toBe(3);
+    localStorage.setItem(wallet, "{}");
+    clearCopiedKeys([alice.webId], localStorage);
+    expect(Object.keys(localStorage)).toEqual([walletCacheKey(bob.webId, bob.storageUrl)]);
   });
 
   it("without an account removes everyone's, but not settings, unsaved work or guests' replies", () => {
@@ -210,6 +270,7 @@ describe("purging and counting", () => {
       `suite.prefs.v1.${alice.id}`,
       `suite:calendar:outbox:${bob.webId}`,
       "events:reply:anonymous:https://host.example/e.ttl",
+      "recipes:device:anonymous:kitchen",
       "unrelated",
     ];
     for (const key of [
@@ -233,6 +294,25 @@ describe("purging and counting", () => {
     expect(countUnsavedKeys([alice.webId], localStorage)).toEqual({ noteDrafts: 1 });
     draft([]);
     expect(countUnsavedKeys([alice.webId], localStorage)).toEqual({});
+  });
+
+  it("clears Recipes' copies, and keeps its choices and the notes that aren't saved", () => {
+    const note = `recipes:note-drafts:${alice.webId}:https://alice.example/recipes/soup`;
+    const timers = `recipes:device:${alice.webId}:kitchen`;
+    for (const key of [
+      `recipes:copy:${alice.webId}:box:${alice.storageUrl}`,
+      `recipes:copy:${alice.webId}:list:${alice.storageUrl}`,
+      timers,
+      note,
+    ])
+      localStorage.setItem(key, "{}");
+    clearCopiedKeys([alice.webId], localStorage);
+    expect(Object.keys(localStorage).sort()).toEqual([timers, note].sort());
+    purgeDeviceKeys(alice, [], [localStorage]);
+    expect(Object.keys(localStorage)).toEqual([note]);
+    expect(countUnsavedKeys([alice.webId], localStorage)).toEqual({ noteDrafts: 1 });
+    discardUnsavedKeys(alice.webId, localStorage);
+    expect(Object.keys(localStorage)).toEqual([]);
   });
 
   it("counts each piece of unsaved work once and discards it with the apps told", () => {
@@ -330,6 +410,17 @@ describe("purging and counting", () => {
     localStorage.setItem(key, JSON.stringify({ sealed: { a: [{ who, direct: false }] } }));
     purgeDeviceKeys(alice, [], [localStorage]);
     expect(localStorage.getItem(key)).toBeNull();
+  });
+
+  it("deletes Home's saved day at sign-out and with Clear saved copies", () => {
+    const lists = { events: [], tasks: [], partial: false, savedAt: 1 };
+    saveTodayCopy(alice, lists);
+    saveTodayCopy(bob, lists);
+    purgeDeviceKeys(alice, [bob], [localStorage]);
+    expect(readTodayCopy(alice)).toBeUndefined();
+    expect(readTodayCopy(bob)).toEqual(lists);
+    clearCopiedKeys([bob.webId], localStorage);
+    expect(readTodayCopy(bob)).toBeUndefined();
   });
 
   it("clears saved copies only of the given WebIDs, and no drafts", () => {

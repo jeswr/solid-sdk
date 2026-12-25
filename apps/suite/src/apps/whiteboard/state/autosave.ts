@@ -42,6 +42,8 @@ export class BoardAutosave {
   private base: Scene | null;
   /** What the save under way has sent. */
   private sending: Scene | null = null;
+  /** The pod being asked for a newer version. */
+  private looking: Promise<boolean> | null = null;
   /** When the oldest edit not sent yet was made. */
   private since = 0;
   constructor(
@@ -60,9 +62,23 @@ export class BoardAutosave {
     this.board = board;
     this.base = clean ? board.scene : null;
   }
-  /** A new board's address in the pod, once it has one. */
-  adopt(board: Board) {
-    if (!this.board.descriptor) this.board = board;
+  /** A new board's address in the pod, once it has one, and the drawing it was made with. */
+  adopt(board: Board, drawing: Scene | null = null) {
+    if (this.board.descriptor) return;
+    this.board = board;
+    this.base = drawing;
+  }
+  /** The board as the pod last took it. */
+  get saved(): Board {
+    return this.board;
+  }
+  /** The drawing as the pod has it, when that is known. */
+  get stored(): Scene | null {
+    return this.base;
+  }
+  /** Whether there are edits the pod does not have. */
+  get unsent(): boolean {
+    return this.pending !== null || this.blocked;
   }
   update(scene: Scene) {
     if (this.finished) return;
@@ -131,7 +147,12 @@ export class BoardAutosave {
     for (let tries = 0; ; tries++)
       try {
         this.sending = sent;
-        this.board = await this.repository.save(this.board, sent, keepalive);
+        this.board = await this.repository.save(
+          this.board,
+          sent,
+          keepalive,
+          this.base ?? undefined,
+        );
         return sent;
       } catch (error) {
         const base = this.base;
@@ -148,21 +169,43 @@ export class BoardAutosave {
     this.board = { ...this.board, etag: theirs.etag, blob: theirs.blob };
     this.base = theirs.scene;
     if (this.pending) this.pending = mergeScenes(base, this.pending, theirs.scene);
+    this.repository.replaced?.(this.board, base, theirs.scene);
     this.arrived?.({ base, theirs: theirs.scene });
   }
   /** Shows what someone else has saved since, when nothing here is waiting to be sent. */
   async refresh(): Promise<void> {
+    if (!this.looking) await this.ask();
+  }
+  /**
+   * Whether the board here is the one that the pod has now, once anything newer has come in. It is
+   * not while something waits to be saved.
+   */
+  async confirm(): Promise<boolean> {
+    // A look already under way may have had its answer before this was asked.
+    await this.looking?.catch(() => {});
+    return this.ask();
+  }
+  private async ask(): Promise<boolean> {
+    this.looking = this.look();
+    try {
+      return await this.looking;
+    } finally {
+      this.looking = null;
+    }
+  }
+  private async look(): Promise<boolean> {
     const { base } = this;
     if (!base || !this.arrived || this.pending || this.flight || this.finished || this.blocked)
-      return;
+      return false;
     const { etag, descriptor } = this.board;
-    if ((await this.repository.version?.(this.board)) === etag) return;
+    if ((await this.repository.version?.(this.board)) === etag) return etag !== null;
     const theirs = await this.repository.read(descriptor);
     // Saved or edited here in the meantime: the next save finds the other version.
-    if (this.pending || this.flight || this.finished || this.board.etag !== etag) return;
-    if (theirs.etag === etag) return;
+    if (this.pending || this.flight || this.finished || this.board.etag !== etag) return false;
+    if (theirs.etag === etag) return true;
     this.take(theirs, base);
     this.changed("saved", { ...this.board, scene: theirs.scene });
+    return true;
   }
   /** Deletion needs only the in-flight result. Unsent edits no longer need saving. */
   async finish(): Promise<Board> {

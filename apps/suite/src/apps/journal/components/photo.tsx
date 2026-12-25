@@ -9,11 +9,14 @@ export function Photo({
   url,
   number,
   thumb = false,
+  open,
 }: {
   url: string;
   number: number;
   /** A small square that is only read from the pod once it is about to be seen. */
   thumb?: boolean;
+  /** Makes the picture a button, once it is there. */
+  open?: () => void;
 }) {
   const { photo } = useJournal();
   const [src, setSrc] = useState("");
@@ -78,5 +81,18 @@ export function Photo({
   if (!src) return <LoadingSkeleton preset="detail" label={`Loading photo ${number}`} />;
   // Authenticated blobs have no remote requests, cookies or bearer credentials in the img URL.
   // biome-ignore lint/performance/noImgElement: private attachments use local object URLs
-  return <img className="jn-photo" src={src} alt={alt} />;
+  const picture = <img className="jn-photo" src={src} alt={alt} />;
+  return open ? (
+    <button
+      type="button"
+      className="jn-photo-open"
+      aria-label={`Open photo ${number}`}
+      data-photo={number}
+      onClick={open}
+    >
+      {picture}
+    </button>
+  ) : (
+    picture
+  );
 }

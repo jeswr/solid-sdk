@@ -3,10 +3,13 @@
 import { Button, Input, Textarea, toast } from "@jeswr/suite-ui";
 import { Link2 } from "lucide-react";
 import { type FormEvent, type RefObject, useEffect, useRef, useState } from "react";
-import { formatDay } from "@/lib/dates";
+import { formatAge } from "@/lib/dates";
+import { usePodSessionState } from "@/lib/session/pod-session";
 import { useConnectionState } from "@/shell/sync/connection-state";
-import { type BookmarkItem, bookmarkTitle, cleanTags, localDay } from "../lib/library";
+import { takeHeldLink } from "../lib/held-link";
+import { type BookmarkItem, bookmarkTitle, cleanTags } from "../lib/library";
 import { findSaved, guessTitle, parseQuickAdd, sharedLink } from "../lib/links";
+import { dropUnsent, holdUnsent, releaseUnsent, unsentKey, unsentLinks } from "../lib/unsent-links";
 import { useBookmarkSnapshot, useBookmarks } from "../state/bookmarks-context";
 
 /** Paste a link, press Enter. Anywhere on the page, pasting a link does the same. */
@@ -23,21 +26,74 @@ export function QuickAdd({
   const snapshot = useBookmarkSnapshot();
   const online = useConnectionState() === "online";
   const ready = !!store && snapshot.status === "ready" && online;
+  const state = usePodSessionState();
+  const unsent = state.status === "ready" ? unsentKey(state.session) : "";
   const [text, setText] = useState("");
   /** What a shared link came with. It is shown, and belongs to that link only. */
   const [details, setDetails] = useState<{ title: string; notes?: string }>();
   const [error, setError] = useState("");
   const [saved, setSaved] = useState<{ item: BookmarkItem; raw: string; given: typeof details }>();
+  const pasting = useRef(false);
   const latest = useRef(text);
   latest.current = text;
+  const open = useRef(false);
+  /** The link that is back in the box. Its kept copy stays until the box is emptied or saved. */
+  const returned = useRef<string>(undefined);
+  useEffect(() => {
+    open.current = true;
+    return () => {
+      open.current = false;
+      if (returned.current) releaseUnsent(returned.current);
+    };
+  }, []);
+  const dropReturned = () => {
+    if (returned.current) dropUnsent(unsent, returned.current);
+    returned.current = undefined;
+  };
+  const send = (item: BookmarkItem, raw: string, given: typeof details) => {
+    holdUnsent(unsent, item);
+    void store?.add([item]).then((ok) => {
+      // Said only once it is true: it is in the list meanwhile, which shows that it is being saved.
+      if (ok) {
+        dropUnsent(unsent, item.id);
+        toast(`Saved “${bookmarkTitle(item.data)}”`, {
+          action: { label: "Add details", onClick: () => onEdit(item) },
+        });
+        return;
+      }
+      // The link goes back in the box unless something else is there, or the box has gone (another
+      // app or account was opened). Then the kept copy is the only one, and stays for next time.
+      if (latest.current || !open.current) return releaseUnsent(item.id);
+      returned.current = item.id;
+      latest.current = raw;
+      setText(raw);
+      setDetails(given);
+    });
+  };
+  const resume = useRef(() => {});
+  resume.current = () => {
+    for (const item of unsentLinks(unsent)) {
+      const { url, title, notes, tags = [] } = item.data;
+      const raw = [url, ...tags.map((tag) => `#${tag}`)].join(" ");
+      // The pod may have had it after all, with only its answer lost.
+      if (findSaved(snapshot.items, url)) dropUnsent(unsent, item.id);
+      else send(item, raw, { title: title ?? "", ...(notes ? { notes } : {}) });
+    }
+  };
+  // Once the list is known, finish saving what an earlier page was still saving when it closed.
+  useEffect(() => {
+    if (ready) resume.current();
+  }, [ready]);
   const add = (raw: string, given?: typeof details, again = false) => {
     const link = parseQuickAdd(raw);
     if (!link) {
       setError("That doesn't look like a link. Paste a web address, such as example.com.");
+      input.current?.focus();
       return;
     }
     const duplicate = again ? undefined : findSaved(snapshot.items, link.url);
     if (duplicate) {
+      setError("");
       setSaved({ item: duplicate, raw, given });
       return;
     }
@@ -54,36 +110,48 @@ export function QuickAdd({
     };
     // A link pasted on the page leaves a half-typed one alone.
     if (raw === text) {
+      dropReturned();
       setText("");
       setDetails(undefined);
     }
     setSaved(undefined);
     setError("");
-    const toastId = crypto.randomUUID();
-    toast(`Saved “${bookmarkTitle(item.data)}”`, {
-      id: toastId,
-      action: { label: "Add details", onClick: () => onEdit(item) },
-    });
-    void store?.add([item]).then((ok) => {
-      if (ok) return;
-      toast.dismiss(toastId);
-      // The link goes back in the box unless something else has been typed since.
-      if (latest.current) return;
-      setText(raw);
-      setDetails(given);
-    });
+    send(item, raw, given);
+  };
+  /** One press for a link copied elsewhere. Only a link is shown: anything else stays unseen. */
+  const pasteAndSave = async () => {
+    // The browser may be asking for permission: a second press must not save it twice.
+    if (pasting.current) return;
+    pasting.current = true;
+    let problem = "What you copied isn't a link. Paste a web address, such as example.com.";
+    try {
+      const copied = sharedLink((await navigator.clipboard.readText()).trim());
+      if (parseQuickAdd(copied)) return add(copied);
+    } catch {
+      problem = "This browser didn't let us read what you copied. Paste the link into the box.";
+    } finally {
+      pasting.current = false;
+    }
+    setError(problem);
+    input.current?.focus();
   };
   // A link handed over in the address (from a phone's share sheet or a browser button) waits
   // for Save: another site must not be able to add bookmarks by linking here.
   useEffect(() => {
     const take = () => {
       const params = new URLSearchParams(location.search);
+      const held = takeHeldLink();
       // After the `#` it never reaches a server, which is where the browser button puts it.
-      const given = params.has("add") ? params : new URLSearchParams(location.hash.slice(1));
+      const given = params.has("add")
+        ? params
+        : new URLSearchParams(location.hash.length > 1 ? location.hash.slice(1) : held);
       const shared = given.get("add");
       if (!shared) return;
       const title = given.get("title")?.trim();
       const notes = given.get("note")?.trim();
+      // It takes the place of a link that came back: that one is tried again another time.
+      if (returned.current) releaseUnsent(returned.current);
+      returned.current = undefined;
       setText(sharedLink(shared));
       setDetails(title || notes ? { title: title ?? "", ...(notes ? { notes } : {}) } : undefined);
       setSaved(undefined);
@@ -128,7 +196,7 @@ export function QuickAdd({
         <Input
           ref={input}
           aria-label="Link to save"
-          aria-describedby="bkm-quick-help"
+          aria-describedby={error ? "bkm-quick-error bkm-quick-help" : "bkm-quick-help"}
           aria-invalid={error ? true : undefined}
           placeholder="Paste a link to save it"
           inputMode="url"
@@ -138,11 +206,24 @@ export function QuickAdd({
           value={text}
           onChange={(event) => {
             setText(event.target.value);
+            if (!event.target.value) dropReturned();
             setDetails(undefined);
             setError("");
             setSaved(undefined);
           }}
         />
+        {ready && !text && typeof navigator.clipboard?.readText === "function" && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="bkm-paste"
+            aria-label="Paste and save the link you copied"
+            onClick={() => void pasteAndSave()}
+          >
+            Paste
+          </Button>
+        )}
       </div>
       <Button type="submit" disabled={!ready || !text.trim()}>
         Save
@@ -168,7 +249,7 @@ export function QuickAdd({
         Add tags after the link if you like: example.com #reading
       </p>
       {error && (
-        <p role="alert" className="bkm-error">
+        <p id="bkm-quick-error" role="alert" className="bkm-error">
           {error}
         </p>
       )}
@@ -176,7 +257,7 @@ export function QuickAdd({
         <div role="alert" className="bkm-notice bkm-duplicate">
           <span>
             You've already saved this link as “{bookmarkTitle(saved.item.data)}”
-            {saved.item.data.created && ` on ${formatDay(localDay(saved.item.data.created))}`}.
+            {saved.item.data.created && ` (${formatAge(saved.item.data.created)})`}.
           </span>
           <Button
             size="sm"

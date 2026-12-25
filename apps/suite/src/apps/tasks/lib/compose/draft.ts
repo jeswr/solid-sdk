@@ -145,6 +145,29 @@ export function applyControls(
   return result;
 }
 
+/** Everything the title could be read as, also where one reading hides another. */
+function everyChip(text: string, ctx: ComposeContext): Chip[] {
+  const found = new Map<ChipId, Chip>();
+  for (;;) {
+    const chips = parseQuickAdd(text, { ...ctx, keepText: new Set(found.keys()) }).chips.filter(
+      (chip) => !found.has(chip.id),
+    );
+    if (!chips.length) return [...found.values()];
+    for (const chip of chips) found.set(chip.id, chip);
+  }
+}
+
+/** What to leave unread so that the title is taken exactly as it is. */
+export function takenAsWritten(text: string, ctx: ComposeContext): Set<ChipId> {
+  try {
+    // A date that comes from the view, not from the words, still counts.
+    const read = everyChip(text, ctx).filter(({ span }) => span.start !== span.end);
+    return new Set(read.map(({ id }) => id));
+  } catch {
+    return new Set();
+  }
+}
+
 /** Keep removed tokens literal when an edit moves, but does not alter, their spans. */
 export function rebaseKeepText(
   before: string,
@@ -163,10 +186,9 @@ export function rebaseKeepText(
   )
     suffix++;
   const result = new Set<ChipId>();
+  const chips = kept.size ? everyChip(before, ctx) : [];
   for (const id of kept) {
-    const chip = parseQuickAdd(before, { ...ctx, keepText: new Set() }).chips.find(
-      (chip) => chip.id === id,
-    );
+    const chip = chips.find((chip) => chip.id === id);
     if (!chip || chip.span.start === chip.span.end) {
       result.add(id);
       continue;

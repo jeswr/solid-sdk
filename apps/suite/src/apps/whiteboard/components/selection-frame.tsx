@@ -3,10 +3,12 @@
 import {
   absolutePoints,
   type Bounds,
+  canHoldLabel,
   elementCentre,
   type Guide,
   localBounds,
   type Point,
+  polygonOf,
   resizeHandle,
   rotatePoint,
   type Scene,
@@ -20,7 +22,7 @@ const MOST_OUTLINES = 100;
 const CORNERS = ["nw", "ne", "sw", "se"] as const;
 /** Paths with a handle on each point have no box to resize or turn. */
 const isLine = (e: SceneElement) =>
-  (e.type === "line" || e.type === "arrow") && (e.points?.length ?? 0) <= 20;
+  (e.type === "line" || e.type === "arrow") && (e.points?.length ?? 0) <= 20 && !polygonOf(e);
 
 function Handle({
   at,
@@ -63,6 +65,8 @@ function Handle({
     </g>
   );
 }
+/** Shapes a diagram is made of, which the next one can be added beside. */
+export const canGrow = (e: SceneElement) => canHoldLabel(e) && e.type !== "arrow";
 /** Out from the middle of each side. The turning handle is further out than the top one. */
 const SIDES = { n: [0.5, 0, 0, -1], e: [1, 0.5, 1, 0], s: [0.5, 1, 0, 1], w: [0, 0.5, -1, 0] };
 export type Side = keyof typeof SIDES;
@@ -71,12 +75,13 @@ const ROOM = 44;
 /** Buttons on each side that add the next shape, or start an arrow when dragged. */
 function GrowHandles({ of: e, zoom }: { of: SceneElement; zoom: number }) {
   if (Math.min(e.width, e.height) * zoom < ROOM) return null;
+  const box = localBounds(e);
   const centre = elementCentre(e);
   return (Object.keys(SIDES) as Side[]).map((name) => {
     const [across, down, dx, dy] = SIDES[name] as [number, number, number, number];
     const away = 22 / zoom;
     const [x, y] = rotatePoint(
-      [e.x + e.width * across + dx * away, e.y + e.height * down + dy * away],
+      [e.x + box.x + box.width * across + dx * away, e.y + box.y + box.height * down + dy * away],
       centre,
       e.angle,
     );
@@ -139,7 +144,7 @@ export const SelectionFrame = memo(function SelectionFrame({
       : null;
   const line = { fill: "none", stroke: "var(--wb-accent)", strokeWidth: 1.5 / zoom };
   const frame = only && !isLine(only) ? outlineOf(only, zoom, 4) : null;
-  const grows = only && ["rectangle", "ellipse", "diamond"].includes(only.type);
+  const grows = only && canGrow(only);
   const turn = (e: Bounds & { transform?: string }, arm = grows ? 46 : 20) => (
     <g data-rotate="" transform={e.transform}>
       <line
