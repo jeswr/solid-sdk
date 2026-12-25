@@ -15,6 +15,7 @@ const choose = (page: Page, text: string) =>
   });
 const vcard = (...lines: string[]) =>
   ["BEGIN:VCARD", "VERSION:3.0", ...lines, "END:VCARD", ""].join("\r\n");
+const scanUrl = /\/contacts\/new\?scan=[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 
 async function openScan(page: Page) {
   await page.goto("/contacts/scan");
@@ -30,12 +31,33 @@ test("a picture of someone's code fills in a new contact", async ({ page }) => {
     page,
     vcard("FN:Wren Scanwell", "EMAIL:wren@example.org", "TEL;TYPE=CELL:+442079460991"),
   );
-  await expect(page).toHaveURL(/\/contacts\/new$/);
+  await expect(page).toHaveURL(scanUrl);
   await expect(box(page, "Full name")).toHaveValue("Wren Scanwell");
   await expect(box(page, "Email 1")).toHaveValue("wren@example.org");
   // Back goes to where the scan was opened from, not to the camera.
   await page.goBack();
   await expect(page).toHaveURL(/\/contacts$/);
+});
+
+test("a scanned photo and labels can be checked before saving", async ({ page }) => {
+  await openScan(page);
+  const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+  await choose(page, vcard("FN:Wren Scanwell", "CATEGORIES:Family,Scan club",
+    `PHOTO;ENCODING=b;TYPE=PNG:${pixel}`));
+  await expect(page).toHaveURL(scanUrl);
+  await expect(box(page, "Full name")).toHaveValue("Wren Scanwell");
+  await expect(page.locator(".con-photo img")).toHaveAttribute("src", /^blob:/);
+  const labels = page.getByRole("group", { name: "Labels", exact: true });
+  for (const name of ["Family", "Scan club"])
+    await expect(labels.getByRole("checkbox", { name, exact: true })).toBeChecked();
+  await accessible(page);
+  await page.getByRole("button", { name: "Save contact", exact: true }).click();
+  const card = page.getByRole("region", { name: "Contact details", exact: true });
+  await expect(card.getByRole("heading", { name: "Wren Scanwell" })).toBeVisible();
+  await page.reload();
+  await expect(card.locator("img").first()).toHaveAttribute("src", /^blob:/);
+  for (const name of ["Family", "Scan club"])
+    await expect(card.getByRole("button", { name: `Remove label ${name}` })).toBeVisible();
 });
 
 test("a code that isn't a person says what it holds, and another can be tried", async ({
@@ -49,7 +71,7 @@ test("a code that isn't a person says what it holds, and another can be tried", 
   await expect(page).toHaveURL(/\/contacts\/scan$/);
   await accessible(page);
   await choose(page, "MECARD:N:Scanwell,Robin;EMAIL:robin@example.org;;");
-  await expect(page).toHaveURL(/\/contacts\/new$/);
+  await expect(page).toHaveURL(scanUrl);
   await expect(box(page, "Full name")).toHaveValue("Robin Scanwell");
 });
 
@@ -99,4 +121,19 @@ test("a code for an existing contact lets you check the card or add a separate o
   await page.getByRole("button", { name: "Add anyway" }).click();
   await expect(box(page, "Full name")).toHaveValue("Ada at work");
   await expect(box(page, "Email 1")).toHaveValue("ada.fern@example.org");
+});
+
+test("a phone number with the same extension finds the saved card", async ({ page }) => {
+  await page.goto("/contacts/new");
+  await box(page, "Full name").fill("Wren Scanwell");
+  await box(page, "Phone 1").fill("+44 20 7946 0982 ext. 12");
+  await page.getByRole("button", { name: "Save contact", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Wren Scanwell", exact: true })).toBeVisible();
+  await openScan(page);
+  await choose(page, vcard("FN:Wren", "TEL:+442079460982 ext. 12"));
+  await expect(page.getByRole("link", { name: "Wren Scanwell", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Scan another code" }).click();
+  await choose(page, vcard("FN:Ash", "TEL:+442079460982 ext. 23"));
+  await expect(page).toHaveURL(scanUrl);
+  await expect(box(page, "Full name")).toHaveValue("Ash");
 });

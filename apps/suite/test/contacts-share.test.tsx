@@ -137,6 +137,23 @@ describe("what can be shared of a contact", () => {
       organization: "Bakery",
     });
   });
+
+  it.each<ContactData>([
+    { name: "Work LTD", organization: "Work Ltd" },
+    { name: "Pilot", jobTitle: "Pilot" },
+    { name: "  MAILTO:Alice@Example.org ", emails: ["mailto:alice@example.org"] },
+    { name: "020 7946 0123 ext. 12", phones: ["tel:+442079460123;ext=12"] },
+    { name: "tel:*100%23", phones: ["tel:*100%23"] },
+    { name: "example.org", websites: ["https://example.org/"] },
+    { name: "https://example.org/me", webId: "https://example.org/me" },
+    { name: "2000-01-11", birthday: "2000-01-11" },
+    { name: "--01-11", birthdayMonthDay: "--01-11" },
+    { name: "1 Cow Lane", addresses: [{ street: "1 Cow Lane", kind: "home" }] },
+  ])("requires a different name when $name repeats a detail left out", (data) => {
+    expect(sharedContact(data, new Set(), "GB").name).toBe("");
+    expect(everything(data).name).toBe(data.name);
+    expect(sharedContact({ ...data, name: "Ali" }, new Set())).toEqual({ name: "Ali" });
+  });
 });
 
 describe("the text in the code", () => {
@@ -229,6 +246,50 @@ describe("the share dialog", () => {
     env.saveBlob.mockResolvedValue(true);
     share.mockResolvedValue(undefined);
     Object.assign(navigator, { canShare: () => true, share });
+  });
+
+  it("keeps an unticked email out of the code, title and files even if it supplied the name", async () => {
+    const email = "private@example.org";
+    const source = readContacts(`BEGIN:VCARD\r\nVERSION:3.0\r\nEMAIL:${email}\r\nEND:VCARD\r\n`);
+    const [row] = previewContacts(source, []).rows;
+    expect(row?.data.name).toBe(email);
+    await mount(h(ContactShare, { data: row?.data as ContactData, onClose: vi.fn() }));
+    expect(drawn()).toContain(email);
+    await click(box(email));
+    const blocked = () => {
+      expect(drawn()).toBeUndefined();
+      expect(button("Share")).toBeUndefined();
+      expect(button("Save file").hasAttribute("disabled")).toBe(true);
+    };
+    blocked();
+    await click(box(email));
+    expect(drawn()).toContain(email);
+    await click(box(email));
+    const field = box("Name to share");
+    const name = async (value: string) => {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value")?.set?.call(field, value);
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
+    await name("   ");
+    blocked();
+    await name(email.toUpperCase());
+    blocked();
+    await name("  Alex West  ");
+    expect(imported(drawn() as string)).toEqual({ name: "Alex West" });
+    await click(button("Share"));
+    const [sent] = share.mock.calls[0] as [{ files: File[]; title: string }];
+    expect(sent.title).toBe("Alex West");
+    await click(button("Save file"));
+    const [file] = env.saveBlob.mock.calls[0] as [Blob];
+    for (const text of [drawn(), await file.text(), await sent.files[0]?.text()]) {
+      expect(text).toContain("FN:Alex West");
+      expect(text).not.toContain(email);
+    }
+    await click(box(email));
+    expect(drawn()).toContain("FN:Alex West");
+    expect(row?.data.name).toBe(email);
   });
 
   it("puts what is ticked in the code, the shared file and the saved one", async () => {
@@ -334,6 +395,46 @@ describe("the share dialog", () => {
     url: "https://pod.example/me.ttl",
     data: { ...zoe, webId: env.session.webId },
   } as Snapshot<ContactData>;
+
+  it.each([false, true])("waits for a choice between my cards, even after reordering (%s)", async (reverse) => {
+    const card = (kind: string) => ({
+      ...own,
+      url: `https://pod.example/${kind}.ttl`,
+      data: { name: "Sam", webId: env.session.webId, emails: [`mailto:${kind}@example.org`] },
+    });
+    const cards = [card("private"), card("work")];
+    if (reverse) cards.reverse();
+    const view = await mount(mine(cards));
+    expect(drawn()).toBeUndefined();
+    expect(button("Save file")).toBeUndefined();
+    expect(dialog().textContent).toContain("Which card");
+    const choose = [...dialog().querySelectorAll("button")].find((item) =>
+      item.textContent?.includes("work@example.org"),
+    ) as HTMLButtonElement;
+    expect(choose.textContent).toContain("Sam");
+    await view.render(mine([...cards].reverse()));
+    expect(drawn()).toBeUndefined();
+    await click(choose);
+    const reviewed = drawn() as string;
+    expect(reviewed).toContain("work@example.org");
+    expect(reviewed).not.toContain("private@example.org");
+    expect(dialog().textContent).not.toContain("private@example.org");
+    await view.render(mine([card("private")]));
+    expect(drawn()).toBe(reviewed);
+    await click(button("Save file"));
+    const [file] = env.saveBlob.mock.calls[0] as [Blob];
+    expect(await file.text()).toContain("work@example.org");
+    expect(await file.text()).not.toContain("private@example.org");
+    expect(env.readProfile).not.toHaveBeenCalled();
+  });
+
+  it("does not pick the first matching card while the others are still loading", async () => {
+    const view = await mount(mine([own], true));
+    expect(drawn()).toBeUndefined();
+    await view.render(mine([own, { ...own, url: "https://pod.example/work.ttl" }]));
+    expect(dialog().textContent).toContain("Which card");
+    expect(drawn()).toBeUndefined();
+  });
 
   it("shows the person's own card, once the address book is read", async () => {
     const view = await mount(mine([], true));

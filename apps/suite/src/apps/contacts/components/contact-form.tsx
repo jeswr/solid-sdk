@@ -58,14 +58,16 @@ import {
   displayAddress,
   displayPhone,
   encodeContactRef,
+  isStarredName,
 } from "../state/data";
 import { IntentRefusedError } from "../state/intents";
+import { contactEdits } from "../state/outbox";
 import { clearScanned, scanned } from "../state/scanned";
 import { BirthdayField } from "./birthday-field";
 import { ContactLoadError } from "./contact-load-error";
 import { pointsText } from "./contact-merge";
 import { ContactPhotoField } from "./contact-photo-field";
-import { ownRegion, ProfileFill } from "./contact-profile";
+import { ownRegion, useProfileFill } from "./contact-profile";
 import { NewLabelField } from "./new-label-field";
 import { PointKindSelect } from "./point-kind";
 
@@ -78,22 +80,6 @@ function keepKeyboard(event: MouseEvent<HTMLButtonElement>) {
 export function ContactEditor({ contactRef }: { contactRef?: string }) {
   const state = useContact(contactRef ?? "");
   const params = useSearchParams();
-  // A contact read from a code starts the form. It is kept until the form is left for good.
-  const session = usePodSessionState();
-  const [source] = useState(() =>
-    !contactRef && session.status === "ready" ? session.session : undefined,
-  );
-  const [handed] = useState(() => source && scanned(source));
-  const leaving = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => {
-    // React's rehearsal of effects in development comes straight back.
-    clearTimeout(leaving.current);
-    return () => {
-      leaving.current = setTimeout(() => {
-        if (source && handed && scanned(source) === handed) clearScanned(source);
-      });
-    };
-  }, [source, handed]);
   // Once a form is open it stays, with what was typed, whatever a later refresh brings.
   const open = useRef<{ ref: string | undefined; bookUrl: string; person?: Person }>(undefined);
   const shown = open.current?.ref === contactRef ? open.current : undefined;
@@ -115,22 +101,24 @@ export function ContactEditor({ contactRef }: { contactRef?: string }) {
   const given = (name: string) => params.get(name)?.trim().slice(0, 500) ?? "";
   const email = given("email");
   const webId = given("webid");
+  const name = given("name");
+  const scanId = contactRef || name || email || webId ? null : params.get("scan");
   const prefill: ContactData | undefined = contactRef
     ? undefined
-    : (handed ?? {
-        name: given("name"),
+    : {
+        name,
         // The link doesn't say what the address is for.
         ...(email ? { emails: [email], emailTypes: {} } : {}),
         ...(webId ? { webId } : {}),
-      });
+      };
   return (
     <ContactDraft
-      key={person?.url ?? JSON.stringify(prefill)}
+      key={person?.url ?? JSON.stringify([prefill, scanId])}
       bookUrl={bookUrl}
       person={person}
       prefill={prefill}
-      unsaved={handed !== undefined}
-      fill={contactRef !== undefined && params.get("fill") === "profile"}
+      scanId={scanId}
+      fill={person && params.get("fill") === "profile" ? { url: person.url, previewId: params.get("preview") } : undefined}
       deleted={!!person && !state.contact && state.status === "ready"}
     />
   );
@@ -200,31 +188,48 @@ function ContactDraft({
   bookUrl,
   person,
   prefill,
-  unsaved,
+  scanId,
   fill,
   deleted,
 }: {
   bookUrl: string;
   person: Person | undefined;
   prefill: ContactData | undefined;
-  /** It starts with details that are nowhere else yet. */
-  unsaved: boolean;
+  scanId: string | null;
   /** Opened to add what their public profile says. */
-  fill: boolean;
+  fill: { url: string; previewId: string | null } | undefined;
   /** Deleted, here or elsewhere, since the form opened. */
   deleted: boolean;
 }) {
   const state = useContact("");
   const mutations = useContactMutations();
   const router = useRouter();
+  const session = usePodSessionState();
+  const source = session.status === "ready" ? session.session : undefined;
+  const [handed] = useState(() => source && scanId ? scanned(source, scanId) : undefined);
+  // Read during initialisation, consume only after React commits this draft.
+  useEffect(() => {
+    if (source && scanId && handed) clearScanned(source, scanId);
+  }, [source, scanId, handed]);
   const id = person ? `${person.url}#this` : undefined;
-  const initialLabels = useRef(
-    id ? contactLabels(id, state.data.groups).map((group) => `${group.url}#this`) : [],
-  ).current;
+  const [initialLabels] = useState(() => {
+    const known = id ? contactLabels(id, state.data.groups).map((group) => `${group.url}#this`) : [];
+    const fresh: string[] = [];
+    const names = new Set<string>();
+    for (const name of handed?.labels ?? []) {
+      const key = name.toLocaleLowerCase();
+      if (names.has(key) || isStarredName(name)) continue;
+      names.add(key);
+      const label = state.data.groups.find((group) => group.data.name.toLocaleLowerCase() === key);
+      if (label) known.push(`${label.url}#this`);
+      else fresh.push(name);
+    }
+    return { known, fresh };
+  });
   // The labels saved so far, as this form changes them.
-  const labelled = useRef(new Set(initialLabels));
+  const labelled = useRef(new Set(id ? initialLabels.known : []));
   const defaults = useRef(
-    contactFormDefaults(person?.data ?? prefill, initialLabels, !person),
+    contactFormDefaults(person?.data ?? handed?.data ?? prefill, initialLabels.known, !person),
   ).current;
   // What the contact holds, as far as the person has seen: its details when the form opened, then
   // whatever they were asked about or saved. A field that holds something else changed elsewhere.
@@ -301,8 +306,8 @@ function ContactDraft({
   const [discard, setDiscard] = useState(false);
   const [conflict, setConflict] = useState<{ error: EditConflictError; mine: ContactPatch }>();
   // A picture chosen here is stored only when the form is saved.
-  const [picture, setPicture] = useState<Blob>();
-  const latestPicture = useRef<Blob>(undefined);
+  const [picture, setPicture] = useState(handed?.picture);
+  const latestPicture = useRef(handed?.picture);
   const choosePicture = (next: Blob | undefined) => {
     latestPicture.current = next;
     setPicture(next);
@@ -332,24 +337,40 @@ function ContactDraft({
     () => person?.url ?? new URL(`people/${crypto.randomUUID()}.ttl`, bookUrl).href,
   );
   // Labels named here are made when the contact is saved.
-  const [newLabels, setNewLabels] = useState<readonly string[]>([]);
+  const [newLabels, setNewLabels] = useState<readonly string[]>(initialLabels.fresh);
   const latestNew = useRef(newLabels);
   const changeNewLabels = (names: readonly string[]) => {
     latestNew.current = names;
     setNewLabels(names);
   };
   const setLabels = (labels: string[]) => form.setValue("labels", labels, { shouldDirty: true });
-  const addLabel = (name: string) => {
+  const [labelText, setLabelText] = useState("");
+  const [labelError, setLabelError] = useState("");
+  const pendingLabel = useRef("");
+  const typeLabel = (text: string) => {
+    pendingLabel.current = text.trim();
+    setLabelText(text);
+    setLabelError("");
+  };
+  const addLabel = () => {
+    const name = pendingLabel.current;
+    if (!name) return true;
+    if (isStarredName(name)) {
+      setLabelError("Use the star on their card for this.");
+      return false;
+    }
     const same = (other: string) => other.toLocaleLowerCase() === name.toLocaleLowerCase();
     const known = state.data.groups.find((group) => same(group.data.name));
     const label = known && `${known.url}#this`;
     const chosen = form.getValues("labels");
     if (label) setLabels([...chosen.filter((item) => item !== label), label]);
     else if (!latestNew.current.some(same)) changeNewLabels([...latestNew.current, name]);
+    typeLabel("");
+    return true;
   };
   const title = person ? "Edit contact" : "New contact";
   const destination = person ? `/contacts/c/${encodeContactRef(bookUrl, person.url)}` : "/contacts";
-  const dirty = unsaved || form.formState.isDirty || picture !== undefined || newLabels.length > 0;
+  const dirty = handed !== undefined || form.formState.isDirty || picture !== undefined || newLabels.length > 0 || !!labelText.trim();
   const errors = form.formState.errors;
   const values = form.watch();
   const validation = schema.safeParse(values);
@@ -373,6 +394,13 @@ function ContactDraft({
   useEffect(() => warnBeforeLeaving(() => dirty && !submitted.current), [dirty]);
   const save = async (values: ContactFormValues) => {
     if (submitting.current) return;
+    // Keeping the keyboard open means the label field might never have blurred.
+    if (!addLabel()) {
+      formElement.current?.querySelector<HTMLInputElement>("#con-new-label")?.focus();
+      return;
+    }
+    const labels = [...form.getValues("labels")];
+    const creatingLabels = latestNew.current;
     submitting.current = true;
     let typed = JSON.stringify(form.getValues());
     const chosen = latestPicture.current;
@@ -385,42 +413,59 @@ function ContactDraft({
     try {
       if (chosen) {
         const stored = await mutations.savePhoto(chosen);
+        if (latestPicture.current !== chosen || !mounted.current || submitted.current) {
+          void mutations.discardPhoto(stored).catch(() => {});
+          if (mounted.current && !submitted.current)
+            form.setError("root", { message: "The photo changed. Save again to keep your changes." });
+          return;
+        }
         uploaded.current.add(stored);
         const unchanged = JSON.stringify(form.getValues()) === typed;
         data.photo = stored;
         // Saving again after a failure uses the photo that is already stored.
-        if (latestPicture.current === chosen) choosePicture(undefined);
+        choosePicture(undefined);
         moved.current.add("photo");
         setHeld((held) => [...held, { ...(held.at(-1) ?? defaults), photo: stored }]);
         form.setValue("photo", stored, { shouldDirty: true });
         if (unchanged) typed = JSON.stringify(form.getValues());
       }
-      if (person || added.current) {
+      if (person) {
         for (const field of FORM_FIELDS)
           if (form.formState.dirtyFields[field] || moved.current.has(field))
             for (const own of EDITED[field]) Object.assign(patch, { [own]: data[own] });
         Object.assign(patch, firstTypes(base.current, patch as Partial<ContactData>));
-        if (Object.keys(patch).length) {
-          await mutations.update(contactId, patch, base.current);
-          base.current = applyContactPatch(base.current, patch);
-          for (const field of formFields(Object.keys(patch) as (keyof ContactPatch)[]))
-            moved.current.add(field);
-        }
       } else {
         const { addresses: given, ...rest } = data;
         const created = applyContactPatch({ name: data.name }, rest);
         if (given.length) created.addresses = given;
         Object.assign(created, newTypes(created));
-        contactId = await mutations.create(created, url);
-        // Somewhere else only when the address book was found there meanwhile.
-        setUrl(contactId.replace(/#this$/, ""));
-        added.current = true;
-        base.current = created;
-        moved.current = new Set(FORM_FIELDS);
+        if (added.current) Object.assign(patch, contactEdits(base.current, created));
+        else {
+          try {
+            contactId = await mutations.create(created, url);
+          } catch (error) {
+            if (error instanceof EditConflictError && error.created) {
+              setUrl(error.created.url);
+              added.current = true;
+              base.current = error.created.base;
+              Object.assign(patch, created);
+            }
+            throw error;
+          }
+          // Somewhere else only when the address book was found there meanwhile.
+          setUrl(contactId.replace(/#this$/, ""));
+          added.current = true;
+          base.current = created;
+        }
+      }
+      if (Object.keys(patch).length) {
+        await mutations.update(contactId, patch, base.current);
+        base.current = applyContactPatch(base.current, patch);
+        for (const field of formFields(Object.keys(patch) as (keyof ContactPatch)[]))
+          moved.current.add(field);
       }
       problem = "The contact is saved, but its labels aren't. Try again.";
-      const labels = [...values.labels];
-      for (const name of latestNew.current) {
+      for (const name of creatingLabels) {
         const label = await mutations.createLabel(name);
         labels.push(label);
         const unchanged = JSON.stringify(form.getValues()) === typed;
@@ -436,7 +481,7 @@ function ContactDraft({
         else labelled.current.delete(label);
       }
       problem = "";
-      if (latestPicture.current || JSON.stringify(form.getValues()) !== typed)
+      if (latestPicture.current || pendingLabel.current || latestNew.current.length || JSON.stringify(form.getValues()) !== typed)
         problem = "Saved, except for what you changed since. Save again to keep that too.";
     } catch (error) {
       if (error instanceof EditConflictError) {
@@ -507,16 +552,24 @@ function ContactDraft({
     if (rows.websites.rest.length) websites.append([...rows.websites.rest], stay);
     return additions;
   };
-  const addPicture = (found: Blob | string) => {
-    if (latestPicture.current || form.getValues("photo").trim() || submitting.current) return false;
-    if (typeof found !== "string") choosePicture(found);
-    else
-      form.setValue("photo", found, {
-        shouldDirty: true,
-        shouldValidate: form.formState.isSubmitted,
-      });
+  const [profileLink, setProfileLink] = useState<string>();
+  const addPicture = (found: Blob | string, replacing = "") => {
+    if (latestPicture.current || form.getValues("photo").trim() !== replacing || submitting.current) return false;
+    if (typeof found === "string") setProfileLink(found);
+    else choosePicture(found);
+    form.setValue("photo", typeof found === "string" ? found : "", {
+      shouldDirty: true,
+      shouldValidate: form.formState.isSubmitted,
+    });
     return true;
   };
+  const profileFill = useProfileFill({
+    account,
+    initial: fill,
+    onFound: addDetails,
+    onPicture: addPicture,
+    photo: picture ? "" : values.photo,
+  });
   const input = (
     name:
       | "name"
@@ -595,6 +648,12 @@ function ContactDraft({
               ? `${errorCount} ${errorCount === 1 ? "field needs" : "fields need"} attention`
               : ""}
           </div>
+          {handed?.unreadablePhoto && <p>The photo in the code couldn't be read. You can choose another.</p>}
+          {!!handed?.labels?.length && (
+            <p>Check the labels from the code below before saving.
+              {handed.labels.some(isStarredName) && " Starred was left out. You can star this contact after saving."}
+            </p>
+          )}
           {input("name", "Full name")}
           {input("organization", "Organisation")}
           {input("jobTitle", "Job title")}
@@ -611,10 +670,11 @@ function ContactDraft({
               </Link>
             </p>
           )}
-          <ProfileFill account={account} once={fill} onFound={addDetails} onPicture={addPicture} />
+          {profileFill}
           <ContactPhotoField
             picture={picture}
             photo={values.photo}
+            preview={profileLink !== values.photo}
             onPicture={choosePicture}
             onRemove={() => {
               choosePicture(undefined);
@@ -625,7 +685,7 @@ function ContactDraft({
             }}
           >
             {!picture &&
-              !isStoredPhoto(bookUrl, values.photo) &&
+              (profileLink === values.photo || !isStoredPhoto(bookUrl, values.photo)) &&
               (linking || values.photo ? (
                 input(
                   "photo",
@@ -893,7 +953,7 @@ function ContactDraft({
                 ))}
               </div>
             )}
-            <NewLabelField onAdd={addLabel} />
+            <NewLabelField name={labelText} error={labelError} onChange={typeLabel} onAdd={addLabel} />
           </fieldset>
           <div className="con-form-actions" data-form-actions>
             {deleted ? (

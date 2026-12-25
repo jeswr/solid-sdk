@@ -10,6 +10,7 @@ import Link from "next/link";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { cleanName, type Profile, readProfile, shortWebId } from "@/lib/profile/display-name";
 import { usePodSessionState } from "@/lib/session/pod-session";
+import type { PodSession } from "@/lib/session/types";
 import { contactFormDefaults, phoneRegion, secureContactUrl } from "../lib/form-schema";
 import type { ContactData } from "../lib/model";
 import {
@@ -26,6 +27,7 @@ import {
   encodeContactRef,
   homeCountry,
 } from "../state/data";
+import { draftHandoff } from "../state/draft-handoff";
 import { profilePhoto } from "../state/profile-photo";
 import "./contact-profile.css";
 
@@ -96,13 +98,17 @@ function addsTo(contact: ContactData, details: ContactData) {
   return added.length > 0 || photo !== undefined;
 }
 
+const previews = draftHandoff<{ url: string; webId: string; details: ContactData }>();
+
 /** A name and account need not identify one card. Only the chosen card goes to the editor. */
 function ProfileTargets({
+  pod,
   webId,
   contactName,
   contactUrl,
   details,
 }: {
+  pod: PodSession;
   webId: string;
   contactName: string;
   contactUrl: string;
@@ -110,6 +116,7 @@ function ProfileTargets({
 }) {
   const { data, bookUrl } = useAddressBook();
   const [choosing, setChoosing] = useState(false);
+  const [previewId] = useState(() => crypto.randomUUID());
   const id = useId();
   const matches = data.people
     .filter((person) => person.data.webId === webId && person.data.name === contactName)
@@ -117,11 +124,15 @@ function ProfileTargets({
   // A refresh can remove the open card while its profile is being read.
   if (!matches.some(({ url }) => url === contactUrl) || !matches.some(({ more }) => more))
     return null;
-  const edit = (url: string) => `/contacts/c/${encodeContactRef(bookUrl, url)}/edit?fill=profile`;
+  const edit = (url: string) => ({
+    href: `/contacts/c/${encodeContactRef(bookUrl, url)}/edit?fill=profile&preview=${previewId}`,
+    prefetch: false,
+    onClick: () => previews.give(pod, { url, webId, details }, previewId),
+  });
   const action = "Add these to the contact";
   if (matches.length === 1)
     return (
-      <Link className="con-profile-add" href={edit(contactUrl)} prefetch={false}>
+      <Link className="con-profile-add" {...edit(contactUrl)}>
         {action}
       </Link>
     );
@@ -164,7 +175,7 @@ function ProfileTargets({
             return (
               <li key={url}>
                 {more ? (
-                  <Link href={edit(url)} prefetch={false}>
+                  <Link {...edit(url)}>
                     {label}
                   </Link>
                 ) : (
@@ -205,6 +216,9 @@ export function ContactProfile({
   // Each press is a new request for this WebID; another contact's request never carries over.
   const [request, setRequest] = useState<{ webId: string; count: number }>();
   const requested = request?.webId === webId ? request.count : 0;
+  const lookupButton = useRef<HTMLButtonElement>(null);
+  const resultCard = useRef<HTMLElement>(null);
+  const followFocus = useRef(false);
   useEffect(() => {
     setLookup({ status: "idle" });
     if (!pod || (!local && requested === 0)) return;
@@ -223,13 +237,22 @@ export function ContactProfile({
         }),
       )
       .then((result) => {
-        if (live) setLookup(result);
+        if (!live) return;
+        // The successful lookup removes its button. Leave focus alone if the person moved on.
+        followFocus.current = result.status === "found" && document.activeElement === lookupButton.current;
+        setLookup(result);
       });
     return () => {
       live = false;
     };
   }, [webId, pod, local, requested]);
   const found = lookup.status === "found" ? lookup.profile : undefined;
+  useEffect(() => {
+    if (found && followFocus.current && document.activeElement === document.body)
+      resultCard.current?.focus();
+    followFocus.current = false;
+  }, [found]);
+  const offer = pod && (!local || lookup.status === "forbidden" || requested > 0) && !found;
   return (
     <div className="con-profile">
       <a
@@ -245,10 +268,11 @@ export function ContactProfile({
           <span className="con-point-meta">{shortWebId(webId)}</span>
         </span>
       </a>
-      {lookup.status === "found" && (
-        <section className="con-profile-card" aria-label={`Public profile of ${contactName}`}>
+      {pod && lookup.status === "found" && (
+        <section ref={resultCard} tabIndex={-1} className="con-profile-card" aria-label={`Public profile of ${contactName}`}>
           <TypedView data={lookup.profile} />
           <ProfileTargets
+            pod={pod}
             webId={webId}
             contactName={contactName}
             contactUrl={contactUrl}
@@ -256,85 +280,110 @@ export function ContactProfile({
           />
         </section>
       )}
-      {pod && (!local || lookup.status === "forbidden" || requested > 0) && !found && (
-        <div className="con-profile-lookup">
+      <div className={offer ? "con-profile-lookup" : "sr-only"}>
+        {offer && (
           <Button
+            ref={lookupButton}
             variant="outline"
             size="sm"
-            disabled={lookup.status === "loading"}
-            onClick={() => setRequest({ webId, count: requested + 1 })}
+            aria-disabled={lookup.status === "loading"}
+            onClick={() => {
+              if (lookup.status !== "loading") setRequest({ webId, count: requested + 1 });
+            }}
             aria-label={`Show ${contactName}'s profile details`}
           >
             {lookup.status === "loading" ? "Loading…" : "Show profile details"}
           </Button>
-          <span role="status">
-            {lookup.status === "forbidden"
-              ? DENIED
-              : lookup.status === "missing"
-                ? `No public details found at ${shortWebId(webId)}.`
-                : lookup.status === "idle"
-                  ? `Asks ${shortWebId(webId)} for their role, email and phone.`
-                  : ""}
-          </span>
-        </div>
-      )}
+        )}
+        <span role="status">
+          {lookup.status === "forbidden" && DENIED}
+          {offer && lookup.status === "missing" && `No public details found at ${shortWebId(webId)}.`}
+          {offer && lookup.status === "idle" && `Asks ${shortWebId(webId)} for their role, email and phone.`}
+          {requested > 0 && lookup.status === "loading" && "Loading profile details…"}
+          {requested > 0 && found && `Profile details loaded for ${contactName}.`}
+        </span>
+      </div>
     </div>
   );
 }
 
 /**
- * The form's button that fills in what the account's public profile says. Reading a profile
- * contacts its site, so it is read only when asked: by the button, or `once` when the form was
- * opened for it.
+ * Keep the lookup and its result in the draft. Moving the form between the page and a
+ * side panel must never ask again or put back a field the person cleared.
  */
-export function ProfileFill({
+export function useProfileFill({
   account,
-  once,
+  initial,
+  photo: currentPhoto,
   onFound,
   onPicture,
 }: {
   /** The account address in the form, as typed so far. */
   account: string;
-  once: boolean;
+  initial: { url: string; previewId: string | null } | undefined;
+  photo: string;
   /** Adds the details to the form, and says what it added. */
   onFound(details: ContactData): Pick<ProfileAdditions, "added" | "photo">;
   /** Takes their picture, or its address when it can't be read. False when there is one by now. */
-  onPicture(picture: Blob | string): boolean;
+  onPicture(picture: Blob | string, replacing?: string): boolean;
 }) {
   const session = usePodSessionState();
   const pod = session.status === "ready" ? session.session : undefined;
   // Editing an account and putting it back still cancels the first request.
   const target = useMemo(() => ({ pod, account }), [pod, account]);
-  const [said, setSaid] = useState<{ target: typeof target; text: string; busy: boolean }>();
+  const [said, setSaid] = useState<{ target: typeof target; text: string; busy: boolean; link?: string | undefined }>();
   const latest = useRef({ target, onFound, onPicture });
   latest.current = { target, onFound, onPicture };
   // The latest press. An answer to an earlier one, or after the form was left, counts for nothing.
   const turn = useRef(0);
   const shown = said?.target === target ? said : undefined;
-  const fill = async () => {
+  const link = shown?.link === currentPhoto ? shown.link : undefined;
+  const fill = async (request?: { link: string } | typeof initial) => {
     if (!pod || shown?.busy || !secureContactUrl(account)) return;
     turn.current += 1;
     const mine = turn.current;
     const host = shortWebId(account);
-    const say = (text: string, busy = false) => {
+    const say = (text: string, busy = false, link?: string) => {
       if (turn.current === mine && latest.current.target === target)
-        setSaid({ target, text, busy });
+        setSaid({ target, text, busy, link });
     };
     const wanted = () =>
       turn.current === mine && latest.current.target === target && pod.active?.() !== false;
-    say(`Reading their profile at ${host}…`, true);
-    let details: ContactData;
-    try {
-      const profile = await readProfile(pod, account);
-      if (!profile.described) throw new Error("The document says nothing about this account");
-      details = profileContact(account, profile.dataset);
-    } catch (error) {
-      say(
-        classifyError(error) === "forbidden"
-          ? DENIED
-          : `No public profile could be read at ${host}.`,
-      );
+    if (request && "link" in request) {
+      const getPhoto = request.link;
+      say(`Getting their photo from ${shortWebId(getPhoto)}…`, true, getPhoto);
+      let problem = "Could not get their photo.";
+      const picture = await profilePhoto(pod, getPhoto, () => {
+        problem = "You don't have access to their photo.";
+      });
+      if (!wanted()) return;
+      if (!picture) say(`${problem} Kept a link to their photo.`, false, getPhoto);
+      else say(latest.current.onPicture(picture, getPhoto) ? "Added their photo. Check it, then save." : "");
       return;
+    }
+    let details: ContactData;
+    if (request && request.previewId !== null) {
+      const preview = previews.read(pod, request.previewId);
+      previews.clear(pod, request.previewId);
+      if (!preview || preview.url !== request.url || preview.webId !== account) {
+        say("Those profile details are no longer available. You can check the profile again.");
+        return;
+      }
+      details = preview.details;
+    } else {
+      say(`Reading their profile at ${host}…`, true);
+      try {
+        const profile = await readProfile(pod, account);
+        if (!profile.described) throw new Error("The document says nothing about this account");
+        details = profileContact(account, profile.dataset);
+      } catch (error) {
+        say(
+          classifyError(error) === "forbidden"
+            ? DENIED
+            : `No public profile could be read at ${host}.`,
+        );
+        return;
+      }
     }
     if (!wanted()) {
       say("");
@@ -343,7 +392,14 @@ export function ProfileFill({
     const { added, photo } = latest.current.onFound(details);
     const words = [...added];
     let notice = "";
-    if (photo) {
+    let offer = link;
+    // The person agreed to ask the profile site. A link to a different site needs its own choice.
+    if (photo && new URL(photo).origin !== new URL(account).origin) {
+      if (latest.current.onPicture(photo)) {
+        words.push("a link to their photo");
+        offer = photo;
+      }
+    } else if (photo) {
       say(
         `${words.length ? `Filled in ${listed(words)} from ${host}. ` : ""}Getting their photo…`,
         true,
@@ -361,16 +417,16 @@ export function ProfileFill({
     const summary = words.length
       ? `Filled in ${listed(words)} from ${host}. Check it, then save.`
       : `Their profile at ${host} says nothing that isn't here already.`;
-    say(notice + summary);
+    say(notice + summary, false, offer);
   };
   const latestFill = useRef(fill);
   latestFill.current = fill;
-  const start = useRef(once);
+  const start = useRef({ initial, target });
   useEffect(() => {
     // A moment later, so that React's rehearsal of effects in development doesn't ask twice.
     const timer = setTimeout(() => {
-      if (start.current) void latestFill.current();
-      start.current = false;
+      const { initial, target } = start.current;
+      if (initial && latest.current.target === target) void latestFill.current(initial);
     });
     return () => {
       clearTimeout(timer);
@@ -399,6 +455,11 @@ export function ProfileFill({
         </>
       )}
       <p role="status">{shown?.text}</p>
+      {link && (
+        <Button type="button" variant="outline" size="sm" aria-disabled={shown?.busy} onClick={() => void fill({ link })}>
+          Get photo from {shortWebId(link)}
+        </Button>
+      )}
     </div>
   );
 }

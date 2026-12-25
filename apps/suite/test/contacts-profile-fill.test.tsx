@@ -16,6 +16,8 @@ const env = vi.hoisted(() => ({
   create: vi.fn(),
   update: vi.fn(),
   savePhoto: vi.fn(),
+  discardPhoto: vi.fn(),
+  previewPhoto: vi.fn(),
 }));
 vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(env.params),
@@ -47,7 +49,8 @@ vi.mock("../src/apps/contacts/state/contacts-context", () => {
       create: env.create,
       update: env.update,
       savePhoto: env.savePhoto,
-      discardPhoto: async () => {},
+      discardPhoto: env.discardPhoto,
+      photos: { subscribe: env.previewPhoto, get: () => undefined },
     }),
   };
 });
@@ -298,6 +301,8 @@ beforeEach(() => {
   env.create.mockReset().mockImplementation(async (_data, url: string) => `${url}#this`);
   env.update.mockReset().mockResolvedValue(undefined);
   env.savePhoto.mockReset().mockResolvedValue("https://pod.example/contacts/photos/1.png");
+  env.discardPhoto.mockReset().mockResolvedValue(undefined);
+  env.previewPhoto.mockReset().mockReturnValue(() => {});
   clearScanned(session());
 });
 
@@ -451,6 +456,39 @@ describe("Fill in from their profile, in the form", () => {
     await unmount();
     await act(() => later.resolve(turtle(PROFILE)));
   });
+  it.each(["", "https://mine.example/new.png"])("keeps the change to ‘%s’ while a profile photo is uploading", async (replacement) => {
+    const dataset = new Store();
+    new Contact(ME, dataset, DataFactory).photo = "https://bob.example/bob.png";
+    publicFetch
+      .mockResolvedValueOnce(new Response(await serialize([...dataset]), { headers: { "content-type": "text/turtle" } }))
+      .mockResolvedValueOnce(new Response(PIXEL));
+    const upload = deferred<string>();
+    env.savePhoto.mockReturnValueOnce(upload.promise);
+    const { host } = await newContact();
+    await type(host, "name", "Bob");
+    await click(button(host, FILL) as Element);
+    await settle(() => expect(button(host, "Remove photo")).toBeDefined());
+    await click(button(host, "Save contact") as Element);
+    await settle(() => expect(env.savePhoto).toHaveBeenCalledOnce());
+    await click(button(host, "Remove photo") as Element);
+    if (replacement) {
+      await click(button(host, "Use a link to a photo") as Element);
+      await type(host, "photo", replacement);
+    }
+    const obsolete = "https://pod.example/contacts/photos/old.png";
+    await act(() => upload.resolve(obsolete));
+    expect(env.create).not.toHaveBeenCalled();
+    expect(env.update).not.toHaveBeenCalled();
+    expect(env.replace).not.toHaveBeenCalled();
+    expect(env.discardPhoto).toHaveBeenCalledExactlyOnceWith(obsolete);
+    expect(host.querySelector('[data-form-actions] [role="alert"]')?.textContent).toContain("Save again");
+    expect(value(host, "photo") ?? "").toBe(replacement);
+    await click(button(host, "Save contact") as Element);
+    await settle(() => expect(env.create).toHaveBeenCalledOnce());
+    expect(env.create.mock.calls[0]?.[0].photo).toBe(replacement || undefined);
+    expect(env.savePhoto).toHaveBeenCalledOnce();
+    expect(env.replace).toHaveBeenCalledOnce();
+  });
   it("stores their picture with the contact", async () => {
     publicFetch.mockImplementation(async (input) =>
       String(input).endsWith("bob.png")
@@ -493,10 +531,74 @@ describe("Fill in from their profile, in the form", () => {
     const { host } = await newContact();
     await type(host, "name", "My name for Bob");
     await click(button(host, FILL) as Element);
+    await settle(() => expect(value(host, "photo")).toBe(person.photo));
+    expect(publicFetch).toHaveBeenCalledTimes(1);
+    expect(status(host)).toContain("a link to their photo");
+    await click(button(host, "Get photo from images.example") as Element);
     await settle(() => expect(status(host)).toContain("You don't have access to their photo."));
     expect(status(host)).toContain("a link to their photo");
     expect(value(host, "photo")).toBe(person.photo);
     expect(value(host, "name")).toBe("My name for Bob");
+    expect(env.savePhoto).not.toHaveBeenCalled();
+  });
+  async function fillWithLink(url: string) {
+    const dataset = new Store();
+    const person = new Contact(ME, dataset, DataFactory);
+    person.name = "Bob";
+    person.photo = url;
+    publicFetch.mockResolvedValueOnce(
+      new Response(await serialize([...dataset]), { headers: { "content-type": "text/turtle" } }),
+    );
+    const { host } = await newContact();
+    await click(button(host, FILL) as Element);
+    await settle(() => expect(value(host, "photo")).toBe(url));
+    expect(publicFetch).toHaveBeenCalledTimes(1);
+    expect(ownFetch).not.toHaveBeenCalled();
+    expect(env.previewPhoto).not.toHaveBeenCalled();
+    return host;
+  }
+  it.each(["images.example", "bob.example:8443", "pod.example"])(
+    "keeps a link to %s without fetching or previewing it before Save",
+    async (site) => {
+      const url = `https://${site}/face.png`;
+      const host = await fillWithLink(url);
+      expect(button(host, `Get photo from ${site}`)).toBeDefined();
+      await click(button(host, "Save contact") as Element);
+      await settle(() => expect(env.create).toHaveBeenCalled());
+      expect(env.create.mock.calls[0]?.[0].photo).toBe(url);
+      expect(env.savePhoto).not.toHaveBeenCalled();
+      expect(publicFetch).toHaveBeenCalledTimes(1);
+      expect(ownFetch).not.toHaveBeenCalled();
+    },
+  );
+  it("asks the named photo site only after a click and stores the picture instead of the link", async () => {
+    const url = "https://images.example/bob.png";
+    const host = await fillWithLink(url);
+    publicFetch.mockResolvedValueOnce(new Response(PIXEL));
+    await click(button(host, "Get photo from images.example") as Element);
+    await settle(() => expect(field(host, "photo")).toBeNull());
+    expect(publicFetch.mock.calls[1]).toEqual([url, expect.objectContaining({
+      credentials: "omit", redirect: "error", referrerPolicy: "no-referrer",
+    })]);
+    await click(button(host, "Save contact") as Element);
+    await settle(() => expect(env.create).toHaveBeenCalled());
+    expect(env.savePhoto).toHaveBeenCalledTimes(1);
+    expect(env.create.mock.calls[0]?.[0].photo).toBe("https://pod.example/contacts/photos/1.png");
+  });
+  it("withdraws the offer if the link changes, even while fetching", async () => {
+    const host = await fillWithLink("https://images.example/bob.png");
+    const pending = deferred<Response>();
+    publicFetch.mockReturnValueOnce(pending.promise);
+    await click(button(host, "Get photo from images.example") as Element);
+    const replacement = "https://mine.example/p.png";
+    await type(host, "photo", replacement);
+    expect(button(host, "Get photo from images.example")).toBeUndefined();
+    await act(() => pending.resolve(new Response(PIXEL)));
+    await settle(() => expect(status(host)).not.toContain("Getting"));
+    expect(value(host, "photo")).toBe(replacement);
+    await click(button(host, "Save contact") as Element);
+    await settle(() => expect(env.create).toHaveBeenCalled());
+    expect(env.create.mock.calls[0]?.[0].photo).toBe(replacement);
     expect(env.savePhoto).not.toHaveBeenCalled();
   });
   it("leaves out a picture that comes after the account was changed, or a photo was chosen", async () => {
@@ -542,6 +644,35 @@ describe("Fill in from their profile, in the form", () => {
     });
     expect(patch).not.toHaveProperty("name");
   });
+  it("keeps a cleared organisation and the result message across the 1024px layout change", async () => {
+    const listeners = new Set<() => void>();
+    let wide = false;
+    vi.stubGlobal("DocumentFragment", window.DocumentFragment);
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      get matches() { return wide && query === "(min-width: 1024px)"; },
+      addEventListener: (_: string, run: () => void) => listeners.add(run),
+      removeEventListener: (_: string, run: () => void) => listeners.delete(run),
+    }));
+    env.params = "fill=profile";
+    env.contact = { url: "https://pod.example/contacts/people/bob.ttl", data: { name: "Bob", webId: ME } };
+    const { host } = await mount(h(StrictMode, null, h(ContactEditor, { contactRef: "bob" })));
+    await settle(() => expect(value(host, "organization")).toBe("Meadow Works"));
+    const summary = status(host);
+    expect(summary).toContain("Filled in organisation");
+    await type(host, "organization", "");
+    for (const next of [true, false]) {
+      await act(() => {
+        wide = next;
+        for (const run of [...listeners]) run();
+      });
+      const form = document.querySelector(wide ? ".con-form-sheet" : ".con-form-page") as HTMLElement;
+      expect(form).not.toBeNull();
+      await settle(() => expect(status(form)).toBe(summary));
+      expect(value(form, "organization")).toBe("");
+      expect(value(form, "emails.0.value")).toBe("bob@meadow.example");
+      expect(publicFetch).toHaveBeenCalledTimes(1);
+    }
+  });
 });
 
 describe("Add these to the contact, on the card", () => {
@@ -560,10 +691,51 @@ describe("Add these to the contact, on the card", () => {
     await settle(() => expect(view.host.querySelector(".con-profile-card")).not.toBeNull());
     return view.host.querySelector(".con-profile-add");
   };
+  async function follow(link: HTMLAnchorElement) {
+    link.addEventListener("click", (event) => event.preventDefault(), { once: true });
+    await act(() => link.click());
+    env.params = link.search;
+  }
+  it("adds the preview once, even if the public profile now says something else", async () => {
+    const link = await card({ name: "Bob Meadow", webId: ME }) as HTMLAnchorElement;
+    expect(link.closest("section")?.textContent).toContain("Meadow Works");
+    const changed = new Store();
+    new Contact(ME, changed, DataFactory).organization = "Replaced on the server";
+    publicFetch.mockResolvedValueOnce(
+      new Response(await serialize([...changed]), { headers: { "content-type": "text/turtle" } }),
+    );
+    await follow(link);
+    const editor = () => h(StrictMode, null, h(ContactEditor, { contactRef: "bob" }));
+    const first = await mount(editor());
+    await settle(() => expect(status(first.host)).toContain("Filled in"));
+    expect(value(first.host, "organization")).toBe("Meadow Works");
+    expect(publicFetch).toHaveBeenCalledTimes(1);
+    await first.unmount();
+    const again = await mount(editor());
+    await settle(() => expect(status(again.host)).toContain("no longer available"));
+    expect(value(again.host, "organization")).toBe("");
+    expect(publicFetch).toHaveBeenCalledTimes(1);
+    await click(button(again.host, FILL) as Element);
+    await settle(() => expect(value(again.host, "organization")).toBe("Replaced on the server"));
+    expect(publicFetch).toHaveBeenCalledTimes(2);
+  });
+  it.each(["url", "account", "session"])("doesn't give a preview to a different %s", async (changed) => {
+    const link = await card({ name: "Bob Meadow", webId: ME }) as HTMLAnchorElement;
+    await follow(link);
+    env.contact = {
+      url: changed === "url" ? second.url : "https://pod.example/contacts/people/bob.ttl",
+      data: { name: "Bob Meadow", webId: changed === "account" ? "https://new.example/#me" : ME },
+    };
+    if (changed === "session") env.session = { ...env.session };
+    const { host } = await mount(h(ContactEditor, { contactRef: "bob" }));
+    await settle(() => expect(status(host)).toContain("no longer available"));
+    expect(value(host, "organization")).toBe("");
+    expect(publicFetch).toHaveBeenCalledTimes(1);
+  });
   it("opens the form to fill in what the contact lacks", async () => {
     const link = await card({ name: "Bob Meadow", webId: ME });
     expect(link?.textContent).toBe("Add these to the contact");
-    expect(link?.getAttribute("href")).toMatch(/^\/contacts\/c\/[^/]+\/edit\?fill=profile$/);
+    expect(link?.getAttribute("href")).toMatch(/^\/contacts\/c\/[^/]+\/edit\?fill=profile&preview=[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/);
     expect(link?.getAttribute("data-prefetch")).toBe("off");
   });
   it("offers a profile with just a website, address, birthday and photo without fetching the photo", async () => {
@@ -640,11 +812,12 @@ describe("Add these to the contact, on the card", () => {
     expect(choices.hidden).toBe(true);
     await click(add);
     const target = links[1] as HTMLAnchorElement;
-    env.params = target.search;
+    await follow(target);
     env.contact = second;
     env.others = [];
     const { host } = await mount(h(ContactEditor, { contactRef: ref(target) }));
     await settle(() => expect(value(host, "emails.1.value")).toBe("bob@meadow.example"));
+    expect(publicFetch).toHaveBeenCalledTimes(1);
     expect(value(host, "emails.0.value")).toBe("work@example.org");
     await click(button(host, "Save contact") as Element);
     await settle(() => expect(env.update).toHaveBeenCalledTimes(1));
@@ -688,6 +861,46 @@ describe("Add these to the contact, on the card", () => {
     await click(button(host, "Show profile details") as Element);
     await settle(() => expect(host.textContent).toContain("Meadow Works"));
   });
+  it.each([true, false])("keeps a live status and follows focus only if it stayed on the lookup button (%s)", async (stay) => {
+    const response = deferred<Response>();
+    publicFetch.mockReturnValueOnce(response.promise);
+    const { host } = await mount(h(ContactProfile, {
+      contactName: "Bob Meadow", contactUrl: second.url, webId: ME, onOpen: vi.fn(),
+    }));
+    const lookup = button(host, "Show profile details") as HTMLButtonElement;
+    const open = host.querySelector("a") as HTMLAnchorElement;
+    const live = host.querySelector('[role="status"]') as HTMLElement;
+    lookup.focus();
+    await click(lookup);
+    expect(document.activeElement).toBe(lookup);
+    if (!stay) open.focus();
+    const waiting = live.textContent;
+    await act(() => response.resolve(turtle(PROFILE)));
+    await settle(() => expect(host.querySelector(".con-profile-card")).not.toBeNull());
+    const result = host.querySelector(".con-profile-card");
+    expect(document.activeElement).toBe(stay ? result : open);
+    expect(host.querySelector('[role="status"]')).toBe(live);
+    expect(live.textContent).toBe("Profile details loaded for Bob Meadow.");
+    expect(waiting).toContain("Loading");
+    expect(button(host, "Show profile details")).toBeUndefined();
+  });
+  it("ignores repeated lookup presses and keeps focus on a refusal", async () => {
+    const response = deferred<Response>();
+    publicFetch.mockReturnValue(response.promise);
+    const { host } = await mount(h(ContactProfile, {
+      contactName: "Bob Meadow", contactUrl: second.url, webId: ME, onOpen: vi.fn(),
+    }));
+    const lookup = button(host, "Show profile details") as HTMLButtonElement;
+    lookup.focus();
+    await click(lookup);
+    await click(lookup);
+    expect(publicFetch).toHaveBeenCalledTimes(1);
+    expect(lookup.getAttribute("aria-disabled")).toBe("true");
+    await act(() => response.resolve(new Response(null, { status: 403 })));
+    await settle(() => expect(host.textContent).toContain("You don't have access"));
+    expect(document.activeElement).toBe(lookup);
+    expect(lookup.getAttribute("aria-disabled")).not.toBe("true");
+  });
   it("isn't there when the contact has it all, or isn't in the address book", async () => {
     expect(
       await card({
@@ -706,40 +919,85 @@ describe("Add these to the contact, on the card", () => {
 });
 
 describe("a contact read from a code", () => {
-  const details = { name: "Petra Lane", emails: ["mailto:petra@example.org"] };
+  const details = { data: { name: "Petra Lane", emails: ["mailto:petra@example.org"] } };
+  it.each(["", "scan=another", "name=Brendan&email=brendan%40example.org"])(
+    "never carries an interrupted scan into a different new contact link (%s)",
+    async (params) => {
+      const id = handScanned(session(), details);
+      env.params = params;
+      const { host } = await mount(h(ContactEditor));
+      expect(value(host, "name")).toBe(params.startsWith("name") ? "Brendan" : "");
+      expect(value(host, "emails.0.value")).toBe(params.startsWith("name") ? "brendan@example.org" : "");
+      expect(scanned(session(), id)).toBe(details);
+    },
+  );
+  it("lets only one new contact read the scan even if the link is opened twice", async () => {
+    const id = handScanned(session(), details);
+    env.params = `scan=${id}`;
+    const first = await mount(h(StrictMode, null, h(ContactEditor)));
+    const second = await mount(h(ContactEditor));
+    expect(value(first.host, "name")).toBe("Petra Lane");
+    expect(value(second.host, "name")).toBe("");
+    env.params = "name=Brendan";
+    await first.render(h(StrictMode, null, h(ContactEditor)));
+    expect(value(first.host, "name")).toBe("Brendan");
+  });
+  it("expires abandoned links, including when background timers are paused", () => {
+    vi.useFakeTimers();
+    try {
+      const id = handScanned(session(), details);
+      const next = handScanned(session(), details);
+      expect(scanned(session(), next)).toBe(details);
+      expect(scanned(session(), id)).toBeUndefined();
+      vi.setSystemTime(Date.now() + 300_000);
+      expect(scanned(session(), next)).toBeUndefined();
+      const last = handScanned(session(), details);
+      vi.advanceTimersByTime(300_000);
+      expect(scanned(session(), last)).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it("keeps a scan out of a different session, even for the same account", async () => {
     const first = session();
-    handScanned(first, details);
+    const id = handScanned(first, details);
+    env.params = `scan=${id}`;
     env.session = { ...env.session };
     const { host } = await mount(h(ContactEditor));
     expect(value(host, "name")).toBe("");
     expect(value(host, "emails.0.value")).toBe("");
-    expect(scanned(session())).toBeUndefined();
-    expect(scanned(first)).toBe(details);
+    expect(scanned(session(), id)).toBeUndefined();
+    expect(scanned(first, id)).toBe(details);
   });
   it("leaves a newer scan in place when the previous form closes", async () => {
-    handScanned(session(), details);
+    const id = handScanned(session(), details);
+    env.params = `scan=${id}`;
     const view = await mount(h(ContactEditor));
-    const next = { name: "New contact" };
-    handScanned(session(), next);
+    const next = { data: { name: "New contact" } };
+    const newer = handScanned(session(), next);
+    clearScanned(session(), id);
     await view.unmount();
     await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
-    expect(scanned(session())).toBe(next);
+    expect(scanned(session(), newer)).toBe(next);
   });
   it("starts a new contact that can be saved at once", async () => {
-    handScanned(session(), details);
+    const id = handScanned(session(), details);
+    env.params = `scan=${id}`;
+    expect(scanned(session(), id)).toBe(details);
     const { host, unmount } = await mount(h(StrictMode, null, h(ContactEditor)));
     expect(value(host, "name")).toBe("Petra Lane");
     expect(value(host, "emails.0.value")).toBe("petra@example.org");
-    await settle(() => expect(scanned(session())).toBe(details));
+    await settle(() => expect(scanned(session(), id)).toBeUndefined());
+    expect(value(host, "name")).toBe("Petra Lane");
     await click(button(host, "Save contact") as Element);
     await settle(() => expect(env.create).toHaveBeenCalled());
-    expect(env.create.mock.calls[0]?.[0]).toMatchObject(details);
+    expect(env.create.mock.calls[0]?.[0]).toMatchObject(details.data);
     await unmount();
-    await settle(() => expect(scanned(session())).toBeUndefined());
+    await settle(() => expect(scanned(session(), id)).toBeUndefined());
   });
   it("is warned about on leaving, and doesn't come back for the next new contact", async () => {
-    handScanned(session(), details);
+    const id = handScanned(session(), details);
+    env.params = `scan=${id}`;
     const view = await mount(h(ContactEditor));
     await click(button(view.host, "Cancel") as Element);
     expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain(
@@ -747,16 +1005,17 @@ describe("a contact read from a code", () => {
     );
     expect(env.replace).not.toHaveBeenCalled();
     await view.unmount();
-    await settle(() => expect(scanned(session())).toBeUndefined());
+    await settle(() => expect(scanned(session(), id)).toBeUndefined());
     const { host } = await mount(h(ContactEditor));
     expect(value(host, "name")).toBe("");
   });
   it("isn't put into a contact that is being edited", async () => {
-    handScanned(session(), details);
+    const id = handScanned(session(), details);
+    env.params = `scan=${id}`;
     env.contact = { url: "https://pod.example/contacts/people/bob.ttl", data: { name: "Bob" } };
     const { host } = await mount(h(ContactEditor, { contactRef: "bob" }));
     expect(value(host, "name")).toBe("Bob");
-    expect(scanned(session())).toBe(details);
+    expect(scanned(session(), id)).toBe(details);
   });
 });
 

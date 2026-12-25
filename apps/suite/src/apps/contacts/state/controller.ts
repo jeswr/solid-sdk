@@ -3,8 +3,10 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { isWithinPodScope } from "@jeswr/guarded-fetch";
+import { classifyError } from "@jeswr/suite-sdk/errors";
 import { Container } from "@solid/object";
 import { DataFactory, Store } from "n3";
 import { isomorphic } from "rdf-isomorphic";
@@ -87,6 +89,7 @@ import {
   type ContactsOutbox,
   changedSince,
   conflictingFields,
+  contactEdits,
   contactOf,
   editConflicts,
   type Field,
@@ -217,6 +220,8 @@ export class EditConflictError extends Error {
     readonly fields: readonly Field[],
     /** The contact as it is now. */
     readonly current: ContactData,
+    /** A previous add was confirmed. The open form can continue as an edit. */
+    readonly created?: { url: string; base: ContactData },
   ) {
     super("This contact was changed elsewhere while you were editing it.");
     this.name = "EditConflictError";
@@ -434,6 +439,8 @@ export class ContactsController {
   private released: string[] = [];
   private baseline = empty();
   private pending: Mutation[] = [];
+  /** Recovery can finish an add and remove its journal entry while its form is still open. */
+  private interruptedAdds = new Map<string, ContactData>();
   private listeners = new Set<() => void>();
   private generation = 0;
   private refreshQueued = false;
@@ -1527,7 +1534,19 @@ export class ContactsController {
         validateContact(data);
         return outbox.queueCreate(url, data);
       }).then(() => `${url}#this`);
-    return this.mutate(this.creation(data, url)).then(() => `${url}#this`);
+    const submitted = this.interruptedAdds.get(url);
+    return this.mutate(this.creation(data, url, submitted)).then(
+      () => {
+        this.interruptedAdds.delete(url);
+        return `${url}#this`;
+      },
+      (error: unknown) => {
+        if (error instanceof EditConflictError || error instanceof IntentRefusedError)
+          this.interruptedAdds.delete(url);
+        else this.interruptedAdds.set(url, submitted ?? data);
+        throw error;
+      },
+    );
   }
   /**
    * Add several contacts (an import) as one change: shown at once, written in batches of several
@@ -1718,12 +1737,19 @@ export class ContactsController {
    * Add `data` at `url`. Tried again after a failure, perhaps with details changed since, it
    * finishes what the earlier attempt began and then brings the contact up to date.
    */
-  private creation(data: ContactData, url: string): Mutation {
+  private creation(data: ContactData, url: string, submitted?: ContactData): Mutation {
     const person = { url, etag: null, dataset: new Store(), data };
     const wanted = storedContact(data);
-    const others = (people: ContactsData["people"]) => people.filter((p) => p.url !== url);
+    const edits = submitted && contactEdits(submitted, data);
     return {
-      apply: (current) => ({ ...current, people: [...others(current.people), person] }),
+      apply: (current) => ({
+        ...current,
+        people: current.people.some((p) => p.url === url)
+          ? current.people.map((p) =>
+              p.url === url && edits ? { ...p, data: applyContactPatch(p.data, edits) } : p,
+            )
+          : [...current.people, person],
+      }),
       landed: (current) =>
         current.people.some((p) => p.url === url && !changedSince(wanted, p.data).length),
       write: async (current) => {
@@ -1742,13 +1768,25 @@ export class ContactsController {
               });
             },
           );
-        if (!current.people.some((p) => p.url === url)) await add();
+        const pending = current.people.some((p) => p.url === url) ? undefined : await add();
         if (fresh) return;
-        const saved = await absentOr(() => this.model.loadContact(url));
+        const saved = await absentOr(() => this.live.loadContact(url));
         // An add that was discarded and never reached the pod ends without adding anything.
         if (!saved) await add();
-        else if (changedSince(wanted, saved.data).length)
-          await this.model.updateContact(book, saved, data);
+        else {
+          // The first submit, not a later refresh, is what the person actually saw.
+          const base = submitted ?? (pending?.person && (await openDocument(pending.person)).data);
+          if (!base) return;
+          const patch = edits ?? contactEdits(base, data);
+          const fields = editConflicts(patch, base, saved.data);
+          this.touched.add(url);
+          if (fields.length) throw new EditConflictError(fields, saved.data, { url, base });
+          if (changedSince(wanted, saved.data).some((field) => field in patch)) {
+            const next = applyContactPatch(saved.data, patch);
+            if (next.photo !== saved.data.photo) this.release(saved.data.photo);
+            await this.model.updateContact(book, saved, next);
+          }
+        }
       },
     };
   }
@@ -2502,11 +2540,13 @@ export class ContactsController {
     if (offline) throw offline;
     if (this.needsBook()) await this.firstBook();
     let moved = 0;
-    let failed = 0;
-    // One source at a time: successful entries disappear, failures remain available for retry.
+    const unconfirmed: { id: string; copy: SavedDocument | undefined; error: unknown }[] = [];
     for (const source of this.current.data.flat) {
+      let copy: SavedDocument | undefined;
       try {
         await this.mutate({
+          // A lost response can be resolved by replay. Report only after checking both places.
+          quiet: true,
           apply: (data) => data,
           write: async (data) => {
             const book = this.book(data);
@@ -2528,6 +2568,10 @@ export class ContactsController {
                   source: await saveDocument(original),
                 });
               },
+              undefined,
+              (intent) => {
+                copy = intent.person;
+              },
             );
             this.baseline = {
               ...this.baseline,
@@ -2536,11 +2580,33 @@ export class ContactsController {
           },
         });
         moved++;
-      } catch {
-        failed++;
+      } catch (error) {
+        unconfirmed.push({ id: source.id, copy, error });
       }
     }
     await this.refresh();
+    let failed = 0;
+    for (const { id, copy, error } of unconfirmed) {
+      // A fresh, indexed copy with the intended contents and a 404 for the original.
+      const saved = copy && this.baseline.people.find((person) => person.url === copy.url);
+      if (copy && saved && !this.offline && this.loadError === undefined) {
+        try {
+          if (isomorphic([...saved.dataset], [...(await openDocument(copy)).dataset]) &&
+            !(await absentOr(() => this.live.loadFlatContacts(id)))) {
+            moved++;
+            continue;
+          }
+        } catch (checkError) {
+          if (classifyError(checkError) === "forbidden")
+            this.onError("You don't have access to check the original contact.");
+        }
+      }
+      failed++;
+      if (classifyError(error) === "forbidden")
+        this.onError("You don't have access to move this contact.");
+      else if (privacyRefusal(error) || refusalReason(error) || error instanceof IntentRefusedError || error instanceof IntentConflictError)
+        this.onError(writeMessage(error));
+    }
     return { moved, failed };
   }
 }

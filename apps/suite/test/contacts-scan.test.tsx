@@ -12,11 +12,18 @@ const env = vi.hoisted(() => ({
   book: {} as Record<string, unknown>,
   read: vi.fn(),
   open: vi.fn(),
+  create: vi.fn(async (_data: unknown, url: string) => `${url}#this`),
+  createLabel: vi.fn(async (name: string) => `https://pod.example/contacts/groups/${name}.ttl#this`),
+  setLabel: vi.fn(),
+  savePhoto: vi.fn(async (_blob: Blob) => "https://pod.example/contacts/photos/stored.png"),
 }));
 vi.mock("@/lib/session/pod-session", () => ({
   usePodSessionState: () => ({ status: "ready", session }),
 }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: env.replace }) }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace: env.replace }),
+  useSearchParams: () => new URLSearchParams(env.replace.mock.calls[0]?.[0]?.split("?")[1]),
+}));
 vi.mock("next/link", () => ({
   default: ({ href, children }: { href: string; children: ReactNode }) => (
     <a href={href}>{children}</a>
@@ -28,15 +35,20 @@ vi.mock("@/apps/wallet/lib/code-picture", () => ({
   pixelsOfPhoto: env.open,
   freeCanvas: () => {},
 }));
-vi.mock("../src/apps/contacts/state/contacts-context", () => ({ useAddressBook: () => env.book }));
+vi.mock("../src/apps/contacts/state/contacts-context", () => ({
+  useAddressBook: () => env.book,
+  useContact: () => env.book,
+  useContactMutations: () => ({ ...env, addressBookUrl: "https://pod.example/contacts/book.ttl" }),
+}));
 vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<Record<string, unknown>>()),
   toast: vi.fn(),
 }));
 
 import { toast } from "@jeswr/suite-ui";
+import { ContactEditor } from "../src/apps/contacts/components/contact-form";
 import { ContactScan } from "../src/apps/contacts/components/contact-scan";
-import { clearScanned, scanned } from "../src/apps/contacts/state/scanned";
+import { clearScanned, handScanned, scanned } from "../src/apps/contacts/state/scanned";
 
 const BOOK = "https://pod.example/contacts/";
 const session: PodSession = {
@@ -53,12 +65,14 @@ const ready = (...people: object[]) => ({
   bookUrl: `${BOOK}book.ttl`,
   data: {
     people: people.map((data, index) => ({ url: `${BOOK}people/${index}/index.ttl`, data })),
+    groups: [{ url: `${BOOK}groups/family.ttl`, data: { name: "Family" } }],
   },
 });
 const holds = (content: string): Found => ({ state: "found", code: `qrCode:${content}` });
 let view: Awaited<ReturnType<typeof mount>>;
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.stubGlobal("HTMLFormElement", window.HTMLFormElement);
   clearScanned(session);
   env.book = ready();
   env.wide = false;
@@ -107,10 +121,12 @@ const says = (text: string) =>
     await act(async () => {});
     expect(document.body.textContent).toContain(text);
   });
+const scanUrl = /^\/contacts\/new\?scan=([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/;
+const scanId = () => scanUrl.exec(env.replace.mock.calls[0]?.[0])?.[1] ?? "";
 const handedOver = () =>
   vi.waitFor(async () => {
     await act(async () => {});
-    expect(env.replace).toHaveBeenCalledWith("/contacts/new");
+    expect(env.replace).toHaveBeenCalledWith(expect.stringMatching(scanUrl));
   });
 /** A camera that is allowed. */
 function camera() {
@@ -130,7 +146,7 @@ it.each([false, true])("fills in a new contact from a photo (wide: %s)", async (
   env.read.mockResolvedValue(holds("MECARD:N:Fern,Ada;EMAIL:ada@example.org;;"));
   await choose();
   await handedOver();
-  expect(scanned(session)).toMatchObject({ name: "Ada Fern", emails: ["mailto:ada@example.org"] });
+  expect(scanned(session, scanId())?.data).toMatchObject({ name: "Ada Fern", emails: ["mailto:ada@example.org"] });
   expect(env.replace).toHaveBeenCalledTimes(1);
   expect(toast).not.toHaveBeenCalled();
 });
@@ -140,13 +156,63 @@ it("closes to the contacts from the panel", async () => {
   await click(button("Close"));
   expect(env.replace).toHaveBeenCalledWith("/contacts");
 });
+const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+async function scanCard(photo: string) {
+  await show();
+  env.read.mockResolvedValue(holds([
+    "BEGIN:VCARD", "VERSION:3.0", "FN:Ada", "CATEGORIES:family,School,school,Starred",
+    `PHOTO;ENCODING=b;TYPE=PNG:${photo}`, "END:VCARD", "",
+  ].join("\r\n")));
+  await choose();
+  await handedOver();
+  await view.render(<ContactEditor />);
+}
+const ticks = () => [...view.host.querySelectorAll<HTMLInputElement>(".con-label-option input")];
+it("brings a photo, an existing label and a new label through the scanner and Save", async () => {
+  await scanCard(pixel);
+  expect(ticks().map((input) => [input.labels?.[0]?.textContent, input.checked])).toEqual([
+    ["Family", true], ["School", true],
+  ]);
+  expect(view.host.textContent).toContain("Starred");
+  expect(button("Remove photo")).toBeDefined();
+  expect(env.create).not.toHaveBeenCalled();
+  expect(env.savePhoto).not.toHaveBeenCalled();
+  await click(button("Save contact"));
+  await vi.waitFor(() => expect(env.setLabel).toHaveBeenCalledTimes(2));
+  expect(env.createLabel).toHaveBeenCalledExactlyOnceWith("School");
+  const id = `${env.create.mock.calls[0]?.[1]}#this`;
+  expect(env.setLabel.mock.calls).toEqual([
+    [id, `${BOOK}groups/family.ttl#this`, true], [id, `${BOOK}groups/School.ttl#this`, true],
+  ]);
+  const picture = env.savePhoto.mock.calls[0]?.[0] as Blob;
+  expect(picture.type).toBe("image/png");
+  expect(Buffer.from(await picture.arrayBuffer()).toString("base64")).toBe(pixel);
+  expect(env.create.mock.calls[0]?.[0]).toMatchObject({ name: "Ada", photo: `${BOOK}photos/stored.png` });
+});
+it("lets someone leave out the suggested photo and labels before saving", async () => {
+  await scanCard(pixel);
+  await click(button("Remove photo"));
+  for (const input of ticks()) await click(input);
+  await click(button("Save contact"));
+  await vi.waitFor(() => expect(env.create).toHaveBeenCalledOnce());
+  expect(env.savePhoto).not.toHaveBeenCalled();
+  expect(env.createLabel).not.toHaveBeenCalled();
+  expect(env.setLabel).not.toHaveBeenCalled();
+  expect(env.create.mock.calls[0]?.[0]).not.toHaveProperty("photo");
+});
+it("warns about a damaged photo before Save and keeps the labels", async () => {
+  await scanCard("SGVsbG8=");
+  expect(view.host.textContent).toContain("The photo in the code couldn't be read.");
+  expect(ticks()).toHaveLength(2);
+  expect(env.create).not.toHaveBeenCalled();
+});
 it("reads with the camera, and lets go of it", async () => {
   const { stop } = camera();
   await show();
   env.read.mockResolvedValueOnce({ state: "none" }).mockResolvedValue(holds("tel:+442079460001"));
   await click(button("Scan with the camera"));
   await handedOver();
-  expect(scanned(session)?.phones).toEqual(["tel:+442079460001"]);
+  expect(scanned(session, scanId())?.data.phones).toEqual(["tel:+442079460001"]);
   expect(stop).toHaveBeenCalled();
 });
 it("stops the camera when asked, and when the page is left", async () => {
@@ -193,6 +259,7 @@ it("keeps the word Wallet when it is part of the code itself", async () => {
   expect(env.replace).not.toHaveBeenCalled();
 });
 it("says what went wrong, and lets the person try again", async () => {
+  const previous = handScanned(session, { data: { name: "Unrelated" } });
   await show();
   await choose();
   await says("No code was found in that picture.");
@@ -210,9 +277,11 @@ it("says what went wrong, and lets the person try again", async () => {
   await says("This picture couldn't be opened.");
   expect(alertText()).toBe("This picture couldn't be opened. Try a JPEG or PNG.");
   expect(env.replace).not.toHaveBeenCalled();
-  expect(scanned(session)).toBeUndefined();
+  expect(scanned(session, scanId())).toBeUndefined();
+  expect(scanned(session, previous)?.data.name).toBe("Unrelated");
 });
 it("takes nothing from a photo once the page was left", async () => {
+  const previous = handScanned(session, { data: { name: "Unrelated" } });
   await show();
   let finish = (_: Found) => {};
   env.read.mockReturnValue(
@@ -225,7 +294,8 @@ it("takes nothing from a photo once the page was left", async () => {
   expect(photo("From a photo").disabled).toBe(true);
   await view.render(null);
   await act(async () => finish(holds("mailto:ada@example.org")));
-  expect(scanned(session)).toBeUndefined();
+  expect(scanned(session, scanId())).toBeUndefined();
+  expect(scanned(session, previous)?.data.name).toBe("Unrelated");
   expect(env.replace).not.toHaveBeenCalled();
 });
 it("shows who it may be already, and adds them anyway when asked", async () => {
@@ -246,8 +316,8 @@ it("shows who it may be already, and adds them anyway when asked", async () => {
   await choose();
   await says("You may already have this person");
   await click(button("Add anyway"));
-  expect(env.replace).toHaveBeenCalledWith("/contacts/new");
-  expect(scanned(session)?.emails).toEqual(["mailto:ada@example.org"]);
+  expect(env.replace).toHaveBeenCalledWith(expect.stringMatching(scanUrl));
+  expect(scanned(session, scanId())?.data.emails).toEqual(["mailto:ada@example.org"]);
 });
 it("names a few of many people with the same details", async () => {
   env.book = ready(
@@ -273,13 +343,27 @@ it("waits for the address book before it says who is new", async () => {
   await view.render(<ContactScan />);
   await says("You may already have this person");
 });
+it("uses the same region to read a code and find a local number with an extension", async () => {
+  const language = vi.spyOn(navigator, "language", "get").mockReturnValue("en-GB");
+  try {
+    env.book = ready({ name: "Ada", phones: ["tel:02079460958;ext=12"] });
+    await show();
+    env.read.mockResolvedValue(holds("tel:+442079460958;ext=12"));
+    await choose();
+    await says("You may already have this person");
+    expect(document.querySelector(".con-scan-known a")?.textContent).toBe("Ada");
+    expect(env.replace).not.toHaveBeenCalled();
+  } finally {
+    language.mockRestore();
+  }
+});
 it("says so when the code holds more people than the first", async () => {
   const card = (name: string) => `BEGIN:VCARD\r\nVERSION:3.0\r\nFN:${name}\r\nEND:VCARD\r\n`;
   await show();
   env.read.mockResolvedValue(holds(card("Ada") + card("Ben") + card("Cy")));
   await choose();
   await handedOver();
-  expect(scanned(session)?.name).toBe("Ada");
+  expect(scanned(session, scanId())?.data.name).toBe("Ada");
   expect(toast).toHaveBeenCalledWith("Only the first person was read", {
     description: "The code holds 2 other people too.",
   });

@@ -18,12 +18,12 @@ import type { Found } from "@/apps/wallet/lib/code-engine";
 import { nativeTarget } from "@/components/native-offline-notice";
 import { usePodSessionState } from "@/lib/session/pod-session";
 import { phoneRegion } from "../lib/form-schema";
-import { count } from "../lib/import-export";
-import type { ContactData } from "../lib/model";
+import { count, pictureBytes } from "../lib/import-export";
+import { preparePhoto } from "../lib/model/photo";
 import { alreadyKnown, readScan } from "../lib/scan";
 import { useAddressBook } from "../state/contacts-context";
 import { encodeContactRef, homeCountry } from "../state/data";
-import { handScanned } from "../state/scanned";
+import { handScanned, type ScannedDraft } from "../state/scanned";
 import "./contact-scan.css";
 
 const TITLE = "Scan a code";
@@ -60,7 +60,11 @@ export function ContactScan() {
   const [camera, setCamera] = useState<Reader>();
   const [busy, setBusy] = useState<"camera" | "photo">();
   const [problem, setProblem] = useState("");
-  const [person, setPerson] = useState<{ data: ContactData; more: number }>();
+  const [person, setPerson] = useState<ScannedDraft & { more: number }>();
+  const [country] = useState(() => phoneRegion(
+    homeCountry(navigator.language),
+    Intl.DateTimeFormat().resolvedOptions().timeZone,
+  ));
   const region = useRef<HTMLDivElement>(null);
   const live = useRef(true);
   useEffect(() => {
@@ -85,18 +89,18 @@ export function ContactScan() {
     setProblem(message);
     refocus();
   };
-  const fill = ({ data, more }: { data: ContactData; more: number }) => {
+  const fill = ({ more, ...draft }: ScannedDraft & { more: number }) => {
     if (session.status !== "ready" || session.session.active?.() === false) return;
-    handScanned(session.session, data);
+    const id = handScanned(session.session, draft);
     if (more)
       toast("Only the first person was read", {
         description: `The code holds ${count(more, "other person", "other people")} too.`,
       });
     // In place of this page, so that Back doesn't return to the camera.
-    router.replace("/contacts/new");
+    router.replace(`/contacts/new?scan=${id}`);
   };
   const loading = state.status === "loading";
-  const known = person && !loading ? alreadyKnown(person.data, state.data.people) : [];
+  const known = person && !loading ? alreadyKnown(person.data, state.data.people, country) : [];
   const fresh = person && !loading && !known.length ? person : undefined;
   const filled = useRef(false);
   // The address book may still be loading when a code is read.
@@ -107,19 +111,26 @@ export function ContactScan() {
     fill(fresh);
   }, [fresh]);
 
-  function take(found: Found, { parseCode }: Reader) {
+  async function take(found: Found, { parseCode }: Reader) {
     if (found.state !== "found") return fail(found.state === "none" ? NOTHING : INEXACT);
     const code = parseCode(found.code);
     const scanned = readScan(code?.content ?? "", {
       origin: window.location.origin,
-      region: phoneRegion(
-        homeCountry(navigator.language),
-        Intl.DateTimeFormat().resolvedOptions().timeZone,
-      ),
+      region: country,
     });
     if (scanned.kind === "other") return fail(scanned.message);
     setCamera(undefined);
-    setPerson(scanned);
+    const { data, more, labels = [], photo } = scanned;
+    const draft: ScannedDraft = { data, labels };
+    if (photo) {
+      try {
+        draft.picture = await preparePhoto(pictureBytes(photo));
+      } catch {
+        draft.unreadablePhoto = true;
+      }
+      if (!live.current) return;
+    }
+    setPerson({ ...draft, more });
     refocus();
   }
   async function start(kind: "camera" | "photo", run: (reader: Reader) => unknown) {
@@ -146,7 +157,7 @@ export function ContactScan() {
       const found = await reader.readCode(pixels, true).catch(() => {
         throw new Error(NOT_LOADED);
       });
-      if (live.current) take(found, reader);
+      if (live.current) await take(found, reader);
     });
   const photoButton = (icon: ReactNode, text: string, capture?: "environment") => (
     <label className="con-scan-photo" data-busy={busy || undefined}>

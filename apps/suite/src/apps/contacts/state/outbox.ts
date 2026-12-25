@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import type { ContactPointTypes } from "@jeswr/solid-task-model/contacts";
 import type { OutboxItem } from "@jeswr/suite-ui/sync";
 import { Store } from "n3";
@@ -172,6 +173,13 @@ export function editConflicts(patch: ContactPatch, base: ContactData, current: C
 export function changedSince(snapshot: StoredFields, current: ContactData): Field[] {
   return FIELDS.filter(
     (field) => comparable(field, current[field]) !== comparable(field, snapshot[field]),
+  );
+}
+
+/** Only edits made since submitting a new contact, including fields cleared on the next try. */
+export function contactEdits(base: ContactData, draft: ContactData): ContactPatch {
+  return Object.fromEntries(
+    changedSince(storedContact(base), draft).map((field) => [field, draft[field]]),
   );
 }
 

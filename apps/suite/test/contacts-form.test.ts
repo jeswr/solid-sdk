@@ -577,6 +577,32 @@ it("retries a new contact in the same document, and its labels alone once it is 
 });
 
 const theirs: ContactData = { name: "Mira", note: "From my phone", phones: ["tel:12345"] };
+it("shows both values on a retried add, then saves only my chosen changes", async () => {
+  const view = await editor(375);
+  await fill(view.field("name"), "Mira");
+  await fill(view.field("note"), "First draft");
+  mutations.create.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+  await submit(view.form);
+  const url = mutations.create.mock.calls[0]?.[1] as string;
+  await fill(view.field("note"), "My new note");
+  mutations.create.mockRejectedValueOnce(
+    new EditConflictError(["note"], theirs, { url, base: { name: "Mira", note: "First draft" } }),
+  );
+  await submit(view.form);
+  const dialog = document.querySelector('[role="alertdialog"]');
+  expect(dialog?.textContent).toContain("Yours: My new note");
+  expect(dialog?.textContent).toContain("Changed elsewhere: From my phone");
+  expect(replace).not.toHaveBeenCalled();
+  await click(dialogButton("Save mine"));
+  await settled();
+  expect(mutations.update).toHaveBeenCalledWith(
+    `${url}#this`,
+    { note: "My new note" },
+    expect.objectContaining({ note: "From my phone" }),
+  );
+  expect(mutations.create).toHaveBeenCalledTimes(2);
+  expect(replace).toHaveBeenCalledOnce();
+});
 async function conflicted() {
   env.contact = person("mira", { name: "Mira", note: "Old" });
   const view = await editor(375, "mira");
@@ -818,6 +844,70 @@ describe("labels named while a contact is being made", () => {
     await act(async () => view.field("name").focus());
     await submit(view.form);
     expect(mutations.createLabel.mock.calls).toEqual([["Work"]]);
+  });
+
+  it.each(["Choir", "family"])("saves %s straight from New label with the phone keyboard open", async (label) => {
+    env.groups = [{ url: Family, data: { name: "Family", members: [] } }];
+    env.contact = person("mira", { name: "Mira" });
+    const view = await editor(390, "mira");
+    const input = box(view.form);
+    await act(async () => input.focus());
+    await fill(input, ` ${label} `);
+    document.documentElement.setAttribute("data-phone-keyboard", "");
+    try {
+      const save = view.button("Save contact");
+      expect(save.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }))).toBe(false);
+      expect(document.activeElement).toBe(input);
+      await click(save);
+      await settled();
+      const known = label === "family";
+      expect(mutations.createLabel.mock.calls).toEqual(known ? [] : [["Choir"]]);
+      expect(mutations.setLabel.mock.calls).toEqual([
+        [mira, known ? `${Family}#this` : `${BOOK}groups/Choir.ttl#this`, true],
+      ]);
+      expect(replace).toHaveBeenCalledOnce();
+    } finally {
+      document.documentElement.removeAttribute("data-phone-keyboard");
+    }
+  });
+
+  it("asks before discarding a label-only edit while New label still has focus", async () => {
+    env.contact = person("mira", { name: "Mira" });
+    const view = await editor(390, "mira");
+    await act(async () => box(view.form).focus());
+    await fill(box(view.form), "Choir");
+    await click(view.button("Cancel"));
+    expect(replace).not.toHaveBeenCalled();
+    expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain("Discard changes?");
+    await click(dialogButton("Keep editing"));
+    expect(view.form.textContent + box(view.form).value).toContain("Choir");
+  });
+
+  it("keeps an invalid pending label for correction on Save", async () => {
+    const view = await editor(390);
+    await fill(view.field("name"), "Mira");
+    await fill(box(view.form), "Starred");
+    await submit(view.form);
+    expect(mutations.create).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(box(view.form));
+    expect(box(view.form).getAttribute("aria-invalid")).toBe("true");
+    expect(box(view.form).value).toBe("Starred");
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it("keeps a label started during a save for the next try", async () => {
+    const view = await editor(390);
+    await fill(view.field("name"), "Mira");
+    const pending = Promise.withResolvers<string>();
+    mutations.create.mockReturnValueOnce(pending.promise);
+    await submit(view.form);
+    await fill(box(view.form), "Work");
+    await act(async () => pending.resolve(mira));
+    expect(replace).not.toHaveBeenCalled();
+    expect(box(view.form).value).toBe("Work");
+    await submit(view.form);
+    expect(mutations.createLabel.mock.calls).toEqual([["Work"]]);
+    expect(replace).toHaveBeenCalledOnce();
   });
 
   it("refuses the name the stars use, and says what to do instead", async () => {

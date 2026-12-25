@@ -3,7 +3,7 @@
 "use client";
 import { safeHttpIri } from "@jeswr/rdf-serialize";
 import { classifyError } from "@jeswr/suite-sdk/errors";
-import { Button, Dialog, DialogContent, DialogDescription, DialogTitle } from "@jeswr/suite-ui";
+import { Button, Dialog, DialogContent, DialogDescription, DialogTitle, Input } from "@jeswr/suite-ui";
 import { Download, Share2 } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { qrPath } from "@/apps/forms/lib/qr";
@@ -15,6 +15,7 @@ import { profileContact } from "../lib/profile-contact";
 import { codeText, type ShareOption, sharedContact, shareOptions } from "../lib/share-card";
 import { birthdayText, displayAddress, displayPhone, homeCountry } from "../state/data";
 import { canShareContact, saveContact, shareContact } from "./contact-export";
+import { ownRegion } from "./contact-profile";
 import "./contact-share.css";
 
 const site = (address: string) => address.replace(/^https?:\/\//i, "").replace(/\/$/, "");
@@ -77,30 +78,47 @@ function Code({ contact, label }: { contact: ContactData; label: string }) {
   );
 }
 
-function ShareBody({ data, codeLabel }: { data: ContactData; codeLabel: string }) {
+function ShareBody({ data, own }: { data: ContactData; own?: boolean }) {
   const options = useMemo(() => shareOptions(data), [data]);
+  const [region] = useState(ownRegion);
+  const [replacement, setReplacement] = useState("");
   /** What the person ticked or unticked. The rest is as usual. */
   const [changed, setChanged] = useState<Readonly<Record<string, boolean>>>({});
   const contact = useMemo(
     () =>
       sharedContact(
-        data,
+        replacement ? { ...data, name: replacement.trim() } : data,
         new Set(options.filter(({ key, usual }) => changed[key] ?? usual).map(({ key }) => key)),
+        region,
       ),
-    [data, options, changed],
+    [data, options, changed, replacement, region],
   );
-  const canShare = canShareContact(contact);
+  const canShare = !!contact.name && canShareContact(contact);
   return (
     <>
       <div className="con-share-body">
-        <Code contact={contact} label={codeLabel} />
+        {contact.name && (
+          <Code contact={contact} label={own ? "QR code with your details" : `QR code with the details of ${contact.name}`} />
+        )}
         <fieldset className="con-share-choices">
           <legend>What to share</legend>
-          <p>
-            {options.length
-              ? `The name ${data.name} always goes along.`
-              : `Only the name ${data.name} is known.`}
-          </p>
+          {!contact.name || replacement ? (
+            <div className="con-share-name">
+              <label>
+                Name to share
+                <Input value={replacement} onChange={(event) => setReplacement(event.target.value)} />
+              </label>
+              <div role="status">
+                {!contact.name && "Enter a name without the details you left out."}
+              </div>
+            </div>
+          ) : (
+            <p>
+              {options.length
+                ? `The name ${data.name} always goes along.`
+                : `Only the name ${data.name} is known.`}
+            </p>
+          )}
           {options.map((option) => {
             const [value, kind] = described(option, data);
             return (
@@ -130,6 +148,7 @@ function ShareBody({ data, codeLabel }: { data: ContactData; codeLabel: string }
         )}
         <Button
           variant={canShare ? "outline" : "default"}
+          disabled={!contact.name}
           onClick={() => void saveContact(contact)}
         >
           <Download size={16} aria-hidden="true" />
@@ -196,7 +215,7 @@ export function ContactShare({
       onClose={onClose}
       onCloseAutoFocus={onCloseAutoFocus}
     >
-      <ShareBody data={data} codeLabel={`QR code with the details of ${data.name}`} />
+      <ShareBody data={data} />
     </ShareDialog>
   );
 }
@@ -217,19 +236,23 @@ export function ShareMine({
 }) {
   const state = usePodSessionState();
   const session = state.status === "ready" ? state.session : undefined;
-  const own = session && people.find(({ data }) => safeHttpIri(data.webId) === session.webId)?.data;
+  const [choices, setChoices] = useState<readonly Snapshot<ContactData>[]>();
   // Keep the same details and their source until the dialog is closed, as for ContactShare.
   const [card, setCard] = useState<{
     data: ContactData;
     source: "contact" | "profile" | "forbidden";
   }>();
   useEffect(() => {
-    if (!session || card) return;
-    if (own) {
-      setCard({ data: own, source: "contact" });
+    if (!session || loading || card || choices) return;
+    const own = people.filter(({ data }) => safeHttpIri(data.webId) === session.webId);
+    if (own.length > 1) {
+      setChoices(own);
       return;
     }
-    if (loading) return;
+    if (own[0]) {
+      setCard({ data: own[0].data, source: "contact" });
+      return;
+    }
     let current = true;
     const least = { name: session.displayName, webId: session.webId };
     readProfile(session, session.webId)
@@ -253,14 +276,16 @@ export function ShareMine({
     return () => {
       current = false;
     };
-  }, [session, card, own, loading]);
+  }, [session, card, choices, people, loading]);
   const data = card?.data;
   const more = data && shareOptions(data).some(({ field }) => field !== "webId");
   return (
     <ShareDialog
       title="My QR code"
       description={
-        card?.source === "contact"
+        choices && !card
+          ? "Which card do you want to share?"
+          : card?.source === "contact"
           ? "Your details, from your own card in Contacts."
           : !data
             ? "Your details, for someone to add to their contacts."
@@ -274,7 +299,28 @@ export function ShareMine({
         <p role="status">You don't have access to your profile details.</p>
       )}
       {data ? (
-        <ShareBody data={data} codeLabel="QR code with your details" />
+        <ShareBody data={data} own />
+      ) : choices ? (
+        <div className="con-share-cards">
+          {choices.map(({ url, data }, index) => {
+            const details = shareOptions(data)
+              .filter((option) => option.usual && option.field !== "webId")
+              .map((option) => described(option, data)[0]);
+            return (
+              <Button
+                key={url}
+                variant="outline"
+                onClick={(event) => {
+                  event.currentTarget.closest<HTMLElement>('[role="dialog"]')?.focus();
+                  setCard({ data, source: "contact" });
+                }}
+              >
+                <span>{data.name} ({index + 1} of {choices.length})</span>
+                {details.length > 0 && <span className="con-share-kind">{details.join(" · ")}</span>}
+              </Button>
+            );
+          })}
+        </div>
       ) : (
         <p role="status">Reading your details…</p>
       )}

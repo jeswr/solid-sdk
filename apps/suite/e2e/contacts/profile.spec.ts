@@ -1,7 +1,10 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3 Astra
 import { Buffer } from "node:buffer";
+import { serialize } from "@jeswr/rdf-serialize";
+import { Contact } from "@jeswr/solid-task-model/contacts";
 import { expect, type Page } from "@playwright/test";
+import { DataFactory, Store } from "n3";
 import { accessible, contactRow, openContacts, searchContacts, test } from "./helpers";
 
 const PIXEL = Buffer.from(
@@ -11,6 +14,84 @@ const PIXEL = Buffer.from(
 const box = (page: Page, name: string) => page.getByRole("textbox", { name, exact: true });
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 const card = (page: Page) => page.getByRole("region", { name: "Contact details", exact: true });
+
+async function profileOf(account: string, fill: (profile: Contact) => void) {
+  const store = new Store();
+  fill(new Contact(account, store, DataFactory));
+  return {
+    contentType: "text/turtle",
+    headers: { "access-control-allow-origin": "*" },
+    body: await serialize([...store]),
+  };
+}
+
+test("a photo on another site waits for permission", async ({ page }) => {
+  const account = "https://robin.example/card#me";
+  const photo = "https://images.example/robin.png";
+  const profile = await profileOf(account, (person) => {
+    person.name = "Robin Vale";
+    person.photo = photo;
+  });
+  await page.route("https://robin.example/**", (route) => route.fulfill(profile));
+  const requests: string[] = [];
+  await page.route("https://images.example/**", (route) => {
+    requests.push(route.request().url());
+    return route.fulfill({
+      headers: { "access-control-allow-origin": "*" },
+      contentType: "image/png",
+      body: PIXEL,
+    });
+  });
+  await page.goto("/contacts/new");
+  await box(page, "Solid account").fill(account);
+  await button(page, "Fill in from their profile").click();
+  await expect(box(page, "Photo address")).toHaveValue(photo);
+  const ask = button(page, "Get photo from images.example");
+  await expect(ask).toBeVisible();
+  await accessible(page);
+  expect(requests).toEqual([]);
+  await ask.click();
+  await expect(page.locator(".con-photo img")).toHaveAttribute("src", /^blob:/);
+  expect(requests).toEqual([photo]);
+  await expect(box(page, "Photo address")).toHaveCount(0);
+});
+
+test("Add these keeps the preview and a cleared field across a resize", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const account = "https://robin.example/card#me";
+  let reads = 0;
+  await page.route("https://robin.example/**", async (route) => {
+    reads++;
+    await route.fulfill(await profileOf(account, (person) => {
+      person.name = "Robin Vale";
+      person.organization = reads === 1 ? "Vale Pottery" : "Unseen change";
+      person.jobTitle = "Potter";
+    }));
+  });
+  await page.goto("/contacts/new");
+  await box(page, "Full name").fill("Robin Vale");
+  await box(page, "Solid account").fill(account);
+  await button(page, "Save contact").click();
+  const lookup = button(page, "Show Robin Vale's profile details");
+  await lookup.press("Enter");
+  const preview = card(page).getByRole("region", { name: "Public profile of Robin Vale" });
+  await expect(preview).toContainText("Vale Pottery");
+  await expect(preview).toBeFocused();
+  await expect(card(page).getByRole("status").filter({ hasText: "Profile details loaded for Robin Vale." })).toHaveCount(1);
+  await preview.getByRole("link", { name: "Add these to the contact" }).click();
+  const company = box(page, "Organisation");
+  await expect(company).toHaveValue("Vale Pottery");
+  await company.clear();
+  await page.setViewportSize({ width: 1280, height: 844 });
+  await expect(page.getByRole("dialog", { name: "Edit contact" })).toBeVisible();
+  await expect(company).toHaveValue("");
+  await expect(box(page, "Job title")).toHaveValue("Potter");
+  await button(page, "Save contact").click();
+  await expect(card(page)).toContainText("Potter");
+  await expect(card(page)).not.toContainText("Vale Pottery");
+  await expect(card(page)).not.toContainText("Unseen change");
+  expect(reads).toBe(1);
+});
 
 for (const width of [390, 1280]) {
   test(`a new contact is filled in from their public profile at ${width}px`, async ({ page }) => {
@@ -150,7 +231,9 @@ test("choose which of two contacts with the same name and account gets the profi
     "bob.meadow@example.org",
   );
   const other = choices.getByRole("link", { name: /bob\.work@example\.org/ });
-  await expect(other).toHaveAttribute("href", `${work}/edit?fill=profile`);
+  const href = new URL(await other.getAttribute("href") as string, page.url());
+  expect(href.pathname).toBe(`${work}/edit`);
+  expect(href.search).toMatch(/^\?fill=profile&preview=[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/);
   await accessible(page);
   await other.click();
   await expect(box(page, "Email 1")).toHaveValue("bob.work@example.org");

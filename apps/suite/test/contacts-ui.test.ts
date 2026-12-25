@@ -1118,6 +1118,46 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     expect(view.host.querySelector(".con-list-heading")?.textContent).toContain("40 contacts");
     await view.unmount();
   });
+  it("reports both verified moves when the reply to deleting an original is lost", async () => {
+    const view = await setup();
+    const fetch = view.fetch.getMockImplementation() as typeof globalThis.fetch;
+    let deleted = "";
+    view.fetch.mockImplementation(async (input, init) => {
+      const response = await fetch(input, init);
+      if (!deleted && init?.method === "DELETE" && response.ok) {
+        deleted = String(input);
+        throw new TypeError("Failed to fetch");
+      }
+      return response;
+    });
+    await click(button(view.host.querySelector(".con-migration") as Element, "Move them here"));
+    await settle(() => expect(vi.mocked(toast).mock.calls.some(([text]) => String(text).includes("moved"))).toBe(true));
+    expect(deleted).not.toBe("");
+    expect((await fetch(deleted)).status).toBe(404);
+    expect(view.host.querySelector(".con-migration")).toBeNull();
+    expect(view.host.querySelector(".con-list-heading")?.textContent).toContain("42 contacts");
+    expect(shownToast("2 contacts moved into your address book.").shown).toBe(true);
+    expect(toast.error).not.toHaveBeenCalled();
+    await view.unmount();
+  });
+  it("makes no promise about originals when a move cannot be confirmed", async () => {
+    const view = await setup();
+    const fetch = view.fetch.getMockImplementation() as typeof globalThis.fetch;
+    let blocked = "";
+    view.fetch.mockImplementation(async (input, init) => {
+      if (init?.method === "DELETE") {
+        blocked ||= String(input);
+        if (String(input) === blocked) return new Response(null, { status: 503 });
+      }
+      return fetch(input, init);
+    });
+    await click(button(view.host.querySelector(".con-migration") as Element, "Move them here"));
+    await settle(() => expect(vi.mocked(toast).mock.calls.some(([text]) => String(text).includes("moved"))).toBe(true));
+    expect(toast).toHaveBeenCalledWith("1 moved. We couldn't confirm 1 move. Check your address book before trying again.");
+    expect(vi.mocked(toast).mock.calls.flat().join(" ")).not.toContain("originals are safe");
+    expect((await fetch(blocked)).status).toBe(200);
+    await view.unmount();
+  });
   it("migrates the PM banner candidates sequentially and never fetches external WebIDs", async () => {
     const view = await setup();
     await click(button(view.host.querySelector(".con-migration") as Element, "Move them here"));

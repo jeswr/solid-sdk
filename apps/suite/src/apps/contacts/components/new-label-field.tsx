@@ -1,24 +1,23 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { Button, Input } from "@jeswr/suite-ui";
 import { Plus } from "lucide-react";
-import { useRef, useState } from "react";
-import { isStarredName } from "../state/data";
+import { useRef } from "react";
 
 /** Names a label for the contact being edited. Enter adds it, and leaves the form open. */
-export function NewLabelField({ onAdd }: { onAdd(name: string): void }) {
-  const [name, setName] = useState("");
-  const [error, setError] = useState("");
+export function NewLabelField({
+  name,
+  error,
+  onChange,
+  onAdd,
+}: {
+  name: string;
+  error: string;
+  onChange(name: string): void;
+  onAdd(): void;
+}) {
   const input = useRef<HTMLInputElement>(null);
-  const add = () => {
-    const label = name.trim();
-    if (label && isStarredName(label)) {
-      setError("Use the star on their card for this.");
-      return;
-    }
-    if (label) onAdd(label);
-    setName("");
-  };
   return (
     <div className="con-field">
       <label htmlFor="con-new-label">New label</label>
@@ -30,17 +29,13 @@ export function NewLabelField({ onAdd }: { onAdd(name: string): void }) {
           maxLength={80}
           autoComplete="off"
           placeholder="Family, Work…"
-          onChange={(event) => {
-            setName(event.target.value);
-            setError("");
-          }}
+          onChange={(event) => onChange(event.target.value)}
           onKeyDown={(event) => {
             if (event.key !== "Enter" || event.nativeEvent.isComposing || !name.trim()) return;
             event.preventDefault();
-            add();
+            onAdd();
           }}
-          // What is typed here counts when the form is saved straight away.
-          onBlur={add}
+          onBlur={onAdd}
           aria-invalid={error ? true : undefined}
           aria-describedby={error ? "con-new-label-error" : undefined}
         />
@@ -48,7 +43,7 @@ export function NewLabelField({ onAdd }: { onAdd(name: string): void }) {
           type="button"
           variant="outline"
           onClick={() => {
-            add();
+            onAdd();
             input.current?.focus();
           }}
         >

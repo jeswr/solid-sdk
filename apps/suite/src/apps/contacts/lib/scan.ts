@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 /** What the text in a scanned code means for an address book. Nothing here opens an address. */
-import { secureContactUrl } from "./form-schema";
+import { phoneToStore, secureContactUrl, shownPhone } from "./form-schema";
 import { duplicateContacts, previewContacts, readContacts } from "./import-export";
 import type { ContactData, Snapshot } from "./model";
 import type { PhoneRegion } from "./phone";
@@ -14,7 +15,7 @@ const MAX_SHOWN = 80;
 
 export type Scanned =
   /** `more` counts the other people in the same code, who are left out. */
-  | { kind: "person"; data: ContactData; more: number }
+  | { kind: "person"; data: ContactData; more: number; labels?: readonly string[]; photo?: string }
   /** Not a person. `message` says what the code holds instead. */
   | { kind: "other"; message: string };
 
@@ -37,7 +38,13 @@ function person(vcard: string, region: PhoneRegion | undefined): Scanned {
   const [row] = previewContacts({ ...source, cards: people.slice(0, 1) }, [], region).rows;
   // Empty lists and names say nothing about anyone.
   if (!row || !/[:[]"[^"]/.test(JSON.stringify(row.data))) return DAMAGED;
-  return { kind: "person", data: row.data, more: people.length - 1 };
+  return {
+    kind: "person",
+    data: row.data,
+    more: people.length - 1,
+    labels: row.labels,
+    ...(row.photo && { photo: row.photo }),
+  };
 }
 
 const oneLine = (value: string) => value.replace(/[\r\n]+/g, " ").trim();
@@ -181,14 +188,22 @@ export function readScan(
 export function alreadyKnown(
   data: ContactData,
   people: readonly Snapshot<ContactData>[],
+  region?: PhoneRegion,
 ): Snapshot<ContactData>[] {
-  const alike = new Set(
+  const sameEmail = new Set(
     duplicateContacts(
       data,
       people.map((known) => known.data),
+      false,
     ),
   );
+  // Compare both sides as the form stores them, including the extension. A local number may
+  // have been stored before the address book knew which country it belonged to.
+  const number = (value: string) => phoneToStore(shownPhone(value), { region });
+  const phones = new Set(data.phones?.map(number));
+  phones.delete(undefined);
   return people.filter(
-    (known) => alike.has(known.data) || (!!data.webId && known.data.webId === data.webId),
+    (known) => sameEmail.has(known.data) || (!!data.webId && known.data.webId === data.webId) ||
+      (phones.size > 0 && known.data.phones?.some((phone) => phones.has(number(phone)))),
   );
 }

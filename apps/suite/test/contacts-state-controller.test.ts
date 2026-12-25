@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3 Astra
 import { DataFactory, Store } from "n3";
 import { isomorphic } from "rdf-isomorphic";
 import { describe, expect, it, vi } from "vitest";
@@ -537,6 +538,33 @@ describe("Contacts optimistic conditional mutations", () => {
     ).toHaveLength(1);
     expect(pod.files.has(PM)).toBe(false);
   });
+  it("reports refused access when a move cannot be verified", async () => {
+    const { controller, pod, errors } = await controllerSetup();
+    pod.fail = (url, method) =>
+      url === PM && method === "DELETE" ? new Response(null, { status: 403 }) : undefined;
+    expect(await controller.migrate()).toEqual({ moved: 0, failed: 1 });
+    expect(errors).toHaveBeenCalledWith("You don't have access to move this contact.");
+    expect(pod.files.has(PM)).toBe(true);
+  });
+  it.each(["unlisted", "different", "unreadable"])(
+    "doesn't count the disappearance of the original as a move when the copy is %s",
+    async (problem) => {
+      const { controller, pod } = await controllerSetup();
+      const index = pod.files.get(PEOPLE) as { body: string };
+      const unrelated = pod.files.get(ALICE) as { body: string };
+      pod.fail = (url, method) => {
+        if (url !== PM || method !== "DELETE") return;
+        const copy = pod.writes.find((request) => request.url.includes("/people/")) as { url: string };
+        pod.files.delete(PM);
+        if (problem === "unlisted") pod.seed(PEOPLE, index.body);
+        if (problem === "different") pod.seed(copy.url, unrelated.body);
+        if (problem === "unreadable") pod.files.delete(copy.url);
+        throw new TypeError("No response");
+      };
+      expect(await controller.migrate()).toEqual({ moved: 0, failed: 1 });
+      expect(pod.files.has(PM)).toBe(false);
+    },
+  );
   it("keeps a changed migration source safe and resumes an unstarted destination", async () => {
     const { controller, pod } = await controllerSetup();
     let first = true;

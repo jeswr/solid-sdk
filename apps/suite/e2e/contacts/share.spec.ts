@@ -1,7 +1,9 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { readFile } from "node:fs/promises";
 import { expect, type Locator, type Page } from "@playwright/test";
 import decodeQR from "qr/decode.js";
+import { DEMO_WEBID } from "../../src/lib/demo-pod/constants";
 import { accessible, contactRow, openContacts, openSidebar, test } from "./helpers";
 
 const width = (page: Page) => page.viewportSize()?.width ?? 1280;
@@ -142,4 +144,58 @@ test("your own code comes from your profile, then from your own card", async ({ 
   await open();
   await expect(dialog.getByText("Your details, from your own card in Contacts.")).toBeVisible();
   expect(await scan(code)).toContain("+12025550147");
+});
+
+test("My QR code waits for a choice between two cards for the same account", async ({ page }) => {
+  await openContacts(page);
+  for (const email of ["home@example.org", "work@example.org"]) {
+    await page.goto("/contacts/new");
+    await page.getByRole("textbox", { name: "Full name", exact: true }).fill("Alice W");
+    await page.getByRole("textbox", { name: "Solid account", exact: true }).fill(DEMO_WEBID);
+    await page.getByRole("textbox", { name: "Email 1", exact: true }).fill(email);
+    await page.getByRole("button", { name: "Save contact", exact: true }).click();
+    const detail = page.getByRole("region", { name: "Contact details", exact: true });
+    await expect(detail.getByRole("link", { name: `Email Alice W: ${email}` })).toBeVisible();
+  }
+  await page.goto("/contacts");
+  await expect(contactRow(page, "Alice W")).toHaveCount(2);
+  await (await openSidebar(page)).getByRole("button", { name: "My QR code", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "My QR code", exact: true });
+  const code = dialog.getByRole("img", { name: "QR code with your details", exact: true });
+  await expect(dialog.getByText("Which card do you want to share?")).toBeVisible();
+  await expect(code).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: /home@example\.org/ })).toBeVisible();
+  await accessible(page);
+  await dialog.getByRole("button", { name: /work@example\.org/ }).click();
+  const text = await scan(code);
+  expect(text).toContain("work@example.org");
+  expect(text).not.toContain("home@example.org");
+});
+
+test("unticking an email used as the name pauses sharing until the name changes", async ({ page }) => {
+  const email = "private@example.org";
+  await page.goto(`/contacts/new?name=${email}&email=${email}`);
+  await page.getByRole("button", { name: "Save contact", exact: true }).click();
+  await page.getByRole("region", { name: "Contact details", exact: true })
+    .getByRole("button", { name: `More for ${email}`, exact: true }).click();
+  await page.getByRole("menuitem", { name: "Share…", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: `Share ${email}`, exact: true });
+  const code = dialog.getByRole("img", { name: /^QR code/ });
+  const save = dialog.getByRole("button", { name: "Save file", exact: true });
+  expect(await scan(code)).toContain(email);
+  await dialog.getByRole("checkbox", { name: /private@example\.org/ }).uncheck();
+  await expect(code).toHaveCount(0);
+  await expect(save).toBeDisabled();
+  const name = dialog.getByRole("textbox", { name: "Name to share" });
+  await name.fill(email.toUpperCase());
+  await expect(save).toBeDisabled();
+  await accessible(page);
+  await name.fill("Alex West");
+  await expect(code).toHaveAccessibleName("QR code with the details of Alex West");
+  const download = page.waitForEvent("download");
+  await save.click();
+  for (const text of [await scan(code), await readFile(await (await download).path(), "utf8")]) {
+    expect(text).toContain("FN:Alex West");
+    expect(text).not.toContain(email);
+  }
 });

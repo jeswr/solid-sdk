@@ -1,7 +1,9 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { Store } from "n3";
 import { describe, expect, it, vi } from "vitest";
 import { INDEX_LIMITS } from "../src/apps/contacts/lib/model/transport";
+import { readScan } from "../src/apps/contacts/lib/scan";
 import {
   ContactsController,
   EditConflictError,
@@ -215,6 +217,61 @@ describe("a refused save never hides the contacts", () => {
 });
 
 describe("a contact saved again after its add failed", () => {
+  async function interruptedScan(lost: string) {
+    const { pod, controller, model } = await harness();
+    const scan = readScan("MECARD:N:Lane,Petra;EMAIL:petra@example.org;;", {
+      origin: "https://suite.example",
+    });
+    if (scan.kind !== "person") throw new Error("Expected a contact");
+    const draft = { ...scan.data, note: "Met at the conference" };
+    const send = pod.fetch;
+    let disconnected = false;
+    pod.fetch = async (input, init) => {
+      if (disconnected) throw new TypeError("Failed to fetch");
+      const response = await send(input, init);
+      if (String(input) === lost && init?.method === "PUT" && response.ok) {
+        disconnected = true;
+        throw new TypeError("Failed to fetch");
+      }
+      return response;
+    };
+    await expect(controller.create(draft, NEW)).rejects.toThrow();
+    expect(disconnected).toBe(true);
+    expect(controller.getSnapshot().refreshError).toBeDefined();
+    const person = await model.loadContact(NEW);
+    await model.updateContact(await model.loadAddressBook(), person, {
+      ...person.data,
+      jobTitle: "Editor",
+    });
+    pod.fetch = send;
+    // Sometimes recovery has already finished by the time the person presses Save.
+    if (lost === PEOPLE) await controller.refresh();
+    return { controller, model, draft, pod };
+  }
+  it.each([NEW, PEOPLE])("keeps another device's edits on an unchanged retry after losing %s", async (lost) => {
+    const { controller, model, draft, pod } = await interruptedScan(lost);
+    const writes = () => pod.writes.filter(({ url }) => url === NEW).length;
+    const before = writes();
+    await controller.create(draft, NEW);
+    expect((await model.loadContact(NEW)).data).toMatchObject({ jobTitle: "Editor", note: draft.note });
+    expect(writes()).toBe(before);
+  });
+  it.each([NEW, PEOPLE])("applies only subsequent edits to a recovered scan after losing %s", async (lost) => {
+    const { controller, model, draft } = await interruptedScan(lost);
+    const { note: _cleared, ...edited } = draft;
+    await controller.create({ ...edited, organization: "Orchard" }, NEW);
+    const { data } = await model.loadContact(NEW);
+    expect(data).toMatchObject({ jobTitle: "Editor", organization: "Orchard" });
+    expect(data.note).toBeUndefined();
+  });
+  it("asks before changing the same field as another device on a recovered scan", async () => {
+    const { controller, model, draft } = await interruptedScan(PEOPLE);
+    await expect(controller.create({ ...draft, jobTitle: "Writer" }, NEW)).rejects.toMatchObject({
+      fields: ["jobTitle"],
+      current: { jobTitle: "Editor" },
+    });
+    expect((await model.loadContact(NEW)).data.jobTitle).toBe("Editor");
+  });
   const stopIndex = (url: string, method: string) =>
     url === PEOPLE && method === "PUT" ? refuse(503) : undefined;
   it("finishes the first attempt with the details as they are now", async () => {

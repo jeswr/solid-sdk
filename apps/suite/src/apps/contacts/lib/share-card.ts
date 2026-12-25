@@ -1,10 +1,12 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 /** What of a contact to hand over, as a file or in a code that a phone's camera reads. */
 import { safeHttpIri } from "@jeswr/rdf-serialize";
-import { shownPhone } from "./form-schema";
+import { phoneToStore, shownPhone } from "./form-schema";
 import { exportContacts } from "./import-export";
 import { lastNameFirst } from "./list/surname";
 import type { ContactAddress, ContactData } from "./model";
+import type { PhoneRegion } from "./phone";
 import { pointKind, pointTypes, TYPES_OF } from "./points";
 import { readVCards, serializeVCards, type VCard, type VCardField } from "./vcard";
 
@@ -71,9 +73,35 @@ export function shareOptions(data: ContactData): ShareOption[] {
   ];
 }
 
-/** The contact with its name and only what was chosen. */
-export function sharedContact(data: ContactData, chosen: ReadonlySet<string>): ContactData {
-  const shared: ContactData = { name: data.name };
+const comparable = (value: string) =>
+  value.trim().toLowerCase().replace(/^(?:mailto:|https?:\/\/)/, "").replace(/\/$/, "");
+
+/** An import without a name may use the company, email or phone in its place. */
+function repeatsName(data: ContactData, option: ShareOption, region?: PhoneRegion) {
+  const name = comparable(data.name);
+  const same = (value?: string) => value !== undefined && comparable(value) === name;
+  switch (option.field) {
+    case "phones": {
+      const number = (value: string) => phoneToStore(shownPhone(value), { region }) ?? comparable(value);
+      return number(data.name) === number(option.value);
+    }
+    case "organization":
+      return same(option.organization) || same(option.jobTitle);
+    case "birthday":
+      return same(data.birthday) || same(data.birthdayMonthDay);
+    case "addresses":
+      return Object.entries(option.address).some(([key, value]) => key !== "kind" && same(value));
+    default:
+      return same(option.value);
+  }
+}
+
+/** A blank name means the sender must supply another before sharing this selection. */
+export function sharedContact(data: ContactData, chosen: ReadonlySet<string>, region?: PhoneRegion): ContactData {
+  const hiddenName = shareOptions(data).some(
+    (option) => !chosen.has(option.key) && repeatsName(data, option, region),
+  );
+  const shared: ContactData = { name: hiddenName ? "" : data.name };
   for (const field of ["phones", "emails"] as const) {
     const values = (data[field] ?? []).filter((value) => chosen.has(`${field}:${value}`));
     if (!values.length) continue;

@@ -73,13 +73,7 @@ test("create two emails and a phone, edit, and export a parseable address book",
 
 test.describe("On a touch screen", () => {
   test.use({ hasTouch: true });
-  test("Save stays above the phone keyboard from the name to the note", async ({ page }) => {
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto("/contacts/new");
-    const name = page.getByRole("textbox", { name: "Full name", exact: true });
-    const note = page.getByRole("textbox", { name: "Note", exact: true });
-    const save = page.getByRole("button", { name: "Save contact", exact: true });
-    await name.fill("Robin Dale");
+  async function showKeyboard(page: Page) {
     // A browser keyboard covers the lower part of the layout viewport. Let the shell
     // measure the smaller visual viewport exactly as it does on a phone.
     const visible = await page.evaluate(() => {
@@ -90,6 +84,34 @@ test.describe("On a touch screen", () => {
       return viewport.height;
     });
     await expect(page.locator("html")).toHaveAttribute("data-phone-keyboard", "");
+    return visible;
+  }
+  test("Save keeps the label being typed above the phone keyboard", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/contacts/new");
+    await page.getByRole("textbox", { name: "Full name", exact: true }).fill("Nina Bell");
+    const label = page.getByRole("textbox", { name: "New label", exact: true });
+    await label.fill("Book club");
+    const visible = await showKeyboard(page);
+    const save = page.getByRole("button", { name: "Save contact", exact: true });
+    await expect.poll(() => save.evaluate((el) => el.getBoundingClientRect().bottom)).toBeLessThanOrEqual(visible);
+    await expect(label).toBeFocused();
+    await save.tap();
+    const detail = page.getByRole("region", { name: "Contact details", exact: true });
+    await expect(detail.getByRole("heading", { name: "Nina Bell", exact: true })).toBeVisible();
+    const chip = detail.getByRole("button", { name: "Remove label Book club", exact: true });
+    await expect(chip).toBeVisible();
+    await page.reload();
+    await expect(chip).toBeVisible();
+  });
+  test("Save stays above the phone keyboard from the name to the note", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/contacts/new");
+    const name = page.getByRole("textbox", { name: "Full name", exact: true });
+    const note = page.getByRole("textbox", { name: "Note", exact: true });
+    const save = page.getByRole("button", { name: "Save contact", exact: true });
+    await name.fill("Robin Dale");
+    const visible = await showKeyboard(page);
     const reachable = async () => {
       await expect(save).toBeInViewport({ ratio: 1 });
       await expect

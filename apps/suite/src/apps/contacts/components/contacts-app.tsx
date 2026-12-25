@@ -52,7 +52,7 @@ function MigrationBanner() {
             .then(({ moved, failed }) => {
               toast(
                 failed
-                  ? `${moved} moved. We couldn't move ${failed}. The originals are safe. Try again.`
+                  ? `${moved} moved. We couldn't confirm ${failed} ${failed === 1 ? "move" : "moves"}. Check your address book before trying again.`
                   : moved === 1
                     ? "1 contact moved into your address book."
                     : `${moved} contacts moved into your address book.`,

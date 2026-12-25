@@ -1,7 +1,9 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { describe, expect, it } from "vitest";
 import type { ContactData, Snapshot } from "../src/apps/contacts/lib/model";
 import { alreadyKnown, readScan } from "../src/apps/contacts/lib/scan";
+import { codeText } from "../src/apps/contacts/lib/share-card";
 
 const origin = "https://suite.example";
 const read = (code: string) => readScan(code, { origin, region: "GB" });
@@ -19,6 +21,14 @@ const vcard = (version: string, ...lines: string[]) =>
   ["BEGIN:VCARD", `VERSION:${version}`, ...lines, "END:VCARD"].join("\r\n");
 
 describe("a contact card in a code", () => {
+  it("keeps the first person's embedded photo and labels with their details", () => {
+    const photo = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    const first = vcard("3.0", "FN:Ada", "CATEGORIES:Family,School", `PHOTO;ENCODING=b;TYPE=PNG:${photo}`);
+    const next = vcard("3.0", "FN:Ben", "CATEGORIES:Other");
+    expect(person([first, next].join("\r\n"))).toMatchObject({
+      data: { name: "Ada" }, labels: ["Family", "School"], photo, more: 1,
+    });
+  });
   it.each([
     ["2.1", "TEL;CELL:+44 20 7946 0001", "EMAIL;INTERNET:ada@example.org"],
     ["3.0", "TEL;TYPE=CELL:+44 20 7946 0001", "EMAIL;TYPE=INTERNET:ada@example.org"],
@@ -195,4 +205,27 @@ it("finds who is already in the address book by email, phone or Solid account", 
   expect(urls({ name: "", emails: ["mailto:ada@example.org"] })).toEqual(["1"]);
   expect(urls({ name: "", webId: "https://ben.example/card#me" })).toEqual(["2"]);
   expect(urls({ name: "Cy" })).toEqual([]);
+});
+
+it.each([
+  "tel:+12025550142;ext=12",
+  "tel:02079460958",
+  "tel:02079460958;ext=123",
+  "tel:+447700900123",
+  "tel:*100%23",
+])("recognises the app's own code for a card identified only by %s", (phone) => {
+  const data = { name: "Ada", phones: [phone] };
+  const code = codeText(data);
+  if ("problem" in code) throw new Error(code.problem);
+  const stored = { url: "1", data } as Snapshot<ContactData>;
+  expect(alreadyKnown(person(code.text).data, [stored], "GB")).toEqual([stored]);
+});
+
+it("distinguishes extensions, uses the chosen country and ignores unreadable numbers", () => {
+  const people = ["tel:02079460958", "tel:+442079460958;ext=12", "tel:02079460958;ext=14", "tel:bad"]
+    .map((phone) => ({ url: phone, data: { name: "Reception", phones: [phone] } }) as Snapshot<ContactData>);
+  const data = { name: "", phones: ["tel:+44 20 7946 0958 ext. 14", "tel:not-a-phone"] };
+  expect(alreadyKnown(data, people, "GB")).toEqual([people[2]]);
+  expect(alreadyKnown(data, people, "US")).toEqual([]);
+  expect(alreadyKnown({ name: "", phones: ["tel:02079460958"] }, people, "GB")).toEqual([people[0]]);
 });
