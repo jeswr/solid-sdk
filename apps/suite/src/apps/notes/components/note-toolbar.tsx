@@ -84,8 +84,9 @@ export function NoteToolbar({
   announce,
 }: {
   editor: Editor;
-  onImage: () => void;
-  onImageAlt: () => void;
+  /** Absent where pictures can't be added. */
+  onImage?: () => void;
+  onImageAlt?: () => void;
   onLink: () => void;
   announce: (message: string) => void;
 }) {
@@ -165,7 +166,9 @@ export function NoteToolbar({
       },
     ],
     [
-      { id: "image", label: "Add image", icon: ImagePlus, first: true, run: onImage },
+      ...(onImage
+        ? [{ id: "image", label: "Add image", icon: ImagePlus, first: true, run: onImage }]
+        : []),
       {
         id: "link",
         label: "Link",
@@ -194,7 +197,9 @@ export function NoteToolbar({
   // These only make sense for what is selected, so they appear with it.
   const imageTools: Tool[] = editor.isActive("image")
     ? [
-        { id: "image-alt", label: "Edit alt text", icon: Pencil, run: onImageAlt },
+        ...(onImageAlt
+          ? [{ id: "image-alt", label: "Edit alt text", icon: Pencil, run: onImageAlt }]
+          : []),
         {
           id: "image-remove",
           label: "Remove image",

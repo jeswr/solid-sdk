@@ -11,6 +11,8 @@ import { rescheduleToDay } from "../lib/views/upcoming";
 import { pendingDeletes } from "./actions";
 import { UNDO_WINDOW } from "./delayed-delete";
 import type { TasksContextValue } from "./tasks-context";
+import { undoMove } from "./undo-move";
+import { changeDue, type Undo } from "./view-actions";
 
 /** The context surface bulk writes need; `TasksContextValue` satisfies it. */
 export type BulkTasks = Pick<
@@ -119,26 +121,47 @@ export function prioritizeTasks(
   level: PriorityLevel,
   tasks: BulkTasks,
 ) {
-  return bulkWrite(`Set P${level} on`, views, tasks, async (_view, item) => {
-    saved(
-      await tasks.updateTask(item, (task) => {
+  const changed: { item: StoredTask; priority: StoredTask["task"]["priority"] }[] = [];
+  return bulkWrite(
+    `Set P${level} on`,
+    views,
+    tasks,
+    async (_view, item) => {
+      const { priority } = item.task;
+      const after = await tasks.updateTask(item, (task) => {
         task.priority = priorityValue(level);
-      }),
-    );
-  });
+      });
+      changed.push({ item: saved(after), priority });
+    },
+    () => {
+      for (const { item, priority } of changed)
+        void tasks.updateTask(item, (task) => {
+          task.priority = priority;
+        });
+    },
+  );
 }
 
 /** A day-only choice keeps each task's wall time, or its all-day marker. */
 export function rescheduleMany(views: readonly TaskView[], dayKey: string, tasks: BulkTasks) {
-  return bulkWrite("Rescheduled", views, tasks, async (view, item) => {
-    const due = rescheduleToDay(view, dayKey);
-    saved(
-      await tasks.updateTask(item, (task) => {
-        task.dueDate = due.due;
-        task.allDay = due.allDay;
-      }),
-    );
-  });
+  const undo: Undo[] = [];
+  return bulkWrite(
+    "Rescheduled",
+    views,
+    tasks,
+    async (view, item) => {
+      const due = rescheduleToDay(view, dayKey);
+      undo.push(
+        await changeDue(item, tasks, (task) => {
+          task.dueDate = due.due;
+          task.allDay = due.allDay;
+        }),
+      );
+    },
+    () => {
+      for (const run of undo) run();
+    },
+  );
 }
 
 /**
@@ -152,14 +175,19 @@ export function moveTasksToProject(
   target: StoredProject,
   tasks: BulkTasks,
 ) {
+  const undo: Undo[] = [];
   return bulkWrite(
     "Moved",
     views.filter((view) => view.projectUrl !== target.url),
     tasks,
-    async (_view, item) => {
+    async (view, item) => {
+      const back = undoMove(item, view.projectUrl, tasks);
       saved(await tasks.moveTaskToProject(item, target));
+      undo.push(back);
     },
-    undefined,
+    () => {
+      for (const run of undo) run();
+    },
     (view) => {
       const copy = tasks.cache.movedTo(view.url);
       return Boolean(

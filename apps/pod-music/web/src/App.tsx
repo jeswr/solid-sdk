@@ -29,11 +29,11 @@ import { MusicLibrary } from "@jeswr/pod-music/ui";
 // not replace the React chrome components above.) Plain Vite/CSR React has no SSR step,
 // so the client-only custom elements need no mount-gating here.
 import { Loading } from "@jeswr/solid-elements/react";
-import { APP_NAME, verifiedStorages } from "./auth/pod-auth";
+import { APP_NAME } from "./auth/pod-auth";
 import { discoverMusicBase, discoveryFetch, type MusicBase } from "./music-base";
 
 export function App() {
-  const { session, logout, fetch } = useSession();
+  const { session, logout, fetch, verifiedStorages } = useSession();
   // The resolved music base + how it was discovered; null while resolving. The store's own
   // `base` is irrelevant to discovery (findTrackContainers reads the type index off the
   // WebID); seed it with the conventional path so the constructor's container assertion passes.
@@ -44,12 +44,12 @@ export function App() {
       discoverMusicBase(
         new MusicStore({
           base: `${s.podRoot}music/`,
-          fetch: discoveryFetch(await verifiedStorages(s.webId), fetch, publicFetch),
+          fetch: discoveryFetch(verifiedStorages, fetch, publicFetch),
         }),
         s,
       ),
     (s) => ({ base: `${s.podRoot}music/`, isFallback: true, reason: "unreadable" }),
-    [fetch],
+    [fetch, verifiedStorages],
   );
 
   return (

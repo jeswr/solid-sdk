@@ -30,6 +30,12 @@ export interface SharedInboxStore {
   current(): Promise<SharedInboxRead>;
 }
 
+/** Goes up when this tab turns the inbox on or off: what was read before says nothing now. */
+let inboxVersion = 0;
+onInboxChange(() => {
+  inboxVersion += 1;
+});
+
 const stores = new WeakMap<PodSession, SharedInboxStore>();
 
 export function sharedInboxStore(session: PodSession): SharedInboxStore {
@@ -48,7 +54,10 @@ function within(base: string, url: string): boolean {
 function createStore(session: PodSession): SharedInboxStore {
   let snapshot: SharedInboxRead | undefined;
   let readAt = 0;
-  let pending: { controller: AbortController; promise: Promise<SharedInboxRead> } | undefined;
+  let readVersion = 0;
+  let pending:
+    | { controller: AbortController; promise: Promise<SharedInboxRead>; version: number }
+    | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let detach: (() => void) | undefined;
   const listeners = new Set<() => void>();
@@ -70,6 +79,7 @@ function createStore(session: PodSession): SharedInboxStore {
   const load = (): Promise<SharedInboxRead> => {
     pending?.controller.abort();
     const controller = new AbortController();
+    const version = inboxVersion;
     const transport =
       (fetchImpl: typeof fetch): typeof fetch =>
       (input, init) => {
@@ -94,17 +104,19 @@ function createStore(session: PodSession): SharedInboxStore {
           pending = undefined;
           snapshot = read;
           readAt = Date.now();
+          readVersion = version;
           for (const listener of listeners) listener();
         }
         return read;
       });
-    pending = { controller, promise };
+    pending = { controller, promise, version };
     return promise;
   };
   // A failed read is never reused: remounts, revalidations and current() read again.
   const fresh = () =>
     snapshot !== undefined &&
     snapshot.status !== "failed" &&
+    readVersion === inboxVersion &&
     Date.now() - readAt < INBOX_REFRESH_MS;
   const later = () => {
     clearTimeout(timer);
@@ -141,6 +153,7 @@ function createStore(session: PodSession): SharedInboxStore {
     },
     refresh: load,
     current: () =>
-      pending?.promise ?? (fresh() ? Promise.resolve(snapshot as SharedInboxRead) : load()),
+      (pending?.version === inboxVersion ? pending.promise : undefined) ??
+      (fresh() ? Promise.resolve(snapshot as SharedInboxRead) : load()),
   };
 }

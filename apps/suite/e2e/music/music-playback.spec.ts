@@ -137,6 +137,8 @@ test("the last song waits, paused where it stopped, until sign-out", async ({ pa
 test("search finds songs, albums, artists and playlists", async ({ page }) => {
   await page.goto("/music/search?q=so");
   const found = page.locator(".mus-content");
+  // The first visit fills the demo pod with music, which takes a busy machine a while.
+  await expect(found.locator(".mus-row").first()).toBeVisible({ timeout: 30_000 });
   for (const [section, name] of [
     ["Artists", "Sol Anara"],
     ["Albums", "Soft Horizons"],

@@ -216,3 +216,165 @@ it("offers Open for every notification with a link, and no action for one withou
   await waitFor(() => expect(screen.queryByRole("dialog", { hidden: true })).toBeNull());
   expect(screen.getByRole("button", { name: "Notifications, 2 unread" })).toBeTruthy();
 });
+
+// AUTHORED-BY Claude Opus 5.6
+type Source = import("../src/shell/lib/notifications-model").NotificationSource;
+function renderSource(source: Source) {
+  render(
+    h(CapabilityProvider, {
+      capabilities: {},
+      children: h(NotificationSessionProvider, {
+        accountId: "ui-older",
+        sources: [source],
+        children: h("main", {
+          children: [h("h1", { key: "t", children: "T" }), h(NotificationsTray, { key: "tray" })],
+        }),
+      }),
+    }),
+  );
+}
+const row = (index: number) => ({
+  id: `n${index}`,
+  kind: "comment" as const,
+  title: `Comment ${index}`,
+  createdAt: new Date(Date.now() - index * 86_400_000),
+  read: true,
+});
+async function openClear() {
+  fireEvent.keyDown(await screen.findByRole("button", { name: "Notification options" }), {
+    key: "Enter",
+  });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Clear old notifications" }));
+  return screen.findByRole("alertdialog", { name: "Clear old notifications" });
+}
+
+it("says older notifications aren't shown, and shows them (sst-8db7)", async () => {
+  let shown = 1;
+  renderSource({
+    id: "fixture",
+    list: async () => [row(1), row(2)].slice(0, shown),
+    older: () => (shown < 2 ? { more: true, overflowing: false } : undefined),
+    showOlder: () => {
+      shown = 2;
+    },
+  });
+  await screen.findByText("Older notifications aren't shown.");
+  await accessible();
+  expect(screen.queryByRole("button", { name: "Notification options" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Show older" }));
+  await screen.findByText("Comment 2");
+  await screen.findByText("1 older notification added.");
+  expect(screen.queryByRole("button", { name: "Show older" })).toBeNull();
+});
+
+it("clears old notifications only after saying how many go and what stays (sst-7d21)", async () => {
+  const clear = vi.fn(async (urls: readonly string[]) => ({
+    cleared: urls.slice(1),
+    kept: urls.slice(0, 1),
+  }));
+  let full = true;
+  renderSource({
+    id: "fixture",
+    list: async () => [row(1)],
+    older: () => (full ? { more: false, overflowing: true } : undefined),
+    cleaner: {
+      find: async () => ({ urls: full ? ["a", "b", "c"] : [], truncated: full }),
+      clear: async (urls) => {
+        full = false;
+        return clear(urls);
+      },
+    },
+  });
+  await screen.findByText(/^You have too many notifications/);
+  const dialog = await openClear();
+  await within(dialog).findByText("3 notifications will be deleted. This can't be undone.");
+  expect(dialog.textContent).toMatch(/Access requests, invitations and notices .* are kept/);
+  await accessible();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(clear).not.toHaveBeenCalled();
+  const again = await openClear();
+  fireEvent.click(await within(again).findByRole("button", { name: "Delete 3 notifications" }));
+  await within(again).findByText(
+    "2 notifications deleted. 1 notification couldn't be deleted. Try again later. There may be more to clear.",
+  );
+  fireEvent.click(within(again).getByRole("button", { name: "Look for more" }));
+  await within(again).findByText("There are no old notifications to clear.");
+  expect(within(again).queryByRole("button", { name: /^Delete/ })).toBeNull();
+  fireEvent.click(within(again).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByText(/^You have too many/)).toBeNull());
+});
+
+it("says when old notifications can't be looked up or deleted, and tries again", async () => {
+  const find = vi
+    .fn<NonNullable<Source["cleaner"]>["find"]>()
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValue({ urls: ["a"], truncated: false });
+  renderSource({
+    id: "fixture",
+    list: async () => [],
+    cleaner: { find, clear: vi.fn().mockRejectedValue(new Error("offline")) },
+  });
+  const dialog = await openClear();
+  await within(dialog).findByRole("alert");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Try again" }));
+  fireEvent.click(await within(dialog).findByRole("button", { name: "Delete 1 notification" }));
+  expect((await within(dialog).findByRole("alert")).textContent).toContain("Couldn't reach");
+});
+
+it("shows what would be deleted when it was not read on this device", async () => {
+  const old = { ...row(100), title: "Alex assigned you 'Book the hall'", read: false };
+  let items = [row(1), old];
+  renderSource({
+    id: "fixture",
+    list: async () => items,
+    older: () => (items.length > 1 ? { more: false, overflowing: true } : undefined),
+    cleaner: {
+      find: async (accepts) => ({ urls: [old.id].filter(accepts), truncated: false }),
+      clear: async (urls) => {
+        items = items.filter(({ id }) => !urls.includes(id));
+        return { cleared: [...urls], kept: [] };
+      },
+    },
+  });
+  await screen.findByText(/^You have too many notifications/);
+  const dialog = await openClear();
+  await within(dialog).findByText(
+    "You haven't read this notification on this device. Delete it? This can't be undone.",
+  );
+  const list = within(dialog).getByRole("region", { name: "Notifications to delete" });
+  expect(within(list).getAllByRole("listitem")).toHaveLength(1);
+  expect(list.textContent).toContain("Alex assigned you 'Book the hall'");
+  await accessible();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Delete 1 notification" }));
+  await within(dialog).findByText("1 notification deleted.");
+  expect(within(dialog).queryByRole("region")).toBeNull();
+  await waitFor(() => expect(screen.queryByText(/^You have too many/)).toBeNull());
+});
+
+it("offers to look further when no old notification has turned up yet", async () => {
+  let shown = 1;
+  const items = [
+    ...Array.from({ length: 11 }, (_, index) => ({ ...row(index), id: `r${index}` })),
+    { ...row(100), id: "old-1", read: false },
+    { ...row(101), id: "old-2", read: false },
+  ];
+  renderSource({
+    id: "fixture",
+    list: async () => items.slice(0, shown),
+    older: () => (shown < items.length ? { more: true, overflowing: false } : undefined),
+    showOlder: () => {
+      shown += 1;
+    },
+    cleaner: {
+      find: async (accepts) => ({ urls: ["old-1", "old-2"].filter(accepts), truncated: false }),
+      clear: vi.fn(),
+    },
+  });
+  const dialog = await openClear();
+  await within(dialog).findByText("None found yet. There are older notifications to look through.");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Look for more" }));
+  await within(dialog).findByText(
+    "You haven't read these 2 notifications on this device. Delete them? This can't be undone.",
+  );
+});

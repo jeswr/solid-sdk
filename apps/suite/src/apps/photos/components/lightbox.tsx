@@ -1,18 +1,21 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { createPodScopedFetch } from "@jeswr/guarded-fetch";
 import {
   Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
   EmptyState,
   IconButton,
-  toast,
 } from "@jeswr/suite-ui";
-import { downloadBlobUrl } from "@jeswr/suite-ui/blob-url";
 import {
   Download,
   Heart,
@@ -25,7 +28,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { decodeRef } from "@/lib/refs";
 import { matchRouteParams } from "@/lib/route-params";
 import { openedFrom, photoShown } from "../lib/browser/last-viewed";
@@ -36,7 +39,9 @@ import { documentOf, isSharedLink } from "../lib/data/shared-link";
 
 import { usePhotos } from "../state/photos-context";
 import { usePlaceNames } from "../state/places";
+import { useViewing } from "./address";
 import { AlbumDialog } from "./album-dialogs";
+import { downloadPhoto } from "./download";
 import { LibraryState } from "./library-state";
 import { photoHref } from "./photo-grid";
 import { PhotoInfo } from "./photo-info";
@@ -46,35 +51,21 @@ import { Viewer } from "./viewer";
 
 const PATTERN = "/photos/p/[ref]";
 
-/** Save a photo's original file, under its own name. */
-export async function downloadPhoto(
-  source: { fetch: typeof fetch; storageUrl: string },
-  photo: LibraryPhoto,
-) {
-  try {
-    const response = await createPodScopedFetch(source.storageUrl, { fetch: source.fetch })(
-      photo.contentUrl,
-    );
-    if (!response.ok) throw new Error("Download failed");
-    const url = downloadBlobUrl(await response.blob());
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = fileName(photo);
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    toast("Download started");
-  } catch {
-    toast.error("Couldn't download this. Please try again.");
-  }
+function useClose() {
+  const router = useRouter();
+  return useCallback(
+    (from: string) => {
+      // Going back keeps the collection's place in the history; a link opened directly has none.
+      if (openedFrom(from)) router.back();
+      else router.replace(from, { scroll: false });
+    },
+    [router],
+  );
 }
-/** A photo's name with the extension of its file, which a renamed or sample photo may lack. */
-export function fileName({ name, contentUrl }: Pick<LibraryPhoto, "name" | "contentUrl">) {
-  const extension = /\.[a-z0-9]{2,5}$/i.exec(new URL(contentUrl).pathname)?.[0] ?? "";
-  return /\.[a-z0-9]{2,5}$/i.test(name) ? name : `${name}${extension}`;
-}
-
 export function LightboxScreen() {
   const state = usePhotos();
+  const viewing = useViewing();
+  const close = useClose();
   const pathname = usePathname() ?? "";
   const search = useSearchParams();
   const from = safeFrom(search.get("from"));
@@ -88,18 +79,70 @@ export function LightboxScreen() {
       return undefined; // An invalid address shows the same page as a missing photo.
     }
   }, [pathname]);
+  // A photo is deleted once the viewer has left it, so that it never shows as missing.
+  const leaving = useRef<{ photo: LibraryPhoto; left: () => void }>(undefined);
+  /** Deleted here just now: the page is on its way to what comes next. */
+  const deleted = useRef<string>(undefined);
+  const trash = useRef(state.moveToTrash);
+  trash.current = state.moveToTrash;
+  const removeLeft = useCallback(() => {
+    leaving.current?.left();
+    leaving.current = undefined;
+  }, []);
+  useEffect(() => {
+    if (leaving.current && leaving.current.photo.ref !== ref) removeLeft();
+  }, [ref, removeLeft]);
+  useEffect(() => removeLeft, [removeLeft]);
+  const remove = useCallback(
+    (photo: LibraryPhoto) => {
+      removeLeft();
+      const { promise, resolve } = Promise.withResolvers<void>();
+      leaving.current = { photo, left: resolve };
+      // Known to the undo history at once, so that Ctrl+Z means this photo.
+      void trash.current([photo], promise);
+      deleted.current = photo.ref;
+      // Never kept waiting for long by a page that is slow to open.
+      setTimeout(removeLeft, 500);
+    },
+    [removeLeft],
+  );
   const { places } = usePlaceNames(state.session, photos, needsPlaces(from));
   const collection = useMemo(
     () => collectionPhotos(photos, albums, favourites, from, places),
     [photos, albums, favourites, from, places],
   );
   const photo = photos.find((item) => item.ref === ref);
+  if (deleted.current !== ref) deleted.current = undefined;
   if (photo)
     return (
-      <OwnPhoto photo={photo} photos={collection} from={from} play={search.get("play") === "1"} />
+      <OwnPhoto
+        photo={photo}
+        photos={collection}
+        from={from}
+        play={search.get("play") === "1"}
+        onDelete={remove}
+      />
     );
   if (ref && isSharedLink(ref, "items", state.session.storageUrl))
     return <SharedPhotoScreen key={documentOf(ref)} url={documentOf(ref)} />;
+  if (viewing) {
+    // The page below shows that the library is loading, or can't be read.
+    const known = state.status === "ready" || state.status === "empty";
+    if (!known || deleted.current) return null;
+    return (
+      <Dialog open onOpenChange={(open) => !open && close(from)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Photo not found</DialogTitle>
+            <DialogDescription>It may be in the trash, or deleted.</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button onClick={() => close(from)}>Close</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    );
+  }
   return (
     <div className="pho-page">
       <LibraryState>
@@ -122,14 +165,17 @@ function OwnPhoto({
   photos,
   from,
   play,
+  onDelete,
 }: {
   photo: LibraryPhoto;
   photos: readonly LibraryPhoto[];
   from: string;
   play: boolean;
+  /** Deletes the photo as soon as another one, or the page, is shown. */
+  onDelete: (photo: LibraryPhoto) => void;
 }) {
   const state = usePhotos();
-  const router = useRouter();
+  const leave = useClose();
   const [dialog, setDialog] = useState<"add" | "share">();
   const favourite = state.favourites.includes(photo.ref);
   const album = from.startsWith("/photos/a/")
@@ -148,11 +194,7 @@ function OwnPhoto({
     },
     [from],
   );
-  const close = useCallback(() => {
-    // Going back keeps the collection's place in the history; a link opened directly has none.
-    if (openedFrom(from)) router.back();
-    else router.replace(from, { scroll: false });
-  }, [from, router]);
+  const close = useCallback(() => leave(from), [from, leave]);
   const download = () => void downloadPhoto(state.session, photo);
   return (
     <Viewer
@@ -168,7 +210,6 @@ function OwnPhoto({
           <IconButton
             label={favourite ? "Remove favourite" : "Favourite"}
             variant="ghost"
-            aria-pressed={favourite}
             onClick={() => {
               void state.favourite([photo.ref], !favourite);
             }}
@@ -187,7 +228,7 @@ function OwnPhoto({
               onClick={() => {
                 const at = photos.findIndex(({ ref }) => ref === photo.ref);
                 const beside = photos[at + 1] ?? photos[at - 1];
-                void state.moveToTrash([photo]);
+                onDelete(photo);
                 if (beside) navigate(beside);
                 else close();
               }}

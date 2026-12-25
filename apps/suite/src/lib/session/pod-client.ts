@@ -3,15 +3,8 @@ import type { DescriptionCache } from "@jeswr/storage-capabilities";
 import { createMemoryCache } from "@jeswr/storage-capabilities/cache";
 import { createPodClient, type PodClient } from "@jeswr/storage-client";
 
-/** What one account's apps have learnt about how its pod describes itself. */
-interface Known {
-  cache: DescriptionCache;
-  /** The discovery under way for a storage, so that checks starting together ask once. */
-  learning: Map<string, Promise<unknown>>;
-}
-const byFetch = new WeakMap<typeof globalThis.fetch, Known>();
-const byAccount = new WeakMap<object, Known>();
-const empty = (): Known => ({ cache: conclusiveCache(), learning: new Map() });
+const byFetch = new WeakMap<typeof globalThis.fetch, DescriptionCache>();
+const byAccount = new WeakMap<object, DescriptionCache>();
 
 /**
  * A look at the root's headers that did not settle which access rules the pod uses (a request cut
@@ -33,15 +26,6 @@ function conclusiveCache(): DescriptionCache {
   };
 }
 
-function known(fetch: typeof globalThis.fetch): Known {
-  let own = byFetch.get(fetch);
-  if (!own) {
-    own = empty();
-    byFetch.set(fetch, own);
-  }
-  return own;
-}
-
 /**
  * Let every app opened as `account` (the signed-in account object, so a new sign-in starts with
  * nothing) share what is known of its pod. Only the pod's public description and the features
@@ -50,7 +34,7 @@ function known(fetch: typeof globalThis.fetch): Known {
 export function sharePodDescription(fetch: typeof globalThis.fetch, account: object): void {
   let shared = byAccount.get(account);
   if (!shared) {
-    shared = empty();
+    shared = conclusiveCache();
     byAccount.set(account, shared);
   }
   byFetch.set(fetch, shared);
@@ -61,49 +45,38 @@ export function forgetPodDescription(account: object): void {
   byAccount.delete(account);
 }
 
-/** What is known of the pod that `fetch` reaches, for a client that `openPodClient` can't open. */
+/** What is known of the pod that `fetch` reaches, in the account it belongs to. */
 export function podCapabilities(fetch: typeof globalThis.fetch): DescriptionCache {
-  return known(fetch).cache;
-}
-
-/** `work`, unless the caller gives up first. Its failure is not the caller's. */
-function settled(work: Promise<unknown>, signal: AbortSignal | undefined): Promise<void> {
-  return new Promise((resolve) => {
-    const done = () => {
-      signal?.removeEventListener("abort", done);
-      resolve();
-    };
-    signal?.addEventListener("abort", done, { once: true });
-    work.then(done, done);
-  });
+  let own = byFetch.get(fetch);
+  if (!own) {
+    own = conclusiveCache();
+    byFetch.set(fetch, own);
+  }
+  return own;
 }
 
 /**
- * A storage client for a session's pod. On a new pod several checks start at once, and each used to
- * discover the same storage again; now the first does and the others wait for its answer. A
- * discovery that fails is not kept: whoever waited makes its own.
+ * A storage client for a session's pod. Checks that start together ask the pod to describe itself
+ * once: the others wait for that answer, for a moment at most, and make their own if it fails.
  *
- * `send` replaces the session's fetch for the requests, and still shares what is known, so it must
- * not translate answers as `wacView` does.
+ * `send` replaces the session's fetch for the requests, and still shares what is known. It must
+ * not change what the pod answers: open a client on a transport that does (such as `wacView`) with
+ * that transport as `fetch`.
  */
 export async function openPodClient(
   { fetch, storageUrl }: { fetch: typeof globalThis.fetch; storageUrl: string },
   { send = fetch, signal }: { send?: typeof globalThis.fetch; signal?: AbortSignal } = {},
 ): Promise<PodClient> {
   signal?.throwIfAborted();
-  const { cache, learning } = known(fetch);
-  const underWay = learning.get(storageUrl);
-  if (underWay) await settled(underWay, signal);
-  const opening = createPodClient({
-    fetch: send,
-    storage: storageUrl,
-    capabilities: cache,
-    ...(signal ? { signal } : {}),
-  });
-  if (!learning.has(storageUrl)) {
-    learning.set(storageUrl, opening);
-    const done = () => learning.delete(storageUrl);
-    opening.then(done, done);
+  try {
+    return await createPodClient({
+      fetch: send,
+      storage: storageUrl,
+      capabilities: podCapabilities(fetch),
+      ...(signal ? { signal } : {}),
+    });
+  } catch (error) {
+    signal?.throwIfAborted();
+    throw error;
   }
-  return await opening;
 }

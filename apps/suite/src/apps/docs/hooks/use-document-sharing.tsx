@@ -115,7 +115,7 @@ export function useDocumentSharing(
           collabNote={
             live
               ? "People you share with can edit at the same time."
-              : "Co-editing isn't available on this storage. Changes merge when you reconnect."
+              : "People you share with can edit at the same time. Changes appear within a few seconds."
           }
           session={session}
           disabledReason={disabledReason}

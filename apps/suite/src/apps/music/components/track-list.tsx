@@ -2,6 +2,8 @@
 // AUTHORED-BY Claude Opus 5.6 (one list for every collection)
 "use client";
 import {
+  Button,
+  Checkbox,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -10,13 +12,30 @@ import {
   EmptyState,
   IconButton,
 } from "@jeswr/suite-ui";
-import { AudioLines, GripVertical, MoreHorizontal, Pause, Play } from "lucide-react";
+import {
+  ArrowDownUp,
+  AudioLines,
+  Check,
+  GripVertical,
+  ListChecks,
+  ListEnd,
+  ListPlus,
+  ListStart,
+  ListX,
+  MoreHorizontal,
+  Pause,
+  Play,
+  Trash2,
+  X,
+} from "lucide-react";
 import Link from "next/link";
 import {
   type MouseEvent,
   memo,
+  type PointerEvent,
   type ReactNode,
   type RefObject,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -27,14 +46,18 @@ import { type MusicTrack, sortTracks, withLiveState } from "../lib/data/library"
 import type { MusicPlaylist } from "../lib/data/playlists";
 import { formatDuration } from "../lib/library";
 import { albumHref, artistHref } from "../lib/navigation";
+import { songs } from "../lib/words";
 import { useMusic } from "../state/music-context";
 import { usePlayer } from "../state/player-context";
 import { AddMusicFiles } from "./add-files";
 import { Artwork } from "./artwork";
+import { useOfferUndo } from "./deleting";
+import { DownloadMark, useSongDownload } from "./downloads";
 import { useDrawn } from "./drawn";
 import { Like } from "./like";
 import { PlayTrack } from "./player";
 import { AddToPlaylist } from "./playlist-dialogs";
+import { type Landing, useReorder } from "./reorder";
 import { EditTrack, RemoveTracks } from "./track-dialogs";
 
 function safeSource(source: string | undefined): URL | undefined {
@@ -53,8 +76,11 @@ interface RowActions {
     track: MusicTrack,
     trigger: HTMLElement | null,
   ): void;
+  /** Choose this song, or everything from the one chosen last up to this one. */
+  select(index: number, upTo: boolean): void;
   /** Only in a playlist that can be reordered. */
   move?(from: number, to: number): void;
+  grab(event: PointerEvent, index: number): void;
   removeAt?(index: number): void;
 }
 /** The same object on every render, always doing what the latest render says. */
@@ -90,6 +116,7 @@ function TrackMenu({
   tabIndex: number;
 }) {
   const source = safeSource(track.sourceUrl);
+  const download = useSongDownload(track);
   const trigger = useRef<HTMLButtonElement>(null);
   /** The row, or a dialog, takes the focus itself after these choices. */
   const handled = useRef(false);
@@ -130,9 +157,15 @@ function TrackMenu({
             <DropdownMenuItem onSelect={() => actions.enqueue(track, false)}>
               Add to queue
             </DropdownMenuItem>
+            {download && (
+              <DropdownMenuItem onSelect={download.act}>{download.label}</DropdownMenuItem>
+            )}
           </>
         )}
         <DropdownMenuItem onSelect={open("playlist")}>Add to playlist…</DropdownMenuItem>
+        <DropdownMenuItem onSelect={choose(() => actions.select(index, false))}>
+          Select
+        </DropdownMenuItem>
         <DropdownMenuSeparator />
         {actions.move && (
           <>
@@ -194,6 +227,8 @@ const Row = memo(function Row({
   over,
   actions,
   reorder,
+  arranging,
+  selected,
   credited,
 }: {
   track: MusicTrack;
@@ -203,9 +238,14 @@ const Row = memo(function Row({
   state: "playing" | "paused" | undefined;
   /** One row at a time is in the tab order; the arrow keys move between rows. */
   focused: boolean;
-  over: boolean;
+  /** Which edge of this row a dragged one would land on. */
+  over: Landing["side"] | undefined;
   actions: RowActions;
   reorder: boolean;
+  /** A phone's list is being put in order: its rows only move. */
+  arranging: boolean;
+  /** Whether this row is one of those chosen; undefined while none are. */
+  selected: boolean | undefined;
   /** Whether to name the artist, which an album by one artist has already done. */
   credited: boolean;
 }) {
@@ -213,7 +253,14 @@ const Row = memo(function Row({
   const playable = Boolean(track.contentUrl);
   const press = (event: MouseEvent, double: boolean) => {
     // Phones play a song with a tap anywhere on its row; a mouse needs a double click.
-    if (!playable || (event.target as Element).closest("a, button")) return;
+    const target = event.target as Element;
+    // A press in the row's menu arrives here too, though the menu is drawn elsewhere.
+    if (!event.currentTarget.contains(target) || target.closest("a, button")) return;
+    if (!double && (selected !== undefined || event.ctrlKey || event.metaKey || event.shiftKey)) {
+      actions.select(index, event.shiftKey);
+      return;
+    }
+    if (!playable || arranging || selected !== undefined) return;
     if (matchMedia("(max-width: 639px), (pointer: coarse)").matches === double) return;
     if (state && !double) actions.toggle();
     else actions.play(index);
@@ -224,11 +271,14 @@ const Row = memo(function Row({
       className="mus-row"
       data-row={index}
       data-state={state}
-      data-over={over ? "" : undefined}
+      data-over={over}
+      data-selected={selected ? "" : undefined}
       data-silent={playable ? undefined : ""}
       aria-current={state ? "true" : undefined}
       aria-posinset={index + 1}
       aria-setsize={count}
+      // Choosing up to here with Shift is not marking the text in between.
+      onMouseDown={(event) => event.shiftKey && event.preventDefault()}
       onClick={(event) => press(event, false)}
       onDoubleClick={(event) => press(event, true)}
     >
@@ -239,39 +289,53 @@ const Row = memo(function Row({
           label={`Reorder ${track.title}, position ${index + 1}`}
           variant="ghost"
           tabIndex={tabIndex}
-          draggable
+          onPointerDown={(event) => actions.grab(event, index)}
         >
           <GripVertical size={16} aria-hidden="true" />
         </IconButton>
       )}
       <span className="mus-row-lead">
-        <span className="mus-number" aria-hidden="true">
-          {state === "playing" ? <AudioLines size={16} /> : number}
-        </span>
-        {playable && (
-          <IconButton
-            label={`${state === "playing" ? "Pause" : "Play"} ${track.title}`}
-            variant="ghost"
-            data-cell="play"
+        {selected !== undefined ? (
+          <Checkbox
+            aria-label={`Select ${track.title}`}
+            checked={selected}
             tabIndex={tabIndex}
-            onClick={() => (state ? actions.toggle() : actions.play(index))}
-          >
-            {state === "playing" ? (
-              <Pause size={16} aria-hidden="true" fill="currentColor" />
-            ) : (
-              <Play size={16} aria-hidden="true" fill="currentColor" />
+            onClick={(event) => actions.select(index, event.shiftKey)}
+          />
+        ) : (
+          <>
+            <span className="mus-number" aria-hidden="true">
+              {state === "playing" ? <AudioLines size={16} /> : number}
+            </span>
+            {playable && (
+              <IconButton
+                label={`${state === "playing" ? "Pause" : "Play"} ${track.title}`}
+                variant="ghost"
+                data-cell="play"
+                tabIndex={tabIndex}
+                onClick={() => (state ? actions.toggle() : actions.play(index))}
+              >
+                {state === "playing" ? (
+                  <Pause size={16} aria-hidden="true" fill="currentColor" />
+                ) : (
+                  <Play size={16} aria-hidden="true" fill="currentColor" />
+                )}
+              </IconButton>
             )}
-          </IconButton>
+          </>
         )}
       </span>
       <Artwork name={track.albumTitle} identity={track.albumId} image={track.imageUrl} />
       <span className="mus-track-name">
         <strong>{track.title}</strong>
-        {credited && (
-          <Link data-cell="artist" tabIndex={tabIndex} href={artistHref(track.artistId)}>
-            {track.artist}
-          </Link>
-        )}
+        <span className="mus-by">
+          <DownloadMark track={track} />
+          {credited && (
+            <Link data-cell="artist" tabIndex={tabIndex} href={artistHref(track.artistId)}>
+              {track.artist}
+            </Link>
+          )}
+        </span>
       </span>
       <Link
         className="mus-row-album"
@@ -316,6 +380,155 @@ function useRowDialogs() {
   };
 }
 
+/** The songs chosen in a list, by the key of their row. */
+function useSelection(keys: readonly string[], refocus: () => void) {
+  const [chosen, setChosen] = useState<ReadonlySet<string>>();
+  const last = useRef<string | undefined>(undefined);
+  const selected = chosen && keys.flatMap((key, index) => (chosen.has(key) ? [index] : []));
+  const choosing = chosen !== undefined;
+  /** Whether the keyboard was somewhere when the selection ended. */
+  const placed = useRef(false);
+  const clear = useCallback(() => {
+    placed.current = document.activeElement !== document.body;
+    setChosen(undefined);
+  }, []);
+  // The checkboxes and the toolbar go with the selection, and would take the focus with them.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only when the selection has ended
+  useLayoutEffect(() => {
+    if (choosing || !placed.current) return;
+    placed.current = false;
+    if (document.activeElement === document.body) refocus();
+  }, [choosing]);
+  useEffect(() => {
+    if (!choosing) return;
+    const leave = (event: KeyboardEvent) => {
+      if (
+        event.key === "Escape" &&
+        !event.defaultPrevented &&
+        !(event.target as Element | null)?.closest?.('[role="dialog"], [role="menu"]')
+      )
+        clear();
+    };
+    window.addEventListener("keydown", leave);
+    return () => window.removeEventListener("keydown", leave);
+  }, [choosing, clear]);
+  return {
+    /** Undefined while nothing is being chosen. */
+    selected,
+    has: (index: number) => chosen?.has(keys[index] as string),
+    select(index: number, upTo: boolean) {
+      const key = keys[index];
+      if (key === undefined) return;
+      const next = new Set(chosen);
+      const from = upTo && last.current !== undefined ? keys.indexOf(last.current) : -1;
+      if (from >= 0)
+        for (const between of keys.slice(Math.min(from, index), Math.max(from, index) + 1))
+          next.add(between);
+      else if (!next.delete(key)) next.add(key);
+      last.current = key;
+      setChosen(next);
+    },
+    all: () => setChosen(new Set(keys)),
+    clear,
+  };
+}
+/** What can be done with the chosen songs. It floats, so the list under it stays where it is. */
+function SelectionBar({
+  chosen,
+  total,
+  onAll,
+  onClear,
+  onRemove,
+}: {
+  chosen: readonly MusicTrack[];
+  total: number;
+  onAll: () => void;
+  onClear: () => void;
+  /** Only in a playlist, where songs are taken out rather than deleted. */
+  onRemove?: (() => void) | undefined;
+}) {
+  const player = usePlayer();
+  const [dialog, setDialog] = useState<"playlist" | "remove">();
+  const none = !chosen.length;
+  const unplayable = !chosen.some((track) => track.contentUrl);
+  const dialogProps = {
+    open: true,
+    onOpenChange: (open: boolean) => {
+      if (!open) setDialog(undefined);
+    },
+  };
+  const queue = (next: boolean) => {
+    player.enqueue(chosen, next);
+    onClear();
+  };
+  return (
+    <div className="mus-selection" role="toolbar" aria-label="Selected songs">
+      <IconButton label="Clear selection" variant="ghost" onClick={onClear}>
+        <X size={18} aria-hidden="true" />
+      </IconButton>
+      <p role="status">{none ? "Select songs" : `${chosen.length.toLocaleString()} selected`}</p>
+      {chosen.length < total && (
+        <IconButton label="Select all" variant="ghost" onClick={onAll}>
+          <ListChecks size={18} aria-hidden="true" />
+        </IconButton>
+      )}
+      <IconButton
+        label="Play next"
+        variant="ghost"
+        disabled={unplayable}
+        onClick={() => queue(true)}
+      >
+        <ListStart size={18} aria-hidden="true" />
+      </IconButton>
+      <IconButton
+        label="Add to queue"
+        variant="ghost"
+        disabled={unplayable}
+        onClick={() => queue(false)}
+      >
+        <ListEnd size={18} aria-hidden="true" />
+      </IconButton>
+      <IconButton
+        label="Add to playlist"
+        variant="ghost"
+        disabled={none}
+        onClick={() => setDialog("playlist")}
+      >
+        <ListPlus size={18} aria-hidden="true" />
+      </IconButton>
+      {onRemove ? (
+        <IconButton label="Remove from playlist" variant="ghost" disabled={none} onClick={onRemove}>
+          <ListX size={18} aria-hidden="true" />
+        </IconButton>
+      ) : (
+        <IconButton
+          label="Delete"
+          variant="ghost"
+          disabled={none}
+          onClick={() => setDialog("remove")}
+        >
+          <Trash2 size={18} aria-hidden="true" />
+        </IconButton>
+      )}
+      {dialog === "playlist" && (
+        <AddToPlaylist
+          trackIds={chosen.map((track) => track.id)}
+          onAdded={onClear}
+          {...dialogProps}
+        />
+      )}
+      {dialog === "remove" && (
+        <RemoveTracks
+          tracks={chosen}
+          {...(chosen.length > 1 ? { name: songs(chosen.length) } : {})}
+          onRemoved={onClear}
+          {...dialogProps}
+        />
+      )}
+    </div>
+  );
+}
+
 /** Compact is for a narrow column on Home. */
 type Variant = "library" | "album" | "compact";
 function Rows({
@@ -324,7 +537,8 @@ function Rows({
   variant = "library",
   numbered = false,
   move,
-  removeAt,
+  remove,
+  arranging = false,
   currentIndex,
   listRef,
 }: {
@@ -335,7 +549,8 @@ function Rows({
   /** Show the number a song has on its album instead of its place in this list. */
   numbered?: boolean;
   move?: (from: number, to: number) => void;
-  removeAt?: (index: number) => void;
+  remove?: (positions: readonly number[]) => void;
+  arranging?: boolean;
   currentIndex?: number;
   listRef?: RefObject<HTMLOListElement | null>;
 }) {
@@ -344,21 +559,43 @@ function Rows({
   const list = listRef ?? own;
   const dialogs = useRowDialogs();
   const [focused, setFocused] = useState(0);
-  const [over, setOver] = useState<number>();
-  const dragged = useRef<number | undefined>(undefined);
+  const reorder = Boolean(move);
+  const { landing, start } = useReorder(list, (from, to) => move?.(from, to));
+  // A song can appear twice in a playlist, where its place is its identity.
+  const keyOf = (track: MusicTrack, index: number) => (reorder ? `${index}-${track.id}` : track.id);
+  const active = Math.min(focused, Math.max(0, tracks.length - 1));
+  const selection = useSelection(tracks.map(keyOf), () => {
+    // A song without a file has no Play button.
+    const row = list.current?.querySelector(`[data-row="${active}"]`);
+    for (const button of row?.querySelectorAll<HTMLElement>('[data-cell="play"], .mus-more') ??
+      []) {
+      button.focus({ preventScroll: true });
+      if (document.activeElement === button) break;
+    }
+  });
+  const { selected } = selection;
   const [drawn, end] = useDrawn(tracks.length);
   const actions = useStable<RowActions>({
     play: (index) => player.playTracks(tracks, { from: index }),
     toggle: player.toggle,
     enqueue: player.enqueue,
     open: dialogs.open,
+    select: (index, upTo) => {
+      selection.select(index, upTo);
+      // The menu that chose the first song gives way to its checkbox.
+      if (!selected)
+        requestAnimationFrame(() =>
+          list.current
+            ?.querySelector<HTMLElement>(`[data-row="${index}"] [role=checkbox]`)
+            ?.focus(),
+        );
+    },
+    grab: start,
     ...(move ? { move } : {}),
-    ...(removeAt ? { removeAt } : {}),
+    ...(remove ? { removeAt: (index: number) => remove([index]) } : {}),
   });
   const discs = numbered && new Set(tracks.map((track) => track.discNumber ?? 1)).size > 1;
-  const reorder = Boolean(move);
   const credited = variant !== "album" || new Set(tracks.map((track) => track.artistId)).size > 1;
-  const active = Math.min(focused, Math.max(0, tracks.length - 1));
   const rowOf = (target: EventTarget) => {
     const row = (target as Element).closest<HTMLElement>("[data-row]");
     return row ? Number(row.dataset.row) : undefined;
@@ -376,17 +613,18 @@ function Rows({
       player.current?.id === track.id && (currentIndex === undefined || currentIndex === index);
     rows.push(
       <Row
-        // A song can appear twice in a playlist, where its place is its identity.
-        key={reorder ? `${index}-${track.id}` : track.id}
+        key={keyOf(track, index)}
         track={track}
         index={index}
         count={tracks.length}
         number={(numbered && track.trackNumber) || index + 1}
         state={current ? (player.active ? "playing" : "paused") : undefined}
         focused={index === active}
-        over={over === index}
+        over={landing?.index === index ? landing.side : undefined}
         actions={actions}
         reorder={reorder}
+        arranging={arranging}
+        selected={selection.has(index)}
         credited={credited}
       />,
     );
@@ -398,12 +636,23 @@ function Rows({
         className="mus-rows"
         data-variant={variant}
         data-reorder={reorder ? "" : undefined}
+        data-arranging={arranging ? "" : undefined}
+        data-selecting={selected ? "" : undefined}
         aria-label={label}
         onFocus={(event) => {
           const row = rowOf(event.target);
           if (row !== undefined) setFocused(row);
         }}
         onKeyDown={(event) => {
+          if (
+            (event.ctrlKey || event.metaKey) &&
+            event.key.toLowerCase() === "a" &&
+            event.currentTarget.contains(event.target as Node)
+          ) {
+            event.preventDefault();
+            selection.all();
+            return;
+          }
           const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
           const from = rowOf(event.target);
           // Arrows inside an open menu belong to the menu.
@@ -428,36 +677,25 @@ function Rows({
           event.preventDefault();
           target.focus();
         }}
-        onDragStart={(event) => {
-          if (!(event.target as Element).closest("[data-mus-handle]")) return;
-          dragged.current = rowOf(event.target);
-          event.dataTransfer.effectAllowed = "move";
-          event.dataTransfer.setData("text/plain", String(dragged.current));
-          const row = (event.target as Element).closest("li");
-          if (row) event.dataTransfer.setDragImage?.(row, 16, 24);
-        }}
-        onDragOver={(event) => {
-          if (dragged.current === undefined) return;
-          event.preventDefault();
-          setOver(rowOf(event.target));
-        }}
-        onDrop={(event) => {
-          const to = rowOf(event.target);
-          const from = dragged.current;
-          dragged.current = undefined;
-          setOver(undefined);
-          if (from === undefined || to === undefined) return;
-          event.preventDefault();
-          move?.(from, to);
-        }}
-        onDragEnd={() => {
-          dragged.current = undefined;
-          setOver(undefined);
-        }}
       >
         {rows}
         {drawn < tracks.length && <li ref={end} className="mus-rows-end" aria-hidden="true" />}
       </ol>
+      {selected && (
+        <SelectionBar
+          chosen={selected.map((index) => tracks[index] as MusicTrack)}
+          total={tracks.length}
+          onAll={selection.all}
+          onClear={selection.clear}
+          onRemove={
+            remove &&
+            (() => {
+              selection.clear();
+              remove(selected);
+            })
+          }
+        />
+      )}
       {dialogs.element}
     </>
   );
@@ -505,7 +743,7 @@ export function TrackList({
           {children}
           {sortable && (
             <label className="mus-sort">
-              Sort by
+              <span>Sort by</span>
               <select
                 aria-label="Sort songs"
                 value={sort}
@@ -555,6 +793,8 @@ export function PlaylistTracks({
 }) {
   const music = useMusic();
   const player = usePlayer();
+  const offerUndo = useOfferUndo();
+  const [arranging, setArranging] = useState(false);
   const [announcement, setAnnouncement] = useState("");
   const [focusPosition, setFocusPosition] = useState<number>();
   const list = useRef<HTMLOListElement>(null);
@@ -580,10 +820,20 @@ export function PlaylistTracks({
     setAnnouncement(`Moved song from position ${from + 1} to ${to + 1}`);
     setFocusPosition(to);
   }
-  function remove(position: number) {
-    music.edit(playlist, { kind: "remove", position });
-    setAnnouncement(`Removed song at position ${position + 1}`);
-    setFocusPosition(Math.max(0, Math.min(position, playlist.tracks.length - 2)));
+  function remove(positions: readonly number[]) {
+    const [first = 0] = positions;
+    const one = positions.length === 1;
+    const what = one
+      ? `“${tracks.get(playlist.tracks[first] as string)?.title ?? "Unavailable song"}”`
+      : songs(positions.length);
+    void music.takeOut(playlist, positions).then((undo) => {
+      if (undo) offerUndo(`Removed ${what} from ${playlist.name}`, undo);
+    });
+    setAnnouncement(
+      one ? `Removed song at position ${first + 1}` : `Removed ${songs(positions.length)}`,
+    );
+    const left = playlist.tracks.length - positions.length;
+    setFocusPosition(Math.max(0, Math.min(first, left - 1)));
   }
   // Of two places with the same song, the queue tells which one is playing.
   const place = player.queue.entries.findIndex((entry) => entry.id === player.queue.currentId);
@@ -594,13 +844,26 @@ export function PlaylistTracks({
       <p role="status" className="mus-sr-only">
         {announcement}
       </p>
+      {playlist.tracks.length > 1 && (
+        <div className="mus-arrange">
+          <Button variant="ghost" onClick={() => setArranging(!arranging)}>
+            {arranging ? (
+              <Check size={18} aria-hidden="true" />
+            ) : (
+              <ArrowDownUp size={18} aria-hidden="true" />
+            )}
+            {arranging ? "Done" : "Change order"}
+          </Button>
+        </div>
+      )}
       {playlist.tracks.length > 0 && (
         <Rows
           listRef={list}
           tracks={playlist.tracks.map((id) => tracks.get(id) ?? missing(id))}
           label="Playlist songs"
           move={move}
-          removeAt={remove}
+          remove={remove}
+          arranging={arranging}
           {...(here ? { currentIndex: place } : {})}
         />
       )}

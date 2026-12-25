@@ -114,7 +114,8 @@ Read `solid-suite-planning/specs/mobile/P4-SECURE-STORE.md` completely before ch
   Store only refresh tokens. Gate them when user presence is supported and unlock is enabled.
 - Keep the root pure and `secureStorePlugin` in `./capacitor`. There is no web fallback;
   off native, keep IndexedDB.
-- `createRefreshTokenStore(store, { unlock })` is pod-auth's `refreshTokens` seam. Each grant's
+- `createRefreshTokenStore(store, { unlock })` is pod-auth's `refreshTokens` seam; its `refused`
+  (`isUnlockRefused`) lets pod-auth keep an account whose sign-out unlock was declined. Each grant's
   token is the whole value of its own key, `refreshTokenGrantKey(grant)` = `pod-auth:refresh:` +
   hex SHA-256 of `JSON.stringify([issuer, webId, clientId, grant])`. This deliberately deviates
   from S12's per-account key, so that a write never reads (unlocks) sibling grants (S2), a

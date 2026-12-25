@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 // Ported from apps/pod-docs/src/rdf-io.ts.
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate
 /**
@@ -24,15 +25,31 @@ import { ConcurrencyValidatorError, ResourceDeleteError, ResourceWriteError } fr
 export const REVALIDATE_HEADERS = { "cache-control": "no-cache" } as const;
 
 /**
+ * For a document itself. Its whole text is one literal and each earlier version another, so a long
+ * report passes the usual limits (1 MB for a literal, 16 MB in all). Anything that could be saved
+ * must open again.
+ */
+export const DOCUMENT_BUDGET = {
+  maxBytes: 128 * 1024 * 1024,
+  maxTermLength: 32 * 1024 * 1024,
+  maxTotalTermLength: 128 * 1024 * 1024,
+} as const;
+
+/**
  * Fetch + parse a pod RDF document, always revalidating any cached copy.
  *
  * Same contract as `fetchRdf` (errors propagate as `RdfFetchError`; keep the
  * returned `etag` for conditional writes).
  *
  * @param fetchImpl - required account-scoped fetch implementation.
+ * @param budget - {@link DOCUMENT_BUDGET} for a document; otherwise the library's limits.
  */
-export function readRdf(url: string, fetchImpl: typeof fetch): Promise<FetchedRdf> {
-  return fetchRdf(url, { fetch: fetchImpl, headers: REVALIDATE_HEADERS });
+export function readRdf(
+  url: string,
+  fetchImpl: typeof fetch,
+  budget?: typeof DOCUMENT_BUDGET,
+): Promise<FetchedRdf> {
+  return fetchRdf(url, { ...budget, fetch: fetchImpl, headers: REVALIDATE_HEADERS });
 }
 
 export { serializeTurtle };
@@ -43,6 +60,11 @@ export interface WriteOptions {
   etag?: string | null | undefined;
   /** Send `If-None-Match: *` — create only, never overwrite (412 if it exists). */
   createOnly?: boolean | undefined;
+  /**
+   * What was written is saved again next, which needs its validator. Some servers (Community Solid
+   * Server) don't send one with the answer: read it back.
+   */
+  readBack?: boolean | undefined;
   /** Required account-scoped fetch implementation. */
   fetchImpl: typeof fetch;
   /** Optional Turtle prefix map for readable documents. */
@@ -81,7 +103,28 @@ export async function writeRdf(
   const init: RequestInit = { method: "PUT", redirect: "error", headers, body };
   const res = await opts.fetchImpl(url, init);
   if (!res.ok) throw new ResourceWriteError(url, res.status);
-  return { etag: res.headers.get("etag") };
+  const etag = res.headers.get("etag");
+  if (!etag && opts.readBack) return { etag: await validatorOf(url, body, opts.fetchImpl) };
+  return { etag };
+}
+
+/**
+ * The validator of what was just written at `url`, read back from a server that doesn't send it
+ * with the write. Null unless it still holds exactly those bytes: another writer's version is not
+ * this one's to replace or delete.
+ */
+export async function validatorOf(
+  url: string,
+  written: string | Uint8Array,
+  fetchImpl: typeof fetch,
+): Promise<string | null> {
+  const res = await fetchImpl(url, { redirect: "error", headers: { "cache-control": "no-cache" } });
+  if (!res.ok) return null;
+  const held = new Uint8Array(await res.arrayBuffer());
+  const bytes = typeof written === "string" ? new TextEncoder().encode(written) : written;
+  return held.length === bytes.length && held.every((byte, index) => byte === bytes[index])
+    ? res.headers.get("etag")
+    : null;
 }
 
 /**

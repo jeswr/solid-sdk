@@ -1,6 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
 
-import { useSyncExternalStore } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StoredProject } from "../../src/apps/tasks/lib/model/store";
 import type { TasksCache } from "../../src/apps/tasks/state/tasks-cache";
@@ -20,25 +19,21 @@ vi.mock("@jeswr/suite-ui", async (original) => ({
   toast: { success: vi.fn(), error: vi.fn(), dismiss: vi.fn() },
 }));
 let cache: TasksCache;
-vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
-  useTasks: () => {
-    const snapshot = useSyncExternalStore(cache.subscribe, cache.getSnapshot);
-    return {
-      ...snapshot,
-      cache,
-      inboxUrl: cache.inboxUrl,
-      createTask: cache.createTask.bind(cache),
-      updateTask: cache.updateTask.bind(cache),
-      deleteTask: cache.deleteTask.bind(cache),
-      moveTaskToProject: cache.moveTaskToProject.bind(cache),
-      ensureLabels: cache.ensureLabels.bind(cache),
-      renameProject: cache.renameProject,
-      addSection: cache.addSection,
-      renameSection: cache.renameSection,
-      moveSection: cache.moveSection.bind(cache),
-      deleteSection: cache.deleteSection.bind(cache),
-    };
-  },
+vi.mock("../../src/apps/tasks/state/tasks-context", async () => ({
+  ...(await import("./tasks-context-mock")).tasksContext(() => ({
+    cache,
+    inboxUrl: cache.inboxUrl,
+    createTask: cache.createTask.bind(cache),
+    updateTask: cache.updateTask.bind(cache),
+    deleteTask: cache.deleteTask.bind(cache),
+    moveTaskToProject: cache.moveTaskToProject.bind(cache),
+    ensureLabels: cache.ensureLabels.bind(cache),
+    renameProject: cache.renameProject,
+    addSection: cache.addSection,
+    renameSection: cache.renameSection,
+    moveSection: cache.moveSection.bind(cache),
+    deleteSection: cache.deleteSection.bind(cache),
+  })),
 }));
 
 import { toast } from "@jeswr/suite-ui";
@@ -294,7 +289,7 @@ describe("keyboard drag and drop", () => {
     expect(liveRegion()).toContain("Moving 'Pay rent'…");
     expect(liveRegion()).not.toContain("Moved 'Pay rent'");
     expect(dropStatus()).toBe("Moved 'Pay rent' to Doing, position 1.");
-    expect(toast.success).toHaveBeenCalledWith("Moved to Doing");
+    expect(toast.success).toHaveBeenCalledWith("Moved to Doing", expect.anything());
     expect((await result.store.readTask(moved?.url as string)).task.types.has(doing)).toBe(true);
   });
 

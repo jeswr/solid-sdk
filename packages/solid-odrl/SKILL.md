@@ -59,6 +59,20 @@ in `DecisionRecordInput.resolvePartyCollection` and the same evaluation clock in
 resolve to the constraints that actually decided the result. Prefer
 `recordEvaluation` to pass the clock and resolver together automatically.
 
+## Undecided values and unread terms
+
+A prohibition denies when the request omits the value it tests or supplies one that cannot
+be compared (except under `conflict: "perm"` with a matching permission, outside a chain).
+Supply every operand a policy may constrain. For a list value, permissions and duties need
+every member to comply; prohibitions need one.
+
+The readers never drop a limit. Terms from other vocabularies (such as a profile's) on a rule or
+constraint count as unread, except those that only describe it (RDFS, Dublin Core, SKOS, PROV).
+Unread constraints, targets and assignees leave a permission
+unmatched, unread duties stay unfulfilled, and an unread prohibition or policy-level term
+makes `parsePolicy`/`policyFromRdf` return `undefined`. Treat `undefined` as no permission,
+and an `undefined` result of `requestContextFromA2AIntent` as a refused request.
+
 ## Verification
 
 Cover members and non-members, resolver absence/failure, malformed operands,
@@ -75,7 +89,10 @@ standard action IRI. This includes `decisionRecord`, `decisionRecordJsonLd`, and
 `recordEvaluation` when they write active duties.
 The writers preserve profile IRIs lexically and reject unknown short names and
 IRIs that require escaping. Readers map standard IRIs back to their existing names
-and skip rules and duties with unrecognized actions by default. To read a profile
+and, by default, leave out permissions with unrecognized actions, keep duties with one as
+never fulfilled, and return `undefined` for a policy that prohibits one. To read a profile
 action, pass its exact IRI in `PolicyReadOptions.allowedActionIris` as the second
 argument to `policyFromRdf` or the fourth argument to `parsePolicy`. List only the
 IRIs your profile handles. A profile must supply its own evaluation semantics.
+Likewise, `PolicyReadOptions.handledTerms` names the extra predicates on rules, duties and
+constraints that your code applies itself; any other unknown one counts as an unread limit.

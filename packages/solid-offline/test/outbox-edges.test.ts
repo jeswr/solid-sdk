@@ -296,3 +296,38 @@ describe('outbox guarded conflict defaults', () => {
     expect(outbox.pending()).toEqual([]);
   });
 });
+
+describe('outbox direct deletes and peer refresh failures', () => {
+  it('sends a queueable delete straight through when online', async () => {
+    vi.stubGlobal('navigator', { onLine: true });
+    const outbox = box();
+    const { client } = storage();
+    const remove = vi.spyOn(client, 'delete').mockResolvedValue(undefined);
+    const wrapped = withOutbox(client, outbox);
+    await wrapped.delete(url, { ifMatch: '"old"', offline: 'queue' });
+    expect(remove).toHaveBeenCalledExactlyOnceWith(url, {
+      ifMatch: '"old"',
+      signal: expect.any(AbortSignal),
+    });
+    expect(outbox.pending()).toEqual([]);
+  });
+
+  it('stays usable and silent when a peer change cannot be read back', async () => {
+    const outbox = box();
+    await outbox.enqueue({ op: 'write', url, body: 'x', ...writeOptions });
+    const changed = vi.fn();
+    outbox.on('change', changed);
+    const failing = vi.spyOn(IDBObjectStore.prototype, 'getAll').mockImplementationOnce(() => {
+      throw new Error('store unavailable');
+    });
+    const peer = new BroadcastChannel(dbName);
+    peer.postMessage({ event: 'change' });
+    await vi.waitFor(() => expect(failing).toHaveBeenCalled());
+    // The next event reads normally; only that one is announced.
+    peer.postMessage({ event: 'change' });
+    await vi.waitFor(() => expect(changed).toHaveBeenCalled());
+    peer.close();
+    expect(changed).toHaveBeenCalledTimes(1);
+    expect(outbox.pending()).toHaveLength(1);
+  });
+});

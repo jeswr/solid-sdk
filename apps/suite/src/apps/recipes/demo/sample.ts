@@ -71,6 +71,7 @@ const SAMPLES: SampleRecipe[] = [
     cuisine: "American",
     totalTime: "PT20M",
     favourite: true,
+    note: "Frozen berries work just as well. Make double and freeze half.",
     ingredients: [
       "1 1/2 cups rolled oats",
       "1 banana",
@@ -218,15 +219,22 @@ export function ensureSample(
         ),
       );
     }
-    const [stew, traybake, pancakes, , dal] = saved;
-    if (!stew || !traybake || !pancakes || !dal) throw new Error("Missing demo recipes");
+    const [stew, traybake, pancakes, noodles, dal] = saved;
+    if (!stew || !traybake || !pancakes || !noodles || !dal)
+      throw new Error("Missing demo recipes");
     await store.savePlan({
       name: weekDays(isoDay(now))[0] as string,
       monday: recipeSubject(stew.url),
+      tuesdayLunch: [recipeSubject(noodles.url)],
       wednesday: recipeSubject(traybake.url),
       thursday: recipeSubject(dal.url),
-      saturday: recipeSubject(pancakes.url),
+      thursdayLunch: [recipeSubject(stew.url)],
+      saturdayBreakfast: [recipeSubject(pancakes.url)],
     });
+    await store.changeShoppingList([
+      { op: "addItem", text: "2 pints milk" },
+      { op: "addItem", text: "Washing-up liquid" },
+    ]);
   })().catch((error: unknown) => {
     pending.delete(session.fetch);
     throw error;

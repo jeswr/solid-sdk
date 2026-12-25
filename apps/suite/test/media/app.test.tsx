@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   save: vi.fn(),
   remove: vi.fn(),
   undo: vi.fn(),
+  amend: vi.fn(),
   toastError: vi.fn(),
   toastSuccess: vi.fn(),
   connection: "online",
@@ -60,7 +61,9 @@ vi.mock("next/navigation", async () => {
     useRouter: () => address,
   };
 });
-vi.mock("@/shell/undo/provider", () => ({ useOptionalUndo: () => ({ push: mocks.undo }) }));
+vi.mock("@/shell/undo/provider", () => ({
+  useOptionalUndo: () => ({ push: mocks.undo, amend: mocks.amend }),
+}));
 vi.mock("@/lib/session/pod-session", () => ({
   PodSessionProvider: ({ children }: { children: ReactNode }) => children,
 }));
@@ -83,6 +86,8 @@ beforeEach(() => {
   mocks.save.mockReset();
   mocks.remove.mockReset();
   mocks.undo.mockReset();
+  mocks.undo.mockReturnValue("undo-1");
+  mocks.amend.mockReset();
   address.current = "/media";
   mocks.connection = "online";
   mocks.toastError.mockReset();
@@ -142,7 +147,7 @@ async function importCsv() {
   Object.defineProperty(file, "arrayBuffer", {
     value: async () => new TextEncoder().encode("Name,Year\nA New Film,2025").buffer,
   });
-  fireEvent.change(screen.getByLabelText("CSV files"), {
+  fireEvent.change(screen.getByLabelText("Export files"), {
     target: { files: [file] },
   });
   await screen.findByText(/1 to add from/);
@@ -351,6 +356,70 @@ it("deletes an item, goes back to the shelf and puts it back on undo", async () 
   // The address of its page works again.
   act(() => address.push(itemHref(original)));
   expect(await screen.findByRole("heading", { level: 1, name: "Paper Moons" })).toBeTruthy();
+});
+// Ctrl+Z used to undo the change before it while a deletion was still on its way.
+it("can undo a deletion as soon as the item is gone, also when it then fails", async () => {
+  const item = {
+    id: "https://pod.example/media/1",
+    url: "https://pod.example/media/1",
+    etag: '"1"',
+    data: { title: "Paper Moons", kind: "film", status: "want" },
+  };
+  mocks.load.mockResolvedValue({ records: [item], incomplete: false, skipped: [] });
+  mocks.save.mockResolvedValue(item);
+  const removing: { resolve: () => void; reject: (error: Error) => void }[] = [];
+  mocks.remove.mockImplementation(
+    () => new Promise<void>((resolve, reject) => removing.push({ resolve, reject })),
+  );
+  address.current = itemHref(item);
+  render(<MediaApp />);
+  fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+  expect(mocks.undo).toHaveBeenCalledOnce();
+  await waitFor(() => expect(removing).toHaveLength(1));
+  const undoing = mocks.undo.mock.lastCall?.[0].undo() as Promise<void>;
+  await act(async () => {});
+  expect(mocks.save).not.toHaveBeenCalled();
+  removing[0]?.resolve();
+  await act(() => undoing);
+  expect(mocks.save).toHaveBeenCalledOnce();
+  expect(mocks.amend).not.toHaveBeenCalled();
+
+  act(() => address.push(itemHref(item)));
+  fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+  await waitFor(() => expect(removing).toHaveLength(2));
+  removing[1]?.reject(new Error("Server error"));
+  await waitFor(() => expect(mocks.toastError).toHaveBeenCalledOnce());
+  // It is on the shelf still, so there is nothing to put back, and "Deleted" is no longer said.
+  expect(mocks.amend).toHaveBeenCalledExactlyOnceWith("undo-1", undefined);
+  await act(mocks.undo.mock.lastCall?.[0].undo);
+  expect(mocks.save).toHaveBeenCalledOnce();
+});
+it("offers to undo what adding a title changed in an item", async () => {
+  // The frame, which has the button on wide screens, isn't part of this test.
+  vi.stubGlobal("matchMedia", () => ({
+    matches: true,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
+  const { stored } = await openItem("Glass Orchard", {
+    status: "in-progress",
+    review: "Notes",
+    finished: undefined,
+  });
+  act(() => address.push("/media"));
+  fireEvent.click(screen.getAllByRole("button", { name: "Add item" })[0] as HTMLElement);
+  fireEvent.change(screen.getByLabelText("Title"), { target: { value: "glass orchard" } });
+  fireEvent.click(screen.getByRole("radio", { name: "Finished" }));
+  fireEvent.input(screen.getByLabelText("Review and notes"), { target: { value: "Loved it" } });
+  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  await waitFor(() => expect(mocks.undo).toHaveBeenCalledOnce());
+  expect(await stored()).toMatchObject([{ status: "finished", review: "Loved it" }]);
+  expect(mocks.undo.mock.lastCall?.[0].label).toBe("Updated Glass Orchard");
+  expect(mocks.toastSuccess).not.toHaveBeenCalled();
+  await act(mocks.undo.mock.lastCall?.[0].undo);
+  const [back] = await stored();
+  expect(back).toMatchObject({ status: "in-progress", review: "Notes" });
+  expect(back?.finished).toBeUndefined();
 });
 it("says when an address names nothing on the shelf", async () => {
   address.current = "/media/item?ref=https%3A%2F%2Fpod.example%2Fmedia%2Fgone";

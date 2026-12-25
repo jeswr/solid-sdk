@@ -40,7 +40,10 @@ it("discovers the Home acceptance fixtures through the actual demo pod", async (
   expect(failures).toEqual([]);
   expect(truncated).toBe(false);
   const inDomain = (domain: string) => items.filter((item) => item.domain.id === domain);
-  expect(inDomain("personal").map((item) => item.dataType?.id)).toEqual(["identity"]);
+  expect(inDomain("personal").map((item) => item.dataType?.id)).toEqual([
+    "identity",
+    "contact-details",
+  ]);
   expect(inDomain("media")).toHaveLength(3);
   expect(inDomain("media").every((item) => item.dataType?.id === "music")).toBe(true);
   expect(

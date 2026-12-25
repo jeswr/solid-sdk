@@ -1,6 +1,7 @@
 {
   "name": "@jeswr/solid-federation-vocab",
   "version": "0.0.1",
+  "securityCritical": false,
   "private": true,
   "type": "module",
   "description": "Federation app-registration (fedapp:) + shared task/issue vocabulary under https://jeswr.org/ns — experimental, AI-agent-generated.",

@@ -3,6 +3,7 @@
 import { setGrants } from "@jeswr/pod-access/roles";
 import { EVENT_STATUS } from "@jeswr/solid-events";
 import { toast } from "@jeswr/suite-ui";
+import type { ReactNode } from "react";
 import { expect, it, vi } from "vitest";
 import { ensureEventsSample } from "../../src/apps/events/demo/sample";
 import { EventsProvider, useEvents } from "../../src/apps/events/state/events-context";
@@ -10,6 +11,12 @@ import { createDemoPod } from "../../src/lib/demo-pod/pod";
 import type { PodSession } from "../../src/lib/session/pod-session";
 import { act, click, h, mount } from "../drive-ui-dom";
 
+vi.mock("@/shell/app-frame", () => ({
+  AppFrame: ({ app, children }: { app: string; children: ReactNode }) => (
+    <main data-frame={app}>{children}</main>
+  ),
+  AppHeading: () => null,
+}));
 vi.mock("../../src/apps/events/demo/sample", () => ({
   ensureEventsSample: vi.fn().mockResolvedValue(undefined),
 }));
@@ -153,6 +160,8 @@ it("retries repeated initialisation failures before recovering", async () => {
   await click(view.host.querySelector("button") as HTMLButtonElement);
   await vi.waitFor(() => expect(ensureEventsSample).toHaveBeenCalled());
   expect(view.host.textContent).toContain("Couldn't prepare");
+  // The suite's own menus stay around it.
+  expect(view.host.querySelector('[data-frame="events"]')).not.toBeNull();
   await click(view.host.querySelector("button") as HTMLButtonElement);
   await vi.waitFor(async () => {
     await act(async () => {});

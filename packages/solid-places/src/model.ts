@@ -43,3 +43,13 @@ export async function serializeRecord(
     throw new TypeError("Invalid journey");
   return entities.Journey.serialize(url, data as JourneyData);
 }
+
+/** How many lists one place can be in. */
+export const MAX_LISTS_EACH = 20;
+const listKey = (name: string) => name.normalize().toLowerCase();
+/** Which of `names` a place in `lists` isn't in yet, as many as it has room for. */
+export function missingLists(lists: readonly string[], names: readonly string[]): string[] {
+  const missing = new Map(names.map((name) => [listKey(name), name.normalize()]));
+  for (const name of lists) missing.delete(listKey(name));
+  return [...missing.values()].slice(0, Math.max(0, MAX_LISTS_EACH - lists.length));
+}

@@ -12,6 +12,7 @@ import {
   prioritizeTasks,
   rescheduleMany,
 } from "../../src/apps/tasks/state/bulk-actions";
+import { UNDO_WINDOW } from "../../src/apps/tasks/state/delayed-delete";
 import type { TasksCache } from "../../src/apps/tasks/state/tasks-cache";
 import { frameCache } from "./tasks-frame-fixtures";
 
@@ -101,7 +102,35 @@ describe("bulk writes", () => {
     expect((await store.readTask(timed.url)).task.dueDate?.toISOString()).toBe(
       "2026-11-05T17:00:00.000Z",
     );
-    expect(success).toHaveBeenCalledWith("Rescheduled 1 task", undefined);
+    expect(success).toHaveBeenCalledWith("Rescheduled 1 task", expect.anything());
+  });
+
+  it("puts dates and priorities back with one Undo", async () => {
+    const { cache, store, inbox } = await frameCache();
+    const due = new Date("2026-11-02T17:00:00Z");
+    await cache.createTask(inbox, { title: "Timed", due, priority: "medium" });
+    await cache.createTask(inbox, { title: "Undated" });
+    const { views } = cache.getSnapshot();
+    const read = async () =>
+      Object.fromEntries(
+        await Promise.all(
+          views.map(async ({ title, url }) => {
+            const { task } = await store.readTask(url);
+            return [title, [task.dueDate?.toISOString(), task.allDay, task.priority]];
+          }),
+        ),
+      );
+    const before = await read();
+    await rescheduleMany(views, "2026-11-05", context(cache));
+    expect(await read()).not.toEqual(before);
+    lastOptions(success).action?.onClick();
+    await vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([]));
+    expect(await read()).toEqual(before);
+    await prioritizeTasks(views, 1, context(cache));
+    expect(await read()).not.toEqual(before);
+    lastOptions(success).action?.onClick();
+    await vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([]));
+    expect(await read()).toEqual(before);
   });
 
   it("moves only the tasks that are not already in the target project", async () => {
@@ -110,7 +139,10 @@ describe("bulk writes", () => {
     await cache.loadTasks(home);
     await moveTasksToProject(views(), home, context(cache));
     expect(await store.listTasks(home.tracker.stateStore as string)).toHaveLength(2);
-    expect(success).toHaveBeenLastCalledWith("Moved 2 tasks", undefined);
+    expect(success).toHaveBeenLastCalledWith("Moved 2 tasks", {
+      duration: UNDO_WINDOW,
+      action: { label: "Undo", onClick: expect.any(Function) },
+    });
     const moved = cache.getSnapshot().views;
     await moveTasksToProject(moved, home, context(cache));
     expect(success).toHaveBeenLastCalledWith("Moved 0 tasks", undefined);

@@ -46,11 +46,16 @@ Selection uses a small internal-tree adapter specific to pinned `postal-mime`
 4.1.4; run the regression tests when upgrading it.
 
 `sanitizeMessageHtml` retains basic reading structure and http(s)/mailto links.
-Scripts, event handlers, CSS, forms, embedded documents, SVG/MathML, automatic
-resource URLs and remote image loads are removed. An image's `cid:` source becomes
-inert `data-inline-cid` metadata matching an attachment's bare `contentId`. The
-reader must apply its own media policy before resolving those bytes, especially
-for active formats such as SVG or HTML. There is no remote-loading opt-in here.
+Scripts, event handlers, stylesheets, forms, embedded documents, SVG/MathML and
+automatic resource URLs are removed. `safeStyle` keeps a short list of inline
+declarations (colours, font weight, size and style, alignment, padding, border,
+width), each written again from a value that matches its whole pattern; no pattern
+admits `url()` or any function but `rgb()`. An image's `cid:` source becomes inert
+`data-inline-cid` metadata matching an attachment's bare `contentId`, and an https
+source becomes a number in `data-web-image`: `readMessageHtml` returns the addresses
+apart from the markup. Nothing here loads either: the reader decides,
+and `inlineImages` gives it a message's own pixel images only, never SVG or HTML.
+`data-quoted` marks the history that mail programs put under a reply.
 
 Subjects, addresses, plain bodies, header values, filenames, MIME types and
 attachment bytes remain untrusted data. Render text as text, never use filenames

@@ -298,6 +298,30 @@ describe("Keep input validation and limits", () => {
   ])("rejects malformed or nonobject JSON %j", (json) => {
     fails(() => parseKeepNote(json), "INVALID_KEEP_NOTE");
   });
+  it("reads the fields Takeout has today, and passes over those added since", () => {
+    const { draft, warnings } = parse({
+      title: "Trip",
+      textContentHtml: "<p>x</p>",
+      listContent: [{ text: "Tent", textHtml: "<p>Tent</p>", isChecked: true }],
+      labels: [{ name: "Holiday", id: 1 }],
+      annotations: [
+        { source: "GMAIL", title: "A mail" },
+        { url: "https://example.org", more: 1 },
+      ],
+      attachments: [{ filePath: "a.jpeg", mimetype: "image/jpeg", size: 1 }],
+      sharees: [{ isOwner: true, type: "WRITER", email: "someone@example.org" }],
+      tasks: [{ id: "x" }],
+    });
+    expect(warnings).toEqual([]);
+    expect(draft).toMatchObject({
+      title: "Trip",
+      body: { kind: "checklist", items: [{ text: "Tent", checked: true }] },
+      labels: ["Holiday"],
+      links: [{ url: "https://example.org" }],
+      attachments: [{ filePath: "a.jpeg", mimetype: "image/jpeg" }],
+    });
+  });
+
   it("rejects a non-string serialized input with a typed error", () => {
     fails(() => parseKeepNote(null as unknown as string), "INVALID_KEEP_NOTE");
   });
@@ -320,32 +344,26 @@ describe("Keep input validation and limits", () => {
     { listContent: [{ text: 1, isChecked: false }] },
     { listContent: [{ text: "item" }] },
     { listContent: [{ isChecked: true }] },
-    { listContent: [{ text: "item", isChecked: false, extra: 1 }] },
     { labels: "label" },
     { labels: [null] },
     { labels: ["label"] },
     { labels: [{}] },
     { labels: [{ name: 3 }] },
-    { labels: [{ name: "label", extra: true }] },
     { createdTimestampUsec: null },
     { createdTimestampUsec: false },
     { userEditedTimestampUsec: [] },
     { annotations: null },
     { annotations: [null] },
-    { annotations: [{}] },
     { annotations: [{ url: 3 }] },
     { annotations: [{ url: "javascript:bad", title: false }] },
     { annotations: [{ url: "https://example.org", description: null }] },
     { annotations: [{ url: "https://example.org", source: {} }] },
-    { annotations: [{ url: "https://example.org", extra: "unsupported" }] },
     { attachments: false },
     { attachments: [null] },
     { attachments: [{}] },
     { attachments: [{ filePath: 3, mimetype: "image/png" }] },
     { attachments: [{ filePath: "a.png", mimetype: null }] },
-    { attachments: [{ filePath: "a.png", mimetype: "image/png", extra: true }] },
-    { reminder: { unsupported: true } },
-  ])("rejects unsupported fields or wrong field types: %j", (note) => {
+  ])("rejects wrong field types: %j", (note) => {
     fails(() => parse(note), "INVALID_KEEP_NOTE");
   });
 
@@ -413,15 +431,10 @@ describe("Keep input validation and limits", () => {
     // Nested arrays and other keys are bounded by the byte limit and field validation instead.
     const nested = { title: "a", attachments: [], annotations: [] };
     expect(parse({ ...nested, labels: [{ name: "x" }] }).draft.labels).toEqual(["x"]);
-    fails(
-      () =>
-        parseKeepNote(
-          `{"other":{"labels":[${Array(MAX_KEEP_LABELS + 1)
-            .fill("0")
-            .join(",")}]}}`,
-        ),
-      "INVALID_KEEP_NOTE",
-    );
+    const other = `{"other":{"labels":[${Array(MAX_KEEP_LABELS + 1)
+      .fill("0")
+      .join(",")}]}}`;
+    expect(parseKeepNote(other).draft.labels).toEqual([]);
     fails(() => parse({ textContent: "labels", listContent: "labels" }), "INVALID_KEEP_NOTE");
   });
 
@@ -522,7 +535,6 @@ describe("Keep batches", () => {
       {},
       { fileName: 1, json: "{}" },
       { fileName: "bad-json.json", json: 1 },
-      { fileName: "extra.json", json: "{}", extra: true },
       {
         get fileName() {
           throw new Error("private diagnostic");
@@ -531,7 +543,7 @@ describe("Keep batches", () => {
     ];
     files.length += 1;
     const results = parseKeepBatch(files as KeepNoteFile[]);
-    expect(results).toHaveLength(7);
+    expect(results).toHaveLength(6);
     for (const result of results)
       expect(result).toMatchObject({ ok: false, error: { code: "INVALID_KEEP_NOTE" } });
     expect(results[0]).not.toHaveProperty("fileName");

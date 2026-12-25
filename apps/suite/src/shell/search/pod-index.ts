@@ -9,7 +9,8 @@ import { NS } from "@jeswr/suite-vocab";
 import type { DatasetCore } from "@rdfjs/types";
 import { DataFactory } from "n3";
 import { inLeftOutApp } from "../../lib/left-out-apps";
-import { SearchIndex } from "../../lib/search";
+import { type PreparedDocument, SearchIndex } from "../../lib/search";
+import type { BookingWords } from "./bookings";
 import type { PodResult } from "./pod-results";
 
 export const rdfContentType =
@@ -38,8 +39,12 @@ const DUE = `${NS.WF}dateDue`;
 /** From a record about something, such as a book on the Media shelf, to what it is about. */
 const ABOUT = `${NS.CORE}about`;
 const TEXT_TYPES = new Set([`${NS.XSD}string`, `${NS.RDF}langString`]);
-/** Text searched per item. Finding a match reads all of it, so it also bounds a slow search. */
-export const MAX_BODY = 5000;
+/** Text searched per item: some 400 pages. Only a passage is read again to show a match. */
+export const MAX_BODY = 1_000_000;
+const MAX_TITLE = 500;
+const BODY = `${NS.POD_DOCS}body`;
+/** An earlier version: it repeats the title and the text, with words since taken out. */
+const REVISION = /#rev-\d+$/u;
 /** Named items taken from a document that has no main one, such as a list of categories. */
 const MAX_ITEMS = 100;
 
@@ -51,6 +56,8 @@ const MAX_ITEMS = 100;
 const WORKING_DATA = [
   /(?:^|\/)\./u,
   /\.(?:acl|acr|meta)$/u,
+  // Where Drive shows a document in a folder. The document itself is found by its title.
+  /\.shortcut\.ttl$/u,
   /^(?:agent|apps|groups|inbox|integrations|profile|settings)\//u,
   /^private\/pkg\//u,
   /^chat\/rooms\/[^/]+\/members\//u,
@@ -66,6 +73,8 @@ const WORKING_DATA = [
   // Signed JSON-LD whose vocabulary is on the web, which the suite does not load to read it.
   /^wallet\/credentials\//u,
 ];
+/** Bookings kept in Trips. Those in mail say what the sender chose, so they are left as they are. */
+const BOOKING = /^trips\/reservations\/[^/]+$/u;
 /** The two documents of a spreadsheet: its name and dates, and its cells. */
 const WORKBOOK = /^((?:pod-)?sheets\/[^/]+\/)(?:index\.ttl|workbook\.json)$/u;
 /** In these apps' folders people browse real files; in the others the names are the app's own. */
@@ -86,13 +95,26 @@ interface IndexedItem extends Item {
   contentType: string | null;
 }
 
+/** How editors write the characters that mean something in HTML. */
+const ENTITIES: Readonly<Record<string, string>> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  nbsp: " ",
+  "#39": "'",
+};
+
 /** Words, rather than a code, an address or a colour such as `oklch(0.5 0.11 250)`. */
 const isText = (value: string) => /[\s@]/u.test(value) && !/^\w+\([^()]*\)$/u.test(value);
 /** Editors store rich text as HTML and mentions as links; only the words are searched and shown. */
 const plainText = (value: string) =>
   value
     .replace(/@\[([^\][]*)\]\([^()]*\)/gu, "$1")
+    // Formatting inside a word doesn't end it.
+    .replace(/<\/?(?:a|b|code|del|em|i|ins|mark|s|span|strong|sub|sup|u)(?:\s[^>]*)?>/gu, "")
     .replace(/<[^>]*>/gu, " ")
+    .replace(/&(amp|lt|gt|quot|nbsp|#39);/gu, (_, name: string) => ENTITIES[name] as string)
     .replace(/\s+/gu, " ")
     .trim();
 
@@ -102,11 +124,12 @@ export function describeDocument(url: string, dataset: DatasetCore): Map<string,
   const texts = new Set<string>();
   for (const { subject, predicate, object } of dataset) {
     const literal = object.termType === "Literal" ? object : undefined;
+    if (REVISION.test(subject.value)) continue;
     // The name of a part, such as a slide's title, counts even when it is a single word.
     if (
       literal &&
       TEXT_TYPES.has(literal.datatype.value) &&
-      (isText(literal.value) || LABELS.includes(predicate.value))
+      (isText(literal.value) || predicate.value === BODY || LABELS.includes(predicate.value))
     )
       texts.add(plainText(literal.value));
     if (subject.termType !== "NamedNode" || subject.value.split("#")[0] !== url) continue;
@@ -118,7 +141,7 @@ export function describeDocument(url: string, dataset: DatasetCore): Map<string,
     const rank = LABELS.indexOf(predicate.value);
     if (literal && rank >= 0 && rank < known.rank && literal.value.trim()) {
       known.rank = rank;
-      known.item.title = literal.value.trim();
+      known.item.title = literal.value.trim().slice(0, MAX_TITLE);
     } else if (literal && MODIFIED.has(predicate.value)) {
       const modified = new Date(literal.value);
       if (Number.isFinite(modified.getTime())) known.item.modified = modified;
@@ -146,17 +169,29 @@ export function describeDocument(url: string, dataset: DatasetCore): Map<string,
       const { item } = subjects.get(iri) as { item: Item };
       if (item.types.includes(`${NS.VCARD}AddressBook`)) return [];
       const body = chosen
-        ? [...texts]
-            .filter((text) => text !== item.title)
-            .join(" · ")
-            .slice(0, MAX_BODY)
+        ? [...texts].filter((text) => text && text !== item.title).join(" · ")
         : "";
       return [[iri, { ...item, body }] as const];
     }),
   );
 }
 
+const searchable = (id: string, { title, body }: Item) => ({
+  id,
+  title: title.toWellFormed(),
+  body: body.toWellFormed(),
+});
+/** Let the page answer to a key or a click when reading has taken longer than a frame. */
+let since = 0;
+async function breathe(): Promise<void> {
+  if (performance.now() - since < 16) return;
+  await new Promise((resolve) => setTimeout(resolve));
+  since = performance.now();
+}
+
 export class PodIndex {
+  /** Reads a booking, once the code for it has loaded. */
+  readBooking: ((url: string, dataset: DatasetCore) => BookingWords | undefined) | undefined;
   readonly #root: string;
   readonly #text = new SearchIndex();
   readonly #items = new Map<string, IndexedItem>();
@@ -164,7 +199,10 @@ export class PodIndex {
    * Each document or folder with an entry: what it put in the index and when it had changed. One
    * without a date still has to be read.
    */
-  readonly #documents = new Map<string, { ids: string[]; modified: number | undefined }>();
+  readonly #documents = new Map<
+    string,
+    { ids: string[]; modified: number | undefined; cut?: boolean }
+  >();
   readonly #children = new Map<string, Set<string>>();
 
   constructor(root: string) {
@@ -235,14 +273,45 @@ export class PodIndex {
     );
   }
 
-  /** `text` is what the item says in a file of its own, such as the cells of a spreadsheet. */
-  describe(entry: Entry, dataset: DatasetCore, text = ""): void {
+  /**
+   * `text` is what the item says in a file of its own, such as the cells of a spreadsheet. Long
+   * texts are taken a piece at a time, so the page stays usable; nothing changes in the index until
+   * all of it is ready.
+   */
+  async describe(
+    entry: Entry,
+    dataset: DatasetCore,
+    text = "",
+    signal?: AbortSignal,
+  ): Promise<void> {
     const items = describeDocument(entry.url, dataset);
-    if (text)
-      for (const item of items.values())
-        item.body = [item.body, text].filter(Boolean).join(" · ").slice(0, MAX_BODY);
-    if (items.size) this.#set(entry, items);
-    else this.name(entry);
+    const booking =
+      BOOKING.test(entry.url.slice(this.#root.length)) && this.readBooking?.(entry.url, dataset);
+    if (booking) {
+      const [iri = `${entry.url}#it`, item] = [...items][0] ?? [];
+      const body = [item?.body, ...booking.words].filter(Boolean).join(" · ").slice(0, MAX_BODY);
+      items.set(iri, { types: [], ...item, title: booking.title, body });
+    }
+    if (!items.size) {
+      this.name(entry);
+      return;
+    }
+    let whole = true;
+    const prepared: PreparedDocument[] = [];
+    for (const [id, item] of items) {
+      const body = [item.body, text].filter(Boolean).join(" · ");
+      whole &&= body.length <= MAX_BODY;
+      item.body = body.slice(0, MAX_BODY);
+      prepared.push(await SearchIndex.prepare(searchable(id, item), breathe));
+      signal?.throwIfAborted();
+    }
+    this.#set(entry, items, prepared);
+    (this.#documents.get(entry.url) as { cut?: boolean }).cut = !whole;
+  }
+
+  /** Whether a document has more text than is searched, however long ago it was read. */
+  get cut(): boolean {
+    return [...this.#documents.values()].some((document) => document.cut);
   }
 
   /** Forget a document, or a folder with everything in it. */
@@ -270,7 +339,7 @@ export class PodIndex {
         ...(item.modified ? { modified: item.modified } : {}),
         ...(item.due ? { due: item.due } : {}),
         ...(item.contentType ? { contentType: item.contentType } : {}),
-        ...(body ? { snippet: snippet.text.trim() } : {}),
+        ...(body ? { snippet: `${snippet.start ? "…" : ""}${snippet.text.trim()}` } : {}),
       };
     });
   }
@@ -287,18 +356,21 @@ export class PodIndex {
     }
   }
 
-  #set(entry: Entry, items: Map<string, Item>): void {
+  #set(entry: Entry, items: Map<string, Item>, prepared?: readonly PreparedDocument[]): void {
     this.#clear(entry.url);
     this.#documents.set(entry.url, {
       ids: [...items.keys()],
       modified: entry.modified?.getTime(),
     });
+    if (prepared) for (const document of prepared) this.#text.addPrepared(document);
+    else for (const [id, item] of items) this.#text.add(searchable(id, item));
     for (const [id, item] of items) {
       const file = MAIL.test(entry.url.slice(this.#root.length)) ? null : entry.modified;
       const modified = item.modified ?? file;
-      this.#text.add({ id, title: item.title.toWellFormed(), body: item.body.toWellFormed() });
       this.#items.set(id, {
         ...item,
+        // The index keeps the text.
+        body: "",
         document: entry.url,
         contentType: entry.contentType,
         ...(modified ? { modified } : {}),

@@ -275,8 +275,28 @@ describe("Apple Health preview and streaming writes", () => {
     expect(total).toMatchObject({ buckets: [{ value: 3600, count: 3 }], overlapping: 1 });
     const shard = await store.read("observations/2026-11.ttl");
     expect(
-      [...shard.document.observations].every((entry) => /#apple-[a-f0-9]{64}$/.test(entry.value)),
+      [...shard.document.observations].every((entry) =>
+        /#apple-v2-[a-f0-9]{64}$/.test(entry.value),
+      ),
     ).toBe(true);
+  });
+  // Every reading was saved a second time: the device's memory address and the time zone of the
+  // phone differ from one export to the next.
+  it("saves nothing twice when next month's export has the same readings", async () => {
+    const { store } = fixture();
+    const row = (address: string, start: string, end: string) =>
+      `<Record type="HKQuantityTypeIdentifierStepCount" sourceName="Watch" device="&lt;&lt;HKDevice: ${address}&gt;, name:Apple Watch, hardware:Watch6,1&gt;" unit="count" creationDate="${end}" startDate="${start}" endDate="${end}" value="120"/>`;
+    const summer = row("0x2837c5f40", "2026-11-01 09:00:00 +0100", "2026-11-01 09:05:00 +0100");
+    const winter = row("0x30110ab20", "2026-11-01 08:00:00 +0000", "2026-11-01 08:05:00 +0000");
+    const other = winter
+      .replace("Watch6,1", "Watch7,2")
+      .replace(/creationDate="[^"]*"/, 'creationDate="then"');
+    for (const rows of [summer, winter, winter + other])
+      await importHealth(store, OWNER, chunks(`<HealthData>${rows}</HealthData>`), {
+        preview: false,
+        fingerprint,
+      });
+    expect((await loadMetric(store, "steps", RANGE)).entries).toHaveLength(2);
   });
   it("previews counts and date bounds without writing, then batches and merges conditionally", async () => {
     const { pod, store } = fixture();
@@ -317,14 +337,14 @@ describe("Apple Health preview and streaming writes", () => {
   });
   it("reports exactly the committed samples after malformed late XML, a failed shard and a network failure", async () => {
     const { store } = fixture();
-    const first = Array.from({ length: 250 }, (_, index) => apple(String(70 + index / 100))).join(
-      "",
-    );
+    const first = Array.from({ length: 250 }, (_, index) =>
+      apple(String(70 + index), "BodyMass", `2026-11-0${1 + (index % 9)} 08:00:00 +0000`),
+    ).join("");
     const error = await importHealth(
       store,
       OWNER,
       chunks(`<HealthData>${first}`, apple(), "<broken></HealthData>"),
-      { preview: false, fingerprint },
+      { preview: false, fingerprint, mostHeld: 250 },
     ).catch((cause: unknown) => cause);
     expect(error).toBeInstanceOf(PartialImportError);
     expect((error as PartialImportError).progress).toMatchObject({
@@ -705,7 +725,7 @@ describe("GPX workouts", () => {
   it("reports a saved route after an index failure and resumes with the same ID", async () => {
     let rejectIndex = true;
     const routeWrites: string[] = [];
-    const { pod, store, fetch } = fixture(async (input, init, transport) => {
+    const { pod, store } = fixture(async (input, init, transport) => {
       const url = String(input);
       if (init?.method === "PUT" && url.endsWith("/route.gpx")) routeWrites.push(url);
       if (rejectIndex && init?.method === "PUT" && url.endsWith("/index.ttl"))
@@ -715,11 +735,11 @@ describe("GPX workouts", () => {
     const xml = sampleGpx(NOW);
     await expect(importGpx(store, "resume", xml)).rejects.toBeInstanceOf(PartialGpxImportError);
     expect(pod.has(`${store.base}workouts/resume/route.gpx`)).toBe(true);
-    expect(await listWorkouts(store, fetch)).toEqual([]);
+    expect(await listWorkouts(store)).toEqual([]);
     rejectIndex = false;
     await importGpx(store, "resume", xml);
     expect(routeWrites).toEqual(Array(2).fill(`${store.base}workouts/resume/route.gpx`));
-    expect(await listWorkouts(store, fetch)).toHaveLength(1);
+    expect(await listWorkouts(store)).toHaveLength(1);
   });
   it("does not report a partial route when privacy or the route write fails", async () => {
     const { store } = fixture(async (input, init, transport) =>
@@ -755,15 +775,13 @@ describe("GPX workouts", () => {
       expect(String(input)).not.toContain("evil.test");
       return pod.fetch(input, init);
     };
-    const items = await listWorkouts(store, fetch);
+    const items = await listWorkouts(store);
     expect(items).toHaveLength(2);
-    expect(items.find((item) => item.iri.includes("/good/"))?.elevationGain).toBeGreaterThan(0);
-    const bad = items.find((item) => item.iri.includes("/bad/")) as WorkoutSummary;
-    expect(bad).toMatchObject({
-      elevationGain: null,
-      routeError: expect.any(String),
-      source: "GPX",
-    });
+    const [good, bad] = ["/good/", "/bad/"].map((id) =>
+      items.find((item) => item.iri.includes(id)),
+    ) as [WorkoutSummary, WorkoutSummary];
+    expect((await loadWorkout(store, good, fetch)).route?.elevationGain).toBeGreaterThan(0);
+    expect(bad).toMatchObject({ source: "GPX" });
     expect(await loadWorkout(store, bad, fetch)).toMatchObject({
       workout: bad,
       route: null,
@@ -772,7 +790,7 @@ describe("GPX workouts", () => {
   });
   it("previews segmented routes and loads the native workout without any map request", async () => {
     const { store, fetch } = fixture();
-    expect(await listWorkouts(store, fetch)).toEqual([]);
+    expect(await listWorkouts(store)).toEqual([]);
     const xml = sampleGpx(new Date("2026-10-30Z"));
     const route = previewGpx(xml);
     expect(route.points).toHaveLength(91);
@@ -780,7 +798,7 @@ describe("GPX workouts", () => {
     expect(route.elevationGain).toBeGreaterThan(0);
     await importGpx(store, "run1", xml);
     await importGpx(store, "run2", sampleGpx(new Date("2026-11-01Z")));
-    const workouts = await listWorkouts(store, fetch);
+    const workouts = await listWorkouts(store);
     expect(workouts[0]?.start?.toISOString()).toBe("2026-11-01T00:00:00.000Z");
     expect(
       (await loadWorkout(store, workouts[0] as WorkoutSummary, fetch)).route?.points,
@@ -803,14 +821,13 @@ describe("GPX workouts", () => {
     const { store, fetch } = fixture();
     await importGpx(store, "undated1", '<gpx><trkpt lat="1" lon="1"/></gpx>');
     await importGpx(store, "undated2", '<gpx><trkpt lat="1" lon="1"/></gpx>');
-    expect(await listWorkouts(store, fetch)).toHaveLength(2);
+    expect(await listWorkouts(store)).toHaveLength(2);
     const document = emptyHealthDocument();
     document.mintWorkout(`${ROOT}health/workouts/summary.ttl#it`);
     await store.write("workouts/summary.ttl", document, { create: true });
-    expect(
-      (await listWorkouts(store, fetch)).find((item) => item.iri.endsWith("summary.ttl#it"))
-        ?.elevationGain,
-    ).toBeNull();
+    expect((await listWorkouts(store)).map(({ iri }) => iri)).toContain(
+      `${ROOT}health/workouts/summary.ttl#it`,
+    );
     for (const gpx of [
       "https://evil.test/health/workouts/route.gpx",
       `${ROOT}drive/route.gpx`,
@@ -855,7 +872,7 @@ it("seeds realistic demo data once through the data writers and leaves existing 
   expect(await loadRecords(store, "medications")).toHaveLength(4);
   expect(await loadRecords(store, "conditions")).toHaveLength(2);
   expect(await loadRecords(store, "immunisations")).toHaveLength(3);
-  expect(await listWorkouts(store, fetch)).toHaveLength(sampleRuns(NOW).length);
+  expect(await listWorkouts(store)).toHaveLength(sampleRuns(NOW).length);
   const broken: PodSession = { ...session, fetch: async () => new Response(null, { status: 500 }) };
   await expect(ensureSample(broken, NOW)).rejects.toThrow("Couldn't check");
   await expect(ensureSample(broken, NOW)).rejects.toThrow();

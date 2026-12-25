@@ -221,9 +221,8 @@ export async function requestAs(options: {
   return refused;
 }
 
-/** Creates an account through the server's account API, from a page on the server's own origin. */
-export async function register(page: Page, { email, password }: Person) {
-  await page.goto(`${POD_ORIGIN}/.account/login/password/register/`);
+/** The server's account API, asked from a page on the server's own origin. */
+function accountApi(page: Page) {
   const call = (url: string, body?: unknown) =>
     page.evaluate(
       async ({ url, body }: { url: string; body?: unknown }) => {
@@ -246,6 +245,37 @@ export async function register(page: Page, { email, password }: Person) {
     if (!ok) throw new Error(`Account API ${status}`);
     return answer;
   };
+  return { call, must };
+}
+
+/** Sends requests as `person`, outside the suite; answers which of them were refused. */
+export async function requestsAs(
+  browser: Browser,
+  person: Person,
+  requests: { method: string; url: string; body?: string }[],
+): Promise<string[]> {
+  const context = await newContext(browser);
+  try {
+    const page = await context.newPage();
+    await page.goto(`${POD_ORIGIN}/.account/login/password/`);
+    const { must } = accountApi(page);
+    await must("/.account/login/password/", { email: person.email, password: person.password });
+    const { controls } = await must("/.account/");
+    const { id, secret } = await must(controls.account.clientCredentials, {
+      name: "outside",
+      webId: person.webId,
+    });
+    const endpoint = `${POD_ORIGIN}/.oidc/token`;
+    return await page.evaluate(requestAs, { id, secret, endpoint, requests });
+  } finally {
+    await context.close();
+  }
+}
+
+/** Creates an account through the server's account API, from a page on the server's own origin. */
+export async function register(page: Page, { email, password }: Person) {
+  await page.goto(`${POD_ORIGIN}/.account/login/password/register/`);
+  const { call, must } = accountApi(page);
   await must("/.account/account/", {});
   const { controls } = await must("/.account/");
   await must(controls.password.create, { email, password });
@@ -256,6 +286,17 @@ export async function register(page: Page, { email, password }: Person) {
       const { answer } = await call(controls.account.webId, { webId });
       await publish(answer.details.quad);
       await must(controls.account.webId, { webId });
+    },
+    /** What the server refuses this WebID when it asks to read these addresses. */
+    async refusedTo(webId: string, urls: readonly string[]): Promise<string[]> {
+      const { id, secret } = await must(controls.account.clientCredentials, {
+        name: "reader",
+        webId,
+      });
+      return page.evaluate(requestAs, {
+        ...{ id, secret, endpoint: `${POD_ORIGIN}/.oidc/token` },
+        requests: urls.map((url) => ({ method: "GET", url })),
+      });
     },
     /** Creates documents as the WebID's owner, for state an app should find already there. */
     async put(webId: string, documents: Record<string, string>) {
@@ -273,7 +314,11 @@ export async function register(page: Page, { email, password }: Person) {
 }
 
 /** Create an account and a pod through the server's account API, in a throwaway browser context. */
-export async function createPerson(browser: Browser, label = "Robin"): Promise<Person> {
+export async function createPerson(
+  browser: Browser,
+  label = "Robin",
+  documents?: (person: Person) => Record<string, string>,
+): Promise<Person> {
   const id = randomUUID().slice(0, 8);
   const slug = `${label.toLowerCase()}-${id}`;
   const person: Person = {
@@ -288,11 +333,31 @@ export async function createPerson(browser: Browser, label = "Robin"): Promise<P
     const page = await context.newPage();
     const account = await register(page, person);
     await account.pod({ name: slug, settings: { name: person.name, linkStorage: true } });
+    if (documents) await account.put(person.webId, documents(person));
   } finally {
     await context.close();
   }
   return person;
 }
+
+/**
+ * An inbox that anyone may leave a notice in, named in the profile, as many servers give every
+ * account; this one's accounts have none. For a server that keeps access rules in `.acl` files.
+ */
+export const withInbox = ({ name, storage, webId }: Person): Record<string, string> => ({
+  [`${storage}inbox/`]: "",
+  [`${storage}inbox/.acl`]: `
+    @prefix acl: <http://www.w3.org/ns/auth/acl#>.
+    <#owner> a acl:Authorization; acl:agent <${webId}>; acl:accessTo <./>; acl:default <./>;
+      acl:mode acl:Read, acl:Write, acl:Control.
+    <#anyone> a acl:Authorization; acl:agentClass <http://xmlns.com/foaf/0.1/Agent>;
+      acl:accessTo <./>; acl:mode acl:Append.`,
+  [webId.split("#")[0] as string]: `
+    <#me> a <http://xmlns.com/foaf/0.1/Person>; <http://xmlns.com/foaf/0.1/name> "${name}";
+      <http://www.w3.org/ns/solid/terms#oidcIssuer> <${POD_ORIGIN}/>;
+      <http://www.w3.org/ns/pim/space#storage> <${storage}>;
+      <http://www.w3.org/ns/ldp#inbox> <${storage}inbox/>.`,
+});
 
 /** Complete the server's own login page, and its consent page when it asks. */
 export async function logIn(page: Page, start: () => Promise<void>, person: Person) {

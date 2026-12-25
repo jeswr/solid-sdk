@@ -1,6 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+
 import { type SharedItem, sharedAccountKey } from "@jeswr/suite-sdk/shared";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { encodeRef } from "@/lib/refs";
 import { act, h, mount } from "./drive-ui-dom";
 
 const state = vi.hoisted(() => ({
@@ -98,7 +100,7 @@ it("Home shows the latest five with real links and the shared page filters and r
   await view.unmount();
 });
 
-it("says that a shared calendar or event can't be opened in Calendar yet", async () => {
+it("opens a shared calendar in Calendar, and says that one event opens as a file", async () => {
   const [first, second, third] = state.items as [SharedItem, SharedItem, SharedItem];
   state.items = [
     { ...first, url: "https://bob.example/calendar/work.ttl", app: "calendar", kind: "calendar" },
@@ -107,10 +109,15 @@ it("says that a shared calendar or event can't be opened in Calendar yet", async
   ];
   const card = await mount(h(SharedCard));
   const rows = [...card.host.querySelectorAll("li")];
-  expect(rows[0]?.textContent).toContain("Shared calendars can't be opened in Calendar yet.");
-  expect(rows[0]?.querySelector("a")?.getAttribute("href")).toMatch(/^\/drive\/p\//);
-  expect(rows[1]?.textContent).toContain("Shared events can't be opened in Calendar yet.");
-  expect(rows[2]?.textContent).not.toContain("can't be opened");
+  const links = (row?: Element) =>
+    [...(row?.querySelectorAll("a") ?? [])].map((link) => link.getAttribute("href"));
+  expect(links(rows[0])).toContain(
+    `/calendar/shared?calendar=${encodeRef("https://bob.example/calendar/work.ttl")}`,
+  );
+  expect(rows[1]?.textContent).toContain("One event opens as a file in Drive.");
+  expect(links(rows[1]).some((href) => href?.startsWith("/drive/p/"))).toBe(true);
+  expect(links(rows[1]).some((href) => href?.startsWith("/calendar/"))).toBe(false);
+  expect(rows[2]?.textContent).not.toContain("opens as a file");
   await card.unmount();
 });
 

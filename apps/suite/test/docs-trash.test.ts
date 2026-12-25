@@ -11,6 +11,7 @@ import {
   parseDocument,
   serializeTurtle,
 } from "../src/apps/docs/lib/model";
+import { DOCUMENT_BUDGET } from "../src/apps/docs/lib/model/rdf-io";
 import {
   createSolidDriveClient,
   type DriveClient,
@@ -401,7 +402,12 @@ describe("Docs uses Drive trash records", () => {
     expect(result).toMatchObject({ done: [{ original: DOC }, { original: TREE }], failed: [] });
     const entries = await listTrash(client, DRIVE);
     expect(entries).toEqual(
-      result.done.map((entry) => ({ ...entry, verifyHeaders: expect.any(Function) })),
+      result.done.map((entry, at) => ({
+        ...entry,
+        // Each half names the other, so that Trash can show them as one document.
+        pairedWith: result.done[1 - at]?.url,
+        verifyHeaders: expect.any(Function),
+      })),
     );
     expect(entries).toHaveLength(2);
     expect((await pod.fetch(DOC)).status).toBe(404);
@@ -417,6 +423,24 @@ describe("Docs uses Drive trash records", () => {
       ).text(),
     ).toBe("update");
     expect(await listTrash(client, DRIVE)).toEqual([]);
+  });
+  it("doesn't take a document that is too long to read for something else", async () => {
+    // Restored as an ordinary folder under another name, its edits would belong to no document.
+    const { client, session } = await fixture();
+    await deleteDocument(DOC, session);
+    await client.createFolder(TREE, { kind: "inherit-verified" });
+    const limits = DOCUMENT_BUDGET as { maxBytes: number };
+    const { maxBytes } = limits;
+    limits.maxBytes = 1;
+    try {
+      const { failed } = await restoreItems(client, DRIVE, await listTrash(client, DRIVE));
+      expect(failed.map(({ error }) => error)).toContainEqual(
+        expect.objectContaining({ code: "PARSE_LIMIT" }),
+      );
+    } finally {
+      limits.maxBytes = maxBytes;
+    }
+    expect((await restoreItems(client, DRIVE, await listTrash(client, DRIVE))).failed).toEqual([]);
   });
   it("uses the same records for Docs restore and confirmed permanent deletion", async () => {
     const { session, client, pod } = await fixture();
@@ -523,8 +547,9 @@ describe("Docs uses Drive trash records", () => {
     expect(result.warnings).toMatchObject([{ kind: "trash-index-persistence" }]);
     const reconciled = await listTrash(client, DRIVE);
     expect(reconciled).toEqual(
-      result.done.map((entry) => ({
+      result.done.map((entry, at) => ({
         ...entry,
+        pairedWith: result.done[1 - at]?.url,
         verifyHeaders: expect.any(Function),
         status: "partial",
         remaining:

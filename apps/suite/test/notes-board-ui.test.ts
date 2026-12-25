@@ -331,7 +331,7 @@ describe("undoing moves", () => {
     ]);
     expect(store().mutations.save).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ title: "Alpha" }),
-      { reminder: "2030-01-01T08:00:00.000Z" },
+      { reminder: "2030-01-01T08:00:00.000Z", repeat: null },
     );
   });
 });

@@ -30,11 +30,16 @@ import { useConnectionState } from "../../../shell/sync/connection-state";
 import { useNeedsConnection } from "../../../shell/sync/requires-online";
 import { formatAge } from "../lib/age";
 import type { WorkbookSummary } from "../lib/contract";
+import { loadEngine } from "../lib/engine";
+import { shownList } from "../lib/shown-list";
+import { hasStatus } from "../lib/workbook/resources";
 import { useWorkbookService } from "../state/service";
 import { OpenedFromOthers } from "./opened-shared";
+import { copyRow, downloadRow } from "./row-actions";
 import { ShareWorkbook } from "./share-workbook";
 import { SheetsSidebar, workbookHref } from "./sheets-sidebar";
 import { SheetsAccessNotice, SheetsEmpty, SheetsLoadError } from "./sheets-states";
+import { StartSheet } from "./start-sheet";
 import { trashWithUndo } from "./trash-actions";
 import { UploadSpreadsheet } from "./upload-spreadsheet";
 
@@ -43,6 +48,9 @@ const compare: Record<Sort["by"], (a: WorkbookSummary, b: WorkbookSummary) => nu
   title: (a, b) => a.title.localeCompare(b.title, undefined, { numeric: true }),
   modified: (a, b) => a.modified.getTime() - b.modified.getTime(),
 };
+
+/** Fetch the grid when somebody is about to open a spreadsheet, so that it is there sooner. */
+const warm = () => void loadEngine().catch(() => {});
 
 /** A column heading that sorts by its column, and turns the order round when it already does. */
 function SortHeading({
@@ -84,8 +92,9 @@ export function SheetsList() {
   const sharingConnection = useNeedsConnection();
   const service = useWorkbookService();
   const router = useRouter();
-  const [rows, setRows] = useState<WorkbookSummary[]>();
-  const [failed, setFailed] = useState(false);
+  const account = `${service.webId} ${service.root}`;
+  const [rows, setRows] = useState(() => shownList.get(account));
+  const [failed, setFailed] = useState<{ refused: boolean }>();
   const [attempt, setAttempt] = useState(0);
   const [dialog, setDialog] = useState<{
     kind: "rename" | "share";
@@ -103,15 +112,18 @@ export function SheetsList() {
   // biome-ignore lint/correctness/useExhaustiveDependencies: attempt refreshes after mutations or retries
   useEffect(() => {
     let live = true;
-    setFailed(false);
+    setFailed(undefined);
     void service.list().then(
-      (items) => live && setRows(items),
-      () => live && setFailed(true),
+      (items) => {
+        shownList.set(account, items);
+        if (live) setRows(items);
+      },
+      (error: unknown) => live && setFailed({ refused: hasStatus(error, 403) }),
     );
     return () => {
       live = false;
     };
-  }, [service, attempt]);
+  }, [service, account, attempt]);
   const refresh = () => setAttempt((value) => value + 1);
   const restoreFocus = (event: Event) => {
     event.preventDefault();
@@ -119,6 +131,12 @@ export function SheetsList() {
       ? trigger.current
       : document.getElementById("main-content")
     )?.focus();
+  };
+  /** Change what is listed at once; reading the list again confirms it. */
+  const update = (change: (rows: readonly WorkbookSummary[]) => WorkbookSummary[]) => {
+    if (!rows) return;
+    shownList.set(account, change(rows));
+    setRows((current) => change(current ?? rows));
   };
   const mutate = async (action: () => Promise<unknown>) => {
     setBusy(true);
@@ -136,7 +154,7 @@ export function SheetsList() {
     setBusy(true);
     try {
       if (!(await trashWithUndo(service, row, refresh))) return refresh();
-      setRows((current) => current?.filter(({ container }) => container !== row.container));
+      update((current) => current.filter(({ container }) => container !== row.container));
       // The menu's button went with its row.
       document.getElementById("main-content")?.focus();
     } finally {
@@ -154,12 +172,21 @@ export function SheetsList() {
           </div>
         </div>
         <SheetsAccessNotice offline={offline} readOnly={false} />
-        {failed ? (
+        <StartSheet onApproach={warm} />
+        {failed && !rows ? (
           <SheetsLoadError
             onRetry={refresh}
             offline={offline}
             backLink={false}
-            message="Couldn't load your spreadsheets. Try again when your pod is available."
+            {...(failed.refused
+              ? {
+                  category: "forbidden" as const,
+                  message:
+                    "Your storage says that this account can't read its spreadsheets. If you just changed who has access, try again.",
+                }
+              : {
+                  message: "Couldn't load your spreadsheets. Try again when your pod is available.",
+                })}
           />
         ) : !rows ? (
           <div className="sht-skeleton" role="status" aria-label="Loading spreadsheets">
@@ -170,7 +197,7 @@ export function SheetsList() {
         ) : visibleRows?.length === 0 ? (
           <SheetsEmpty />
         ) : (
-          <table className="sht-table">
+          <table className="sht-table" onPointerEnter={warm} onFocus={warm}>
             <caption className="sr-only">Your spreadsheets</caption>
             <thead>
               <tr>
@@ -241,14 +268,22 @@ export function SheetsList() {
                           Rename
                         </DropdownMenuItem>
                         <DropdownMenuItem
-                          onSelect={() => {
-                            void mutate(async () => {
-                              const copy = await service.copy(row.container, `${row.title} (copy)`);
-                              router.push(workbookHref(copy.container));
-                            });
-                          }}
+                          onSelect={() =>
+                            void copyRow(service, row, ({ container }) =>
+                              router.push(workbookHref(container)),
+                            ).then((copy) => copy && refresh())
+                          }
                         >
                           Make a copy
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          onSelect={() =>
+                            void downloadRow(service, row, (container) =>
+                              router.push(workbookHref(container)),
+                            )
+                          }
+                        >
+                          Download as Excel (.xlsx)
                         </DropdownMenuItem>
                         <DropdownMenuItem disabled={busy} onSelect={() => void discard(row)}>
                           Delete
@@ -291,6 +326,11 @@ export function SheetsList() {
                 void mutate(async () => {
                   const opened = await service.open(dialog.row.container);
                   await service.rename(dialog.row.container, name.trim(), opened.version);
+                  update((current) =>
+                    current.map((row) =>
+                      row.container === dialog.row.container ? { ...row, title: name.trim() } : row,
+                    ),
+                  );
                 });
             }}
           >

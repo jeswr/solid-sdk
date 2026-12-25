@@ -195,7 +195,7 @@ it("keeps a restore's preserve flag for one save only, even when edits arrive me
     },
     save,
   );
-  first.resolve({ ...note, etag: '"v2"' });
+  first.resolve({ ...note, ...draft, etag: '"v2"' });
   await flushing;
   expect(inputs).toEqual([
     { ...draft, preserveCurrent: true },
@@ -233,4 +233,56 @@ it("does not bring back a discarded draft whose save then fails", async () => {
   saving.resolve();
   await expect(flushed).rejects.toThrow("offline");
   expect(pending.all()).toEqual([]);
+});
+
+it("keeps changes a save took in from elsewhere when more was typed meanwhile", async () => {
+  const { pending } = fixture();
+  const first = deferred<StoredNote>();
+  const inputs: { title: string }[] = [];
+  const save = vi.fn(async (baseline: StoredNote, input: unknown) => {
+    inputs.push(input as { title: string });
+    return inputs.length === 1 ? first.promise : { ...baseline, ...(input as object) };
+  });
+  pending.change(note, { ...draft, title: "Shop" }, save);
+  const flushing = pending.flush(note, save);
+  await vi.waitFor(() => expect(save).toHaveBeenCalledOnce());
+  pending.change(note, { ...draft, title: "Shopping" }, save);
+  // The save merged a body and a label written on another device.
+  first.resolve({
+    ...note,
+    ...draft,
+    title: "Shop",
+    body: "Theirs",
+    labels: [...draft.labels, "Home"],
+    etag: '"v2"',
+  });
+  await flushing;
+  expect(inputs[1]).toEqual({
+    ...draft,
+    title: "Shopping",
+    body: "Theirs",
+    labels: [...draft.labels, "Home"],
+  });
+});
+
+it("asks when what was typed meanwhile changes the same words as a merged save", async () => {
+  const { pending } = fixture();
+  const first = deferred<StoredNote>();
+  const save = vi.fn(async () => first.promise);
+  const heard = vi.fn();
+  pending.subscribe(heard);
+  pending.change(note, { ...draft, body: "Mine" }, save);
+  const flushing = pending.flush(note, save);
+  await vi.waitFor(() => expect(save).toHaveBeenCalledOnce());
+  pending.change(note, { ...draft, title: "Later" }, save);
+  const saved = { ...note, ...draft, title: "Theirs", body: "Mine", etag: '"v2"' };
+  first.resolve(saved);
+  await expect(flushing).rejects.toMatchObject({ name: "NoteConflictError" });
+  expect(heard).toHaveBeenCalledWith(note.url, saved);
+  expect(pending.get(note.url)).toMatchObject({
+    status: "conflict",
+    note: saved,
+    draft: { title: "Later" },
+  });
+  expect(save).toHaveBeenCalledOnce();
 });

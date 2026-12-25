@@ -10,7 +10,7 @@ import {
   type MediaRepository,
 } from "@jeswr/solid-media-log";
 import { Button, EmptyState, ErrorState, LoadingSkeleton, toast } from "@jeswr/suite-ui";
-import { BarChart3, FileUp, Library, Plus } from "lucide-react";
+import { BarChart3, CalendarDays, FileUp, Library, Plus } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
@@ -34,17 +34,31 @@ import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { useOptionalUndo } from "@/shell/undo/provider";
 import { ensureMediaSample } from "../demo/sample";
+import { readKind } from "../lib/diary";
 import { itemFor, itemHref } from "../lib/links";
 import { type MediaFiles, mediaFiles } from "../lib/pod-files";
-import { readFilters, SHELF_KINDS, SHELF_LABELS, shelfHref, shelfKind } from "../lib/view";
+import {
+  againEntry,
+  onePerWork,
+  oneSitting,
+  readFilters,
+  SHELF_KINDS,
+  SHELF_LABELS,
+  savedMessage,
+  shelfHref,
+  shelfKind,
+} from "../lib/view";
 import { MediaContext, type MediaContextValue } from "../state/media-context";
 import { MediaStore } from "../state/media-store";
 import { reviewDraftsFor } from "../state/review-drafts";
+import { useMediaSearchItems } from "../state/use-search-items";
 import { AddDialog, DetailsDialog, FinishDialog } from "./dialogs";
+import { DiaryView } from "./diary-view";
 import { KIND_ICONS } from "./fields";
 import { Front } from "./front";
 import { ItemView } from "./item-view";
 import { MediaImportDialog } from "./media-import";
+import { usePagePosition } from "./page-position";
 import { UnsavedReviews } from "./unsaved-reviews";
 import { YearView } from "./year-view";
 
@@ -102,6 +116,7 @@ function Sidebar({
   const pathname = usePathname();
   const params = useSearchParams();
   const importing = params.get("do") === "import";
+  const works = useMemo(() => onePerWork(records), [records]);
   const kinds = [
     { kind: "all" as const, label: "All", Icon: Library },
     ...SHELF_KINDS.map((kind) => ({ kind, label: SHELF_LABELS[kind], Icon: KIND_ICONS[kind] })),
@@ -118,7 +133,7 @@ function Sidebar({
                 {label}
                 <span className="media-count">
                   {
-                    records.filter(({ data }) => kind === "all" || shelfKind(data.kind) === kind)
+                    works.filter(({ data }) => kind === "all" || shelfKind(data.kind) === kind)
                       .length
                   }
                 </span>
@@ -127,6 +142,15 @@ function Sidebar({
           ))}
         </ul>
         <ul>
+          <li>
+            <Link
+              href="/media/diary"
+              aria-current={pathname === "/media/diary" ? "page" : undefined}
+            >
+              <CalendarDays size={18} aria-hidden="true" />
+              Diary
+            </Link>
+          </li>
           <li>
             <Link href="/media/year" aria-current={pathname === "/media/year" ? "page" : undefined}>
               <BarChart3 size={18} aria-hidden="true" />
@@ -151,8 +175,10 @@ function plainError(error: unknown, fallback: string): string {
 }
 type OpenDialog =
   | { name: "add"; title?: string }
-  | { name: "finish" | "details" | "cover"; id: string }
+  | { name: "finish" | "again" | "details" | "cover"; id: string }
   | null;
+
+const PAGES = ["item", "year", "diary"] as const;
 
 function Tracker({ session }: { session: PodSession }) {
   const [attempt, setAttempt] = useState(0);
@@ -171,11 +197,22 @@ function Tracker({ session }: { session: PodSession }) {
   const compact = useCompact();
   const [dialog, setDialog] = useState<OpenDialog>(null);
   const [allowed, setAllowed] = useState<ReadonlySet<string>>(new Set());
-  const page = pathname.endsWith("/item") ? "item" : pathname.endsWith("/year") ? "year" : "shelf";
-  const filters = readFilters(params);
+  const page = PAGES.find((name) => pathname.endsWith(`/${name}`)) ?? "shelf";
+  const kind = readKind(params.get("kind"));
+  const filters = useMemo(() => readFilters(params), [params]);
   const importing = page === "shelf" && params.get("do") === "import";
   const shelfAddress = useRef("/media");
   if (page === "shelf" && !importing) shelfAddress.current = shelfHref(filters);
+  const ref = params.get("ref");
+  usePagePosition(
+    page === "item"
+      ? itemHref({ id: ref ?? "", url: null })
+      : page === "shelf"
+        ? shelfAddress.current
+        : `${pathname}?${params}`,
+    page,
+    !state.loading,
+  );
 
   useEffect(() => {
     const reloads = groupReloads(() => store.load());
@@ -250,49 +287,86 @@ function Tracker({ session }: { session: PodSession }) {
     return opened.current.files;
   }, [session]);
 
+  const [said, setSaid] = useState("");
   const change = useCallback<MediaContextValue["change"]>(
-    (record, patch) => store.change(record.id, patch),
+    async (record, patch) => {
+      setSaid("");
+      await store.change(record.id, patch);
+      setSaid(savedMessage(record.data, patch) ?? "");
+    },
     [store],
+  );
+  useMediaSearchItems(
+    session.webId,
+    state.loading || state.error || state.incomplete ? undefined : state.records,
   );
   const update: MediaContextValue["update"] = (record, patch) => {
     void change(record, patch).catch((error: unknown) =>
       toast.error(plainError(error, `Couldn't save ${record.data.title}. Try again.`)),
     );
   };
+  /** Returns how to take the offer back, when nothing was changed after all. */
   const offerUndo = (label: string, restore: () => Promise<void>) => {
-    if (undo) undo.push({ label, undo: restore });
-    else
-      toast(label, {
-        action: {
-          label: "Undo",
-          onClick: () => void restore().catch(() => toast.error("Couldn't undo this change.")),
-        },
-      });
+    if (undo) {
+      const id = undo.push({ label, undo: restore });
+      return () => undo.amend(id, undefined);
+    }
+    const id = toast(label, {
+      action: {
+        label: "Undo",
+        onClick: () => void restore().catch(() => toast.error("Couldn't undo this change.")),
+      },
+    });
+    return () => void toast.dismiss(id);
   };
-  const updateWithUndo: MediaContextValue["updateWithUndo"] = (record, patch, label) => {
+  const changeWithUndo: MediaContextValue["changeWithUndo"] = async (record, patch, label) => {
     const before = Object.fromEntries(
       Object.keys(patch).map((key) => [key, record.data[key as keyof MediaEntry]]),
     ) as Partial<MediaEntry>;
-    void change(record, patch).then(
-      () => offerUndo(label, () => store.change(record.id, before)),
-      (error: unknown) =>
-        toast.error(plainError(error, `Couldn't save ${record.data.title}. Try again.`)),
+    await change(record, patch);
+    offerUndo(label, () => store.change(record.id, before));
+  };
+  const updateWithUndo: MediaContextValue["updateWithUndo"] = (record, patch, label) => {
+    void changeWithUndo(record, patch, label).catch((error: unknown) =>
+      toast.error(plainError(error, `Couldn't save ${record.data.title}. Try again.`)),
     );
   };
-  const shown = page === "item" ? itemFor(state.records, params.get("ref")) : undefined;
+  /** Says what was added, with a way to it: it may stand anywhere on the shelf. */
+  const added = ({ title, kind: of }: MediaEntry) => {
+    const id = `media-added-${crypto.randomUUID()}`;
+    toast.success(`Added ${title}`, {
+      id,
+      action: {
+        label: "Open",
+        onClick: () => {
+          const { records } = store.getSnapshot();
+          const item = records.findLast(({ data }) => data.title === title && data.kind === of);
+          if (item) router.push(itemHref(item));
+        },
+      },
+    });
+  };
+  const shown = page === "item" ? itemFor(state.records, ref) : undefined;
   const chosen =
     dialog && "id" in dialog ? state.records.find(({ id }) => id === dialog.id) : undefined;
   const remove = async (record: MediaRecord) => {
     // A review still being written goes with its item, and comes back with it.
     const draft = drafts.take(record);
     router.replace(shelfAddress.current);
+    const removing = store.remove(record);
+    // Offered as soon as the item is gone from the shelf, so that Ctrl+Z means this deletion and
+    // not the change before it. The undo waits for the pod's answer.
+    const takeBack = offerUndo(`Deleted '${record.data.title}'`, async () => {
+      const deleted = await removing.catch(() => undefined);
+      // It couldn't be deleted, so it is on the shelf still.
+      if (!deleted) return;
+      await store.restore(deleted);
+      if (draft) void drafts.putBack({ ...draft, focused: false });
+    });
     try {
-      const deleted = await store.remove(record);
-      offerUndo(`Deleted '${record.data.title}'`, async () => {
-        await store.restore(deleted);
-        if (draft) void drafts.putBack({ ...draft, focused: false });
-      });
+      await removing;
     } catch (error) {
+      takeBack();
       if (draft) void drafts.putBack({ ...draft, focused: false });
       toast.error(plainError(error, `Couldn't delete ${record.data.title}. Try again.`));
     }
@@ -327,10 +401,15 @@ function Tracker({ session }: { session: PodSession }) {
       })
       .catch(() => toast.error("Couldn't start this import. Try again."));
   };
-  const add = () => setDialog({ name: "add", ...(filters.query ? { title: filters.query } : {}) });
+  const add = () =>
+    setDialog({
+      name: "add",
+      ...(page === "shelf" && filters.query ? { title: filters.query } : {}),
+    });
   const canAdd = !state.loading && !offline;
   const context: MediaContextValue = {
     records: state.records,
+    webId: session.webId,
     offline,
     files,
     storageUrl: session.storageUrl,
@@ -338,6 +417,7 @@ function Tracker({ session }: { session: PodSession }) {
     allowCover: (url) => setAllowed((current) => new Set(current).add(url)),
     change,
     update,
+    changeWithUndo,
     updateWithUndo,
     drafts,
     coverNeeded: (cover, exceptId) => store.coverNeeded(cover, exceptId),
@@ -369,6 +449,7 @@ function Tracker({ session }: { session: PodSession }) {
           action: "/media",
           scopeLabel: "in Media",
           query: page === "shelf" ? filters.query : "",
+          suggest: true,
           onSubmit: (query) =>
             router.push(
               query === "" && page === "shelf"
@@ -432,7 +513,11 @@ function Tracker({ session }: { session: PodSession }) {
                     onEdit={() => setDialog({ name: "details", id: shown.id })}
                     onCover={() => setDialog({ name: "cover", id: shown.id })}
                     onRemove={() => void remove(shown)}
-                    onAgain={(entry) => {
+                    onAgain={() => {
+                      // Seen in one sitting: ask when and how it was, and log that.
+                      if (oneSitting(shown.data.kind))
+                        return setDialog({ name: "again", id: shown.id });
+                      const entry = againEntry(shown);
                       void store
                         .save(entry)
                         .then(() => toast.success(`${entry.title} is in progress again`))
@@ -457,7 +542,15 @@ function Tracker({ session }: { session: PodSession }) {
                   )
                 ))}
               {page === "year" && (state.records.length > 0 || !state.error) && (
-                <YearView asked={params.get("year")} />
+                <YearView asked={params.get("year")} kind={kind} />
+              )}
+              {page === "diary" && (state.records.length > 0 || !state.error) && (
+                <DiaryView
+                  asked={params.get("year")}
+                  kind={kind}
+                  month={params.get("month")}
+                  onAdd={add}
+                />
               )}
               {page === "shelf" &&
                 (state.records.length > 0 ? (
@@ -479,7 +572,7 @@ function Tracker({ session }: { session: PodSession }) {
                         body={
                           offline
                             ? "Reconnect to load your shelf."
-                            : "Add a film, series, book or game, or bring your list from Letterboxd, Goodreads or StoryGraph."
+                            : "Add a film, series, book or game, or bring your list from Letterboxd, Goodreads, StoryGraph or Netflix."
                         }
                         primaryAction={
                           <Button onClick={add} disabled={offline}>
@@ -506,6 +599,9 @@ function Tracker({ session }: { session: PodSession }) {
           <p className="media-save-status" role="status">
             {state.saving ? "Saving…" : ""}
           </p>
+          <p className="sr-only" role="status" data-media-said>
+            {state.saving ? "" : said}
+          </p>
         </div>
         {compact && page !== "item" && (
           <button type="button" className="media-add" onClick={add} disabled={!canAdd}>
@@ -516,14 +612,29 @@ function Tracker({ session }: { session: PodSession }) {
       </AppFrame>
       {dialog?.name === "add" && (
         <AddDialog
-          initialKind={filters.kind === "all" ? "film" : filters.kind}
+          initialKind={kind === "all" ? "film" : kind}
+          // The diary is of what was finished.
+          initialStatus={
+            page === "diary" ? "finished" : filters.status === "all" ? "want" : filters.status
+          }
           initialTitle={dialog.title ?? ""}
           onClose={() => setDialog(null)}
           onSave={(entry, token) => store.save(entry, undefined, token)}
+          onAdded={added}
         />
       )}
       {dialog?.name === "finish" && chosen && (
         <FinishDialog record={chosen} onClose={() => setDialog(null)} />
+      )}
+      {dialog?.name === "again" && chosen && (
+        <FinishDialog
+          record={chosen}
+          onClose={() => setDialog(null)}
+          onAgain={async (entry, token) => {
+            await store.save(entry, undefined, token);
+            toast.success(`${entry.title} logged again`);
+          }}
+        />
       )}
       {dialog?.name === "details" && chosen && (
         <DetailsDialog record={chosen} onClose={() => setDialog(null)} />

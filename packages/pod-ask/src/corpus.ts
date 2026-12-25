@@ -60,6 +60,8 @@ const NOT_NAMES = new Set(
   saturday sunday january february march april may june july august september october november
   december christmas`.split(/\s+/u),
 );
+/** What stands before a surname: "Dr Farah" is Amina Farah. */
+const HONORIFICS = new Set("dr doctor mr mrs ms miss mx prof professor sir dame".split(" "));
 /** What people call the things in Health, which are filed under one word there. */
 const HEALTH_NAMES: Record<string, string> = {
   medication: "medicine meds tablet pill supplement prescription dose",
@@ -68,6 +70,10 @@ const HEALTH_NAMES: Record<string, string> = {
   workout: "exercise",
 };
 const bookingType = (item: PodItem) => stem(fold(fact(item, "type")?.value ?? ""));
+
+/** "Tom Price (tom@example.org)", as email says who it is from. */
+const ADDRESS = /\s*[(<]([^\s()<>@]{1,100}@[^\s()<>@]{1,200})[)>]\s*$/u;
+const withoutAddress = (name: string): string => name.replace(ADDRESS, "").trim() || name.trim();
 
 export class Corpus {
   readonly entries: readonly Entry[];
@@ -124,9 +130,15 @@ export class Corpus {
   #has(phrase: string): boolean {
     const wanted = fold(phrase);
     return this.entries.some(({ item }) =>
-      [item.title, item.text, item.from, item.location, item.group, ...(item.people ?? [])].some(
-        (text) => text && fold(text.slice(0, MAX_TEXT)).includes(wanted),
-      ),
+      [
+        item.title,
+        item.text,
+        item.from,
+        item.location,
+        item.group,
+        ...(item.people ?? []),
+        ...(item.facts ?? []).map(({ value }) => value),
+      ].some((text) => text && fold(text.slice(0, MAX_TEXT)).includes(wanted)),
     );
   }
 
@@ -216,9 +228,10 @@ export class Corpus {
   #names(): Person[] {
     const names = new Map<string, Person>();
     const add = (name: string | undefined) => {
-      const tokens = words(fold(name ?? ""));
-      if (name && tokens.length && !names.has(tokens.join(" ")))
-        names.set(tokens.join(" "), { name: name.trim(), tokens });
+      const called = withoutAddress(name ?? "");
+      const tokens = words(fold(called));
+      if (tokens.length && !names.has(tokens.join(" ")))
+        names.set(tokens.join(" "), { name: called, tokens });
     };
     for (const { item } of this.entries) if (item.kind === "contact") add(item.title);
     for (const { item } of this.entries) {
@@ -238,9 +251,30 @@ export class Corpus {
     return !!name && !!this.owner && fold(name) === fold(this.owner);
   }
 
+  #contacts?: ReadonlyMap<string, PodItem>;
+  /**
+   * Whether a message is from a contact: "known" when a contact has that name, and "sure" when it
+   * also has that address, or when it is a chat, which nobody can send in another's name.
+   */
+  fromContact({ from, kind }: PodItem): "sure" | "known" | undefined {
+    this.#contacts ??= new Map(
+      this.entries.flatMap(({ item }) =>
+        item.kind === "contact" ? [[words(fold(item.title)).join(" "), item] as const] : [],
+      ),
+    );
+    const contact = this.#contacts.get(this.person(from ?? "")?.tokens.join(" ") ?? "");
+    const [, address] = ADDRESS.exec(from ?? "") ?? [];
+    const known = (contact?.facts ?? []).flatMap(({ value }) => (value.includes("@") ? value : []));
+    if (!contact) return undefined;
+    if (kind === "chat" || known.some((one) => one.trim().toLowerCase() === address?.toLowerCase()))
+      return "sure";
+    // Another address than the one that is saved can be anybody's.
+    return address && known.length ? undefined : "known";
+  }
+
   /** The person that a name in an item means, so that "Bob" and "Bob Meadow" are one. */
   person(name: string): Person | undefined {
-    const tokens = words(fold(name));
+    const tokens = words(fold(withoutAddress(name)));
     if (!this.#named) {
       const [full, first] = [new Map<string, Person>(), new Map<string, Person | undefined>()];
       for (const person of this.people) {
@@ -277,6 +311,7 @@ export class Corpus {
     const partOfName = ({ token, capital, possessive }: (typeof said)[number], at: number) =>
       !isStop(token) &&
       !NOT_NAMES.has(token) &&
+      !HONORIFICS.has(token) &&
       ((capital && !titled) || possessive || at === 0) &&
       !/^\d/u.test(token);
     for (let at = 0; at < said.length; at++) {

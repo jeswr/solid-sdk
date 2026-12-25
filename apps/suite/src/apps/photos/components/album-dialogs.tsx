@@ -14,7 +14,9 @@ import {
   toast,
 } from "@jeswr/suite-ui";
 import { Plus } from "lucide-react";
-import { type RefObject, useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import { type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { encodeRef } from "@/lib/refs";
 import { changeMembers, type StoredAlbum } from "../lib/data/albums";
 import { albumPhotos, countItems, recentAlbums } from "../lib/data/collections";
 import { usePhotos } from "../state/photos-context";
@@ -31,15 +33,20 @@ export function AlbumDialog({
   onClose,
   onDone,
   createOnly = false,
+  sharing,
 }: {
   refs: string[];
   open: boolean;
   onClose: () => void;
   onDone?: (url: string) => void;
   createOnly?: boolean;
+  /** The new album is made to share these photos together; this is the name it starts with. */
+  sharing?: string | undefined;
 }) {
   const photos = usePhotos();
+  const router = useRouter();
   const focus = useDialogFocus();
+  const field = useRef<HTMLInputElement>(null);
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
@@ -52,12 +59,19 @@ export function AlbumDialog({
     [open, createOnly, photos.albums, photos.photos],
   );
   useEffect(() => {
-    if (open) return;
+    if (open) {
+      if (sharing) setName(sharing);
+      return;
+    }
     setCreating(false);
     setName("");
     setError(false);
-  }, [open]);
+  }, [open, sharing]);
   const naming = createOnly || creating || !albums.length;
+  // The button that was pressed is gone, so the only field takes its place.
+  useLayoutEffect(() => {
+    if (creating || error) field.current?.focus();
+  }, [creating, error]);
   async function save(work: () => Promise<string | undefined>, saved: string) {
     setBusy(true);
     setError(false);
@@ -67,7 +81,10 @@ export function AlbumDialog({
       setError(true);
       return;
     }
-    if (!createOnly) toast(saved);
+    if (!createOnly)
+      toast(saved, {
+        action: { label: "Open", onClick: () => router.push(`/photos/a/${encodeRef(url)}`) },
+      });
     onClose();
     onDone?.(url);
   }
@@ -78,30 +95,48 @@ export function AlbumDialog({
         if (!value && !busy) onClose();
       }}
     >
-      <DialogContent className="pho-dialog" {...focus}>
+      <DialogContent
+        className="pho-dialog"
+        {...focus}
+        onOpenAutoFocus={(event) => {
+          focus.onOpenAutoFocus();
+          if (!field.current) return;
+          event.preventDefault();
+          field.current.focus();
+        }}
+      >
         <DialogHeader>
-          <DialogTitle>{naming ? "New album" : "Add to album"}</DialogTitle>
+          <DialogTitle>
+            {sharing ? `Share ${items(refs.length)}` : naming ? "New album" : "Add to album"}
+          </DialogTitle>
           <DialogDescription className={naming && !refs.length ? "sr-only" : undefined}>
-            {refs.length ? items(refs.length) : "Name the album"}
+            {sharing
+              ? "They go in a new album, which people open with one link. Next, choose who."
+              : refs.length
+                ? items(refs.length)
+                : "Name the album"}
           </DialogDescription>
         </DialogHeader>
         {naming ? (
           <form
             onSubmit={(event) => {
               event.preventDefault();
+              if (busy) return;
               void save(() => photos.newAlbum(name.trim(), refs), `Added to ${name.trim()}`);
             }}
           >
             <label className="pho-field" htmlFor="pho-album-name">
               Album name
               <Input
+                ref={field}
+                // Read-only rather than disabled, so that the keyboard stays here while it is saved.
+                readOnly={busy}
                 id="pho-album-name"
                 value={name}
                 required
                 maxLength={100}
                 autoComplete="off"
                 onChange={(event) => setName(event.target.value)}
-                disabled={busy}
               />
             </label>
             {error && <p role="alert">Couldn't save the album. Please try again.</p>}
@@ -110,7 +145,7 @@ export function AlbumDialog({
                 Cancel
               </Button>
               <Button type="submit" disabled={busy || !name.trim()}>
-                {busy ? "Saving…" : "Create album"}
+                {busy ? "Saving…" : sharing ? "Create album and share" : "Create album"}
               </Button>
             </DialogFooter>
           </form>
@@ -140,7 +175,7 @@ export function AlbumDialog({
                             (await photos.editAlbum(
                               album.url,
                               (value) => changeMembers(value, refs, true),
-                              `Added to ${album.name}`,
+                              "",
                             ))
                               ? album.url
                               : undefined,

@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import {
   type ChallengeBinding,
   CredentialBoundary,
@@ -616,7 +617,8 @@ export function createBoundary(
      * every grant). `protocol` names the issuer, its discovery documents and endpoints: a grant
      * may not contain them, nor any dot-prefixed path segment (CSS's `.oidc`, `.account`,
      * `.well-known`, at any depth) on the issuer's origin.
-     * A grant already covered by an existing one returns that grant unchanged.
+     * A URL already covered by a grant returns that grant unchanged; with `exact`, only a grant
+     * whose root is this same URL does, and any other is recorded beside the ones covering it.
      */
     consent: (
       value: string,
@@ -624,6 +626,7 @@ export function createBoundary(
       protocol: { issuer: string; endpoints: readonly string[] },
       started: number,
       lifetime: AbortSignal,
+      exact = false,
     ): ResourceGrant => {
       if (started !== epoch || lifetime.aborted) throw new ResourceGrantError("signed-out");
       const root = grantRoot(value);
@@ -640,7 +643,8 @@ export function createBoundary(
       )
         throw new ResourceGrantError("protocol-endpoint");
       const existing = grants.find(
-        (grant) => grant.root === root || (grant.root.endsWith("/") && isWithin(root, grant.root)),
+        (grant) =>
+          grant.root === root || (!exact && grant.root.endsWith("/") && isWithin(root, grant.root)),
       );
       if (existing !== undefined) return existing;
       const grant = Object.freeze({ root, origin: url.origin, created });
@@ -662,6 +666,20 @@ export function createBoundary(
     withinGrants,
     /** Own storage (configured or verified roots), never a grant. Synchronous. */
     allowsOwn,
+    /**
+     * The one address above an own storage that may be asked about: a random name in the folder
+     * that holds the storage. It joins no boundary here, so nothing else gains credentials.
+     * `"none"`: the storage is at its origin's root, with no folder above. Undefined: `root` is
+     * not exactly a storage learned for the WebID (a configured root, a server endpoint or a grant
+     * is not one), or `boundary.eligible` refuses the address.
+     */
+    aboveStorage: (root: string): URL | "none" | undefined => {
+      if (containerOf(root) !== root || endpoints.has(root) || !automatic.entries.includes(root))
+        return undefined;
+      if (new URL(root).pathname === "/") return "none";
+      const name = new URL(`../${crypto.randomUUID()}`, root);
+      return eligible(name) ? name : undefined;
+    },
     /** Inside a grant and outside own storage: requests from here must not follow redirects. */
     confined: (url: string | URL) => withinGrants(url) && !owns(url),
     /** Whether a context key names a consented grant rather than a storage root. */

@@ -109,6 +109,19 @@ describe("Todoist task create inputs", () => {
       { code: "UNRESOLVED_RESPONSIBLE", line: 2 },
     ]);
   });
+  it("carries a repeat with its date, and a deadline as text", () => {
+    const task = parse("TYPE,CONTENT,DATE,DEADLINE\ntask,Title,2026-07-01,2026-08-01").tasks[0];
+    if (!task) throw new Error("Missing draft");
+    const recurrence = { frequency: "DAILY", interval: 1 } as const;
+    expect(importTaskInput({ ...task, recurrence }, project, new Map())).toMatchObject({
+      recurrence,
+      description: "Deadline: 2026-08-01",
+    });
+    const { due: _, ...undated } = task;
+    expect(importTaskInput({ ...undated, recurrence }, project, new Map())).not.toHaveProperty(
+      "recurrence",
+    );
+  });
   it("combines parser warnings with metadata warnings without adding warnings for empty fields", () => {
     const draft = parse(
       "TYPE,CONTENT,DATE\nsection,Empty,\ntask,Title,every third Friday\nnote,Note,",

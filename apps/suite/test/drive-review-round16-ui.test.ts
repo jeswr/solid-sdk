@@ -298,7 +298,7 @@ it.each([
   ["rename", "row"],
   ["move", "row"],
   ["move", "toolbar"],
-] as const)("%s dialog completion from %s retains listing focus after replacing its opener", async (action, opener) => {
+] as const)("%s completion from %s retains listing focus after replacing its opener", async (action, opener) => {
   const view = await setup();
   if (action === "move")
     await act(async () => {
@@ -309,20 +309,18 @@ it.each([
   await click(first);
   if (opener === "toolbar") await activate(button("Move to…", view.host));
   else await key(first, action === "rename" ? "F2" : "m");
-  const dialog = document.querySelector('[role="dialog"]') as HTMLElement;
   const mutation = vi.spyOn(operations, action === "rename" ? "renameItem" : "moveItems");
   if (action === "rename") {
-    const input = dialog.querySelector("input") as HTMLInputElement;
+    // The name is edited in the row.
+    const input = view.host.querySelector(".drv-rename input") as HTMLInputElement;
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
         input,
         "Renamed.txt",
       );
       input.dispatchEvent(new Event("input", { bubbles: true }));
-      input
-        .closest("form")
-        ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
+    await key(input, "Enter");
   } else {
     const target = document.querySelector(`[data-node="${ROOT}Archive/"]`) as HTMLElement;
     await click(target);

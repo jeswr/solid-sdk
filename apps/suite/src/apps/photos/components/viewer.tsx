@@ -65,13 +65,30 @@ export function Viewer({
   const content = useRef<HTMLDivElement>(null);
   const video = photo.kind === "video";
 
+  /** Where the last step went: the page follows a little later, and the next step counts from it. */
+  const heading = useRef<{ ref: string; at: number }>(undefined);
   const step = useCallback(
     (by: 1 | -1) => {
-      const target = by > 0 ? next : previous;
-      if (target) onNavigate(target);
+      const { ref, at } = heading.current ?? { ref: "", at: 0 };
+      const from = Date.now() - at < 1_000 ? list.findIndex((item) => item.ref === ref) : -1;
+      const target = list[(from < 0 ? index : from) + by];
+      if (!target) return;
+      heading.current = { ref: target.ref, at: Date.now() };
+      onNavigate(target);
     },
-    [next, previous, onNavigate],
+    [list, index, onNavigate],
   );
+  /** The photo the viewer opened at: the dialog's own name says that one. */
+  const [first] = useState(photo.ref);
+  const [moved, setMoved] = useState(false);
+  if (!moved && photo.ref !== first) setMoved(true);
+  // A button that goes with the photo it was pressed on would leave the keys without a viewer.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: looks again after each photo
+  useEffect(() => {
+    const node = content.current;
+    const focused = document.activeElement;
+    if (node && !busy && (!focused || focused === document.body)) node.focus();
+  }, [photo.ref, list, busy]);
   const advance = useCallback(() => {
     const target = next ?? list[0];
     if (!target || list.length < 2) setPlaying(false);
@@ -125,6 +142,11 @@ export function Viewer({
           content.current?.focus();
         }}
         onCloseAutoFocus={(event) => event.preventDefault()}
+        onEscapeKeyDown={(event) => {
+          // A field being changed is left first, the photo after that.
+          if ((event.target as Element | null)?.closest?.("[data-own-escape]"))
+            event.preventDefault();
+        }}
         onInteractOutside={(event) => {
           // "Undo" on a message over the photo is part of using it, not a way out.
           if ((event.target as Element | null)?.closest?.("[data-sonner-toaster]"))
@@ -170,6 +192,12 @@ export function Viewer({
             ? "Left and right arrows go to other photos when the video's own controls aren't in use. I shows information. Escape closes."
             : "Left and right arrows go to other photos. Plus and minus zoom. I shows information. Space plays a slideshow. Escape closes."}
         </DialogDescription>
+        {/* A slideshow moves on by itself, so it isn't read out. */}
+        <p className="sr-only" role="status">
+          {moved &&
+            !playing &&
+            `${photo.name}, ${video ? "video" : "photo"} ${index + 1} of ${list.length}`}
+        </p>
         <div className="pho-stage-area" data-zoomed={zoomed}>
           <ZoomStage
             photos={list}
@@ -226,26 +254,36 @@ export function Viewer({
               <IconButton
                 label={showInfo ? "Hide information" : "Show information"}
                 variant="ghost"
-                aria-pressed={showInfo}
                 onClick={() => setShowInfo(!showInfo)}
               >
                 <Info size={20} />
               </IconButton>
             </div>
           </header>
-          {previous && (
-            <div className="pho-previous pho-chrome">
-              <IconButton label="Previous photo" variant="ghost" onClick={() => step(-1)}>
-                <ChevronLeft size={28} />
-              </IconButton>
-            </div>
-          )}
-          {next && (
-            <div className="pho-next pho-chrome">
-              <IconButton label="Next photo" variant="ghost" onClick={() => step(1)}>
-                <ChevronRight size={28} />
-              </IconButton>
-            </div>
+          {list.length > 1 && (
+            <>
+              {/* At either end the button stays, for the focus that may be on it. */}
+              <div className="pho-previous pho-chrome" data-end={!previous}>
+                <IconButton
+                  label="Previous photo"
+                  variant="ghost"
+                  disabled={!previous}
+                  onClick={() => step(-1)}
+                >
+                  <ChevronLeft size={28} />
+                </IconButton>
+              </div>
+              <div className="pho-next pho-chrome" data-end={!next}>
+                <IconButton
+                  label="Next photo"
+                  variant="ghost"
+                  disabled={!next}
+                  onClick={() => step(1)}
+                >
+                  <ChevronRight size={28} />
+                </IconButton>
+              </div>
+            </>
           )}
           {photo.description && !showInfo && (
             <p className="pho-stage-caption pho-chrome">{photo.description}</p>

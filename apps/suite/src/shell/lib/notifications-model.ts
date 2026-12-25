@@ -34,12 +34,40 @@ export interface SuiteNotification {
   /** A successful decision stays visible after source reconciliation. */
   outcome?: string;
 }
+/** Notifications a source holds but doesn't list. */
+export interface OlderNotifications {
+  /** `showOlder` brings more. */
+  more: boolean;
+  /** There are too many for the source to read in full, so even new ones may be missing. */
+  overflowing: boolean;
+}
+export interface NotificationCleaner {
+  find(
+    isRead: (id: string) => boolean,
+    signal: AbortSignal,
+  ): Promise<{ urls: string[]; truncated: boolean }>;
+  clear(
+    urls: readonly string[],
+    signal: AbortSignal,
+  ): Promise<{ cleared: string[]; kept: string[] }>;
+}
 export interface NotificationSource {
   id: string;
   /** Unavailable optional integrations contribute no items and do not block core readiness. */
   optional?: boolean;
   list(signal: AbortSignal): Promise<SuiteNotification[]>;
   subscribe?(onChange: () => void): () => void;
+  /**
+   * `subscribe` asks the source's server whether it has live updates. It is used wherever they are
+   * not turned off, and the source is polled as well, since the server may have none.
+   */
+  live?: boolean;
+  /** What the last listing left out; undefined when it was complete. */
+  older?(): OlderNotifications | undefined;
+  /** Let the next listing hold more of what `older` said was left out. */
+  showOlder?(): void;
+  /** Old notifications that can be deleted for good: found first, then cleared once confirmed. */
+  cleaner?: NotificationCleaner;
   markRead?(ids: string[]): Promise<void>;
   /** Restore unread state, so undoing "mark all read" survives a reload. */
   markUnread?(ids: string[]): Promise<void>;

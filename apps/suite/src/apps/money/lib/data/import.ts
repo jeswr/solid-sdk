@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 
-import { monthKey, putTransaction } from "@jeswr/solid-money";
+import { monthKey, putTransaction, type Transaction } from "@jeswr/solid-money";
 import {
   type CategoryRule,
   type CsvOptions,
@@ -11,7 +11,9 @@ import {
   type ImportedTransaction,
   importCsv,
   importOfx,
+  isMarker,
   parseCsv,
+  saysOut,
   sniffDateFormat,
   sniffDelimiter,
 } from "../import";
@@ -26,6 +28,82 @@ export function detectFormat(name: string, text: string): "csv" | "ofx" {
   if (/\.(ofx|qfx)$/i.test(name) || /<OFX[>\s]/i.test(text)) return "ofx";
   sniffDelimiter(text);
   return "csv";
+}
+/** An amount that says itself which way it went. */
+const isNegative = (value: string) => /^\(|[-−]|dr\.?$/i.test(value.trim());
+export const hasSigns = (values: readonly string[]) => values.some(isNegative);
+/** How the signs that amounts have, if any, go with the words beside them. */
+export function signsBeside(says: readonly string[], amounts: readonly string[]) {
+  if (!hasSigns(amounts)) return "none";
+  const same = says.flatMap((value, row) => {
+    const written = amounts[row] as string;
+    const out = saysOut(value);
+    return out === undefined || !/[1-9]/.test(written) ? [] : [out === isNegative(written)];
+  });
+  if (same.every(Boolean)) return "with";
+  return same.some(Boolean) ? "mixed" : "against";
+}
+export const hasBothWords = (says: readonly string[]) =>
+  new Set(says.map(saysOut).filter((out) => out !== undefined)).size > 1;
+/** A column's cells, without its name. */
+export const cellsOf = (rows: readonly string[][], at: number) =>
+  rows.slice(1).map((row) => (row[at] as string).trim());
+/**
+ * The column that says debit or credit beside each amount. It can have any name, "Type" for one,
+ * which is also what a kind of payment or of card is called, so `unclear` is one to ask about.
+ */
+function directions(
+  rows: readonly string[][],
+  amount: number,
+  description: number,
+): {
+  readonly marker?: number;
+  readonly unclear?: number;
+  /** Both words are in it, and nothing else. */
+  readonly tells?: boolean;
+  /** Some rows of the unclear one say one word, and some the other. */
+  readonly twoWay?: boolean;
+  /** One that the amounts' own signs go before, though another reader may think otherwise. */
+  readonly doubted?: number;
+} {
+  if (amount < 0) return {};
+  const amounts = cellsOf(rows, amount);
+  const all = (rows[0] as string[])
+    .map((_, at) => ({ at, says: cellsOf(rows, at) }))
+    .filter(({ at }) => at !== amount)
+    .map((column) => ({
+      ...column,
+      ways: new Set(column.says.map(saysOut).filter((out) => out !== undefined)).size,
+      signs: signsBeside(column.says, amounts),
+    }));
+  // The words of a description are about the payment, not about the row.
+  const marked = all.filter(
+    ({ at, says }) =>
+      says.length > 0 &&
+      says.every((value) => (at === description ? isMarker(value) : saysOut(value) !== undefined)),
+  );
+  // Only one with both words tells payments apart. One word on every row can be the card's kind.
+  const both = marked.filter(({ ways }) => ways > 1);
+  const [first] = both;
+  if (first) {
+    // Direct debits and credits can still be kinds of payment, but not if the signs say the same.
+    const plain = first.signs === "with" || (first.signs === "none" && first.says.every(isMarker));
+    const sure = both.length === 1 && plain;
+    return { marker: first.at, tells: true, ...(!sure && { unclear: first.at }) };
+  }
+  if (hasSigns(amounts)) {
+    const against = all.filter(({ signs }) => signs !== "with");
+    const unclear = against.find(({ ways }) => ways > 1);
+    if (unclear) return { unclear: unclear.at, twoWay: true };
+    // Spending counted as positive, or only the kind of the card.
+    const every = marked.find(({ signs, says }) => signs === "against" && says.every(isMarker));
+    if (every) return { unclear: every.at };
+    return against[0] ? { doubted: against[0].at } : {};
+  }
+  const [only] = marked;
+  if (only) return { marker: only.at, unclear: only.at };
+  const some = all.find(({ ways }) => ways > 0);
+  return some ? { unclear: some.at, twoWay: some.ways > 1 } : {};
 }
 export function suggestMapping(text: string) {
   const delimiter = sniffDelimiter(text);
@@ -43,6 +121,13 @@ export function suggestMapping(text: string) {
   const balanceColumn = find(/^(balance|running balance)$/i);
   const accountColumn = hasHeader ? find(/^(account|account name)$/i) : -1;
   const transferColumn = hasHeader ? find(/^transfer partner$/i) : -1;
+  const {
+    marker = -1,
+    unclear,
+    tells = false,
+    twoWay = false,
+    doubted = unclear,
+  } = directions(rows, hasHeader ? amount : -1, description);
   const columns = !hasHeader
     ? { date: 0, description: 1, amount: 2 }
     : {
@@ -50,7 +135,7 @@ export function suggestMapping(text: string) {
         date: Math.max(0, date),
         description: Math.max(0, description),
         ...(amount >= 0
-          ? { amount }
+          ? { amount, ...(marker >= 0 ? { marker } : {}) }
           : { ...(debit >= 0 ? { debit } : {}), ...(credit >= 0 ? { credit } : {}) }),
       };
   return {
@@ -60,6 +145,10 @@ export function suggestMapping(text: string) {
     accountColumn,
     /** Where a file downloaded from Money names the other account of a transfer. */
     transferColumn,
+    /** Every column that is needed has a name that says so, or there are only the three. */
+    named: hasHeader
+      ? date >= 0 && description >= 0 && (amount >= 0 || debit >= 0 || credit >= 0)
+      : headers.length === 3,
     /** The accounts a file of several names, such as one downloaded from Money. */
     fileAccounts:
       accountColumn < 0
@@ -67,11 +156,20 @@ export function suggestMapping(text: string) {
         : [...new Set(rows.slice(1).map((row) => cellText(row[accountColumn] as string)))].filter(
             Boolean,
           ),
+    /** A column that may say which way money went. Only a person can tell whether it does. */
+    ...(unclear !== undefined && { unclear: headers[unclear] as string }),
+    /** The column that says so has both debits and credits. */
+    tells,
+    twoWay,
+    /** The one to have an eye on when another reader reads the file. */
+    ...(doubted !== undefined && { doubted: headers[doubted] as string }),
     sample: rows.slice(hasHeader ? 1 : 0, hasHeader ? 4 : 3),
     options: {
       delimiter,
       columns,
       hasHeader,
+      // Going on without a marker then settles that there is none, for the next file as well.
+      ...(unclear !== undefined && marker < 0 && { unmarked: true }),
       ...(dateFormat ? { dateFormat } : {}),
     } satisfies CsvOptions,
   };
@@ -98,6 +196,55 @@ export interface PreviewRow {
   /** The category is a guess from its name, not the person's own rule or choice. */
   suggested?: boolean | undefined;
 }
+/**
+ * What a payment is called besides its description: its title without the note below it, and what
+ * the bank called it.
+ */
+export async function otherNames(client: MoneyClient, account: string) {
+  const stored = (await allTransactions(client)).filter((row) => row.account === account);
+  const originals = await originalDescriptions(client, stored);
+  return (row: Transaction) => {
+    const original = originals.get(row.id);
+    return original === undefined ? [titleOf(row)] : [titleOf(row), original];
+  };
+}
+/**
+ * What the bank called each imported payment. A payee that a person has renamed since would
+ * otherwise come in again with the next statement that overlaps this one.
+ */
+async function originalDescriptions(client: MoneyClient, stored: readonly Transaction[]) {
+  const root = storeOf(client).resolve("statements/");
+  const originals = new Map<string, string>();
+  const sources = new Map<string, Transaction[]>();
+  for (const row of stored)
+    if (row.derivedFrom?.startsWith(root))
+      sources.set(row.derivedFrom, [...(sources.get(row.derivedFrom) ?? []), row]);
+  await Promise.all(
+    [...sources].map(async ([source, rows]) => {
+      const found = /statement-[a-f0-9]+\.(csv|ofx)$/.exec(source);
+      try {
+        const response = found && (await client.fetch(source, { redirect: "error" }));
+        if (!response?.ok) return;
+        const text = await response.text();
+        let lines: ImportedTransaction[];
+        if (found?.[1] === "ofx") lines = importOfx(text);
+        else {
+          const { previous } = await readImportPlan(client, found?.[0].slice(0, -4) as string);
+          if (!previous) return;
+          lines = importCsv(text, previous.options);
+        }
+        // An imported transaction's address ends with its place in the statement.
+        for (const { id } of rows) {
+          const line = lines[Number(id.slice(id.lastIndexOf("-") + 1))];
+          if (line) originals.set(id, line.description);
+        }
+      } catch {
+        // Without the statement, payments are still known by what they are called now.
+      }
+    }),
+  );
+  return originals;
+}
 export async function previewImport(
   client: MoneyClient,
   account: string,
@@ -112,19 +259,21 @@ export async function previewImport(
     throw new Error("Statement currency mismatch");
   for (const row of incoming) parseMoney(currency, row.amount);
   const months = new Set(incoming.map((row) => row.date.slice(0, 7)));
-  const existing = (await allTransactions(client))
-    .filter(
-      (row) =>
-        row.account === account &&
-        row.currency === currency &&
-        months.has(row.postingTime.slice(0, 7)),
-    )
+  const stored = (await allTransactions(client)).filter(
+    (row) =>
+      row.account === account &&
+      row.currency === currency &&
+      months.has(row.postingTime.slice(0, 7)),
+  );
+  const originals = await originalDescriptions(client, stored);
+  const existing = stored
     // A note is kept under the statement's text, so the first line alone is the same payment.
     .map((row) => ({
       date: row.postingTime.slice(0, 10),
       amount: row.amount,
       description: row.description,
       title: titleOf(row),
+      original: originals.get(row.id),
     }));
   const duplicates = new Set(detectDuplicates(incoming, existing).duplicates);
   return categoriseTransactions(incoming, rules).map((row, index) => ({

@@ -224,6 +224,34 @@ it("uploads original, thumbnail, then metadata with create-only preconditions", 
   expect(pod.files.has(`${storage}photos/items/b.ttl`)).toBe(false);
 });
 
+// Browsers that can't write WebP (Safari) make a JPEG preview. It used to be refused.
+it("stores a JPEG preview under its own name and type, replaces it and purges it", async () => {
+  const pod = mockPod();
+  const io = photoStorage(pod.fetch, storage, { verifyDestination: ownerOnly });
+  const jpeg = new Blob(["jpeg"], { type: "image/jpeg" });
+  const input = {
+    id: "a",
+    name: "TIFF",
+    original: new Blob([tiffFixture()], { type: "image/tiff" }),
+    stripLocation: false,
+  };
+  const thumbnail = `${storage}photos/thumbs/a.jpg`;
+  const inSafari = { ...encoder, thumbnail: async () => jpeg };
+  const [uploaded] = await io.uploadPhotos([input], inSafari, now, allow, allow);
+  expect(uploaded?.photo.thumbnailUrl).toBe(thumbnail);
+  expect(pod.files.get(thumbnail)?.type).toBe("image/jpeg");
+  await io.replaceThumbnail(thumbnail, new Blob(["webp"], { type: "image/webp" }));
+  expect(pod.files.get(thumbnail)?.type).toBe("image/webp");
+  await io.replaceThumbnail(thumbnail, jpeg);
+  expect(pod.files.get(thumbnail)?.type).toBe("image/jpeg");
+  await expect(
+    io.replaceThumbnail(thumbnail, new Blob(["png"], { type: "image/png" })),
+  ).rejects.toThrow("Expected a thumbnail");
+  const trash = await trashPhoto(io, url, "a", `${storage}profile/card#me`, now);
+  await purgePhoto(io, trash);
+  expect(pod.files.has(thumbnail)).toBe(false);
+});
+
 it("uploads batches and later photos, then recovers trash with CSS response behavior", async () => {
   const pod = mockPod({ existingContainerStatus: 409, putEtags: false });
   const io = photoStorage(pod.fetch, storage, { verifyDestination: ownerOnly });

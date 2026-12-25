@@ -4,6 +4,7 @@
 import { ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
 import { Filter } from "lucide-react";
 import { filterTasks, savedFilters } from "../../lib/views/filter-query";
+import { queryProjects } from "../../lib/views/query-projects";
 import { useNow } from "../../state/clock";
 import { useTasks } from "../../state/tasks-context";
 import { useSearchedViews } from "../../state/view-search";
@@ -36,16 +37,13 @@ export function FilterView({ slug }: { slug: string }) {
         )}
       </div>
     );
-  const projects = tasks.projects.map((project) => ({
-    url: project.url,
-    title: project.tracker.title ?? "Project",
-    labels: project.tracker.labels,
-  }));
+  const projects = queryProjects(tasks.projects);
   const rows = filterTasks(searched, filter.query, projects, now, tasks.webId);
   return (
     <CrossProjectView
       title={filter.name}
       rows={rows}
+      {...(filter.query.v === 2 ? { subtitle: filter.query.text } : {})}
       emptyTitle="No tasks match this filter"
       emptyIcon={<Filter size={24} aria-hidden="true" />}
     />

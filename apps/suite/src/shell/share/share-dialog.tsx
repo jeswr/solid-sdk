@@ -39,7 +39,17 @@ import {
   TooltipProvider,
   toast,
 } from "@jeswr/suite-ui";
-import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  lazy,
+  type ReactNode,
+  Suspense,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { shortWebId } from "@/lib/profile/display-name";
 import { canTell, MESSAGE_LIMIT, tellShared } from "@/lib/shared/tell";
 import { useDateFormat } from "@/lib/use-date-format";
@@ -80,6 +90,10 @@ import {
 } from "./types";
 import { useAccountCheck } from "./use-account-check";
 import { InsideNotices, useInsideAccess } from "./use-inside-access";
+
+const NoticesOffer = lazy(() =>
+  import("./notices-offer").then(({ NoticesOffer }) => ({ default: NoticesOffer })),
+);
 
 export interface ShareDialogProps {
   open: boolean;
@@ -1346,6 +1360,12 @@ function SharingContent({
         <p role="status" className="text-sm">
           {`${new Intl.ListFormat("en").format(untold.map((webId) => people.find((person) => person.webId === webId)?.name ?? nameOf(webId) ?? shortWebId(webId)))} can open this, but couldn't be told. Copy the link and send it to them.`}
         </p>
+      )}
+      {/* Someone who can't open the link can ask for access, if a request can reach the owner. */}
+      {copied && session && state?.canManage && (
+        <Suspense fallback={null}>
+          <NoticesOffer session={session} title="Hear when someone asks for access" />
+        </Suspense>
       )}
       <div className={styles.footer}>
         <Button

@@ -15,7 +15,7 @@ import {
   IconButton,
   Input,
 } from "@jeswr/suite-ui";
-import { ArrowLeft, ChevronDown, Ellipsis } from "lucide-react";
+import { ArrowLeft, ChevronDown, Ellipsis, MessageSquare, Play, Share2 } from "lucide-react";
 import { memo, useLayoutEffect, useRef, useState } from "react";
 import { BACKGROUNDS } from "../lib/palette";
 import type { CanvasPreferences } from "../lib/preferences";
@@ -111,6 +111,25 @@ export const EditorHeader = memo(function EditorHeader({
   onPreferences,
   onBackground,
   onHelp,
+  onFind,
+  onShow,
+  onPrint,
+  onCopyPicture,
+  onOnlySelected,
+  onShare,
+  readOnly,
+  canComment,
+  selected,
+  onlySelected,
+  comments,
+  listing,
+  onListing,
+  canVote,
+  lastVote,
+  onVote,
+  onResult,
+  hasVersions,
+  onVersions,
 }: {
   title: string;
   status: SaveState;
@@ -126,21 +145,67 @@ export const EditorHeader = memo(function EditorHeader({
   onPreferences: (preferences: CanvasPreferences) => void;
   onBackground: (colour: string) => void;
   onHelp: () => void;
+  onFind: () => void;
+  onShow: () => void;
+  onPrint: () => void;
+  onCopyPicture: () => void;
+  onOnlySelected: (only: boolean) => void;
+  /** Absent while the board has no address, or can't be shared from here. */
+  onShare: (() => void) | undefined;
+  readOnly: boolean;
+  canComment: boolean;
+  selected: boolean;
+  onlySelected: boolean;
+  /** How many comments are not resolved. */
+  comments: number;
+  listing: boolean;
+  onListing: (listing: boolean) => void;
+  canVote: boolean;
+  /** The last vote that ended, if there has been one. */
+  lastVote: string | undefined;
+  onVote: () => void;
+  onResult: (id: string) => void;
+  hasVersions: boolean;
+  onVersions: () => void;
 }) {
   const phone = usePhone();
-  const exports = EXPORTS.map(({ format, label }) => (
-    <DropdownMenuItem key={format} onSelect={() => onExport(format)}>
-      {label}
-    </DropdownMenuItem>
-  ));
+  const failed = status === "error" || status === "conflict";
+  const [everFailed, setEverFailed] = useState(false);
+  if (failed && !everFailed) setEverFailed(true);
+  const trouble = failed ? SAVE_TEXT[status] : everFailed && status === "saved" ? "Saved" : "";
+  const exports = (
+    <>
+      {selected && (
+        <DropdownMenuCheckboxItem
+          checked={onlySelected}
+          onCheckedChange={onOnlySelected}
+          // Stays open, as what to export comes next.
+          onSelect={(event) => event.preventDefault()}
+        >
+          Only the selected shapes
+        </DropdownMenuCheckboxItem>
+      )}
+      <DropdownMenuItem onSelect={onCopyPicture}>Copy as a picture</DropdownMenuItem>
+      {EXPORTS.map(({ format, label }) => (
+        <DropdownMenuItem key={format} onSelect={() => onExport(format)}>
+          {label}
+        </DropdownMenuItem>
+      ))}
+      <DropdownMenuItem onSelect={onPrint}>Print…</DropdownMenuItem>
+    </>
+  );
   return (
     <div className="wb-head" data-undo-scope="native">
       <IconButton label="All boards" variant="ghost" onClick={onBack}>
         <ArrowLeft size={19} aria-hidden="true" />
       </IconButton>
       <BoardTitle title={title} onRename={onRename} />
-      <span role="status" className="wb-save" data-state={status}>
-        {SAVE_TEXT[status]}
+      <span className="wb-save" data-state={readOnly ? "readonly" : status}>
+        {readOnly ? (canComment ? "Can comment" : "View only") : SAVE_TEXT[status]}
+      </span>
+      {/* Every pause saves, so only trouble is read out, and the end of it. */}
+      <span role="status" className="wb-hidden">
+        {trouble}
       </span>
       {status === "error" && (
         <Button size="sm" variant="outline" onClick={onRetry}>
@@ -148,6 +213,26 @@ export const EditorHeader = memo(function EditorHeader({
         </Button>
       )}
       <span className="wb-space" />
+      {!phone && (
+        <IconButton label="Show the board, section by section" variant="ghost" onClick={onShow}>
+          <Play size={18} aria-hidden="true" />
+        </IconButton>
+      )}
+      {!phone && (
+        <IconButton
+          label={comments ? `Comments (${comments})` : "Comments"}
+          aria-pressed={listing}
+          variant="ghost"
+          onClick={() => onListing(!listing)}
+        >
+          <MessageSquare size={18} aria-hidden="true" />
+        </IconButton>
+      )}
+      {onShare && !phone && (
+        <IconButton label="Share" variant="ghost" onClick={onShare}>
+          <Share2 size={18} aria-hidden="true" />
+        </IconButton>
+      )}
       {!phone && (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -168,18 +253,40 @@ export const EditorHeader = memo(function EditorHeader({
         <DropdownMenuContent align="end" className="wb-menu">
           {phone && (
             <>
+              <DropdownMenuItem onSelect={() => onListing(true)}>
+                {comments ? `Comments (${comments})` : "Comments"}
+              </DropdownMenuItem>
+              {onShare && <DropdownMenuItem onSelect={onShare}>Share…</DropdownMenuItem>}
+              <DropdownMenuItem onSelect={onShow}>Show the board</DropdownMenuItem>
+              <DropdownMenuSeparator />
               <DropdownMenuLabel>Export</DropdownMenuLabel>
               {exports}
               <DropdownMenuSeparator />
             </>
           )}
-          <DropdownMenuItem onSelect={onImage}>Add an image…</DropdownMenuItem>
-          <DropdownMenuItem onSelect={onPaste}>
-            Paste shapes<DropdownMenuShortcut>Ctrl V</DropdownMenuShortcut>
+          <DropdownMenuItem onSelect={onFind}>
+            Find on this board<DropdownMenuShortcut>Ctrl F</DropdownMenuShortcut>
           </DropdownMenuItem>
-          <DropdownMenuItem onSelect={onSelectAll}>
-            Select all<DropdownMenuShortcut>Ctrl A</DropdownMenuShortcut>
-          </DropdownMenuItem>
+          {hasVersions && (
+            <DropdownMenuItem onSelect={onVersions}>Version history…</DropdownMenuItem>
+          )}
+          {canVote && <DropdownMenuItem onSelect={onVote}>Start a vote…</DropdownMenuItem>}
+          {lastVote && (
+            <DropdownMenuItem onSelect={() => onResult(lastVote)}>
+              Result of the last vote
+            </DropdownMenuItem>
+          )}
+          {!readOnly && (
+            <>
+              <DropdownMenuItem onSelect={onImage}>Add an image…</DropdownMenuItem>
+              <DropdownMenuItem onSelect={onPaste}>
+                Paste shapes<DropdownMenuShortcut>Ctrl V</DropdownMenuShortcut>
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={onSelectAll}>
+                Select all<DropdownMenuShortcut>Ctrl A</DropdownMenuShortcut>
+              </DropdownMenuItem>
+            </>
+          )}
           <DropdownMenuSeparator />
           <DropdownMenuCheckboxItem
             checked={preferences.grid}
@@ -193,15 +300,31 @@ export const EditorHeader = memo(function EditorHeader({
           >
             Line up with other shapes
           </DropdownMenuCheckboxItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuLabel>Board colour</DropdownMenuLabel>
-          <DropdownMenuRadioGroup value={background} onValueChange={onBackground}>
-            {BACKGROUNDS.map(({ name, hex }) => (
-              <DropdownMenuRadioItem key={hex} value={hex}>
-                {name}
-              </DropdownMenuRadioItem>
-            ))}
-          </DropdownMenuRadioGroup>
+          <DropdownMenuCheckboxItem
+            checked={preferences.comments}
+            onCheckedChange={(shown) => onPreferences({ ...preferences, comments: shown })}
+          >
+            Show comments
+          </DropdownMenuCheckboxItem>
+          <DropdownMenuCheckboxItem
+            checked={preferences.pen}
+            onCheckedChange={(pen) => onPreferences({ ...preferences, pen })}
+          >
+            Draw with a pen only
+          </DropdownMenuCheckboxItem>
+          {!readOnly && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel>Board colour</DropdownMenuLabel>
+              <DropdownMenuRadioGroup value={background} onValueChange={onBackground}>
+                {BACKGROUNDS.map(({ name, hex }) => (
+                  <DropdownMenuRadioItem key={hex} value={hex}>
+                    {name}
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+            </>
+          )}
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={onHelp}>
             Keyboard shortcuts<DropdownMenuShortcut>?</DropdownMenuShortcut>

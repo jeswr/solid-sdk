@@ -360,7 +360,7 @@ export async function fetchBoundedRdf(url: string, options: { fetch: typeof fetc
     mediaType(response.headers.get("content-type") ?? "text/turtle"),
     response.url || url,
   );
-  return { dataset, headers: response.headers };
+  return { dataset, headers: response.headers, url: response.url || url };
 }
 
 /** Write a union graph without ever accumulating an oversized Turtle string. */

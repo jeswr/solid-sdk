@@ -3,17 +3,19 @@ import { type Reply, type ReplyList, readReplies } from "@jeswr/solid-events";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 
 export interface RepliesState
-  extends Pick<ReplyList, "total" | "nextOffset" | "listingLimited" | "members"> {
+  extends Pick<ReplyList, "total" | "nextOffset" | "listingLimited" | "members" | "missed"> {
   status: "loading" | "ready" | "error";
   replies: Reply[];
-  /** Files that could not be read, or were not replies. */
   invalid: number;
   more: "idle" | "loading" | "error";
+  /** Replies the host deleted, which a page read before that may still hold. */
+  deleted?: ReadonlySet<string>;
 }
 const EMPTY: RepliesState = {
   status: "loading",
   replies: [],
   invalid: 0,
+  missed: 0,
   total: 0,
   nextOffset: null,
   listingLimited: false,
@@ -29,7 +31,8 @@ export function allRead(state: RepliesState): boolean {
     state.status === "ready" &&
     state.nextOffset === null &&
     !state.listingLimited &&
-    state.invalid === 0
+    state.invalid === 0 &&
+    state.missed === 0
   );
 }
 
@@ -40,6 +43,8 @@ class ReplyStore {
   private listeners = new Set<() => void>();
   private waiting: (() => void)[] = [];
   private running = 0;
+  /** Replies the host deleted. A reading that began before that may still hold them. */
+  private deleted = new Set<string>();
   constructor(private readonly fetch: typeof globalThis.fetch) {}
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
@@ -51,7 +56,10 @@ class ReplyStore {
     return this.entries.get(url) ?? EMPTY;
   }
   private set(url: string, patch: Partial<RepliesState>) {
-    this.entries.set(url, { ...this.get(url), ...patch });
+    const next = { ...this.get(url), ...patch, deleted: this.deleted };
+    if (next.replies.some((reply) => this.deleted.has(reply.url)))
+      next.replies = next.replies.filter((reply) => !this.deleted.has(reply.url));
+    this.entries.set(url, next);
     for (const listener of this.listeners) listener();
   }
   private async slot<T>(work: () => Promise<T>): Promise<T> {
@@ -89,13 +97,14 @@ class ReplyStore {
     try {
       const result = await readReplies(this.fetch, url, { offset: nextOffset, members });
       if (!current()) return;
-      const { replies, invalid } = this.get(url);
+      const { replies, invalid, missed } = this.get(url);
       this.set(url, {
         ...result,
         replies: [
           ...new Map([...replies, ...result.replies].map((reply) => [reply.url, reply])).values(),
         ],
         invalid: invalid + result.invalid,
+        missed: missed + result.missed,
         more: "idle",
       });
     } catch {
@@ -106,6 +115,12 @@ class ReplyStore {
   add(url: string, reply: Reply) {
     const { replies } = this.get(url);
     this.set(url, { replies: [...replies.filter((row) => row.url !== reply.url), reply] });
+  }
+  /** Take one that was deleted off the list. */
+  remove(url: string, reply: string) {
+    this.deleted.add(reply);
+    // Always a new list, so that what guests see is checked again, also when it wasn't loaded.
+    this.set(url, { replies: [...this.get(url).replies] });
   }
 }
 const stores = new WeakMap<typeof globalThis.fetch, ReplyStore>();
@@ -131,6 +146,7 @@ export function useReplies(fetch: typeof globalThis.fetch, url: string, enabled 
       reload: () => void store.load(url),
       loadMore: () => void store.loadMore(url),
       add: (reply: Reply) => store.add(url, reply),
+      remove: (reply: Reply) => store.remove(url, reply.url),
     }),
     [store, url],
   );

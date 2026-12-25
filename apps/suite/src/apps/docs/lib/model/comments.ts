@@ -123,11 +123,9 @@ export class DocumentCommentStore {
       redirect: "error",
     });
     const allow = wacAllowOf(permission.headers);
-    if (
-      (permission.status === 403 && !allow?.append && !allow?.write) ||
-      permission.status === 401 ||
-      (allow && !allow.write && !allow.append)
-    )
+    // Someone who may add comments but not list them is refused here without a word about it, so
+    // only a stated lack of both rights ends the attempt. Otherwise the POST has the answer.
+    if (allow && !allow.write && !allow.append)
       throw new ResourceWriteError(this.container, permission.ok ? 403 : permission.status);
     const people = [...new Set(mentions)];
     if (
@@ -253,6 +251,12 @@ export function commentError(error: unknown): string {
   return error instanceof Error
     ? error.message
     : "Couldn't load comments. Try again when connected.";
+}
+/** Why the comments can't be shown, which says nothing about whether one may be added. */
+export function commentsLoadError(error: unknown): string {
+  return error instanceof Error && "status" in error && error.status === 403
+    ? "You can't see this document's comments. Ask its owner to share it with you again."
+    : commentError(error);
 }
 export function commentDisabledReason(saved: boolean, online: boolean): string | undefined {
   if (!saved) return "Save this document to your pod before commenting.";

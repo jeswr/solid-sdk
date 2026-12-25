@@ -44,7 +44,7 @@ async function openShare(page: Page) {
   await page.getByRole("button", { name: "Share", exact: true }).click();
   return page.getByRole("dialog");
 }
-async function shareWithBob(page: Page, dialog: Locator, role: "Viewer" | "Editor") {
+async function shareWithBob(page: Page, dialog: Locator, role: "Viewer" | "Commenter" | "Editor") {
   const picker = dialog.getByRole("combobox", { name: "Add people", exact: true });
   await picker.fill(bob.person.webId);
   await picker.press("Enter");
@@ -107,7 +107,13 @@ test("a presentation shared to view opens and presents for that person", async (
   // It can be found again without the link.
   await theirs.getByRole("button", { name: "All presentations", exact: true }).click();
   await theirs.getByRole("tab", { name: "Shared with you", exact: true }).click();
-  await expect(theirs.getByRole("button", { name: "Open day", exact: true })).toBeVisible();
+  await theirs.getByRole("button", { name: "Open day", exact: true }).click();
+  // A new page opens it, and its picture, without asking again.
+  await theirs.reload();
+  await expect(theirs.getByText(/You can view and present it\./)).toBeVisible();
+  await theirs.getByRole("navigation", { name: "Slides" }).getByRole("button").nth(1).click();
+  await expect(theirs.getByRole("img", { name: "The plot" })).toBeVisible();
+  await expect(theirs.getByRole("button", { name: "Open with your account" })).toHaveCount(0);
   await theirs.close();
   await page.close();
 });
@@ -129,7 +135,136 @@ test("a presentation shared to edit carries the other person's change back", asy
   await page.reload();
   await page.getByRole("navigation", { name: "Slides" }).getByRole("button").nth(1).click();
   await expect(slideText(page)).toHaveText("By the gate, from ten");
+  // While Alice presents, a slide Bob deletes doesn't move her audience to another one.
+  await settled(page);
+  await page.getByRole("button", { name: "Present", exact: true }).click();
+  const presenting = page.getByRole("dialog", { name: "Presentation", exact: true });
+  await expect(presenting.getByText("Slide 2 of 2")).toBeAttached();
+  await theirs.getByRole("navigation", { name: "Slides" }).getByRole("button").first().click();
+  await theirs.keyboard.press("Delete");
+  await expect(presenting.getByText("Slide 1 of 1")).toBeAttached({ timeout: 40_000 });
+  await expect(presenting.getByRole("heading", { name: "Where" })).toBeVisible();
   await theirs.close();
+  await page.close();
+});
+
+const comments = (page: Page) => page.getByRole("complementary", { name: "Comments" });
+async function comment(page: Page, words: string) {
+  await comments(page).getByRole("textbox", { name: "Add comment" }).fill(words);
+  await comments(page).getByRole("button", { name: "Comment", exact: true }).click();
+  await expect(comments(page).getByText(words, { exact: true })).toBeVisible();
+  await settled(page);
+}
+test("someone who may comment can talk about a slide, and change nothing", async () => {
+  const page = await alice.context.newPage();
+  await presentation(page, "Tool library");
+  await settled(page);
+  await page.keyboard.press("ControlOrMeta+Alt+m");
+  await comment(page, "Is this the right place?");
+  await comments(page).getByRole("button", { name: "Close comments" }).click();
+  const dialog = await openShare(page);
+  await shareWithBob(page, dialog, "Commenter");
+  const theirs = await openShared(await copiedLink(page, dialog));
+  await expect(theirs.getByRole("navigation", { name: "Slides" })).toBeVisible();
+  await expect(slideTitle(theirs)).toHaveCount(0);
+  await theirs.getByRole("navigation", { name: "Slides" }).getByRole("button").nth(1).click();
+  await theirs.keyboard.press("ControlOrMeta+Alt+m");
+  await expect(comments(theirs).getByText("Is this the right place?")).toBeVisible();
+  await comment(theirs, "The other gate has a ramp");
+  // Alice sees who said it, on the slide it is about.
+  await page.reload();
+  await expect(
+    page
+      .getByRole("navigation", { name: "Slides" })
+      .getByRole("button", { name: /^Slide 2:.*, 2 comments$/ }),
+  ).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+Alt+m");
+  const said = comments(page).getByRole("article").filter({ hasText: "The other gate has a ramp" });
+  await expect(said).toContainText(bob.person.name);
+  // Once access is taken away the conversation closes to Bob too.
+  await comments(page).getByRole("button", { name: "Close comments" }).click();
+  const again = await openShare(page);
+  // Not the message that says access was removed, which names them too.
+  const row = again
+    .getByRole("region", { name: "People with access" })
+    .getByRole("listitem")
+    .filter({ hasText: bob.person.name });
+  await row.getByRole("combobox").click();
+  await page.getByRole("option", { name: "Remove access", exact: true }).click();
+  await expect(row).toHaveCount(0);
+  await settled(page);
+  await theirs.reload();
+  await expect(theirs.getByText("The other gate has a ramp")).toHaveCount(0);
+  await expect(theirs.getByRole("heading", { name: "Where" })).toHaveCount(0);
+  await theirs.close();
+  await page.close();
+});
+
+test("an earlier version comes back from the pod", async () => {
+  const page = await alice.context.newPage();
+  await presentation(page, "Barn dance");
+  await settled(page);
+  await page.goto("/slides");
+  await page.getByRole("button", { name: "Barn dance", exact: true }).click();
+  await slideTitle(page).click();
+  // The copy is made behind the save, and a reload would interrupt it.
+  const kept = page.waitForResponse(
+    (response) =>
+      response.request().method() === "PUT" &&
+      /\/\.versions\/.*\/index\.ttl$/.test(response.url()) &&
+      response.ok(),
+  );
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type("Not this");
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await kept;
+  await settled(page);
+  await page.reload();
+  await page.getByRole("button", { name: "File", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Version history" }).click();
+  const dialog = page.getByRole("dialog", { name: "Version history" });
+  await dialog
+    .getByRole("list", { name: /^Versions of/ })
+    .getByRole("button")
+    .nth(1)
+    .click();
+  await dialog.getByRole("button", { name: "Restore this version" }).click();
+  await expect(slideTitle(page)).toHaveText("Barn dance");
+  await settled(page);
+  await page.reload();
+  await expect(slideTitle(page)).toHaveText("Barn dance");
+  await page.close();
+});
+
+test("a deleted presentation can be taken back from Trash", async () => {
+  const page = await alice.context.newPage();
+  await presentation(page, "Apple day");
+  await settled(page);
+  await page.goto("/slides");
+  await page.getByRole("button", { name: "Options for Apple day", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+  // It moves once it can no longer be undone.
+  const moved = page.waitForResponse(
+    (response) =>
+      response.request().method() === "DELETE" &&
+      response.url().includes("/slides/") &&
+      response.ok(),
+    { timeout: 40_000 },
+  );
+  await expect(page.getByText("Deleted “Apple day”")).toBeVisible();
+  await page.mouse.move(0, 0);
+  await moved;
+  await settled(page);
+  const restore = page.getByRole("button", { name: "Restore: Apple day", exact: true });
+  await expect(async () => {
+    await page.goto("/drive/trash");
+    await expect(restore).toBeVisible({ timeout: 8000 });
+  }).toPass({ timeout: 40_000 });
+  await restore.click();
+  await expect(page.getByText("Restored Apple day")).toBeVisible();
+  await page.goto("/slides");
+  await page.getByRole("button", { name: "Apple day", exact: true }).click();
+  await expect(slideTitle(page)).toHaveText("Apple day");
   await page.close();
 });
 
@@ -174,8 +309,8 @@ test("a private file in a slides folder that isn't a presentation still opens in
   await theirs.goto(`/drive/p/${encodeRef(deck)}`);
   await theirs.getByRole("button", { name: "Open with your account", exact: true }).click();
   await expect(theirs.getByText("This isn't a presentation")).toBeVisible();
+  // It is the same address, so Drive doesn't ask a second time.
   await theirs.getByRole("link", { name: "Open in Drive", exact: true }).click();
-  await theirs.getByRole("button", { name: "Open with your account", exact: true }).click();
   await expect(theirs.getByText("Seeds to buy")).toBeVisible();
   await expect(theirs).toHaveURL(/\/drive\/p\//);
   await theirs.close();

@@ -17,10 +17,12 @@ import { FormsProvider } from "../src/apps/forms/components/forms-context";
 import { FormsHome } from "../src/apps/forms/components/forms-home";
 import { ShareDialog } from "../src/apps/forms/components/share-dialog";
 import { openForms } from "../src/apps/forms/lib/data/open-store";
+import { eraseForm, restoreForm, trashForm } from "../src/apps/forms/lib/data/remove";
 import * as storeModule from "../src/apps/forms/lib/data/store";
 import { answersFolder, formParam } from "../src/apps/forms/lib/form-url";
-import { asked, type FormModel } from "../src/apps/forms/lib/questions";
+import { asked, type FormModel, literal } from "../src/apps/forms/lib/questions";
 import { buildForm } from "../src/apps/forms/lib/templates";
+import { answersWorkbook } from "../src/apps/forms/state/answers-workbook";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { SessionContext } from "../src/lib/session/shell-pod-session";
 import { leavingNeedsWarning } from "../src/shell/lib/leave-warning";
@@ -29,9 +31,10 @@ import { BOB, createWacPod } from "./forms-pod";
 import { clearMessages, messages, tryAgain } from "./unsaved-toasts";
 
 const at = vi.hoisted(() => ({ query: "" }));
+const push = vi.hoisted(() => vi.fn());
 vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(at.query),
-  useRouter: () => ({ push: vi.fn() }),
+  useRouter: () => ({ push }),
 }));
 const contacts = vi.hoisted(() => vi.fn());
 vi.mock("@/shell/share/contacts", () => ({ readContacts: contacts }));
@@ -98,19 +101,194 @@ async function chooseDelete() {
   fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
 }
 
-it("deletes a form nobody answered at once, and Undo brings it back open", async () => {
-  const { session, access, form, pod } = await setup();
+it("deletes a form at once, answers and all, and Undo brings it back open", async () => {
+  const { session, access, form, pod, answer, store } = await setup();
   await access.open(form.model.shape, { kind: "anyone" });
+  await answer("a", "Robin");
   show(session);
-  await screen.findByText("0 answers");
+  await screen.findByText("1 answer");
   await chooseDelete();
-  fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+  const undo = await screen.findByRole("button", { name: "Undo" });
   expect(screen.queryByRole("alertdialog")).toBeNull();
   expect(screen.getByText("Deleted “Tea”")).toBeTruthy();
+  expect(screen.queryByRole("link", { name: "Tea" })).toBeNull();
+  expect(await access.read(form.model.shape)).toMatchObject({ status: "closed" });
+  fireEvent.click(undo);
   await screen.findByRole("link", { name: "Tea" });
   await screen.findByText("Open to anyone");
+  await screen.findByText("1 answer");
   expect(pod.has(form.url)).toBe(true);
   expect(await access.read(form.model.shape)).toMatchObject({ status: "open" });
+  expect((await store.answers(form.model)).answers).toHaveLength(1);
+});
+
+it("brings a form back from Trash, or deletes it for good after asking", async () => {
+  // Deleting used to take a form's answers with it at once, with no way back.
+  const { session, form, pod, answer, store, access } = await setup();
+  await answer("a", "Robin");
+  await trashForm({ store, access }, form);
+  at.query = "view=trash";
+  const page = show(session);
+  await screen.findByRole("heading", { name: "Tea" });
+  await screen.findByText(/^1 answer · Deleted for good on /);
+  fireEvent.click(screen.getByRole("button", { name: "Restore Tea" }));
+  await screen.findByText("“Tea” is back");
+  await screen.findByText("Trash is empty");
+  expect((await store.read(form.url)).model.deleted).toBeUndefined();
+  page.unmount();
+
+  await trashForm({ store, access }, await store.read(form.url));
+  at.query = `form=${formParam(form.url, store.formsFolder)}`;
+  const opened = show(session);
+  await screen.findByRole("heading", { name: "This form is in Trash" });
+  opened.unmount();
+  at.query = "view=trash";
+  show(session);
+  await screen.findByText(/^1 answer/);
+  const forever = () => screen.getByRole("button", { name: "Delete forever: Tea" });
+  fireEvent.click(forever());
+  let dialog = await screen.findByRole("alertdialog");
+  expect(dialog.textContent).toContain("its 1 answer are deleted. This can't be undone.");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(pod.has(form.url)).toBe(true);
+  fireEvent.click(forever());
+  dialog = await screen.findByRole("alertdialog");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Delete forever" }));
+  await screen.findByText("Deleted “Tea” for good");
+  expect(pod.has(form.url)).toBe(false);
+  expect(pod.has(answersFolder(form.model.shape))).toBe(false);
+});
+
+it("clears out what was deleted over 30 days ago, by the storage's clock, when Forms opens", async () => {
+  const { session, form, pod, requests, store, access } = await setup();
+  await trashForm({ store, access }, form);
+  at.query = "view=trash";
+  // This device is a month ahead of the storage.
+  const started = Date.now();
+  const writes = () => requests.filter(({ method, url }) => method === "PUT" && url === form.url);
+  const before = writes().length;
+  vi.useFakeTimers({ toFake: ["Date"], now: started + 32 * 86_400_000 });
+  let asking = 0;
+  const fetch: PodSession["fetch"] = async (input, init) => {
+    asking++;
+    vi.setSystemTime(started);
+    try {
+      return await session.fetch(input, init);
+    } finally {
+      if (!--asking) vi.setSystemTime(started + 32 * 86_400_000);
+    }
+  };
+  try {
+    const ahead = show({ ...session, fetch });
+    await screen.findByRole("heading", { name: "Tea" });
+    await waitFor(() => expect(writes().length).toBeGreaterThan(before));
+    await screen.findByText(/^0 answers/);
+    expect(pod.has(form.url)).toBe(true);
+    ahead.unmount();
+    // Now it really is that late.
+    vi.setSystemTime(started + 64 * 86_400_000);
+    show(session);
+    await screen.findByText("Trash is empty");
+    await waitFor(() => expect(pod.has(form.url)).toBe(false));
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("closes a form in Trash that was opened somewhere else", async () => {
+  const { session, form, store, access } = await setup();
+  await trashForm({ store, access }, form);
+  await access.open(form.model.shape, { kind: "anyone" });
+  show(session);
+  await waitFor(async () => expect((await access.read(form.model.shape)).status).toBe("closed"));
+});
+
+it("leaves a form open that was restored and shared while its access was being checked", async () => {
+  const { session, form, store, access } = await setup();
+  const { stored } = await trashForm({ store, access }, form);
+  // Every read of who can answer waits until the form is back.
+  let back: Promise<unknown> | undefined;
+  const fetch: PodSession["fetch"] = async (input, init) => {
+    if (String(input) === `${form.url}.acl`) {
+      back ??= restoreForm({ store, access }, stored, {
+        status: "open",
+        audience: { kind: "anyone" },
+      });
+      await back;
+    }
+    return session.fetch(input, init);
+  };
+  at.query = "view=trash";
+  show({ ...session, fetch });
+  await screen.findByText(/^0 answers/);
+  expect((await access.read(form.model.shape)).status).toBe("open");
+});
+
+it("closes a form that was opened somewhere else since the list was read", async () => {
+  const { session, form, access } = await setup();
+  show(session);
+  await screen.findByText("Not open yet");
+  await access.open(form.model.shape, { kind: "anyone" });
+  await chooseDelete();
+  await screen.findByText("Deleted “Tea”");
+  expect((await access.read(form.model.shape)).status).toBe("closed");
+});
+
+it("keeps a form that another tab restored, and says when one is gone for good", async () => {
+  const { session, form, pod, store, access } = await setup();
+  const { stored } = await trashForm({ store, access }, form);
+  at.query = "view=trash";
+  const page = show(session);
+  const forever = async () => {
+    fireEvent.click(await screen.findByRole("button", { name: "Delete forever: Tea" }));
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete forever" }));
+  };
+  await screen.findByRole("heading", { name: "Tea" });
+  await restoreForm({ store, access }, stored);
+  await forever();
+  await screen.findByText("“Tea” was restored somewhere else, so it was kept.");
+  await screen.findByText("Trash is empty");
+  expect(pod.has(form.url)).toBe(true);
+  page.unmount();
+
+  const again = (await trashForm({ store, access }, form)).stored;
+  show(session);
+  await screen.findByRole("heading", { name: "Tea" });
+  await eraseForm({ store, access }, again);
+  fireEvent.click(screen.getByRole("button", { name: "Restore Tea" }));
+  await screen.findByText("“Tea” has been deleted for good.");
+  await screen.findByText("Trash is empty");
+});
+
+it("keeps the link in the email, however long the form's title is", async () => {
+  const { session, form, access, store } = await setup();
+  const label = "日本語の題".repeat(40);
+  await store.save(form, { ...form.model, label });
+  await access.open(form.model.shape, { kind: "anyone" });
+  show(session);
+  fireEvent.keyDown(await screen.findByRole("button", { name: `More for ${label}` }), {
+    key: "Enter",
+  });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Share" }));
+  const email = await screen.findByRole("link", { name: "Email" });
+  expect(decodeURIComponent(email.getAttribute("href") as string)).toContain("/forms/f?form=");
+});
+
+it("offers the link in an email", async () => {
+  const { session, form, access } = await setup();
+  await access.open(form.model.shape, { kind: "anyone" });
+  show(session);
+  fireEvent.keyDown(await screen.findByRole("button", { name: "More for Tea" }), { key: "Enter" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Share" }));
+  const email = await screen.findByRole("link", { name: "Email" });
+  const href = new URL(email.getAttribute("href") as string);
+  expect(href.protocol).toBe("mailto:");
+  expect(href.searchParams.get("subject")).toBe("Tea");
+  expect(href.searchParams.get("body")).toContain(
+    `/forms/f?form=${encodeURIComponent(form.model.shape)}`,
+  );
 });
 
 it("finds out who could answer before deleting, and says when it couldn't", async () => {
@@ -142,27 +320,42 @@ it("finds out who could answer before deleting, and says when it couldn't", asyn
     fireEvent.click(await screen.findByRole("button", { name: "Remove it" }));
     fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
     await screen.findByText(
-      known ? "“Tea” is back" : "The form is back. Check in Share who can answer it.",
+      known ? "“Tea” is back" : "“Tea” is back. Check in Share who can answer it.",
     );
     expect((await read(form.model.shape)).status).toBe(known ? "open" : "closed");
     page.unmount();
   }
 });
 
-it("asks before deleting a form with answers, and says what is lost", async () => {
-  const { session, access, form, pod, answer } = await setup();
+it("keeps a form in the list when it can't be deleted, and in Trash when it can't come back", async () => {
+  const { session, access, form, store } = await setup();
   await access.open(form.model.shape, { kind: "anyone" });
-  await answer("a", "Robin");
-  show(session);
-  await screen.findByText("1 answer");
+  // Everything but writing the form itself works.
+  const real = session.fetch;
+  let broken = true;
+  const fetch: PodSession["fetch"] = async (input, init) =>
+    broken && String(input) === form.url && ["PUT", "DELETE"].includes(init?.method ?? "")
+      ? new Response(null, { status: 503 })
+      : real(input, init);
+  Object.assign(session, { fetch });
+  const page = show(session);
+  await screen.findByText("Open to anyone");
   await chooseDelete();
+  await screen.findByText("Couldn't delete the form. Check your connection and try again.");
+  await screen.findByText("Open to anyone");
+  page.unmount();
+  broken = false;
+  await trashForm({ store, access }, form);
+  broken = true;
+  at.query = "view=trash";
+  show(session);
+  fireEvent.click(await screen.findByRole("button", { name: "Restore Tea" }));
+  await screen.findByText("Couldn't bring the form back. Check your connection and try again.");
+  fireEvent.click(await screen.findByRole("button", { name: "Delete forever: Tea" }));
   const dialog = await screen.findByRole("alertdialog");
-  expect(dialog.textContent).toContain("its 1 answer are deleted");
-  expect(pod.has(form.url)).toBe(true);
-  fireEvent.click(within(dialog).getByRole("button", { name: "Delete form" }));
-  await screen.findByText("Deleted “Tea”");
-  expect(pod.has(form.url)).toBe(false);
-  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Delete forever" }));
+  await screen.findByText("Couldn't delete all of the form. Try again.");
+  await screen.findByRole("button", { name: "Restore Tea" });
 });
 
 it("says that a new form is not open yet", async () => {
@@ -244,6 +437,7 @@ it("pages through many answers, and explains when there are too many to list", a
     unreadable: [],
     page,
     pages: 2,
+    newest: undefined,
     total: 501,
   }));
   show(session);
@@ -355,4 +549,300 @@ it("says that a form wasn't saved after leaving Forms, until it is or the accoun
   await loseOne("Cake", "Scones");
   signOut();
   expect(messages()).toEqual([]);
+});
+
+const addressOf = (url: string, folder: string, view: string) =>
+  `form=${encodeURIComponent(formParam(url, folder))}&view=${view}`;
+it("closes a form for good once its last day has passed, and says so", async () => {
+  const { session, access, store, form } = await setup();
+  await access.open(form.model.shape, { kind: "anyone" });
+  const later = await store.save(form, { ...form.model, closes: "2099-05-01" });
+  const page = show(session);
+  await screen.findByText(/^Open to anyone until .*2099$/);
+  page.unmount();
+  await store.save(later, { ...form.model, closes: "2020-05-01" });
+  const close = vi.spyOn(access, "close").mockRejectedValueOnce(new Error("offline"));
+  // Until it can be closed, the list says what people who follow the link see.
+  const again = show(session);
+  await screen.findByText(/^Closed after .*2020$/);
+  expect((await access.read(form.model.shape)).status).toBe("open");
+  again.unmount();
+  show(session);
+  await screen.findByText("Closed");
+  expect(close).toHaveBeenCalledTimes(2);
+  expect((await access.read(form.model.shape)).status).toBe("closed");
+  // It can't be opened again by mistake, and a copy starts without the old day.
+  const more = screen.getByRole("button", { name: "More for Tea" });
+  fireEvent.keyDown(more, { key: "Enter" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Share" }));
+  const dialog = await screen.findByRole("dialog");
+  await within(dialog).findByText(/The last day for answers has passed/);
+  expect(
+    within(dialog).getByRole("button", { name: "Open for answers" }).hasAttribute("disabled"),
+  ).toBe(true);
+  fireEvent.keyDown(dialog, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  fireEvent.keyDown(more, { key: "Enter" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Duplicate" }));
+  await screen.findByRole("link", { name: "Copy of Tea" });
+  const { forms } = await store.list();
+  expect(forms.map(({ model }) => model.closes).sort()).toEqual(["2020-05-01", undefined]);
+  // A later day alone opens nothing, and the page says what does.
+  cleanup();
+  at.query = addressOf(form.url, store.formsFolder, "questions");
+  show(session);
+  await screen.findByText(/choose a later day and then open the form in Share/);
+  fireEvent.change(screen.getByLabelText("Last day for answers (optional)"), {
+    target: { value: "2099-05-01" },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Open it for answers" }));
+  fireEvent.click(
+    await within(await screen.findByRole("dialog")).findByRole("button", {
+      name: "Open for answers",
+    }),
+  );
+  await waitFor(async () => expect((await access.read(form.model.shape)).status).toBe("open"));
+});
+it("counts the answers that are new, until they have been looked at", async () => {
+  localStorage.clear();
+  const { session, access, store, form, answer } = await setup();
+  await access.open(form.model.shape, { kind: "anyone" });
+  await answer("a", "Robin");
+  const first = show(session);
+  await screen.findByText("1 answer");
+  expect(screen.queryByText(/ new$/)).toBeNull();
+  first.unmount();
+  // The storage's clock counts in whole seconds.
+  await new Promise((resolve) => setTimeout(resolve, 1100));
+  await answer("b", "Ash");
+  const second = show(session);
+  await screen.findByText("1 new");
+  second.unmount();
+  at.query = addressOf(form.url, store.formsFolder, "answers");
+  const read = show(session);
+  await screen.findByRole("heading", { name: "2 answers" });
+  read.unmount();
+  at.query = "";
+  show(session);
+  await screen.findByText("2 answers");
+  expect(screen.queryByText(/ new$/)).toBeNull();
+});
+it("takes back changes with the buttons or the keyboard, but not in a dialog", async () => {
+  const { session, store, form } = await setup();
+  at.query = addressOf(form.url, store.formsFolder, "questions");
+  show(session);
+  const title = (await screen.findByLabelText("Form title")) as HTMLInputElement;
+  fireEvent.change(title, { target: { value: "Tea party" } });
+  const undo = screen.getByRole("button", { name: /^Undo/ });
+  fireEvent.click(undo);
+  expect(title.value).toBe("Tea");
+  fireEvent.click(screen.getByRole("button", { name: /^Redo/ }));
+  expect(title.value).toBe("Tea party");
+  fireEvent.keyDown(title, { key: "z", ctrlKey: true });
+  expect(title.value).toBe("Tea");
+  fireEvent.keyDown(title, { key: "Z", ctrlKey: true, shiftKey: true });
+  expect(title.value).toBe("Tea party");
+  fireEvent.keyDown(title, { key: "z", metaKey: true });
+  fireEvent.keyDown(title, { key: "y", ctrlKey: true });
+  expect(title.value).toBe("Tea party");
+  for (const more of [{}, { altKey: true, ctrlKey: true }])
+    fireEvent.keyDown(title, { key: "z", ...more });
+  fireEvent.keyDown(title, { key: "a", ctrlKey: true });
+  const elsewhere = document.body.appendChild(document.createElement("input"));
+  fireEvent.keyDown(elsewhere, { key: "z", ctrlKey: true, bubbles: true });
+  elsewhere.remove();
+  expect(title.value).toBe("Tea party");
+});
+it("puts the answers in a spreadsheet of their own", async () => {
+  const { session, access, store, form, answer } = await setup();
+  await access.open(form.model.shape, { kind: "anyone" });
+  await answer("a", "=1+1");
+  at.query = addressOf(form.url, store.formsFolder, "answers");
+  show(session);
+  const button = await screen.findByRole("button", { name: "Open in Sheets" });
+  fireEvent.click(button);
+  await waitFor(() => expect(push).toHaveBeenCalledWith(expect.stringMatching(/^\/sheets\/s\//)), {
+    timeout: 10_000,
+  });
+}, 20_000);
+
+it("offers the same people again after the last day closed the form", async () => {
+  const { session, access, store, form } = await setup();
+  await access.open(form.model.shape, { kind: "people", webIds: [BOB] });
+  await store.save(form, { ...form.model, closes: "2020-05-01" });
+  at.query = "";
+  show(session);
+  await screen.findByText("Closed");
+  fireEvent.keyDown(screen.getByRole("button", { name: "More for Tea" }), { key: "Enter" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Share" }));
+  const dialog = await screen.findByRole("dialog");
+  await waitFor(() =>
+    expect(
+      within(dialog)
+        .getByRole("radio", { name: /^Only people I name/ })
+        .getAttribute("aria-checked"),
+    ).toBe("true"),
+  );
+  expect(dialog.textContent).toMatch(/Bob Meadow|bob\.example/);
+});
+
+it("names the spreadsheet of a form without a title", async () => {
+  const { session, form, pod, requests } = await setup();
+  const { label: _label, ...untitled } = form.model;
+  requests.length = 0;
+  await answersWorkbook(session, untitled, []);
+  const written = await Promise.all(
+    requests
+      .filter(({ method, url }) => method === "PUT" && pod.has(url))
+      .map(async ({ url }) => (await pod.fetch(url)).text()),
+  );
+  expect(written.join()).toContain("Untitled form: answers on");
+}, 20_000);
+it("counts nothing as new once it was looked at, even what can't be read", async () => {
+  localStorage.clear();
+  const { session, access, store, form, answer, as } = await setup();
+  await access.open(form.model.shape, { kind: "anyone" });
+  await answer("a", "Robin");
+  at.query = "";
+  const first = show(session);
+  await screen.findByText("1 answer");
+  first.unmount();
+  await new Promise((resolve) => setTimeout(resolve, 1100));
+  await as()(answersFolder(form.model.shape), {
+    method: "POST",
+    headers: { "content-type": "text/turtle", slug: "odd.ttl" },
+    body: "<#it> <https://schema.org/name> 1 .",
+  });
+  at.query = addressOf(form.url, store.formsFolder, "answers");
+  const read = show(session);
+  await screen.findByRole("heading", { name: "1 answer" });
+  read.unmount();
+  at.query = "";
+  show(session);
+  await screen.findByText(/^\d answers?$/);
+  expect(screen.queryByText(/ new$/)).toBeNull();
+});
+
+it("leaves a form open while its last day still runs somewhere", async () => {
+  const { session, access, store, form } = await setup();
+  await access.open(form.model.shape, { kind: "anyone" });
+  await store.save(form, { ...form.model, closes: "2027-05-01" });
+  at.query = "";
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-05-02T11:00:00Z") });
+  try {
+    // By this clock the day is over, but not yet at 12 hours behind UTC.
+    const page = show(session);
+    await screen.findByText(/^(Closed after|Open to anyone until) .*2027$/);
+    expect((await access.read(form.model.shape)).status).toBe("open");
+    page.unmount();
+    vi.setSystemTime(new Date("2027-05-02T12:00:00Z"));
+    show(session);
+    await screen.findByText("Closed");
+    expect((await access.read(form.model.shape)).status).toBe("closed");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+it("takes no more thanks than people will be shown", async () => {
+  const { session, store, form } = await setup();
+  at.query = addressOf(form.url, store.formsFolder, "questions");
+  show(session);
+  const thanks = (await screen.findByLabelText(/^Thank-you message/)) as HTMLTextAreaElement;
+  expect(thanks.maxLength).toBe(2000);
+});
+
+/** An answer that came with more than most people send. */
+async function withFiles(mentioned = 12, others = 1) {
+  const all = await setup();
+  const base = buildForm("https://x.example/quiz.ttl#form", { label: "Sky" }, [
+    ["choice", "Team?", { options: [literal("Red"), literal("Blue")] }],
+    ["text", "Which planet?", { right: ["Mars"], marks: 5, group: "https://x.example/quiz.ttl#b" }],
+    ["file", "Your drawings", { maxCount: 20 }],
+  ]);
+  const [team, , drawings] = base.fields;
+  const form = await all.store.create({
+    ...base,
+    quiz: { shown: false },
+    groups: [
+      {
+        iri: "https://x.example/quiz.ttl#b",
+        label: "Blue",
+        order: 1,
+        when: { question: team?.path as string, answers: ["Blue"] },
+      } as FormModel["groups"][number],
+    ],
+  });
+  await all.access.open(form.model.shape, { kind: "anyone" });
+  const folder = answersFolder(form.model.shape);
+  const names = new Map<string, string>();
+  for (let i = 0; i < mentioned + others; i++) {
+    const url = `${folder}a-file-${crypto.randomUUID()}`;
+    names.set(url, `drawing ${i}.png`);
+    await all.pod.fetch(url, {
+      method: "PUT",
+      headers: { "content-type": "image/png" },
+      body: "x",
+    });
+  }
+  const [taken] = names.keys();
+  const kept = [...names.keys()].slice(others);
+  const { body } = await storeModule.writeAnswer(
+    form.model,
+    `${folder}a.ttl#it`,
+    { [team?.key as string]: "Red", [drawings?.key as string]: kept } as never,
+    undefined,
+    names,
+  );
+  await all.pod.fetch(`${folder}a.ttl`, {
+    method: "PUT",
+    headers: { "content-type": "text/turtle" },
+    body,
+  });
+  at.query = `form=${encodeURIComponent(formParam(form.url, all.store.formsFolder))}&view=answers&show=each`;
+  return { ...all, form, taken: taken as string };
+}
+
+it("lists files an answer doesn't mention, shows only some pictures, and says what wasn't asked", async () => {
+  const { session, requests, taken } = await withFiles();
+  requests.length = 0;
+  show(session);
+  const others = (await screen.findByText("Files that the answer doesn't mention")).parentElement;
+  expect(within(others as HTMLElement).getAllByRole("button")).toHaveLength(1);
+  expect(others?.textContent).toContain("drawing 0.png");
+  expect(others?.textContent).toContain("their question has changed since");
+  expect(screen.getAllByRole("button", { name: /^Download drawing/ })).toHaveLength(13);
+  const asks = () => requests.filter(({ url }) => url.includes("-file-")).map(({ url }) => url);
+  await waitFor(() => expect(new Set(asks()).size).toBe(10));
+  expect(asks()).not.toContain(taken);
+  expect(screen.getByText("Which planet?").parentElement?.textContent).toContain("Not asked");
+});
+
+it("says so when a quiz's right answers can't be read, and offers no marks to change", async () => {
+  const { session, pod, form, store } = await withFiles();
+  const real = pod.fetch;
+  vi.spyOn(pod, "fetch").mockImplementation(async (input, init) =>
+    String(input instanceof Request ? input.url : input).includes("/marks/")
+      ? new Response(null, { status: 403 })
+      : real(input, init),
+  );
+  const page = show(session);
+  await screen.findByText(/^The right answers couldn't be read just now, so no marks/);
+  page.unmount();
+  at.query = `form=${encodeURIComponent(formParam(form.url, store.formsFolder))}`;
+  show(session);
+  await screen.findByText(/^The right answers couldn't be read just now, so they can't be changed/);
+  expect(screen.queryByText("Not marked: no right answer chosen")).toBeNull();
+});
+
+it("lists no more files than anyone would send, however many a stranger sent", async () => {
+  const { session } = await withFiles(1, 53);
+  show(session);
+  const others = (await screen.findByText("Files that the answer doesn't mention")).parentElement;
+  expect(within(others as HTMLElement).getAllByRole("button")).toHaveLength(50);
+});
+
+it("stops reading a picture that is larger than a form takes", async () => {
+  const { store, form, taken } = await withFiles();
+  expect((await store.file(taken, form.model, { maxBytes: 1 })).size).toBe(1);
+  await expect(store.file(taken, form.model, { maxBytes: 0 })).rejects.toThrow();
 });

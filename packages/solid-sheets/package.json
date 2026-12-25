@@ -1,6 +1,7 @@
 {
   "name": "@jeswr/solid-sheets",
   "version": "0.1.0",
+  "securityCritical": false,
   "description": "Generated RDF workbook, sheet download and column descriptor models for Solid spreadsheets",
   "type": "module",
   "license": "MIT",

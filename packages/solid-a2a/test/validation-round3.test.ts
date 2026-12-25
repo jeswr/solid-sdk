@@ -2,7 +2,6 @@
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { parseRdf } from "@jeswr/fetch-rdf";
 import type { Literal, Quad } from "@rdfjs/types";
 import { DataFactory } from "n3";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -62,12 +61,11 @@ describe("round 3 transfer security regressions", () => {
     await bothPaths([quad(subject, rdfType, namedNode("urn:C"))], requiredShape, false);
   });
 
-  it("validates the original JSON-LD blank node, including actual required values (inject3.mjs)", async () => {
-    const document = { "@id": '_:y <urn:required> "1" . #', "@type": "urn:C" };
-    const data = [...(await parseRdf(JSON.stringify(document), "application/ld+json"))];
-    expect(data[0]?.subject.value).toContain(" . #");
+  it("validates the original blank node, including actual required values (inject3.mjs)", async () => {
+    // A parse gives JSON-LD labels fresh nodes, so a label like this arrives only as a term.
+    const subject = blankNode('y <urn:required> "1" . #');
+    const data: Quad[] = [quad(subject, rdfType, namedNode("urn:C"))];
     await bothPaths(data, requiredShape, false);
-    const subject = data[0]?.subject as Quad["subject"];
     data.push(quad(subject, namedNode("urn:required"), literal("real")));
     await bothPaths(data, requiredShape, true);
   });
