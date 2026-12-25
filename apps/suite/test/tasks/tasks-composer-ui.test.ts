@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
@@ -935,6 +936,28 @@ describe("composer component with the real cache and model", () => {
     }
     expect(pod.requests.some((request) => request.method === "DELETE")).toBe(false);
   });
+  it.each([
+    true,
+    false,
+  ])("closing quick add respects the next task focused before the next frame (moved %s)", async (moved) => {
+    await act(async () => root.render(createElement(AddTaskRow, { project: inbox })));
+    await act(async () => {
+      query("[data-tsk-add]").dispatchEvent(new Event("tasks:add"));
+    });
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) =>
+      frames.push(callback),
+    );
+    await key("Escape");
+    const task = document.createElement("button");
+    host.append(task);
+    if (moved) task.focus();
+    await act(async () => {
+      for (const frame of frames.slice()) frame(0);
+    });
+    expect(document.activeElement).toBe(moved ? task : query(".tsk-ghost"));
+  });
+
   it("opens a section ghost row as a mobile sheet and keeps the section after submit", async () => {
     mobile = true;
     await cache.addSection(inbox, "Doing");

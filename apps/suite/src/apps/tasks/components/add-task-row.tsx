@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 "use client";
@@ -47,8 +48,12 @@ export function AddTaskRow({
           sectionId={sectionId}
           due={due}
           onClose={() => {
+            const previous = document.activeElement;
             setOpen(false);
             requestAnimationFrame(() => {
+              // A task can already have focus by the time the trigger is back.
+              const active = document.activeElement;
+              if (active && active !== document.body && active !== previous) return;
               if (hideTrigger)
                 container.current
                   ?.closest(".tsk-content")
