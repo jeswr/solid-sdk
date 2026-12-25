@@ -655,7 +655,9 @@ describe("bounded Home permission discovery", () => {
       headers: { link: '<policy.acr>; rel="acl"' },
     });
     pod.docs.set(`${ROOT}sub/`, { body: listing(`${ROOT}sub/`) });
-    expect((await pod.load()).failures).toContainEqual({
+    // Folders add to what is inside them on Community Solid Server. Elsewhere that isn't known.
+    expect((await pod.load()).failures).toEqual([]);
+    expect((await pod.load({ implementation: "ess" })).failures).toContainEqual({
       url: `${ROOT}policy.acr`,
       reason: "unsupported",
     });

@@ -109,7 +109,6 @@ async function closeOutside(page: Page) {
 }
 
 test("Make private leaves the profile open, and its owner can sign in again", async () => {
-  test.skip(ACP, "Permissions changes nothing on an ACP pod: the next journey says so");
   test.setTimeout(240_000);
   const page = await context.newPage();
   await signIn(page, robin);
@@ -137,18 +136,6 @@ test("Make private leaves the profile open, and its owner can sign in again", as
   await again.goto("/permissions");
   await expect(everyone(again)).toBeVisible();
   await expect(repair(again)).toHaveCount(0);
-});
-
-test("on an ACP pod Permissions says it can't change access, and the profile stays open", async () => {
-  test.skip(!ACP, "on WAC it can");
-  const page = await context.newPage();
-  await signIn(page, robin);
-  await page.goto("/permissions");
-  await expect(
-    everyone(page).getByRole("button", { name: "Make private", exact: true }),
-  ).toBeDisabled();
-  await settled(page);
-  expect(await strangerGets(profile())).toBe(200);
 });
 
 test("a closed profile can be opened again from the page, and closing it is asked first", async ({

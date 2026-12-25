@@ -15,7 +15,7 @@ import { classifySubject } from "../model/classify";
 import { type Classification, classificationForClass } from "../model/domains";
 import { primarySubject, readResource, subjectOf } from "../model/rdf";
 import type { RegisteredLocation } from "../model/type-index";
-import { isAcr, readAcpPolicy } from "./acp-rules";
+import { addsUp, readAcpPolicy } from "./acp-rules";
 import { aggregateHoldings, classifyAgent } from "./aggregate";
 import { namedBy } from "./kept-items";
 import { readGrantRecords, recordsFrom } from "./records";
@@ -313,7 +313,7 @@ export async function loadPermissions(
         const system = accessSystem(document.dataset, endpoint, headers);
         const inherited = current !== visit.url;
         // Here folders add to what is inside them, whatever rules that has of its own.
-        const adds = system === "acp" && isAcr(endpoint);
+        const adds = system === "acp" && addsUp(endpoint, options.implementation);
         if (inherited && system === "acp" && !adds) throw new UnsupportedAccessError();
         additive ||= adds;
         let policy: EffectivePolicy;

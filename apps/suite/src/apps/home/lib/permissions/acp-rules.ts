@@ -26,6 +26,10 @@ export const isAcr = (document: string): boolean => new URL(document).pathname.e
 const exposed = (clause: Subject[]): Subject[] =>
   clause.length && clause.every(isExposureCondition) ? [{ kind: "public" }, ...clause] : clause;
 
+/** Whether these are rules that add up with those of the folders above, as on that server. */
+export const addsUp = (document: string, implementation?: PodImplementation): boolean =>
+  isAcr(document) && implementation !== "ess";
+
 /** A document's rules, as the page shows them. */
 export function readAcpPolicy(
   dataset: DatasetCore,
@@ -38,7 +42,11 @@ export function readAcpPolicy(
     dataset,
     resource,
     document,
-    isAcr(document) ? "css" : implementation === "nss" ? undefined : implementation,
+    addsUp(document, implementation)
+      ? "css"
+      : implementation === "nss"
+        ? undefined
+        : implementation,
     false,
     onInactive,
   );

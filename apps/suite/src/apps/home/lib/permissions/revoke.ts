@@ -807,8 +807,9 @@ export class PartialRevokeError extends Error {
 export const removalUnsupported = ({
   system,
   source,
-}: Pick<PermissionResource, "system" | "source">): boolean =>
-  system === "lws" || (system === "acp" && !isAcr(source));
+  implementation,
+}: Pick<PermissionResource, "system" | "source" | "implementation">): boolean =>
+  system === "lws" || (system === "acp" && !(implementation === "css" && isAcr(source)));
 
 /** A document after a change, and what puts the change back. */
 interface Changed {
