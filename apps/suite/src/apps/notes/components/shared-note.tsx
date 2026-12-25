@@ -11,7 +11,7 @@ import type { SessionResourceGrant } from "@/shell/session/types";
 import { notesExtensions } from "../editor/extensions";
 import { syncBody } from "../editor/sync-body";
 import { notesMediaContainer, patientImageFetch, sharedImageFetch } from "../lib/images";
-import { noteVersion, noticesFetch } from "../lib/live-note";
+import { noteVersion, noticesFetch, sameVersion } from "../lib/live-note";
 import type { StoredNote } from "../lib/model/store";
 import { rememberNote } from "../lib/opened-notes";
 import { NoteLinkError, noteLink, PrivateNoteError, readSharedNote } from "../lib/shared-note";
@@ -141,9 +141,10 @@ function SharedNoteView({ reference, podRoot, account }: SharedNoteProps) {
     url,
     enabled: !!shown && !editing,
     notices: noticesFetch(url, podRoot, http),
-    look: async () => {
+    look: async (signal) => {
       const { note } = shown as NonNullable<typeof shown>;
-      const at = await noteVersion(url, http);
+      const at = await noteVersion(url, http, signal);
+      if (signal.aborted) return false;
       const why = at.status === 401 && !grant ? "denied" : goneFrom(at);
       if (why) {
         lose(why);
@@ -152,7 +153,7 @@ function SharedNoteView({ reference, podRoot, account }: SharedNoteProps) {
       const mayWrite = !!grant && at.write === true && note.location !== "trashed";
       if (at.etag !== null && at.etag === note.etag && !mayWrite) return false;
       const result = await readSharedNote(reference, podRoot, undefined, grant?.fetch);
-      if (result.note.etag === note.etag && !mayWrite) return false;
+      if (signal.aborted || (sameVersion(result.note, note) && !mayWrite)) return false;
       settle(result);
       return true;
     },

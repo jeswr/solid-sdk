@@ -119,8 +119,9 @@ export function NoteDialog({ note }: { note: StoredNote }) {
     url: note.url,
     enabled: shared && session.mode !== "demo",
     notices: noticesFetch(note.url, session.storageUrl, session.fetch),
-    look: () =>
+    look: (signal) =>
       lookAtNote({
+        signal,
         note,
         http: session.fetch,
         store,

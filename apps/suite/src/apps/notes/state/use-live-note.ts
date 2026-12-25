@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { useEffect, useRef } from "react";
-import { listenToNote, type NoteVersion, noteVersion } from "../lib/live-note";
+import { listenToNote, type NoteVersion, noteVersion, sameVersion } from "../lib/live-note";
 import type { NotesStore, StoredNote } from "../lib/model/store";
 import type { PendingDrafts } from "./pending-drafts";
 
@@ -13,13 +13,16 @@ const LISTENING = 60_000;
 const BUSY_FOR = 60_000;
 /** A note only glanced at isn't listened to. */
 const LISTEN_AFTER = 1000;
+/** A look with no answer by then is given up, so that a stalled request can't end them all. */
+export const LOOK_WITHIN = 20_000;
 /** Notices come in bursts; one look answers them all. */
 const TOGETHER = 150;
 
 /**
  * Calls `look` whenever the open note may have changed: at once on a notice from its pod, by
  * itself every few seconds where the pod sends none, and when the window is looked at again.
- * `look` answers whether somebody is at work in the note. Only this one note is listened to.
+ * `look` answers whether somebody is at work in the note, and changes nothing once its signal
+ * says that it was given up. Only this one note is listened to.
  */
 export function useLiveNote({
   url,
@@ -31,7 +34,7 @@ export function useLiveNote({
   enabled: boolean;
   /** The transport for the pod's change notices; without it the note is only looked at. */
   notices?: typeof fetch | undefined;
-  look: () => Promise<boolean>;
+  look: (signal: AbortSignal) => Promise<boolean>;
 }) {
   const latest = useRef(look);
   latest.current = look;
@@ -58,8 +61,15 @@ export function useLiveNote({
       clearTimeout(timer);
       if (document.visibilityState !== "hidden") {
         running = true;
+        const within = new AbortController();
+        const late = new Promise<false>((resolve) =>
+          within.signal.addEventListener("abort", () => resolve(false)),
+        );
+        const limit = setTimeout(() => within.abort(), LOOK_WITHIN);
         // The next look, or the next save, says what is wrong.
-        if (await latest.current().catch(() => false)) busyUntil = Date.now() + BUSY_FOR;
+        const busy = latest.current(within.signal).catch(() => false);
+        if (await Promise.race([busy, late])) busyUntil = Date.now() + BUSY_FOR;
+        clearTimeout(limit);
         running = false;
       }
       next(again ? TOGETHER : undefined);
@@ -113,6 +123,7 @@ export async function lookAtNote({
   flush,
   found,
   gone = () => {},
+  signal,
 }: {
   note: StoredNote;
   http: typeof fetch;
@@ -122,8 +133,11 @@ export async function lookAtNote({
   /** The pod has this version now. */
   found: (latest: StoredNote) => void;
   gone?: (why: NoteGone | undefined) => void;
+  /** Ends when this look is given up: a later one has the word then. */
+  signal?: AbortSignal | undefined;
 }): Promise<boolean> {
-  const at = await noteVersion(note.url, http);
+  const at = await noteVersion(note.url, http, signal);
+  if (signal?.aborted) return false;
   const why = goneFrom(at);
   gone(why);
   if (why) return false;
@@ -137,8 +151,9 @@ export async function lookAtNote({
   }
   if (!moved(note.etag) && !!readOnly === !!note.readOnly) return false;
   const latest = await store.read(note.url);
+  if (signal?.aborted) return false;
   if (!latest || pending.get(note.url)) return true;
-  if (latest.etag === note.etag && !!latest.readOnly === !!note.readOnly) return false;
+  if (sameVersion(latest, note) && !!latest.readOnly === !!note.readOnly) return false;
   found(latest);
   return true;
 }

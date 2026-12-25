@@ -18,7 +18,7 @@ vi.mock("@jeswr/suite-ui", () => ({ toast: { error: mocks.error } }));
 vi.mock("../src/lib/profile/use-display-names", () => ({
   useDisplayNames: () => (webId: string) => webId.replace(/^.*\/(\w+)#me$/, "$1"),
 }));
-const { useLiveNote } = await import("../src/apps/notes/state/use-live-note");
+const { LOOK_WITHIN, useLiveNote } = await import("../src/apps/notes/state/use-live-note");
 const { NEWS_SHOWN, NoteNews, NotePeople } = await import("../src/apps/notes/components/note-news");
 const { picturesShared, sharePictureOnceSaved } = await import(
   "../src/apps/notes/state/share-pictures"
@@ -40,7 +40,10 @@ beforeEach(() => {
 });
 afterEach(() => void vi.useRealTimers());
 
-function following(look: () => Promise<boolean>, props: { notices?: typeof fetch } = {}) {
+function following(
+  look: (signal: AbortSignal) => Promise<boolean>,
+  props: { notices?: typeof fetch } = {},
+) {
   function Probe({ enabled = true }: { enabled?: boolean }) {
     useLiveNote({ url, enabled, look, ...props });
     return null;
@@ -73,6 +76,18 @@ it("looks at an open note every few seconds, more often while somebody works in 
   await pass(60_000);
   expect(look).toHaveBeenCalledTimes(4);
   expect(mocks.listen).not.toHaveBeenCalled();
+});
+
+it("goes on looking when one look never gets an answer", async () => {
+  // One stalled request used to end live changes until the note was opened again.
+  const look = vi.fn((_signal: AbortSignal) => new Promise<boolean>(() => {}));
+  await mount(h(following(look)));
+  await pass(5000);
+  expect(look).toHaveBeenCalledOnce();
+  expect(look.mock.calls[0]?.[0].aborted).toBe(false);
+  await pass(LOOK_WITHIN + 5000);
+  expect(look).toHaveBeenCalledTimes(2);
+  expect(look.mock.calls[0]?.[0].aborted).toBe(true);
 });
 
 it("asks nothing while the window is hidden, and at once when it is looked at again", async () => {

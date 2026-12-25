@@ -730,6 +730,20 @@ it("reads a note again where the server gives no versions, and shows only real c
   expect(document.querySelector(".notes-news")?.textContent).toBe("");
 });
 
+// Neither answer names a version, which used to count as the same version.
+it("shows a change to someone reading where the server never names a version", async () => {
+  const { url, at, answer, look, text, reads } = await followed();
+  at.etag = "";
+  vi.stubGlobal("fetch", answer);
+  await mount(h(SharedNote, { reference: encodeRef(url), podRoot: session.storageUrl }));
+  await vi.waitFor(() => expect(text()).toBe("TentBoat"));
+  const first = reads();
+  at.lines = ["Tent", "Boat", "Rope"];
+  await look();
+  await vi.waitFor(() => expect(reads()).toBe(first + 1));
+  await vi.waitFor(() => expect(text()).toBe("TentBoatRope"));
+});
+
 it.each([
   [401, "This note is private"],
   [403, "This note is private"],

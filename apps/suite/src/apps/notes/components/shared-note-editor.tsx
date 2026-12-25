@@ -168,7 +168,8 @@ export function SharedNoteEditor({
     url: note.url,
     enabled: true,
     notices: noticesFetch(note.url, session.storageUrl, session.fetch),
-    look: () => lookAtNote({ note, http, store, pending, flush, found: setNote, gone: setGone }),
+    look: (signal) =>
+      lookAtNote({ note, http, store, pending, flush, found: setNote, gone: setGone, signal }),
   });
   const tries = useRef(0);
   useEffect(() => {
