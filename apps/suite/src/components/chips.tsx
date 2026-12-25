@@ -269,6 +269,11 @@ export function ChipEditorTools({
           focus() {
             editor.commands.focus();
           },
+          place(position: number) {
+            if (editor.isDestroyed || position > editor.state.doc.content.size) return undefined;
+            const { left, top, bottom } = editor.view.coordsAtPos(position);
+            return new DOMRect(left, top, 0, bottom - top);
+          },
           insert(range: { from: number; to: number }, reference: ChipRef) {
             if (editor.isEditable)
               editor

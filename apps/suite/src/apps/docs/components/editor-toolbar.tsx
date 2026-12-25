@@ -590,8 +590,7 @@ export function EditorToolbar({
           !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key) ||
           event.altKey ||
           event.ctrlKey ||
-          event.metaKey ||
-          (event.target as HTMLElement).tagName === "INPUT"
+          event.metaKey
         )
           return;
         const available = controls();

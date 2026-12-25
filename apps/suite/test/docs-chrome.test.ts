@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // AUTHORED-BY Codex
 // AUTHORED-BY Codex GPT-6.2-Astra
+// AUTHORED-BY Claude Opus 5.6
 
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -583,6 +584,18 @@ it("shows the size a heading is drawn at, and steps from it", () => {
   expect(editor.getAttributes("textStyle").fontSize).toBe("15pt");
 });
 
+it("applies a typed size when the field is left, and lets focus go where it was sent", () => {
+  const editor = create();
+  editor.commands.selectAll();
+  render(h(FontSizeControl, { editor }));
+  const size = screen.getByRole("spinbutton", { name: "Font size in points" });
+  const focus = vi.spyOn(editor.view, "focus");
+  fireEvent.change(size, { target: { value: "13" } });
+  fireEvent.blur(size);
+  expect(editor.getAttributes("textStyle").fontSize).toBe("13pt");
+  expect(focus).not.toHaveBeenCalled();
+});
+
 it("offers a labelled colour grid with arrows, Home/End, selection and Reset", async () => {
   const choose = vi.fn();
   const view = render(
@@ -709,7 +722,7 @@ it("scales and reserves page geometry as content grows and bounds zoom to 50–2
   expect(scale.style.getPropertyValue("--docs-zoom")).toBe("0.5");
 });
 
-it("keeps the page on the light paper palette in every theme", () => {
+it("gives the page the light paper palette, which only a dark screen covers", () => {
   document.documentElement.classList.add("dark");
   const view = render(h(PageCanvas, { zoom: 100, title: "Paper" }, h("p", null, "Ink")));
   const page = screen.getByRole("article", { name: "Document page" });
@@ -718,8 +731,76 @@ it("keeps the page on the light paper palette in every theme", () => {
   expect(page.style.getPropertyValue("--surface")).not.toBe(
     tokens.find((token) => token.name === "--surface")?.dark,
   );
+  expect(page.style.getPropertyValue("--docs-paper-ink")).toBe(
+    page.style.getPropertyValue("--foreground"),
+  );
+  expect(page.dataset.paper).toBeUndefined();
+  view.rerender(h(PageCanvas, { zoom: 100, title: "Paper", light: true }, h("p", null, "Ink")));
+  expect(page.dataset.paper).toBe("light");
   view.unmount();
   document.documentElement.classList.remove("dark");
+});
+
+it("takes every colour the page uses from the theme on a dark screen", () => {
+  const css = readFileSync(resolve(process.cwd(), "src/apps/docs/components/docs.css"), "utf8");
+  const rule = css.slice(css.indexOf('html.dark .docs-page:not([data-paper="light"]) {'));
+  const dark = rule.slice(0, rule.indexOf("}"));
+  // Colours of the apps, projects and people are the same marks on any ground.
+  const own = /^--(app|presence|project|rail|glyph)\b/;
+  for (const { name, category } of tokens)
+    if (category === "colour" && !own.test(name) && name !== "--background")
+      expect(dark).toContain(`${name}: inherit !important;`);
+});
+
+it("marks chosen colours for the screen and leaves them out of the document's HTML", () => {
+  const editor = create();
+  const red = `rgb${"("}192, 0, 0)`;
+  const html = `<p><span style="color: ${red}">Red</span> <span style="background-color: #ffe678">Lit</span> <span style="background-color: #fff">Pasted</span> <span style="font-size: 20pt">Big</span></p>`;
+  editor.commands.setContent(html);
+  const [ink, lit, pasted, big] = editor.view.dom.querySelectorAll<HTMLElement>("span");
+  expect(ink?.style.getPropertyValue("--docs-ink")).toBe(red);
+  expect(ink?.style.color).toBe(red);
+  expect(lit?.dataset.docsFill).toBe("colour");
+  expect(pasted?.dataset.docsFill).toBe("paper");
+  expect({ ...big?.dataset }).toEqual({});
+  expect(editor.getHTML()).toContain(`color: ${red}`);
+  expect(editor.getHTML()).not.toContain("docs-");
+});
+
+it("offers a light page in the View menu only while the suite is dark", async () => {
+  const setLightPage = vi.fn();
+  const options = props(create());
+  const view = render(h(EditorMenubar, { ...options, setLightPage }));
+  await openMenu("View");
+  const choice = screen.getByRole("menuitemcheckbox", { name: "Light page" });
+  expect(choice.getAttribute("aria-checked")).toBe("false");
+  fireEvent.click(choice);
+  expect(setLightPage).toHaveBeenCalledWith(true);
+  view.rerender(h(EditorMenubar, options));
+  await openMenu("View");
+  expect(screen.queryByRole("menuitemcheckbox", { name: "Light page" })).toBeNull();
+});
+
+it("passes the keys that move between controls on from the font size, except in a menu", () => {
+  const moved = vi.fn();
+  const field = (role: string) =>
+    h(
+      "div",
+      { role, onKeyDown: (event: { key: string }) => moved(event.key) },
+      h(TooltipProvider, null, h(FontSizeControl, { editor: create() })),
+    );
+  const view = render(field("toolbar"));
+  const press = () => {
+    moved.mockClear();
+    const size = screen.getByRole("spinbutton", { name: "Font size in points" });
+    for (const name of ["ArrowLeft", "ArrowRight", "Home", "End", "ArrowUp", "4", "Tab"])
+      key(size, name);
+    return moved.mock.calls.flat();
+  };
+  expect(press()).toEqual(["ArrowLeft", "ArrowRight", "Home", "End", "Tab"]);
+  view.unmount();
+  render(field("menu"));
+  expect(press()).toEqual(["Tab"]);
 });
 
 it("keeps the default page height where ResizeObserver is unavailable", () => {

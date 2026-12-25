@@ -143,6 +143,7 @@ export function VersionHistory({
   editor,
   title,
   zoom,
+  lightPage = false,
   open,
   close,
   naming,
@@ -158,6 +159,8 @@ export function VersionHistory({
   editor: Editor;
   title: string;
   zoom: number;
+  /** Keep the page light where the suite is dark. */
+  lightPage?: boolean;
   open: boolean;
   close: () => void;
   naming: boolean;
@@ -370,7 +373,7 @@ export function VersionHistory({
   };
   return (
     <>
-      <PageCanvas zoom={zoom} title={title}>
+      <PageCanvas zoom={zoom} title={title} light={lightPage}>
         <div hidden={open && !!selected}>
           <EditorContent editor={editor} />
         </div>

@@ -384,3 +384,54 @@ it("renders structured text through the default chip and optional application ad
   expect(view.container.querySelector("strong")?.textContent).toBe("Bob");
   expect(view.container.querySelector("em")?.textContent).toBe("Before ");
 });
+
+describe("where the mention list opens", () => {
+  const open = (words: DOMRect | undefined) => {
+    let listener = () => {};
+    render(
+      <ChipEditorTools
+        search={async () => [bob]}
+        editor={{
+          query: () => ({ from: 4, to: 5, query: "" }),
+          subscribe: (next) => {
+            listener = next;
+            return () => {};
+          },
+          focus: () => {},
+          insert: () => {},
+          place: (position) => (position === 4 ? words : undefined),
+        }}
+      />,
+    );
+    act(() => listener());
+    return document.querySelector(".suite-chip-picker-anchor") as HTMLElement;
+  };
+  it("sits under the words, or over them near the bottom, and inside the window", () => {
+    const size = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(() => new DOMRect(0, 0, 300, 200));
+    const words = new DOMRect(400, 100, 0, 20);
+    const list = open(words);
+    expect([list.style.left, list.style.top]).toEqual(["400px", "124px"]);
+    // Near the lower right corner: over the words, moved in from the edge.
+    Object.assign(words, { x: window.innerWidth - 20, y: window.innerHeight - 40 });
+    fireEvent(window, new Event("resize"));
+    expect([list.style.left, list.style.top]).toEqual([
+      `${window.innerWidth - 308}px`,
+      `${window.innerHeight - 244}px`,
+    ]);
+    size.mockRestore();
+  });
+  it("stays in the corner when the editor can't say where the words are", () => {
+    expect(open(undefined).style.top).toBe("");
+  });
+});
+
+it("finds an item that arrives after the search began", async () => {
+  const search = vi.fn(async () => (search.mock.calls.length > 1 ? [file] : []));
+  render(<ChipPicker search={search} initialQuery="Fi" onChoose={() => {}} onClose={() => {}} />);
+  expect(await screen.findByText("No matches")).toBeTruthy();
+  expect(
+    await screen.findByRole("option", { name: "File (file)" }, { timeout: 3000 }),
+  ).toBeTruthy();
+});

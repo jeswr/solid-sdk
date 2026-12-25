@@ -733,6 +733,7 @@
   min-height: max(36px, var(--control-h));
 }
 .docs-page-wrap {
+  container: docs-canvas / inline-size;
   flex: 1;
   min-width: 0;
   overflow-x: auto;
@@ -756,11 +757,58 @@
   min-height: 1056px;
   border: 1px solid var(--border);
   padding: 96px;
-  /* The page canvas sets the light palette inline: paper stays light in every theme. */
+  /* The page canvas sets the light palette inline; a dark screen puts its own over it below. */
   color-scheme: light;
   background: var(--surface);
   color: var(--foreground);
   box-shadow: var(--shadow-1);
+}
+/* A page on a dark screen is dark, unless this device asks for a light one. Paper stays light. */
+@media screen {
+  html.dark .docs-page:not([data-paper="light"]) {
+    color-scheme: dark;
+    --background: inherit !important;
+    --surface: inherit !important;
+    --surface-2: inherit !important;
+    --surface-3: inherit !important;
+    --foreground: inherit !important;
+    --foreground-muted: inherit !important;
+    --foreground-subtle: inherit !important;
+    --border: inherit !important;
+    --border-strong: inherit !important;
+    --input: inherit !important;
+    --primary: inherit !important;
+    --primary-foreground: inherit !important;
+    --primary-soft: inherit !important;
+    --primary-soft-foreground: inherit !important;
+    --ring: inherit !important;
+    --destructive: inherit !important;
+    --destructive-foreground: inherit !important;
+    --destructive-soft: inherit !important;
+    --success: inherit !important;
+    --warning: inherit !important;
+    --warning-foreground: inherit !important;
+    --info: inherit !important;
+    --overlay: inherit !important;
+  }
+  /* A chosen colour keeps its hue and gets light enough to read, dark ones most of all. */
+  html.dark .docs-page:not([data-paper="light"]) [data-docs-ink] {
+    color: oklch(from var(--docs-ink) max(l, 0.95 - 0.35 * l) c h) !important;
+  }
+  /* Words on a chosen highlight look as they do on paper. */
+  html.dark .docs-page:not([data-paper="light"]) [data-docs-fill="colour"] {
+    --foreground: var(--docs-paper-ink) !important;
+    --primary: var(--docs-paper-link) !important;
+    color: var(--docs-ink, var(--docs-paper-ink)) !important;
+  }
+  /* A highlight as white as the page was never seen on it. */
+  html.dark .docs-page:not([data-paper="light"]) [data-docs-fill="paper"] {
+    background: none !important;
+  }
+  /* Dark lines on a see-through picture keep the paper they were drawn for. */
+  html.dark .docs-page:not([data-paper="light"]) img {
+    background: white;
+  }
 }
 .docs-page .tiptap {
   min-height: 800px;
@@ -1321,11 +1369,29 @@
   .docs-editor-shell[data-outline="closed"] .ish-frame {
     grid-template-columns: 56px minmax(0, 1fr);
   }
-  .docs-page {
-    padding: 96px;
-  }
   .docs-owner {
     display: none;
+  }
+}
+/* With no margin beside the page, the button that opens the outline gets room of its own. */
+@media (min-width: 768px) and (max-width: 1023px) {
+  .docs-outline-show + .docs-page-wrap {
+    padding-inline-start: 56px;
+  }
+}
+/* A screen narrower than the page: the page takes its width and the lines wrap to fit, so
+   nobody scrolls sideways to read. Zoom then scales the text. */
+@container docs-canvas (max-width: 815.98px) {
+  .docs-page-scale {
+    width: auto;
+    height: auto;
+  }
+  .docs-page {
+    position: static;
+    width: 100%;
+    padding: clamp(24px, 9cqi, 96px);
+    transform: none;
+    zoom: var(--docs-zoom);
   }
 }
 @media (max-width: 767px) {
@@ -1489,7 +1555,7 @@
   .docs-toolbar {
     position: fixed;
     z-index: 20;
-    inset: auto 0 calc(56px + env(safe-area-inset-bottom));
+    inset: auto 0 calc(56px + var(--music-bar-h, 0px) + env(safe-area-inset-bottom));
     justify-content: space-between;
     gap: 0;
     height: 48px;
@@ -1499,8 +1565,12 @@
     border-radius: 0;
     background: var(--surface);
   }
-  html[data-docs-keyboard="open"] .docs-editor-shell .docs-toolbar {
+  /* A keyboard lies over the page or shortens it, and the shell then takes the tab bar away. */
+  html:is([data-docs-keyboard="open"], [data-phone-keyboard]) .docs-editor-shell .docs-toolbar {
     bottom: var(--docs-keyboard-inset, 0px);
+  }
+  html[data-phone-keyboard] body:has(.docs-editor-shell) .mus-bar {
+    display: none;
   }
   .docs-toolbar-control[data-section-start] {
     margin: 0;
@@ -1629,6 +1699,7 @@
     display: none;
   }
   .docs-page-wrap {
+    container-type: normal;
     display: block;
     padding: 0;
   }
