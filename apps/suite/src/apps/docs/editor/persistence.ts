@@ -1586,7 +1586,8 @@ export class DocumentPersistence {
     // Until then the words are a draft on this device; someone who never pauses still gets a file.
     if (this.creation === "draft") {
       this.draftedAt ??= Date.now();
-      this.naming = true;
+      // Words from a time without a connection go to the pod as soon as it is back.
+      this.naming = this.online;
     }
     const wait =
       this.creation === "draft" && this.draftedAt !== undefined
