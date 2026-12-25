@@ -12,6 +12,96 @@ import { acl, grant, pods, policy, resolve } from "./helpers.js";
 
 afterEach(() => vi.unstubAllGlobals());
 
+it("pauses when a matched source cannot be rechecked after review", async () => {
+  const { source, target, from, to, review } = await shared();
+  target.store(to, "copy me");
+  const run = await review();
+  source.denied.set(`HEAD ${from}`, 401);
+  const result = await run();
+  expect(result).toMatchObject({ verified: false, paused: "signin" });
+  expect(result.skipped.every(({ url }) => url !== from)).toBe(true);
+  expect(target.requests.every(({ method }) => method !== "PUT")).toBe(true);
+});
+
+it("leaves an unresolved WAC group as a group when no membership was expanded", async () => {
+  const { source, target } = await pods("wac", "wac");
+  const file = `${source.root}a`;
+  source.store(file, "a");
+  const group = "https://example.org/team#friends";
+  source.setAcl(file, await acl(source, file, policy(grant([[{ kind: "group", group }]]))));
+  const sides = { source: source.side(), target: target.side() };
+  const plan = await planMigration(sides);
+  const result = await executeMigration(finalizePlan(plan, resolve(plan)), sides);
+  expect(result).toMatchObject({ verified: true, copied: [`${target.root}a`] });
+  expect(
+    new TextDecoder().decode(target.access.get(target.acl(`${target.root}a`))?.bytes),
+  ).toContain(group);
+});
+
+it("retries sharing once after a short wait and a successful recheck", async () => {
+  const { target, to, sides, review } = await shared();
+  let grants = 0;
+  sides.target.http = createPodHttp({
+    root: target.root,
+    fetch: async (input, init) => {
+      if (
+        input === target.acl(to) &&
+        init?.method === "PUT" &&
+        new Headers(init.headers).has("if-match") &&
+        ++grants === 1
+      )
+        return new Response(null, { status: 429 });
+      return target.fetch(input, init);
+    },
+  });
+  const result = await (await review())();
+  expect(grants).toBe(2);
+  expect(result.verified).toBe(true);
+  expect(await target.permissions(to)).toEqual(new Set(["read"]));
+});
+
+it("never lists an omitted, damaged file or its uncreated folder as private", async () => {
+  const { source, target, review } = await shared();
+  const folder = `${source.root}bad/`,
+    file = `${folder}bad.ttl`;
+  source.store(folder, "", "text/turtle");
+  source.store(file, "damaged", "text/turtle");
+  for (const path of [folder, file]) source.denied.set(`GET ${source.acl(path)}`, 403);
+  const result = await (await review())();
+  expect(result).toMatchObject({ verified: true, copied: [`${target.root}file`] });
+  expect(result.stillPrivate).toBeUndefined();
+  expect(target.data.has(`${target.root}bad/`)).toBe(false);
+});
+
+it("lists only folders that really arrived, including empty ones", async () => {
+  const { source, target, review } = await shared("empty/");
+  source.store(`${source.root}bad/`, "", "text/turtle");
+  source.store(`${source.root}bad/read.ttl`, "invalid", "text/turtle");
+  source.store(`${source.root}ordinary`, "copy me");
+  const result = await (await review())();
+  expect(result.verified).toBe(true);
+  expect(target.data.has(`${target.root}bad/`)).toBe(false);
+  expect(result.folders).toEqual([`${target.root}empty/`]);
+});
+
+it("does not call a file private on a quota pause when the person has changed its sharing", async () => {
+  const { target, to, review } = await shared();
+  const run = await review();
+  const open = await acl(target, to, policy(grant()));
+  const result = await run(({ phase }) => {
+    if (phase === "copy")
+      target.responses.set(`PUT ${target.acl(to)}`, () => {
+        target.setAcl(to, open);
+        return new Response(null, { status: 507 });
+      });
+  });
+  expect(result.paused).toBe("quota");
+  expect(result.verified).toBe(false);
+  expect(await target.permissions(to)).toEqual(new Set(["read"]));
+  expect(result.sharingLeft ?? []).not.toContain(to);
+  expect(result.stillPrivate ?? []).not.toContain(to);
+});
+
 async function shared(path = "file") {
   const { source, target } = await pods("acp", "wac");
   const from = source.root + path,

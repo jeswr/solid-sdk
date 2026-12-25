@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 // What an account says about itself beside its files: name, photo, and the lists (type indexes)
 // where apps look up which places hold which kind of data. Neither moves with the files.
@@ -224,23 +225,31 @@ export function movedRegistrations(
   registrations: readonly Registration[],
   leftOut: (url: string) => boolean = () => false,
 ): Registration[] {
+  const places = new Map(plan.resources.map((item) => [item.sourceUrl, item.targetUrl]));
   const moved = registrations.flatMap((entry) => {
-    const location = leftOut(entry.location) ? undefined : newAddress(plan, entry.location);
+    const url = withoutHash(entry.location);
+    const target = leftOut(entry.location) ? undefined : places.get(url);
+    const location = target && target + entry.location.slice(url.length);
     return location ? [{ ...entry, location }] : [];
   });
   return [...new Map(moved.map((entry) => [JSON.stringify(entry), entry])).values()];
 }
 
-/** Whether what an address names really arrived in the new pod in this run or an earlier one. */
+/** Build this once for all profile and type index addresses, including earlier copies. */
+export function arrivalCheck(plan: MigrationPlan, result: MigrationResult) {
+  const present = new Set([...result.copied, ...(result.folders ?? [])]);
+  const skipped = new Map(result.skipped.map(({ url, reason }) => [url, reason]));
+  for (const { sourceUrl, targetUrl, kind } of plan.resources) {
+    const reason = skipped.get(sourceUrl);
+    // Older reports assumed all selected folders were created up front.
+    if (reason === reasons.already || (!result.folders && !reason && kind === "container"))
+      present.add(targetUrl);
+  }
+  return (address: string) => present.has(withoutHash(address));
+}
+
 export function arrived(plan: MigrationPlan, result: MigrationResult, address: string): boolean {
-  const url = withoutHash(address);
-  const folder = url.endsWith("/");
-  if (result.copied.some((copied) => copied === url || (folder && copied.startsWith(url))))
-    return true;
-  const old = plan.resources.find((resource) => resource.targetUrl === url)?.sourceUrl;
-  const skipped = result.skipped.find((entry) => entry.url === old);
-  // The same file, or a folder that is kept, was there already.
-  return Boolean(old) && (skipped ? skipped.reason === reasons.already : folder);
+  return arrivalCheck(plan, result)(address);
 }
 
 export interface NewAccount {

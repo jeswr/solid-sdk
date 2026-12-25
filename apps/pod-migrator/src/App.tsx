@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import {
   addRegistrations,
   addToProfile,
-  arrived,
+  arrivalCheck,
   missingFromProfile,
   movedRegistrations,
   newAddress,
@@ -33,6 +33,7 @@ import { InventoryLimitError, MAX_ITEMS } from "./engine/inventory-limit.js";
 import {
   isLeftOut,
   leftUnshared,
+  notCopied,
   RAN_OUT,
   RUN_RECORD,
   reasons,
@@ -59,7 +60,7 @@ import {
   TooBig,
 } from "./ui/AfterMove.js";
 import { ConnectionCard } from "./ui/ConnectionCard.js";
-import { files, inside, onPodSpaces, peopleLeftBehind, staysBehind } from "./ui/leaving.js";
+import { files, onPodSpaces, peopleLeftBehind, staysBehind } from "./ui/leaving.js";
 import { type AccountOffer, NewAccountChoices } from "./ui/NewAccount.js";
 import { OldPodChoice } from "./ui/OldPod.js";
 import { PlanReport } from "./ui/Report.js";
@@ -144,8 +145,10 @@ function readPreviousRun(): RunReport | null {
         !result.skipped.every(
           (entry) => typeof entry?.url === "string" && typeof entry.reason === "string",
         ) ||
-        ![result.oldLinks, result.stillPrivate, result.sharingLeft].every(
-          (urls) => urls === undefined || Array.isArray(urls),
+        ![result.oldLinks, result.stillPrivate, result.sharingLeft, result.folders].every(
+          (urls) =>
+            urls === undefined ||
+            (Array.isArray(urls) && urls.every((url) => typeof url === "string")),
         ) ||
         !Array.isArray(result.log) ||
         !result.log.every(
@@ -305,9 +308,11 @@ function resultTitle(
   const behind = after.leftOut.length + after.tooBig.length;
   if (result.copied.length)
     return behind ? `Copied, except ${files(behind)}` : "Your move is finished";
-  return after.already.length && !behind
-    ? "Everything is in your new pod already"
-    : "No files were copied";
+  if (after.already.length)
+    return behind ? `${files(behind)} left out` : "Everything is in your new pod already";
+  if (result.verified && result.folders?.length && !behind)
+    return `${result.folders.length.toLocaleString()} ${result.folders.length === 1 ? "folder" : "folders"} checked`;
+  return "No files were copied";
 }
 
 function ResultView({ report }: { report: RunReport }) {
@@ -342,7 +347,7 @@ function ResultView({ report }: { report: RunReport }) {
         </p>
       ) : (
         <p>
-          {inPlace
+          {inPlace || result.folders?.length
             ? "Your old pod still has everything. Here is what is in the new one."
             : "Everything was left out, so your files are in the old pod only. Do not delete the old pod."}
         </p>
@@ -403,17 +408,18 @@ function ResultView({ report }: { report: RunReport }) {
           {result.stopped !== "quota" && after.tooBig.length > 0 && (
             <TooBig count={after.tooBig.length} />
           )}
-          {!(result.stopped === "quota" && result.failed.length === 1) && (
-            <p className={`notice ${result.verified ? "success" : "error"}`}>
-              <strong>
-                {result.verified ? "The copies are checked" : "The copies are not checked"}
-              </strong>
-              <br />
-              {result.verified
-                ? "Each file arrived whole, and is open to the people your plan names."
-                : "The check at the end did not run or did not finish. Keep your old pod until a new move has finished."}
-            </p>
-          )}
+          {(inPlace || !result.verified) &&
+            !(result.stopped === "quota" && result.failed.length === 1) && (
+              <p className={`notice ${result.verified ? "success" : "error"}`}>
+                <strong>
+                  {result.verified ? "The copies are checked" : "The copies are not checked"}
+                </strong>
+                <br />
+                {result.verified
+                  ? "Each copy matches the old file with any link changes you chose."
+                  : "The check at the end did not run or did not finish. Keep your old pod until a new move has finished."}
+              </p>
+            )}
           {report.leaving && result.verified && inPlace && (
             <NextSteps
               oldWebId={report.source.webId}
@@ -776,15 +782,18 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
     () => (plan && target ? staysBehind(plan, resolutions, leftOut, target.root) : []),
     [plan, resolutions, leftOut, target],
   );
-  const excluded = useMemo(() => new Set(behind), [behind]);
+  const excluded = useMemo(
+    () => (plan && target ? notCopied(plan, resolutions, leftOut, target.root) : new Set<string>()),
+    [plan, target, resolutions, leftOut],
+  );
   const nothingLeft = useMemo(
     () =>
       plan !== null &&
       plan.resources.length > 0 &&
       !plan.resources.some(
-        (resource) => resource.kind === "resource" && !excluded.has(resource.sourceUrl),
+        (resource) => resource.targetUrl !== target?.root && !excluded.has(resource.sourceUrl),
       ),
-    [plan, excluded],
+    [plan, excluded, target],
   );
   const ready = Boolean(
     plan &&
@@ -808,12 +817,13 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
     if (!plan || !oldAccount) return null;
     const { name, photo, registrations } = oldAccount;
     const placed = withPlaces(plan, resolutions);
-    const newPhoto = photo && !inside(photo, leftOut) ? newAddress(placed, photo) : undefined;
+    const omitted = (url: string) => excluded.has(url.split("#", 1)[0] as string);
+    const newPhoto = photo && !omitted(photo) ? newAddress(placed, photo) : undefined;
     return {
-      registrations: movedRegistrations(placed, registrations, (url) => inside(url, leftOut)),
+      registrations: movedRegistrations(placed, registrations, omitted),
       profile: { ...(name ? { name } : {}), ...(newPhoto ? { photo: newPhoto } : {}) },
     };
-  }, [plan, oldAccount, leftOut, resolutions]);
+  }, [plan, oldAccount, excluded, resolutions]);
 
   function invalidateOptions(): void {
     setPlan(null);
@@ -970,13 +980,14 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
     signal: AbortSignal,
   ): Promise<AccountOutcome | undefined> {
     if (!offer || result.cancelled || !result.verified) return undefined;
+    const arrived = arrivalCheck(reviewed, result);
     const entries = accountChoice.registrations
-      ? offer.registrations.filter((entry) => arrived(reviewed, result, entry.location))
+      ? offer.registrations.filter((entry) => arrived(entry.location))
       : [];
     const { name, photo } = offer.profile;
     const profile = {
       ...(name ? { name } : {}),
-      ...(photo && arrived(reviewed, result, photo) ? { photo } : {}),
+      ...(photo && arrived(photo) ? { photo } : {}),
     };
     const changeProfile = accountChoice.profile && Object.keys(profile).length > 0;
     if (!entries.length && !changeProfile) return undefined;

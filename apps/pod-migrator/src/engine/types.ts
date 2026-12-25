@@ -101,6 +101,8 @@ export interface ExecutablePlan {
 }
 export interface MigrationResult {
   copied: string[];
+  /** Folders that this run created or finished and checked, apart from the target pod root. */
+  folders?: string[];
   skipped: { url: string; reason: string }[];
   /** `sharing`: the item arrived, and what failed is sharing it. */
   failed: { url: string; error: string; sharing?: true }[];
@@ -109,7 +111,7 @@ export interface MigrationResult {
   paused?: import("./retry.js").PauseReason;
   /** With `stopped`: what arrived, but whose sharing did not fit. Only the new owner can open it. */
   sharingLeft?: string[];
-  /** What the new pod had already and only its owner can open, although the old pod shared it. */
+  /** New or existing items confirmed private instead of receiving the old sharing. */
   stillPrivate?: string[];
   /** Copies whose planned sharing is not set yet. The next run in this browser may finish it. */
   unshared?: string[] | undefined;

@@ -212,6 +212,47 @@ describe("leaving a service", () => {
 });
 
 describe("choosing what to move", () => {
+  it("can move an empty folder and finish its sharing even with no files", async () => {
+    vi.mocked(planMigration).mockResolvedValue({
+      ...plan,
+      resources: [item(""), item("photos/")],
+      stats: { resources: 0, containers: 2, bytes: 0, aclDocuments: 2 },
+      report: [],
+    });
+    vi.mocked(executeMigration).mockResolvedValue({
+      ...result,
+      copied: [],
+      folders: [`${fresh}photos/`],
+    });
+    await review();
+    fireEvent.click(box(/I have checked/));
+    const start = screen.getByRole("button", { name: "Start the move" });
+    expect(start).toBeEnabled();
+    fireEvent.click(start);
+    expect(await screen.findByRole("heading", { name: "1 folder checked" })).toBeVisible();
+    expect(screen.queryByText("The copies are checked")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Everything was left out/)).not.toBeInTheDocument();
+  });
+
+  it("counts verified earlier copies separately from an unreadable file on resume", async () => {
+    vi.mocked(executeMigration).mockResolvedValue({
+      ...result,
+      copied: [],
+      skipped: [
+        { url: `${old}contacts/index.ttl`, reason: reasons.already },
+        { url: `${old}notes.txt`, reason: reasons.missing },
+      ],
+      stillPrivate: [`${fresh}contacts/index.ttl`],
+    });
+    await review();
+    await run();
+    expect(screen.getByRole("heading", { name: "1 file left out" })).toBeVisible();
+    expect(screen.getByText("The copies are checked")).toBeVisible();
+    expect(screen.queryByText(/open to the people your plan names/)).not.toBeInTheDocument();
+    expect(screen.getByText("Still private in your new pod (1)")).toBeVisible();
+    expect(screen.getByText(`notes.txt: ${reasons.missing}`)).toBeVisible();
+  });
+
   it.each([
     ["network", "The connection was lost"],
     ["busy", "The pod asked us to wait"],

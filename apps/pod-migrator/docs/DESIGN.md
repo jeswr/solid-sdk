@@ -199,8 +199,10 @@ and dot segments. The check for dot segments runs before URL parsing can collaps
      source.
 6. **Verify.** Re-read each written ACL/ACR, re-parse it, and compare it with the planned rules.
    Read back each copied resource with its copied media type in `Accept` and compare its digest
-   and media type. Shared copies also get this check before granting access. Produce a final report
-   (downloadable JSON).
+   and media type. Shared copies also get this check after recording the intended grant
+   and before granting access. The downloadable report lists checked folders separately.
+   App registrations use only confirmed locations, including empty folders. A claim of
+   owner-only access, even after a quota refusal, requires a fresh effective-policy check.
 
 Cancel is available at every step. A cancel during execute stops after the in-flight request;
 everything already copied stays owner-only or at its final, never-wider state, and the report

@@ -40,6 +40,11 @@ it("compares rewritten links against a verified copy before suggesting a replace
   expect(first).toMatchObject({ copied: [to], verified: true });
   expect(rows.get(from)?.stage).toBe("verified");
   expect(new TextDecoder().decode(target.data.get(to)?.bytes)).toContain(`${target.root}first`);
+  source.requests.length = 0;
+  const sameTags = await planMigration(sides);
+  expect(sameTags.resources.find((r) => r.sourceUrl === from)?.already).toBe(true);
+  // Even unchanged RDF may refer to another file whose chosen location has changed.
+  expect(source.requests.some((r) => r.method === "GET" && r.url === from)).toBe(true);
   await edit("first");
   const same = await planMigration(sides);
   expect(same.resources.find((r) => r.sourceUrl === from)?.already).toBe(true);

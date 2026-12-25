@@ -338,6 +338,7 @@ describe("running and results", () => {
     fireEvent.click(screen.getByRole("button", { name: "Start the move" }));
     await screen.findByRole("heading", { name: "No files were copied" });
     expect(screen.getByText(/Do not delete the old pod/)).toBeVisible();
+    expect(screen.queryByText("The copies are checked")).not.toBeInTheDocument();
   });
 
   it("keeps the sign-in windows usable while the cards are away", async () => {

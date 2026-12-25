@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
@@ -170,6 +171,8 @@ describe("where things are now", () => {
     expect(arrived(plan, result({}), `${fresh}a%3Ab#it`)).toBe(false);
     expect(arrived(plan, result({ copied: [`${fresh}tasks/1`] }), `${fresh}tasks/`)).toBe(true);
     expect(arrived(plan, result({}), `${fresh}empty/`)).toBe(true);
+    expect(arrived(plan, result({ folders: [`${fresh}tasks/`] }), `${fresh}tasks/`)).toBe(true);
+    expect(arrived(plan, result({ folders: [] }), `${fresh}empty/`)).toBe(false);
     expect(arrived(plan, result({}), `${fresh}unknown/`)).toBe(false);
     const file = plan.resources.find(({ targetUrl }) => targetUrl === `${fresh}a%3Ab`);
     const resumed = (reason: string) =>

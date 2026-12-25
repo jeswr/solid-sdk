@@ -78,8 +78,10 @@ export async function executeMigration(
     )
       throw new TypeError("Execution sessions differ from planning sessions");
   executions.delete(executable); // A plan is single-use, including cancelled/failed attempts.
+  const folders: string[] = [];
   const result: MigrationResult = {
     copied: [],
+    folders,
     skipped: [],
     failed: [],
     aclWritten: [],
@@ -361,8 +363,10 @@ export async function executeMigration(
     if (document && !strongTag(etag)) throw new TypeError("Safe access writes require an ETag");
     // Journal writes, link discovery and access reads can all take time.
     // Validate the contents and the old rules after those waits.
-    if (recheck && !(await recheck())) return false;
-    checkCancel();
+    if (recheck) {
+      if (!(await recheck())) return false;
+      checkCancel();
+    }
     const response = await writeAccess(
       state.target,
       url,
@@ -966,12 +970,13 @@ export async function executeMigration(
       await record(entry, "shared");
       progress("grant", index + 1, grants.length, current);
     };
+    let waitingForRoom: string[] = [];
     for (const [index, entry] of grants.entries())
       try {
         await share(index, entry);
       } catch (error) {
         await podFull(error, true);
-        result.sharingLeft = grants
+        waitingForRoom = grants
           .slice(index)
           .filter((entry) => entry.shared)
           .map(({ state: { resource } }) => resource.targetUrl);
@@ -1006,10 +1011,12 @@ export async function executeMigration(
         if (actual.etag) aclEtags.set(current, actual.etag);
       }
       const etag = await verifyContent(current);
+      if (entry.state.resource.kind === "container" && current !== state.target.root)
+        folders.push(current);
       if (!entry.skipped && !waiting.has(current)) await record(entry, "verified", { etag });
       progress("verify", index + 1, checked.length, current);
     }
-    if (stillPrivate.size) {
+    if (stillPrivate.size || waitingForRoom.length) {
       for (const entry of resources) {
         const { targetUrl, kind } = entry.state.resource;
         if (
@@ -1019,18 +1026,22 @@ export async function executeMigration(
         )
           stillPrivate.delete(targetUrl);
       }
-      const docs = await currentDocuments(state.target, [...stillPrivate], state.targetSystem);
+      const candidates = new Set([...stillPrivate, ...waitingForRoom]);
+      const docs = await currentDocuments(state.target, [...candidates], state.targetSystem);
       const owner = ownerPolicy(state.target.ownerWebId);
-      const confirmed = [];
-      for (const url of stillPrivate) {
+      const confirmed = new Set<string>();
+      for (const url of candidates) {
         requireOk(await state.target.http.head(url, { signal: opts.signal }), url);
         const actual = effectivePolicy(state.targetSystem, url, state.target.root, docs);
         if (policiesEqual(owner, actual)) {
-          confirmed.push(url);
+          confirmed.add(url);
           log("warn", `Still private in the new pod: ${url}`);
         }
       }
-      if (confirmed.length) result.stillPrivate = confirmed;
+      const privateCopies = [...stillPrivate].filter((url) => confirmed.has(url));
+      if (privateCopies.length) result.stillPrivate = privateCopies;
+      const waiting = waitingForRoom.filter((url) => confirmed.has(url));
+      if (waiting.length) result.sharingLeft = waiting;
     }
     current = state.target.root;
     // A read/parse refusal is not evidence that the owner lost Control. Preserve
@@ -1048,7 +1059,14 @@ export async function executeMigration(
       result.failed.push(...problems);
     } else {
       result.verified = !result.stopped;
-      log("info", result.stopped ? "What arrived is verified" : "Migration verified");
+      log(
+        "info",
+        !checked.length
+          ? "No copies to check"
+          : result.stopped
+            ? "What arrived is verified"
+            : "Migration verified",
+      );
     }
   } catch (error) {
     if (opts.signal?.aborted) {
