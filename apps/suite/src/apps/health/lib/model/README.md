@@ -49,10 +49,20 @@ read aliases come from `@jeswr/suite-vocab`. The original deployable is unchange
   (`firstAppleIdentity`, which must not change), and keep it. The same file finds them by that,
   with their deletion marks and corrections. A newer export has other words, so there a reading
   counts as known when its month holds an old one of the same kind, moment, source and value; a
-  corrected one when kind, moment and source agree, or kind, day, source and value. Each stored
-  reading stands for one reading of the file. A newer export can't recognise an old reading that
-  was deleted (its mark says nothing of what was measured), moved to another month, or corrected in
-  both value and time. Those are saved again, once: deleted or corrected again they stay so.
+  corrected one when kind, moment and source agree. One whose time was corrected counts as known
+  when kind, day, source and value agree and the file has no more such readings than are stored, or
+  when it is the only one of that kind, source and value in the month, in the file and stored alike.
+  Each stored reading stands for one reading of the file, across all batches of an import. A newer
+  export can't recognise an old reading that was deleted (its mark says nothing of what was
+  measured), moved to another month, corrected in both value and time, or corrected in time when
+  others have its value. Those are saved again, once: deleted or corrected again they stay so. A
+  month that comes in several batches is compared a batch at a time.
+- Room in a month (`saveImported`): 10,000 readings from files (`MOST_IN_A_MONTH`), of which at most
+  8,000 heart rates (`MOST_HEART_RATES`); the other kinds are saved first. Of more heart rates than
+  fit, those saved are spread over the month, as far as it comes in one batch. What is stored stays,
+  a deleted heart rate keeps its place, and the rest is reported as not saved, by kind
+  (`tooManyOf`), each time the file is imported. A month that an earlier version filled with heart
+  rates stays full.
 - Order and memory of an import (`importHealth`): workouts first when the preview's `found` is given,
   then the readings, a month at a time, with at most `mostHeld` (50,000) in memory. A month's
   document is written once unless there are more than that. `signal` cancels it: a write that has

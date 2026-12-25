@@ -46,6 +46,23 @@ it("lets the page go on while it reads a large file", async () => {
   clearInterval(timer);
   expect(turns).toBeGreaterThan(0);
 });
+// The size was that of the ZIP, whose routes are never read, so the bar stopped short of the end.
+it.each([
+  ["export.zip", () => zip(6)],
+  ["export.zip", () => zip(0)],
+  ["export.xml", () => text(XML)],
+] as const)("tells how much of the export in %s has been read, up to all of it", async (name, bytes) => {
+  const seen: [number, number][] = [];
+  const file = new File([bytes()], name);
+  for await (const _ of exportChunks(file, (read, size) => seen.push([read, size])));
+  const [first, last] = [seen[0], seen.at(-1)];
+  expect(first?.[0]).toBe(0);
+  expect(last?.[0]).toBe(last?.[1]);
+  expect(first?.[1]).toBe(last?.[1]);
+  expect(last?.[1]).toBeGreaterThan(0);
+  if (name.endsWith("zip")) expect(last?.[1]).toBeLessThan(file.size);
+  else expect(last?.[1]).toBe(file.size);
+});
 it.each([0, 6] as const)("finds the export in a ZIP packed at level %i", async (level) => {
   expect(await read(zip(level), "EXPORT.ZIP")).toBe(XML);
 });

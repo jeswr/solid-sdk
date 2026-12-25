@@ -120,8 +120,11 @@ function record(attributes: Record<string, string>, iri: string): Measurement | 
   validateMeasurement(result);
   return result;
 }
-/** A workout is directly inside the root element. */
-const WORKOUT_DEPTH = 2;
+/**
+ * Readings and workouts are directly inside the root element. Apple repeats the two halves of a
+ * blood pressure inside a `Correlation`.
+ */
+const ITEM_DEPTH = 2;
 /**
  * Stream extracted export.xml with backpressure between chunks. Only the current
  * chunk's observations are retained; callers choose whether to persist or collect.
@@ -145,22 +148,22 @@ export async function* importAppleHealth(
     depth++;
     root ??= tag.name;
     if (root !== "HealthData") throw new TypeError("Expected Apple Health HealthData root");
-    if (tag.name === "Record") {
+    if (depth === ITEM_DEPTH && tag.name === "Record") {
       const attributes = tag.attributes as Record<string, string>;
       const item = record(attributes, iriFor(index, attributes));
       if (item !== undefined) {
         pending.push(item);
         index++;
       }
-    } else if (onWorkout && depth === WORKOUT_DEPTH && tag.name === "Workout") {
+    } else if (onWorkout && depth === ITEM_DEPTH && tag.name === "Workout") {
       workout = { attributes: tag.attributes as Record<string, string>, statistics: [] };
-    } else if (workout && depth === WORKOUT_DEPTH + 1 && tag.name === "WorkoutStatistics") {
+    } else if (workout && depth === ITEM_DEPTH + 1 && tag.name === "WorkoutStatistics") {
       // Deeper ones are of a part of the workout, which the whole counts already.
       workout.statistics.push(tag.attributes as Record<string, string>);
     }
   });
   parser.on("closetag", () => {
-    if (depth-- !== WORKOUT_DEPTH || !workout) return;
+    if (depth-- !== ITEM_DEPTH || !workout) return;
     const { attributes, statistics } = workout;
     workout = undefined;
     let read: AppleWorkout | undefined;

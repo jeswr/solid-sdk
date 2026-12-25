@@ -17,6 +17,7 @@ const megabytes = (bytes: number, total: number) => {
 };
 export interface FileProgress {
   bytes: number;
+  /** Of what is read of the file; 0 until that is known. */
   size: number;
   /** Measurements saved, known or left out so far, of all that are to be. */
   done?: number;
@@ -45,16 +46,27 @@ export function useFileProgress() {
   }, []);
   return { shown, start, update };
 }
-/** What became of something whose button is gone: the focus that was on it moves here. */
-export function Outcome({ children }: { children: ReactNode }) {
-  const note = useRef<HTMLParagraphElement>(null);
+/** Takes the focus when it was on a button that is gone, and never from anything else. */
+function useLostFocus<T extends HTMLElement>() {
+  const element = useRef<T>(null);
   useEffect(() => {
-    if (document.activeElement === document.body) note.current?.focus();
+    if (document.activeElement === document.body) element.current?.focus();
   }, []);
+  return element;
+}
+/** What became of something whose button is gone: the focus that was on it moves here. */
+export function Outcome({
+  role = "status",
+  children,
+}: {
+  role?: "status" | "alert";
+  children: ReactNode;
+}) {
+  const note = useLostFocus<HTMLDivElement>();
   return (
-    <p role="status" tabIndex={-1} ref={note}>
+    <div role={role} tabIndex={-1} ref={note}>
       {children}
-    </p>
+    </div>
   );
 }
 /** How far a long preview or import is, with a way out. */
@@ -75,6 +87,7 @@ export function ImportProgressBar({
   // A small file is read before anybody could see how far it is.
   if (size >= MEGABYTE) parts.push(megabytes(Math.min(bytes, size), size));
   const text = parts.join(" · ");
+  const cancel = useLostFocus<HTMLButtonElement>();
   const latest = useRef(text);
   latest.current = text;
   // The text changes all the time, so it isn't announced itself: only what it says now and then.
@@ -93,7 +106,7 @@ export function ImportProgressBar({
       <p role="status" aria-label="Import progress" className="sr-only">
         {cancelling ? "Cancelling…" : announced}
       </p>
-      <Button size="sm" variant="outline" onClick={onCancel}>
+      <Button ref={cancel} size="sm" variant="outline" onClick={onCancel}>
         {cancelling ? "Cancelling…" : "Cancel"}
       </Button>
     </div>

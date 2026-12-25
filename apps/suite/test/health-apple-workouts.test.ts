@@ -365,7 +365,7 @@ it("doesn't delete what an earlier try took, or a workout of another app", async
 
 describe("a delete whose answer is lost", () => {
   const imported = async () => {
-    const fault: { put?: "refuse" | "lose"; get?: "refuse" } = {};
+    const fault: { put?: "refuse" | "lose" | undefined; get?: "refuse" } = {};
     const pod = setup((url, method) =>
       url !== YEAR
         ? undefined

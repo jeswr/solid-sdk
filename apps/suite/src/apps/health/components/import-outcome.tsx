@@ -1,8 +1,21 @@
 // AUTHORED-BY Claude Opus 5.6
 import { MOST_IN_A_YEAR } from "../lib/data/apple-workouts";
-import { MOST_IN_A_MONTH, type WorkoutProgress } from "../lib/data/import";
+import { MOST_HEART_RATES, MOST_IN_A_MONTH, type WorkoutProgress } from "../lib/data/import";
+import { CATALOGUE } from "../lib/data/metrics";
+import type { MetricKind } from "../lib/model";
 
 const many = (count: number) => `${count.toLocaleString()} ${count === 1 ? "reading" : "readings"}`;
+type ByKind = Partial<Record<MetricKind, number>>;
+/** Such as "502 heart rate and 1 sleep reading", with both halves of a blood pressure under it. */
+function kindsText(counts: ByKind) {
+  const found = CATALOGUE.flatMap(({ id, label, kinds }) => {
+    const count = kinds.reduce((sum, kind) => sum + (counts[kind] ?? 0), 0);
+    const name = id === "steps" ? "step" : label.toLowerCase();
+    return count ? [{ count, text: `${count.toLocaleString()} ${name}` }] : [];
+  });
+  const list = new Intl.ListFormat("en-GB").format(found.map(({ text }) => text));
+  return `${list} ${found.at(-1)?.count === 1 ? "reading" : "readings"}`;
+}
 /** What an import did with the readings it didn't save, for people who import the same file again. */
 export function ImportOutcome({
   known,
@@ -11,7 +24,7 @@ export function ImportOutcome({
 }: {
   known: number;
   leftOut: number;
-  tooMany: number;
+  tooMany: ByKind;
 }) {
   return (
     <>
@@ -26,10 +39,11 @@ export function ImportOutcome({
           {leftOut === 1 ? "it" : "them"}.
         </p>
       )}
-      {tooMany > 0 && (
+      {Object.values(tooMany).some(Boolean) && (
         <p>
-          {many(tooMany)} not saved. A month in Health holds up to{" "}
-          {MOST_IN_A_MONTH.toLocaleString()} readings.
+          {kindsText(tooMany)} not saved. A month in Health holds up to{" "}
+          {MOST_IN_A_MONTH.toLocaleString()} readings, of which up to{" "}
+          {MOST_HEART_RATES.toLocaleString()} heart rate.
         </p>
       )}
     </>

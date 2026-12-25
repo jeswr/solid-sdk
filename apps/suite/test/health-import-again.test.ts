@@ -8,6 +8,7 @@ import { PodSource } from "../src/apps/ask/lib/items/source";
 import {
   type ImportProgress,
   importHealth,
+  MOST_HEART_RATES,
   MOST_IN_A_MONTH,
   nothingSaved,
   type SavedMonth,
@@ -24,11 +25,13 @@ import { createHealthDataStore } from "../src/apps/health/lib/data/store";
 import { undoImport } from "../src/apps/health/lib/data/undo-import";
 import { hasWorkout, importGpx } from "../src/apps/health/lib/data/workouts";
 import {
+  addMeasurement,
   emptyHealthDocument,
   type HealthDocument,
   isDeleted,
   type Measurement,
   type MetricKind,
+  markDeleted,
   parseHealth,
   withoutReadings,
 } from "../src/apps/health/lib/model";
@@ -388,6 +391,101 @@ it("never fills a month beyond what Health can open again", async () => {
     half("diastolic"),
   ]);
   expect([pair.added.length, pair.tooMany.length]).toEqual([0, 2]);
+});
+describe("a month with more heart rates than fit", () => {
+  const rate = (id: number, every = 4): Measurement => ({
+    iri: `${BASE}import#csv-r${id}`,
+    kind: "heartRate",
+    at: new Date(Date.UTC(2026, 10, 1) + id * every * 60_000),
+    value: 60,
+    source: "watch.csv",
+  });
+  /** A store that keeps the month in memory: writing and checking this much each time is slow. */
+  const inMemory = () => {
+    const { store } = setup();
+    const month = { document: emptyHealthDocument() };
+    const read = async () => ({ ...month, etag: '"1"', url: NOVEMBER });
+    const write = vi.fn();
+    return { month, write, store: { ...store, read, write } as unknown as typeof store };
+  };
+  // Heart rate came first in the file and took all 10,000, so there were no steps and no sleep.
+  it("still has room for steps, and keeps heart rates from all of the month", async () => {
+    const { store, month, write } = inMemory();
+    const rates = Array.from({ length: 10_500 }, (_, id) => rate(id));
+    const all = [...rates, steps(4000), { ...steps(28_800, "night"), kind: "sleep" as const }];
+    const first = await save(store, all);
+    const saved = first.added.filter(({ kind }) => kind === "heartRate");
+    expect(saved).toHaveLength(MOST_HEART_RATES);
+    expect(first.added).toHaveLength(MOST_HEART_RATES + 2);
+    expect(first.tooMany).toHaveLength(2500);
+    // The month ended where the room did, on the 28th.
+    const times = saved.map(({ at }) => at.getTime());
+    expect(times[0]).toBe(rates[0]?.at.getTime());
+    const gaps = times.slice(1).map((time, index) => time - (times[index] as number));
+    expect(Math.max(...gaps)).toBeLessThanOrEqual(8 * 60_000);
+    expect((rates.at(-1)?.at.getTime() ?? 0) - (times.at(-1) ?? 0)).toBeLessThanOrEqual(480_000);
+
+    // The same file again adds none of those left out, nor in the place of a deleted one.
+    write.mockClear();
+    const { iri } = saved[5] as Measurement;
+    month.document = withoutReadings(month.document, [iri]);
+    markDeleted(month.document, iri);
+    const again = await save(store, all);
+    expect([again.added.length, again.known.length]).toEqual([0, MOST_HEART_RATES + 1]);
+    expect(again.leftOut.map((entry) => entry.iri)).toEqual([iri]);
+    expect(again.tooMany.map((entry) => entry.iri)).toEqual(
+      first.tooMany.map((entry) => entry.iri),
+    );
+    expect(write).not.toHaveBeenCalled();
+    // And another batch has none either, but other kinds do.
+    const more = await save(store, [rate(20_000, 2), saved[5] as Measurement, steps(1, "more")]);
+    expect(more.tooMany.map(({ kind }) => kind)).toEqual(["heartRate"]);
+    expect(more.added.map(({ kind }) => kind)).toEqual(["steps"]);
+  }, 60_000);
+  it("leaves heart rate what the other kinds don't need", async () => {
+    const { store, month } = inMemory();
+    const { document } = month;
+    // Heart rates of another app in a unit Health can't convert, which it never shows.
+    const theirs = `${NOVEMBER}#theirs`;
+    addMeasurement(document, { ...rate(0), iri: theirs });
+    document.observation(theirs).unitCode = "[car_us]";
+    vi.spyOn(document, "observations", "get").mockImplementation(
+      () =>
+        new Set(
+          Array.from({ length: MOST_IN_A_MONTH - 3 }, () => document.observation(theirs)),
+        ) as never,
+    );
+    const result = await save(store, [rate(1), rate(2), rate(3), rate(4), steps(1), steps(2, "b")]);
+    expect(result.added.map(({ kind }) => kind)).toEqual(["steps", "steps", "heartRate"]);
+    expect(result.tooMany).toHaveLength(3);
+  });
+});
+it("counts by kind what an export had no room for", async () => {
+  const { store } = setup();
+  const document = emptyHealthDocument();
+  vi.spyOn(document, "observations", "get").mockReturnValue(
+    Array.from({ length: MOST_IN_A_MONTH }, () => document.observation(NOVEMBER)) as never,
+  );
+  const read = async () => ({ document, etag: '"1"', url: NOVEMBER });
+  const result = await importHealth(
+    { ...store, read } as never,
+    OWNER,
+    (async function* () {
+      yield EXPORT.replace(
+        "</HealthData>",
+        '<Record type="HKQuantityTypeIdentifierBodyMass" unit="kg" startDate="2026-11-05 08:00:00 +0000" value="70"/></HealthData>',
+      );
+    })(),
+    {
+      preview: false,
+      fingerprint: async (text) => createHash("sha256").update(text).digest("hex"),
+    },
+  );
+  expect(result).toMatchObject({
+    samplesWritten: 0,
+    samplesTooMany: 4,
+    tooManyOf: { weight: 2, systolic: 1, diastolic: 1 },
+  });
 });
 it("knows a workout it has already imported", async () => {
   const { store } = setup();

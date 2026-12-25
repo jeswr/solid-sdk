@@ -16,6 +16,7 @@ const EVER = { start: new Date("2024-01-01Z"), end: new Date("2027-01-01Z") };
 const { ImportProgressBar, useFileProgress } = await import(
   "../src/apps/health/components/import-progress"
 );
+const { ImportOutcome } = await import("../src/apps/health/components/import-outcome");
 const { ImportView } = await import("../src/apps/health/components/import-view");
 
 const fixture = readFile(
@@ -34,6 +35,11 @@ const box = (name: string) => {
   const label = [...document.querySelectorAll("label")].find((one) => one.textContent === name);
   return label?.querySelector("input") as HTMLInputElement;
 };
+/** As a keyboard does: the button has the focus when it is pressed. */
+const press = async (name: string) => {
+  await act(async () => control(name).focus());
+  await click(control(name));
+};
 const ready = (name: string) => eventually(() => control(name));
 
 it("shows the workouts of an export, saves them or not, and undoes them", async () => {
@@ -49,6 +55,8 @@ it("shows the workouts of an export, saves them or not, and undoes them", async 
   await click(box("Import the workouts"));
   await click(control("Import 1 measurement"));
   await says(host, "Import complete");
+  // The workouts that were left out still stood under that heading.
+  expect(host.querySelector(".hlt-import-preview")?.textContent).not.toContain("workout");
   expect(host.textContent).not.toContain("workouts saved");
   expect(await store.loadWorkouts()).toEqual([]);
 
@@ -57,7 +65,7 @@ it("shows the workouts of an export, saves them or not, and undoes them", async 
   await click(control(BOTH));
   await says(host, "3 workouts saved.");
   expect(await store.loadWorkouts()).toHaveLength(3);
-  await click(control("Undo the workouts"));
+  await press("Undo the workouts");
   await says(host, "Removed 3 workouts.");
   // It used to say so right above that they are gone, and the focus was lost with the button.
   expect(host.textContent).not.toContain("3 workouts saved.");
@@ -127,6 +135,7 @@ it("saves only what is ticked, and the workouts without reading the file again",
   await click(control("Import 3 workouts"));
   await says(host, "3 workouts saved.");
   expect(host.textContent).not.toMatch(/\d read · \d/);
+  expect(host.querySelector(".hlt-import-preview")?.textContent).not.toMatch(/measurement|Weight/);
   expect(reading).not.toHaveBeenCalled();
   reading.mockRestore();
   expect(await store.loadWorkouts()).toHaveLength(3);
@@ -222,7 +231,7 @@ it("stops a preview and an import when asked, and says what was saved", async ()
   await click(control("Retry preview"));
   await ready(BOTH);
   hold = "apple-2026.ttl";
-  await click(control(BOTH));
+  await press(BOTH);
   await eventually(() => expect(held).toBeDefined());
   expect(host.querySelector("progress")?.getAttribute("aria-label")).toBe(
     "Importing from Apple Health",
@@ -240,9 +249,52 @@ it("stops a preview and an import when asked, and says what was saved", async ()
   await click(control(BOTH));
   await says(host, "3 workouts were already in Health.");
   expect(await store.metric("weight", EVER)).toHaveLength(1);
+  expect(document.activeElement?.textContent).toContain("1 read · 1 saved");
   await click(control("Undo the workouts"));
   await says(host, "Removed 3 workouts.");
   await unmount();
+});
+
+// The focus went back to the top of the page, away from Cancel and from what came of it.
+it("moves the focus to Cancel when an import starts, and to the error when it stops", async () => {
+  let go = () => {};
+  let started = false;
+  const { show } = await healthUi("https://apple-focus.test/", (pod) => async (input, init) => {
+    if (init?.method !== "PUT" || !String(input).endsWith("apple-2026.ttl"))
+      return pod(input, init);
+    started = true;
+    await new Promise<void>((resolve) => {
+      go = resolve;
+    });
+    return new Response(null, { status: 503 });
+  });
+  const { host, unmount } = await show(h(ImportView));
+  await choose(await exported());
+  await ready(BOTH);
+  await press(BOTH);
+  await eventually(() => expect(started).toBe(true));
+  expect(document.activeElement).toBe(control("Cancel"));
+  go();
+  await says(host, "Import stopped.");
+  expect(document.activeElement?.getAttribute("role")).toBe("alert");
+  await unmount();
+});
+
+it("names the kinds that a month had no room for", async () => {
+  const { host, unmount } = await mount(
+    h(ImportOutcome, {
+      known: 0,
+      leftOut: 0,
+      tooMany: { heartRate: 2500, steps: 12, systolic: 1, diastolic: 1 },
+    }),
+  );
+  expect(host.textContent).toBe(
+    "12 step, 2,500 heart rate and 2 blood pressure readings not saved. A month in Health holds up to 10,000 readings, of which up to 8,000 heart rate.",
+  );
+  await unmount();
+  const one = await mount(h(ImportOutcome, { known: 0, leftOut: 0, tooMany: { sleep: 1 } }));
+  expect(one.host.textContent).toContain("1 sleep reading not saved.");
+  await one.unmount();
 });
 
 it("draws progress now and then, and announces it far less often", async () => {

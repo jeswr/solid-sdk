@@ -37,19 +37,37 @@ type Repeats = [AppleReading, ...AppleReading[]];
 const momentOf = (entry: Measurement) => `${entry.kind} ${entry.at.getTime()} ${recordedBy(entry)}`;
 const dayOf = (entry: Measurement) =>
   `${entry.kind} ${entry.at.toISOString().slice(0, 10)} ${recordedBy(entry)}`;
-/** Ways to recognise a stored reading without its address, the surest first. */
+const monthOf = (entry: Measurement) =>
+  `${entry.kind} ${entry.at.toISOString().slice(0, 7)} ${recordedBy(entry)}`;
+/** Ways to recognise a stored reading by its moment without its address, the surest first. */
 const LIKENESS: readonly [
   keyOf: (entry: Measurement) => string,
   alike: (stored: Measurement, reading: Measurement) => boolean,
 ][] = [
   [momentOf, (stored, reading) => !isEdited(stored) && sameValue(stored, reading)],
   [momentOf, isEdited],
-  // Its time was corrected, and its value may not have been.
-  [dayOf, sameValue],
 ];
 /**
+ * Ways to recognise one whose time was corrected and its value wasn't, in its day and then in its
+ * month. Another reading can have that value too, so each says for how many readings of the file
+ * and how many stored ones it can be trusted.
+ */
+const ELSEWHEN: readonly [
+  keyOf: (entry: Measurement) => string,
+  clear: (inFile: number, stored: number) => boolean,
+][] = [
+  [dayOf, (inFile, stored) => inFile <= stored],
+  [monthOf, (inFile, stored) => inFile === 1 && stored === 1],
+];
+/**
+ * The addresses that readings in earlier batches of one import have, where a later batch could
+ * take them for its own: those of corrected readings, and of weights and the like, which share a
+ * name when only their value differs. The others would fill the memory.
+ */
+export type Given = ReadonlyMap<string, AppleReading>;
+/**
  * The readings of these kinds that still have an address of the first kind, by their moment and
- * for a corrected one also by its day.
+ * for a corrected one also by its day and its month.
  */
 async function firstReadings(
   document: HealthDocument,
@@ -70,7 +88,7 @@ async function firstReadings(
       const entry = measurementOf(document, observation, kind, EVER, () => {});
       if (!entry) continue;
       keep(momentOf(entry), entry);
-      if (isEdited(entry)) keep(dayOf(entry), entry);
+      if (isEdited(entry)) for (const [keyOf] of ELSEWHEN) keep(keyOf(entry), entry);
       break;
     }
   }
@@ -88,22 +106,27 @@ function apart(readings: readonly AppleReading[]): Repeats[] {
 }
 /**
  * The address of each of a file's readings in the document of their month: the one where it is, or
- * was before it was deleted, or else a new one.
+ * was before it was deleted, or else a new one. Also what the next batch has to know of them.
  */
 export async function appleAddresses(
   document: HealthDocument,
   url: string,
   readings: readonly AppleReading[],
-): Promise<Map<Measurement, string>> {
+  earlier: Given = new Map(),
+): Promise<{ addresses: Map<Measurement, string>; given: Given }> {
+  const given = new Map(earlier);
   const addresses = new Map<Measurement, string>();
   const taken = new Set<string>();
   const give = (group: Repeats, iri: string | undefined): boolean => {
     if (iri === undefined) return false;
     taken.add(iri);
+    const [reading] = group;
+    const old = !iri.includes(`#${APPLE_NAME}`) && storedReading(document, { ...reading, iri });
+    if (inChosenUnit(reading.kind) || (old && isEdited(old))) given.set(iri, reading);
     for (const reading of group) addresses.set(reading, iri);
     return true;
   };
-  const free = (iri: string) => !taken.has(iri);
+  const free = (iri: string) => !taken.has(iri) && !earlier.has(iri);
   const named = new Map<string, AppleReading[]>();
   for (const reading of readings) {
     const name = reading.iri.slice(reading.iri.indexOf("#"));
@@ -111,6 +134,15 @@ export async function appleAddresses(
     if (others) others.push(reading);
     else named.set(name, [reading]);
   }
+  const before = new Map<string, [iri: string, reading: AppleReading][]>();
+  for (const [iri, reading] of earlier) {
+    const others = before.get(reading.iri);
+    if (others) others.push([iri, reading]);
+    else before.set(reading.iri, [[iri, reading]]);
+  }
+  /** Where an earlier batch put this same reading: a file can say a thing twice. */
+  const again = (reading: AppleReading) =>
+    before.get(reading.iri)?.find(([, other]) => sameValue(other, reading))?.[0];
   /** A second reading that only its value sets apart has a number after the name. */
   const numbered = (name: string, number: number) =>
     `${url}${name}${number === 1 ? "" : `-${number}`}`;
@@ -135,6 +167,7 @@ export async function appleAddresses(
       group.map(({ firstName }) => `${url}#${firstName}`).find((iri) => mentions(document, iri));
     unknown.push(
       ...groups
+        .filter((group) => !give(group, again(group[0])))
         .filter((group) => !give(group, byValue(group[0])))
         .filter((group) => !give(group, byFirstName(group)))
         // What is left here was deleted or corrected, or another app changed it. Its place in the
@@ -146,9 +179,9 @@ export async function appleAddresses(
         .filter((group) => !give(group, there.find(free))),
     );
   }
-  if (!unknown.length) return addresses;
+  if (!unknown.length) return { addresses, given };
   const first = await firstReadings(document, new Set(unknown.map(([{ kind }]) => kind)));
-  if (first.size)
+  if (first.size) {
     for (const [keyOf, alike] of LIKENESS)
       unknown = unknown.filter((group) => {
         const [reading] = group;
@@ -157,11 +190,34 @@ export async function appleAddresses(
           ?.find((entry) => free(entry.iri) && alike(entry, reading));
         return !give(group, stored?.iri);
       });
+    for (const [keyOf, clear] of ELSEWHEN) {
+      const missing = new Map<string, Repeats[]>();
+      for (const group of unknown) {
+        const key = keyOf(group[0]);
+        const others = missing.get(key);
+        if (others) others.push(group);
+        else missing.set(key, [group]);
+      }
+      for (const [key, groups] of missing) {
+        const there = first.get(key) ?? [];
+        for (const entry of there) {
+          const inFile = groups.filter(
+            ([reading]) => !addresses.has(reading) && sameValue(entry, reading),
+          );
+          const stored = there.filter((other) => free(other.iri) && sameValue(entry, other));
+          const [group] = inFile;
+          if (group && free(entry.iri) && clear(inFile.length, stored.length))
+            give(group, entry.iri);
+        }
+      }
+      unknown = unknown.filter(([reading]) => !addresses.has(reading));
+    }
+  }
   for (const group of unknown) {
     const name = group[0].iri.slice(group[0].iri.indexOf("#"));
     let number = 1;
     while (!free(numbered(name, number)) || mentions(document, numbered(name, number))) number++;
     give(group, numbered(name, number));
   }
-  return addresses;
+  return { addresses, given };
 }

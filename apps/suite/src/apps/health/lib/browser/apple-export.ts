@@ -55,8 +55,27 @@ function findExport(list: DataView): Entry | undefined {
   }
   return found;
 }
-/** Unpacks only the export, as it is read, so neither the ZIP nor its routes are held in memory. */
-async function unpacked(zip: Blob): Promise<ReadableStream<Uint8Array<ArrayBuffer>>> {
+type Bytes = ReadableStream<Uint8Array<ArrayBuffer>>;
+/** Told how many of the export's bytes have been read, and how many there are, as the file has them. */
+export type OnRead = (bytes: number, size: number) => void;
+function counted(part: Blob, onRead: OnRead): Bytes {
+  let read = 0;
+  onRead(read, part.size);
+  return part.stream().pipeThrough(
+    new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>({
+      transform(chunk, controller) {
+        read += chunk.byteLength;
+        onRead(read, part.size);
+        controller.enqueue(chunk);
+      },
+    }),
+  );
+}
+/**
+ * Unpacks only the export, as it is read, so neither the ZIP nor its routes are held in memory. The
+ * routes aren't read, so they are no part of the size either.
+ */
+async function unpacked(zip: Blob, onRead: OnRead): Promise<Bytes> {
   const tail = await viewOf(zip, Math.max(0, zip.size - END_BYTES - COMMENT_BYTES), zip.size);
   let end = tail.byteLength - END_BYTES;
   while (end >= 0 && tail.getUint32(end, true) !== 0x06054b50) end--;
@@ -72,15 +91,15 @@ async function unpacked(zip: Blob): Promise<ReadableStream<Uint8Array<ArrayBuffe
   if (header.byteLength < HEADER_BYTES || header.getUint32(0, true) !== 0x04034b50)
     throw new ExportFileError(DAMAGED);
   const from = entry.at + HEADER_BYTES + header.getUint16(26, true) + header.getUint16(28, true);
-  const packed = zip.slice(from, from + entry.packed).stream();
+  if (entry.method !== 0 && entry.method !== 8) throw new ExportFileError(DAMAGED);
+  const packed = counted(zip.slice(from, from + entry.packed), onRead);
   if (entry.method === 0) return packed;
-  if (entry.method !== 8) throw new ExportFileError(DAMAGED);
   return packed.pipeThrough(new DecompressionStream("deflate-raw"));
 }
 /** Chunks read between two breaths of the page: about a megabyte. */
 const AT_ONCE = 64;
-export async function* exportChunks(file: File): AsyncGenerator<string> {
-  const bytes = /\.zip$/i.test(file.name) ? await unpacked(file) : file.stream();
+export async function* exportChunks(file: File, onRead: OnRead = () => {}): AsyncGenerator<string> {
+  const bytes = /\.zip$/i.test(file.name) ? await unpacked(file, onRead) : counted(file, onRead);
   let count = 0;
   for await (const chunk of textChunks(bytes)) {
     if (++count % AT_ONCE === 0) await pause();

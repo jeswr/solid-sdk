@@ -9,14 +9,23 @@ import {
   firstAppleIdentity,
   importAppleHealth,
   type Measurement,
+  type MetricKind,
+  measurementOf,
   mentions,
   monthKey,
   type Precondition,
+  type Range,
   storedReading,
   type WorkoutSummary,
 } from "../model";
 import { pause } from "../pause";
-import { APPLE_NAME, type AppleReading, appleAddresses, sameValue } from "./apple-readings";
+import {
+  APPLE_NAME,
+  type AppleReading,
+  appleAddresses,
+  type Given,
+  sameValue,
+} from "./apple-readings";
 import { saveAppleWorkouts } from "./apple-workouts";
 import {
   changeShard,
@@ -37,6 +46,8 @@ export interface ImportProgress {
   samplesLeftOut: number;
   /** Readings there was no room for in their month. */
   samplesTooMany: number;
+  /** Those by their kind. */
+  tooManyOf: Partial<Record<MetricKind, number>>;
   shardsWritten: number;
   counts: Record<string, number>;
   start: string | null;
@@ -90,6 +101,7 @@ function byMonth<T extends Measurement>(samples: readonly T[]): Map<string, T[]>
   return groups;
 }
 const HOUR = 3_600_000;
+const EVER: Range = { start: new Date(-8.64e15), end: new Date(8.64e15) };
 /** From one end of the world's time zones to the other. */
 const ZONES_APART = 26;
 const pathOf = (month: string) => `observations/${month}.ttl`;
@@ -140,6 +152,21 @@ const AT_ONCE = 200;
  * one over 16 MiB, so a month with more could not be opened again.
  */
 export const MOST_IN_A_MONTH = 10_000;
+/**
+ * How many of those can be heart rates. A watch adds one every few minutes, and in a workout every
+ * few seconds, so without a limit of their own they would leave no room for steps and sleep.
+ */
+export const MOST_HEART_RATES = 8000;
+const isHeartRate = ({ kind }: Measurement) => kind === "heartRate";
+/** So many of the items as fit, taken from all along the list. */
+const spread = <T>(items: readonly T[], most: number): T[] =>
+  items.length <= most
+    ? [...items]
+    : items.filter(
+        (_, index) =>
+          Math.floor((index * most) / items.length) !==
+          Math.floor(((index - 1) * most) / items.length),
+      );
 const isPair = (upper: Measurement, lower: Measurement | undefined) =>
   upper.kind === "systolic" && lower?.iri === upper.iri.replace(/-systolic$/, "-diastolic");
 /** What became of one month's readings from a file. */
@@ -167,7 +194,8 @@ export const nothingSaved = (): SavedMonth => ({
  * already is not saved again, and one the person deleted, corrected or moved stays as they left
  * it. A month with nothing new is not written. `onTry` is told what is about to be saved: when the
  * answer is lost, that may be in the pod all the same. `signal` stops it between two months, or
- * before the write of the one it is at: a write that has begun is waited for.
+ * before the write of the one it is at: a write that has begun is waited for. `given` is for an
+ * import in several batches: by month, the addresses that readings of earlier ones have.
  */
 export async function saveImported(
   store: HealthStore,
@@ -176,6 +204,7 @@ export async function saveImported(
   onMonth: (saved: SavedMonth) => void,
   onTry: (saved: SavedMonth) => void = () => {},
   signal?: AbortSignal,
+  given = new Map<string, Given>(),
 ): Promise<void> {
   await store.initialize();
   // Once is enough for all the months.
@@ -183,32 +212,37 @@ export async function saveImported(
   for (const [key, group] of await byKnownMonth(ready, samples)) {
     const path = pathOf(key);
     let saved = nothingSaved();
+    let gave: Given = new Map();
     await changeShard(ready, path, async (document) => {
       // Afresh for each attempt: another device may have written the month meanwhile.
       saved = nothingSaved();
       let room = MOST_IN_A_MONTH - [...document.observations].length;
-      const places = await appleAddresses(
+      const apple = await appleAddresses(
         document,
         `${store.base}${path}`,
         group.filter((sample) => "firstName" in sample),
+        given.get(path),
       );
-      for (const [index, sample] of group.entries()) {
-        if (index % AT_ONCE === AT_ONCE - 1) {
-          await pause();
-          signal?.throwIfAborted();
-        }
-        const place = places.get(sample);
-        const iri = place ?? `${store.base}${path}#${nameOf(sample.iri)}`;
+      gave = apple.given;
+      let handled = 0;
+      const breathe = async () => {
+        if (++handled % AT_ONCE) return;
+        await pause();
+        signal?.throwIfAborted();
+      };
+      const addressOf = (sample: FromFile) =>
+        apple.addresses.get(sample) ?? `${store.base}${path}#${nameOf(sample.iri)}`;
+      const save = (sample: FromFile, fits: boolean) => {
+        const place = apple.addresses.get(sample);
+        const iri = addressOf(sample);
         const { firstName: _, ...said } = { firstName: "", ...sample };
         const reading: Measurement = { ...said, iri };
         const there = storedReading(document, reading);
         // Something there that isn't one of our readings is a mark that it was deleted, or what
         // another app made of it.
         const theirs = there ? isEdited(there) : mentions(document, iri);
-        // Half a blood pressure reading is none, so a month without room for both is full.
-        if (room === 1 && isPair(sample, group[index + 1])) room = 0;
         if (theirs) saved.leftOut.push(reading);
-        else if (!there && room <= 0) saved.tooMany.push(reading);
+        else if (!there && !fits) saved.tooMany.push(reading);
         else if (!there) {
           room--;
           addMeasurement(document, reading);
@@ -226,11 +260,46 @@ export async function saveImported(
           editReading(document, to);
           saved.updated.push({ from: there, to });
         }
+      };
+      const others = group.filter((sample) => !isHeartRate(sample));
+      for (const [index, sample] of others.entries()) {
+        await breathe();
+        // Half a blood pressure reading is none, so a month without room for both is full.
+        if (room === 1 && isPair(sample, others[index + 1])) room = 0;
+        save(sample, room > 0);
+      }
+      const rates = group.filter(isHeartRate);
+      if (rates.length) {
+        const fresh = new Map<string, number>();
+        const gone = new Set<string>();
+        for (const rate of rates) {
+          await breathe();
+          const iri = addressOf(rate);
+          if (!mentions(document, iri)) fresh.set(iri, rate.at.getTime());
+          // One that was deleted or moved keeps its place. Else the next import would fill that
+          // with one of those there was no room for.
+          else if (!storedReading(document, { iri, kind: rate.kind })) gone.add(iri);
+        }
+        let taken = gone.size;
+        if (fresh.size)
+          for (const observation of document.observations) {
+            await breathe();
+            if (measurementOf(document, observation, "heartRate", EVER, () => {})) taken++;
+          }
+        const inOrder = [...fresh].sort(([, a], [, b]) => a - b).map(([iri]) => iri);
+        const fits = Math.min(room, MOST_HEART_RATES - taken);
+        // The first ones would leave the end of the month blank.
+        const chosen = new Set(spread(inOrder, Math.max(fits, 0)));
+        for (const rate of rates) {
+          await breathe();
+          save(rate, chosen.has(addressOf(rate)));
+        }
       }
       signal?.throwIfAborted();
       onTry(saved);
       return saved.added.length + saved.updated.length > 0;
     });
+    given.set(path, gave);
     onMonth(saved);
     await pause();
     signal?.throwIfAborted();
@@ -307,6 +376,7 @@ export async function importHealth(
     samplesKnown: 0,
     samplesLeftOut: 0,
     samplesTooMany: 0,
+    tooManyOf: {},
     shardsWritten: 0,
     counts: {},
     start: null,
@@ -341,6 +411,7 @@ export async function importHealth(
   const current = (): ImportProgress => ({
     ...progress,
     counts: { ...progress.counts },
+    tooManyOf: { ...progress.tooManyOf },
     workouts: { ...count },
   });
   const result = (cancelled: boolean): ImportResult => ({
@@ -378,6 +449,7 @@ export async function importHealth(
   };
   const waiting = new Map<string, AppleReading[]>();
   let held = 0;
+  const given = new Map<string, Given>();
   /** Saves the fullest months until no more than `most` readings wait for others of their month. */
   const saveReadings = async (most: number) => {
     const batch: AppleReading[][] = [];
@@ -397,11 +469,14 @@ export async function importHealth(
         progress.samplesKnown += known.length + standing.length;
         progress.samplesLeftOut += leftOut.length;
         progress.samplesTooMany += tooMany.length;
+        for (const { kind } of tooMany)
+          progress.tooManyOf[kind] = (progress.tooManyOf[kind] ?? 0) + 1;
         if (written) progress.shardsWritten++;
         report();
       },
       undefined,
       signal,
+      given,
     );
   };
   const readFile = async () => {

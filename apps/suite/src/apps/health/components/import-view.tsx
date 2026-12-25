@@ -17,7 +17,6 @@ import {
 } from "../lib/data/import";
 import { hasWorkout, importGpx, PartialGpxImportError, previewGpx } from "../lib/data/workouts";
 import { diaryDay } from "../lib/diary-time";
-import { countingBytes } from "../lib/file-progress";
 import { climbText, dateText, distanceText } from "../lib/format";
 import type { WorkoutSummary } from "../lib/model";
 import { useHealth } from "../state/health-context";
@@ -130,8 +129,8 @@ function AppleImport() {
     setCancelling(false);
     setCancelled("");
     setError("");
-    reading.start({ bytes: 0, size: chosenFile.size, ...(total ? { total } : {}) });
-    const chunks = exportChunks(countingBytes(chosenFile, (bytes) => reading.update({ bytes })));
+    reading.start({ bytes: 0, size: 0, ...(total ? { total } : {}) });
+    const chunks = exportChunks(chosenFile, (bytes, size) => reading.update({ bytes, size }));
     return { chunks, signal: controller.signal };
   };
   const choose = async (next: File | undefined) => {
@@ -246,6 +245,8 @@ function AppleImport() {
     stop.current?.abort();
   };
   const undone = typeof undo === "object" ? undo : null;
+  // Once it is done, what was left unticked is no part of it.
+  const shown = (chosen: boolean) => chosen || phase !== "done";
   const ready = !!preview && (phase === "preview" || phase === "cancelled");
   return (
     <section className="hlt-panel hlt-import-card">
@@ -298,21 +299,25 @@ function AppleImport() {
       {preview && (
         <div className="hlt-import-preview">
           <h3>{phase === "done" ? "Import complete" : "Preview"}</h3>
-          <p className="hlt-import-total">{plural(preview.samplesRead, "measurement")}</p>
-          <p className="hlt-muted hlt-small">
-            {preview.start
-              ? datesText({ start: preview.start, end: preview.end })
-              : "No supported measurements found"}
-          </p>
-          <dl>
-            {Object.entries(preview.counts).map(([kind, count]) => (
-              <div key={kind}>
-                <dt>{LABELS[kind] ?? kind}</dt>
-                <dd>{count}</dd>
-              </div>
-            ))}
-          </dl>
-          {workouts && workouts.start !== null && (
+          {shown(withReadings) && (
+            <>
+              <p className="hlt-import-total">{plural(preview.samplesRead, "measurement")}</p>
+              <p className="hlt-muted hlt-small">
+                {preview.start
+                  ? datesText({ start: preview.start, end: preview.end })
+                  : "No supported measurements found"}
+              </p>
+              <dl>
+                {Object.entries(preview.counts).map(([kind, count]) => (
+                  <div key={kind}>
+                    <dt>{LABELS[kind] ?? kind}</dt>
+                    <dd>{count}</dd>
+                  </div>
+                ))}
+              </dl>
+            </>
+          )}
+          {shown(withWorkouts) && workouts && workouts.start !== null && (
             <>
               <p className="hlt-import-total">{plural(workouts.read, "workout")}</p>
               <p className="hlt-muted hlt-small">
@@ -324,7 +329,7 @@ function AppleImport() {
               </p>
             </>
           )}
-          {!!workouts?.unreadable && (
+          {shown(withWorkouts) && !!workouts?.unreadable && (
             <p className="hlt-muted hlt-small">
               {plural(workouts.unreadable, "workout")} left out because{" "}
               {workouts.unreadable === 1 ? "its" : "their"} time can't be read.
@@ -352,8 +357,9 @@ function AppleImport() {
           )}
         </div>
       )}
+      {error && <Outcome role="alert">{error}</Outcome>}
       {progress && phase !== "importing" && phase !== "cancelled" && (
-        <div role="status">
+        <Outcome>
           {(progress.samplesRead > 0 || !withWorkouts) && (
             <p>
               {progress.samplesRead} read · {progress.samplesWritten} saved
@@ -362,10 +368,10 @@ function AppleImport() {
           <ImportOutcome
             known={progress.samplesKnown}
             leftOut={progress.samplesLeftOut}
-            tooMany={progress.samplesTooMany}
+            tooMany={progress.tooManyOf}
           />
           {withWorkouts && !undone && <WorkoutOutcome workouts={progress.workouts} />}
-        </div>
+        </Outcome>
       )}
       {phase === "importing" && (
         <>
@@ -378,7 +384,6 @@ function AppleImport() {
           />
         </>
       )}
-      {error && <p role="alert">{error}</p>}
       {cancelled && <Outcome>{cancelled}</Outcome>}
       {ready && (
         <Button disabled={!selected || undo === "undoing"} onClick={() => void save()}>

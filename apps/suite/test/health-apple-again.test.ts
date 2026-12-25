@@ -7,7 +7,6 @@ import { loadMetric } from "../src/apps/health/lib/data/metrics";
 import { changesTo, deleteReadings, editReadings } from "../src/apps/health/lib/data/readings";
 import { createHealthDataStore } from "../src/apps/health/lib/data/store";
 import { undoImport } from "../src/apps/health/lib/data/undo-import";
-import { countingBytes } from "../src/apps/health/lib/file-progress";
 import {
   appleIdentity,
   importAppleHealth,
@@ -185,6 +184,84 @@ describe("readings that Health saved from an export before their addresses chang
     await deleteReadings(store, [one(await all("heartRate"), 60)]);
     expect(await run(file(...later(PULSE)))).toMatchObject({ samplesWritten: 0 });
     expect(await values("heartRate")).toEqual([61, 62, 63]);
+  });
+});
+
+describe("an old reading whose time was corrected, in a newer export", () => {
+  const pulse = (value: string, at: string): Row => ({
+    type: "HeartRate",
+    unit: "count/min",
+    value,
+    at,
+  });
+  // Both days had 4,000 steps.
+  it("is known on another day of the month when it is the only one with its value", async () => {
+    const { all, run, before2027, correct } = setup();
+    await before2027(file(STEPS));
+    const at = new Date("2026-11-04T08:00:00Z");
+    await correct(one(await all("steps"), 4000), { at });
+    expect(await run(file(...later([STEPS])))).toMatchObject({
+      samplesWritten: 0,
+      samplesLeftOut: 1,
+    });
+    expect(await all("steps")).toMatchObject([{ value: 4000, at }]);
+  });
+  it("is no reason to drop a reading when the file has two that it could be", async () => {
+    const { values, all, run, before2027, correct } = setup();
+    await before2027(file(pulse("61", "10:00"), STEPS));
+    await correct(one(await all("heartRate"), 61), { at: new Date("2026-11-03T12:00:00Z") });
+    await correct(one(await all("steps"), 4000), { at: new Date("2026-11-04T08:00:00Z") });
+    // The one of 09:00 was taken for it, and was never saved.
+    const newer = later([
+      pulse("61", "09:00"),
+      pulse("61", "10:00"),
+      STEPS,
+      { ...STEPS, at: "11:00", until: "11:30" },
+    ]);
+    expect(await run(file(...newer))).toMatchObject({ samplesWritten: 4, samplesLeftOut: 0 });
+    expect(await values("heartRate")).toEqual([61, 61, 61]);
+    expect(await run(file(...newer))).toMatchObject({ samplesWritten: 0 });
+  });
+  it("is known beside another with its value that was corrected too", async () => {
+    const { values, all, run, before2027, correct } = setup();
+    const rows = [pulse("61", "09:00"), pulse("61", "10:00")];
+    await before2027(file(...rows));
+    for (const [index, entry] of (await all("heartRate")).entries())
+      await correct(entry, { at: new Date(`2026-11-03T1${index + 2}:00:00Z`) });
+    expect(await run(file(...later(rows)))).toMatchObject({ samplesWritten: 0, samplesLeftOut: 2 });
+    expect(await values("heartRate")).toEqual([61, 61]);
+  });
+});
+describe("an import in several batches", () => {
+  const pulse = (value: string, at: string): Row => ({
+    type: "HeartRate",
+    unit: "count/min",
+    value,
+    at,
+  });
+  // The second batch didn't know that the first had recognised the corrected one.
+  it("takes a corrected reading for one of the file only once", async () => {
+    const { values, all, run, before2027, correct } = setup();
+    await before2027(file(pulse("61", "10:00")));
+    await correct(one(await all("heartRate"), 61), { value: 71 });
+    const rows = later([pulse("61", "10:00"), pulse("71", "11:00")]);
+    // Said twice, the first is still the same one.
+    const newer = file(...rows, rows[0] as Row);
+    expect(await run(newer, { mostHeld: 1 })).toMatchObject({
+      samplesWritten: 1,
+      samplesLeftOut: 2,
+    });
+    expect(await values("heartRate")).toEqual([71, 71]);
+  });
+  it("keeps two weights of one second that are not listed together", async () => {
+    const { values, run } = setup();
+    const heavier = { ...WEIGHT, value: "71" };
+    const between = ["09:00", "10:00", "11:00"].map((at) => ({ ...STEPS, at, until: at }));
+    const [first, second, third] = between as [Row, Row, Row];
+    const xml = file(WEIGHT, first, heavier, second, WEIGHT, third, heavier);
+    expect(await run(xml, { mostHeld: 1 })).toMatchObject({ samplesWritten: 5, samplesKnown: 2 });
+    expect(await values("weight")).toEqual([70, 71]);
+    expect(await run(xml, { mostHeld: 1 })).toMatchObject({ samplesWritten: 0, samplesKnown: 7 });
   });
 });
 
@@ -422,17 +499,4 @@ describe("cancelling", () => {
       "Import stopped. 0 measurements saved.",
     );
   });
-});
-
-it("counts the bytes read of a file and of a part of it, and leaves the file alone", async () => {
-  const file = new File(["12345", "6789"], "export.zip");
-  const counts: number[] = [];
-  const counting = countingBytes(file, (bytes) => counts.push(bytes));
-  expect(counting.name).toBe("export.zip");
-  expect(await new Response(counting.slice(2, 5).stream()).text()).toBe("345");
-  expect(await counting.slice(0, 2).text()).toBe("12");
-  expect(counts).toEqual([3]);
-  expect(await new Response(counting.stream()).text()).toBe("123456789");
-  expect(counts.at(-1)).toBe(12);
-  expect(Object.hasOwn(file, "stream")).toBe(false);
 });
