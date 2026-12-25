@@ -27,6 +27,7 @@ describe("delivery plan", () => {
       "suite-smoke",
       "suite-live-1",
       "suite-live-2",
+      "suite-live-3",
       "tasks-css",
     ]);
     for (const file of [
@@ -85,9 +86,14 @@ describe("delivery plan", () => {
       expect(existsSync(new URL(`../apps/suite/${spec}`, import.meta.url)), spec).toBe(true);
     // Every live journey runs: unfiltered, against its own production build.
     const live = { name: "suite-live", config: "playwright.live.config.ts" };
-    expect(half).toEqual({ ...live, name: "suite-live-1", shard: "1/2" });
-    expect(otherHalf).toEqual({ ...live, name: "suite-live-2", shard: "2/2", second: acp });
-    expect(plan({ full: true })).toContainEqual(live);
+    expect(half).toEqual({ ...live, name: "suite-live-1", shard: "1/3" });
+    expect(otherHalf).toEqual({ ...live, name: "suite-live-2", shard: "2/3", second: acp });
+    for (const shard of ["1/3", "2/3", "3/3"])
+      expect(plan({ full: true })).toContainEqual({
+        ...live,
+        name: `suite-live-${shard[0]}`,
+        shard,
+      });
     // On a phone's screen they run nightly: another full set of 15 minutes for each pull request.
     expect(plan({ full: true })).toContainEqual({ ...live, name: "suite-live-phone", phone: "1" });
     // The other access-control system runs the account set-ups only.
@@ -177,7 +183,9 @@ describe("delivery plan", () => {
   });
 
   it("runs every live journey nightly on each kind of server and in each browser", () => {
-    const rows = plan({ full: true }).filter(({ name }) => name.startsWith("suite-live"));
+    const rows = plan({ full: true }).filter(
+      ({ name, shard }) => name.startsWith("suite-live") && (!shard || shard === "1/3"),
+    );
     expect(
       rows
         .filter(({ phone }) => !phone)
@@ -416,7 +424,7 @@ describe("delivery gating", () => {
     const steps = delivery.steps;
     const commands = steps.map(({ run }) => run).join("\n");
     expect(commands).toContain("pnpm install --frozen-lockfile");
-    expect(commands).toContain('playwright install --with-deps "$BROWSER"');
+    expect(commands).toContain('playwright install "${deps[@]}" "$BROWSER"');
     expect(commands).toContain("--retries=0");
     expect(commands).toContain("--update-snapshots=none");
     expect(commands).toContain("--reporter=list,json");
@@ -443,14 +451,14 @@ describe("delivery gating", () => {
     expect(scripts["test:redis-live"]).toContain("RELAY_REQUIRE_LIVE_REDIS=1");
   });
 
-  it("runs the writer Vitest file for a Home-only change on a PR or push", () => {
+  it("runs the writer Vitest file for a Home-only change on a PR, and every night", () => {
     const extension = load(read(".github/workflows/extension.yml"));
-    for (const event of ["pull_request", "push"])
-      expect(
-        extension.on[event].paths.some((path) =>
-          matchesGlob("apps/suite/src/apps/home/lib/templates/index.ts", path),
-        ),
-      ).toBe(true);
+    expect(
+      extension.on.pull_request.paths.some((path) =>
+        matchesGlob("apps/suite/src/apps/home/lib/templates/index.ts", path),
+      ),
+    ).toBe(true);
+    expect(extension.on.schedule).toHaveLength(1);
     const commands = extension.jobs.e2e.steps.map(({ run }) => run).join("\n");
     expect(commands).toMatch(
       /app-extension\^\.\.\.[\s\S]*app-extension exec vitest run --coverage.enabled=false test\/class-shapes-writers\.test\.ts/,

@@ -7,7 +7,7 @@ on:
   # it only when they change the native build's own inputs: the mobile host, the native export
   # pipeline (build, staging, route manifest, CSP and bundle checks), native-only suite source,
   # and the packages the native shell and its session are built on (sst-fe8d). Other suite,
-  # package and lockfile changes reach it on main and by manual dispatch.
+  # package and lockfile changes reach it every night and by manual dispatch.
   pull_request:
     paths:
       - "apps/mobile/**"
@@ -29,15 +29,9 @@ on:
       - "apps/suite/src/apps/*/state/native-*"
       - "apps/suite/src/shell/push/**"
       - ".github/workflows/mobile-real-suite.yml"
-  push:
-    branches: [main]
-    paths:
-      - "apps/suite/**"
-      - "apps/mobile/**"
-      - "packages/suite-native/**"
-      - "packages/pod-auth/**"
-      - ".github/workflows/mobile-real-suite.yml"
-      - "pnpm-lock.yaml"
+  # Every night, for what other changes break.
+  schedule:
+    - cron: "53 5 * * *"
   workflow_dispatch:
 
 permissions:
