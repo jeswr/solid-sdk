@@ -3,8 +3,8 @@ import type { Transaction } from "@jeswr/solid-money";
 import { describe, expect, it } from "vitest";
 import { directionHint, readBankFile } from "../src/apps/money/lib/data/bank-file";
 import type { MoneyClient } from "../src/apps/money/lib/data/container";
-import { statementId } from "../src/apps/money/lib/data/import";
-import { type CsvOptions, importCsv } from "../src/apps/money/lib/import";
+import { detectFormat, statementId } from "../src/apps/money/lib/data/import";
+import { type CsvOptions, importCsv, importOfx } from "../src/apps/money/lib/import";
 import { must } from "./money/helpers";
 
 // A first file can make signs and words look interchangeable. For every prefix of every
@@ -28,6 +28,8 @@ function layouts(): Layout[] {
         ["signed", "Debit", "Debit"],
         ["signed", "Credit", "Credit"],
         ["signed", "D", "D"],
+        ["signed", "C", "C"],
+        ["signed", "Credit Card", "Credit Card"],
         ["signed", "Debit Card", "Debit Card"],
         ["signed", "Payment", "Deposit"],
         ["signed", "Purchase", "Payment", "Payment Thank You-Mobile"],
@@ -38,6 +40,8 @@ function layouts(): Layout[] {
         ["card", "D", "C", "Autopay"],
         ["card", "Credit", "Credit", "PAYMENT RECEIVED - THANK YOU"],
         ["card", "Sale", "Payment", "Payment Thank You-Mobile"],
+        ["card", "Purchase", "Refund", "Shop refund"],
+        ["card", "Purchase", "Payment", "Payment received"],
       ] as const) {
         formats.push({
           name: `${amount}, ${column}, ${sign} ${out}/${into} (${payment})`,
@@ -181,4 +185,31 @@ describe("no wrong sign without a question and a way to correct it", () => {
     }
     await visit([], []);
   });
+});
+// These formats use the amount in each transaction directly and never inherit a CSV choice.
+it.each([
+  "ofx",
+  "qfx",
+])("keeps signed amounts across every monthly sequence of %s files", (extension) => {
+  const visit = (earlier: string[], expected: string[]) => {
+    const month = earlier.length + 1;
+    for (const amounts of Object.values(MONTHS)) {
+      const entries = amounts.map((value, index) => {
+        const date = `20260${month}${15 + index}`;
+        return `<STMTTRN><FITID>${date}</FITID><DTPOSTED>${date}</DTPOSTED><TRNAMT>${value}.00</TRNAMT><NAME>${value < 0 ? "Shop" : "Payment"}</NAME></STMTTRN>`;
+      });
+      const text = `<OFX>${entries.join("")}</OFX>`;
+      expect(detectFormat(`month.${extension}`, text)).toBe("ofx");
+      const result = [
+        ...earlier,
+        importOfx(text)
+          .map((row) => row.amount)
+          .join(","),
+      ];
+      const next = [...expected, amounts.map(String).join(",")];
+      expect(result).toEqual(next);
+      if (month < 4) visit(result, next);
+    }
+  };
+  visit([], []);
 });

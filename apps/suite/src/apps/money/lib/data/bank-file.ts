@@ -21,6 +21,7 @@ import {
   AmountFormatError,
   type Column,
   type CsvOptions,
+  cellText,
   DateFormatError,
   type ImportedTransaction,
   importCsv,
@@ -38,6 +39,7 @@ import {
   previewImport,
   readImportPlan,
   signsBeside,
+  statementId,
   suggestMapping,
 } from "./import";
 
@@ -157,12 +159,22 @@ async function matchedBefore(
         return undefined;
       const response = await client.fetch(source, { redirect: "error" });
       if (!response.ok) return undefined;
-      const { only: _only, currency: _currency, ...options } = previous.options;
-      const rows = parseCsv(await response.text(), options.delimiter);
-      const [names = []] = rows;
+      const { only, currency: _currency, ...options } = previous.options;
+      const text = await response.text();
+      const original = parseCsv(text, options.delimiter);
+      const [names = []] = original;
       const same =
         names.length === headers.length && names.every((name, at) => name === headers[at]);
-      return same && validDirections(options, names) ? { options, rows } : undefined;
+      // A file can have changed since the import. A choice belongs only to its original
+      // statement and to this account's rows, even when the CSV includes other accounts.
+      if (!same || !validDirections(options, names) || key !== statementId(text, only))
+        return undefined;
+      const rows = only
+        ? original.filter(
+            (row, index) => !index || cellText(row[only.column] as string) === only.value,
+          )
+        : original;
+      return rows.length > 1 ? { options, rows } : undefined;
     } catch {
       // What an earlier file says only saves a step.
       return undefined;

@@ -41,8 +41,12 @@ Synthetic fixtures and unit tests live under `apps/suite/test/`. The app's ordin
 ## Checking money in and out
 
 The preview in `lib/data/bank-file.ts` uses completed statements from the same account.
-It looks at the latest three and only uses records with matching columns. A normalised bank
+It looks at the latest three, checks that the original text still matches the saved
+statement ID and requires matching columns. If the earlier file covered several accounts,
+only the rows for the chosen account contribute evidence. A normalised bank
 statement records whether signs or direction words were used (`by`), the distinct combinations
 of signs and recognised words (`pairs`), and the person's reversal (`flip`). Older records can
 supply signs without words. When earlier choices leave an ambiguous reading, the preview asks
-the person to check it or turn it round. Only the accepted preview is committed.
+the person to check it or turn it round. The totals show exactly what the selected
+rows add up to, including any duplicates the person chose to include. Only the
+accepted preview is committed.

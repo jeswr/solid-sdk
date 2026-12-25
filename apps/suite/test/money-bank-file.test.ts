@@ -937,3 +937,77 @@ it.each([
   expect(found.bySign).toBe(true);
   expect(found.minus).toBe("paid");
 });
+describe("only intact earlier statements for the selected account settle directions", () => {
+  it("can preview a payment when a previous file has been truncated", async () => {
+    const first = "Date,Description,Amount\n2026-06-01,Shop,-8\n";
+    await take(first, PART_OPTIONS);
+    const { fetch } = client;
+    client = {
+      ...client,
+      fetch: async (input, init) =>
+        String(input).endsWith(`/${statementId(first)}.csv`)
+          ? new Response("Date,Description,Amount\n2026-06-01")
+          : fetch(input, init),
+    };
+    const next = columns(await read("Date,Description,Amount\n2026-07-01,Payment,-100\n"));
+    expect(next.minus).toBe("paid");
+  });
+  it.each([
+    "Date,Description,Amount\n2026-06-01,Shop\n",
+    "Date,Description,Amount\n2026-06-01,Other,8\n",
+    "Date,Description,Amount\n",
+  ])("ignores an earlier CSV changed since it was imported (%s)", async (changed) => {
+    const first = "Date,Description,Amount\n2026-06-01,Shop,8\n";
+    await take(first, { ...PART_OPTIONS, flip: true });
+    const { fetch } = client;
+    client = {
+      ...client,
+      fetch: async (input, init) =>
+        String(input).endsWith(`/${statementId(first)}.csv`)
+          ? new Response(changed)
+          : fetch(input, init),
+    };
+    const next = columns(await read("Date,Description,Amount\n2026-07-01,Shop,7\n"));
+    expect(next.mapping.options.flip).toBeUndefined();
+    expect(next.bySign).toBe(true);
+  });
+  it("doesn't use the minus on a different account's spending as evidence about this card payment", async () => {
+    const header = "Date,Description,Amount,Account\n";
+    const first = `${header}2026-06-01,Shop,-8,Other\n2026-06-02,Payment,-100,Main\n`;
+    await take(first, { ...PART_OPTIONS, only: { column: 3, value: "Main" } });
+    const text = `${header}2026-07-02,Payment,-101,Main\n`;
+    const next = columns(await read(text));
+    const rows = await previewImport(client, account, "GBP", text, "csv", next.mapping.options);
+    expect(
+      directionHint(
+        rows.map((item) => item.row),
+        next,
+        next.mapping.options,
+      ),
+    ).toBe("paid");
+  });
+});
+it("ignores a saved flip when the stored account choice no longer selects a row", async () => {
+  const header = "Date,Description,Amount,Account\n";
+  const first = `${header}2026-06-01,Shop,8,Main\n`;
+  const only = { column: 3, value: "Main" };
+  const options = { ...PART_OPTIONS, only, flip: true };
+  await take(first, options);
+  const { fetch } = client;
+  client = {
+    ...client,
+    fetch: async (input, init) => {
+      if (!String(input).endsWith(`/${statementId(first, only)}.import.json`))
+        return fetch(input, init);
+      return Response.json({
+        account,
+        status: "completed",
+        format: "csv",
+        options: { ...options, only: { ...only, column: 0 } },
+      });
+    },
+  };
+  const next = columns(await read(`${header}2026-07-01,Shop,7,Main\n`));
+  expect(next.mapping.options.flip).toBeUndefined();
+  expect(next.bySign).toBe(true);
+});
