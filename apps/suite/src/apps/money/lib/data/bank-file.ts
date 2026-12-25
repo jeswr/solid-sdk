@@ -46,13 +46,20 @@ export type Mapping = Omit<Suggested, "options" | "unclear"> & {
 };
 export type BankFile =
   /** `sure` when nothing about the columns has to be asked. */
-  | { readonly kind: "columns"; readonly mapping: Mapping; readonly sure: boolean }
+  | {
+      readonly kind: "columns";
+      readonly mapping: Mapping;
+      readonly sure: boolean;
+      /** The account's first file of the kind, where only signs say which way money went. */
+      readonly bySign?: boolean;
+    }
   | {
       readonly kind: "bank";
       readonly statement: Statement;
       readonly options: CsvOptions;
       /** A column that may say which way money went, which the bank's reader can't settle. */
       readonly unclear?: string | undefined;
+      readonly bySign?: boolean;
     };
 
 /** How the text of a bank's part is read: these are Connect's own lines, whatever the bank wrote. */
@@ -115,6 +122,9 @@ async function matchedBefore(
   return (await Promise.all(sources.map(read))).find((found) => found);
 }
 
+const signsAlone = ({ columns }: CsvOptions) =>
+  columns.amount !== undefined && columns.marker === undefined;
+
 /** Says what a CSV is; rejects with a sentence a person can act on when it is no statement. */
 export async function readBankFile(
   client: MoneyClient,
@@ -147,6 +157,9 @@ export async function readBankFile(
       const saved = options.columns.marker;
       const { columns: found }: CsvOptions = mapping.options;
       const beside = saved ?? (tells ? found.marker : undefined);
+      // What was said of a file with one word doesn't hold for one that has the other as well.
+      const newWord =
+        unclear !== undefined && twoWay && !hasBothWords(cellsOf(rows, headers.indexOf(unclear)));
       let settled: boolean;
       if (beside !== undefined && amount >= 0) {
         const signs = (all: readonly string[][]) =>
@@ -168,7 +181,7 @@ export async function readBankFile(
       } else
         settled =
           unclear === undefined ||
-          options.unmarked === true ||
+          (options.unmarked === true && !newWord) ||
           (!twoWay && amount >= 0 && hasSigns(cellsOf(rows, amount)));
       if (settled)
         return {
@@ -188,7 +201,12 @@ export async function readBankFile(
       return { kind: "columns", mapping, sure: (await importStatus(once, text)) !== "new" };
     // A bank's own file can have these names too, with pending payments and lines without a payee.
     if (named && !isKnownBankCsv(text) && readable(text, mapping.options) !== "no")
-      return { kind: "columns", mapping, sure: true };
+      return {
+        kind: "columns",
+        mapping,
+        sure: true,
+        bySign: !before && signsAlone(mapping.options),
+      };
     // One that was started as it is, is also finished, or known as imported, as it is.
     if ((await importStatus(once, text)) !== "new") return { kind: "columns", mapping, sure: true };
   }
@@ -201,7 +219,8 @@ export async function readBankFile(
       kind: "bank",
       statement,
       options: { ...PART_OPTIONS, ...(before?.options.flip && { flip: true }) },
-      ...(!isKnownBankCsv(text) && { unclear: mapping?.doubted }),
+      ...(!isKnownBankCsv(text) && { unclear: statement.doubt ?? mapping?.doubted }),
+      bySign: !before && statement.bySign === true,
     };
   } catch (cause) {
     // Matching columns can't help a file that has nothing in them.
