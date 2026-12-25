@@ -43,7 +43,13 @@ const track = (page: Page) => {
   page.on("pageerror", (error) => {
     // WebKit also reports each request that leaving a page cuts off, in these words, though the
     // page handles the refusal. A request the server does refuse still fails its journey's steps.
-    if (LIVE_BROWSER === "webkit" && / due to access control checks\.?$/.test(error.message))
+    // A request that fails without a connection is another it reports by itself, once for the
+    // worker that passed it on.
+    if (
+      LIVE_BROWSER === "webkit" &&
+      (/ due to access control checks\.?$/.test(error.message) ||
+        /FetchEvent\.respondWith received an error: TypeError: Load failed$/.test(error.message))
+    )
       return;
     // The browser's own notice that sizes settle in the next frame: no code has thrown.
     if (error.message === "ResizeObserver loop completed with undelivered notifications.") return;
@@ -54,7 +60,8 @@ const track = (page: Page) => {
   const lines: string[] = [];
   // An error screen says nothing of its cause, but the browser's console does.
   page.on("console", (message) => {
-    if (message.type() === "error")
+    // The requests are listed with their answers already.
+    if (message.type() === "error" && !message.text().startsWith("Failed to load resource"))
       lines.push(
         `console: ${message
           .text()
@@ -140,14 +147,22 @@ export async function newContext(browser: Browser, options: { width?: number } =
   // unanswered: Firefox and WebKit don't report every request of a page with a service worker.
   await context.addInitScript(() => {
     const direct = window.fetch;
-    const counted = window as { unanswered?: number };
+    const counted = window as { unanswered?: number; asked?: Set<string> };
     counted.unanswered = 0;
+    counted.asked = new Set();
     const send: typeof fetch = async (input, init) => {
       counted.unanswered = (counted.unanswered ?? 0) + 1;
+      const { origin, pathname } = new URL(
+        input instanceof window.Request ? input.url : String(input),
+        location.href,
+      );
+      const asked = `${origin}${pathname}`;
+      counted.asked?.add(asked);
       try {
         return await direct(input, init);
       } finally {
         counted.unanswered -= 1;
+        counted.asked?.delete(asked);
       }
     };
     window.fetch = async (input, init) => {
@@ -473,11 +488,12 @@ export async function signedIn(browser: Browser, label?: string): Promise<Signed
  */
 export async function settled(page: Page) {
   // WebKit may report a request's start and never its end once a service worker has the page.
-  // The page's own count, above, still says when each was answered.
+  // The page's own count, above, still says when each was answered, though not when all of an
+  // answer had arrived: so WebKit has to be quiet for longer.
   const waiting = () => (LIVE_BROWSER === "webkit" ? 0 : (pending.get(page)?.size ?? 0));
   let quiet = 0;
   let seen = begun.get(page);
-  await expect
+  const watched = expect
     .poll(
       async () => {
         const answered = await page
@@ -498,7 +514,16 @@ export async function settled(page: Page) {
       },
       { intervals: [100], timeout: 45_000, message: "the page never stopped using the pod" },
     )
-    .toBeGreaterThan(6);
+    .toBeGreaterThan(LIVE_BROWSER === "webkit" ? 15 : 6);
+  await watched.catch(async (error) => {
+    const asked = await page
+      .evaluate(() => [...((window as { asked?: Set<string> }).asked ?? [])])
+      .catch(() => []);
+    console.log(
+      `${new URL(page.url()).pathname} still waits for: ${asked.join(", ") || "nothing"}`,
+    );
+    throw error;
+  });
 }
 
 /** Everything the page asked the pod since the last call, in order, once it has settled. */
