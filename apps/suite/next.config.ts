@@ -81,9 +81,10 @@ const config: NextConfig = {
       }),
   // A web build checks only what ships: `typecheck` covers the tests too, and doing both here
   // needs more than Node's default heap. The native build has its own staged tsconfig, and the
-  // live harness's build (e2e/live) skips the check that every other gate already runs.
+  // live harness's build (e2e/live) skips the check that every other gate already runs, and so
+  // does the build that a pull request's browser tests use (.github/workflows/checks.yml).
   typescript: {
-    ignoreBuildErrors: process.env.SUITE_LIVE_BUILD === "1",
+    ignoreBuildErrors: process.env.SUITE_LIVE_BUILD === "1" || process.env.SUITE_SKIP_TYPES === "1",
     ...(process.env.NODE_ENV === "production" && process.env.NEXT_PUBLIC_SUITE_TARGET !== "native"
       ? { tsconfigPath: "tsconfig.build.json" }
       : {}),
@@ -92,6 +93,12 @@ const config: NextConfig = {
   devIndicators: false,
   // Yjs must be a singleton across the app, TipTap, IndexedDB and the workspace provider.
   webpack(config, { isServer, webpack }) {
+    // Source maps of every page took `next dev` past the memory of the machine that runs the shell
+    // scenarios, and nobody steps through that server's code.
+    if (process.env.SUITE_E2E === "1" && process.env.NODE_ENV === "development")
+      config.plugins = config.plugins.filter(
+        (plugin: object) => plugin.constructor.name !== "EvalSourceMapDevToolPlugin",
+      );
     // rdf-engine's lazy WASM loader includes a Node-only disk fallback. Browser
     // initialization uses its emitted WASM URL and never enters that branch.
     if (!isServer) {
