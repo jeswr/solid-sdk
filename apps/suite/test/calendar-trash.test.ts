@@ -277,6 +277,21 @@ describe("deleting without a connection", () => {
     expect(await on.text(url)).toBe(404);
     await only();
   });
+  it.each([
+    ["before it is sent", false],
+    ["after it was sent", true],
+  ])("is undone %s, with nothing left in Trash, when the connection went half way", async (_, sent) => {
+    on.net.hook = (_, method) => (method === "DELETE" ? "offline" : undefined);
+    const { undo } = await on.remove();
+    expect(on.inTrash()).toHaveLength(1);
+    on.net.hook = undefined;
+    if (sent) await on.box.flush();
+    expect(on.pod.has(url)).toBe(!sent);
+    await undo?.();
+    await on.box.flush();
+    expect(await on.text(url)).toBe(BODY);
+    expect(on.inTrash()).toEqual([]);
+  });
   it("does not lose the copy when the answer to the deletion was lost", async () => {
     on.net.hook = (_, method) => (method === "DELETE" ? "offline" : undefined);
     await on.remove();

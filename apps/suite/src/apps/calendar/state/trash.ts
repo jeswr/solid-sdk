@@ -29,6 +29,8 @@ export function createTrash(
 ) {
   /** Deletions under way on this page, and what became of their copies. */
   const asked = new Map<string, boolean | undefined>();
+  /** The copies made from this page, also for a deletion that was sent later or not at all. */
+  const copies = new Set<string>();
   let swept = Number.NEGATIVE_INFINITY;
   function sweep() {
     if (Date.now() - swept < SWEEP_MS) return;
@@ -54,7 +56,7 @@ export function createTrash(
             (async () => {
               await undo();
               // The event is back: a copy that stays by mistake is found out when it is restored.
-              if (kept)
+              if (copies.has(keep))
                 await store()
                   .then(({ dropCopy }) => dropCopy(account, keep))
                   .catch(() => undefined);
@@ -70,7 +72,10 @@ export function createTrash(
       const kept = await store()
         .then(({ keepCopy }) => keepCopy(account, url, keep))
         .then(
-          () => true,
+          () => {
+            copies.add(keep);
+            return true;
+          },
           (error: unknown) => {
             // Without a connection the deletion waits, and its copy with it.
             if (!navigator.onLine || isNetworkUnavailable(error)) throw networkUnavailable();

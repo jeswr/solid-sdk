@@ -136,8 +136,12 @@ export async function deleteEvent(
   const copy = shared ? undefined : await storedCopy(account, url).catch(() => undefined);
   if (keep) await mutations.delete(url, etag, false, false, keep);
   else await mutations.delete(url, etag);
-  if (copy) return () => putBack(account, url, copy);
   const withdraw = mutations.withdrawal?.(url);
+  if (copy)
+    return async () => {
+      // The connection went after the event was read: its deletion may still be waiting.
+      if (!withdraw?.()) await putBack(account, url, copy);
+    };
   return (
     withdraw &&
     (async () => {
