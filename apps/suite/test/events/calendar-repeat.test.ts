@@ -52,6 +52,22 @@ const read = () => readReceipt(me, event.url);
 const key = receiptKey(me, event.url);
 beforeEach(() => localStorage.clear());
 
+it("opens the series when Calendar has no occurrence at a time the clocks skip", () => {
+  const early = {
+    ...once,
+    startDate: new Date("2027-03-27T01:30Z"),
+    endDate: new Date("2027-03-27T02:30Z"),
+    timeZone: "Europe/London",
+    repeats: "FREQ=DAILY;COUNT=3",
+  };
+  const dates = eventDates(early);
+  const entries = expandEvent(entryEvent(calendarEntry(early)), now, new Date("2027-04-01"));
+  expect(entries.map(({ start }) => start)).not.toContainEqual(dates[1]?.start);
+  expect(calendarDate(early, dates[1])).toBeUndefined();
+  expect(calendarDate(early, dates[2])).toEqual(dates[2]?.start);
+  expect(calendarDate(once, eventDates(once)[0])).toEqual(once.startDate);
+});
+
 it("links to an active occurrence and never names an exception as the one to open", () => {
   const dates = eventDates(event, { skipped: true });
   expect(calendarDate(event)).toBeUndefined();

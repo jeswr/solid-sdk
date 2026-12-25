@@ -12,10 +12,17 @@ import {
 } from "@jeswr/solid-events";
 import type { CalendarEntry } from "@/apps/calendar/state/add-to-calendar";
 
-/** A called-off date isn't in Calendar. Open the nearest active part of the series instead. */
+/** Events moves a missing local time forward. Calendar skips it under the iCalendar rule. */
+export function calendarSkips(event: Invitation, date?: EventDate): boolean {
+  if (!date || date.skipped || !repeatOf(event)) return false;
+  const clock = new Intl.DateTimeFormat("en-GB", { timeZone: event.timeZone, timeStyle: "medium" });
+  return clock.format(date.start) !== clock.format(event.startDate);
+}
+
+/** Open an active meeting, or the series itself if the selected time isn't in Calendar. */
 export function calendarDate(event: Invitation, picked?: EventDate): Date | undefined {
-  if (!picked?.skipped) return picked?.start;
-  return (nextDate(event) ?? lastDate(event))?.start;
+  const date = picked?.skipped ? (nextDate(event) ?? lastDate(event)) : picked;
+  return calendarSkips(event, date) ? undefined : date?.start;
 }
 
 /** An event as an entry in a calendar, own or as a file. */

@@ -4,6 +4,7 @@ import {
   dayDate,
   EVENT_STATUS,
   type EventData,
+  type EventDate,
   eventDates,
   type Invitation,
   type Reply,
@@ -163,6 +164,33 @@ it("shows the coming date and how the event repeats", async () => {
   expect(view.host.querySelector(".ev-repeats")).toBeNull();
   expect(view.host.textContent).toContain("Ended");
 });
+it("warns when a date moved by the clocks will be missing from Calendar", async () => {
+  const early = {
+    ...event,
+    startDate: new Date("2027-03-27T01:30Z"),
+    endDate: new Date("2027-03-27T02:30Z"),
+    repeats: "FREQ=DAILY;COUNT=3",
+  };
+  const dates = eventDates(early);
+  const view = await mount(h(EventHeader, { event: early, picked: dates[1] }));
+  expect(view.host.textContent).toContain("Calendar skips this date");
+  expect(view.host.textContent).toContain("extra date");
+  await view.render(
+    h(EventHeader, { event: { ...early, repeats: "FREQ=DAILY" }, picked: dates[1] }),
+  );
+  expect(view.host.textContent).toContain("Calendar skips this date.");
+  expect(view.host.textContent).not.toContain("extra date");
+  await view.render(h(EventHeader, { event: early, picked: dates[2] }));
+  expect(view.host.textContent).not.toContain("Calendar skips");
+  await view.render(
+    h(EventHeader, {
+      event: early,
+      picked: { ...(dates[1] as EventDate), skipped: true },
+    }),
+  );
+  expect(view.host.textContent).not.toContain("Calendar skips");
+});
+
 it("has ended only when all its dates are over", () => {
   expect(statusOf(event)).toBeUndefined();
   const twice = { ...event, repeats: "FREQ=WEEKLY;COUNT=2" };

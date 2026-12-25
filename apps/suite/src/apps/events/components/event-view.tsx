@@ -15,6 +15,7 @@ import { Badge, Button } from "@jeswr/suite-ui";
 import { CalendarDays, Globe2, MapPin, UserRound } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { AppHeading } from "@/shell/app-frame";
+import { calendarSkips } from "../lib/calendar";
 import { period } from "../lib/format";
 import { mapHref } from "../lib/links";
 import { repeatText } from "../lib/repeat-text";
@@ -99,6 +100,13 @@ export function EventHeader({
                   {repeats ?? "Only the first date is shown and added to Calendar."}
                   {repeats && !own && ". Pick a date to see it and reply."}
                 </span>
+                {calendarSkips(event, picked) && (
+                  <span className="ev-repeats">
+                    The clocks jump forward. Calendar skips this date
+                    {repeatOf(event)?.count && " and may show an extra date at the end"}. Use the
+                    time shown here.
+                  </span>
+                )}
               </span>
             ) : (
               <time dateTime={date.startDate.toISOString()}>{period(date)}</time>
