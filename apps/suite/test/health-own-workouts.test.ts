@@ -333,6 +333,7 @@ it("changes one workout of an Apple Health export, and no other of its year", as
         start: new Date(`2026-10-28T${hour}:00:00Z`),
         end: new Date(`2026-10-28T${hour}:30:00Z`),
         distance: 5000,
+        calories: undefined,
         source: "Watch",
       })),
       async (identity) => identity,
