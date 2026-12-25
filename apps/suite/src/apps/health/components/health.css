@@ -1,6 +1,7 @@
 /* AUTHORED-BY Codex GPT-6 */
 /* AUTHORED-BY Codex GPT-6.1-Sol */
 /* AUTHORED-BY Claude Opus 5.6 */
+/* AUTHORED-BY GPT-6.3 Astra */
 .hlt-page {
   font-variant-numeric: tabular-nums;
   padding: var(--space-6);
@@ -907,6 +908,12 @@
 .hlt-highlights a:hover strong {
   text-decoration: underline;
   text-underline-offset: 3px;
+}
+/* Keep the parts of a duration or blood pressure in order, on the same side as the heading. */
+.hlt-big-number,
+.hlt-today-tile .hlt-muted {
+  direction: ltr;
+  text-align: match-parent;
 }
 .hlt-big-number {
   font-size: var(--text-2xl);

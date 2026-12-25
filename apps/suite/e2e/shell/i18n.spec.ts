@@ -10,6 +10,29 @@ for (const locale of ["en-GB", "ar"])
     test.use({ locale });
     const rtl = locale === "ar";
 
+    for (const [path, selectors] of [
+      ["/money/transactions", [".mon-tx-amount .mon-amount", ".mon-ledger-bar p"]],
+      ["/health", [".hlt-big-number", ".hlt-today-tile .hlt-muted"]],
+      ["/insights", [".ins-value"]],
+      ["/photos", [".pho-memories strong"]],
+      ["/tasks/today", [".tsk-label-filter .tsk-label-chip"]],
+    ] as const)
+      test(`${path} keeps signs, counts and units with their words`, async ({ page }) => {
+        await seedDemoSession(page, { story: true });
+        await page.goto(path);
+        await expect(page.locator("html")).toHaveAttribute("dir", rtl ? "rtl" : "ltr");
+        for (const selector of selectors) {
+          const values = page.locator(selector);
+          await expect(values.first()).toBeVisible();
+          const reversed = await values.evaluateAll((nodes) =>
+            nodes
+              .filter((node) => getComputedStyle(node).direction !== "ltr")
+              .map((node) => node.textContent),
+          );
+          expect(reversed).toEqual([]);
+        }
+      });
+
     test("the first half star and the keys agree with the order of the stars", async ({ page }) => {
       await seedDemoSession(page);
       await page.goto("/media");

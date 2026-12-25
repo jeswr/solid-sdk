@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
@@ -546,7 +547,7 @@ export function Amount({
 }) {
   const positive = signed && !amount.startsWith("-") && /[1-9]/.test(amount);
   return (
-    <span className={`mon-amount ${positive ? "mon-positive" : ""}`}>
+    <span dir="ltr" className={`mon-amount ${positive ? "mon-positive" : ""}`}>
       {positive ? "+" : ""}
       {amountText(amount, currency)}
     </span>
