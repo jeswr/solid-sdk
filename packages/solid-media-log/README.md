@@ -93,13 +93,21 @@ When the WebID is foreign to Solid storage or LWS lacks optional type search,
 capability discovery; do not infer this option from arbitrary pod data.
 
 Lists are files of their own in `media/lists/`: a `log:List` (`#it`) with its `schema:ListItem`s in the
-same document. `load()` returns them as `lists`, and leaves `lists` out when they could not all be read. Items
+same document. `load()` returns them as `lists`. A file that can't be read as a list goes in `skipped` beside
+the lists that can; `listsIncomplete` says that another try may read more, and `lists` is left out when the folder
+itself could not be read. Items
 are sorted by position; equal positions are ordered by identifier. `editList(url, edits)` takes what the person did
 (`add`, `remove`, `move`, `note`, `details`, `restore`) and does it to the latest version, again if another
 device saves first, so that both changes stay. Statements by other apps in the document are kept.
 `createList` puts the one `up-next` list at `media/lists/up-next`, and joins the one that is there.
 `removeList` returns what `restoreList` puts back. `editMediaList` does the same edits to data in
-memory, for showing them before they are saved. Lists need client-chosen addresses, so LWS storage refuses them.
+memory, for showing them before they are saved. Lists need client-chosen addresses, so LWS storage refuses them;
+`load()` then says `listsUnsupported`.
+
+A write whose answer is lost is read back, and counts as done when the pod has it. Pass `createList` the same
+`attempt` when trying again, so that no second list is made. A `details` or `note` edit may carry `before`, the text
+that the person began with: if another device changed that text since, `MediaListChangedError` carries the list as it
+is now, and nothing is written.
 
 `remove(record)` deletes one entry of the media container at the ETag that was read, after checking
 that the document is a media log. Entries projected from a connector's documents (`url: null`) are
