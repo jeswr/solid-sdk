@@ -108,6 +108,21 @@ export interface CommitEffects {
   readonly onCommit?: () => void;
 }
 
+const CHECKED_AT_ONCE = 8;
+/** Do this for several at once. All begun have ended before the first that failed is thrown. */
+export async function settleTogether<T, R>(
+  items: readonly T[],
+  work: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const done: R[] = [];
+  for (let at = 0; at < items.length; at += CHECKED_AT_ONCE) {
+    const some = items.slice(at, at + CHECKED_AT_ONCE).map(work);
+    await Promise.allSettled(some);
+    done.push(...(await Promise.all(some)));
+  }
+  return done;
+}
+
 /** No access discovery, cleanup or persistence may intervene after the identity checks.
  * The step resolves only once its mutation is confirmed; ambiguous deletes keep their undo.
  */
@@ -117,18 +132,30 @@ export async function commitIrreversible<T>(
       readonly step: () => Promise<T>;
       /** Data only: the helper owns the final HTTP checks, with no hydration callbacks. */
       readonly finalIdentities?: readonly HttpIdentity[];
+      /** The target itself, asked after all the others have answered. */
+      readonly target?: HttpIdentity | undefined;
+      /** What must be asked after the target. */
+      readonly afterTarget?: readonly HttpIdentity[];
     },
 ): Promise<T> {
   for (const recheck of options.rechecks ?? []) await recheck();
   for (const check of options.identityChecks ?? []) await check();
-  for (const identity of options.finalIdentities ?? [])
-    await checkIdentity(
-      identity.http,
-      identity.url,
-      identity.etag,
-      identity.error,
-      identity.allowMissing,
-      identity.verifyHeaders,
+  // The checks of one group don't depend on each other. Asked together, each is also nearer to the
+  // write it is for than when they were asked in turn.
+  for (const group of [
+    options.finalIdentities ?? [],
+    options.target ? [options.target] : [],
+    options.afterTarget ?? [],
+  ])
+    await settleTogether(group, (identity) =>
+      checkIdentity(
+        identity.http,
+        identity.url,
+        identity.etag,
+        identity.error,
+        identity.allowMissing,
+        identity.verifyHeaders,
+      ),
     );
   const result = await options.step();
   for (const compensation of options.disarm ?? []) compensation.disarm();
@@ -194,24 +221,22 @@ export function commitHttp<T>(
         error: options.error,
       })),
       ...(options.finalIdentities ?? []),
-      ...(etag
-        ? [
-            {
-              http: options.http,
-              url: options.url,
-              etag,
-              error: options.error,
-              verifyHeaders: options.verifyHeaders,
-              ...(options.allowMissing ? { allowMissing: true } : {}),
-            },
-          ]
-        : []),
-      ...(options.resourceGuards ?? []).map((identity) => ({
-        ...identity,
-        http: options.http,
-        error: options.error,
-      })),
     ],
+    target: etag
+      ? {
+          http: options.http,
+          url: options.url,
+          etag,
+          error: options.error,
+          verifyHeaders: options.verifyHeaders,
+          ...(options.allowMissing ? { allowMissing: true } : {}),
+        }
+      : undefined,
+    afterTarget: (options.resourceGuards ?? []).map((identity) => ({
+      ...identity,
+      http: options.http,
+      error: options.error,
+    })),
     step: async () => options.response(await options.http(options.url, init)),
   });
 }

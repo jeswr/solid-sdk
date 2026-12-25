@@ -498,6 +498,7 @@ export function accessControl(
     resource: string,
     headers: Headers,
     look?: AccessLook,
+    ahead?: AccessLook,
   ): Promise<AccessState> => {
     try {
       rejectAcp(headers);
@@ -505,7 +506,8 @@ export function accessControl(
         return { status: "none", demo: true };
       const url = discover(resource, headers);
       if (!url) return { status: "unknown", cause: "ACL Link unavailable" };
-      const state = await once(look, `policy ${url}`, () => read(url));
+      const state = await ((ahead?.get(`policy ${url}`) as ReturnType<typeof read> | undefined) ??
+        once(look, `policy ${url}`, () => read(url)));
       return {
         ...state,
         own: {
@@ -518,20 +520,48 @@ export function accessControl(
       return { status: "unknown", cause };
     }
   };
+  const checkAddress = (look: AccessLook | undefined, address: string) =>
+    once(look, `item ${address}`, () => http(address, { method: "HEAD", cache: "no-store" }));
+  /**
+   * What the last walk over each address found: where its access document is, and whether it had
+   * one. It only says which reads to begin together, never what they answer: a walk that finds
+   * something else goes on from there one read at a time.
+   */
+  const walked = new Map<string, { acl?: string; own: boolean }>();
+  /** Begin at once every read that a walk from here is expected to need. */
+  const readAhead = (start: string | undefined, look: AccessLook | undefined): AccessLook => {
+    const ahead: AccessLook = new Map();
+    let address = start;
+    while (address?.startsWith(storageUrl)) {
+      const step = walked.get(address);
+      // Only the item itself may be new here. Nothing is guessed about folders not walked yet.
+      if (!step && address !== start) break;
+      ahead.set(`item ${address}`, checkAddress(look, address));
+      const acl = step?.acl;
+      if (acl)
+        ahead.set(
+          `policy ${acl}`,
+          once(look, `policy ${acl}`, () => read(acl)),
+        );
+      if (step?.own) break;
+      address = parent(address);
+    }
+    return ahead;
+  };
   const effective = async (
     resource: string,
     inherit = false,
     allowAbsent = false,
     look?: AccessLook,
   ): Promise<AccessState> => {
+    const ahead = readAhead(inherit ? parent(resource) : resource, look);
     try {
       let current: string | undefined = inherit ? parent(resource) : resource;
       let endpoint: AccessState["own"];
       while (current?.startsWith(storageUrl)) {
         const address = current;
-        const response = await once(look, `item ${address}`, () =>
-          http(address, { method: "HEAD", cache: "no-store" }),
-        );
+        const response = await ((ahead.get(`item ${address}`) as Promise<Response> | undefined) ??
+          checkAddress(look, address));
         if (!response.ok && !(allowAbsent && response.status === 404))
           throw new DriveAccessError(response.status);
         if (
@@ -539,11 +569,13 @@ export function accessControl(
           response.headers.get("x-solid-demo-access-control") !== "none" &&
           !discover(current, response.headers)
         ) {
+          walked.set(current, { own: false });
           current = parent(current);
           inherit = true;
           continue;
         }
-        const own = await snapshot(current, response.headers, look);
+        const own = await snapshot(current, response.headers, look, ahead);
+        if (own.own) walked.set(current, { acl: own.own.url, own: own.status === "known" });
         if (current === resource) endpoint = own.own;
         if (own.status === "unknown" || (own.status === "none" && own.demo)) return own;
         if (own.status === "known") {
@@ -559,6 +591,9 @@ export function accessControl(
       return { status: "unknown", cause: "Governing ACL unavailable" };
     } catch (cause) {
       return { status: "unknown", cause };
+    } finally {
+      // No read is left behind for a write, or a rollback, to race.
+      await Promise.allSettled(ahead.values());
     }
   };
   return {
@@ -765,7 +800,9 @@ export async function bindAccess(
     }
     return resolved;
   };
-  let source = await resolve(from, look);
+  const ends = from === to ? [resolve(from, look)] : [resolve(from, look), resolve(to, look)];
+  await Promise.allSettled(ends);
+  let source = await (ends[0] as (typeof ends)[number]);
   if (capturedSource) {
     if (capturedSource.status === "unknown") throw new DriveAccessError(capturedSource.cause);
     if (
@@ -777,7 +814,7 @@ export async function bindAccess(
     )
       throw new DriveAccessChangedError(["The copied ACL differs from its access binding"]);
   }
-  let destination = from === to ? source : await resolve(to, look);
+  let destination = from === to ? source : await (ends[1] as (typeof ends)[number]);
   let destinationOwn = destination.own;
   const retired = new Set<string>();
   const acceptCreation = (url: string, baseline: typeof source) => {
