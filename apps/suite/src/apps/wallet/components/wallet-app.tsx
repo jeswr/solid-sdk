@@ -20,7 +20,12 @@ function SessionWallet() {
           <WalletSidebar cards={cards} />
         </Suspense>
       }
-      search={{ placeholder: "Search your cards", action: "/wallet", scopeLabel: "in Wallet" }}
+      search={{
+        placeholder: "Search your cards",
+        action: "/wallet",
+        scopeLabel: "in Wallet",
+        suggest: true,
+      }}
     >
       <div className="wallet-page">
         {account.status === "loading" ? (
@@ -49,7 +54,7 @@ export function WalletApp() {
     <AppSessionGuard>
       <PodSessionProvider>
         <SessionWallet />
-        <Toaster position="bottom-center" />
+        <Toaster />
       </PodSessionProvider>
     </AppSessionGuard>
   );

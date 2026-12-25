@@ -95,10 +95,15 @@ export function DropZoneOverlay({
     window.addEventListener("keydown", onEscape);
     window.addEventListener("dragend", clear);
     window.addEventListener("blur", clear);
+    // A pointer that moves normally has ended its drag, perhaps unseen: React repeats a "dragenter"
+    // from before hydration once it is ready, which can be after the drop. Should a browser send a
+    // move during a drag, the next "dragover" brings the overlay back.
+    window.addEventListener("pointermove", clear);
     return () => {
       window.removeEventListener("keydown", onEscape);
       window.removeEventListener("dragend", clear);
       window.removeEventListener("blur", clear);
+      window.removeEventListener("pointermove", clear);
     };
   }, [dragging, reading]);
   async function accept(read: (signal: AbortSignal) => Promise<DroppedFiles> | DroppedFiles) {

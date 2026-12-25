@@ -43,12 +43,8 @@
 }
 .hlt-sidebar :where(nav) a {
   display: flex;
-  gap: var(--space-3);
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-md);
   text-decoration: none;
   color: var(--foreground);
-  min-height: 40px;
 }
 .hlt-sidebar :where(nav) a:hover {
   background: var(--surface-2);
@@ -538,7 +534,6 @@
 @media (pointer: coarse) {
   .hlt-form input,
   .hlt-form select,
-  .hlt-sidebar :where(nav) a,
   .hlt-text-button {
     min-height: 44px;
   }
@@ -1165,11 +1160,6 @@
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
-.hlt-sidebar :where(nav) a {
-  min-height: 36px;
-  align-items: center;
-  padding-block: var(--space-1);
-}
 .hlt-sidebar :where(nav) a[aria-current="true"] {
   font-weight: 600;
 }
@@ -1555,7 +1545,6 @@ section > .hlt-records {
   }
 }
 @media (pointer: coarse) {
-  .hlt-sidebar :where(nav) a,
   .hlt-nav-more > summary,
   .hlt-filters > button,
   .hlt-again button,

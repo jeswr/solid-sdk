@@ -729,8 +729,8 @@ export function ImportScreen() {
               {rows.filter((row) => row.duplicate).length} possible duplicates
             </p>
             <p className="mon-hint">
-              Possible duplicates are excluded by default. Review categories before importing into{" "}
-              {account?.label}.
+              {rows.some((row) => row.duplicate) && "Possible duplicates are excluded by default. "}
+              Review categories before importing into {account?.label}.
             </p>
             {readFrom.length > 0 && !recover && (
               <p className="mon-hint mon-read-from">

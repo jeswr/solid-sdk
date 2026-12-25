@@ -11,6 +11,7 @@ import {
   screen,
   waitFor,
 } from "../../../packages/suite-ui/node_modules/@testing-library/react";
+import { plainFileHref } from "../src/apps/drive/lib/files/urls";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { accessRequestProps } from "../src/shell/share";
 import { WacSharingAdapter } from "../src/shell/share/wac-adapter";
@@ -108,4 +109,15 @@ it("lets go of a half-made grant and stays on the page", async () => {
   expect(await screen.findByRole("alert")).toBeTruthy();
   expect(revoke).toHaveBeenCalledOnce();
   expect(failure.recover).not.toHaveBeenCalled();
+});
+
+it("hands a file that isn't a document back to Drive, as the file it is", () => {
+  const link = () => screen.queryByRole("link", { name: "Open in Drive" })?.getAttribute("href");
+  show({}, new Error("Not a document"));
+  expect(link()).toBe(plainFileHref(resource));
+  for (const error of [forbidden(), Object.assign(new Error("Gone"), { status: 404 })]) {
+    cleanup();
+    show({}, error);
+    expect(link()).toBeUndefined();
+  }
 });

@@ -54,6 +54,22 @@ export interface PermissionLine {
   /** Labels separate grants on a folder's own resource and member scopes. */
   folderScope?: "resource" | "members";
   inherited: boolean;
+  /** The one thing all of `resources` belong to, when several places hold it (`joined.ts`). */
+  item?: PermissionItem;
+}
+/**
+ * A document with its folder of edits, pictures and comments; `parts`, that folder without the
+ * document; or a chat room.
+ */
+export interface PermissionItem {
+  kind: "document" | "parts" | "room";
+  /** The document's or the room's address. */
+  url: string;
+  name?: string;
+  /** Follows the room's member list, so it is taken away in Chat. */
+  inChat?: true;
+  /** The check stopped early or couldn't read part of it, so this access may include more than was found. */
+  unsure?: true;
 }
 export interface AgentRow {
   members?: string[];
@@ -74,7 +90,15 @@ export interface PermissionsSnapshot {
   unchecked?: string[];
   /** The access records folder isn't proven owner-only, so its records were not used. */
   recordsUntrusted?: boolean;
-  summary: { apps: number; people: number; publicItems: number };
+  summary: {
+    apps: number;
+    people: number;
+    publicItems: number;
+    /** How many of `publicItems` every account has public, such as the profile (`set-up.ts`). */
+    publicSetUp?: number;
+    /** Anyone can read the account's profile. */
+    publicProfile?: true;
+  };
 }
 export interface GrantRecord {
   created?: string;

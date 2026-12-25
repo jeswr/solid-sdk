@@ -75,6 +75,11 @@ export function hostOf(url: string): string {
   }
 }
 
+/** Someone's email address, typed where an account ID (a web address) goes. */
+export function isEmail(value: string): boolean {
+  return /^[^\s@/:]+@[^\s@/:]+$/u.test(value);
+}
+
 export function signUpTarget(providers: readonly SignInProvider[]): string | undefined {
   for (const provider of providers) {
     const target = safeHref(provider.signUpUrl);

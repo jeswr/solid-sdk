@@ -78,3 +78,13 @@ export const walkthroughSteps: readonly WalkthroughStep[] = [
     destinations: [{ label: "Give feedback", href: "/feedback" }],
   },
 ];
+
+/** The untried step for the page that is open, or else the first untried one; and what follows. */
+export function stepsFor(pathname: string, done: readonly string[]) {
+  const remaining = walkthroughSteps.filter((step) => !done.includes(step.id));
+  const open = remaining.findIndex((step) =>
+    step.destinations.some(({ href }) => pathname === href || pathname.startsWith(`${href}/`)),
+  );
+  const index = Math.max(open, 0);
+  return { current: remaining[index], next: remaining[index + 1] ?? remaining[index - 1] };
+}

@@ -8,10 +8,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   connection: "online",
+  account: undefined as object | undefined,
   seed: vi.fn().mockResolvedValue(undefined),
   load: vi.fn().mockResolvedValue([]),
 }));
 vi.mock("@/shell/sync/connection-state", () => ({ useConnectionState: () => mocks.connection }));
+vi.mock("@/shell/session/accounts-context", () => ({
+  useOptionalAccounts: () => mocks.account && { active: mocks.account },
+}));
 vi.mock("../src/apps/insights/demo/sample", () => ({ ensureSample: mocks.seed }));
 vi.mock("../src/apps/insights/lib/sources", () => ({ loadSources: mocks.load }));
 
@@ -25,6 +29,7 @@ afterEach(async () => {
   root = undefined;
   vi.useRealTimers();
   mocks.connection = "online";
+  mocks.account = undefined;
   vi.clearAllMocks();
 });
 describe("Insights provider", () => {
@@ -136,6 +141,11 @@ describe("Insights provider", () => {
     await look();
     expect(mocks.load).toHaveBeenCalledTimes(1);
     vi.setSystemTime(new Date("2026-11-12T08:00:00Z"));
+    // A page in the background waits until someone looks at it.
+    const visible = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    await look();
+    expect(mocks.load).toHaveBeenCalledTimes(1);
+    visible.mockRestore();
     await look();
     expect(mocks.load).toHaveBeenCalledTimes(2);
     await look();
@@ -185,6 +195,47 @@ describe("Insights provider", () => {
     await told(null);
     expect(host.textContent).toBe("found");
     expect(mocks.load).toHaveBeenCalledTimes(1);
+  });
+  it("shows an account what it read last when it comes back, and no other account", async () => {
+    const session = {
+      mode: "demo",
+      storageUrl: "https://a.test/",
+      webId: "https://a.test/#me",
+      displayName: "Fictional",
+      fetch: vi.fn(),
+      reset: async () => {},
+      subscribe: () => () => {},
+    } satisfies PodSession;
+    const Child = () => <p>{useInsights().status}</p>;
+    const visit = async () => {
+      if (root) await act(async () => root?.unmount());
+      const host = document.createElement("div");
+      root = createRoot(host);
+      await act(async () =>
+        root?.render(
+          <InsightsProvider session={{ ...session }}>
+            <Child />
+          </InsightsProvider>,
+        ),
+      );
+      return host.textContent;
+    };
+    const alice = {};
+    mocks.account = alice;
+    expect(await visit()).toBe("ready");
+    // From here nothing answers, so only what is kept can be shown.
+    mocks.load.mockReturnValue(new Promise(() => {}));
+    expect(await visit()).toBe("ready");
+    mocks.account = {};
+    expect(await visit()).toBe("loading");
+    mocks.account = alice;
+    expect(await visit()).toBe("ready");
+    const zone = vi
+      .spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions")
+      .mockReturnValue({ timeZone: "Pacific/Auckland" } as Intl.ResolvedDateTimeFormatOptions);
+    expect(await visit()).toBe("loading");
+    zone.mockRestore();
+    mocks.load.mockResolvedValue([]);
   });
   it("requires a provider", () => {
     function Invalid() {

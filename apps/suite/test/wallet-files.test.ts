@@ -174,6 +174,48 @@ it("finishes a delete whose answer is lost: the card has gone, so its photo goes
   expect(failed).not.toHaveBeenCalled();
   expect(kept).not.toHaveBeenCalled();
 });
+// It came back into the list as "couldn't save", though it had gone as asked.
+it.each([
+  404, 412,
+])("takes a card deleted on another device first as deleted (%s)", async (status) => {
+  let elsewhere = false;
+  answer = (method, url) => {
+    if (url !== card.url) return undefined;
+    elsewhere ||= method === "DELETE";
+    if (method === "DELETE") return new Response(null, { status });
+    return elsewhere ? new Response(null, { status: 404 }) : undefined;
+  };
+  state.remove(card);
+  state.dispose();
+  await vi.waitFor(() => expect(deletes()).toContain(`DELETE ${card.url}`));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(failed).not.toHaveBeenCalled();
+});
+it("keeps a card that another device changed, and its photo", async () => {
+  answer = (method, url) =>
+    method === "DELETE" && url === card.url ? new Response(null, { status: 412 }) : undefined;
+  state.remove(card);
+  state.dispose();
+  await vi.waitFor(() => expect(failed).toHaveBeenCalledOnce());
+  expect(await exists(card.file)).toBe(true);
+});
+it("deletes a photo that several cards share only when the last of them goes", async () => {
+  const { repository } = await openWallet(session);
+  const twin = await repository.save({ ...card, name: "Twin" });
+  await state.refresh();
+  vi.useFakeTimers();
+  state.remove(card);
+  const undo = state.remove(twin);
+  undo();
+  await vi.advanceTimersByTimeAsync(9_000);
+  vi.useRealTimers();
+  await vi.waitFor(async () => expect(await exists(card.url)).toBe(false));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(await exists(card.file)).toBe(true);
+  state.remove(twin);
+  state.dispose();
+  await gone(card.file);
+});
 it("checks again with the next load when the connection stays away after a delete", async () => {
   vi.useFakeTimers();
   let away = false;

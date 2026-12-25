@@ -29,10 +29,10 @@
   "apps/pod-manager/src/lib/forms/subject-edit.ts": {
     "rdf-factory": 2
   },
-  "apps/pod-migrator/src/engine/executor.ts": {
+  "apps/pod-migrator/src/engine/isomorphism.ts": {
     "rdf-factory": 1
   },
-  "apps/pod-migrator/src/engine/isomorphism.ts": {
+  "apps/pod-migrator/src/engine/rewrite.ts": {
     "rdf-factory": 1
   },
   "apps/suite/src/apps/chat/lib/model/io.ts": {

@@ -291,7 +291,9 @@ describe("undoing a merge", () => {
     const merged = await merge("out");
     await deleteTransaction(client, await stored("dec"));
     expect(await undoMerge(client, merged)).toEqual(ALL_BACK);
-    expect((await allTransactions(client)).some(({ id }) => id.endsWith("#dec"))).toBe(false);
+    expect((await allTransactions(client)).some(({ id }) => id.split("#")[1] === "dec")).toBe(
+      false,
+    );
   });
 
   it("takes back only the parts that moved, also when one of the same amount went elsewhere", async () => {

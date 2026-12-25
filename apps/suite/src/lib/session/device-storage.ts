@@ -13,6 +13,8 @@
  */
 import { CALENDAR_CACHE_PREFIX } from "@/apps/calendar/state/offline-cache";
 import { CONTACTS_CACHE_PREFIX, CONTACTS_OUTBOX_PREFIX } from "@/apps/contacts/state/offline-cache";
+import { GET_STARTED_PREFIX } from "@/apps/home/state/get-started";
+import { HOME_TODAY_PREFIX } from "@/apps/home/state/today-copy";
 import {
   CAPTURE_QUEUE_PREFIX,
   CHANGE_QUEUE_PREFIX,
@@ -173,6 +175,13 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
   },
   {
     prefix: WALLET_CACHE_PREFIX,
+    owns: byWebId,
+    shared: "storage",
+    atSignOut: "delete",
+    copy: "offline",
+  },
+  {
+    prefix: HOME_TODAY_PREFIX,
     owns: byWebId,
     shared: "storage",
     atSignOut: "delete",
@@ -368,6 +377,7 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
       ["suite.tasks.shared:", byEncodedWebId, "projects opened from a link"],
       ["suite.places.map-images.v1:", byEncodedWebId, "whether the map may load images"],
       ["suite.shared.hidden:", byEncodedWebId, "shared items hidden from lists"],
+      ["suite.shared.inbox-offer:", byEncodedWebId, "that the offer of an inbox was dismissed"],
       ["solid-suite:contacts:starred:", byWebId, "starred contacts, kept only on this device"],
       ["solid-suite:contacts:not-duplicates:", byWebId, "duplicate suggestions turned down"],
       ["solid-suite:contacts:usage:", byWebId, "the order of frequent contacts"],
@@ -387,6 +397,7 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
       ["suite.connectors.v2:", byJson, "what was imported, so an import never repeats it"],
       ["suite.app-folder.kept:", byJson, "folders the person chose to keep sharing"],
       ["suite.private-container.seal-pending:", byJson, "folders still to be made private"],
+      [GET_STARTED_PREFIX, byWebId, "that Home's first steps were dismissed"],
       ["agent.lastRead:", byWebId, "how far each conversation was read"],
       ["agent.archived:", byWebId, "messages archived"],
       ["suite.insights.off.", byWebId, "apps that Insights was told not to read"],

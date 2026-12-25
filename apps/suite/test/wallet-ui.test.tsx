@@ -5,6 +5,7 @@
 // @vitest-environment jsdom
 import { type WalletRecord, WalletUnsupportedError } from "@jeswr/solid-wallet";
 import { Toaster } from "@jeswr/suite-ui";
+import { strToU8, zipSync } from "fflate";
 import { act, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -289,7 +290,7 @@ it("asks before a half-filled card is lost, and says when one was added", async 
   close.mockImplementation(() => expect(leavingNeedsWarning()).toBe(false));
   await press("Add to wallet");
   expect(close).toHaveBeenCalledTimes(2);
-  expect(added).toHaveBeenCalledExactlyOnceWith(saved);
+  expect(added).toHaveBeenCalledExactlyOnceWith([saved]);
 });
 it("offers to open the card that was just added", async () => {
   state.repository.save = vi.fn(async () => passport);
@@ -1253,4 +1254,369 @@ it("shows a number of thirteen digits or more small enough for one line", async 
   expect(await long("2633 0055 5019 5")).toBe("true");
   expect(await long("2633005550195")).toBe("true");
   expect(await long("DEMO-GYM-108")).toBe("false");
+});
+
+const passBytes = (pass: Record<string, unknown>) =>
+  zipSync({ "pass.json": strToU8(JSON.stringify(pass)) });
+const concert = (name: string, more: Record<string, unknown> = {}) => ({
+  organizationName: "Meadow Hall",
+  relevantDate: "2099-05-04T19:30+01:00",
+  eventTicket: { primaryFields: [{ key: "event", label: "Event", value: name }] },
+  barcodes: [{ format: "PKBarcodeFormatQR", message: `T-${name}` }],
+  ...more,
+});
+const passFile = (bytes: Uint8Array, name = "tickets.pkpass") =>
+  new File([bytes as BlobPart], name);
+const passInput = () =>
+  document.querySelector<HTMLInputElement>(".wallet-pass-file input") as HTMLInputElement;
+const choosePass = (file: File) =>
+  act(async () => {
+    const input = passInput();
+    Object.defineProperty(input, "files", { configurable: true, value: [file] });
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+const keepsWhatIsSaved = () => {
+  let count = 0;
+  const save = vi.fn(async (data: Record<string, unknown>) => ({
+    ...data,
+    url: `https://pod.example/wallet/new-${++count}.ttl`,
+    etag: '"v1"',
+  }));
+  state.repository.save = save as unknown as WalletState["repository"]["save"];
+  return save;
+};
+const drop = (type: string, file: File | undefined, more: Record<string, unknown> = {}) =>
+  act(async () => {
+    const event = new Event(type, { bubbles: true, cancelable: true });
+    Object.assign(event, {
+      dataTransfer: { types: ["Files"], files: file ? [file] : [] },
+      ...more,
+    });
+    document.body.dispatchEvent(event);
+  });
+
+it("fills a ticket in from its pass file, to look over before it is added", async () => {
+  serveZxing();
+  const save = keepsWhatIsSaved();
+  await act(async () => root.render(<Page />));
+  await press("New card");
+  await choosePass(passFile(strToU8("not a pass")));
+  await says("This isn't a pass file Wallet can read");
+  await choosePass(passFile(passBytes(concert("Lark Quartet", { voided: true }))));
+  await says("Filled in from the pass. Look it over, then add it.");
+  expect(document.body.textContent).toContain("Whoever issued this pass has cancelled it.");
+  expect(field("Name for this card").value).toBe("Lark Quartet");
+  expect(field("Date").value).toBe("2099-05-04");
+  expect(field("With").value).toBe("Meadow Hall");
+  // Nothing typed yet, so closing asks nothing.
+  expect(leavingNeedsWarning()).toBe(false);
+  await fill("Name for this card", "Quartet with Bo");
+  expect(leavingNeedsWarning()).toBe(true);
+  await press("Add to wallet");
+  await says("Added “Quartet with Bo”");
+  expect(savedCard(save)).toMatchObject({
+    kind: "ticket",
+    code: "qrCode:T-Lark Quartet",
+    notes: "Time: 19:30",
+  });
+});
+it("adds the passes chosen from a file of several, and carries on where a save failed", async () => {
+  const save = keepsWhatIsSaved();
+  await act(async () => root.render(<Page />));
+  await act(async () => {
+    await state.save({ ...passport, name: "Kept", code: "qrCode:T-Two" } as never);
+  });
+  save.mockClear();
+  await press("New card");
+  await choosePass(
+    passFile(
+      zipSync({
+        "a.pkpass": passBytes(concert("One")),
+        "b.pkpass": passBytes(concert("Two")),
+        "c.pkpass": passBytes(concert("Three", { barcodes: [{ format: "Odd", message: "x" }] })),
+        "d.pkpass": passBytes(concert("Four")),
+      }),
+      "all.pkpasses",
+    ),
+  );
+  await says("Add these passes");
+  const boxes = () => [...document.querySelectorAll<HTMLInputElement>(".wallet-passes input")];
+  expect(boxes().map((box) => box.checked)).toEqual([true, false, true, true]);
+  expect(document.body.textContent).toContain("“Kept” in your wallet already has this code.");
+  expect(document.body.textContent).toContain("Wallet couldn't copy the code on this pass");
+  await act(async () => boxes()[3]?.click());
+  await act(async () => boxes()[1]?.click());
+  await act(async () => boxes()[1]?.click());
+  save.mockImplementationOnce(async (data) => ({
+    ...data,
+    url: "https://pod.example/1",
+    etag: "1",
+  }));
+  save.mockRejectedValueOnce(new Error("offline"));
+  await press("Add 2 cards");
+  await says("Added 1 so far. Couldn't save the rest.");
+  expect(boxes()[0]?.disabled).toBe(true);
+  await press("Add 1 card");
+  await says("Added 2 cards");
+  expect(save.mock.calls.map(([data]) => data.name)).toEqual(["One", "Three", "Three"]);
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+});
+it("takes a pass dropped on the page, and says so when it is something else", async () => {
+  serveZxing();
+  await act(async () => root.render(<Page />));
+  await drop("dragover", undefined);
+  expect(document.querySelector(".wallet-drop")).not.toBeNull();
+  await drop("dragleave", undefined, { relatedTarget: document.body });
+  expect(document.querySelector(".wallet-drop")).not.toBeNull();
+  await drop("dragleave", undefined, { relatedTarget: null });
+  expect(document.querySelector(".wallet-drop")).toBeNull();
+  await drop("drop", new File(["x"], "photo.png"));
+  await says("Only pass files (.pkpass) can be dropped here.");
+  await drop("drop", passFile(passBytes(concert("Lark Quartet"))));
+  await says("Filled in from the pass.");
+  expect(field("Name for this card").value).toBe("Lark Quartet");
+  await press("Cancel");
+  await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+  // The next new card starts empty.
+  await press("New card");
+  await says("What would you like to add?");
+  expect(document.body.textContent).not.toContain("Filled in from the pass.");
+});
+it("offers a pass file first in an empty wallet", async () => {
+  serveZxing();
+  state.repository.list = vi.fn(async () => []);
+  await state.refresh();
+  await act(async () => root.render(<Page />));
+  await choosePass(passFile(passBytes(concert("Lark Quartet"))));
+  await says("Filled in from the pass.");
+});
+it("fills a ticket in from a scanned boarding pass, and leaves what was typed", async () => {
+  serveZxing();
+  await act(async () => root.render(<ItemForm type={ofType("ticket")} close={vi.fn()} />));
+  await fill("Name for this card", "Lisbon with Bo");
+  const code = `pdf417:M1${"WILDER/ALICE MRS".padEnd(20)}EQX7RTP LHRLISEX 0204 018Y012A0042 100`;
+  await choosePhoto("From a photo", { state: "found", code });
+  expect(document.body.textContent).toContain("added, and what it says filled in below.");
+  expect(field("Name for this card").value).toBe("Lisbon with Bo");
+  expect(field("Booking reference").value).toBe("QX7RTP");
+  expect(field("Name on the card").value).toBe("Alice Wilder");
+  expect(field("Date").value).toMatch(/-01-18$/);
+  expect(field("Notes").value).toBe("Flight: EX 204\nSeat: 12A");
+});
+it("takes back each of several deletes, the latest first by keyboard", async () => {
+  state.repository.list = vi.fn(async () => [item, passport]);
+  await state.refresh();
+  await act(async () => root.render(<Page />));
+  for (const { name } of [item, passport]) {
+    await press(name);
+    await press("Delete");
+    await says(`Deleted “${name}”`);
+  }
+  expect(document.body.textContent).toContain(`Deleted “${item.name}”`);
+  const undo = () =>
+    act(async () =>
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true }),
+      ),
+    );
+  await undo();
+  expect(state.getSnapshot().items).toEqual([passport]);
+  await vi.waitFor(() =>
+    expect(document.body.textContent).not.toContain(`Deleted “${passport.name}”`),
+  );
+  await undo();
+  expect(state.getSnapshot().items).toEqual([passport, item]);
+  await vi.waitFor(() => expect(document.body.textContent).not.toContain("Deleted “"));
+});
+
+it("keeps what is typed while a photo is still being looked through", async () => {
+  serveZxing();
+  await act(async () => root.render(<ItemForm type={ofType("ticket")} close={vi.fn()} />));
+  let answer = (_found: Found) => {};
+  vi.mocked(readCode).mockReturnValueOnce(
+    new Promise((resolve) => {
+      answer = resolve;
+    }),
+  );
+  await choosePhoto("From a photo", { state: "none" });
+  await fill("Booking reference", "MINE");
+  const code = `pdf417:M1${"WILDER/ALICE".padEnd(20)}EQX7RTP LHRLISEX 0204 018Y012A0042 100`;
+  await act(async () => answer({ state: "found", code }));
+  expect(field("Booking reference").value).toBe("MINE");
+  expect(field("Name on the card").value).toBe("Alice Wilder");
+});
+it("lists a pass whose day doesn't exist without one, and offers no kind while it reads", async () => {
+  await act(async () => root.render(<Page />));
+  await press("New card");
+  const odd = { relevantDate: "2026-02-30T10:00Z" };
+  const reading = choosePass(
+    passFile(
+      zipSync({
+        "a.pkpass": passBytes(concert("One", odd)),
+        "b.pkpass": passBytes(concert("Two")),
+      }),
+      "all.pkpasses",
+    ),
+  );
+  expect(button("PassportNumber, country and expiry").disabled).toBe(true);
+  await reading;
+  await says("Add these passes");
+  expect(document.querySelectorAll(".wallet-passes li")[0]?.textContent).toBe("One");
+});
+it("still says what was added when Back closes the list during the save", async () => {
+  const save = keepsWhatIsSaved();
+  await act(async () => root.render(<Page />));
+  await press("New card");
+  await choosePass(
+    passFile(
+      zipSync({ "a.pkpass": passBytes(concert("One")), "b.pkpass": passBytes(concert("Two")) }),
+      "all.pkpasses",
+    ),
+  );
+  await says("Add these passes");
+  let land = () => {};
+  save.mockImplementationOnce(
+    (data) =>
+      new Promise((resolve) => {
+        land = () => resolve({ ...data, url: "https://pod.example/1.ttl", etag: "1" });
+      }),
+  );
+  await press("Add 2 cards");
+  await act(async () => window.history.back());
+  await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+  await act(async () => land());
+  await says("Added 2 cards");
+});
+it("never lets the browser leave for a file dropped while a form is open", async () => {
+  await act(async () => root.render(<Page />));
+  await press("New card");
+  const dropped = new Event("drop", { bubbles: true, cancelable: true });
+  Object.assign(dropped, { dataTransfer: { types: ["Files"], files: [] } });
+  document.body.dispatchEvent(dropped);
+  expect(dropped.defaultPrevented).toBe(true);
+  // The box for a pass file takes one by itself.
+  const onBox = new Event("drop", { bubbles: true, cancelable: true });
+  Object.assign(onBox, { dataTransfer: { types: ["Files"], files: [] } });
+  passInput().dispatchEvent(onBox);
+  expect(onBox.defaultPrevented).toBe(false);
+});
+
+// A button's tooltip measures itself, which jsdom can't.
+const tooltips = () =>
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+const rows = () =>
+  [...document.querySelectorAll(".wallet-arrange li b")].map((element) => element.textContent);
+const three = ["Alpha", "Beta", "Gamma"].map((name) =>
+  cardOf(name, { name, kind: "membership", identifier: undefined }),
+);
+it("puts the cards in the order their owner wants, and keeps the keyboard on the card", async () => {
+  tooltips();
+  await holding(...three, cardOf("z", { name: "Zeta", kind: "ticket", favourite: true }));
+  const arrange = vi.spyOn(state, "arrange").mockResolvedValue();
+  await press("Arrange");
+  expect(rows()).toEqual(["Zeta", "Alpha", "Beta", "Gamma"]);
+  await press("Move Gamma up");
+  expect(rows()).toEqual(["Zeta", "Alpha", "Gamma", "Beta"]);
+  expect(document.activeElement).toBe(button("Move Gamma up"));
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Gamma, 2 of 3");
+  // Never above a favourite.
+  await press("Move Gamma to the top");
+  await press("Move Gamma up");
+  expect(rows()).toEqual(["Zeta", "Gamma", "Alpha", "Beta"]);
+  await press("Move Gamma down");
+  await press("Move Gamma to the top");
+  await press("Save order");
+  expect(
+    arrange.mock.calls[0]?.[0].map(({ item: { name }, position }) => [name, position]),
+  ).toEqual([
+    ["Gamma", 1],
+    ["Alpha", 2],
+    ["Beta", 3],
+  ]);
+  await vi.waitFor(() => expect(focused()?.trim()).toBe("Arrange"));
+});
+it("goes back to the usual order, and saves nothing on Cancel", async () => {
+  tooltips();
+  await holding(...three.map((entry, index) => ({ ...entry, position: 3 - index })));
+  expect(listed()).toEqual(["Gamma", "Beta", "Alpha"]);
+  const arrange = vi.spyOn(state, "arrange").mockResolvedValue();
+  await press("Arrange");
+  await press("Back to the usual order");
+  expect(rows()).toEqual(["Alpha", "Beta", "Gamma"]);
+  expect(() => button("Back to the usual order")).toThrow();
+  await press("Cancel");
+  expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain(
+    "Discard this order?",
+  );
+  expect(leavingNeedsWarning()).toBe(true);
+  await press("Discard");
+  await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+  expect(arrange).not.toHaveBeenCalled();
+});
+it("offers no order of one card, or of a part of them", async () => {
+  await holding(three[0] as WalletRecord);
+  expect(() => button("Arrange")).toThrow();
+  await holding(...three, passport);
+  expect(button("Arrange")).toBeTruthy();
+  await act(async () => window.history.replaceState(null, "", "/wallet?q=Alpha"));
+  expect(() => button("Arrange")).toThrow();
+});
+it("keeps a card's place when the card is edited", async () => {
+  const placed = { ...passport, position: 4 };
+  const save = vi.spyOn(state, "save").mockResolvedValue(placed);
+  await act(async () => root.render(<ItemForm item={placed} close={vi.fn()} />));
+  await fill("Notes", "Changed");
+  await press("Save changes");
+  expect(save.mock.calls[0]?.[0]).toMatchObject({ notes: "Changed", position: 4 });
+});
+it("offers a ticket to Calendar, and no card that isn't for one day", async () => {
+  await holding(
+    cardOf("t", { name: "Play", kind: "ticket", expires: day(3) }),
+    cardOf("gym", { name: "Gym", kind: "membership", identifier: "GYM108" }),
+  );
+  await press("Play");
+  expect(button("Add to calendar")).toBeTruthy();
+  await press("Close");
+  await press("Gym");
+  expect(() => button("Add to calendar")).toThrow();
+});
+// Each drag left its listeners behind when a second finger took another card.
+it("moves one card at a time, with the pointer that took it", async () => {
+  tooltips();
+  await holding(...three);
+  await press("Arrange");
+  const list = document.querySelectorAll<HTMLElement>(".wallet-arrange li");
+  list.forEach((row, index) => {
+    row.getBoundingClientRect = () => ({ top: index * 50, height: 50 }) as DOMRect;
+  });
+  const point = (target: EventTarget, type: string, pointerId: number, clientY = 0) =>
+    act(async () => {
+      const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientY, button: 0 });
+      target.dispatchEvent(Object.assign(event, { pointerId }));
+    });
+  const grip = (index: number) => list[index]?.querySelector(".wallet-grip") as Element;
+  await point(grip(0), "pointerdown", 1, 25);
+  await point(grip(2), "pointerdown", 2, 125);
+  await point(window, "pointermove", 2, 0);
+  await point(window, "pointerup", 2, 0);
+  expect(rows()).toEqual(["Alpha", "Beta", "Gamma"]);
+  await point(window, "pointermove", 1, 90);
+  expect(list[0]?.style.order).toBe("1");
+  await point(window, "pointerup", 1, 90);
+  expect(rows()).toEqual(["Beta", "Alpha", "Gamma"]);
+  // A call or a gesture of the phone takes the finger away: nothing moves.
+  await point(grip(0), "pointerdown", 3, 25);
+  await point(window, "pointermove", 3, 140);
+  await point(window, "pointercancel", 3, 140);
+  await point(window, "pointermove", 3, 140);
+  await point(window, "pointerup", 3, 140);
+  expect(rows()).toEqual(["Beta", "Alpha", "Gamma"]);
+  expect(document.querySelector("[data-dragged]")).toBeNull();
 });

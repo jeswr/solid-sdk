@@ -224,6 +224,13 @@ async function detectArchive(file: ImportFile, signal?: AbortSignal): Promise<Ex
     };
   if (usable.every(({ name }) => /\.(?:jpe?g|png|heic|avif|webp|gif)$/i.test(name)))
     return { kind: "elsewhere", app: "photos" };
+  // Google Calendar, for one, downloads a ZIP with a file for each calendar.
+  if (usable.length && usable.every(({ name }) => /\.ics$/i.test(name)))
+    return { kind: "elsewhere", app: "calendar" };
+  if (usable.length && usable.every(({ name }) => /\.vcf$/i.test(name)))
+    return { kind: "elsewhere", app: "contacts" };
+  if (usable.length && usable.every(({ name }) => /\.mbox$/i.test(name)))
+    return { kind: "elsewhere", app: "mail" };
   return { kind: "unknown", reason: "archive-unrecognised" };
 }
 

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { calendarCacheKey } from "../src/apps/calendar/state/offline-cache";
 import { contactsCacheKey } from "../src/apps/contacts/state/offline-cache";
+import { HOME_TODAY_PREFIX, readTodayCopy, saveTodayCopy } from "../src/apps/home/state/today-copy";
 import { CACHE_PREFIX as TASKS_CACHE_PREFIX } from "../src/apps/tasks/state/offline-cache-key";
 import { walletCacheKey } from "../src/apps/wallet/state/offline-cache-key";
 import {
@@ -28,6 +29,8 @@ import {
 import { closeOpenCopies, registerOpenCopy } from "../src/lib/session/open-copies";
 import { clearSavedCopies } from "../src/shell/lib/settings-offline";
 
+const todayKey = (webId: string, storageUrl: string) =>
+  `${HOME_TODAY_PREFIX}${webId}\u0000${storageUrl}`;
 const alice = {
   id: "solid:alice",
   kind: "solid" as const,
@@ -214,7 +217,7 @@ describe("purging and counting", () => {
   it("removes the copies of the storage that is signed out of, not of the person's other one", () => {
     const second = "https://second.example/";
     const copies = (storageUrl: string) =>
-      [walletCacheKey, contactsCacheKey, calendarCacheKey].map((key) =>
+      [walletCacheKey, contactsCacheKey, calendarCacheKey, todayKey].map((key) =>
         key(alice.webId, storageUrl),
       );
     for (const key of [...copies(alice.storageUrl), ...copies(second)])
@@ -238,8 +241,11 @@ describe("purging and counting", () => {
     const tasks = `${TASKS_CACHE_PREFIX}${alice.webId}\u0000${alice.storageUrl}`;
     for (const key of [wallet, other, tasks, walletCacheKey(bob.webId, bob.storageUrl)])
       localStorage.setItem(key, "{}");
+    const today = todayKey(alice.webId, alice.storageUrl);
+    localStorage.setItem(today, "{}");
     clearOfflineCopies(alice, localStorage);
     expect(Object.keys(localStorage)).not.toContain(wallet);
+    expect(Object.keys(localStorage)).not.toContain(today);
     expect(localStorage.length).toBe(3);
     localStorage.setItem(wallet, "{}");
     clearCopiedKeys([alice.webId], localStorage);
@@ -358,6 +364,17 @@ describe("purging and counting", () => {
     localStorage.setItem(key, JSON.stringify({ sealed: { a: [{ who, direct: false }] } }));
     purgeDeviceKeys(alice, [], [localStorage]);
     expect(localStorage.getItem(key)).toBeNull();
+  });
+
+  it("deletes Home's saved day at sign-out and with Clear saved copies", () => {
+    const lists = { events: [], tasks: [], partial: false, savedAt: 1 };
+    saveTodayCopy(alice, lists);
+    saveTodayCopy(bob, lists);
+    purgeDeviceKeys(alice, [bob], [localStorage]);
+    expect(readTodayCopy(alice)).toBeUndefined();
+    expect(readTodayCopy(bob)).toEqual(lists);
+    clearCopiedKeys([bob.webId], localStorage);
+    expect(readTodayCopy(bob)).toBeUndefined();
   });
 
   it("clears saved copies only of the given WebIDs, and no drafts", () => {

@@ -13,7 +13,9 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { revalidated } from "@/lib/session/revalidate";
 import { onBlockedListChange } from "../../lib/chat-blocked";
+import { shellPodFetch } from "../../lib/session/use-shell-pod-cache";
 import type { AccessDecider, NotificationSource } from "../lib/notifications-model";
 import { startNotificationUpdates } from "../lib/notifications-scheduler";
 import type { Preferences } from "../lib/settings-preferences";
@@ -52,7 +54,7 @@ type AccountPodSource = {
 
 /** AUTHORED-BY Claude Opus 5.5: never sends the session's cookies or credentials. */
 const credentialFreeFetch: typeof globalThis.fetch = (input, init) =>
-  globalThis.fetch(input, { ...init, credentials: "omit" });
+  globalThis.fetch(input, { ...revalidated(input, init), credentials: "omit" });
 
 /** Only this producer remounts on session changes; editors below the provider keep their state. */
 function PodNotificationSource({
@@ -81,7 +83,8 @@ function PodNotificationSource({
         latest.current.status === "ready" &&
         latest.current.isActiveAccount(account.id);
       if (!usable()) throw new Error("Sign in to read notifications");
-      const response = await latest.current.fetch(input, init);
+      const send = (account && shellPodFetch(account)) || latest.current.fetch;
+      const response = await send(input, init);
       if (!usable()) throw new Error("Sign in to read notifications");
       return response;
     };

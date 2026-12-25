@@ -60,10 +60,11 @@ export function SurfaceFeedback({
         accessRequests={state.accessRequests}
         loadingPreset="detail"
       >
-        {state.onRetry && !["reauth", "offline", "unreachable"].includes(state.category) && (
-          // An explicit retry action takes precedence over the legacy callback here too.
-          <RecoveryAction name="retry" action={state.actions?.retry ?? state.onRetry} />
-        )}
+        {state.onRetry &&
+          !["reauth", "offline", "unreachable", "quota"].includes(state.category) && (
+            // An explicit retry action takes precedence over the legacy callback here too.
+            <RecoveryAction name="retry" action={state.actions?.retry ?? state.onRetry} />
+          )}
       </ErrorState>
     ),
     empty: state?.status === "empty" && (

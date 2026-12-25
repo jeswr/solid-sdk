@@ -12,7 +12,9 @@ test.beforeEach(async ({ page }) => {
 async function openProject(page: Page, name: string) {
   await page.goto("/tasks/today");
   const phone = (page.viewportSize()?.width ?? 0) < 768;
-  if (phone) await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
+  // The sidebar is a drawer on a tablet too.
+  if ((page.viewportSize()?.width ?? 0) < 1024)
+    await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
   await page.getByRole("link", { name: new RegExp(`^${name}`) }).click();
   await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
   return phone;

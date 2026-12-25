@@ -87,7 +87,7 @@ export async function completeCssLogin(
 /** Open the shared card's WebID form, including after an account was remembered. */
 export async function revealSignInForm(page: Page): Promise<void> {
   await page.goto("/");
-  const input = page.getByRole("textbox", { name: "WebID", exact: true });
+  const input = page.getByRole("textbox", { name: "Account ID", exact: true });
   const another = page.getByRole("button", { name: "Use another account", exact: true });
   await expect(input.or(another)).toBeVisible();
   if (await another.isVisible()) await another.click();
@@ -103,7 +103,7 @@ export async function loginThroughPopup(
   password: string,
 ): Promise<void> {
   await revealSignInForm(page);
-  await page.getByRole("textbox", { name: "WebID", exact: true }).fill(webId);
+  await page.getByRole("textbox", { name: "Account ID", exact: true }).fill(webId);
   const nextPage = bufferPages(context);
   await page.getByRole("button", { name: "Continue", exact: true }).click();
   const popup = await waitForLoginPopup(nextPage);
@@ -113,7 +113,7 @@ export async function loginThroughPopup(
 /** Full golden login: WebID entry → OIDC popup → authenticated Home. */
 export async function loginAsAlice(page: Page, context: BrowserContext): Promise<void> {
   await revealSignInForm(page);
-  await page.getByRole("textbox", { name: "WebID", exact: true }).fill(WEBID);
+  await page.getByRole("textbox", { name: "Account ID", exact: true }).fill(WEBID);
   const nextPage = bufferPages(context);
   await page.getByRole("button", { name: "Continue", exact: true }).click();
   const popup = await waitForLoginPopup(nextPage);

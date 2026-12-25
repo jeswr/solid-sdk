@@ -89,10 +89,10 @@ test("what is typed in the search box is suggested at once, and opens itself", a
   await openMoney(page, "/money/budget");
   const heading = (name: string) =>
     expect(page.getByRole("heading", { level: 1, name, exact: true })).toBeVisible();
-  const box = page.getByRole("searchbox", { name: "Search in Money", exact: true });
+  const box = page.getByRole("combobox", { name: "Search in Money", exact: true });
   const matches = page
-    .getByRole("list", { name: "Matches in Money", exact: true })
-    .getByRole("link");
+    .getByRole("group", { name: "Matches in Money", exact: true })
+    .getByRole("option");
   const type = async (text: string) => {
     if (!(await box.isVisible()))
       await page.getByRole("button", { name: "Search in Money", exact: true }).click();
@@ -122,8 +122,8 @@ test("what is typed in the search box is suggested at once, and opens itself", a
   await type("pilot");
   await expect(matches.nth(1)).toBeVisible();
   await box.press("ArrowDown");
-  await page.keyboard.press("ArrowDown");
-  await expect(matches.nth(1)).toBeFocused();
+  await box.press("ArrowDown");
+  await expect(matches.nth(1)).toHaveAttribute("aria-selected", "true");
   await expect(matches.nth(1)).toContainText("SQ *PILOT LIGHT 4471");
   await page.keyboard.press("Enter");
   const sheet = page.getByRole("dialog", { name: "Edit transaction", exact: true });

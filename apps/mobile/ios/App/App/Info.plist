@@ -45,6 +45,21 @@
 	<!-- "Save Image" in the share sheet. Choosing photos needs no permission. -->
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Save pictures you share from Solid Suite to your photos.</string>
+	<!-- Links to a page of the suite, checked by DeepLink.swift. Never add org.jeswr.suite here: it
+	     is the sign-in redirect, which ASWebAuthenticationSession receives without it. -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>CFBundleURLName</key>
+			<string>org.jeswr.suite.link</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>org.jeswr.suite.link</string>
+			</array>
+		</dict>
+	</array>
 	<!-- Opened by HomeShortcut.swift; Android's list is res/xml/shortcuts.xml. -->
 	<key>UIApplicationShortcutItems</key>
 	<array>

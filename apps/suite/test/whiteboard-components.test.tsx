@@ -420,7 +420,9 @@ it("warns, without blocking the boards, when Type Index registration failed", as
   try {
     await mount();
     expect(notices.warning).toHaveBeenCalledOnce();
-    expect(String(notices.warning.mock.calls[0]?.[0])).toMatch(/Boards.*Type Index/);
+    expect(String(notices.warning.mock.calls[0]?.[0])).toMatch(
+      /Boards.*other apps may not find them yet/,
+    );
   } finally {
     repo.registration = { state: "registered" };
   }

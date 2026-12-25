@@ -37,6 +37,8 @@ export default defineConfig({
   outputDir: "../../artifacts/playwright/SH-11",
   // Next dev plus concurrent OIDC/axe pages exceeds shared lane memory limits.
   workers: 1,
+  // `next dev` compiles a page the first time it opens.
+  timeout: 120_000,
   // Live DPoP reads and conditional ACL writes can span several server round trips.
   expect: { ...base.expect, timeout: 30_000 },
   // Keep the normal local run small; opt into the complete responsive/theme matrix.

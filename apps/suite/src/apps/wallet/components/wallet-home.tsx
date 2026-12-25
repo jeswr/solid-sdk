@@ -17,7 +17,7 @@ import {
   toast,
 } from "@jeswr/suite-ui";
 import { OnlineGate } from "@jeswr/suite-ui/sync";
-import { ChevronRight, Plus, ScanBarcode, Star, TriangleAlert } from "lucide-react";
+import { ArrowUpDown, ChevronRight, Plus, ScanBarcode, Star, TriangleAlert } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { useDateFormat } from "@/lib/use-date-format";
 import { AppHeading } from "@/shell/app-frame";
@@ -32,17 +32,22 @@ import {
   groupCounts,
   issuerText,
   numberTail,
+  orderCards,
   searchCards,
 } from "../lib/card-types";
 import { expiryAlert, expiryText } from "../lib/dates";
 import { verdict } from "../lib/verdict";
 import { useWallet } from "../state/wallet-context";
+import type { UndoableDelete } from "../state/wallet-state";
+import { ArrangeCards } from "./arrange-cards";
 import { CardFace, CardIcon, cardColour } from "./card-face";
 import { useCodesOffline } from "./code-symbol";
 import { ItemDetail } from "./item-detail";
 import { ItemForm } from "./item-form";
+import { PassButton } from "./pass-list";
 import { ShowMode } from "./show-mode";
 import { cardRef, useOpenCard } from "./use-open-card";
+import { usePassDrop } from "./use-pass-drop";
 import { usePodAccess } from "./use-pod-access";
 import type { SidebarCards } from "./wallet-sidebar";
 import { WalletUnsupported } from "./wallet-unsupported";
@@ -68,6 +73,22 @@ const STARTERS = [
 /** Cards that need attention shown before the rest fold away: a till is no place to scroll. */
 const ALERTS_SHOWN = 3;
 
+/** Stays exactly as long as the delete can still be undone, also while it is being pointed at. */
+function DeletedMessage({ name, undo }: { name: string; undo: () => void }) {
+  const run = useRef(undo);
+  run.current = undo;
+  useEffect(() => {
+    const shown = toast.success(`Deleted “${name}”`, {
+      duration: Number.POSITIVE_INFINITY,
+      action: { label: "Undo", onClick: () => run.current() },
+    });
+    return () => {
+      toast.dismiss(shown);
+    };
+  }, [name]);
+  return null;
+}
+
 export function WalletHome({ tellSidebar }: { tellSidebar?: (cards: SidebarCards) => void }) {
   const { state, snapshot } = useWallet();
   const { online, offline, reason } = usePodAccess();
@@ -78,7 +99,9 @@ export function WalletHome({ tellSidebar }: { tellSidebar?: (cards: SidebarCards
   const { group, showGroup } = selection;
   const [allAlerts, setAllAlerts] = useState(false);
   const [checks, setChecks] = useState<Record<string, CredentialCheck["state"]>>({});
-  const [undo, setUndo] = useState<{ run: () => void; token: number; name: string }>();
+  const { undoable = [] } = snapshot;
+  /** A pass file on its way from the page to the form. */
+  const handed = useRef<File>(undefined);
   const now = new Date();
   const { items } = snapshot;
   // At a gate or a till there may be no signal, so what draws the codes is fetched ahead.
@@ -148,37 +171,25 @@ export function WalletHome({ tellSidebar }: { tellSidebar?: (cards: SidebarCards
     const at = listed.indexOf(item);
     const next = listed[at + 1] ?? listed[at - 1];
     beside.current = next && cardRef(next);
-    const run = state.remove(item);
-    const token = state.getSnapshot().undo?.token ?? 0;
-    const restore = () => {
-      run();
-      setUndo((current) => (current?.token === token ? undefined : current));
-      requestAnimationFrame(focusCard(item));
-    };
-    setUndo({ run: restore, token, name: item.name });
+    state.remove(item);
     selection.close();
   }
-  const undoToken = snapshot.undo?.token;
-  // Stays exactly as long as the delete can still be undone, also while it is being pointed at.
-  useEffect(() => {
-    if (!undo || undo.token !== undoToken) return;
-    const shown = toast.success(`Deleted “${undo.name}”`, {
-      duration: Number.POSITIVE_INFINITY,
-      action: { label: "Undo", onClick: undo.run },
-    });
-    return () => {
-      toast.dismiss(shown);
-    };
-  }, [undo, undoToken]);
-  function added(item: WalletRecord) {
-    arrived.current = item;
+  const takeBack = ({ item, undo }: UndoableDelete) => {
+    undo();
+    requestAnimationFrame(focusCard(item));
+  };
+  function added(all: WalletRecord[], open = true) {
+    const item = all[0] as WalletRecord;
+    if (open) arrived.current = item;
+    if (all.length > 1) return void toast.success(`Added ${all.length} cards`);
     toast.success(`Added “${item.name}”`, {
       duration: 8000,
       action: { label: "Open", onClick: () => selection.open({ view: "card", card: item }) },
     });
   }
   useEffect(() => {
-    if (!undo || undo.token !== snapshot.undo?.token) return;
+    const latest = undoable.at(-1);
+    if (!latest) return;
     const handleUndo = (event: KeyboardEvent) => {
       const target = event.target;
       if (event.defaultPrevented) return;
@@ -196,13 +207,19 @@ export function WalletHome({ tellSidebar }: { tellSidebar?: (cards: SidebarCards
         return;
       // Marking the event handled makes the shell's own Ctrl/Cmd+Z skip it: one press, one undo.
       event.preventDefault();
-      undo.run();
+      takeBack(latest);
     };
     // Capture phase runs before the shell's bubble listener, so the wallet's pending delete wins.
     document.addEventListener("keydown", handleUndo, true);
     return () => document.removeEventListener("keydown", handleUndo, true);
-  }, [undo, snapshot.undo?.token]);
+  });
+  const arrangeButton = useRef<HTMLButtonElement>(null);
   const newCard = () => selection.open({ view: "new" });
+  const openPass = (file: File) => {
+    handed.current = file;
+    newCard();
+  };
+  const dropping = usePassDrop(online && !view, openPass);
   useShortcut({
     id: "wallet.new",
     keys: "n",
@@ -232,7 +249,15 @@ export function WalletHome({ tellSidebar }: { tellSidebar?: (cards: SidebarCards
               aria-describedby={online ? undefined : noticeId}
               onClick={() => {
                 void state
-                  .save({ ...item, favourite: !item.favourite, modified: new Date() }, item)
+                  .save(
+                    {
+                      ...item,
+                      favourite: !item.favourite,
+                      position: undefined,
+                      modified: new Date(),
+                    },
+                    item,
+                  )
                   .catch(() => {});
               }}
             >
@@ -292,6 +317,17 @@ export function WalletHome({ tellSidebar }: { tellSidebar?: (cards: SidebarCards
     <>
       <header className="wallet-header">
         <AppHeading>Wallet</AppHeading>
+        {cards.length > 1 && active === "all" && !query && (
+          <OnlineGate online={online} reason={reason}>
+            <Button
+              ref={arrangeButton}
+              variant="ghost"
+              onClick={() => selection.open({ view: "arrange" })}
+            >
+              <ArrowUpDown aria-hidden="true" /> Arrange
+            </Button>
+          </OnlineGate>
+        )}
         <OnlineGate online={online} reason={reason}>
           <Button data-new-card className="wallet-new suite-in-sidebar" onClick={newCard}>
             <Plus aria-hidden="true" /> New card
@@ -409,6 +445,11 @@ export function WalletHome({ tellSidebar }: { tellSidebar?: (cards: SidebarCards
             Add a card once and its number, dates and a photo are here when a desk, a door or a form
             asks for them. Only you can see them.
           </p>
+          <PassButton
+            choose={openPass}
+            disabled={!online}
+            describedBy={online ? undefined : noticeId}
+          />
           <ul className="wallet-picker">
             {CARD_TYPES.filter((type) => STARTERS.includes(type.id)).map((type) => (
               <li key={type.id}>
@@ -453,7 +494,7 @@ export function WalletHome({ tellSidebar }: { tellSidebar?: (cards: SidebarCards
           )}
         </>
       )}
-      <span className="wallet-fab-gate">
+      <span className="wallet-new-gate">
         <OnlineGate online={online} reason={reason}>
           <button
             type="button"
@@ -466,6 +507,18 @@ export function WalletHome({ tellSidebar }: { tellSidebar?: (cards: SidebarCards
           </button>
         </OnlineGate>
       </span>
+      {dropping && (
+        <div className="wallet-drop" aria-hidden="true">
+          <p>Drop a pass file to add it</p>
+        </div>
+      )}
+      {undoable.map((deleted) => (
+        <DeletedMessage
+          key={deleted.item.url}
+          name={deleted.item.name}
+          undo={() => takeBack(deleted)}
+        />
+      ))}
       <div role="status" aria-live="polite" className="wallet-sr">
         {snapshot.busy.length ? "Saving changes to your pod…" : ""}
       </div>
@@ -475,9 +528,21 @@ export function WalletHome({ tellSidebar }: { tellSidebar?: (cards: SidebarCards
           item={editing.current}
           renew={view === "renew"}
           type={adding}
+          takePass={() => {
+            const file = handed.current;
+            handed.current = undefined;
+            return file;
+          }}
           added={added}
           close={selection.close}
           closed={formClosed}
+        />
+      ) : view === "arrange" && ready ? (
+        <ArrangeCards
+          items={orderCards(arrangeCards(items, now).cards)}
+          save={(places) => void state.arrange(places)}
+          close={selection.close}
+          closed={() => arrangeButton.current?.focus()}
         />
       ) : view === "show" && detail ? (
         <ShowMode

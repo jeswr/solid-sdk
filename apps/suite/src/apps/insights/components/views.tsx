@@ -14,6 +14,7 @@ import {
   weekdayAggregation,
 } from "@jeswr/suite-insights";
 import {
+  Button,
   Label,
   Select,
   SelectContent,
@@ -28,6 +29,8 @@ import {
   CalendarDays,
   ChartLine,
   CheckCheck,
+  ChevronLeft,
+  ChevronRight,
   Footprints,
   HeartPulse,
   Moon,
@@ -51,15 +54,19 @@ import {
   compareDays,
   describeFinding,
   FURTHEST,
+  goesWith,
   lastSevenDays,
   longEnough,
   notices,
   pairVerdict,
   pickedPair,
+  sameEveryWeekday,
+  weekDays,
+  weeksBack,
 } from "../lib/presentation";
 import { useInsights } from "../state/insights-context";
 import { BarChart, chartDay, DayBars, LineChart, ScatterChart, Sparkline } from "./charts";
-import { ChosenDay, NothingYet, OneIsNotEnough, Starters } from "./parts";
+import { ChosenDay, GoesWith, NothingYet, OneIsNotEnough, Starters } from "./parts";
 
 const ICONS: Record<string, typeof Activity> = {
   "health.steps": Footprints,
@@ -87,23 +94,30 @@ export function Overview() {
       }),
     [series, timeZone],
   );
+  const asked = useSearchParams();
+  const keep = useAddress(asked);
+  const furthest = useMemo(() => weeksBack(series, now, timeZone), [series, now, timeZone]);
+  const back = Math.min(furthest, Math.max(0, Math.trunc(Number(asked?.get("week"))) || 0));
+  const week = weekDays(now, timeZone, back);
+  const goTo = (to: number) => keep(to > 0 ? { week: String(to) } : {});
   const recent = useMemo(
     () =>
       series.flatMap((s) => {
-        const week = lastSevenDays(s, now, timeZone);
+        const told = lastSevenDays(s, now, timeZone, back);
+        const { to } = weekDays(now, timeZone, back);
         const spark = dailySeries(s.points, timeZone, s.aggregation)
+          .filter((p) => p.day <= to)
           .slice(-30)
           .map((p) => p.value as number);
-        return week.value === null ? [] : [{ s, ...week, value: week.value, spark }];
+        return told.value === null ? [] : [{ s, ...told, value: told.value, spark }];
       }),
-    [series, now, timeZone],
+    [series, now, timeZone, back],
   );
   const noticed = useMemo(
     () => series.flatMap((s) => notices(s, now, timeZone, series.length)),
     [series, now, timeZone],
   );
   const inUse = sources.filter((source) => source.status === "found");
-  const today = calendarDay(now, timeZone);
   return (
     <>
       <AppHeading>Overview</AppHeading>
@@ -111,13 +125,59 @@ export function Overview() {
         <NothingYet sources={sources} />
       ) : (
         <>
-          <section aria-label="Last seven days">
+          <section aria-label={back ? "Seven earlier days" : "Last seven days"}>
             <div className="ins-head">
-              <h2>Last 7 days</h2>
-              <p className="ins-muted">{formatDays(shiftDay(today, -7), shiftDay(today, -1))}</p>
+              <h2>
+                {back === 0
+                  ? "Last 7 days"
+                  : back === 1
+                    ? "The 7 days before"
+                    : `${back} weeks before`}
+              </h2>
+              <p className="ins-muted" aria-live="polite">
+                {formatDays(week.from, week.to)}
+              </p>
+              {furthest > 0 && (
+                <fieldset className="ins-weeks">
+                  <legend className="ins-sr">Choose a week</legend>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-disabled={back >= furthest}
+                    onClick={() => goTo(Math.min(furthest, back + 1))}
+                  >
+                    <ChevronLeft size={16} aria-hidden="true" />
+                    Earlier
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-disabled={back === 0}
+                    onClick={() => goTo(Math.max(0, back - 1))}
+                  >
+                    Later
+                    <ChevronRight size={16} aria-hidden="true" />
+                  </Button>
+                  {back > 1 && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={(event) => {
+                        // This button goes, so the keyboard stays on the one beside it.
+                        event.currentTarget.parentElement?.querySelector("button")?.focus();
+                        goTo(0);
+                      }}
+                    >
+                      Last 7 days
+                    </Button>
+                  )}
+                </fieldset>
+              )}
             </div>
             {recent.length === 0 ? (
-              <p className="ins-muted">Nothing recorded in the last week.</p>
+              <p className="ins-muted">
+                {back ? "Nothing recorded in these days." : "Nothing recorded in the last week."}
+              </p>
             ) : (
               <ul className="ins-tiles">
                 {recent.map(({ s, value, delta, days, spark }) => {
@@ -263,31 +323,40 @@ function Choice({
  * held arrow key passes dozens of days a second, more than browsers let an address change, so a
  * run of days is written `soon`, once it rests on one.
  */
-function useAddress() {
-  const waiting = useRef<{ timer: ReturnType<typeof setTimeout>; write: () => void }>(undefined);
+function useAddress(asked: { toString(): string } | null) {
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  /** The address as it should be, until Next has it too. */
+  const wanted = useRef<string>(undefined);
+  const write = useRef(() => {
+    clearTimeout(timer.current);
+    const search = wanted.current;
+    if (search === undefined) return;
+    const address = search ? `?${search}` : "";
+    if (window.location.search !== address)
+      window.history.replaceState(null, "", address || window.location.pathname);
+  });
   useEffect(() => {
-    // A link pressed at once leaves by this address, so Back finds the day that was read last.
-    const settle = () => {
-      const last = waiting.current;
-      waiting.current = undefined;
-      clearTimeout(last?.timer);
-      last?.write();
-    };
-    window.addEventListener("click", settle, true);
+    if (asked?.toString() === wanted.current) wanted.current = undefined;
+  }, [asked]);
+  useEffect(() => {
+    // A link can be pressed before the day is written, or while Next, still busy with the one
+    // before, puts that back. Back would then return to the wrong day.
+    const now = () => write.current();
+    document.addEventListener("click", now, true);
     return () => {
-      window.removeEventListener("click", settle, true);
+      document.removeEventListener("click", now, true);
       // Left waiting, it would change the address of the next page.
-      clearTimeout(waiting.current?.timer);
+      clearTimeout(timer.current);
     };
   }, []);
-  return (asked: Record<string, string>, soon = false) => {
-    clearTimeout(waiting.current?.timer);
-    const write = () => {
-      waiting.current = undefined;
-      window.history.replaceState(null, "", `?${new URLSearchParams(asked).toString()}`);
-    };
-    if (soon) waiting.current = { timer: setTimeout(write, 150), write };
-    else write();
+  return (next: Record<string, string>, soon = false) => {
+    const search = new URLSearchParams(next).toString();
+    clearTimeout(timer.current);
+    // Already there. Left wanted, it would come back after the next page, at any click.
+    const there = asked?.toString() === search && window.location.search.slice(1) === search;
+    wanted.current = there ? undefined : search;
+    if (soon) timer.current = setTimeout(write.current, 150);
+    else write.current();
   };
 }
 const LAGS = Array.from({ length: 2 * FURTHEST + 1 }, (_, i) => {
@@ -309,10 +378,19 @@ export function Explore() {
   const { sources, timeZone, now } = useInsights();
   const asked = useSearchParams();
   const series = useMemo(() => availableSeries(sources, now, timeZone), [sources, now, timeZone]);
+  const findings = useMemo(
+    () => insights(series, { timeZone, limit: Number.POSITIVE_INFINITY }),
+    [series, timeZone],
+  );
   const [xId, setX] = useState(asked?.get("x") ?? "health.steps");
-  const [yId, setY] = useState(asked?.get("y") ?? "health.sleep");
+  /** Asked about one thing only, it opens with what goes with that most. */
+  const [strongest] = useState(() => {
+    const subject = !asked?.get("y") && series.find((s) => s.id === asked?.get("x"));
+    return subject ? goesWith(subject, series, findings, timeZone).links[0] : undefined;
+  });
+  const [yId, setY] = useState(asked?.get("y") ?? strongest?.partner.id ?? "health.sleep");
   const [lag, setLag] = useState(() => {
-    const wanted = asked?.get("lag");
+    const wanted = strongest ? String(strongest.lagDays) : asked?.get("lag");
     // Unasked, it answers whether a day's walking shows in that night's sleep, which is recorded on
     // the morning it ends.
     return LAGS.find((l) => l.id === wanted)?.id ?? (asked?.get("x") ? "0" : "1");
@@ -324,6 +402,11 @@ export function Explore() {
     () => (x && y ? laggedCorrelation(x, y, timeZone, Number(lag)) : null),
     [x, y, timeZone, lag],
   );
+  const around = useMemo(
+    () => (x ? goesWith(x, series, findings, timeZone) : null),
+    [x, series, findings, timeZone],
+  );
+  const top = useRef<HTMLDivElement>(null);
   const comparison = x && y && result && compareDays(x, y, result.pairs, Number(lag));
   const xs = x && drawn(x);
   const ys = y && drawn(y);
@@ -333,7 +416,7 @@ export function Explore() {
   const linked = Boolean(told?.linked);
   const [chosen, setChosen] = useState(asked?.get("day"));
   const pair = result?.pairs.find((p) => p.day === chosen);
-  const keep = useAddress();
+  const keep = useAddress(asked);
   const ask = (next: { x?: string; y?: string; lag?: string }) => {
     const to = { x: x?.id ?? xId, y: y?.id ?? yId, lag, ...next };
     // Choosing what is already on the other side trades places.
@@ -357,7 +440,7 @@ export function Explore() {
         <OneIsNotEnough only={x} sources={sources} />
       ) : (
         <>
-          <div className="ins-controls">
+          <div className="ins-controls" ref={top}>
             <Choice
               id="ins-x"
               label="Compare"
@@ -411,6 +494,7 @@ export function Explore() {
                 formatYValue={ys.value}
                 labelColumn="Day"
                 trend={linked}
+                chosen={pair?.day}
                 statistics={false}
                 onSelect={(day) => {
                   setChosen(day);
@@ -453,6 +537,17 @@ export function Explore() {
               </p>
             </details>
           </article>
+          {around && (
+            <GoesWith
+              subject={x}
+              around={around}
+              shown={(link) => link.partner.id === y.id && String(link.lagDays) === lag}
+              onChoose={(link) => {
+                ask({ y: link.partner.id, lag: String(link.lagDays) });
+                top.current?.scrollIntoView?.({ block: "nearest" });
+              }}
+            />
+          )}
         </>
       )}
     </>
@@ -487,7 +582,7 @@ export function Trends() {
     const { period: _, ...days } = Object.fromEntries(asked ?? []);
     return days;
   });
-  const keep = useAddress();
+  const keep = useAddress(asked);
   const series = useMemo(() => availableSeries(sources, now, timeZone), [sources, now, timeZone]);
   const trends = useMemo(() => {
     const start = shiftDay(calendarDay(now, timeZone), -period);
@@ -504,6 +599,8 @@ export function Trends() {
         // Averaged over all the days first, so the period's first week isn't thin.
         rolling: rollingAverage(all, 7, 2).filter((p) => p.day >= start && p.value !== null),
         weekdays: weekdayAggregation(daily).filter((b) => b.value !== null),
+        // Overview may name a weekday that stands out, and leads here to see it.
+        standsOut: notices(s, now, timeZone, series.length).some((n) => n.kind === "weekday"),
       };
     });
   }, [series, timeZone, now, period]);
@@ -531,10 +628,21 @@ export function Trends() {
           </fieldset>
         )}
       </div>
+      {series.length > 3 && (
+        <nav aria-label="Jump to">
+          <ul className="ins-jump">
+            {series.map((s) => (
+              <li key={s.id}>
+                <a href={`#${anchor(s.id)}`}>{s.label}</a>
+              </li>
+            ))}
+          </ul>
+        </nav>
+      )}
       {!series.length ? (
         <NothingYet sources={sources} />
       ) : (
-        trends.map(({ s, byDay, usual, recorded, over, rolling, weekdays }) => {
+        trends.map(({ s, byDay, usual, recorded, over, rolling, weekdays, standsOut }) => {
           const told = metric(s);
           const { format, daily, total } = told;
           const draw = drawn(s);
@@ -545,6 +653,7 @@ export function Trends() {
             return value === undefined ? undefined : format(value);
           };
           const Icon = iconOf(s.id);
+          const same = standsOut ? null : sameEveryWeekday(s, weekdays);
           return (
             <section
               className="ins-card ins-trend"
@@ -564,7 +673,7 @@ export function Trends() {
                 </p>
               </div>
               {recorded >= ENOUGH_TO_DRAW && (
-                <div className="ins-trend-charts">
+                <div className="ins-trend-charts" data-wide={same ? "" : undefined}>
                   <div>
                     {rolling.length > 1 && (
                       <LineChart
@@ -589,6 +698,11 @@ export function Trends() {
                         formatY={draw.axis}
                         formatValue={draw.value}
                         columns={["Day", "7-day average", "That day"]}
+                        chosen={
+                          day
+                            ? { series: s.id, index: rolling.findIndex((p) => p.day === day) }
+                            : undefined
+                        }
                         onSelect={(_, index) => {
                           const at = rolling[index]?.day;
                           if (!at) return;
@@ -602,20 +716,32 @@ export function Trends() {
                       {day && `${s.label}: ${onDay(day) ?? "nothing recorded"}.`}
                     </ChosenDay>
                   </div>
-                  <BarChart
-                    title={`${s.label} by weekday`}
-                    height={220}
-                    data={weekdays.map((b) => ({
-                      id: b.id,
-                      label: b.label.slice(0, 3),
-                      value: draw.of(b.value as number),
-                    }))}
-                    unit=""
-                    formatY={draw.axis}
-                    formatValue={draw.value}
-                    columns={["Weekday", "Average"]}
-                  />
+                  {same ? (
+                    <p className="ins-muted">{same}</p>
+                  ) : (
+                    <BarChart
+                      title={`${s.label} by weekday`}
+                      height={220}
+                      data={weekdays.map((b) => ({
+                        id: b.id,
+                        label: b.label.slice(0, 3),
+                        value: draw.of(b.value as number),
+                      }))}
+                      unit=""
+                      formatY={draw.axis}
+                      formatValue={draw.value}
+                      columns={["Weekday", "Average"]}
+                    />
+                  )}
                 </div>
+              )}
+              {series.length > 1 && (
+                <p className="ins-day-links">
+                  <Link href={`/insights/explore?${new URLSearchParams({ x: s.id })}`}>
+                    What goes with {inSentence(s.label)}
+                    <ArrowRight size={14} aria-hidden="true" />
+                  </Link>
+                </p>
               )}
             </section>
           );

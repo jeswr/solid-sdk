@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
+import { useT } from "@jeswr/suite-i18n/react";
 import {
   type AppSlug,
   IconButton,
@@ -10,15 +11,27 @@ import {
   SheetTrigger,
 } from "@jeswr/suite-ui";
 import { Search } from "lucide-react";
-import { type MouseEvent, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { SearchBox, type SuiteFrameProps } from "@/components/interim-shell/suite-frame";
+import { useRouter } from "next/navigation";
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import type { SuiteFrameProps } from "@/components/interim-shell/suite-frame";
+import { useBackLayer } from "../lib/back-layer";
 import { searchPageHref } from "../lib/search-results";
 import { runSearch, type SearchOutcome } from "../lib/search-run";
 import { ShellLink, useShellNavigate } from "../shell-link";
+import { PLACES_LABEL, PlaceRow, useMatchingPlaces } from "./places";
 import { SearchResultRow } from "./result-row";
 import { ScopeChip } from "./scope-chip";
 import styles from "./search.module.css";
 import { useOptionalShellSearchSource } from "./search-context";
+import { useActiveOption } from "./use-active-option";
 
 const phoneQuery = "(max-width: 767px)";
 const subscribe = (listener: () => void) => {
@@ -34,17 +47,24 @@ type AppSearchProps = {
 /** The app's own matches listed under its box. */
 const SUGGESTIONS = 6;
 
-/** What this app has that matches, while someone types. */
-function useSuggestions(app: AppSlug, query: string) {
+/** What matches while someone types: in this app, or in all of them without one. */
+function useSuggestions(app: AppSlug | undefined, query: string) {
   const source = useOptionalShellSearchSource();
-  const [found, setFound] = useState<{ query: string; outcome: SearchOutcome }>();
+  const [found, setFound] = useState<{
+    app: AppSlug | undefined;
+    query: string;
+    outcome: SearchOutcome;
+  }>();
   useEffect(() => {
     if (!source || !query) return;
     const controller = new AbortController();
     const timer = setTimeout(
       () =>
-        void runSearch(source, query, { scope: app, signal: controller.signal }, (outcome) =>
-          setFound({ query, outcome }),
+        void runSearch(
+          source,
+          query,
+          { ...(app ? { scope: app } : {}), signal: controller.signal },
+          (outcome) => setFound({ app, query, outcome }),
         ),
       250,
     );
@@ -54,111 +74,187 @@ function useSuggestions(app: AppSlug, query: string) {
     };
   }, [source, app, query]);
   // Earlier matches stay in view while the next ones are found.
-  return query && found?.outcome.kind === "results"
-    ? found.outcome.results.slice(0, SUGGESTIONS)
-    : [];
+  const outcome = query && found?.app === app ? found?.outcome : undefined;
+  return {
+    results: outcome?.kind === "results" ? outcome.results.slice(0, SUGGESTIONS) : [],
+    /** These are the answer to what is typed now, so their number can be announced. */
+    settled: outcome?.kind === "results" && found?.query === query,
+  };
 }
 
-/** The app's search box, with a way on to the rest of the suite once something is typed. */
+/** Stands for "Search all of Solid Suite" among the options; no result has this ID. */
+const EVERYWHERE = "\u0000all";
+
+/**
+ * The app's search box: as someone types it lists apps and settings, this app's own matches and a
+ * way on to the rest of the suite. Enter without choosing one opens the app's own results.
+ */
 function SearchBoxWithSuite({ app, search, onLeave }: AppSearchProps & { onLeave?: () => void }) {
-  const [typed, setTyped] = useState("");
+  const [value, setValue] = useState(search.query ?? "");
+  const [expanded, setExpanded] = useState(false);
   const [everywhere, setEverywhere] = useState(false);
-  const root = useRef<HTMLDivElement>(null);
+  const elsewhere = useRef(false);
+  elsewhere.current = everywhere;
+  useEffect(() => {
+    // Words meant for the whole suite are not the page's to change.
+    if (!elsewhere.current) setValue(search.query ?? "");
+  }, [search.query]);
+  const input = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLDivElement>(null);
   const navigate = useShellNavigate();
-  const query = typed.trim();
-  const suggest = !everywhere && search.suggest;
-  const found = useSuggestions(app, suggest === true ? query : "");
-  const suggestions =
-    typeof suggest === "function" && query ? suggest(query).slice(0, SUGGESTIONS) : found;
+  const router = useRouter();
+  const t = useT();
+  const id = useId();
+  const query = value.trim();
+  const open = expanded && !!query;
+  const sought = open ? query : "";
+  const places = useMatchingPlaces(sought, 3);
+  // In the phone sheet the page is covered, so matches are listed there whatever the page does.
+  const filters = onLeave || everywhere ? undefined : search.onChange;
+  const suggest = search.suggest !== false && !filters;
+  // An app that has its items loaded finds them itself.
+  const own = suggest && !everywhere && typeof search.suggest === "function" && search.suggest;
+  const found = useSuggestions(everywhere ? undefined : app, suggest && !own ? sought : "");
+  const { results, settled } = own
+    ? { results: sought ? own(sought).slice(0, SUGGESTIONS) : [], settled: open }
+    : found;
+  const options = open ? [...places, ...results].map((match) => match.id).concat(EVERYWHERE) : [];
+  const { active, setActive, move } = useActiveOption(id, options);
   const label = search.scopeLabel.replace(/^in /, "");
-  const input = () => root.current?.querySelector("input");
-  const leave = (event: MouseEvent) => {
-    // Opening a result in a new tab leaves this page, its search and its focus as they are.
-    if (event.metaKey || event.ctrlKey || event.shiftKey) return;
-    setTyped("");
-    onLeave?.();
+  const placeholder = everywhere ? "Search everywhere" : search.placeholder;
+  const close = () => {
+    setExpanded(false);
+    setActive(-1);
+  };
+  const submit = () => {
+    close();
+    if (everywhere) {
+      if (query) navigate(searchPageHref(query));
+    } else if (search.onSubmit) search.onSubmit(query);
+    else router.push(query ? `${search.action}?q=${encodeURIComponent(query)}` : search.action);
+  };
+  const keydown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent.isComposing) return;
+    if (event.key === "Escape" && open) {
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+    } else if ((event.key === "ArrowDown" || event.key === "ArrowUp") && query) {
+      event.preventDefault();
+      if (open) move(event.key);
+      else setExpanded(true);
+    } else if (event.key === "Enter" && active >= 0) {
+      event.preventDefault();
+      list.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.click();
+    }
+  };
+  let index = 0;
+  const option = (key: string, href: string, row: ReactNode) => {
+    const position = index++;
+    return (
+      <ShellLink
+        key={key}
+        href={href}
+        role="option"
+        aria-selected={active === position}
+        tabIndex={-1}
+        id={`${id}-option-${position}`}
+        className={styles.option}
+        onPointerMove={() => setActive(position)}
+        // Keeps the list there until the click: a pressed link takes no focus in Safari.
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={(event) => {
+          // Opening a result in a new tab leaves this page, its search and its focus as they are.
+          if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+          close();
+          onLeave?.();
+        }}
+      >
+        {row}
+      </ShellLink>
+    );
   };
   return (
-    // biome-ignore lint/a11y/noStaticElementInteractions: listens for the keys of the box and links inside it
-    <div
-      ref={root}
+    <search
       className={styles.appSearch}
-      onInput={(event) => setTyped((event.target as HTMLInputElement).value)}
-      onFocus={(event) => {
-        if (event.target instanceof HTMLInputElement) setTyped(event.target.value);
-      }}
-      onSubmit={() => setTyped("")}
       onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) setTyped("");
-      }}
-      onKeyDown={(event) => {
-        if (!query) return;
-        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-          event.preventDefault();
-          const stops = [
-            input(),
-            ...(root.current as HTMLDivElement).querySelectorAll<HTMLElement>("a"),
-          ];
-          const at = stops.indexOf(document.activeElement as HTMLInputElement);
-          const next = event.key === "ArrowDown" ? at + 1 : Math.max(at - 1, 0);
-          stops[Math.min(next, stops.length - 1)]?.focus();
-        } else if (event.key === "Escape") {
-          event.preventDefault();
-          event.stopPropagation();
-          input()?.focus();
-          setTyped("");
-        }
+        if (!event.currentTarget.contains(event.relatedTarget)) close();
       }}
     >
-      <SearchBox
-        search={
-          everywhere
-            ? {
-                ...search,
-                placeholder: "Search everywhere",
-                onSubmit: (q) => q && navigate(searchPageHref(q)),
-              }
-            : search
-        }
-        scope={
+      <div className="ish-search">
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            submit();
+          }}
+        >
+          <Search aria-hidden="true" size={18} strokeWidth={1.75} />
           <ScopeChip
             label={label}
             enabled={!everywhere}
             onToggle={() => {
               setEverywhere(!everywhere);
-              input()?.focus();
+              // The words no longer filter this page, or do so again.
+              if (!onLeave) search.onChange?.(everywhere ? value : "");
+              setExpanded(true);
+              input.current?.focus();
             }}
           />
-        }
-      />
-      {query && (
-        <div className={styles.everywhere}>
-          {suggestions.length > 0 && (
-            <ul aria-label={`Matches in ${label}`}>
-              {suggestions.map((result) => (
-                <li key={result.id}>
-                  <ShellLink
-                    href={result.href}
-                    onMouseDown={(event) => event.preventDefault()}
-                    onClick={leave}
-                  >
-                    <SearchResultRow result={result} />
-                  </ShellLink>
-                </li>
-              ))}
-            </ul>
+          <input
+            ref={input}
+            data-global-search
+            role="combobox"
+            aria-label={placeholder}
+            aria-autocomplete="list"
+            aria-expanded={open}
+            aria-controls={`${id}-list`}
+            aria-activedescendant={active >= 0 ? `${id}-option-${active}` : undefined}
+            autoComplete="off"
+            enterKeyHint="search"
+            placeholder={placeholder}
+            value={value}
+            onChange={(event) => {
+              setValue(event.target.value);
+              filters?.(event.target.value);
+              setExpanded(true);
+              setActive(-1);
+            }}
+            onFocus={() => setExpanded(true)}
+            onKeyDown={keydown}
+          />
+        </form>
+      </div>
+      <span role="status" className="sr-only">
+        {settled && t("search.count", { count: places.length + results.length })}
+      </span>
+      {open && (
+        <div
+          ref={list}
+          id={`${id}-list`}
+          role="listbox"
+          aria-label={t("search.results")}
+          className={styles.everywhere}
+        >
+          {places.length > 0 && (
+            <fieldset aria-label={PLACES_LABEL}>
+              {places.map((place) => option(place.id, place.href, <PlaceRow place={place} />))}
+            </fieldset>
           )}
-          <ShellLink
-            href={searchPageHref(query)}
-            // Keeps the row there until the click: a pressed link takes no focus in Safari.
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={leave}
-          >
-            Search all of Solid Suite for “{query}”
-          </ShellLink>
+          {results.length > 0 && (
+            <fieldset aria-label={everywhere ? "Matches everywhere" : `Matches in ${label}`}>
+              {results.map((result) =>
+                option(result.id, result.href, <SearchResultRow result={result} />),
+              )}
+            </fieldset>
+          )}
+          {option(
+            EVERYWHERE,
+            searchPageHref(query),
+            `Search all of Solid Suite for \u201c${query}\u201d`,
+          )}
         </div>
       )}
-    </div>
+    </search>
   );
 }
 
@@ -177,6 +273,7 @@ export function AppSearch({ app, search }: AppSearchProps) {
     left.current = true;
     setOpen(false);
   };
+  useBackLayer(phone && open, () => setOpen(false));
   if (!phone) return <SearchBoxWithSuite app={app} search={search} />;
   return (
     <Sheet open={open} onOpenChange={setOpen}>

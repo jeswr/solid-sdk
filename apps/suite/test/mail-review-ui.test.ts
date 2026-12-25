@@ -14,6 +14,7 @@ import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { encodeRef } from "../src/lib/refs";
 import { AccountsContext } from "../src/shell/session/accounts-context";
 import { act, click, deferred, h, key, mount } from "./drive-ui-dom";
+import { handOver } from "./helpers/hand-over";
 import { shellTestAccounts } from "./shell-test-accounts";
 
 const mocks = vi.hoisted(() => ({
@@ -335,6 +336,13 @@ it("shows cancellation results while the current wizard is still mounted", async
   expect(view.host.querySelector("h2")?.textContent).toBe("Import cancelled");
   expect(mocks.setAccount).toHaveBeenCalledWith("imported");
   await view.unmount();
+});
+it("chooses a mailbox handed over by Connect, and waits to be told to import it", async () => {
+  const importMail = vi.spyOn(client, "importMailbox");
+  await handOver("mail", new File(["mail"], "old.mbox"));
+  const view = await mount(h(ImportWizard));
+  expect(view.host.textContent).toContain("old.mbox");
+  expect(importMail).not.toHaveBeenCalled();
 });
 it("has a single hidden file picker, a named form and accepts a Takeout ZIP", async () => {
   const view = await mount(h(ImportWizard));

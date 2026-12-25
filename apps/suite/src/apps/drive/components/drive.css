@@ -19,11 +19,6 @@
   height: 100%;
   padding: var(--space-3);
 }
-.drv-new {
-  align-self: flex-start;
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-1);
-}
 .drv-sidebar nav ul {
   list-style: none;
   margin: 0;
@@ -38,13 +33,8 @@
 .drv-nav-item {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
-  min-height: 40px;
-  padding-inline: var(--space-3);
-  border-radius: var(--radius-full);
   color: var(--foreground);
   text-decoration: none;
-  font-size: var(--text-sm);
 }
 .drv-nav-item:hover {
   background: var(--surface-2);
@@ -128,7 +118,7 @@
   max-width: 72ch;
 }
 .drv-crumbs {
-  padding: var(--space-3) var(--space-6) 0;
+  padding-bottom: var(--space-3);
   font-size: var(--text-sm);
 }
 .drv-crumbs ol {
@@ -234,6 +224,7 @@
   min-height: 240px;
 }
 .drv-content[data-marquee] {
+  -webkit-user-select: none;
   user-select: none;
 }
 .drv-marquee {
@@ -1006,6 +997,7 @@ tr:focus .drv-star {
   place-items: center;
   overflow: hidden;
   touch-action: none;
+  -webkit-user-select: none;
   user-select: none;
 }
 .drv-stage[data-zoomed] {
@@ -1413,19 +1405,12 @@ tr:focus .drv-star {
 .drv-dock-spacer {
   height: 96px;
 }
-.drv-fab-slot {
-  display: none;
-}
 .drv-fab {
   display: grid;
   place-content: center;
-  width: 56px;
-  height: 56px;
   border: 0;
-  border-radius: var(--radius-lg);
   background: var(--primary);
   color: var(--primary-foreground);
-  box-shadow: var(--shadow-3);
   cursor: pointer;
 }
 
@@ -1434,15 +1419,18 @@ tr:focus .drv-star {
   .drv-col-owner {
     display: none;
   }
+  /* Above the round create button. */
+  .drv-dock,
+  .drv-docks {
+    right: var(--space-4);
+    bottom: calc(var(--space-4) + 72px);
+  }
 }
 @media (max-width: 767px) {
   .drv-page {
     /* The shell's tab-bar row now reserves the bar's height (sst-ig5t); this padding plus
        .suite-main's 16px only keeps the last row clear of the 56px FAB above the bar. */
     padding: var(--space-3) var(--space-4) var(--space-16);
-  }
-  .drv-crumbs {
-    padding-inline: var(--space-4);
   }
   .drv-crumbs ol {
     display: none;
@@ -1499,16 +1487,8 @@ tr:focus .drv-star {
   .drv-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .drv-fab-slot {
-    display: block;
-    position: fixed;
-    right: var(--space-4);
-    bottom: calc(64px + var(--space-4));
-    z-index: 30;
-  }
   .drv-dock,
   .drv-docks {
-    right: var(--space-4);
     bottom: calc(64px + var(--space-4) + 64px);
   }
   .drv-preview-dialog {

@@ -314,7 +314,11 @@ export function createHealthStore(
   async function setUpFolders() {
     if (await foldersReady()) return;
     await createContainer(base);
-    for (const path of HEALTH_FOLDERS.slice(0, 6)) await createContainer(path);
+    // Each is made, sealed and checked on its own below a folder that is already sealed.
+    const made = await Promise.allSettled(
+      HEALTH_FOLDERS.slice(0, 6).map((path) => createContainer(path)),
+    );
+    for (const result of made) if (result.status === "rejected") throw result.reason;
   }
   let once: Promise<void> | undefined;
   async function initialize() {

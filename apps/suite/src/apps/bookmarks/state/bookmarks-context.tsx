@@ -5,8 +5,7 @@
 import { verifyPrivateDemoAccess } from "@jeswr/pod-access/roles";
 import { parseBookmark } from "@jeswr/solid-bookmark";
 import { BookmarkPrivacyError, createBookmarkRepository } from "@jeswr/solid-bookmark/pod";
-import { createMemoryCache } from "@jeswr/storage-capabilities/cache";
-import { createPodClient, StorageError } from "@jeswr/storage-client";
+import { StorageError } from "@jeswr/storage-client";
 import { ErrorState, toast } from "@jeswr/suite-ui";
 import {
   createContext,
@@ -19,6 +18,7 @@ import {
 } from "react";
 import { changeTouches, foldersOf, groupReloads } from "@/lib/pod-reloads";
 import { UNSAVED_BOOKMARK } from "@/lib/session/app-draft-cleanup";
+import { openPodClient } from "@/lib/session/pod-client";
 import type { PodSession } from "@/lib/session/pod-session";
 import { useOptionalAccounts } from "@/shell/session/accounts-context";
 import type { AccountsContextValue } from "@/shell/session/accounts-provider";
@@ -86,12 +86,7 @@ export function BookmarksProvider({
     void Promise.resolve()
       .then(async () => {
         controller.signal.throwIfAborted();
-        const { storage } = await createPodClient({
-          fetch: session.fetch,
-          storage: session.storageUrl,
-          capabilities: createMemoryCache(),
-          signal: controller.signal,
-        });
+        const { storage } = await openPodClient(session, { signal: controller.signal });
         clearTimeout(timeout);
         if (!live || controller.signal.aborted) return;
         const repository = createBookmarkRepository({

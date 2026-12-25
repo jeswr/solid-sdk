@@ -102,3 +102,12 @@ it("opens an account and a category of Money on what is in them", () => {
   // The list itself is no one category.
   expect(href("categories.ttl")).toBe("/money");
 });
+
+it("opens a card in Wallet, and what belongs to one at the list", () => {
+  expect(appItemPage(`${POD}wallet/a%20b.ttl`, POD)).toEqual({
+    app: "wallet",
+    href: "/wallet?card=a%2520b.ttl",
+  });
+  for (const part of ["files/scan.pdf", "credentials/one.json", "files/"])
+    expect(appItemPage(`${POD}wallet/${part}`, POD)?.href).toBe("/wallet");
+});

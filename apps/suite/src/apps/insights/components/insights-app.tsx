@@ -18,6 +18,11 @@ const views = [
   ["/insights/explore", "Compare", Scale],
   ["/insights/sources", "Sources", Database],
 ] as const;
+/** The heading the page will have, so that it doesn't change once the records are in. */
+function OpeningHeading() {
+  const pathname = useRoutePathname();
+  return <AppHeading>{views.find(([href]) => href === pathname)?.[1] ?? "Insights"}</AppHeading>;
+}
 function Navigation() {
   const pathname = useRoutePathname();
   return (
@@ -71,7 +76,7 @@ function Frame({ children }: { children: ReactNode }) {
         )}
         {status === "loading" ? (
           <>
-            <AppHeading>Insights</AppHeading>
+            <OpeningHeading />
             <LoadingSkeleton preset="grid" label="Reading your records" />
           </>
         ) : status === "error" ? (
@@ -110,7 +115,7 @@ function SessionGate({ children }: { children: ReactNode }) {
     <PodSessionGate
       loading={
         <div className="ins-page">
-          <AppHeading>Insights</AppHeading>
+          <OpeningHeading />
           <LoadingSkeleton preset="grid" label="Opening Insights" />
         </div>
       }

@@ -45,6 +45,7 @@
   .tsk-row,
   .tsk-card {
     -webkit-touch-callout: none;
+    -webkit-user-select: none;
     user-select: none;
   }
 }

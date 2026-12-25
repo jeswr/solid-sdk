@@ -315,17 +315,24 @@ export function defaultName(type: CardType, issuer: string): string {
   return [from, ...words.slice(shared + 1)].join(" ");
 }
 
-/** Favourites first, then by type in the order above; tickets soonest first, the rest by name. */
-export function orderCards<T extends WalletItemData>(items: readonly T[]): T[] {
+/**
+ * Favourites first, then the cards given a place, then by type in the order above; tickets soonest
+ * first, the rest by name. Two of one name keep the order they were added in, however they come.
+ */
+export function orderCards<T extends WalletItemData & { url?: string }>(items: readonly T[]): T[] {
   const place = (item: T) => CARD_TYPES.indexOf(cardType(item));
+  const given = (item: T) => item.position ?? Infinity;
   const day = (item: T) => (cardType(item).dated && item.expires?.getTime()) || Infinity;
   return [...items].sort(
     (a, b) =>
       Number(!!b.favourite) - Number(!!a.favourite) ||
+      // Two without a place or a day come to NaN, which moves on to what comes after.
+      given(a) - given(b) ||
       place(a) - place(b) ||
-      // Two without a day come to NaN, which moves on to the name.
       day(a) - day(b) ||
-      a.name.localeCompare(b.name),
+      a.name.localeCompare(b.name) ||
+      a.created.getTime() - b.created.getTime() ||
+      (a.url ?? "").localeCompare(b.url ?? ""),
   );
 }
 /** The groups in use, with how many cards each holds. */

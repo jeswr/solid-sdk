@@ -28,7 +28,7 @@ const accounts = [account(MAIN, "Current account"), account(POT, "Coffee machine
 const categories: Category[] = [
   { id: at("categories.ttl#food"), label: "Food" },
   { id: at("categories.ttl#coffee"), label: "Coffee", parent: at("categories.ttl#food") },
-  { id: at("categories.ttl#cafe"), label: "Cafés and bars" },
+  { id: at("categories.ttl#cafes"), label: "Cafés and bars" },
 ];
 let made = 0;
 const tx = (

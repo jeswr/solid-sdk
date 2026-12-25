@@ -70,6 +70,7 @@ function ScatterPlot({
   formatXValue = formatX,
   formatYValue = formatY,
   onSelect,
+  chosen,
   fit,
   width,
   height,
@@ -90,7 +91,7 @@ function ScatterPlot({
     py: y(p.y),
     text: `${p.label ?? title}, ${xLabel}: ${withUnit(formatXValue(p.x), xUnit)}, ${yLabel}: ${withUnit(formatYValue(p.y), yUnit)}`,
   }));
-  const interaction = usePoints(marks, (mark) => onSelect?.(mark.key));
+  const interaction = usePoints(marks, (mark) => onSelect?.(mark.key), chosen);
   const clip = useId();
   return (
     <div className="sc-plot">
