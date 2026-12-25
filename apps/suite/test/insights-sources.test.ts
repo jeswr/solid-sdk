@@ -1,12 +1,14 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { buildTask, Task, taskSubject } from "@jeswr/solid-task-model";
 import { DataFactory } from "n3";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mock = vi.hoisted(() => ({
   health: vi.fn(),
+  units: vi.fn(),
   money: vi.fn(),
   music: vi.fn(),
   projects: vi.fn(),
@@ -22,6 +24,7 @@ vi.mock("@/apps/health/lib/data/metrics", async (original) => ({
 vi.mock("@/apps/health/lib/data/store", () => ({
   createHealthDataStore: () => ({ base: "https://insights.test/health/" }),
 }));
+vi.mock("@/apps/health/lib/data/unit-settings", () => ({ loadUnits: mock.units }));
 vi.mock("@/apps/insights/sources/adapters/money", () => ({
   readMoneyTransactions: mock.money,
 }));
@@ -65,6 +68,7 @@ const context = { session, now, timeZone: "Europe/London" };
 beforeEach(() => {
   vi.clearAllMocks();
   mock.health.mockResolvedValue([]);
+  mock.units.mockResolvedValue({});
   mock.money.mockResolvedValue([]);
   mock.music.mockResolvedValue([]);
   mock.moods.mockResolvedValue([]);
@@ -74,6 +78,25 @@ beforeEach(() => {
   mock.range.mockResolvedValue({ events: [], warnings: [] });
 });
 describe("source adapters", () => {
+  it("reads weight units only for a wanted Health source and keeps the series in kg", async () => {
+    mock.health.mockResolvedValue([{ kind: "weight", value: 73, at: now }]);
+    mock.units.mockResolvedValue({ weight: "st" });
+    await loadSources({ ...context, off: ["health"] }, [healthSource]);
+    expect(mock.units).not.toHaveBeenCalled();
+    const [health] = await loadSources(context, [healthSource]);
+    expect(health?.series.find((s) => s.id === "health.weight")).toMatchObject({
+      unit: "kg",
+      weightUnit: "st",
+      points: [{ value: 73 }],
+    });
+    expect(mock.units).toHaveBeenCalledWith(
+      expect.objectContaining({ base: "https://insights.test/health/" }),
+    );
+    mock.units.mockRejectedValueOnce(new Error("No setting"));
+    const [fallback] = await loadSources(context, [healthSource]);
+    expect(fallback?.status).toBe("found");
+    expect(fallback?.series.find((s) => s.id === "health.weight")).not.toHaveProperty("weightUnit");
+  });
   it("takes a day's steps and sleep from one source, as Health does", async () => {
     const at = (time: string) => new Date(`2026-10-02T${time}:00Z`);
     mock.health.mockResolvedValue(

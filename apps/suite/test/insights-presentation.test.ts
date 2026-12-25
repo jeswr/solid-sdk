@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import {
   type Finding,
   insights,
@@ -283,6 +284,23 @@ describe("two kinds of day", () => {
 });
 
 describe("measures in words", () => {
+  it("uses Health's units in labels, differences, chart scales and the values a chart reads back", () => {
+    const weight = { ...daily("health.weight", [73]), unit: "kg", weightUnit: "lb" as const };
+    const pounds = drawn(weight);
+    expect(pounds.of(73)).toBeCloseTo(160.9374, 3);
+    expect(pounds.value(pounds.of(73))).toBe("160.9 lb");
+    expect(pounds.axis(160)).toBe("160");
+    expect(changeText(weight, -1)).toBe("Down 2.2 lb on the week before");
+    const stone = { ...weight, weightUnit: "st" as const };
+    const split = drawn(stone);
+    expect(split.axis(11.5)).toBe("11.5");
+    expect(split.value(split.of(73))).toBe("11 st 6.9 lb");
+    expect(split.value(11.999)).toBe("12 st 0 lb");
+    expect(changeText(stone, 0.1)).toBe("Up 0.2 lb on the week before");
+    expect(changeText(stone, 7)).toBe("Up 1 st 1.4 lb on the week before");
+    expect(changeText(stone, 0.0001)).toBe("Same as the week before");
+    expect(metric({ ...stone, weightUnit: "kg" }).format(73)).toBe("73 kg");
+  });
   it("says hours and minutes", () => {
     expect([0, 45, 60, 432].map(duration)).toEqual(["0 min", "45 min", "1 h", "7 h 12 min"]);
   });

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 import AxeBuilder from "@axe-core/playwright";
@@ -334,3 +335,38 @@ test("shows what it read last at once when someone comes back from another app",
     false,
   );
 });
+
+for (const [choice, pattern] of [
+  ["Pounds (lb)", /1\d\d(?:\.\d)? lb/],
+  ["Stones and pounds (st)", /\d+ st \d+(?:\.\d)? lb/],
+] as const)
+  test(`weight follows Health's ${choice} in Overview, Trends and Compare`, async ({ page }) => {
+    await open(page);
+    await page.goto("/health/m/weight");
+    await page.getByRole("button", { name: "Units", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Units" });
+    await dialog.getByLabel("Weight", { exact: true }).selectOption({ label: choice });
+    await dialog.getByRole("button", { name: "Save units", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.locator(".hlt-latest")).toContainText(pattern);
+    await expect(page.getByText("Saving to your pod…")).toHaveCount(0);
+    await page.goto("/insights");
+    const tile = page
+      .getByRole("listitem")
+      .filter({ has: page.getByRole("link", { name: "Weight", exact: true }) });
+    await expect(tile).toContainText(pattern, { timeout: 30_000 });
+    await expect(tile).not.toContainText(" kg");
+    await tile.getByRole("link", { name: "Weight", exact: true }).press("Enter");
+    const trend = page.getByRole("region", { name: "Weight", exact: true });
+    await expect(trend).toContainText(pattern);
+    await expect(trend).not.toContainText(" kg");
+    await noOverflow(page);
+    await page.goto("/insights/explore");
+    await page.getByRole("combobox", { name: "With", exact: true }).click();
+    await page.getByRole("option", { name: "Weight", exact: true }).click();
+    const plot = page.getByRole("group", { name: /and Weight plot/ });
+    await plot.getByRole("button").first().focus();
+    await page.keyboard.press("End");
+    await expect(page.getByText(/Weight.*: .*lb\./).first()).toBeVisible();
+    await noOverflow(page);
+  });

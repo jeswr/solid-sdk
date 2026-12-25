@@ -1,12 +1,23 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { fetchRdf } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope, createPodScopedFetch, refuseRedirects } from "@jeswr/guarded-fetch";
 import { DataFactory } from "n3";
 import { loadMeasurements } from "@/apps/health/lib/data/metrics";
 import { createHealthDataStore as createStore } from "@/apps/health/lib/data/store";
+import { loadUnits } from "@/apps/health/lib/data/unit-settings";
 import { HealthDocument } from "@/apps/health/lib/model";
 import type { PodSession } from "@/lib/session/pod-session";
+
+/** Health resets its in-memory units when it closes. Use the same account's saved choice. */
+export async function readWeightUnit(session: PodSession, signal?: AbortSignal) {
+  const store = createHealthDataStore(session.fetch, session.storageUrl, session.webId, signal);
+  return loadUnits(store).then(
+    (units) => units.weight,
+    () => undefined,
+  );
+}
 
 export function readHealthMeasurements(
   session: PodSession,

@@ -1,24 +1,30 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { calendarDay, type Series, shiftDay } from "@jeswr/suite-insights";
 import { oneSourceADay } from "@/apps/health/lib/data/metrics";
+import type { Units } from "@/apps/health/lib/display-units";
 import { boundedRead } from "@/lib/session/bounded-read";
 import type { PodSession } from "@/lib/session/pod-session";
 import { readCalendarEvents } from "../../sources/adapters/calendar";
-import { readHealthMeasurements } from "../../sources/adapters/health";
+import { readHealthMeasurements, readWeightUnit } from "../../sources/adapters/health";
 import { readMoods } from "../../sources/adapters/journal";
 import { readMoneyTransactions } from "../../sources/adapters/money";
 import { readMusicHistory } from "../../sources/adapters/music";
 import { readCompletedTasks } from "../../sources/adapters/tasks";
 
+export interface Measure extends Series {
+  /** The original readings, comparisons and thresholds stay in kilograms. */
+  weightUnit?: Units["weight"];
+}
 export interface Source {
   id: string;
   label: string;
   /** `off` is a person's choice; `unread` was off when the rest was read, and is wanted again. */
   status: "found" | "empty" | "error" | "off" | "unread";
   days: number;
-  series: Series[];
+  series: Measure[];
   message?: string;
   droppedPoints?: number;
 }
@@ -33,7 +39,7 @@ export interface SourceContext {
 export interface SourceAdapter {
   id: string;
   label: string;
-  read(context: SourceContext): Promise<Series[]>;
+  read(context: SourceContext): Promise<Measure[]>;
 }
 function bounds(now: Date, paddingDays = 0) {
   const end = new Date(now);
@@ -47,6 +53,9 @@ export const healthSource: SourceAdapter = {
   label: "Health",
   async read({ session, now, timeZone, signal }) {
     const rows = await readHealthMeasurements(session, bounds(now), signal);
+    const weightUnit = rows.some((row) => row.kind === "weight")
+      ? await readWeightUnit(session, signal)
+      : undefined;
     // As in Health: a night belongs to the morning it ends, and a day's total has one source.
     const counted = (kind: "steps" | "sleep") =>
       oneSourceADay(
@@ -64,6 +73,7 @@ export const healthSource: SourceAdapter = {
       ] as const
     ).map(([kind, label, unit, aggregation, factor]) => ({
       id: `health.${kind}`,
+      ...(kind === "weight" && weightUnit && { weightUnit }),
       label,
       unit,
       aggregation,
