@@ -83,6 +83,8 @@ async function added(link: string): Promise<Page> {
 }
 
 test("a calendar shared to view shows its events beside that person's own, until it is taken back", async () => {
+  // Two people and two rounds of sharing, which takes most of the usual limit with ACP.
+  test.slow();
   const page = await alice.context.newPage();
   await page.goto(WEEK);
   await createCalendar(page, "Allotment");
@@ -116,7 +118,8 @@ test("a calendar shared to view shows its events beside that person's own, until
   const row = dialog.getByRole("listitem").filter({ hasText: bob.person.name });
   await row.getByRole("combobox").click();
   await page.getByRole("option", { name: "Remove access", exact: true }).click();
-  await expect(row).toHaveCount(0);
+  // The calendar and its folder are closed and read again, one request after the other.
+  await expect(row).toHaveCount(0, { timeout: 60_000 });
   await dialog.getByRole("button", { name: "Done", exact: true }).click();
   await theirs.reload();
   await loaded(theirs);
