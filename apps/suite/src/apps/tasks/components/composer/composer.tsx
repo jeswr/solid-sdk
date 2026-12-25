@@ -194,6 +194,12 @@ export function Composer({
   const latestKey = useRef({ storageKey, unsavedKey });
   latestKey.current = { storageKey, unsavedKey };
   const [restored] = useState(() => {
+    // What a filled-in form was left with waits for the next form here, and that is this one.
+    const left = readDraft(`${place} given`);
+    if (hasWords(left)) {
+      addReturned(unsavedKey, left);
+      writeDraft(`${place} given`, {});
+    }
     if (given) return { ...given };
     // Typed while this project was new, before it had an address of its own.
     const early = placeKey(cache.firstAddressOf(project.url));
@@ -373,12 +379,14 @@ export function Composer({
     focus();
   });
   useEffect(() => {
+    // They are shown by the next form that opens empty, not by one that came filled in.
+    if (given) return;
     const [returned] = readReturned(unsavedKey);
     if (returned && !hasWords(readDraft(storageKey))) {
       writeDraft(storageKey, returned);
       dropReturned(unsavedKey, returned);
     }
-  }, [storageKey, unsavedKey]);
+  }, [given, storageKey, unsavedKey]);
   useEffect(() => {
     mounted.current = true;
     input.current?.focus();

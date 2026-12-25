@@ -639,6 +639,25 @@ describe("composer component with the real cache and model", () => {
     expect(input().value).toBe("Buy brushes");
     expect(readDraft(draftKey(undefined, early))).toEqual({});
   });
+  it("keeps words that wait from a failed save when a filled-in form opens, and that form's own", async () => {
+    const place = draftKey(undefined, "quick-add");
+    addReturned(`${place} unsaved`, { title: "Buy milk" });
+    const open = (key: string, given?: { title: string; description: string }) =>
+      act(async () =>
+        root.render(
+          createElement(Composer, { key, project: inbox, modal: true, given, onClose: vi.fn() }),
+        ),
+      );
+    await open("filled", { title: "Boiler quote", description: "" });
+    expect(input().value).toBe("Boiler quote");
+    await type("Boiler quote, Ann");
+    // Left without closing, as when the page changes.
+    await open("next");
+    expect(input().value).toBe("Buy milk");
+    await type("");
+    await open("last");
+    expect(input().value).toBe("Boiler quote, Ann");
+  });
   it("uses the current day for date presets after an idle midnight", async () => {
     await act(async () =>
       root.render(createElement(Composer, { project: inbox, onClose: vi.fn() })),

@@ -7,6 +7,7 @@ import type { TaskView } from "../../lib/views/types";
 import { useNow } from "../../state/clock";
 import { useTasks } from "../../state/tasks-context";
 import { clearTaskDue, rescheduleTasks, setTaskDue } from "../../state/view-actions";
+import { DueText } from "../task-signs";
 import { ReschedulePopover } from "../views/reschedule-popover";
 
 /** When the task is due, in the words its row uses; opens the same choices as the row. */
@@ -15,6 +16,7 @@ export function DueField({ view }: { view: TaskView }) {
   const now = useNow();
   const [open, setOpen] = useState(false);
   const dated = Boolean(view.due || view.allDay);
+  const late = view.state === "open" && isOverdue(view, now);
   const text = dated ? formatDue(view, now) : "No due date";
   return (
     <ReschedulePopover
@@ -41,11 +43,11 @@ export function DueField({ view }: { view: TaskView }) {
           variant="outline"
           size="sm"
           className="tsk-detail-due"
-          aria-label={`Due date, ${text}`}
+          aria-label={`Due date, ${text}${late ? ", overdue" : ""}`}
           data-unset={!dated || undefined}
-          data-overdue={(view.state === "open" && isOverdue(view, now)) || undefined}
+          data-overdue={late || undefined}
         >
-          {text}
+          {dated ? <DueText task={view} now={now} /> : text}
         </Button>
       }
     />

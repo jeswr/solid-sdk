@@ -160,7 +160,9 @@ function everyChip(text: string, ctx: ComposeContext): Chip[] {
 /** What to leave unread so that the title is taken exactly as it is. */
 export function takenAsWritten(text: string, ctx: ComposeContext): Set<ChipId> {
   try {
-    return new Set(everyChip(text, ctx).map(({ id }) => id));
+    // A date that comes from the view, not from the words, still counts.
+    const read = everyChip(text, ctx).filter(({ span }) => span.start !== span.end);
+    return new Set(read.map(({ id }) => id));
   } catch {
     return new Set();
   }
