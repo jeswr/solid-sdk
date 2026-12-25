@@ -8,7 +8,13 @@ export const MIN_HEIGHT = 120;
 export const MAX_SIZE = 4000;
 /** As many charts as one spreadsheet holds. */
 export const MAX_CHARTS = 100;
-export const chartTypes = ["column", "bar", "line", "pie", "scatter"] as const;
+export const chartTypes = ["column", "bar", "line", "area", "combo", "pie", "scatter"] as const;
+type ChartType = (typeof chartTypes)[number];
+/** A kind of chart, as people read it. */
+export const chartTypeName = (type: ChartType): string =>
+  type === "combo" ? "Column and line" : type.charAt(0).toUpperCase() + type.slice(1);
+export const canStack = (type: ChartType) => type === "column" || type === "bar" || type === "area";
+export const canTrend = (type: ChartType) => type === "line" || type === "scatter";
 /**
  * Where a chart lies on its sheet: the cell under its top left corner and how far into that cell,
  * then its size, in the sheet's own pixels at 100% zoom. Rows and columns count from 0.
@@ -41,8 +47,10 @@ export const chartSpecSchema = z.object({
   title: z.string().max(200),
   legend: z.boolean(),
   series: z.enum(["columns", "rows"]),
-  /** Columns or bars on top of one another instead of side by side. */
+  /** Columns, bars or areas on top of one another. */
   stacked: z.literal(true).exactOptional(),
+  /** A straight line through the points of each series of a line or scatter chart. */
+  trend: z.literal(true).exactOptional(),
   /** Absent until somebody puts the chart somewhere. */
   place: chartPlaceSchema.exactOptional(),
 });
@@ -66,8 +74,8 @@ export function readCharts(
   for (const [index, entry] of collection.data.entries.entries()) {
     let parsed = chartSpecSchema.safeParse(entry);
     // A chart with a damaged place is put somewhere else, never hidden.
-    if (!parsed.success)
-      parsed = chartSpecSchema.omit({ place: true }).safeParse(entry) as typeof parsed;
+    for (const without of [{ trend: true }, { place: true }, { place: true, trend: true }] as const)
+      if (!parsed.success) parsed = chartSpecSchema.omit(without).safeParse(entry) as typeof parsed;
     try {
       if (!parsed.success || charts.some((chart) => chart.id === parsed.data.id)) throw new Error();
       if (validateSource) {

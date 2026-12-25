@@ -21,7 +21,10 @@ import { freePlace, rectOf } from "../lib/charts/place";
 import { chartSheet, chartSource, shiftChartRanges, specValues } from "../lib/charts/range";
 import {
   type ChartSpec,
+  canStack,
+  canTrend,
   chartSpecSchema,
+  chartTypeName,
   chartTypes,
   readCharts,
   withCharts,
@@ -87,7 +90,7 @@ function ChartRow({
         </Button>
       </div>
       <p>
-        {spec.type.charAt(0).toUpperCase() + spec.type.slice(1)} chart
+        {chartTypeName(spec.type)} chart
         {sheets?.[spec.sheetId]?.name && ` on ${sheets[spec.sheetId]?.name}`}
         {spec.range && `, ${spec.range}`}
       </p>
@@ -369,7 +372,7 @@ export function ChartWorkspace({
               >
                 {chartTypes.map((type) => (
                   <option key={type} value={type}>
-                    {type.charAt(0).toUpperCase() + type.slice(1)}
+                    {chartTypeName(type)}
                   </option>
                 ))}
               </select>
@@ -403,7 +406,7 @@ export function ChartWorkspace({
                 />
                 Show legend
               </label>
-              {(draft.type === "column" || draft.type === "bar") && (
+              {canStack(draft.type) && (
                 <label className="sht-chart-checkbox">
                   <input
                     type="checkbox"
@@ -413,8 +416,24 @@ export function ChartWorkspace({
                       setDraft(event.target.checked ? { ...rest, stacked: true } : rest);
                     }}
                   />
-                  Stack the {draft.type === "bar" ? "bars" : "columns"}
+                  Stack the {{ bar: "bars", area: "areas" }[draft.type as string] ?? "columns"}
                 </label>
+              )}
+              {canTrend(draft.type) && (
+                <label className="sht-chart-checkbox">
+                  <input
+                    type="checkbox"
+                    checked={draft.trend === true}
+                    onChange={(event) => {
+                      const { trend: _, ...rest } = draft;
+                      setDraft(event.target.checked ? { ...rest, trend: true } : rest);
+                    }}
+                  />
+                  Show trend line
+                </label>
+              )}
+              {draft.type === "combo" && (
+                <p className="sht-chart-hint">The last series is the line.</p>
               )}
               {!sketch.error && (
                 <div className="sht-chart-sketch" aria-hidden="true">

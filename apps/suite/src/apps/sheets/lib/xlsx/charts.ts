@@ -3,7 +3,7 @@
 import type { IWorksheetData } from "@univerjs/core";
 import { chartData, detectHeaders, numeric } from "../charts/model";
 import { parseChartRange, specValues } from "../charts/range";
-import type { ChartSpec } from "../charts/spec";
+import { type ChartSpec, canStack, canTrend } from "../charts/spec";
 import type { Snapshot } from "../model/snapshot";
 import { cellRef, REL, xml } from "./common";
 import { quoteSheetName } from "./sheet-refs";
@@ -93,6 +93,8 @@ const KINDS: Record<string, ChartSpec["type"]> = {
   bar3DChart: "column",
   lineChart: "line",
   line3DChart: "line",
+  areaChart: "area",
+  area3DChart: "area",
   pieChart: "pie",
   pie3DChart: "pie",
   doughnutChart: "pie",
@@ -138,6 +140,24 @@ function chartRange(series: Element[]) {
   };
 }
 
+/** Whether one line follows the columns in the cells too, which is how this app tells them apart. */
+function lastIsLine(series: Element[], lines: number): boolean {
+  const starts = series.map((item) => {
+    const range = parseChartRange(kid(item, "val", "numRef", "f")?.textContent ?? "");
+    return range.startRow + range.startColumn;
+  });
+  const last = starts.pop() as number;
+  return lines === 1 && starts.length > 0 && starts.every((start) => start < last);
+}
+
+/** Whether a series has one straight trend line, with nothing else asked of it. */
+function plainTrend(series: Element): boolean {
+  const [trend, more] = kids(series, "trendline");
+  return (
+    !more && val(kid(trend, "trendlineType")) === "linear" && kid(trend, "intercept") === undefined
+  );
+}
+
 /**
  * One Excel chart as a chart of this app, or undefined when it has a kind or a layout that this
  * app can't draw: showing different numbers would be worse than saying it was left out.
@@ -155,12 +175,22 @@ export function readChart(
     const plots = [...(kid(chart, "plotArea")?.children ?? [])].filter((child) =>
       child.localName.endsWith("Chart"),
     );
+    // Columns come first, wherever the line was written.
+    const line = plots.length === 2 && plots.find(({ localName }) => localName === "lineChart");
+    if (line) plots.sort((a, b) => Number(a === line) - Number(b === line));
     const plot = plots[0];
-    let type = plots.length === 1 && plot ? KINDS[plot.localName] : undefined;
+    let type =
+      plot && plots.length === 1
+        ? KINDS[plot.localName]
+        : line && plot?.localName === "barChart" && val(kid(plot, "barDir")) !== "bar"
+          ? "combo"
+          : undefined;
     if (!type || !plot) return undefined;
     if (type === "column" && val(kid(plot, "barDir")) === "bar") type = "bar";
-    const series = kids(plot, "ser");
+    const series = plots.flatMap((each) => kids(each, "ser"));
     const source = chartRange(series);
+    if (type === "combo" && !lastIsLine(series, kids(line as Element, "ser").length))
+      return undefined;
     const sheetId = sheetIds.get(source?.sheet?.toLowerCase() ?? "");
     if (!source || !sheetId) return undefined;
     const title = [...(kid(chart, "title")?.getElementsByTagNameNS(DRAWING, "t") ?? [])]
@@ -176,11 +206,19 @@ export function readChart(
       series: source.series,
     };
     const grouping = val(kid(plot, "grouping"));
-    if (/stacked/i.test(grouping) && (type === "column" || type === "bar")) spec.stacked = true;
+    if (/stacked/i.test(grouping) && canStack(type)) spec.stacked = true;
     const drawn = chartData(spec, specValues(snapshot, spec)).series.length;
     if (drawn !== series.length + (type === "scatter" ? 1 : 0)) return undefined;
+    const trends = series.flatMap((item) => kids(item, "trendline"));
+    if (canTrend(type) && trends.length && series.every(plainTrend)) spec.trend = true;
+    else if (trends.length) changed("Some charts lost their trend lines");
+    if (type === "combo") {
+      if (/stacked/i.test(grouping)) changed("Stacked columns with a line now stand side by side");
+      const axes = plots.map((each) => kids(each, "axId").map(val).join());
+      if (axes[0] !== axes[1]) changed("Charts with two scales now use one");
+    }
     if (plot.localName === "doughnutChart") changed("Doughnut charts are now pie charts");
-    if (grouping === "percentStacked")
+    if (grouping === "percentStacked" && type !== "combo")
       changed("Charts stacked to 100% now show the amounts themselves");
     else if (type === "line" && grouping === "stacked")
       changed("Stacked line charts now show each line from zero");
@@ -235,39 +273,49 @@ export function chartXml(
   const across = numbered[0];
   const drawn = scatter ? numbered.slice(1) : spec.type === "pie" ? numbered.slice(0, 1) : numbered;
   if (across === undefined || !drawn.length) return undefined;
-  const series = drawn
-    .map((index, order) => {
-      const line = `<a:ln w="28575">${fill(order)}</a:ln>`;
-      const look =
-        spec.type === "line"
-          ? `<c:spPr>${line}</c:spPr>`
-          : scatter
-            ? "<c:spPr><a:ln><a:noFill/></a:ln></c:spPr>"
-            : spec.type === "pie"
-              ? values
-                  .slice(top, top + 50)
-                  .map(
-                    (_, point) =>
-                      `<c:dPt><c:idx val="${point}"/><c:spPr>${fill(point)}</c:spPr></c:dPt>`,
-                  )
-                  .join("")
-              : `<c:spPr>${fill(order)}</c:spPr>`;
-      const marker =
-        scatter || spec.type === "line"
-          ? `<c:marker><c:symbol val="circle"/><c:size val="6"/><c:spPr>${fill(order)}</c:spPr></c:marker>`
-          : "";
-      const labels = headers.column ? source("cat", "str", ref(0, top, last)) : "";
-      return `<c:ser><c:idx val="${order}"/><c:order val="${order}"/>${headers.row ? source("tx", "str", ref(index, 0, 0)) : ""}${look}${marker}${
-        scatter
-          ? `${source("xVal", "num", ref(across, top, last))}${source("yVal", "num", ref(index, top, last))}`
-          : `${labels}${source("val", "num", ref(index, top, last))}`
-      }${spec.type === "line" ? '<c:smooth val="0"/>' : ""}</c:ser>`;
-    })
-    .join("");
+  const area = spec.type === "area";
+  const stacked = spec.stacked === true && canStack(spec.type);
+  const lineAt = spec.type === "combo" && drawn.length > 1 ? drawn.length - 1 : undefined;
+  const parts = drawn.map((index, order) => {
+    const lined = spec.type === "line" || order === lineAt;
+    const line = `<a:ln w="28575">${fill(order)}</a:ln>`;
+    const look = lined
+      ? `<c:spPr>${line}</c:spPr>`
+      : area
+        ? `<c:spPr>${fill(order).replace("/><", '><a:alpha val="30000"/></a:srgbClr><')}${line}</c:spPr>`
+        : scatter
+          ? "<c:spPr><a:ln><a:noFill/></a:ln></c:spPr>"
+          : spec.type === "pie"
+            ? values
+                .slice(top, top + 50)
+                .map(
+                  (_, point) =>
+                    `<c:dPt><c:idx val="${point}"/><c:spPr>${fill(point)}</c:spPr></c:dPt>`,
+                )
+                .join("")
+            : `<c:spPr>${fill(order)}</c:spPr>`;
+    const marker =
+      scatter || lined
+        ? `<c:marker><c:symbol val="circle"/><c:size val="6"/><c:spPr>${fill(order)}</c:spPr></c:marker>`
+        : "";
+    const trend =
+      spec.trend && canTrend(spec.type)
+        ? `<c:trendline><c:spPr><a:ln w="19050">${fill(order)}<a:prstDash val="dash"/></a:ln></c:spPr><c:trendlineType val="linear"/><c:dispRSqr val="0"/><c:dispEq val="0"/></c:trendline>`
+        : "";
+    const labels = headers.column ? source("cat", "str", ref(0, top, last)) : "";
+    return `<c:ser><c:idx val="${order}"/><c:order val="${order}"/>${headers.row ? source("tx", "str", ref(index, 0, 0)) : ""}${look}${marker}${trend}${
+      scatter
+        ? `${source("xVal", "num", ref(across, top, last))}${source("yVal", "num", ref(index, top, last))}`
+        : `${labels}${source("val", "num", ref(index, top, last))}`
+    }${lined ? '<c:smooth val="0"/>' : ""}</c:ser>`;
+  });
+  const series = parts.slice(0, lineAt).join("");
   const axis = (kind: "cat" | "val", id: number, other: number, position: string) =>
     `<c:${kind}Ax><c:axId val="${id}"/><c:scaling><c:orientation val="${spec.type === "bar" && kind === "cat" ? "maxMin" : "minMax"}"/></c:scaling><c:delete val="0"/><c:axPos val="${position}"/>${kind === "val" && id === 2 ? '<c:majorGridlines><c:spPr><a:ln w="9525"><a:solidFill><a:srgbClr val="D9D9D9"/></a:solidFill></a:ln></c:spPr></c:majorGridlines>' : ""}<c:numFmt formatCode="General" sourceLinked="${kind === "val" ? 1 : 0}"/><c:majorTickMark val="out"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:crossAx val="${other}"/>${spec.type === "bar" && kind === "val" ? '<c:crosses val="max"/>' : '<c:crosses val="autoZero"/>'}</c:${kind}Ax>`;
   const ids = '<c:axId val="1"/><c:axId val="2"/>';
   const bar = spec.type === "bar";
+  const lines = (each: string) =>
+    `<c:lineChart><c:grouping val="standard"/><c:varyColors val="0"/>${each}<c:marker val="1"/>${ids}</c:lineChart>`;
   const plot =
     spec.type === "pie"
       ? `<c:pieChart><c:varyColors val="1"/>${series}<c:firstSliceAng val="0"/></c:pieChart>`
@@ -275,8 +323,10 @@ export function chartXml(
         ? `<c:scatterChart><c:scatterStyle val="lineMarker"/><c:varyColors val="0"/>${series}${ids}</c:scatterChart>${axis("val", 1, 2, "b")}${axis("val", 2, 1, "l")}`
         : `${
             spec.type === "line"
-              ? `<c:lineChart><c:grouping val="standard"/><c:varyColors val="0"/>${series}<c:marker val="1"/>${ids}</c:lineChart>`
-              : `<c:barChart><c:barDir val="${bar ? "bar" : "col"}"/><c:grouping val="${spec.stacked ? "stacked" : "clustered"}"/><c:varyColors val="0"/>${series}<c:gapWidth val="50"/>${spec.stacked ? '<c:overlap val="100"/>' : ""}${ids}</c:barChart>`
+              ? lines(series)
+              : area
+                ? `<c:areaChart><c:grouping val="${stacked ? "stacked" : "standard"}"/><c:varyColors val="0"/>${series}${ids}</c:areaChart>`
+                : `<c:barChart><c:barDir val="${bar ? "bar" : "col"}"/><c:grouping val="${stacked ? "stacked" : "clustered"}"/><c:varyColors val="0"/>${series}<c:gapWidth val="50"/>${stacked ? '<c:overlap val="100"/>' : ""}${ids}</c:barChart>${lineAt === undefined ? "" : lines(parts[lineAt] as string)}`
           }${axis("cat", 1, 2, bar ? "l" : "b")}${axis("val", 2, 1, bar ? "b" : "l")}`;
   const title = spec.title.trim();
   return `<c:chartSpace xmlns:c="${CHART}" xmlns:a="${DRAWING}" xmlns:r="${REL}"><c:roundedCorners val="0"/><c:chart>${

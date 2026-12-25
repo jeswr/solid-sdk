@@ -1,5 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-import type { ChartSpec } from "./spec";
+import { type ChartSpec, canStack, canTrend, chartTypeName } from "./spec";
 
 export function numeric(value: unknown): number | null {
   if (typeof value === "number") return Number.isFinite(value) ? value : null;
@@ -50,7 +50,15 @@ export function chartData(spec: ChartSpec, input: unknown[][]) {
 export type ChartMark = (
   | { kind: "rect"; x: number; y: number; width: number; height: number; colour: string }
   | { kind: "circle"; x: number; y: number; radius: number; colour: string }
-  | { kind: "path"; d: string; fill: boolean; colour: string }
+  | {
+      kind: "path";
+      d: string;
+      fill: boolean;
+      colour: string;
+      /** How solid the fill of an area is. It has no outline of its own. */
+      opacity?: number;
+      dashed?: true;
+    }
 ) & {
   /** What this part shows, for whoever points at it; a line between points shows nothing more. */
   says?: string;
@@ -140,20 +148,61 @@ function axisNumber(value: number) {
 const exactly = (value: number) =>
   new Intl.NumberFormat("en-GB", { maximumSignificantDigits: 12 }).format(value);
 
-/** What each part of a column or bar stands on: nought, or the parts under it when stacked. */
-function stackBases(series: ChartSeries[], stacked: boolean): number[][] {
+/**
+ * What each part of a column, bar or area stands on: nought, or the parts under it when stacked.
+ * Columns and bars pile what is below nought downwards; areas are one running total.
+ */
+function stackBases(series: ChartSeries[], stacked: boolean, running: boolean): number[][] {
   const up: number[] = [];
   const down: number[] = [];
   return series.map(({ values }) =>
     values.map((v, i) => {
-      if (!stacked || v === null) return 0;
-      const pile = v < 0 ? down : up;
+      if (!stacked) return 0;
+      const pile = !running && v !== null && v < 0 ? down : up;
       const base = pile[i] ?? 0;
-      pile[i] = base + v;
+      pile[i] = base + (v ?? 0);
       return base;
     }),
   );
 }
+
+interface Trend {
+  from: { x: number; y: number };
+  to: { x: number; y: number };
+}
+/** The straight line nearest to some points (least squares), from the first to the last of them. */
+function trendOf(xs: (number | null)[], ys: (number | null)[]): Trend | undefined {
+  const points = ys.flatMap((y, i) => {
+    const x = xs[i] ?? null;
+    return x === null || y === null ? [] : [{ x, y }];
+  });
+  // Worked out on small numbers, as for an axis.
+  const most = (numbers: number[]) => Math.max(...numbers.map(Math.abs)) || 1;
+  const wide = most(points.map(({ x }) => x));
+  const high = most(points.map(({ y }) => y));
+  const mean = (numbers: number[]) => numbers.reduce((sum, v) => sum + v / numbers.length, 0);
+  const middleX = mean(points.map(({ x }) => x / wide));
+  const middleY = mean(points.map(({ y }) => y / high));
+  let spread = 0;
+  let together = 0;
+  for (const { x, y } of points) {
+    spread += (x / wide - middleX) ** 2;
+    together += (x / wide - middleX) * (y / high - middleY);
+  }
+  const first = Math.min(...points.map(({ x }) => x));
+  const last = Math.max(...points.map(({ x }) => x));
+  if (points.length < 2 || first === last || spread === 0) return undefined;
+  const at = (x: number) => {
+    const y = middleY + (together / spread) * (x / wide - middleX);
+    const tidy = (Math.round(y * 1e12) / 1e12) * high || 0;
+    return { x, y: Math.max(-Number.MAX_VALUE, Math.min(Number.MAX_VALUE, tidy)) };
+  };
+  return { from: at(first), to: at(last) };
+}
+const roughly = (value: number) =>
+  new Intl.NumberFormat("en-GB", { maximumSignificantDigits: 4 }).format(value);
+const trendText = (name: string, { from, to }: Trend) =>
+  `Trend of ${name}: ${roughly(from.y)} to ${roughly(to.y)}`;
 
 /** Fixed SVG viewBox 480 × 280; layout has no DOM, theme or engine dependency. */
 export function chartModel(spec: ChartSpec, values: unknown[][]): SvgChartModel {
@@ -162,7 +211,7 @@ export function chartModel(spec: ChartSpec, values: unknown[][]): SvgChartModel 
   const numbered = data.series.filter((series) => series.values.some((value) => value !== null));
   if (numbered.length) data.series = numbered;
   const model: SvgChartModel = {
-    title: spec.title.trim() || `${spec.type} chart`,
+    title: spec.title.trim() || `${chartTypeName(spec.type).toLowerCase()} chart`,
     description: data.series
       .map((series) => {
         const numbers = series.values.filter((value): value is number => value !== null);
@@ -215,8 +264,20 @@ export function chartModel(spec: ChartSpec, values: unknown[][]): SvgChartModel 
     });
     model.description += " Pie uses the first series; zero and negative values are omitted.";
   } else {
-    const stacked = spec.stacked === true && (spec.type === "column" || spec.type === "bar");
-    const bases = stackBases(data.series, stacked);
+    const stacked = spec.stacked === true && canStack(spec.type);
+    const bases = stackBases(data.series, stacked, spec.type === "area");
+    // The last series of a combined chart is its line; a series alone is columns.
+    const lineAt =
+      spec.type === "combo" && data.series.length > 1 ? data.series.length - 1 : undefined;
+    const trends = (spec.type === "scatter" ? data.series.slice(1) : data.series).map((series) =>
+      spec.trend && canTrend(spec.type)
+        ? trendOf(
+            spec.type === "scatter" ? first.values : series.values.map((_, i) => i),
+            series.values,
+          )
+        : undefined,
+    );
+    const trendEnds = trends.flatMap((trend) => (trend ? [trend.from.y, trend.to.y] : []));
     const verticalValues =
       spec.type === "scatter"
         ? data.series
@@ -228,7 +289,7 @@ export function chartModel(spec: ChartSpec, values: unknown[][]): SvgChartModel 
               s.values.map((v, item) => (bases[i]?.[item] as number) + (v ?? 0)),
             )
           : all;
-    const { ratio, ticks } = scale(verticalValues);
+    const { ratio, ticks } = scale([...verticalValues, ...trendEnds]);
     const y = (v: number) => 230 - ratio(v) * 200;
     // Bars have their names, which are longer than numbers, beside them.
     const left = spec.type === "bar" ? 130 : 50;
@@ -244,6 +305,24 @@ export function chartModel(spec: ChartSpec, values: unknown[][]): SvgChartModel 
         model.labels.push({ x: 24, y: up + 5, text: axisNumber(value) });
       }
     }
+    /** The trend lines, over everything else. */
+    const drawTrends = (series: ChartSeries[], across: (x: number) => number) => {
+      series.forEach(({ name }, s) => {
+        const trend = trends[s];
+        if (!trend) return;
+        const { from, to } = trend;
+        const says = trendText(name, trend);
+        model.marks.push({
+          kind: "path",
+          d: `M${across(from.x)} ${y(from.y)} L${across(to.x)} ${y(to.y)}`,
+          fill: false,
+          colour: seriesColour(s),
+          dashed: true,
+          says,
+        });
+        model.description += ` ${says}.`;
+      });
+    };
     if (spec.type === "scatter") {
       const xs = first.values;
       const ys = data.series.slice(1);
@@ -267,6 +346,7 @@ export function chartModel(spec: ChartSpec, values: unknown[][]): SvgChartModel 
       for (const { value, at } of horizontal.ticks)
         model.labels.push({ x: 50 + at * 400, y: 255, text: axisNumber(value) });
       model.description += " Scatter uses the first numeric series for x coordinates.";
+      drawTrends(ys, (v) => 50 + horizontal.ratio(v) * 400);
     } else {
       const count = data.labels.length;
       // Name every item while there is room, then every second, every third…
@@ -283,28 +363,59 @@ export function chartModel(spec: ChartSpec, values: unknown[][]): SvgChartModel 
             : { x: x(i), y: 255, text: shorten(label, (400 * step) / count - LETTER) },
         );
       });
+      const top = (s: number, i: number) =>
+        (bases[s]?.[i] as number) + (data.series[s]?.values[i] ?? 0);
+      // Every area lies under every line and point, so that each point can be pointed at.
+      if (spec.type === "area")
+        data.series.forEach(({ values: areas }, s) => {
+          let run: number[] = [];
+          const close = () => {
+            if (run.length > 1) {
+              const over = run.map((i) => `${x(i)} ${y(top(s, i))}`);
+              const under = run.map((i) => `${x(i)} ${y(bases[s]?.[i] as number)}`).reverse();
+              model.marks.push({
+                kind: "path",
+                d: `M${[...over, ...under].join(" L")} Z`,
+                fill: true,
+                colour: seriesColour(s),
+                opacity: 0.3,
+              });
+            }
+            run = [];
+          };
+          areas.forEach((v, i) => {
+            if (v === null && !stacked) close();
+            else run.push(i);
+          });
+          close();
+        });
       data.series.forEach((series, s) => {
         let path = "";
         let connected = false;
         series.values.forEach((v, i) => {
-          if (v === null) {
+          const line = spec.type === "line" || spec.type === "area" || s === lineAt;
+          // A missing part of a pile is nothing thick; anywhere else it is a gap.
+          if (v === null && !(line && stacked)) {
             connected = false;
             return;
           }
+          if (line) {
+            path += `${connected ? " L" : " M"}${x(i)} ${y(top(s, i))}`;
+            connected = true;
+          }
+          if (v === null) return;
           const colour = seriesColour(s);
           const says = `${data.labels[i]}, ${series.name}: ${exactly(v)}`;
           const from = bases[s]?.[i] as number;
           const to = from + v;
-          if (spec.type === "line") {
-            path += `${connected ? " L" : " M"}${x(i)} ${y(v)}`;
-            connected = true;
-            model.marks.push({ kind: "circle", x: x(i), y: y(v), radius: 3, colour, says });
+          if (line) {
+            model.marks.push({ kind: "circle", x: x(i), y: y(to), radius: 3, colour, says });
           } else {
             const band = 400 / data.labels.length;
-            const side = stacked ? 1 : data.series.length;
+            const side = stacked ? 1 : (lineAt ?? data.series.length);
             const beside = stacked ? 0 : s;
             const thickness = (band * 0.8) / side;
-            if (spec.type === "column")
+            if (spec.type !== "bar")
               model.marks.push({
                 kind: "rect",
                 x: x(i) - band * 0.4 + beside * thickness,
@@ -332,6 +443,10 @@ export function chartModel(spec: ChartSpec, values: unknown[][]): SvgChartModel 
         if (path)
           model.marks.push({ kind: "path", d: path.trim(), fill: false, colour: seriesColour(s) });
       });
+      if (stacked) model.description += " Series are stacked.";
+      if (lineAt !== undefined)
+        model.description += ` ${data.series[lineAt]?.name} is a line; the rest are columns.`;
+      drawTrends(data.series, x);
     }
   }
   model.empty = model.marks.length === 0;
