@@ -650,6 +650,16 @@ it("keeps an arrow from outside a section on the section's edge", () => {
   );
   const moved = moveElements(s, ["frame"], 200, 0);
   expect(absolutePoints(get(moved, "arrow")).at(-1)?.[0]).toBeCloseTo(395);
+  // And one that starts at the section.
+  const back = scene(
+    createElement("frame", 200, 0, 100, 100, { id: "frame" }),
+    arrow(195, 50, [[0, 0] as const, [-90, 0] as const], {
+      id: "arrow",
+      startBinding: { elementId: "frame", focus: 0, gap: 5 },
+    }),
+  );
+  const gone = moveElements(back, ["frame"], 200, 0);
+  expect(absolutePoints(get(gone, "arrow"))[0]?.[0]).toBeCloseTo(395);
 });
 it("leaves an arrow's end on the section that its other end is in", () => {
   // It used to jump to the middle of the section when the shape inside was moved.
