@@ -252,8 +252,10 @@ test("merges the cells picked with the mouse and splits them again", async ({ pa
   await expect(cells).toHaveCount(6);
 });
 
-// A click in the text closed the question and threw the pasted picture away without a word.
-test("keeps a pasted picture while it waits for its description", async ({ page }) => {
+// Nothing pasted is ever lost: the question about a picture used to stand between it and the page.
+test("keeps a pasted picture in the document whatever is done about its description", async ({
+  page,
+}) => {
   const body = await newDocument(page, "Pasted picture");
   await body.pressSequentially("Before the picture");
   await body.evaluate(async (editor) => {
@@ -268,11 +270,11 @@ test("keeps a pasted picture while it waits for its description", async ({ page 
       new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
     );
   });
-  const question = page.getByRole("dialog", { name: "Image alt text", exact: true });
+  const picture = body.getByRole("img", { name: "Image without a description" });
+  await expect(picture).toBeVisible();
+  const question = page.getByRole("dialog", { name: "Describe the picture", exact: true });
   await expect(question).toBeVisible();
   await body.getByText("Before the picture").click({ position: { x: 3, y: 3 }, force: true });
-  await expect(question).toBeVisible();
-  await question.getByLabel("Describe this image for people who can't see it").fill("A dark box");
-  await question.getByRole("button", { name: "Insert image", exact: true }).click();
-  await expect(body.getByRole("img", { name: "A dark box" })).toBeVisible();
+  await expect(question).toBeHidden();
+  await expect(picture).toBeVisible();
 });

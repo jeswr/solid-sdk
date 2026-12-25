@@ -96,7 +96,9 @@ export async function resolveChip(
           )
         )
           return { iri, readable: true };
-        return { iri, readable: false, icon: "lock" };
+        const gone =
+          error instanceof RdfFetchError && (error.status === 404 || error.status === 410);
+        return { iri, readable: false, icon: "lock", ...(gone ? { gone } : {}) };
       }
     })();
     entry = { expires: Date.now() + 30_000, value };

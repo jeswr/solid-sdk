@@ -23,7 +23,7 @@ import {
   TooltipTrigger,
   toast,
 } from "@jeswr/suite-ui";
-import { LayoutGrid, List, Plus, RefreshCw, Star, Trash2 } from "lucide-react";
+import { LayoutGrid, List, Plus, RefreshCw, Star, Trash2, Users } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -37,11 +37,13 @@ import { OFFLINE_PAGE } from "@/shell/sync/offline-words";
 import { setDocumentTitle } from "../../../shell/lib/document-title";
 import { copyDocument } from "../editor/copy";
 import { type LocalDraft, listLocalDrafts } from "../editor/drafts";
-import { downloadDocument, rowExportJson } from "../editor/export-document";
+import { downloadDocument, rowExport } from "../editor/export-document";
 import { importDocument } from "../editor/import-document";
 import { useDialogFocus } from "../hooks/use-dialog-focus";
 import { useDocsStore } from "../hooks/use-docs-store";
+import { useListPlace } from "../hooks/use-list-place";
 import { useListView } from "../hooks/use-list-view";
+import { SHARED_UNKNOWN, sharedWith, useSharedLabel } from "../hooks/use-shared-label";
 import { useStarred } from "../hooks/use-starred";
 import { listDocuments, SORTS } from "../lib/list";
 import { keepListed, readListed } from "../lib/list-cache";
@@ -54,7 +56,43 @@ import { DownloadMenu } from "./download-menu";
 import { ImportDialog } from "./import-dialog";
 import { ModifiedTime } from "./modified-time";
 import { ShareDocument } from "./share-document";
+import { TemplateRow } from "./template-row";
 import { trashDocumentsWithUndo } from "./trash-actions";
+
+/** "1 person" or "Link", as Drive says it, read once the row is on screen and the list is done. */
+function SharedWith({
+  session,
+  url,
+  settled,
+}: {
+  session: PodSession;
+  url: string;
+  settled: boolean;
+}) {
+  const cell = useRef<HTMLSpanElement>(null);
+  const [seen, setSeen] = useState(false);
+  useEffect(() => {
+    // The row, because a label with nothing to say takes no room on a phone and is never seen.
+    const row = cell.current?.closest("tr, li");
+    if (typeof IntersectionObserver === "undefined" || !row) return setSeen(true);
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) setSeen(true);
+    });
+    observer.observe(row);
+    return () => observer.disconnect();
+  }, []);
+  const label = useSharedLabel(session, url, seen && settled);
+  return (
+    <span
+      ref={cell}
+      className="docs-shared-with"
+      data-shared={label === SHARED_UNKNOWN ? "unknown" : !!sharedWith(label)}
+    >
+      {sharedWith(label) && <Users size={14} aria-hidden="true" />}
+      {label}
+    </span>
+  );
+}
 export function DocumentList({ session }: { session: PodSession }) {
   const listRef = useRef<HTMLDivElement>(null);
   const refreshRef = useRef<HTMLButtonElement>(null);
@@ -84,6 +122,8 @@ export function DocumentList({ session }: { session: PodSession }) {
   );
   const drafts = localDrafts?.webId === session.webId ? localDrafts.entries : [];
   const [error, setError] = useState(false);
+  /** The pod has answered with the list, so nothing else holds it up. */
+  const [settled, setSettled] = useState(false);
   const [renaming, setRenaming] = useState<{ entry: DocumentEntry; title: string } | null>(null);
   const [sharing, setSharing] = useState<DocumentEntry | null>(null);
   /** On their way to Trash: gone from the list at once, back if that fails. */
@@ -99,7 +139,10 @@ export function DocumentList({ session }: { session: PodSession }) {
       const next = await store.list(listed);
       if (session.active?.() === false) return;
       keepListed(session, next);
-      if (generation === loadGeneration.current) setEntries(next);
+      if (generation === loadGeneration.current) {
+        setEntries(next);
+        setSettled(true);
+      }
     } catch {
       if (generation !== loadGeneration.current) return;
       // Without a connection the last list still leads to the documents kept on this device.
@@ -140,6 +183,7 @@ export function DocumentList({ session }: { session: PodSession }) {
       entries.filter((entry) => !leaving.includes(entry.url)),
       { filter, sort, starred, now: Date.now() },
     );
+  useListPlace(listRef, `${session.webId} ${filter}`, !!rows);
   // Search reads the documents themselves, but not large ones, nor any before it has been to the
   // storage. Every one listed here is found by name at least.
   useAppSearchItems(
@@ -242,9 +286,17 @@ export function DocumentList({ session }: { session: PodSession }) {
           <DownloadMenu
             download={(format) =>
               void act(async () => {
-                const json = await rowExportJson(entry.url, session);
+                const { json, page } = await rowExport(entry.url, session);
                 toast.success(
-                  await downloadDocument(json, entry.title, format, session, entry.url),
+                  await downloadDocument(
+                    json,
+                    entry.title,
+                    format,
+                    session,
+                    entry.url,
+                    undefined,
+                    page,
+                  ),
                 );
               })
             }
@@ -264,6 +316,9 @@ export function DocumentList({ session }: { session: PodSession }) {
         </>
       )}
     </ActionsMenu>
+  );
+  const shared = (entry: DocumentEntry) => (
+    <SharedWith session={session} url={entry.url} settled={settled} />
   );
   return (
     <AppFrame app="docs" flush sidebar={<DocsSidebar filter={filter} />}>
@@ -320,6 +375,7 @@ export function DocumentList({ session }: { session: PodSession }) {
             </Button>
           </div>
         </div>
+        {filter === "all" && <TemplateRow session={session} />}
         {drafts.length > 0 && (
           <aside aria-label="Unsaved documents on this device">
             <h2>Unsaved documents on this device</h2>
@@ -426,7 +482,13 @@ export function DocumentList({ session }: { session: PodSession }) {
             </Button>
           </div>
         ) : view === "grid" ? (
-          <DocumentGrid entries={rows} starred={starred} store={store} actions={rowActions} />
+          <DocumentGrid
+            entries={rows}
+            starred={starred}
+            store={store}
+            actions={rowActions}
+            shared={shared}
+          />
         ) : (
           <table className="docs-table">
             <caption className="sr-only">Your documents</caption>
@@ -444,6 +506,9 @@ export function DocumentList({ session }: { session: PodSession }) {
                 <th scope="col">Name</th>
                 <th scope="col" className="docs-owner">
                   Owner
+                </th>
+                <th scope="col" className="docs-shared">
+                  Shared
                 </th>
                 <th scope="col" className="docs-modified">
                   Last modified
@@ -476,6 +541,7 @@ export function DocumentList({ session }: { session: PodSession }) {
                     </Link>
                   </td>
                   <td className="docs-owner">You</td>
+                  <td className="docs-shared">{shared(entry)}</td>
                   <td className="docs-modified">
                     <ModifiedTime value={entry.modified} />
                   </td>

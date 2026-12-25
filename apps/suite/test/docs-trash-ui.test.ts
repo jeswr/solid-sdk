@@ -62,7 +62,7 @@ describe("Docs trash feedback", () => {
     });
     const refresh = vi.fn();
     expect(await trashDocumentsWithUndo(documents("a"), session, refresh)).toEqual(["a"]);
-    expect(mocks.remove).toHaveBeenCalledWith("a", session);
+    expect(mocks.remove).toHaveBeenCalledWith("a", session, "Plan a");
     expect(mocks.toast).toHaveBeenCalledWith(
       "Deleted “Plan a”",
       expect.objectContaining({ action: { label: "Undo", onClick: expect.any(Function) } }),
@@ -144,6 +144,29 @@ describe("Docs trash feedback", () => {
     expect(mocks.toast.success).not.toHaveBeenCalled();
     expect(mocks.toast.dismiss).toHaveBeenCalled();
     expect(refresh).toHaveBeenCalledOnce();
+  });
+  // On a server that takes long over it, nothing used to be said, or offered, until it was done.
+  it("takes back a deletion that is still under way", async () => {
+    const gate = Promise.withResolvers<BatchResult<TrashEntry>>();
+    mocks.remove.mockReturnValue(gate.promise);
+    mocks.restore.mockResolvedValue({
+      done: entries.map((entry) => ({ entry, url: entry.original, renamed: false })),
+      failed: [],
+    });
+    mocks.toast.loading.mockReturnValueOnce(1).mockReturnValueOnce(2);
+    const refresh = vi.fn();
+    const running = trashDocumentsWithUndo(documents("a", "b"), session, refresh);
+    expect(mocks.toast.loading).toHaveBeenCalledWith("Deleting 2 documents…", expect.anything());
+    mocks.toast.loading.mock.calls[0]?.[1].action.onClick();
+    expect(mocks.restore).not.toHaveBeenCalled();
+    gate.resolve({ done: entries, failed: [] });
+    // The second one is left where it is.
+    expect(await running).toEqual(["a"]);
+    expect(mocks.remove).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+    expect(mocks.toast.success).toHaveBeenCalledWith("Restored “Plan a”");
+    expect(mocks.toast.dismiss.mock.calls).toEqual([[1], [2]]);
+    expect(mocks.toast).not.toHaveBeenCalled();
   });
   it("offers nothing to undo when nothing moved", async () => {
     mocks.remove.mockResolvedValue({ done: [], failed: [{ url: "a", error: new Error("no") }] });

@@ -206,6 +206,23 @@ it("updates the open share dialog when live co-editing becomes available", async
   expect(screen.queryByText(slower)).toBeNull();
 });
 
+it("says beside Share who can open the document, and again after sharing changed", async () => {
+  render(<Harness />);
+  await enabled();
+  // Only its owner can open it: nothing is said.
+  expect(document.querySelector(".docs-shared-with")).toBeNull();
+  vi.mocked(checkDocumentSharing).mockResolvedValue({ canManage: true, shared: "Link" });
+  fireEvent.click(header());
+  await loaded();
+  makePublic();
+  await waitFor(() => expect(applySharing).toHaveBeenCalledOnce());
+  fireEvent.click(await screen.findByRole("button", { name: "Done" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(await screen.findByRole("button", { name: "Share", description: "Shared: Link" })).toBe(
+    header(),
+  );
+});
+
 it("opens the suite's share dialog from the header and File menu for the main resource", async () => {
   render(<Harness />);
   expect(sharing.disabledReason).toBe("Checking sharing permissions…");

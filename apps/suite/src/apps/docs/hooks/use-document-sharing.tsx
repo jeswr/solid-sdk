@@ -4,12 +4,13 @@
 
 import { isRoleError } from "@jeswr/pod-access/roles";
 import { Button } from "@jeswr/suite-ui";
-import { Share2 } from "lucide-react";
+import { Share2, Users } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import type { SharingSession } from "../../drive/lib/sharing/adapter";
 import { Hint } from "../components/common";
 import { ShareDocument } from "../components/share-document";
 import { checkDocumentSharing } from "../lib/sharing/document-sharing";
+import { sharedWith } from "./use-shared-label";
 
 const OWNER_REASON = "Only the owner can change sharing.";
 
@@ -39,6 +40,9 @@ export function useDocumentSharing(
     session: SharingSession;
     resource: string;
     reason: string | undefined;
+    /** Who else can open it, in Drive's words. */
+    shared: string | undefined;
+    check: () => void;
   }>();
   const [shown, setShown] = useState(false);
   const origin = useRef<HTMLElement | null>(null);
@@ -50,15 +54,20 @@ export function useDocumentSharing(
     let live = true;
     setAccess(undefined);
     if (resource && online && !readOnly) {
-      const resolved = (reason: string | undefined) => {
-        if (live) setAccess({ session, resource, reason });
+      const resolved = (reason: string | undefined, shared?: string) => {
+        if (live) setAccess({ session, resource, reason, shared, check });
       };
       // Only the entry point and companion root: the whole tree is checked when the dialog opens.
-      void checkDocumentSharing(session, resource).then(
-        (snapshot) =>
-          resolved(snapshot.canManage ? undefined : (snapshot.readOnly ?? OWNER_REASON)),
-        (error: unknown) => resolved(permissionFailureReason(error)),
-      );
+      const check = () =>
+        void checkDocumentSharing(session, resource).then(
+          (snapshot) =>
+            resolved(
+              snapshot.canManage ? undefined : (snapshot.readOnly ?? OWNER_REASON),
+              snapshot.shared,
+            ),
+          (error: unknown) => resolved(permissionFailureReason(error)),
+        );
+      check();
     }
     return () => {
       live = false;
@@ -78,14 +87,19 @@ export function useDocumentSharing(
     origin.current = document.activeElement as HTMLElement | null;
     setShown(true);
   };
+  const shared =
+    access?.session === session && access.resource === resource
+      ? sharedWith(access.shared)
+      : undefined;
   const reasonId = useId();
+  const sharedId = useId();
   const button = (
     <Button
       className="docs-share aria-disabled:opacity-50"
       aria-label="Share"
       aria-haspopup="dialog"
       aria-disabled={!!disabledReason}
-      aria-describedby={disabledReason ? reasonId : undefined}
+      aria-describedby={disabledReason ? reasonId : shared ? sharedId : undefined}
       onClick={open}
     >
       <Share2 aria-hidden="true" />
@@ -99,6 +113,12 @@ export function useDocumentSharing(
     // screen readers on the focused button too.
     button: (
       <>
+        {shared && (
+          <span id={sharedId} className="docs-shared-with" data-shared title={`Shared: ${shared}`}>
+            <Users size={14} aria-hidden="true" />
+            <span className="su-sr-only">Shared:</span> {shared}
+          </span>
+        )}
         <Hint text={disabledReason}>{button}</Hint>
         {disabledReason && (
           <span id={reasonId} className="su-sr-only">
@@ -119,6 +139,7 @@ export function useDocumentSharing(
           }
           session={session}
           disabledReason={disabledReason}
+          onSaved={access?.check}
           onClose={() => setShown(false)}
           onCloseAutoFocus={() => origin.current?.focus()}
         />

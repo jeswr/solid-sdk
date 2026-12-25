@@ -16,6 +16,12 @@ import type { PodSession } from "@/lib/session/pod-session";
 import { trashIndexFrom } from "../../drive/lib/operations/trash-index";
 import { wordCount } from "../lib/editor/logic";
 import {
+  embeddedPageSetup,
+  embedPageSetup,
+  type PageSetup,
+  writePageSetup,
+} from "../lib/editor/page-setup";
+import {
   type CopyState,
   DOCUMENT_BUDGET,
   type DocsStore,
@@ -31,6 +37,7 @@ import { type DocumentVersion, DocumentVersionStore } from "../lib/model/version
 import { documentScopedFetch } from "./document-fetch";
 import { baseExtensions } from "./extensions";
 import { loadDocumentContent } from "./persistence";
+import { pictureUpload } from "./picture-uploads";
 import { DocumentUpdateStore } from "./update-store";
 import { relocateAttributes } from "./url-attributes";
 
@@ -83,6 +90,8 @@ export async function copyDocument(
   session: PodSession,
   live?: JSONContent,
   options: Pick<CopyState, "reservation" | "onReserved"> & {
+    /** The header, footer and page numbers, when newer than what the document last took. */
+    page?: PageSetup;
     recovery?: {
       update: number[] | undefined;
       onUpdate: (update: number[]) => Promise<void>;
@@ -93,6 +102,7 @@ export async function copyDocument(
   const captured = structuredClone(
     live ?? (await loadDocumentContent(stored.url, session, stored)),
   );
+  const page = options.page ?? embeddedPageSetup(stored.data.body);
   const assets: string[] = [];
   function visit(node: JSONContent, mapping?: ReadonlyMap<string, string>) {
     // A copy owns a fresh comments container. Keep the text without links to old threads.
@@ -218,40 +228,43 @@ export async function copyDocument(
   };
   let merged: JSONContent | undefined;
   const recoveryFetch = createPodScopedFetch(session.storageUrl, { fetch: session.fetch });
+  const readRetired = async (asset: string) => {
+    // Prefer this incarnation's recorded assets even if its old URLs now
+    // return a replacement document's images with the same filenames.
+    trash ??= trashedAssets(stored, session);
+    const folder = await trash;
+    if (folder) return recoveryFetch(`${folder}${new URL(asset).pathname.split("/").at(-1)}`);
+    // Once trash is gone, a new occupant's identically named asset is
+    // not a substitute for the retired document's uploaded image.
+    try {
+      const active = await store.read(stored.url);
+      if (!active || !sameIncarnation(stored, active)) return new Response(null, { status: 404 });
+    } catch (error) {
+      if (error instanceof RdfFetchError && [403, 404, 410].includes(error.status ?? 0))
+        return new Response(null, { status: 404 });
+      throw error;
+    }
+    // The opened document may be in someone else's pod: its own folder is in scope too.
+    const picture = await documentScopedFetch(session, () => stored.url)(asset);
+    // A picture that may no longer be read doesn't hold back the words around it.
+    return picture.status === 403 ? new Response(null, { status: 404 }) : picture;
+  };
   return store.makeCopy(stored, {
     ...options,
     mergeExisting: !!options.recovery,
     assets,
-    ...(options.recovery
-      ? {
-          allowMissingAssets: true,
-          readAsset: async (asset: string) => {
-            // Prefer this incarnation's recorded assets even if its old URLs now
-            // return a replacement document's images with the same filenames.
-            trash ??= trashedAssets(stored, session);
-            const folder = await trash;
-            if (folder)
-              return recoveryFetch(`${folder}${new URL(asset).pathname.split("/").at(-1)}`);
-            // Once trash is gone, a new occupant's identically named asset is
-            // not a substitute for the retired document's uploaded image.
-            try {
-              const active = await store.read(stored.url);
-              if (!active || !sameIncarnation(stored, active))
-                return new Response(null, { status: 404 });
-            } catch (error) {
-              if (error instanceof RdfFetchError && [404, 410].includes(error.status ?? 0))
-                return new Response(null, { status: 404 });
-              throw error;
-            }
-            // The opened document may be in someone else's pod: its own folder is in scope too.
-            return documentScopedFetch(session, () => stored.url)(asset);
-          },
-        }
-      : {}),
+    // One picture that never reached the pod doesn't hold back the words around it.
+    allowMissingAssets: true,
+    readAsset: (asset: string) => {
+      const unsent = pictureUpload(asset)?.file;
+      if (unsent)
+        return Promise.resolve(new Response(unsent, { headers: { "content-type": unsent.type } }));
+      return options.recovery ? readRetired(asset) : undefined;
+    },
     snapshot: (mapping) => {
       const json = merged ?? remap(mapping);
       return {
-        body: generateHTML(json, extensions),
+        body: embedPageSetup(generateHTML(json, extensions), page),
         format: "text/html",
         wordCount: wordCount(json).words,
       };
@@ -308,6 +321,7 @@ export async function copyDocument(
           applyUpdate(doc, encodeStateAsUpdate(seed));
           seed.destroy();
         }
+        writePageSetup(doc, page);
         await provider.persistFullState();
         const target = docContainerUrls(url).versions;
         const versionStore = new DocumentVersionStore(target, fetchImpl);

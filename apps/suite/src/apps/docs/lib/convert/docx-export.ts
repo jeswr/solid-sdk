@@ -7,6 +7,8 @@ import {
   BorderStyle,
   Document,
   ExternalHyperlink,
+  Footer,
+  Header,
   HeadingLevel,
   ImageRun,
   ImportedXmlComponent,
@@ -15,6 +17,7 @@ import {
   type IRunOptions,
   LevelFormat,
   PageBreak,
+  PageNumber,
   Paragraph,
   type ParagraphChild,
   Tab,
@@ -23,11 +26,13 @@ import {
   TableLayoutType,
   TableOfContents,
   TableRow,
+  TabStopType,
   TextRun,
   WidthType,
 } from "docx";
 import { imageAlignment, imageCaption } from "../editor/image-figure";
 import { validLink } from "../editor/logic";
+import type { PageSetup } from "../editor/page-setup";
 import {
   colourHex,
   fontFamily,
@@ -132,8 +137,47 @@ function inline(node: JSONContent): ParagraphChild[] {
   return hyperlink(href, [run]);
 }
 
+/** The page setup as Word has it: a line with the words, then the number at a tab stop. */
+function margins({ header, footer, numbers, total }: PageSetup) {
+  const line = (text: string | undefined, tabs: number) =>
+    new Paragraph({
+      tabStops: [
+        { type: TabStopType.CENTER, position: 9026 / 2 },
+        { type: TabStopType.RIGHT, position: 9026 },
+      ],
+      spacing: { after: 0 },
+      children: [
+        new TextRun({
+          font: "Onest",
+          size: 18,
+          color: "696969",
+          children: [
+            text ?? "",
+            ...Array.from({ length: tabs }, () => new Tab()),
+            ...(tabs ? [PageNumber.CURRENT] : []),
+            ...(tabs && total ? [" of ", PageNumber.TOTAL_PAGES] : []),
+          ],
+        }),
+      ],
+    });
+  const above = numbers === "top-right" ? 2 : 0;
+  const below = numbers === "bottom-right" ? 2 : numbers === "bottom-center" ? 1 : 0;
+  return {
+    ...(header || above
+      ? { headers: { default: new Header({ children: [line(header, above)] }) } }
+      : {}),
+    ...(footer || below
+      ? { footers: { default: new Footer({ children: [line(footer, below)] }) } }
+      : {}),
+  };
+}
+
 /** Convert PM JSON directly: no HTML, editor, pod writes or remote snapshot needed. */
-export async function toDocx(json: JSONContent, readImage: ReadExportImage): Promise<Document> {
+export async function toDocx(
+  json: JSONContent,
+  readImage: ReadExportImage,
+  page: PageSetup = {},
+): Promise<Document> {
   let listInstance = 0;
   let quoteInstance = 0;
   const numberingConfig = (
@@ -494,6 +538,7 @@ export async function toDocx(json: JSONContent, readImage: ReadExportImage): Pro
             margin: { top: 1440, bottom: 1440, left: 1440, right: 1440 },
           },
         },
+        ...margins(page),
         children: content,
       },
     ],

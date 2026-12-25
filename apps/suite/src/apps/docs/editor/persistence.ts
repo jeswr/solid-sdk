@@ -22,6 +22,13 @@ import type { PodSession } from "@/lib/session/pod-session";
 import { createSolidDriveClient } from "../../drive/lib/client/client";
 import { chipPeople } from "../lib/editor/chip-people";
 import { deriveTitle, type SaveState, wordCount } from "../lib/editor/logic";
+import {
+  embeddedPageSetup,
+  embedPageSetup,
+  type PageSetup,
+  readPageSetup,
+  writePageSetup,
+} from "../lib/editor/page-setup";
 import { parseDocumentHtml } from "../lib/editor/parse-html";
 import {
   acknowledgeTitle,
@@ -38,6 +45,7 @@ import {
   type DocsStore,
   docContainerUrls,
   documentUpdateLocation,
+  ResourceReadError,
   ResourceWriteError,
   type StoredDocument,
   TitleConflictError,
@@ -62,6 +70,7 @@ import {
   pendingEditMetadata,
   pendingEdits,
 } from "./pending-edits";
+import { letGoOfPictures } from "./picture-uploads";
 import { DocumentProvider } from "./provider";
 import { DocumentUpdateStore, InactiveLogError } from "./update-store";
 
@@ -72,9 +81,18 @@ interface PendingRecovery {
   title: string;
   source: StoredDocument;
   json: JSONContent;
+  page?: PageSetup;
   reservation?: StoredDocument;
   update?: number[];
 }
+
+/** How often a document that refuses its writer is asked again whether it takes the changes. */
+export const REFUSED_RETRY_MS = 30_000;
+/** Someone who types without a pause for this long has a file made meanwhile. */
+const LONGEST_DRAFT_MS = 15_000;
+/** The pod answered, and said no: unlike a lost connection, asking again soon changes nothing. */
+const isRefusal = (error: unknown): boolean =>
+  error instanceof Error && (("status" in error && error.status === 403) || isRefusal(error.cause));
 
 /** One owner for the CRDT, mirrors and serial snapshot queue, independent of React mounts. */
 /** A reconnect pending this long is presumed hung and no longer shared. */
@@ -136,9 +154,21 @@ export class DocumentPersistence {
   state: SaveState = "saving";
   lastSaved = Date.now();
   conflict: TitleConflictError | undefined;
+  /** Reading was refused too: only the changes kept on this device can still be saved. */
+  closedToReader = false;
+  /** A document that had stopped taking changes takes them again: open it afresh. */
+  writableAgain = false;
   /** Keep the server snapshot separate until the user handles the local draft. */
   accessConflict: StoredDocument | undefined;
   readOnly = false;
+  /**
+   * The pod no longer takes this account's changes. They stay on this device, and are sent when
+   * it does; until then the person can keep them as a document of their own.
+   */
+  refused = false;
+  /** Set while a refused document is asked again, the only time anything is sent to it. */
+  private asking = false;
+  private keeping = false;
   online = true;
   trashed = false;
   private creation: "draft" | "creating" | "created" = "draft";
@@ -176,6 +206,13 @@ export class DocumentPersistence {
   get hasUnsavedChanges(): boolean {
     return !this.readOnly && this.version > 0 && this.localState !== "saved";
   }
+  /** Whether the document itself lacks something written here. */
+  get hasUnsentChanges(): boolean {
+    return this.version !== this.savedVersion;
+  }
+  private draftedAt: number | undefined;
+  /** A new document whose title is still being typed: nothing but a pause or the person saves it. */
+  private naming = false;
   private invalidVersion: number | undefined;
   private tail: Promise<void> | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -241,7 +278,7 @@ export class DocumentPersistence {
           .then(() => {
             if (this.stopped) return;
             this.notify();
-            return this.flush();
+            return this.naming ? undefined : this.flush();
           })
           .catch((error: unknown) => {
             if (this.stopped) return;
@@ -691,7 +728,7 @@ export class DocumentPersistence {
                 : title,
           // A separate recovery copy follows the durable draft title even
           // if the original was renamed after the edit.
-          remote: this.accessConflict ? title : (this.stored?.data.title ?? title),
+          remote: this.accessConflict || this.keeping ? title : (this.stored?.data.title ?? title),
           sequence: (this.titleState?.sequence ?? 0) + 1,
         };
         this.title = mergeTitle(this.titleState).title;
@@ -717,7 +754,7 @@ export class DocumentPersistence {
       // A reservation carries its title. A late rename needs a new copy or
       // we would acknowledge an intent that the first copy never included.
       const prior =
-        this.accessConflict && this.pendingRecovery?.title !== this.title
+        (this.accessConflict || this.keeping) && this.pendingRecovery?.title !== this.title
           ? undefined
           : this.pendingRecovery;
       this.pendingRecovery = {
@@ -728,6 +765,7 @@ export class DocumentPersistence {
           data: { ...source.data, title: `Recovered edits — ${this.title}`.slice(0, 190) },
         },
         json,
+        page: readPageSetup(this.doc),
         ...(prior?.reservation ? { reservation: prior.reservation } : {}),
         ...(prior?.update ? { update: prior.update } : {}),
       };
@@ -739,6 +777,7 @@ export class DocumentPersistence {
         });
       await remember();
       const copy = await copyDocument(this.store, recovery.source, this.session, recovery.json, {
+        ...(recovery.page ? { page: recovery.page } : {}),
         recovery: {
           update: recovery.update,
           onUpdate: async (update) => {
@@ -761,14 +800,18 @@ export class DocumentPersistence {
       if (this.title !== recovery.title) continue;
       if (JSON.stringify(yDocToProsemirrorJSON(this.doc)) !== JSON.stringify(recovery.json))
         continue;
+      if (JSON.stringify(readPageSetup(this.doc)) !== JSON.stringify(recovery.page)) continue;
       // Compare the persisted updates and clear the marker in one transaction;
       // a closed tab's late write must stay pending until it too is recovered.
-      if (!(await this.clearPending(this.title, confirmed, !!this.accessConflict))) {
+      const copiedInstead = !!this.accessConflict || this.keeping;
+      if (!(await this.clearPending(this.title, confirmed, copiedInstead))) {
         await this.readPending();
         continue;
       }
       if (this.version !== version) continue;
       this.pendingRecovery = undefined;
+      // The copy has its own of every picture that never got here.
+      letGoOfPictures(docContainerUrls(source.url).assets);
       await this.withMirror(async (mirror) => {
         await mirror.set(recovery.key, "");
         await mirror.set("activeRecovery", "");
@@ -823,7 +866,7 @@ export class DocumentPersistence {
       this.json = yDocToProsemirrorJSON(this.doc) as JSONContent;
       this.body = generateHTML(this.json, extensions);
       // Also repair a stale snapshot written while the log pointer was changing.
-      if (this.body !== remote.data.body) this.markDirty();
+      if (this.wholeBody !== remote.data.body) this.markDirty();
       await this.linkMirror(remote.url, this.local.name);
       this.notify();
     } finally {
@@ -954,6 +997,24 @@ export class DocumentPersistence {
       this.stored = repairTarget ?? (await this.store.read(url));
     } catch (error) {
       this.assertActive();
+      if (
+        !recover &&
+        pending &&
+        isRefusal(error) &&
+        cached?.webId === this.session.webId &&
+        cached.document.url === url
+      ) {
+        // Nothing of the document is shown, but what was written here is still the writer's own.
+        this.stored = cached.document;
+        this.accessConflict = cached.document;
+        this.creation = "created";
+        this.readOnly = true;
+        this.closedToReader = true;
+        this.captureDoc();
+        this.state = "failed";
+        this.opened = true;
+        return;
+      }
       // Authorization and missing resources must still surface, even with a cache.
       if (
         recover ||
@@ -1131,8 +1192,11 @@ export class DocumentPersistence {
   }
   /** A reader sees what the writers saved, without losing the place or the selection. */
   private async refreshReader() {
-    if (this.accessConflict) return;
     const remote = await this.activeDocument();
+    if (this.accessConflict) {
+      this.writableAgain = !remote.readOnly;
+      return;
+    }
     if (this.trashed) {
       // It is back from Trash, or the server had only lost it for a moment.
       this.trashed = false;
@@ -1152,6 +1216,7 @@ export class DocumentPersistence {
         isOMark: new Map(),
       }),
     );
+    writePageSetup(this.doc, embeddedPageSetup(this.body));
     this.json = yDocToProsemirrorJSON(this.doc) as JSONContent;
   }
   async resolveAccessConflict(saveCopy: boolean) {
@@ -1163,6 +1228,39 @@ export class DocumentPersistence {
     await this.showReadOnlySnapshot(remote);
     this.notify();
   }
+  /**
+   * Put the changes a refused document didn't take in a document of the writer's own, and give its
+   * address. Undefined when the document took them after all.
+   */
+  async keepChangesAsCopy(): Promise<string | undefined> {
+    await this.reconnecting?.run;
+    await this.tail;
+    this.assertActive();
+    if (!this.refused || !this.stored) return undefined;
+    this.keeping = true;
+    try {
+      await this.writePending();
+      await this.preserveRetiredEdits(this.stored);
+      this.providerGeneration++;
+      this.provider?.destroy();
+      this.provider = undefined;
+      this.readOnly = true;
+      this.refused = false;
+      if (this.timer) clearTimeout(this.timer);
+      await this.showReadOnlySnapshot(this.stored);
+      return this.recoveredCopy;
+    } finally {
+      this.keeping = false;
+    }
+  }
+  private turnedAway() {
+    this.refused = true;
+    this.needsFullState = true;
+    // It would send every letter; asking again attaches a new one.
+    this.provider?.destroy();
+    this.state = "failed";
+    this.scheduleRetry();
+  }
   private seedSnapshot() {
     const extensions = baseExtensions(this.session.fetch);
     const seed = prosemirrorJSONToYDoc(
@@ -1172,6 +1270,7 @@ export class DocumentPersistence {
     );
     applyUpdate(this.doc, encodeStateAsUpdate(seed));
     seed.destroy();
+    writePageSetup(this.doc, embeddedPageSetup(this.body));
     if (this.stored?.data.instanceId)
       this.doc.getMap("document").set("instanceId", this.stored.data.instanceId);
   }
@@ -1281,6 +1380,7 @@ export class DocumentPersistence {
     this.provider?.destroy();
     this.provider = undefined;
     this.readOnly = true;
+    this.refused = false;
     this.conflict = undefined;
     // A title conflict can remain after the body was acknowledged.
     if (this.pendingEdit && this.version === this.savedVersion) this.version++;
@@ -1371,8 +1471,11 @@ export class DocumentPersistence {
       if (generation !== this.providerGeneration) return;
       this.providerError = error;
       this.needsFullState = true;
-      this.state = "retrying";
-      this.scheduleRetry();
+      if (isRefusal(error) && this.creation === "created") this.turnedAway();
+      else {
+        this.state = "retrying";
+        this.scheduleRetry();
+      }
       this.notify();
     });
     return this.provider;
@@ -1391,6 +1494,12 @@ export class DocumentPersistence {
       this.tree = undefined;
       this.drawn = document;
     }, localMentions);
+  }
+  /** `before` is what the person saw: only what they changed is written. */
+  setPage(next: PageSetup, before: PageSetup) {
+    if (this.readOnly || !writePageSetup(this.doc, next, before)) return;
+    this.markDirty();
+    void this.flush();
   }
   private people(): readonly ChipRef[] {
     return this.drawn ? chipPeople(this.drawn) : htmlChipRefs(this.body);
@@ -1418,7 +1527,6 @@ export class DocumentPersistence {
       return;
     }
     this.markDirty();
-    if (this.creation !== "created") void this.flush();
   }
   /** Whether nothing waits to be saved and the words are the ones in the pod: reading is no edit. */
   private matchesStored(): boolean {
@@ -1426,7 +1534,7 @@ export class DocumentPersistence {
     if (this.version !== this.savedVersion || this.pendingEdit) return false;
     if (this.title !== this.stored.data.title) return false;
     // The editor made this HTML, so the same HTML is the same document.
-    if (this.stored.data.body === this.savedBody) return this.body === this.savedBody;
+    if (this.stored.data.body === this.savedBody) return this.wholeBody === this.savedBody;
     try {
       const extensions = baseExtensions(this.session.fetch);
       const schema = getSchema(extensions);
@@ -1452,7 +1560,6 @@ export class DocumentPersistence {
     this.title = mergeTitle(this.titleState).title;
     // Typing creates this tab's intent even if it adopted another tab's pending title.
     this.markDirty(this.editOwner);
-    if (this.creation !== "created") void this.flush();
   }
   rename(title: string) {
     this.stageTitle(title);
@@ -1487,23 +1594,39 @@ export class DocumentPersistence {
     this.checkTitleConflict();
     this.version++;
     this.localFailure = false;
-    this.state = this.conflict ? "failed" : this.trashed ? "retrying" : "saving";
+    this.state = this.conflict || this.refused ? "failed" : this.trashed ? "retrying" : "saving";
     void this.writePending().catch(() => {
       this.state = "retrying";
       this.scheduleRetry();
       this.notify();
     });
     this.notify();
+    // The device has it; a document that refuses it is asked again in its own time.
+    if (this.refused) return;
     if (this.timer) clearTimeout(this.timer);
-    if (!this.stopped) this.timer = setTimeout(() => void this.flush(), 2000);
+    if (this.stopped) return;
+    // A new document's file is named after its title once, so it waits for a pause in the typing.
+    // Until then the words are a draft on this device; someone who never pauses still gets a file.
+    if (this.creation === "draft") {
+      this.draftedAt ??= Date.now();
+      // Words from a time without a connection go to the pod as soon as it is back.
+      this.naming = this.online;
+    }
+    const wait =
+      this.creation === "draft" && this.draftedAt !== undefined
+        ? Math.min(2000, Math.max(0, this.draftedAt + LONGEST_DRAFT_MS - Date.now()))
+        : 2000;
+    this.timer = setTimeout(() => void this.flush(), wait);
   }
   async forceSave() {
     if (this.readOnly || (!this.stored && this.version === 0)) return;
     this.markDirty();
-    await this.flush();
+    await (this.refused ? this.reconnect() : this.flush());
   }
   async flush(): Promise<void> {
-    if (this.timer) clearTimeout(this.timer);
+    const held = this.refused && !this.asking;
+    this.naming = false;
+    if (this.timer && !held) clearTimeout(this.timer);
     if (this.readOnly) return;
     try {
       await this.writePending();
@@ -1513,7 +1636,7 @@ export class DocumentPersistence {
       this.notify();
       return;
     }
-    if (!this.online) return;
+    if (!this.online || held || this.keeping) return;
     if (this.tail) return this.tail;
     if (this.invalidVersion === this.version) return;
     const write = () => this.write();
@@ -1526,11 +1649,24 @@ export class DocumentPersistence {
     });
     return this.tail;
   }
+  /** The title may still be behind its line; the file is named after what the line says now. */
+  private fileName(title: string): string {
+    try {
+      const line = deriveTitle(this.json);
+      return line.startsWith(title) ? line : title;
+    } catch {
+      return title;
+    }
+  }
   private hasContent(json = this.json) {
     return (
       this.doc.getXmlFragment("prosemirror").length > 0 &&
       (wordCount(json).words > 0 || /<(?:img|hr|table|ul|ol|pre|blockquote)\b/.test(this.body))
     );
+  }
+  /** What is saved for readers: the words, and how the pages are printed. */
+  private get wholeBody() {
+    return embedPageSetup(this.body, readPageSetup(this.doc));
   }
   private snapshot() {
     try {
@@ -1538,7 +1674,7 @@ export class DocumentPersistence {
       if (this.drawn) {
         this.drawn.check();
         return {
-          body: this.body,
+          body: this.wholeBody,
           format: "text/html",
           wordCount: wordCount(this.json).words,
         };
@@ -1549,7 +1685,7 @@ export class DocumentPersistence {
           ? { type: "doc", content: [{ type: "paragraph" }] }
           : this.json;
       getSchema(baseExtensions(this.session.fetch)).nodeFromJSON(json).check();
-      return { body: this.body, format: "text/html", wordCount: wordCount(json).words };
+      return { body: this.wholeBody, format: "text/html", wordCount: wordCount(json).words };
     } catch {
       throw new InvalidSnapshotError(
         "The document contains unsupported content and couldn't be saved",
@@ -1561,7 +1697,8 @@ export class DocumentPersistence {
     try {
       await this.mirrorRestart;
       await this.refreshLocalState();
-      if (this.creation === "draft" && this.version === this.savedVersion) return;
+      // Typing that began while this was being prepared waits for its own pause.
+      if (this.creation === "draft" && (this.naming || this.version === this.savedVersion)) return;
       if (this.creation === "created") await this.reconcileProvider(this.stopped);
       if (this.readOnly) return;
       await this.recoverRetiredMirrors();
@@ -1601,7 +1738,7 @@ export class DocumentPersistence {
               );
             }
             const creating = await this.metadata<StoredDocument>("creating");
-            this.stored = creating ?? (await this.store.create(allocation));
+            this.stored = creating ?? (await this.store.create(allocation, this.fileName(title)));
             if (!creating) await this.recordTitleSave(this.stored, writtenTitle, titleSequence);
             this.creation = "creating";
             if (creating) {
@@ -1701,6 +1838,7 @@ export class DocumentPersistence {
           }
         }
       }
+      this.refused = false;
       this.state = this.conflict ? "failed" : "saved";
       // Only a save is worth a version: opening a document reaches this point too.
       const wrote = this.savedVersion !== this.offeredVersion;
@@ -1743,7 +1881,8 @@ export class DocumentPersistence {
         this.conflict = error;
         if (writingSnapshot && this.creation === "created") return this.write(replacements);
         this.state = "failed";
-      } else {
+      } else if (this.creation === "created" && isRefusal(error)) this.turnedAway();
+      else {
         if (error instanceof InvalidSnapshotError) this.invalidVersion = this.version;
         this.state =
           error instanceof InvalidSnapshotError ||
@@ -1842,7 +1981,7 @@ export class DocumentPersistence {
   private scheduleRetry() {
     if (this.stopped) return;
     if (this.timer) clearTimeout(this.timer);
-    this.timer = setTimeout(() => void this.reconnect(), 4000);
+    this.timer = setTimeout(() => void this.reconnect(), this.refused ? REFUSED_RETRY_MS : 4000);
   }
   private async syncContent(
     provider: SolidPersistence | CollaborativeProvider | undefined,
@@ -1913,6 +2052,8 @@ export class DocumentPersistence {
       this.notify();
       return;
     }
+    if (this.keeping) return;
+    this.asking = this.refused;
     try {
       await this.refreshLocalState();
       if (this.creation === "created") await this.reconcileProvider();
@@ -1928,13 +2069,18 @@ export class DocumentPersistence {
       }
       this.assertActive();
       if (this.provider && this.version !== this.savedVersion) this.needsFullState = true;
-      await this.flush();
+      if (!this.naming) await this.flush();
       await this.confirmSynced();
     } catch (error: unknown) {
       if (this.stopped) return;
-      this.state = error instanceof InvalidSnapshotError ? "failed" : "retrying";
-      if (this.state === "retrying") this.scheduleRetry();
+      if (this.creation === "created" && isRefusal(error)) this.turnedAway();
+      else {
+        this.state = error instanceof InvalidSnapshotError ? "failed" : "retrying";
+        if (this.state === "retrying") this.scheduleRetry();
+      }
       this.notify();
+    } finally {
+      this.asking = false;
     }
   }
   /** Release the editor while pending writes retain their reconnect/retry owner. */
@@ -1999,22 +2145,30 @@ export class DocumentPersistence {
 }
 
 /** Shared non-editor loader: validate the incarnation and replay its durable log. */
-export async function loadDocumentContent(
+export async function loadDocument(
   resource: string,
   session: PodSession,
   expected?: StoredDocument,
-): Promise<JSONContent> {
+): Promise<{ json: JSONContent; page: PageSetup }> {
   const runtime = new DocumentPersistence(session);
   try {
     await runtime.open(resource);
     // List exports and ordinary copies represent the original document.
     // Only the conflict action may copy an unshared local draft.
+    if (runtime.closedToReader) throw new ResourceReadError(resource, 403);
     if (runtime.accessConflict) await runtime.resolveAccessConflict(false);
     if (expected && !sameIncarnation(expected, runtime.stored as StoredDocument))
       throw new DocumentReplacedError();
-    return yDocToProsemirrorJSON(runtime.doc) as JSONContent;
+    return {
+      json: yDocToProsemirrorJSON(runtime.doc) as JSONContent,
+      page: readPageSetup(runtime.doc),
+    };
   } finally {
     runtime.online = false;
     await runtime.destroy();
   }
+}
+/** The words of a document, without opening it in an editor. */
+export async function loadDocumentContent(...from: Parameters<typeof loadDocument>) {
+  return (await loadDocument(...from)).json;
 }

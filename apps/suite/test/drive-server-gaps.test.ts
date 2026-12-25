@@ -25,6 +25,8 @@ interface Server {
   readonly unmatched?: boolean;
   /** A proxy makes the ETags of answers to these methods weak. The server itself checks If-Match. */
   readonly weakens?: readonly string[];
+  /** A folder's version changes with its access document, which is a file inside it. */
+  readonly accessInFolder?: boolean;
   /** Only this item's ETag is weak. */
   readonly weakItem?: string;
 }
@@ -41,6 +43,8 @@ async function serve(server: Server) {
     if (!versions.has(etag)) versions.set(etag, `"acl-${versions.size}"`);
     return versions.get(etag) as string;
   };
+  const accessWrites = new Map<string, number>();
+  const counted = (url: string) => `-${accessWrites.get(url) ?? 0}"`;
   /** Runs before each request, and may change what is stored behind the client's back. */
   let before: ((url: string, method: string) => Promise<void>) | undefined;
   const fetch: typeof globalThis.fetch = async (input, init) => {
@@ -60,9 +64,19 @@ async function serve(server: Server) {
         "if-match",
         [...versions].find(([, name]) => name === ifMatch)?.[0] ?? "another version",
       );
+    const folder = server.accessInFolder === true && url.endsWith("/");
+    if (folder && ifMatch) {
+      if (!ifMatch.endsWith(counted(url))) return new Response(null, { status: 412 });
+      headers.set("if-match", `${ifMatch.slice(0, -counted(url).length)}"`);
+    }
     const response = await f.fetch(input, { ...init, headers });
+    if (response.ok && url.endsWith("/.policy") && method !== "GET" && method !== "HEAD") {
+      const holder = url.slice(0, -".policy".length);
+      accessWrites.set(holder, (accessWrites.get(holder) ?? 0) + 1);
+    }
     const sent = new Headers(response.headers);
     const own = sent.get("etag");
+    if (folder && own) sent.set("etag", `${own.slice(0, -1)}${counted(url)}`);
     if (access && own) sent.set("etag", short(own));
     sent.delete("x-solid-drive-parent-validators");
     if (method === "PUT" && !server.receipts) sent.delete("etag");
@@ -290,6 +304,19 @@ describe("a server like Community Solid Server 7", () => {
     const result = await trash(client, url);
     expect(result.failed).toEqual([]);
     expect(f.pod.has(url)).toBe(false);
+  });
+
+  // An empty folder was checked by the version it had before it was given its access document, so
+  // a document with no pictures or comments could not be deleted.
+  it("moves a folder with an empty one in it to the trash, and brings it back", async () => {
+    const { client, f } = await serve({ linkless: true, unmatched: true, accessInFolder: true });
+    const empty = await ops.createFolder(client, PRIVATE, "Empty");
+    const result = await trash(client, PRIVATE);
+    expect(result.failed).toEqual([]);
+    expect(f.pod.has(empty)).toBe(false);
+    expect((await ops.restoreItems(client, DRIVE, result.done)).failed).toEqual([]);
+    expect(f.pod.has(empty)).toBe(true);
+    expect((await trash(client, PRIVATE)).failed).toEqual([]);
   });
 
   it("gives no access to a new file whose version it never says", async () => {

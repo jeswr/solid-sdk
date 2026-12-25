@@ -141,8 +141,110 @@
     width: auto;
   }
 }
+/* Templates above the documents, in one row that scrolls sideways where it doesn't fit. */
+.docs-templates {
+  margin: 0 0 20px;
+}
+.docs-templates h2 button[data-slot] {
+  margin-left: -8px;
+  font-weight: 600;
+}
+.docs-templates ul {
+  display: flex;
+  gap: 14px;
+  margin: 8px -4px 0;
+  padding: 4px 4px 10px;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  list-style: none;
+}
+.docs-templates li {
+  flex: none;
+  width: 116px;
+  scroll-snap-align: start;
+  scroll-margin-left: 4px;
+}
+.docs-templates li > :is(a, button):is(a, button) {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  width: 100%;
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  border-radius: var(--radius-md);
+  color: var(--foreground);
+  font-size: 13px;
+  text-align: start;
+  text-decoration: none;
+  cursor: pointer;
+}
+.docs-templates li > :is(a, button):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.docs-templates li > [aria-disabled="true"]:not([aria-busy="true"]) {
+  opacity: 0.6;
+}
+/* Paper stays light in every theme, as the page itself does. */
+.docs-template-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  aspect-ratio: 3 / 4;
+  padding: 10px 9px;
+  overflow: hidden;
+  background: white;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  color: dimgray;
+  font-size: 4.5px;
+  line-height: 1.4;
+}
+.docs-templates li > :is(a, button):hover .docs-template-sheet {
+  border-color: var(--primary);
+}
+.docs-template-sheet > * {
+  flex: none;
+}
+.docs-template-sheet > b {
+  margin-top: 3px;
+  color: black;
+  font-size: 6px;
+}
+.docs-template-sheet > b[data-level="1"] {
+  margin-top: 0;
+  font-size: 9px;
+}
+.docs-template-sheet > [data-item] {
+  padding-inline-start: 5px;
+}
+.docs-template-cells {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  margin-bottom: -2px;
+  border: 0.5px solid silver;
+}
+.docs-template-cells > i {
+  overflow: hidden;
+  padding: 0 2px;
+  border-inline-end: 0.5px solid silver;
+  font-style: normal;
+  white-space: nowrap;
+}
+.docs-template-blank {
+  align-items: center;
+  justify-content: center;
+  color: var(--primary);
+}
+.docs-template-blank svg {
+  width: 36px;
+  height: 36px;
+}
 .docs-download-menu {
-  max-width: min(320px, calc(100vw - 24px));
+  max-width: min(320px, max(9rem, var(--radix-dropdown-menu-content-available-width)));
 }
 .docs-menu-help {
   padding: 4px 8px 8px;
@@ -220,7 +322,7 @@
   font-weight: 500;
 }
 .docs-table th:nth-child(2) {
-  width: 52%;
+  width: 46%;
 }
 .docs-table th:last-child {
   width: 60px;
@@ -245,6 +347,21 @@
   color: var(--foreground-muted);
   font-size: 13px;
   font-variant-numeric: tabular-nums;
+}
+.docs-shared-with {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--foreground-muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.docs-card-meta .docs-shared-with {
+  margin-inline-start: 8px;
+  font-size: 12px;
+}
+.docs-card-meta .docs-shared-with[data-shared="false"] {
+  display: none;
 }
 .docs-list-note {
   margin-bottom: 12px;
@@ -406,6 +523,9 @@
   max-height: min(70dvh, 640px);
   overflow-y: auto;
   box-shadow: var(--shadow-2);
+}
+.docs-editor-menu[data-slot="dropdown-menu-sub-content"] {
+  min-width: 144px;
 }
 .docs-editor-menu kbd {
   margin-inline-start: auto;
@@ -602,6 +722,7 @@
   min-height: max(36px, var(--control-h));
 }
 .docs-page-wrap {
+  container: docs-canvas / inline-size;
   flex: 1;
   min-width: 0;
   overflow-x: auto;
@@ -625,11 +746,58 @@
   min-height: 1056px;
   border: 1px solid var(--border);
   padding: 96px;
-  /* The page canvas sets the light palette inline: paper stays light in every theme. */
+  /* The page canvas sets the light palette inline; a dark screen puts its own over it below. */
   color-scheme: light;
   background: var(--surface);
   color: var(--foreground);
   box-shadow: var(--shadow-1);
+}
+/* A page on a dark screen is dark, unless this device asks for a light one. Paper stays light. */
+@media screen {
+  html.dark .docs-page:not([data-paper="light"]) {
+    color-scheme: dark;
+    --background: inherit !important;
+    --surface: inherit !important;
+    --surface-2: inherit !important;
+    --surface-3: inherit !important;
+    --foreground: inherit !important;
+    --foreground-muted: inherit !important;
+    --foreground-subtle: inherit !important;
+    --border: inherit !important;
+    --border-strong: inherit !important;
+    --input: inherit !important;
+    --primary: inherit !important;
+    --primary-foreground: inherit !important;
+    --primary-soft: inherit !important;
+    --primary-soft-foreground: inherit !important;
+    --ring: inherit !important;
+    --destructive: inherit !important;
+    --destructive-foreground: inherit !important;
+    --destructive-soft: inherit !important;
+    --success: inherit !important;
+    --warning: inherit !important;
+    --warning-foreground: inherit !important;
+    --info: inherit !important;
+    --overlay: inherit !important;
+  }
+  /* A chosen colour keeps its hue and gets light enough to read, dark ones most of all. */
+  html.dark .docs-page:not([data-paper="light"]) [data-docs-ink] {
+    color: oklab(from var(--docs-ink) max(l, 0.95 - 0.35 * l) a b) !important;
+  }
+  /* Words on a chosen highlight look as they do on paper. */
+  html.dark .docs-page:not([data-paper="light"]) [data-docs-fill="colour"] {
+    --foreground: var(--docs-paper-ink) !important;
+    --primary: var(--docs-paper-link) !important;
+    color: var(--docs-ink, var(--docs-paper-ink)) !important;
+  }
+  /* A highlight as white as the page was never seen on it. */
+  html.dark .docs-page:not([data-paper="light"]) [data-docs-fill="paper"] {
+    background: none !important;
+  }
+  /* Dark lines on a see-through picture keep the paper they were drawn for. */
+  html.dark .docs-page:not([data-paper="light"]) img {
+    background: white;
+  }
 }
 .docs-page .tiptap {
   min-height: 800px;
@@ -965,9 +1133,106 @@
   font-weight: 600;
   font-size: 16px;
 }
+.docs-link-items {
+  display: grid;
+  max-height: 200px;
+  overflow-y: auto;
+}
+.docs-link-items > button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 40px;
+  padding: 4px 8px;
+  border-radius: var(--radius-md);
+  font-size: 14px;
+  text-align: start;
+}
+.docs-link-items > button > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.docs-link-items > button:hover,
+.docs-link-items > button[aria-selected="true"] {
+  background: var(--surface-2);
+}
+.docs-link-items small {
+  color: var(--foreground-muted);
+}
+.docs-page-setup-numbers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+/* A small sheet of paper that shows where the words and numbers go. */
+.docs-page-setup-sheet {
+  display: grid;
+  gap: 8px;
+  width: min(100%, 260px);
+  margin-inline: auto;
+  padding: 10px 14px;
+  background: white;
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-1);
+  color: dimgray;
+  font-size: 10px;
+}
+.docs-page-setup-sheet p {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 6px;
+  min-height: 15px;
+}
+.docs-page-setup-sheet p:first-child {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.docs-page-setup-sheet span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.docs-page-setup-sheet p > span:last-child {
+  text-align: end;
+}
+.docs-page-setup-sheet i {
+  height: 5px;
+  background: gainsboro;
+}
+.docs-page-setup-sheet i:nth-of-type(3) {
+  width: 60%;
+}
 .docs-form-note {
   color: var(--foreground-muted);
   font-size: 13px;
+}
+.docs-picture-question {
+  width: 300px;
+}
+.docs-picture-question-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.docs-picture-question-head > img {
+  width: 56px;
+  height: 56px;
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  object-fit: contain;
+}
+.docs-picture-question-head .docs-form-note {
+  display: block;
+}
+.docs-picture-question-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 .docs-checkbox {
   display: inline-flex;
@@ -1093,14 +1358,36 @@
   .docs-editor-shell[data-outline="closed"] .ish-frame {
     grid-template-columns: 56px minmax(0, 1fr);
   }
-  .docs-page {
-    padding: 96px;
-  }
   .docs-owner {
     display: none;
   }
 }
+/* With no margin beside the page, the button that opens the outline gets room of its own. */
+@media (min-width: 768px) and (max-width: 1023px) {
+  .docs-outline-show + .docs-page-wrap {
+    padding-inline-start: 56px;
+  }
+}
+/* A screen narrower than the page: the page takes its width and the lines wrap to fit, so
+   nobody scrolls sideways to read. Zoom then scales the text. */
+@container docs-canvas (max-width: 815.98px) {
+  .docs-page-scale {
+    width: auto;
+    height: auto;
+  }
+  .docs-page {
+    position: static;
+    width: 100%;
+    padding: clamp(24px, 9cqi, 96px);
+    transform: none;
+    zoom: var(--docs-zoom);
+  }
+}
 @media (max-width: 767px) {
+  /* Beside another menu there is room for the words only. */
+  .docs-editor-menu[data-slot="dropdown-menu-sub-content"] kbd {
+    display: none;
+  }
   .docs-list {
     padding: 16px;
   }
@@ -1137,6 +1424,15 @@
     grid-column: 1;
     grid-row: 2;
     padding-inline-start: 36px;
+  }
+  .docs-table .docs-shared {
+    grid-column: 1;
+    grid-row: 2;
+    justify-self: end;
+    padding-inline-end: 8px;
+  }
+  .docs-table .docs-shared-with[data-shared="false"] {
+    display: none;
   }
   .docs-table .docs-row-actions {
     grid-column: 2;
@@ -1238,7 +1534,7 @@
   .docs-toolbar {
     position: fixed;
     z-index: 20;
-    inset: auto 0 calc(56px + env(safe-area-inset-bottom));
+    inset: auto 0 calc(56px + var(--music-bar-h, 0px) + env(safe-area-inset-bottom));
     justify-content: space-between;
     gap: 0;
     height: 48px;
@@ -1248,8 +1544,12 @@
     border-radius: 0;
     background: var(--surface);
   }
-  html[data-docs-keyboard="open"] .docs-editor-shell .docs-toolbar {
+  /* A keyboard lies over the page or shortens it, and the shell then takes the tab bar away. */
+  html:is([data-docs-keyboard="open"], [data-phone-keyboard]) .docs-editor-shell .docs-toolbar {
     bottom: var(--docs-keyboard-inset, 0px);
+  }
+  html[data-phone-keyboard] body:has(.docs-editor-shell) .mus-bar {
+    display: none;
   }
   .docs-toolbar-control[data-section-start] {
     margin: 0;
@@ -1378,6 +1678,7 @@
     display: none;
   }
   .docs-page-wrap {
+    container-type: normal;
     display: block;
     padding: 0;
   }
@@ -1618,19 +1919,6 @@
   height: auto;
   text-align: left;
   max-width: 100%;
-}
-.docs-comment-menu {
-  position: relative;
-}
-.docs-comment-menu-items {
-  position: absolute;
-  z-index: 10;
-  right: 0;
-  display: grid;
-  padding: 8px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  box-shadow: var(--shadow-2);
 }
 .docs-comment-filters {
   display: flex;
