@@ -443,7 +443,23 @@ export function createDemoPod(options: DemoPodOptions): DemoPod {
       if (known?.includes("*") || known?.includes(resource.etag)) return respond(304, headers);
       const asset = assetOf(resource.body);
       if (asset) return respond(200, headers, head ? undefined : assetStream(asset));
-      return respond(200, headers, head ? undefined : new Uint8Array(resource.body));
+      const body = new Uint8Array(resource.body);
+      const part = head ? null : /^bytes=(\d+)-(\d*)$/.exec(given.get("range") ?? "");
+      if (part) {
+        const start = Number(part[1]);
+        const end = part[2] ? Number(part[2]) : body.length - 1;
+        // As strict as Community Solid Server, so that what works here works there.
+        if (start >= body.length || end >= body.length || (part[2] && end <= start))
+          return respond(416, { "content-range": `bytes */${body.length}` });
+        const some = body.slice(start, end + 1);
+        const range = `bytes ${start}-${start + some.length - 1}/${body.length}`;
+        return respond(
+          206,
+          { ...headers, "content-length": String(some.length), "content-range": range },
+          some,
+        );
+      }
+      return respond(200, headers, head ? undefined : body);
     }
     if (containers.has(url)) {
       const meta = containers.get(url) as { modified: number };

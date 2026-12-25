@@ -5,6 +5,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   installServiceWorker,
+  MEDIA_PART,
   PAGES_CACHE_PREFIX,
   PAGES_LIMIT,
   REMEMBER_PAGE,
@@ -708,5 +709,105 @@ describe("a link from a phone's share sheet", () => {
     expect(
       await send({ url: "https://a.example/" }, "/bookmarks", "https://pod.example"),
     ).toBeUndefined();
+  });
+});
+
+type Installed = Awaited<ReturnType<typeof installed>>;
+describe("a part of a video", () => {
+  const four = () => new Uint8Array([1, 2, 3, 4]).buffer;
+  const ask = (path = "/media-part/abc", headers: HeadersInit = { range: "bytes=8-" }) => {
+    const request = new Request(`${origin}${path}`, { headers });
+    Object.defineProperty(request, "destination", { value: "video" });
+    return request;
+  };
+  async function watching(answer: (question: unknown) => unknown, context?: Installed) {
+    context ??= await installed();
+    const page = {
+      postMessage: vi.fn((question: unknown, [port]: MessagePort[]) => {
+        const given = answer(question);
+        if (given !== undefined) port?.postMessage(given);
+        port?.close();
+      }),
+    };
+    const get = vi.fn(async (id: string) => (id === "page-1" ? page : undefined));
+    Object.assign(context.sw.clients, { get });
+    const put = context.stores.size;
+    const fetched = context.fetcher.mock.calls.length;
+    const play = (request = ask(), clientId: string | undefined = "page-1") =>
+      context.dispatch("fetch", { request, clientId });
+    return {
+      ...context,
+      page,
+      get,
+      play,
+      untouched: () => context.stores.size === put && context.fetcher.mock.calls.length === fetched,
+    };
+  }
+
+  it("is asked of the page that plays it, and kept nowhere", async () => {
+    const { play, page, get, untouched } = await watching(() => ({
+      body: four(),
+      size: 100,
+      type: "video/mp4",
+    }));
+    const response = await play();
+    expect(response?.status).toBe(206);
+    expect(Object.fromEntries(response?.headers ?? [])).toEqual({
+      "accept-ranges": "bytes",
+      "cache-control": "no-store",
+      "content-length": "4",
+      "content-range": "bytes 8-11/100",
+      "content-type": "video/mp4",
+      "x-content-type-options": "nosniff",
+    });
+    expect([...new Uint8Array((await response?.arrayBuffer()) as ArrayBuffer)]).toEqual([
+      1, 2, 3, 4,
+    ]);
+    expect(get).toHaveBeenCalledWith("page-1");
+    expect(page.postMessage.mock.calls[0]?.[0]).toEqual({ type: MEDIA_PART, id: "abc", start: 8 });
+    expect(untouched()).toBe(true);
+  });
+  it("works in the worker as it is served, on its own", async () => {
+    const context = scope({ ...shellRoutes, ...assets });
+    new Function("self", serviceWorkerSource("v2"))(context.sw);
+    const given = { body: four(), size: 100, type: "video/mp4" };
+    const { play } = await watching(() => given, context);
+    expect((await play())?.headers.get("content-range")).toBe("bytes 8-11/100");
+  });
+  it("is refused without a page to ask or a place to start", async () => {
+    const { play, page } = await watching(() => null);
+    expect((await play(ask(), "gone"))?.status).toBe(404);
+    expect((await play(ask(), ""))?.status).toBe(404);
+    expect((await play(ask("/media-part/abc", {})))?.status).toBe(404);
+    expect((await play(ask("/media-part/abc", { range: "bytes=-5" })))?.status).toBe(404);
+    expect(page.postMessage).not.toHaveBeenCalled();
+  });
+  it("is only ever a video, for a player", async () => {
+    let given: unknown;
+    const { play } = await watching(() => given);
+    for (given of [
+      null,
+      { body: "text", size: 4, type: "video/mp4" },
+      { body: new ArrayBuffer(0), size: 4, type: "video/mp4" },
+      { body: four(), size: 4 },
+      { body: four(), size: 4, type: "text/html" },
+      { body: four(), size: 4, type: "video/mp4, text/html" },
+    ])
+      expect((await play())?.status).toBe(504);
+    // Opened as a page or read by a script, it is an address the suite doesn't have.
+    given = { body: four(), size: 4, type: "video/mp4" };
+    expect(await play(new Request(`${origin}/media-part/abc`))).toBeUndefined();
+  });
+  it("is given up when the page doesn't answer", async () => {
+    const { play } = await watching(() => undefined);
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    try {
+      const response = play();
+      await vi.waitFor(() => expect(vi.getTimerCount()).toBe(1));
+      vi.advanceTimersByTime(30_000);
+      expect((await response)?.status).toBe(504);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
