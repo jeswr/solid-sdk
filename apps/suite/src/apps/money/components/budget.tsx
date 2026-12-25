@@ -392,6 +392,12 @@ export function BudgetScreen() {
     <>
       <header className="mon-heading">
         <h1>Budget</h1>
+        {state.status === "ready" && (
+          <Button className="mon-budget-add" variant="outline" onClick={() => add()}>
+            <Plus size={16} aria-hidden="true" />
+            Add transaction
+          </Button>
+        )}
         <nav className="mon-budget-month" aria-label="Budget month">
           <IconButton
             label="Previous month"

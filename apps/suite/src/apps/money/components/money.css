@@ -905,10 +905,11 @@
 
 /* The way in to the main action: the sidebar on a wide screen, a round button on a small one. */
 .mon-fab,
+.mon-budget-add,
 .mon-head-add {
   display: none;
 }
-.suite-shell[data-sidebar-open="false"] .mon-head-add {
+.suite-shell[data-sidebar-open="false"] :is(.mon-head-add, .mon-budget-add) {
   display: inline-flex;
 }
 .mon-fab {
@@ -921,6 +922,13 @@
 @media (max-width: 1023px) {
   .mon-fab {
     display: grid;
+  }
+  /* Keep both the target and the amount at the end of every budget row tappable. */
+  .mon-page:has(.mon-budget-add) ~ .mon-fab {
+    display: none;
+  }
+  .mon-page .mon-budget-add {
+    display: inline-flex;
   }
   .suite-shell .mon-head-add,
   .suite-shell[data-sidebar-open="false"] .mon-head-add {

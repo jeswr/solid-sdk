@@ -309,3 +309,32 @@ test("an unfinished account and an unmatched bank balance both ask before closin
   await button(page, "Discard").click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
+test("the budget keeps Set target clear of Add transaction near the bottom of the screen", async ({
+  page,
+}) => {
+  await openMoney(page, "/money/budget");
+  const target = button(page, "Set target for Fun (GBP)");
+  await expect(target).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  const point = await target.evaluate((node) => {
+    const main = node.closest("main");
+    if (!main) throw new Error("Missing Money scroller");
+    const edge = main.getBoundingClientRect().bottom;
+    const bounds = node.getBoundingClientRect();
+    // Put a whole control just above the bottom bar, where the floating plus could cover it.
+    main.scrollBy({ top: bounds.bottom - edge + 22, behavior: "instant" });
+    const view = node.getBoundingClientRect();
+    const x = view.right - 14;
+    const y = view.top + view.height / 2;
+    return { x, y, clear: node.contains(document.elementFromPoint(x, y)) };
+  });
+  expect(point.clear).toBe(true);
+  await page.touchscreen.tap(point.x, point.y);
+  const dialog = page.getByRole("dialog", { name: "Target for Fun" });
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await page.waitForFunction(() => !history.state?.suiteLayer);
+  await button(page, "Add transaction").press("Enter");
+  await expect(sheet(page)).toBeVisible();
+});
