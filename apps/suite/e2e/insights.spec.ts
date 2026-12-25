@@ -370,3 +370,51 @@ for (const [choice, pattern] of [
     await expect(page.getByText(/Weight.*: .*lb\./).first()).toBeVisible();
     await noOverflow(page);
   });
+
+test("the oldest week shows how many days each total covers", async ({ page }) => {
+  await open(page);
+  await page.goto("/insights?week=21");
+  const week = page.getByRole("region", { name: "Seven earlier days" });
+  await expect(week.getByRole("button", { name: "Earlier" })).toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
+  const tiles = week.getByRole("listitem");
+  await expect(tiles.first()).toBeVisible();
+  for (const tile of await tiles.all()) await expect(tile).toContainText(/from [12] days?/i);
+  await noOverflow(page);
+  await accessible(page);
+});
+
+test("weekday bars say how many days they average and fit the labelled scale", async ({ page }) => {
+  await open(page, "/trends?period=30");
+  const figure = page.getByRole("figure", { name: "Steps by weekday" });
+  await expect(figure).toContainText(/4 Wednesdays/);
+  await expect(figure).toContainText(/5 Tuesdays/);
+  const labels = await figure.locator(".sc-axis g text").allTextContents();
+  const numbers = labels.map((label) => Number(label.replaceAll(",", "")));
+  expect(numbers.length).toBeGreaterThanOrEqual(4);
+  await figure.getByRole("button", { name: "Show table for Steps by weekday" }).click();
+  const averages = await figure
+    .getByRole("table")
+    .locator("tbody tr td:last-child")
+    .allTextContents();
+  const high = Math.max(...averages.map((s) => Number(s.replace(/\D/g, ""))));
+  expect(high).toBeGreaterThan(7000);
+  expect(Math.max(...numbers)).toBeGreaterThanOrEqual(high);
+  await noOverflow(page);
+  await accessible(page);
+});
+
+test("a one-beat difference stays out of findings but can still be examined in Compare", async ({
+  page,
+}) => {
+  await open(page);
+  const together = page.getByRole("region", { name: "What goes together" });
+  await expect(together).toContainText("You sleep longer the day after you walk more");
+  await expect(together).not.toContainText("Your heart rate is lower on days you sleep longer");
+  await page.goto("/insights/explore?x=health.sleep&y=health.heartRate&lag=0");
+  await expect(page.getByRole("heading", { name: "Little difference." })).toBeVisible();
+  await expect(page.getByRole("figure", { name: "Sleep and Heart rate" })).toBeVisible();
+  await noOverflow(page);
+});

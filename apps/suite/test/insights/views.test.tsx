@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // @vitest-environment jsdom
 import type { Series } from "@jeswr/suite-insights";
 import type { ReactNode } from "react";
@@ -638,6 +639,52 @@ describe("sources and refreshing", () => {
 });
 
 describe("earlier weeks", () => {
+  it("names the days behind a short total and gives one mood without a change", () => {
+    const old = shiftDay("2026-11-11", -9);
+    const moods = {
+      id: "journal.mood",
+      label: "Mood",
+      unit: "",
+      aggregation: "mean" as const,
+      points: [
+        ...Array.from({ length: 7 }, (_, i) => ({ at: shiftDay(old, i - 12), value: 3 })),
+        { at: old, value: 4 },
+      ],
+    };
+    const listens = {
+      id: "music.listens",
+      label: "Music listens",
+      unit: "",
+      aggregation: "sum" as const,
+      points: [
+        { at: old, value: 1 },
+        { at: shiftDay(old, 1), value: 0 },
+      ],
+    };
+    current.sources = [{ ...(fixture[0] as Source), series: [moods, listens] }];
+    asked = new URLSearchParams("week=1");
+    render(<Overview />);
+    const week = screen.getByRole("region", { name: "Seven earlier days" });
+    const mood = within(week).getByRole("link", { name: "Mood" }).closest("li");
+    const music = within(week).getByRole("link", { name: "Music listens" }).closest("li");
+    expect(mood?.textContent).toMatch(/4 out of 5.*from 1 day/i);
+    expect(mood?.textContent).not.toContain("Up ");
+    expect(music?.textContent).toMatch(/1 play.*from 2 days/i);
+  });
+  it("explains the sample size of weekday bars and puts a labelled line above them", () => {
+    render(<Trends />);
+    const chart = screen.getByRole("figure", { name: "Steps by weekday" });
+    expect(chart.textContent).toContain("Each bar averages 5 days.");
+    const ticks = [...chart.querySelectorAll(".sc-axis g text")].map((el) =>
+      Number(el.textContent?.replaceAll(",", "")),
+    );
+    const bars = [...chart.querySelectorAll(".sc-bar")].map((el) => Number(el.getAttribute("y")));
+    const lines = [...chart.querySelectorAll(".sc-grid")].map((el) =>
+      Number(el.getAttribute("y1")),
+    );
+    expect(Math.min(...bars)).toBeGreaterThanOrEqual(Math.min(...lines));
+    expect(Math.max(...ticks)).toBeGreaterThanOrEqual(6000);
+  });
   const earlier = () => screen.getByRole("button", { name: "Earlier" });
   const later = () => screen.getByRole("button", { name: "Later" });
   const at = (week?: string) => {

@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import {
   type AlignedPoint,
   beyondChance,
@@ -75,7 +76,7 @@ export function weeksBack(series: readonly Series[], now: Date, timeZone: string
 /**
  * The last seven whole days, or those `back` weeks earlier, beside the seven before, so both hold
  * every weekday once. A total whose records stop part-way is compared with the same days of the
- * week before.
+ * week before. A weekly average needs at least three days on each side to tell a change.
  */
 export function lastSevenDays(series: Series, now: Date, timeZone: string, back = 0) {
   const today = shiftDay(calendarDay(now, timeZone), -7 * back);
@@ -97,7 +98,9 @@ export function lastSevenDays(series: Series, now: Date, timeZone: string, back 
     value,
     days: recent.length,
     delta:
-      value === null || previous === null || (total && before.length < recent.length)
+      value === null ||
+      previous === null ||
+      (total ? before.length < recent.length : Math.min(recent.length, before.length) < 3)
         ? null
         : value - previous,
   };
@@ -209,6 +212,29 @@ export interface Comparison {
   groups: { label: string; value: number; text: string }[];
 }
 const MINIMUM_GROUP = 5;
+function splitDays(pairs: readonly AlignedPoint[]) {
+  const middle = robustSummary(pairs.map((p) => p.x as number)).median as number;
+  const side = (high: boolean) =>
+    pairs.filter((p) => (p.x as number) > middle === high).map((p) => p.y as number);
+  const [high, low] = [side(true), side(false)];
+  if (high.length < MINIMUM_GROUP || low.length < MINIMUM_GROUP) return null;
+  return { middle, above: mean(high) as number, below: mean(low) as number };
+}
+const reversed = (pairs: readonly AlignedPoint[]) =>
+  pairs.map((p) => ({ day: p.day, x: p.y, y: p.x }));
+
+/**
+ * Apply the same five per cent display threshold as the weekday bars. Check both directions
+ * so swapping the measures cannot turn a negligible difference into a recommendation.
+ */
+function smallDifference(pairs: readonly AlignedPoint[]) {
+  return [splitDays(pairs), splitDays(reversed(pairs))].some(
+    (split) =>
+      split &&
+      Math.abs(split.above - split.below) <=
+        SAME * Math.max(Math.abs(split.above), Math.abs(split.below)),
+  );
+}
 /** `y` on the days when `x` was above its median, beside the other days. */
 export function compareDays(
   x: Series,
@@ -217,19 +243,10 @@ export function compareDays(
   lagDays: number,
 ): Comparison | null {
   // Tell it forwards in time: the earlier series is the one that splits the days.
-  if (lagDays < 0)
-    return compareDays(
-      y,
-      x,
-      pairs.map((p) => ({ day: p.day, x: p.y, y: p.x })),
-      -lagDays,
-    );
-  const middle = robustSummary(pairs.map((p) => p.x as number)).median as number;
-  const side = (high: boolean) =>
-    pairs.filter((p) => (p.x as number) > middle === high).map((p) => p.y as number);
-  const [high, low] = [side(true), side(false)];
-  if (high.length < MINIMUM_GROUP || low.length < MINIMUM_GROUP) return null;
-  const [above, below] = [mean(high) as number, mean(low) as number];
+  if (lagDays < 0) return compareDays(y, x, reversed(pairs), -lagDays);
+  const split = splitDays(pairs);
+  if (!split) return null;
+  const { middle, above, below } = split;
   const [a, b] = [metric(x), metric(y)];
   const when =
     lagDays === 0 ? "on days" : lagDays === 1 ? "the day after" : `${plural(lagDays, "day")} after`;
@@ -247,14 +264,14 @@ export function steadyFindings(
   limit = Number.POSITIVE_INFINITY,
 ): Finding[] {
   return insights(series, { timeZone, limit: Number.POSITIVE_INFINITY })
-    .filter((finding) => !restsOnSpell(finding.pairs))
+    .filter((finding) => !restsOnSpell(finding.pairs) && !smallDifference(finding.pairs))
     .slice(0, limit);
 }
 export function describeFinding(finding: Finding, series: readonly Series[]) {
   const x = series.find((s) => s.id === finding.xId);
   const y = series.find((s) => s.id === finding.yId);
   const comparison = x && y && compareDays(x, y, finding.pairs, finding.lagDays);
-  return comparison ? { x, y, ...comparison } : null;
+  return comparison && !smallDifference(finding.pairs) ? { x, y, ...comparison } : null;
 }
 export interface Link {
   partner: Series;
@@ -364,11 +381,17 @@ export function pickedPair(
       why: "They move together a little, but a few odd days or a slow drift in both could look the same.",
     };
   const spell = restsOnSpell(pairs);
-  return spell
-    ? {
-        linked: false,
-        verdict: "No steady link.",
-        why: `Much of this comes from ${formatDays(spell.from, spell.to)}. On the other days they go together much less.`,
-      }
-    : { linked: true, verdict };
+  if (spell)
+    return {
+      linked: false,
+      verdict: "No steady link.",
+      why: `Much of this comes from ${formatDays(spell.from, spell.to)}. On the other days they go together much less.`,
+    };
+  if (smallDifference(pairs))
+    return {
+      linked: false,
+      verdict: "Little difference.",
+      why: "The averages for one of these measures differ by 5% or less between the two groups of days.",
+    };
+  return { linked: true, verdict };
 }

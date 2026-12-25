@@ -22,6 +22,7 @@ import {
   pairVerdict,
   pickedPair,
   sameEveryWeekday,
+  steadyFindings,
   weekDays,
   weeksBack,
   wholeDays,
@@ -41,6 +42,25 @@ const repeat = (length: number, value: (i: number) => number) =>
   Array.from({ length }, (_, i) => value(i));
 
 describe("the last seven days", () => {
+  it("needs at least three observations in both weeks to describe a change in an average", () => {
+    const points = daily(
+      "journal.mood",
+      repeat(14, (i) => (i < 7 ? 3 : 4)),
+    );
+    const weeks = (before: number, latest: number) =>
+      lastSevenDays(
+        {
+          ...points,
+          points: points.points.filter((_, i) => i < before || (i >= 7 && i < 7 + latest)),
+        },
+        now,
+        "UTC",
+      );
+    expect(weeks(7, 1)).toEqual({ value: 4, days: 1, delta: null });
+    expect(weeks(1, 7).delta).toBeNull();
+    expect(weeks(2, 2).delta).toBeNull();
+    expect(weeks(3, 3).delta).toBe(1);
+  });
   it("averages a daily measure and leaves today and gaps out", () => {
     const steps = daily("health.steps", [...repeat(7, () => 5000), ...repeat(7, () => 6000)]);
     const withToday = { ...steps, points: [...steps.points, { at: today, value: 10 }] };
@@ -227,6 +247,34 @@ describe("what stands out", () => {
 });
 
 describe("two kinds of day", () => {
+  it("leaves a tiny, steady difference out of findings, including with the two measures reversed", () => {
+    const x = daily(
+      "health.sleep",
+      repeat(90, (i) => 360 + ((i * 13) % 29) * 4),
+    );
+    const y = daily(
+      "health.heartRate",
+      x.points.map((p) => 65 - (p.value - 360) / 60),
+    );
+    const all = [x, y];
+    const findings = insights(all, { timeZone: "UTC" });
+    expect(findings.length).toBeGreaterThan(0);
+    expect(steadyFindings(all, "UTC")).toEqual([]);
+    expect(describeFinding(findings[0] as Finding, all)).toBeNull();
+    expect(goesWith(x, all, findings, "UTC").links).toEqual([]);
+    expect(goesWith(y, all, findings, "UTC").links).toEqual([]);
+    for (const [a, b] of [
+      [x, y],
+      [y, x],
+    ] as const) {
+      const result = laggedCorrelation(a, b, "UTC");
+      expect(pickedPair(result, 0, 2)).toMatchObject({
+        linked: false,
+        verdict: "Little difference.",
+      });
+      expect(compareDays(a, b, result.pairs, 0)).not.toBeNull();
+    }
+  });
   const steps = daily("health.steps", []);
   const sleep = daily("health.sleep", []);
   const pairs = repeat(20, (i) => i).map((i) => ({

@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { renderToString } from "react-dom/server";
@@ -452,6 +453,28 @@ describe("LineChart and Legend", () => {
 });
 
 describe("BarChart", () => {
+  it("can label both ends of the value axis when all bars exceed the last inner tick", () => {
+    const data = [7000, 8000, 9500].map((value, i) => ({ id: String(i), label: "Day", value }));
+    const { container, rerender } = render(
+      <BarChart title="Steps" unit="" data={data} roundDomain formatY={String} />,
+    );
+    const values = () =>
+      [...container.querySelectorAll(".sc-axis g text")].map((t) => Number(t.textContent));
+    expect(values()).toContain(10000);
+    expect(values()).toContain(0);
+    expect(values().length).toBeGreaterThanOrEqual(4);
+    rerender(
+      <BarChart
+        title="Balance"
+        unit=""
+        data={[...data, { id: "loss", label: "Loss", value: -1200 }]}
+        roundDomain
+        formatY={String}
+      />,
+    );
+    expect(Math.min(...values())).toBeLessThanOrEqual(-1200);
+    expect(Math.max(...values())).toBeGreaterThanOrEqual(9500);
+  });
   it.each([
     "vertical",
     "horizontal",

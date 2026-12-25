@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import { labelledTicks, linearScale, niceDomain } from "./scale.js";
 import {
@@ -43,6 +44,7 @@ function BarPlot({
   title,
   data,
   orientation = "vertical",
+  roundDomain = false,
   formatY = numberText,
   formatValue = formatY,
   unit,
@@ -59,9 +61,12 @@ function BarPlot({
     true,
   );
   const within = labelledTicks(values, 5, formatY);
-  // The bars fill the plot, unless that leaves fewer than two labels to read them by.
-  const { domain, ticks } =
-    within.length > 1 ? { domain: values, ticks: within } : niceDomain(values, 5, formatY);
+  // Round outwards on request so a tall bar never sits above the last labelled gridline.
+  const { domain, ticks } = roundDomain
+    ? niceDomain(values, 6, formatY)
+    : within.length > 1
+      ? { domain: values, ticks: within }
+      : niceDomain(values, 5, formatY);
   const scale = linearScale(domain, horizontal ? [left, right] : [bottom, top]);
   const slot = (horizontal ? bottom - top : right - left) / Math.max(1, data.length);
   const marks: Mark[] = data.map((d, i) => ({

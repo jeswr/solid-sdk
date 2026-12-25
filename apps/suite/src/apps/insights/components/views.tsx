@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import {
   calendarDay,
@@ -195,8 +196,10 @@ export function Overview() {
                       </p>
                       <p className="ins-muted">
                         {delta === null
-                          ? "No week before to compare with"
-                          : `${changeText(s, delta)}${!total && days < 7 ? `, from ${days} ${days === 1 ? "day" : "days"}` : ""}`}
+                          ? days < 7
+                            ? `From ${daysOf(days)}`
+                            : "No week before to compare with"
+                          : `${changeText(s, delta)}${days < 7 ? `, from ${daysOf(days)}` : ""}`}
                       </p>
                       {spark.length > 6 && (
                         <Sparkline
@@ -564,6 +567,14 @@ function typical(series: Series, values: readonly number[]) {
   };
 }
 const daysOf = (count: number) => `${count} ${count === 1 ? "day" : "days"}`;
+/** Keep thin samples visible even with the chart's table closed. */
+function weekdayCounts(days: readonly { n: number; label: string }[]) {
+  const count = days[0]?.n;
+  if (count && days.every((day) => day.n === count))
+    return count === 1 ? "Only one day per bar." : `Each bar averages ${daysOf(count)}.`;
+  const samples = days.map(({ n, label }) => `${n} ${label}${n === 1 ? "" : "s"}`);
+  return `Based on ${new Intl.ListFormat("en").format(samples)}.`;
+}
 /** "from 30 days", or for what is counted how many it is spread over and how many had any. */
 function daysBehind({ some }: Metric, recorded: number, over: number): string {
   if (!some) return `, from ${daysOf(recorded)}`;
@@ -719,6 +730,8 @@ export function Trends() {
                   ) : (
                     <BarChart
                       title={`${s.label} by weekday`}
+                      description={weekdayCounts(weekdays)}
+                      roundDomain
                       height={220}
                       data={weekdays.map((b) => ({
                         id: b.id,
