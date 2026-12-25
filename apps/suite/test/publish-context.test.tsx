@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 // @vitest-environment jsdom
 import { PublicationError, type PublishRepository, type StoredSite } from "@jeswr/solid-publish";
 import { toast } from "@jeswr/suite-ui";
@@ -402,4 +403,87 @@ describe("Publish React session context", () => {
     expect(errorToast).toHaveBeenCalledExactlyOnceWith(STALE_ACCOUNT_FAILURE, expect.anything());
     errorToast.mockRestore();
   });
+});
+
+it("checks the public site when the author returns or changes its sharing in a different tab", async () => {
+  const repo = repository();
+  const url = "https://pod.example/publish/test/site.ttl";
+  const publicUrl = "https://pod.example/public/sites/test/";
+  repo.listSites = vi.fn(async () => ({
+    items: [{ url, etag: "site", data: { ...siteData, publicUrl } }],
+    invalid: [],
+    trash: [],
+  }));
+  repo.listPages = vi.fn(async () => ({
+    items: [
+      {
+        url: new URL("pages/test.ttl", url).href,
+        etag: "page",
+        data: {
+          title: "Post",
+          summary: "",
+          slug: "hello",
+          status: "published" as const,
+          kind: "post" as const,
+          body: "",
+          modified: new Date(),
+          position: 0,
+        },
+      },
+    ],
+    invalid: [],
+    trash: [],
+  }));
+  repo.isCurrent = vi.fn(async () => true);
+  repo.isClosed = vi.fn(async () => false);
+  vi.mocked(connectPublish).mockResolvedValue(repo);
+  const unsubscribe = vi.fn();
+  let changed!: (url: string) => void;
+  const active = {
+    ...session,
+    subscribe: (fn: typeof changed) => {
+      changed = fn;
+      return unsubscribe;
+    },
+  };
+  function Status() {
+    return <p>{usePublish().snapshot.closed.length ? "Closed" : "Open"}</p>;
+  }
+  await act(async () =>
+    root.render(
+      <PublishProvider session={active} fallback={fallback}>
+        <Status />
+      </PublishProvider>,
+    ),
+  );
+  expect(host.textContent).toBe("Open");
+  vi.mocked(repo.isClosed).mockResolvedValue(true);
+  await act(async () => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  expect(host.textContent).toBe("Closed");
+  vi.mocked(repo.isClosed).mockResolvedValue(false);
+  await act(async () => {
+    changed("https://pod.example/folder/notes");
+  });
+  expect(host.textContent).toBe("Closed");
+  await act(async () => {
+    changed(`${publicUrl}.acl`);
+  });
+  expect(host.textContent).toBe("Open");
+  vi.mocked(repo.isClosed).mockResolvedValue(true);
+  const visible = vi.spyOn(document, "visibilityState", "get");
+  visible.mockReturnValue("hidden");
+  await act(async () => {
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  expect(host.textContent).toBe("Open");
+  visible.mockReturnValue("visible");
+  await act(async () => {
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  visible.mockRestore();
+  expect(host.textContent).toBe("Closed");
+  await act(async () => root.render(null));
+  expect(unsubscribe).toHaveBeenCalledOnce();
 });

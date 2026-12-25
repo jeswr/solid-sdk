@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import type { DatasetCore } from "@jeswr/fetch-rdf";
 import {
   compileForm,
@@ -36,6 +37,8 @@ export interface Picture {
 /** A question. What SHACL can say of it is in the shape; the rest is said beside it. */
 export interface FieldDescriptor extends Omit<ShapeField, "options"> {
   options?: Choice[];
+  /** Offer the choices in a fresh order with each answer. */
+  shuffle?: true;
   /** People can write an answer of their own beside the choices (`OTHER`). */
   other?: true;
   /** A grid: the choices are asked for each of these. */
@@ -141,6 +144,7 @@ export function shapeOf(form: FormModel): ShapeForm {
       marks: _marks,
       right: _right,
       picture: _picture,
+      shuffle: _shuffle,
       options,
       ...field
     } = cell;
@@ -338,6 +342,7 @@ export function formFrom(dataset: DatasetCore, shape: string): FormModel {
       const field = withRight(
         {
           ...stored,
+          ...(stored.options && extras.shuffled?.has(stored.path) ? { shuffle: true } : {}),
           ...(files ? { files } : {}),
           ...(marks !== undefined ? { marks } : {}),
           ...(picture ? { picture } : {}),
@@ -401,6 +406,7 @@ export function changeType(field: FieldDescriptor, type: QuestionType): FieldDes
     ...(group === undefined ? {} : { group }),
     // Moving between one and several choices keeps the choices.
     ...(next.options && options ? { options } : {}),
+    ...(next.options && field.shuffle ? { shuffle: true } : {}),
     ...(next.options && !next.rows && other ? { other } : {}),
     ...(next.rows && rows ? { rows } : {}),
     ...(keepsMarks ? { marks } : {}),
@@ -582,6 +588,25 @@ export function hasClosedEverywhere(form: Pick<FormModel, "closes">, now = new D
   const [year, month, day] = form.closes.split("-").map(Number) as [number, number, number];
   // The last places to end a day are 12 hours behind UTC.
   return now.getTime() >= Date.UTC(year, month - 1, day + 1, 12);
+}
+
+/**
+ * A Fisher–Yates shuffle seeded by the random answer id and question path.
+ * This gives all the rows in a grid the same columns and keeps the order on Back,
+ * validation and resuming a saved draft. `offered` adds Other afterwards.
+ */
+export function inAnswerOrder(field: FieldDescriptor, answer: string): FieldDescriptor {
+  if (!field.shuffle || !field.options) return field;
+  const options = [...field.options];
+  let state = 2166136261;
+  for (const char of `${field.path}\n${answer}`)
+    state = Math.imul(state ^ char.charCodeAt(0), 16777619);
+  for (let i = options.length - 1; i > 0; i--) {
+    state = (Math.imul(1664525, state) + 1013904223) >>> 0;
+    const j = Math.floor((state / 4294967296) * (i + 1));
+    [options[i], options[j]] = [options[j] as Choice, options[i] as Choice];
+  }
+  return { ...field, options };
 }
 
 /** Every answer a question offers, for the kinds that have a fixed set of them. */

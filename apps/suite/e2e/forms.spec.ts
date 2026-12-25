@@ -1,12 +1,13 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { fadedIn } from "./axe-results";
-import { seedDemoSession } from "./demo-session";
+import { capture, demo, localOnly } from "./forms-publish";
 import { historySettled } from "./history";
 
-test.beforeEach(({ page }) => seedDemoSession(page));
+test.beforeEach(demo);
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 const accessible = async (page: Page) => {
   await fadedIn(page);
@@ -240,6 +241,7 @@ test("someone with no account can open the answer page, and other links are expl
   browser,
 }) => {
   const context = await browser.newContext();
+  await localOnly(context);
   const page = await context.newPage();
   const asked: string[] = [];
   await context.route("https://forms.example/**", (route) => {
@@ -605,6 +607,7 @@ test("a form shows pictures at the top and beside a question", async ({ page }) 
   await page.getByTestId("picture-question 1").setInputFiles(await phonePhoto(page, "red"));
   await expect(words.last()).toBeFocused();
   await words.last().fill("A robin on a spade");
+  await capture(page, "pictures-edit");
   await accessible(page);
   await fits(page);
 
@@ -635,6 +638,7 @@ test("a form shows pictures at the top and beside a question", async ({ page }) 
     return [image.naturalWidth, image.naturalHeight];
   });
   expect(kept).toEqual([2000, 1333]);
+  await capture(page, "pictures-answer");
   await accessible(page);
   await fits(page);
   await page.getByRole("textbox", { name: "What is this?" }).fill("A robin");
@@ -663,6 +667,7 @@ test("a stranger's form can't make the page ask for a picture anywhere else", as
   browser,
 }) => {
   const context = await browser.newContext();
+  await localOnly(context);
   const page = await context.newPage();
   const asked: string[] = [];
   const name = (digit: number) => `00000000-0000-4000-8000-00000000000${digit}.png`;
@@ -710,4 +715,110 @@ test("a stranger's form can't make the page ask for a picture anywhere else", as
   expect(new Set(asked)).toEqual(new Set([base, `${folder}${name(1)}`, `${folder}${name(2)}`]));
   await accessible(page);
   await context.close();
+});
+
+test("shuffles choices once per response and keeps the same choices on Back and reload", async ({
+  page,
+}) => {
+  await start(page, /^Event RSVP/);
+  await page.getByLabel("Form title", { exact: true }).fill("Lunch");
+  for (const which of [/^Edit question 1: Can you come/, /^Edit question 4: Anything you/]) {
+    await page.getByRole("button", { name: which }).click();
+    const shuffle = page.getByRole("switch", { name: "Shuffle choices" });
+    await expect(shuffle).not.toBeChecked();
+    await shuffle.press("Space");
+    await expect(shuffle).toBeChecked();
+    await page.keyboard.press("Escape");
+  }
+  await saved(page);
+  await page.reload();
+  await page.getByRole("button", { name: /^Edit question 1: Can you come/ }).click();
+  await expect(page.getByRole("switch", { name: "Shuffle choices" })).toBeChecked();
+  await expect(page.getByLabel("Choice 1", { exact: true })).toHaveValue("Yes");
+  await page.getByRole("switch", { name: "Shuffle choices" }).scrollIntoViewIfNeeded();
+  await capture(page, "shuffle");
+  await fits(page);
+  await accessible(page);
+  await button(page, "Share").click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Open for answers", exact: true }).click();
+  await page.goto(await dialog.getByLabel("Link to send people", { exact: true }).inputValue());
+  const labels = page.locator(".fm-choice");
+  await expect(labels).toHaveCount(3);
+  const startOrder = await labels.allTextContents();
+  const yes = page.getByRole("radio", { name: "Yes", exact: true });
+  await yes.click();
+  await button(page, "Next").click();
+  await expect(labels).toHaveText(startOrder);
+  await page.getByRole("textbox", { name: /^Your name/ }).fill("Ash");
+  await button(page, "Next").click();
+  await expect(labels).toHaveCount(6);
+  await expect(labels.last()).toHaveText("Other");
+  await capture(page, "shuffle-answer");
+  const secondOrder = await labels.allTextContents();
+  await page.getByRole("checkbox", { name: "Fish", exact: true }).click();
+  await button(page, "Back").click();
+  await expect(labels).toHaveText(startOrder);
+  await page.reload();
+  await expect(yes).toBeChecked();
+  await expect(labels).toHaveText(startOrder);
+  await button(page, "Next").click();
+  await expect(labels).toHaveText(secondOrder);
+  await expect(page.getByRole("checkbox", { name: "Fish", exact: true })).toBeChecked();
+  await accessible(page);
+  await button(page, "Send answers").click();
+  await expect(button(page, "Send another answer")).toBeVisible();
+});
+
+test("an email carries the answer link and new answers open from notifications", async ({
+  page,
+}) => {
+  await start(page, /^Sign-up sheet/);
+  await page.getByLabel("Form title", { exact: true }).fill("Reading rota & dates");
+  const link = await openToAll(page);
+  const dialog = page.getByRole("dialog");
+  const mail = new URL(
+    (await dialog.getByRole("link", { name: "Email", exact: true }).getAttribute("href")) as string,
+  );
+  expect(mail.protocol).toBe("mailto:");
+  expect(mail.searchParams.get("subject")).toBe("Reading rota & dates");
+  expect(mail.searchParams.get("body")).toContain(link);
+  await capture(page, "email");
+  await page.goto(link);
+  await page.getByRole("textbox", { name: /^Your name/ }).fill("Ash");
+  await page.getByRole("checkbox", { name: "Morning", exact: true }).click();
+  await button(page, "Send answers").click();
+  await expect(page.getByRole("heading", { name: "Your answers were sent" })).toBeFocused();
+  await page.goto("/notifications");
+  const notice = page.getByRole("link", { name: /Open 1 new answer to “Reading rota & dates”/ });
+  await expect(notice).toBeVisible();
+  await fits(page);
+  await accessible(page);
+  await capture(page, "notifications");
+  await notice.click();
+  await expect(page).toHaveURL(/\/forms\?form=.+&view=answers/);
+  await expect(page.getByRole("heading", { name: "1 answer", exact: true })).toBeVisible();
+  await page.goto("/notifications");
+  await expect(page.getByRole("heading", { name: "Notifications", exact: true })).toBeVisible();
+  await expect(notice).toHaveCount(0);
+});
+
+test("Enter chooses a single matching contact and the author still decides whether to share", async ({
+  page,
+}) => {
+  await start(page, /^Sign-up sheet/);
+  await button(page, "Share").click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("radio", { name: /^Only people I name/ }).click();
+  const input = dialog.getByRole("combobox");
+  await input.fill("bob");
+  await expect(dialog.getByRole("option")).toHaveCount(1);
+  await input.press("Enter");
+  await expect(dialog.getByRole("list", { name: "Selected people" })).toContainText("Bob Meadow");
+  await expect(input).toHaveValue("");
+  await expect(dialog.getByText("Nobody else can see this form.")).toBeVisible();
+  await expect(button(page, "Open for answers")).toBeEnabled();
+  await accessible(page);
+  await fits(page);
+  await capture(page, "people");
 });

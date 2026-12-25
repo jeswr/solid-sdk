@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   closestCenter,
@@ -541,6 +542,25 @@ function Question({
               quiz={!!form.quiz && !form.quiz.unread && markable(field)}
               update={update}
             />
+          )}
+          {field.options && (
+            <div className="fm-field">
+              <Label className="fm-switch" htmlFor={`${id}-shuffle`}>
+                <Switch
+                  id={`${id}-shuffle`}
+                  checked={!!field.shuffle}
+                  aria-describedby={`${id}-shuffle-help`}
+                  onCheckedChange={(checked) => {
+                    const { shuffle: _shuffle, ...rest } = field;
+                    update(checked ? { ...rest, shuffle: true } : rest);
+                  }}
+                />
+                {field.rows ? "Shuffle columns" : "Shuffle choices"}
+              </Label>
+              <p className="fm-muted" id={`${id}-shuffle-help`}>
+                Use a random order for each response.{field.other ? " Other stays last." : ""}
+              </p>
+            </div>
           )}
           {field.files && <Files field={field} update={update} />}
           {type === "scale" && <ScaleEnds field={field} update={update} />}

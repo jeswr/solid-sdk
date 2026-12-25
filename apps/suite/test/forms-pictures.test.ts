@@ -1,22 +1,34 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 
 import dns from "node:dns/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { parseRdf } from "@jeswr/fetch-rdf";
+import { formToShapes, serialize } from "@jeswr/shacl-forms";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Audience, FormAccess } from "../src/apps/forms/lib/data/access";
+import {
+  type Audience,
+  createFormAccess,
+  type FormAccess,
+} from "../src/apps/forms/lib/data/access";
 import { openForm, openPicture } from "../src/apps/forms/lib/data/fill";
-import { openForms } from "../src/apps/forms/lib/data/open-store";
+import { formReader, openForms } from "../src/apps/forms/lib/data/open-store";
 import { eraseForm, restoreForm, trashForm } from "../src/apps/forms/lib/data/remove";
-import type { StoredForm } from "../src/apps/forms/lib/data/store";
+import {
+  createFormsStore,
+  FormChangedError,
+  type StoredForm,
+} from "../src/apps/forms/lib/data/store";
 import { newPictureName } from "../src/apps/forms/lib/files";
 import { answersFolder, picturesFolder, pictureUrl } from "../src/apps/forms/lib/form-url";
 import {
+  atAddress,
   changeType,
   type FormModel,
   formFrom,
   type Picture,
   picturesOf,
+  shapeOf,
 } from "../src/apps/forms/lib/questions";
 import { buildForm } from "../src/apps/forms/lib/templates";
 import type { PodSession } from "../src/lib/session/pod-session";
@@ -511,4 +523,432 @@ describe("someone answering", () => {
     await expect(from("visitor")).rejects.toThrow();
     await expect(from("account")).rejects.toMatchObject({ problem: "missing" });
   });
+});
+
+describe("a picture belongs to its own form", () => {
+  it("keeps the first picture on a name collision and accepts an identical retry", async () => {
+    const { store, add, shape } = await setup();
+    const { name } = await add();
+    await expect(store.addPicture({ shape }, name, bytes("other"))).rejects.toThrow();
+    expect(await (await store.picture({ shape }, name)).text()).toBe("robin");
+    await store.addPicture({ shape }, name, bytes("robin"));
+  });
+
+  it("leaves the destination alone when a copy already exists", async () => {
+    const { store, add, pod } = await setup();
+    const { saved, name } = await add();
+    const pictures = await store.pictures(saved.model);
+    const copy = await store.create(saved.model, "copy", pictures);
+    await expect(store.create(saved.model, "copy", pictures)).rejects.toThrow();
+    expect(pod.has(pictureUrl(copy.model.shape, name))).toBe(true);
+    expect((await store.read(copy.url)).model).toEqual(copy.model);
+  });
+
+  it("tidies only recognised picture names", async () => {
+    const { store, add, shape, pod } = await setup();
+    const { saved } = await add();
+    const other = `${picturesFolder(shape)}notes.txt`;
+    await pod.fetch(other, { method: "PUT", body: "Notes" });
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 2 * 86_400_000);
+    await store.tidyPictures(saved);
+    expect(pod.has(other)).toBe(true);
+  });
+
+  it("keeps the pictures of a form restored while deletion is starting", async () => {
+    const { store, access, add, pod } = await setup();
+    const { saved, url } = await add();
+    const { stored } = await trashForm({ store, access }, saved);
+    const racing = {
+      ...access,
+      async close(shape: string) {
+        await access.close(shape);
+        await restoreForm({ store, access }, stored);
+      },
+    };
+    await eraseForm({ store, access: racing }, stored).catch(() => undefined);
+    expect(pod.has(url)).toBe(true);
+    expect((await store.read(stored.url)).model).toEqual(saved.model);
+  });
+
+  it("uses the same deletion for Undo and Delete forever", async () => {
+    const library = await setup();
+    const { saved, url } = await library.add();
+    const first = await trashForm(library, saved, new Date("2026-12-01T10:00Z"));
+    const back = await restoreForm(library, first.stored);
+    const again = await trashForm(library, back.stored, new Date("2026-12-02T10:00Z"));
+    await expect(restoreForm(library, first.stored, first.was)).rejects.toThrow();
+    expect((await eraseForm(library, first.stored))?.model.deleted).toBe(
+      again.stored.model.deleted,
+    );
+    expect(library.pod.has(url)).toBe(true);
+  });
+});
+
+it("leaves other documents private when opening a form with pictures", async () => {
+  const { access, add, shape, pod, status } = await setup();
+  await add();
+  const other = `${picturesFolder(shape)}notes.txt`;
+  await pod.fetch(other, { method: "PUT", body: "Notes" });
+  await expect(access.open(shape, anyone)).rejects.toThrow();
+  expect(await status(undefined, other)).toBe(401);
+});
+
+it("keeps the deletion in progress until every picture is removed", async () => {
+  const library = await setup();
+  const { saved, url } = await library.add();
+  const { stored } = await trashForm(library, saved);
+  library.faults((to, method) =>
+    to === url && method === "DELETE" ? new Response(null, { status: 503 }) : undefined,
+  );
+  await expect(eraseForm(library, stored)).rejects.toThrow();
+  library.faults(() => undefined);
+  const retry = await library.store.read(stored.url);
+  expect(retry).toMatchObject({ erasing: true, model: { deleted: stored.model.deleted } });
+  await expect(restoreForm(library, retry)).rejects.toThrow();
+  await eraseForm(library, retry);
+  expect(library.pod.has(stored.url)).toBe(false);
+  expect(library.pod.has(url)).toBe(false);
+});
+
+it("requires the same audience before adding a picture to a form", async () => {
+  const { access, add, shape, shared } = await setup();
+  await add();
+  await shared({ default: BOB });
+  await expect(access.pictures(shape)).rejects.toMatchObject({ problem: "custom" });
+});
+
+it("only stores pictures of the declared size and type", async () => {
+  const { access, form, shape, store } = await setup();
+  await access.pictures(shape);
+  for (const blob of [
+    bytes(""),
+    new Blob(["text"], { type: "text/html" }),
+    bytes("x".repeat(10 * 1024 * 1024 + 1)),
+  ])
+    await expect(store.addPicture(form.model, picture().name, blob)).rejects.toThrow();
+});
+
+it("keeps a second tab's private restore when an earlier Undo arrives", async () => {
+  const library = await setup();
+  const { saved, url } = await library.add();
+  await library.access.open(library.shape, anyone);
+  const gone = await trashForm(library, saved);
+  const other = await library.tab();
+  await restoreForm(other, gone.stored);
+  const back = await restoreForm(library, gone.stored, gone.was);
+  expect(back.access).toEqual({ status: "closed" });
+  expect(await library.status(undefined, saved.url)).toBe(401);
+  expect(await library.status(undefined, url)).toBe(401);
+});
+
+it("keeps access closed after another edit during an unsuccessful move to Trash", async () => {
+  const library = await setup();
+  const { saved } = await library.add();
+  await library.access.open(library.shape, anyone);
+  const other = await library.tab();
+  const save = async () => {
+    await other.store.save(saved, { ...saved.model, label: "Another title" });
+    throw new Error("offline");
+  };
+  await expect(trashForm({ ...library, store: { ...library.store, save } }, saved)).rejects.toThrow(
+    "offline",
+  );
+  expect(await library.access.read(library.shape)).toEqual({ status: "closed" });
+});
+
+it("rejects an earlier Undo when another tab has claimed permanent removal", async () => {
+  const library = await setup();
+  const { saved, url } = await library.add();
+  await library.access.open(library.shape, anyone);
+  const gone = await trashForm(library, saved);
+  library.faults((to, method) =>
+    to === url && method === "DELETE" ? new Response(null, { status: 503 }) : undefined,
+  );
+  await expect(eraseForm(library, gone.stored)).rejects.toThrow();
+  library.faults(() => undefined);
+  await expect(restoreForm(library, gone.stored, gone.was)).rejects.toThrow();
+  expect(await library.status(undefined, url)).toBe(401);
+});
+
+it("keeps a private restore made just before another tab writes its Undo", async () => {
+  const library = await setup();
+  const { saved } = await library.add();
+  await library.access.open(library.shape, anyone);
+  const gone = await trashForm(library, saved);
+  const other = await library.tab();
+  const save = async (...args: Parameters<typeof library.store.save>) => {
+    await restoreForm(other, gone.stored);
+    return library.store.save(...args);
+  };
+  const back = await restoreForm(
+    { ...library, store: { ...library.store, save } },
+    gone.stored,
+    gone.was,
+  );
+  expect(back.access).toEqual({ status: "closed" });
+});
+
+it("only shares pictures in the saved form", async () => {
+  const { access, add, shape, store, status } = await setup();
+  await add();
+  const left = picture().name;
+  await store.addPicture({ shape }, left, bytes("not yet in the form"));
+  await expect(access.open(shape, anyone)).rejects.toThrow();
+  expect(await status(undefined, pictureUrl(shape, left))).toBe(401);
+  expect(await access.read(shape)).toEqual({ status: "closed" });
+});
+
+it("keeps separately stored files private through opening, retries and permanent deletion", async () => {
+  const library = await setup();
+  const { access, add, shape, pod, store, status } = library;
+  const { url, name, saved } = await add();
+  await pod.fetch(url, { method: "PUT", body: "robin", headers: { "content-type": "text/plain" } });
+  await expect(access.open(shape, anyone)).rejects.toThrow();
+  expect(await status(undefined, url)).toBe(401);
+  await expect(store.addPicture({ shape }, name, bytes("robin"))).rejects.toThrow();
+  const other = `${picturesFolder(shape)}notes.txt`;
+  await pod.fetch(other, { method: "PUT", body: "Notes" });
+  const { stored } = await trashForm(library, saved);
+  await eraseForm(library, stored);
+  expect(pod.has(saved.url)).toBe(false);
+  expect(await (await pod.fetch(other)).text()).toBe("Notes");
+  expect(await (await pod.fetch(url)).text()).toBe("robin");
+});
+
+it("keeps an independent file when tidying or taking a picture out of a form", async () => {
+  const { store, add, pod, form } = await setup();
+  const { saved, url } = await add();
+  await pod.fetch(url, {
+    method: "PUT",
+    body: "private notes",
+    headers: { "content-type": "text/plain" },
+  });
+  const bare = await store.save(saved, form.model);
+  expect(await (await pod.fetch(url)).text()).toBe("private notes");
+  vi.spyOn(Date, "now").mockReturnValue(Date.now() + 2 * 86_400_000);
+  await store.tidyPictures(bare);
+  expect(await (await pod.fetch(url)).text()).toBe("private notes");
+});
+
+it("keeps a neighbouring document when a form and its pictures are deleted", async () => {
+  const library = await setup();
+  const { shape, add, pod } = library;
+  const { saved, url } = await add();
+  const other = `${picturesFolder(shape)}notes.txt`;
+  await pod.fetch(other, { method: "PUT", body: "Notes" });
+  const { stored } = await trashForm(library, saved);
+  await eraseForm(library, stored);
+  expect(pod.has(saved.url)).toBe(false);
+  expect(pod.has(url)).toBe(false);
+  expect(await (await pod.fetch(other)).text()).toBe("Notes");
+});
+
+it("asks for a version before removing a picture, then retries after reconnecting", async () => {
+  const { add, store, form, faults, pod } = await setup();
+  const { saved, url } = await add();
+  faults((at, method) =>
+    at === url && method === "HEAD"
+      ? new Response(null, { headers: { "content-type": "image/png" } })
+      : undefined,
+  );
+  await expect(store.save(saved, form.model)).rejects.toThrow(/no version/);
+  expect(pod.has(url)).toBe(true);
+  faults(() => undefined);
+  await store.save(saved, form.model);
+  expect(pod.has(url)).toBe(false);
+});
+
+it("leaves sharing closed when the test document has no version", async () => {
+  const { shape, access, faults } = await setup();
+  faults((url, method) =>
+    method === "HEAD" && url.includes("-answers/check-")
+      ? new Response(null, { headers: TTL })
+      : undefined,
+  );
+  await expect(access.open(shape, anyone)).rejects.toMatchObject({ problem: "not-private" });
+  expect(await access.read(shape)).toEqual({ status: "closed" });
+});
+
+it("keeps one picture for every row of a grid", async () => {
+  const { store, form } = await setup();
+  const shown = picture();
+  const grid = buildForm(form.model.shape, { label: "Times" }, [
+    [
+      "grid",
+      "How often?",
+      {
+        rows: [
+          { id: "one", label: "Morning" },
+          { id: "two", label: "Evening" },
+        ],
+        picture: shown,
+      },
+    ],
+  ]);
+  const { model } = await store.save(form, grid);
+  expect(model.fields[0]?.rows).toHaveLength(2);
+  expect(picturesOf(model)).toEqual(new Set([shown.name]));
+});
+
+it("checks the pictures seen by a visitor after changing sharing", async () => {
+  const { alice, shape, access } = await setup();
+  await access.pictures(shape);
+  const { storage } = await formReader(alice);
+  let reads = 0;
+  const other = createFormAccess(
+    {
+      ...storage,
+      async *listAll(url, options) {
+        yield* storage.listAll(url, options);
+        if (url === picturesFolder(shape) && ++reads === 2)
+          yield {
+            kind: "resource",
+            url: `${url}notes.txt`,
+            contentType: null,
+            size: null,
+            modified: null,
+            types: [],
+          };
+      },
+    },
+    alice,
+  );
+  await expect(other.open(shape, anyone)).rejects.toMatchObject({ problem: "not-private" });
+  expect(await access.read(shape)).toEqual({ status: "closed" });
+});
+
+it("closes the form if another device adds a private picture folder while sharing", async () => {
+  const { access, shape, faults } = await setup();
+  await access.pictures(shape);
+  let checks = 0;
+  faults((url, method) =>
+    url === picturesFolder(shape) && method === "HEAD" && ++checks <= 2
+      ? new Response(null, { status: 404 })
+      : undefined,
+  );
+  await expect(access.open(shape, anyone)).rejects.toMatchObject({ problem: "failed" });
+  expect(await access.read(shape)).toEqual({ status: "closed" });
+});
+
+it("ignores access documents and copies only to a new picture folder at the requested address", async () => {
+  const { store, add, alice } = await setup();
+  const { saved, url } = await add();
+  const { storage } = await formReader(alice);
+  const other = createFormsStore({
+    formsFolder: store.formsFolder,
+    copiesFolder: async () => "",
+    keysFolder: async () => "",
+    storage: {
+      ...storage,
+      async *listAll(parent, options) {
+        yield* storage.listAll(parent, options);
+        yield {
+          kind: "resource",
+          url: `${parent}other.ttl.acl`,
+          contentType: null,
+          size: null,
+          modified: null,
+          types: [],
+        };
+      },
+      async create(parent, body, options) {
+        const result = await storage.create(parent, body, options);
+        return { ...result, url: `${parent}other/` };
+      },
+    },
+  });
+  expect((await other.list()).skipped).toEqual([]);
+  await expect(
+    other.create(saved.model, "copy", await store.pictures(saved.model)),
+  ).rejects.toThrow(/different address/);
+  expect((await storage.read(url)).contentType).toBe("image/png");
+});
+
+it("keeps the original when a picture copy and its clean-up are interrupted", async () => {
+  const { store, add, faults, pod } = await setup();
+  const { saved, name, url } = await add();
+  const folder = `${store.formsFolder}copy-pictures/`;
+  const failed: string[] = [];
+  faults((at, method) => {
+    if ((at === folder + name && method === "PUT") || (at === folder && method === "DELETE")) {
+      failed.push(method);
+      return new Response(null, { status: 503 });
+    }
+    return undefined;
+  });
+  await expect(
+    store.create(saved.model, "copy", await store.pictures(saved.model)),
+  ).rejects.toThrow();
+  expect(failed).toEqual(["PUT", "DELETE"]);
+  expect(pod.has(url)).toBe(true);
+});
+
+it("can repeat Undo after an interrupted picture upload", async () => {
+  const { store, form, add, faults, pod } = await setup();
+  const { saved, url } = await add();
+  const without = await store.save(saved, form.model);
+  faults((at, method) =>
+    at === url && method === "PUT" ? new Response(null, { status: 503 }) : undefined,
+  );
+  await expect(store.save(without, saved.model)).rejects.toThrow();
+  expect((await store.read(saved.url)).model.picture).toBeUndefined();
+  faults(() => undefined);
+  await store.save(without, saved.model);
+  expect(pod.has(url)).toBe(true);
+});
+
+it("keeps a picture if the form changes while preparing Undo", async () => {
+  const { form, add, tab, faults, pod } = await setup();
+  const { saved, url } = await add();
+  const other = await tab();
+  let interrupted = false;
+  faults((at, method) => {
+    if (at === url && method === "GET") {
+      interrupted = true;
+      return new Response(null, { status: 503 });
+    }
+    if (interrupted && at === saved.url && method === "HEAD")
+      return new Response(null, { headers: { ...TTL, etag: '"changed"' } });
+    return undefined;
+  });
+  await expect(other.store.save(saved, form.model)).rejects.toBeInstanceOf(FormChangedError);
+  expect(pod.has(url)).toBe(true);
+});
+
+it("recognises a permanent deletion only with its date and the same saved claim", async () => {
+  const library = await setup();
+  const { pod, store, form } = library;
+  const { stored } = await trashForm(library, form);
+  await expect(store.remove({ ...stored, erasing: true })).rejects.toBeInstanceOf(FormChangedError);
+  expect(pod.has(form.url)).toBe(true);
+  const graph = formToShapes(shapeOf(atAddress(form.model, `${form.url}#deleting`)));
+  await pod.fetch(form.url, { method: "PUT", headers: TTL, body: await serialize(graph) });
+  await expect(store.read(form.url)).rejects.toThrow();
+});
+
+it("keeps the original date when two tabs move the form to Trash", async () => {
+  const library = await setup();
+  const { form } = library;
+  const first = await trashForm(library, form, new Date("2026-05-01"));
+  const second = await trashForm(library, form, new Date("2026-05-05"));
+  expect(second.stored.model.deleted).toBe(first.stored.model.deleted);
+  const { stored } = await restoreForm(library, first.stored);
+  expect((await restoreForm(library, form)).stored.etag).toBe(stored.etag);
+});
+
+it.each(["access", "form"])("keeps Undo private if the %s cannot be confirmed", async (kind) => {
+  const library = await setup();
+  const { access, store, form, shape } = library;
+  await access.open(shape, anyone);
+  const { stored, was } = await trashForm(library, form);
+  const offline = async () => {
+    throw new Error("offline");
+  };
+  const limited =
+    kind === "access"
+      ? { store, access: { ...access, read: offline } }
+      : { store: { ...store, read: offline }, access };
+  const restored = await restoreForm(limited, stored, was);
+  expect(restored.stored.model.deleted).toBeUndefined();
+  expect(await access.read(shape)).toEqual({ status: "closed" });
 });

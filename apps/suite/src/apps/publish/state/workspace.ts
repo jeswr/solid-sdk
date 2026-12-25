@@ -2,8 +2,10 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import {
   erasedAfter,
+  type LookData,
   type PageData,
   PublicationError,
   type PublishRepository,
@@ -75,6 +77,9 @@ export function createPublishWorkspace(
   const outdated = new Set<string>();
   const closed = new Set<string>();
   const refreshing = new Set<string>();
+  // The settings form keeps its own starting record. Only its own successful first
+  // write may advance the version it is allowed to edit while the dialog stays open.
+  const partialLooks = new WeakMap<StoredSite, StoredSite>();
   let uploads = 0;
   let generation = 0;
   let checking = 0;
@@ -186,8 +191,10 @@ export function createPublishWorkspace(
     );
   }
   /** Finish what an interrupted update left, and bring sites made by an older Publish up to date. */
-  async function catchUp() {
+  async function catchUp(accessOnly = false) {
+    if (!active) return;
     const check = ++checking;
+    const version = generation;
     for (const { url } of baseline.sites) {
       const value = baseline.sites.find((entry) => entry.url === url);
       if (!value?.data.publicUrl) continue;
@@ -199,12 +206,12 @@ export function createPublishWorkspace(
       let shut = false;
       try {
         shut = await isShut(url);
-        current = shut || (await repository.isCurrent(value, { items, invalid }));
+        current = shut || accessOnly || (await repository.isCurrent(value, { items, invalid }));
       } catch {
         // The public site can't be read now. It is checked again the next time Publish opens.
         continue;
       }
-      if (!active || check !== checking) return;
+      if (!active || check !== checking || (accessOnly && version !== generation)) return;
       if (shut !== closed.has(url)) {
         setShut(url, shut);
         emit();
@@ -446,6 +453,8 @@ export function createPublishWorkspace(
       };
     },
     load,
+    /** Only recheck the audience. No source reload, publication or interruption to a draft. */
+    checkAccess: () => catchUp(true),
     dispose() {
       active = false;
       ++generation;
@@ -593,12 +602,10 @@ export function createPublishWorkspace(
         if (published && behind) await rereadPages(siteUrl).catch(() => {});
         undo = () =>
           move(without, siteUrl, async () => {
+            if (trashedPage(siteUrl, url).etag !== gone.page.etag)
+              throw new PublicationError(CHANGED_ELSEWHERE);
             if (published) outdated.add(siteUrl);
-            const back = await repository.undoTrashPage(
-              site(siteUrl),
-              trashedPage(siteUrl, url),
-              gone.was,
-            );
+            const back = await repository.undoTrashPage(site(siteUrl), gone.page, gone.was);
             if (published) outdated.delete(siteUrl);
             return (value) => replacePage(replaceSite(value, back.site), siteUrl, back.page);
           });
@@ -622,7 +629,11 @@ export function createPublishWorkspace(
         const { site: gone, open } = await repository.trashSite(site(url));
         setShut(url, false);
         outdated.delete(url);
-        undo = () => bringSite(url, (value) => repository.undoTrashSite(value, open));
+        undo = () =>
+          bringSite(url, (value) => {
+            if (value.etag !== gone.etag) throw new PublicationError(CHANGED_ELSEWHERE);
+            return repository.undoTrashSite(gone, open);
+          });
         return (value) => ({
           ...value,
           trash: { ...value.trash, sites: [gone, ...value.trash.sites] },
@@ -634,7 +645,7 @@ export function createPublishWorkspace(
     restoreSite: (url: string) => bringSite(url, repository.restoreSite),
     /** For good, with everything in it. */
     eraseSite: (url: string) => eraseSite(url),
-    settings(url: string, data: SiteData) {
+    settings(url: string, data: SiteData, edit?: { from: StoredSite; look?: LookData }) {
       return mutate(
         (value) => {
           const current = value.sites.find((s) => s.url === url);
@@ -643,11 +654,29 @@ export function createPublishWorkspace(
           // Publication belongs to the confirmed site, even when this form predates it.
           if (current.data.publicUrl) settings.publicUrl = current.data.publicUrl;
           else delete settings.publicUrl;
-          return replaceSite(value, { ...current, data: settings });
+          const next = { ...current, data: settings };
+          if (edit?.look)
+            next.look = {
+              data: edit.look,
+              url: new URL("look.ttl", url).href,
+              etag: current.look?.etag ?? "",
+            };
+          return replaceSite(value, next);
         },
         async () => {
-          const saved = await repository.saveSite(site(url), data);
-          baseline = replaceSite(baseline, saved);
+          let saved = site(url);
+          if (edit && saved.etag !== edit.from.etag) throw new PublicationError(CHANGED_ELSEWHERE);
+          if (edit?.look) {
+            saved = await repository.saveLook(partialLooks.get(edit.from) ?? edit.from, edit.look);
+            partialLooks.set(edit.from, saved);
+            baseline = replaceSite(baseline, saved);
+          }
+          const keys = ["name", "description", "author", "theme", "inLanguage"] as const;
+          if (!edit || keys.some((key) => saved.data[key] !== data[key])) {
+            saved = await repository.saveSite(saved, data);
+            baseline = replaceSite(baseline, saved);
+          }
+          if (edit) partialLooks.delete(edit.from);
           if (saved.data.publicUrl) void refresh(url);
         },
       );

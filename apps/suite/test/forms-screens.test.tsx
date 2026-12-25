@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
 
@@ -858,4 +859,71 @@ it("stops reading a picture that is larger than a form takes", async () => {
   const { store, form, taken } = await withFiles();
   expect((await store.file(taken, form.model, { maxBytes: 1 })).size).toBe(1);
   await expect(store.file(taken, form.model, { maxBytes: 0 })).rejects.toThrow();
+});
+
+it("offers to finish a permanent deletion after the storage reconnects", async () => {
+  const { session, form, answer, store, access } = await setup();
+  await access.open(form.model.shape, { kind: "anyone" });
+  await answer("first", "Blue");
+  await trashForm({ store, access }, form);
+  const real = session.fetch;
+  let away = true;
+  const fetch: PodSession["fetch"] = async (input, init) =>
+    away && init?.method === "DELETE" && String(input).endsWith("/first.ttl")
+      ? new Response(null, { status: 503 })
+      : real(input, init);
+  at.query = "view=trash";
+  show({ ...session, fetch });
+  fireEvent.click(await screen.findByRole("button", { name: "Delete forever: Tea" }));
+  const dialog = await screen.findByRole("alertdialog");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Delete forever" }));
+  await screen.findByText("Couldn't delete all of the form. Try again.");
+  away = false;
+  const finish = await screen.findByRole("button", { name: "Finish deleting Tea" });
+  expect(screen.queryByRole("button", { name: "Restore Tea" })).toBeNull();
+  fireEvent.click(finish);
+  fireEvent.click(
+    within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete forever" }),
+  );
+  await screen.findByText("Deleted “Tea” for good");
+  await screen.findByText("Trash is empty");
+});
+
+it("offers the complete link to copy when a form address exceeds the email app limit", async () => {
+  const { session, access, store } = await setup();
+  const long = await store.create(
+    buildForm("https://example.org/long.ttl#form", { label: "Long address" }, [["text", "Name"]]),
+    "a".repeat(2000),
+  );
+  await access.open(long.model.shape, { kind: "anyone" });
+  show(session);
+  fireEvent.keyDown(await screen.findByRole("button", { name: "More for Long address" }), {
+    key: "Enter",
+  });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Share" }));
+  const input = (await screen.findByLabelText("Link to send people")) as HTMLInputElement;
+  expect(input.value).toContain(encodeURIComponent(long.model.shape));
+  expect(screen.queryByRole("link", { name: "Email" })).toBeNull();
+  expect(screen.getByText(/Copy the link into your email/)).toBeTruthy();
+});
+
+it("refreshes the answer tray when the author moves a form to Trash and brings it back", async () => {
+  const { session, form, answer, access } = await setup();
+  await access.open(form.model.shape, { kind: "anyone" });
+  await answer("one", "Autumn");
+  show(session);
+  await screen.findByText("1 answer");
+  const { onAnswers } = await import("../src/apps/forms/lib/seen");
+  const refresh = vi.fn();
+  const stop = onAnswers(session.webId, refresh);
+  try {
+    await chooseDelete();
+    const undo = await screen.findByRole("button", { name: "Undo" });
+    expect(refresh).toHaveBeenCalledTimes(1);
+    fireEvent.click(undo);
+    await screen.findByRole("link", { name: /^Tea$/ });
+    expect(refresh).toHaveBeenCalledTimes(2);
+  } finally {
+    stop();
+  }
 });

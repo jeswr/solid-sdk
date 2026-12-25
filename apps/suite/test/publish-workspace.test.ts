@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 import {
@@ -60,6 +61,7 @@ function fixture() {
   const repo: PublishRepository = {
     listSites: vi.fn(async () => ({ items: sites, invalid: [], trash: [] })),
     listPages: vi.fn(async () => ({ items: pages, invalid: [], trash: [] })),
+    listVersions: vi.fn(async () => ({ items: [], invalid: [] })),
     createSite: vi.fn(async (key, data) => ({
       url: `${root}publish/${key}/site.ttl`,
       data,
@@ -69,6 +71,10 @@ function fixture() {
       url: new URL(`pages/${id}.ttl`, site.url).href,
       data,
       etag: `"page-${++revision}"`,
+    })),
+    saveLook: vi.fn(async (site, data) => ({
+      ...site,
+      look: { url: new URL("look.ttl", site.url).href, data, etag: `"look-${++revision}"` },
     })),
     saveSite: vi.fn(async (site, data) => ({
       ...site,
@@ -798,4 +804,120 @@ describe("Publish optimistic workspace", () => {
     await reading;
     expect(fresh.workspace.getSnapshot().status).toBe("error");
   });
+});
+
+it("puts the first page of a new site in Trash without a reload", async () => {
+  const { workspace } = fixture();
+  await workspace.load();
+  const site = workspace.createSite("other", siteData);
+  await site.saved;
+  const first = workspace.createPage(site.url, "new", pageData);
+  await first.saved;
+  const undo = await workspace.trashPage(site.url, first.url);
+  expect(undo).toBeDefined();
+  expect(workspace.getSnapshot().trash.pages[site.url]?.[0]?.url).toBe(first.url);
+  expect(await undo?.()).toBe(true);
+  expect(workspace.getSnapshot().pages[site.url]?.[0]?.url).toBe(first.url);
+});
+
+it("applies Undo only to the deletion that offered it", async () => {
+  const { workspace, site, first, repo } = fixture();
+  await workspace.load();
+  const undoPage = await workspace.trashPage(site.url, first.url);
+  await workspace.restorePage(site.url, first.url);
+  await workspace.trashPage(site.url, first.url);
+  expect(await undoPage?.()).toBe(false);
+  expect(repo.undoTrashPage).not.toHaveBeenCalled();
+  const undoSite = await workspace.trashSite(site.url);
+  await workspace.restoreSite(site.url);
+  vi.mocked(repo.trashSite).mockResolvedValueOnce({
+    site: { ...site, etag: '"changed"', data: { ...site.data, deleted: new Date() } },
+    open: false,
+  });
+  await workspace.trashSite(site.url);
+  expect(await undoSite?.()).toBe(false);
+  expect(repo.undoTrashSite).not.toHaveBeenCalled();
+});
+
+it("saves an independent appearance privately and carries it through a name change", async () => {
+  const { workspace, repo, site } = fixture();
+  const look = { accent: "teal" as const, modified: at };
+  await workspace.load();
+  const change = workspace.settings(site.url, site.data, { from: site, look });
+  expect(workspace.getSnapshot().sites[0]?.look?.data).toEqual(look);
+  expect(await change).toBe(true);
+  expect(repo.saveLook).toHaveBeenCalledWith(site, look);
+  expect(repo.saveSite).not.toHaveBeenCalled();
+  expect(repo.refreshPublic).not.toHaveBeenCalled();
+  const styled = workspace.getSnapshot().sites[0] as StoredSite;
+  expect(
+    await workspace.settings(site.url, { ...site.data, name: "Later" }, { from: styled }),
+  ).toBe(true);
+  expect(workspace.getSnapshot().sites[0]?.look).toEqual(styled.look);
+  expect(await workspace.settings(site.url, site.data, { from: site, look })).toBe(false);
+  expect(repo.saveLook).toHaveBeenCalledTimes(1);
+  expect(await workspace.settings("absent", site.data, { from: site, look })).toBe(false);
+});
+it("waits for both settings documents before updating public pages and keeps a confirmed look on retry", async () => {
+  const { workspace, repo, site, sites } = fixture();
+  const look = { accent: "green" as const, modified: at };
+  const data = { ...site.data, author: "The editor" };
+  sites[0] = { ...site, data: { ...site.data, publicUrl: repo.publicUrl(site) } };
+  const from = sites[0];
+  vi.mocked(repo.saveSite).mockRejectedValueOnce(new Error());
+  await workspace.load();
+  expect(await workspace.settings(site.url, data, { from, look })).toBe(false);
+  expect(workspace.getSnapshot().sites[0]?.look?.data).toEqual(look);
+  expect(repo.refreshPublic).not.toHaveBeenCalled();
+  expect(await workspace.settings(site.url, data, { from, look })).toBe(true);
+  await vi.waitFor(() =>
+    expect(repo.refreshPublic).toHaveBeenCalledWith(
+      expect.objectContaining({ look: expect.objectContaining({ data: look }) }),
+      false,
+    ),
+  );
+});
+
+it("rechecks reader access on return without refreshing files or accepting a late result", async () => {
+  const { repo, workspace, site, sites, first, pages } = fixture();
+  sites[0] = { ...site, data: { ...site.data, publicUrl: repo.publicUrl(site) } };
+  pages[0] = { ...first, data: { ...first.data, status: "published" } };
+  sites.push({ ...site, url: site.url.replace("notes/", "draft/") });
+  await workspace.load();
+  await vi.waitFor(() => expect(repo.isCurrent).toHaveBeenCalledTimes(1));
+  const earlier = deferred<boolean>();
+  vi.mocked(repo.isClosed)
+    .mockImplementationOnce(() => earlier.promise)
+    .mockResolvedValueOnce(true);
+  const old = workspace.checkAccess();
+  await workspace.checkAccess();
+  expect(workspace.getSnapshot().closed).toEqual([site.url]);
+  earlier.resolve(false);
+  await old;
+  expect(workspace.getSnapshot().closed).toEqual([site.url]);
+  vi.mocked(repo.isClosed).mockRejectedValueOnce(new Error("Offline"));
+  await workspace.checkAccess();
+  expect(workspace.getSnapshot().closed).toEqual([site.url]);
+  await workspace.checkAccess();
+  expect(workspace.getSnapshot().closed).toEqual([]);
+  await workspace.checkAccess();
+  expect(repo.refreshPublic).not.toHaveBeenCalled();
+  expect(repo.saveSite).not.toHaveBeenCalled();
+  workspace.dispose();
+  await workspace.checkAccess();
+});
+
+it("uses the look saved by this dialog when its author revises a partial save", async () => {
+  const { workspace, repo, site } = fixture();
+  await workspace.load();
+  const from = workspace.getSnapshot().sites[0] as StoredSite;
+  const data = { ...site.data, name: "New name" };
+  const first = { accent: "purple" as const, modified: at };
+  vi.mocked(repo.saveSite).mockRejectedValueOnce(new Error("offline"));
+  expect(await workspace.settings(site.url, data, { from, look: first })).toBe(false);
+  const partial = workspace.getSnapshot().sites[0] as StoredSite;
+  expect(partial.look?.data).toEqual(first);
+  const second = { accent: "teal" as const, modified: new Date(at.getTime() + 1) };
+  expect(await workspace.settings(site.url, data, { from, look: second })).toBe(true);
+  expect(repo.saveLook).toHaveBeenLastCalledWith(partial, second);
 });

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 /** What Publish accepts as a picture, and how large it keeps one. */
 import { escapeHtml } from "@jeswr/solid-publish";
 import { pictureSource } from "./body/schema";
@@ -7,7 +8,7 @@ const TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
 export const PICTURE_ACCEPT = TYPES.join(",");
 /** Wide enough for a cover on a sharp screen, small enough for a phone on a train. */
 const LARGEST_SIDE = 2000;
-const LARGEST_FILE = 40 * 1024 * 1024;
+export const LARGEST_FILE = 40 * 1024 * 1024;
 
 export function pictureProblem(file: Pick<File, "type" | "size" | "name">): string | undefined {
   if (!TYPES.includes(file.type))
@@ -24,12 +25,19 @@ export function fitted(width: number, height: number): { width: number; height: 
 }
 /** The private folder a site keeps its pictures in. */
 export const pictureFolder = (siteUrl: string) => new URL("images/", siteUrl).href;
-export const isOwnPicture = (url: string, siteUrl: string) =>
-  url.startsWith(pictureFolder(siteUrl));
+const PICTURE_FILE = /[\w-][\w.-]{0,191}\.(?:png|jpe?g|gif|webp)/i;
+const DIRECT_PICTURE = new RegExp(`^${PICTURE_FILE.source}$`, "i");
+export const isOwnPicture = (url: string, siteUrl: string) => {
+  const folder = pictureFolder(siteUrl);
+  return url.startsWith(folder) && DIRECT_PICTURE.test(url.slice(folder.length));
+};
 /** The private pictures some Markdown or finished HTML shows. */
 export function ownPictures(text: string, siteUrl: string): string[] {
   const folder = pictureFolder(siteUrl).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return [...new Set(text.match(new RegExp(`${folder}[\\w.-]+`, "g")))];
+  const candidates = text.match(
+    new RegExp(`${folder}${PICTURE_FILE.source}(?![\\w.\\-/?%#])`, "gi"),
+  );
+  return [...new Set(candidates)].filter((url) => isOwnPicture(url, siteUrl));
 }
 const BLANK = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
 /** A preview can't sign in to storage, so its pictures travel inside it. */

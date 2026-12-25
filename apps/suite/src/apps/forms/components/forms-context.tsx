@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   createContext,
@@ -151,8 +152,8 @@ export function FormsProvider({ session, children }: { session: PodSession; chil
           }));
         };
         const kept = await eraseExpired(opened, form, hide).catch(() =>
-          // Some of it may be gone: it stays out of sight, and is tried again another time.
-          hidden ? undefined : form,
+          // A partial deletion can only be finished. Recheck before offering Restore.
+          hidden ? opened.store.read(form.url).catch(() => undefined) : form,
         );
         // What the person did here in the meantime is newer than a form that was only looked at.
         if (kept && (hidden || !kept.model.deleted)) put(kept);

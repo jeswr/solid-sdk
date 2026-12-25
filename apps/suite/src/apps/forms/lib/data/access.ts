@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { refuseRedirects } from "@jeswr/guarded-fetch";
 import { createAccessClient, wacViewRefusal } from "@jeswr/pod-access";
 import {
@@ -10,8 +11,9 @@ import {
 } from "@jeswr/pod-access/roles";
 import type { StorageClient } from "@jeswr/storage-client";
 import type { PodSession } from "@/lib/session/pod-session";
-import { answersFolder, formDocument, picturesFolder } from "../form-url";
-import { discard, exists as isThere, makeFolder } from "./store";
+import { answersFolder, formDocument, PICTURE_NAME, picturesFolder } from "../form-url";
+import { formFrom, picturesOf } from "../questions";
+import { isPictureFile, exists as isThere, MAX_FORM_BYTES, makeFolder } from "./store";
 
 /** Who may read a form and add an answer to it. */
 export type Audience =
@@ -33,6 +35,7 @@ export type FormAccessProblem =
   | "not-private"
   | "failed"
   | "stuck-open"
+  | "pictures"
   | "folder-shared";
 export class FormAccessError extends Error {
   constructor(
@@ -50,6 +53,8 @@ export class FormAccessError extends Error {
         failed: "Couldn't change who can answer. Below is how the form is shared now. Try again.",
         "stuck-open":
           "We couldn't close this form, so people may still be able to answer. Close it again, or check its sharing in Files.",
+        pictures:
+          "There are other files in this form's pictures folder. Check the folder in Files before sharing.",
         "folder-shared":
           "Your Forms folder is shared, and this form with it. Stop sharing that folder in Files.",
       }[problem],
@@ -141,7 +146,7 @@ export function createFormAccess(
       ...kindOf(url),
     });
     const listed = new Map(
-      [...resource, ...(members ?? [])].map(({ agent }) => [nameOf(agent), agent] as const),
+      [...resource, ...members].map(({ agent }) => [nameOf(agent), agent] as const),
     );
     if (governedBy === url)
       for (const agent of listed.values())
@@ -230,6 +235,8 @@ export function createFormAccess(
     if (await sees(folder)) return false;
     if (await exists(pictures))
       for await (const { url } of storage.listAll(pictures, { revalidate: true })) {
+        if (!url.startsWith(pictures) || !PICTURE_NAME.test(url.slice(pictures.length)))
+          return false;
         if ((await sees(url, "HEAD")) !== (audience.kind === "anyone")) return false;
         break;
       }
@@ -241,16 +248,40 @@ export function createFormAccess(
       body: "",
       ...(audience.kind === "anyone" ? { credentials: "omit" as const } : {}),
     });
-    const named = new URL(sent.headers.get("location") ?? name, folder).href;
-    const stored = named.startsWith(folder) ? named : new URL(name, folder).href;
     if (!sent.ok) return false;
+    // A Location header can point to somebody's real answer, even in this folder.
+    // Only our own one-use name and the version we checked are ours to remove.
+    const stored = new URL(name, folder).href;
+    const { etag } = await storage.head(stored, { revalidate: true });
+    if (!etag) return false;
     try {
       return !(await sees(stored));
     } finally {
-      await discard(storage, stored);
+      await storage.delete(stored, { ifMatch: etag });
     }
   }
 
+  async function sharePictures(shape: string, audience: Audience) {
+    // A default read grant reaches everything in the folder. Check what is
+    // actually in the saved form before letting anyone else read the folder.
+    const folder = picturesFolder(shape);
+    const { dataset } = await storage.readRdf(formDocument(shape), {
+      revalidate: true,
+      maxBytes: MAX_FORM_BYTES,
+    });
+    const saved = picturesOf(formFrom(dataset, shape));
+    for await (const { kind, url } of storage.listAll(folder, { revalidate: true })) {
+      const name = url.slice(folder.length);
+      if (
+        kind !== "resource" ||
+        !url.startsWith(folder) ||
+        !saved.has(name) ||
+        !isPictureFile(name, (await storage.head(url, { revalidate: true })).contentType)
+      )
+        throw new FormAccessError("pictures");
+    }
+    await share(folder, audience, "read", true);
+  }
   async function close(shape: string) {
     const { form, folder, pictures } = places(shape);
     // Answers stop first. All are tried even if one fails, so that as little as possible is left.
@@ -317,7 +348,7 @@ export function createFormAccess(
         // Answers can be added, and pictures seen, before anyone can see the form, never the other
         // way round.
         await share(folder, audience, "append");
-        if (hasPictures) await share(pictures, audience, "read", true);
+        if (hasPictures) await sharePictures(shape, audience);
         await share(form, audience, "read");
         const { access: now, behind } = await look(shape);
         // The first picture may have been added on another device in the meantime.
@@ -343,9 +374,10 @@ export function createFormAccess(
       try {
         await makeFolder(storage, pictures);
         const { access, behind } = await look(shape);
+        if (access.status === "custom") throw new FormAccessError("custom");
         if (access.status !== "open" || !behind) return;
         await seal(pictures);
-        await share(pictures, access.audience, "read", true);
+        await sharePictures(shape, access.audience);
         const now = await look(shape);
         if (now.access.status === "open" && !now.behind) return;
         // Closed, or opened to other people, while this was going on.

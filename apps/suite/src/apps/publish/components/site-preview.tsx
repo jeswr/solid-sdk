@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
-import type { PageData, SiteData } from "@jeswr/solid-publish";
+import type { LookData, PageData, SiteData } from "@jeswr/solid-publish";
 import {
   Button,
   Dialog,
@@ -19,14 +20,19 @@ import { usePictures } from "./private-pictures";
 export interface PreviewContent {
   siteUrl: string;
   publicUrl: string;
-  site: SiteData;
+  site: SiteData & { look?: LookData | undefined };
   pages: readonly PageData[];
 }
-function useSiteHtml({ siteUrl, publicUrl, site, pages }: PreviewContent, slug?: string) {
+export function useSiteHtml({ siteUrl, publicUrl, site, pages }: PreviewContent, slug?: string) {
   const { session } = usePublish();
   const html = useMemo(() => {
     try {
-      return previewHtml(site, publicUrl, pages, slug);
+      // A preview may include Markdown from another writer. Only pictures
+      // loaded by this app and embedded below may be requested by the frame.
+      return previewHtml(site, publicUrl, pages, slug).replace(
+        "<head>",
+        `<head><meta http-equiv="Content-Security-Policy" content="img-src data:">`,
+      );
     } catch {
       return "";
     }

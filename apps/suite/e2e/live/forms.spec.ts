@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 // Forms on a real server: who can answer, who can read the answers, and what closing a form stops.
 
 import { type Page, test } from "@playwright/test";
@@ -101,6 +102,19 @@ test("a form open to anyone takes answers that only its author can read, until i
     await sent(theirs);
     // An open form needs no account, so his is never sent to Alice's storage.
     expect(credentials).toEqual([]);
+  });
+  await test.step("The author sees new arrivals before opening any answer", async () => {
+    const notices = await alice.context.newPage();
+    const reads: string[] = [];
+    notices.on("request", (request) => {
+      if (request.url().startsWith(folder) && request.url() !== folder) reads.push(request.url());
+    });
+    await notices.goto("/notifications");
+    await expect(
+      notices.getByRole("link", { name: `Open 2 new answers to “${TITLE}”` }),
+    ).toBeVisible();
+    expect(reads).toEqual([]);
+    await notices.close();
   });
   const names: string[] = [];
   await test.step("Alice reads both", async () => {

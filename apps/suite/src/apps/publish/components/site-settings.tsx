@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   type SiteData,
@@ -31,6 +32,7 @@ import { siteKeyOf, siteUrlFor } from "../lib/address";
 import { languages, ownLanguage } from "../lib/languages";
 import { previewPages } from "../lib/preview";
 import { usePublish } from "../state/publish-context";
+import { type LookDraft, lookValue, SiteLookFields, startLook } from "./site-look";
 import { SiteThumbnail } from "./site-preview";
 
 const LOOKS: Record<SiteData["theme"], { name: string; words: string }> = {
@@ -52,6 +54,9 @@ export function SiteDialog({
   pages?: readonly StoredPage[];
 }) {
   const { session, snapshot, workspace } = usePublish();
+  const [saving, setSaving] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const busy = saving || uploading;
   const initial = useMemo<SiteData>(() => {
     const now = new Date();
     return (
@@ -67,8 +72,12 @@ export function SiteDialog({
     );
   }, [site, session.displayName]);
   return (
-    <Dialog open={open} onOpenChange={(show) => !show && close()}>
-      <DialogContent className="pub-settings">
+    <Dialog open={open} onOpenChange={(show) => !show && !busy && close()}>
+      <DialogContent
+        className="pub-settings"
+        showCloseButton={!busy}
+        onPointerDownOutside={(e) => e.preventDefault()}
+      >
         <DialogHeader>
           <DialogTitle>{site ? "Site settings" : "Create a site"}</DialogTitle>
           <DialogDescription>
@@ -83,20 +92,19 @@ export function SiteDialog({
           <SiteFields
             initial={initial}
             pages={pages}
-            created={Boolean(site)}
+            site={site}
+            saving={saving}
+            setSaving={setSaving}
+            uploading={uploading}
+            setUploading={setUploading}
             siteUrl={site?.url ?? siteUrlFor(session.storageUrl, "new-site")}
             label={site ? "Save settings" : "Create site"}
             cancel={close}
             submit={(data) => {
-              if (site) {
-                void workspace.settings(site.url, data);
-                close();
-              } else {
-                const used = [...snapshot.sites, ...snapshot.trash.sites].map((entry) =>
-                  siteKeyOf(entry.url),
-                );
-                created?.(workspace.createSite(uniqueSlug(data.name, used), data).url);
-              }
+              const used = [...snapshot.sites, ...snapshot.trash.sites].map((entry) =>
+                siteKeyOf(entry.url),
+              );
+              created?.(workspace.createSite(uniqueSlug(data.name, used), data).url);
             }}
           />
         )}
@@ -111,10 +119,18 @@ function SiteFields({
   submit,
   label,
   cancel,
-  created,
+  site,
+  saving,
+  setSaving,
+  uploading,
+  setUploading,
 }: {
   /** What can wait is only asked about a site that is there already. */
-  created: boolean;
+  site: StoredSite | undefined;
+  saving: boolean;
+  setSaving: (saving: boolean) => void;
+  uploading: boolean;
+  setUploading: (uploading: boolean) => void;
   initial: SiteData;
   pages: readonly StoredPage[];
   siteUrl: string;
@@ -122,7 +138,19 @@ function SiteFields({
   label: string;
   cancel: () => void;
 }) {
-  const { repository } = usePublish();
+  const { repository, workspace } = usePublish();
+  const [from] = useState(() => site && { ...site });
+  const [draft, setDraft] = useState(() => startLook(from?.look?.data));
+  const [edited, setEdited] = useState(false);
+  const [attention, setAttention] = useState<string>();
+  const { look, problem } = useMemo(() => lookValue(draft), [draft]);
+  const previewLook = useDeferredValue(look);
+  function changeLook(fields: Partial<LookDraft>) {
+    setEdited(true);
+    setError("");
+    setAttention(undefined);
+    setDraft((current) => ({ ...current, ...fields, modified: new Date() }));
+  }
   const [value, setValue] = useState(initial);
   const [error, setError] = useState("");
   const online = useConnectionState() === "online";
@@ -140,30 +168,48 @@ function SiteFields({
     setValue((last) => ({ ...last, ...fields }));
     setError("");
   };
-  function save(event: FormEvent) {
+  async function save(event: FormEvent) {
     event.preventDefault();
+    if (saving || uploading || !online) return;
     if (!value.name.trim()) {
       setError("Give your site a name.");
       return;
     }
+    if (problem) {
+      setError(
+        problem.endsWith("-label")
+          ? "Give this link some text."
+          : "Enter a secure web address, an email address or a phone number.",
+      );
+      setAttention(problem);
+      document.getElementById("pub-custom-look")?.setAttribute("open", "");
+      document.getElementById(problem)?.focus();
+      return;
+    }
     try {
-      submit(validateSite({ ...value, name: value.name.trim(), modified: new Date() }));
+      const data = validateSite({ ...value, name: value.name.trim(), modified: new Date() });
+      if (!from) return submit(data);
+      setSaving(true);
+      if (await workspace.settings(siteUrl, data, { from, ...(edited && { look }) })) cancel();
+      else setError("Couldn't save all your settings. Your changes are still here.");
     } catch {
       setError("Check the name and who it is written by, then try again.");
+    } finally {
+      setSaving(false);
     }
   }
   const preview = (theme: SiteData["theme"], width: number) => (
     <SiteThumbnail
       siteUrl={siteUrl}
       publicUrl={publicUrl}
-      site={{ ...shown, name: shown.name || "Your site", theme }}
+      site={{ ...shown, name: shown.name || "Your site", theme, look: previewLook }}
       pages={content}
       width={width}
     />
   );
   return (
     <form onSubmit={save} className="pub-settings-form" noValidate>
-      <div className="pub-settings-fields">
+      <fieldset className="pub-settings-fields" disabled={saving}>
         <div className="pub-field">
           <Label htmlFor="pub-site-name">Site name</Label>
           <Input
@@ -219,7 +265,7 @@ function SiteFields({
               onChange={(event) => set({ author: event.target.value })}
             />
           </div>
-          {created && (
+          {from && (
             <div className="pub-field">
               <Label htmlFor="pub-site-language">Language</Label>
               <Select value={value.inLanguage} onValueChange={(code) => set({ inLanguage: code })}>
@@ -237,20 +283,36 @@ function SiteFields({
             </div>
           )}
         </div>
+        {from &&
+          (from.look === null ? (
+            <p className="pub-muted">
+              The saved appearance couldn’t be read. It will stay as it is.
+            </p>
+          ) : (
+            <SiteLookFields
+              siteUrl={siteUrl}
+              draft={draft}
+              change={changeLook}
+              uploading={uploading}
+              setUploading={setUploading}
+              online={online}
+              problem={attention}
+            />
+          ))}
         {error && (
-          <p role="alert" className="pub-error">
+          <p role="alert" className="pub-error" id="pub-settings-error">
             {error}
           </p>
         )}
-        <div className="pub-actions pub-actions-end">
-          <Button type="button" variant="outline" onClick={cancel}>
+        <div className="pub-actions pub-actions-end pub-settings-actions">
+          <Button type="button" variant="outline" disabled={uploading} onClick={cancel}>
             Cancel
           </Button>
-          <Button type="submit" disabled={!online}>
-            {label}
+          <Button type="submit" disabled={!online || uploading || saving}>
+            {saving ? "Saving…" : label}
           </Button>
         </div>
-      </div>
+      </fieldset>
       <div className="pub-settings-preview">
         {preview(value.theme, 900)}
         <p className="pub-muted">

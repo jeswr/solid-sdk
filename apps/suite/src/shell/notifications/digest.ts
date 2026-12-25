@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3 Astra
 import {
   classifyUrgency,
   type Digest,
@@ -75,7 +76,11 @@ export function summaryDesktopNotification(
 
 /** Mention content stays in the tray, rather than appearing on a locked screen. */
 export function immediateDesktopNotification(item: SuiteNotification): SuiteNotification {
-  if (item.kind !== "comment") return item;
+  if (item.kind !== "comment" && item.app !== "forms") return item;
   const { body: _body, ...safe } = item;
-  return { ...safe, title: "You were mentioned in a comment" };
+  return {
+    ...safe,
+    title:
+      item.app === "forms" ? "You have new answers in Forms" : "You were mentioned in a comment",
+  };
 }

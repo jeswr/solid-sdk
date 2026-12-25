@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 // @vitest-environment jsdom
 
 import { Toaster } from "@jeswr/suite-ui";
@@ -187,4 +188,16 @@ it("waits until a picture is nearly in view", async () => {
   expect(load).not.toHaveBeenCalled();
   seen([{ isIntersecting: true }]);
   await screen.findByRole("img", { name: "Picture without a description" });
+});
+
+it("keeps the description and retry button for a picture the browser cannot open", async () => {
+  const load = vi.fn().mockResolvedValue(new Blob(["text"], { type: "text/html" }));
+  render(
+    <FormPicture
+      picture={{ name: NAME, width: 4, height: 3, description: "A bird" }}
+      load={load}
+    />,
+  );
+  await screen.findByText(/It shows: A bird/);
+  expect(screen.getByRole("button", { name: "Try the picture again" })).toBeTruthy();
 });

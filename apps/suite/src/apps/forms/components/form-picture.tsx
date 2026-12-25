@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { Button } from "@jeswr/suite-ui";
 import { rasterBlobUrl } from "@jeswr/suite-ui/blob-url";
@@ -44,16 +45,15 @@ export function FormPicture({
     let live = true;
     let url: string | undefined;
     setShown({});
-    load(name).then(
-      (blob) => {
+    load(name)
+      .then((blob) => {
         if (!live) return;
         url = rasterBlobUrl(blob);
         setShown({ url });
-      },
-      () => {
+      })
+      .catch(() => {
         if (live) setShown({ failed: true });
-      },
-    );
+      });
     return () => {
       live = false;
       if (url) URL.revokeObjectURL(url);

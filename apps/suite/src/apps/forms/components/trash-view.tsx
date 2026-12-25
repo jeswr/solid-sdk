@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   AlertDialog,
@@ -47,10 +48,16 @@ export function TrashView() {
       if (kept) {
         const access = await library.access.read(kept.model.shape).catch(() => "unknown" as const);
         restore({ ...form, ...kept, access });
-        toast(`“${nameOf(form)}” was restored somewhere else, so it was kept.`);
+        toast(
+          kept.model.deleted
+            ? "This form changed in another tab. Check Trash before deleting it."
+            : `“${nameOf(form)}” was restored somewhere else, so it was kept.`,
+        );
       } else toast(`Deleted “${nameOf(form)}” for good`);
     } catch {
-      restore(form);
+      // A reply can be lost after the storage reserved the form for deletion.
+      const current = await library.store.read(form.url).catch(() => form);
+      restore({ ...form, ...current });
       toast.error("Couldn't delete all of the form. Try again.");
     }
   };
@@ -78,27 +85,35 @@ export function TrashView() {
                   {answers === undefined
                     ? ""
                     : `${answers} ${answers === 1 ? "answer" : "answers"} · `}
-                  Deleted for good on {formatDay(erasedAfter(model.deleted as string))}
+                  {form.erasing
+                    ? "Deletion started. Finish deleting this form."
+                    : `Deleted for good on ${formatDay(erasedAfter(model.deleted as string))}`}
                 </p>
                 <div className="fm-actions">
-                  <Button
-                    variant="outline"
-                    aria-label={`Restore ${nameOf(form)}`}
-                    size="sm"
-                    onClick={() => {
-                      heading.current?.focus();
-                      void deleting.restore(form);
-                    }}
-                  >
-                    Restore
-                  </Button>
+                  {!form.erasing && (
+                    <Button
+                      variant="outline"
+                      aria-label={`Restore ${nameOf(form)}`}
+                      size="sm"
+                      onClick={() => {
+                        heading.current?.focus();
+                        void deleting.restore(form);
+                      }}
+                    >
+                      Restore
+                    </Button>
+                  )}
                   <Button
                     variant="ghost"
                     size="sm"
-                    aria-label={`Delete forever: ${nameOf(form)}`}
+                    aria-label={
+                      form.erasing
+                        ? `Finish deleting ${nameOf(form)}`
+                        : `Delete forever: ${nameOf(form)}`
+                    }
                     onClick={() => setAsking(form)}
                   >
-                    Delete forever
+                    {form.erasing ? "Finish deleting" : "Delete forever"}
                   </Button>
                 </div>
               </li>

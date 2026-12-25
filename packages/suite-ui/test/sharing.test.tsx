@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
@@ -162,6 +163,42 @@ describe("people validation", () => {
     expect(screen.getByRole("list", { name: "Selected people" }).textContent).toContain(
       "bram.elsewhere",
     );
+  });
+  it("Enter selects the sole visible match for a name and clears the search", () => {
+    render(<Picker />);
+    const input = screen.getByRole("combobox") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "  bRa " } });
+    expect(screen.getAllByRole("option")).toHaveLength(1);
+    expect(input.getAttribute("aria-activedescendant")).toBeNull();
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(screen.getByRole("list", { name: "Selected people" }).textContent).toContain(
+      contact.webId,
+    );
+    expect(input.value).toBe("");
+    expect(input.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+  it("Enter waits for a choice after dismissal, a partial address or an empty query", () => {
+    render(<Picker />);
+    const input = screen.getByRole("combobox");
+    for (const value of ["bra", "bram@ex", "bram.example/", "  "]) {
+      fireEvent.change(input, { target: { value } });
+      expect(screen.getAllByRole("option")).toHaveLength(1);
+      if (value === "bra") fireEvent.keyDown(input, { key: "Escape" });
+      fireEvent.keyDown(input, { key: "Enter" });
+      expect(screen.queryByRole("list", { name: "Selected people" })).toBeNull();
+    }
+  });
+  it("Enter leaves a choice of matching names to the person sharing", () => {
+    render(
+      <Picker people={[contact, { webId: "https://second.example/id", displayName: "Bram" }]} />,
+    );
+    const input = screen.getByRole("combobox");
+    fireEvent.change(input, { target: { value: "bra" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(screen.queryByRole("list", { name: "Selected people" })).toBeNull();
+    expect(screen.getAllByRole("option")).toHaveLength(2);
+    expect(screen.getByRole("alert").textContent).toContain("Choose the person you mean");
   });
   it("selects a contact using keyboard and renders the supplied profile and Account ID", () => {
     render(<Picker />);

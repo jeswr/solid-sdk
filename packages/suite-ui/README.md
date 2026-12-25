@@ -1,6 +1,7 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Claude Opus 5.5 -->
+<!-- AUTHORED-BY GPT-6.3 Astra -->
 # @jeswr/suite-ui
 
 Normative tokens from `01-design-system` §2.1–2.7 and Amendment 2026-10-25. Import `styles/tokens.css`,
@@ -91,6 +92,8 @@ never fetch, write permissions, resolve email remotely or compute protocol grant
 
 `PeoplePicker` takes a contacts snapshot, query/value callbacks and a `useProfile(webId)` hook.
 Its optional `label` and `addLabel` props supply distinct input and action labels for group recipients.
+Enter chooses the highlighted person or the only visible match for a typed name. When names
+match several people, use the arrow keys to choose. Escape dismisses suggestions.
 Pass the SDK hook from the consuming integration. Email entries resolve only against the supplied
 contacts; unresolved emails ask for an Account ID. Profile names override contact names and the
 Account ID remains visible. `RoleSelect.options` accepts a disabled flag and required reason per

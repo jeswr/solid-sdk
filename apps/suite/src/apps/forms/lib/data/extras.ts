@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import type { DatasetCore } from "@jeswr/fetch-rdf";
 import {
   LiteralAs,
@@ -151,6 +152,20 @@ class Typed extends Said {
     this.setNode(RDF_TYPE, value);
   }
 }
+/** The choices have no fixed order for people answering. The SHACL list
+ * still carries the order the author chose while editing. */
+class Choices extends Typed {
+  get unordered() {
+    return (
+      this.type === `${SCHEMA}ItemList` &&
+      this.node(`${SCHEMA}itemListOrder`) === `${SCHEMA}ItemListUnordered`
+    );
+  }
+  shuffle() {
+    this.type = `${SCHEMA}ItemList`;
+    this.setNode(`${SCHEMA}itemListOrder`, `${SCHEMA}ItemListUnordered`);
+  }
+}
 class RightAnswer extends Typed {
   get words(): string | undefined {
     return this.text(`${SCHEMA}text`);
@@ -218,7 +233,7 @@ const pathId = (path: string) =>
 const besides = (
   document: string,
   path: string,
-  what: "grid" | "files" | "marks" | "right" | "picture",
+  what: "grid" | "files" | "marks" | "right" | "picture" | "choices",
 ) => `${document}#${pathId(path)}-${what}`;
 const topOf = (shape: string) => `${documentOf(shape)}#picture`;
 const quizOf = (shape: string) => `${documentOf(shape)}#quiz`;
@@ -285,8 +300,8 @@ export function addExtras(dataset: DatasetCore, form: FormModel): void {
     shown.about = about;
   };
   if (form.picture) show(topOf(form.shape), form.shape, form.picture);
-  for (const { path, label, rows, files, marks, picture } of form.fields) {
-    const name = (what: "grid" | "files" | "marks" | "picture") =>
+  for (const { path, label, rows, files, marks, picture, shuffle } of form.fields) {
+    const name = (what: "grid" | "files" | "marks" | "picture" | "choices") =>
       besides(documentOf(form.shape), path, what);
     if (rows) {
       const grid = new Grid(name("grid"), dataset, DataFactory);
@@ -299,6 +314,7 @@ export function addExtras(dataset: DatasetCore, form: FormModel): void {
       }
     }
     if (picture) show(name("picture"), path, picture);
+    if (shuffle) new Choices(name("choices"), dataset, DataFactory).shuffle();
     if (files) new Sample(name("files"), dataset, DataFactory).format = fileKinds[files].accept;
     if (form.quiz && marks !== undefined) {
       const worth = new Worth(name("marks"), dataset, DataFactory);
@@ -338,6 +354,7 @@ export interface Extras {
   marks: Map<string, number>;
   right: Map<string, string[]>;
   pictures: Map<string, Picture>;
+  shuffled?: Set<string>;
   /** The one at the top of the form. */
   picture?: Picture;
 }
@@ -377,6 +394,7 @@ export function readExtras(
   const files: Extras["files"] = new Map();
   const marks: Extras["marks"] = new Map();
   const pictures: Extras["pictures"] = new Map();
+  const shuffled = new Set<string>();
   const shown = (name: string) => attempt(() => new Shown(name, dataset, DataFactory).picture);
   for (const path of paths) {
     const base = path.replace(/-row-[\w-]+$/, "");
@@ -384,6 +402,10 @@ export function readExtras(
     for (const at of new Set([path, base])) {
       const picture = pictures.has(at) ? undefined : shown(besides(document, at, "picture"));
       if (picture) pictures.set(at, picture);
+      if (
+        attempt(() => new Choices(besides(document, at, "choices"), dataset, DataFactory).unordered)
+      )
+        shuffled.add(at);
     }
     if (base !== path && !grids.has(base)) {
       const grid = new Grid(besides(document, base, "grid"), dataset, DataFactory);
@@ -421,6 +443,7 @@ export function readExtras(
     files,
     marks,
     pictures,
+    ...(shuffled.size ? { shuffled } : {}),
     right: quiz?.shown ? readRightAnswers(dataset, document, paths) : new Map(),
   };
 }

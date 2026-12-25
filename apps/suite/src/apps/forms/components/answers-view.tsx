@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   AlertDialog,
@@ -77,7 +78,8 @@ function useAnswers(entry: FormEntry, page: number) {
       if (read !== reads.current) return;
       setReceived(next);
       setStatus("ready");
-      if (next.page === 0) markSeen(session.webId, latest.current.url, [next.newest]);
+      if (next.page === 0)
+        markSeen(session.webId, latest.current.url, [next.newest], next.newestCount);
       put({
         ...latest.current,
         answers: next.pages > 1 ? next.total : next.answers.length,

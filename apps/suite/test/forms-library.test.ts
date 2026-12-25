@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 // @vitest-environment jsdom
 
 import dns from "node:dns/promises";
@@ -906,6 +907,31 @@ describe("opening a form for answers", () => {
       expect(await store.count(form.model)).toBe(0);
     }
   });
+  it("keeps a real answer named in a reply to the access check", async () => {
+    const { alice, make, as, store, pod, access } = await setup();
+    const form = await make();
+    const { model } = form;
+    await access.open(model.shape, anyone);
+    const location = `${answersFolder(model.shape)}one.ttl`;
+    const { body } = await writeAnswer(model, `${location}#it`, values(model));
+    await pod.fetch(location, { method: "PUT", headers: TTL, body });
+    await access.close(model.shape);
+    const session = {
+      ...alice,
+      fetch: (i: string, n?: RequestInit) => alice.fetch(i, n),
+      publicFetch: (async (input, init) => {
+        const response = await as()(input, init);
+        if (init?.method !== "POST") return response;
+        return new Response(null, { status: 201, headers: { location } });
+      }) as typeof fetch,
+    } as PodSession;
+    const again = await openForms(session);
+    expect((await again.access.open(model.shape, anyone)).status).toBe("open");
+    expect(await (await pod.fetch(location)).text()).toBe(body);
+    expect((await store.answers(model)).answers).toHaveLength(1);
+    expect(await store.count(model)).toBe(1);
+  });
+
   it("reports a form as still open when closing it had no effect", async () => {
     const { alice, make } = await setup();
     const { model } = await make();

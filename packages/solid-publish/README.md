@@ -2,6 +2,7 @@
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Claude Opus 5.6 -->
 
+<!-- AUTHORED-BY GPT-6.3 Astra -->
 # @jeswr/solid-publish
 
 Publish a small static website from a Solid pod. The browser-safe package owns the
@@ -91,6 +92,23 @@ Missing members are skipped; missing/weak document ETags go into `invalid`.
 Authentication failures ask the user to reconnect; container and transient transport
 failures still surface.
 
+### Site appearance and links
+
+The optional `publish/<site>/look.ttl` uses Concord's generated `Look` accessors. It has its
+own version so that a client saving an older site model leaves these settings alone.
+`listSites()` returns the optional record on `site.look`. An unreadable record is `null`
+and cannot be replaced by a save or silently dropped from an update. `saveLook` checks
+the previous version. Pass `look: site.look?.data` to the pure render functions to include
+the appearance.
+
+`ACCENTS` pairs link and button colours for light and dark pages. The header is a decorative
+picture in this site's own images folder. The renderer uses a public copy named
+`header-<picture name>` at the top of this site's public folder. Footer links are ordered
+plain Markdown links, one per line, with text labels and HTTPS, email or telephone addresses.
+An email link accepts a single recipient and an optional subject and message.
+`footerText` and `footerLinks` encode and check them. A link whose Markdown title is
+`{.button}` uses the button style and keeps its ordinary link behaviour.
+
 ### Pictures
 
 `addPicture(site, blob)` keeps a PNG, JPEG, GIF or WebP picture (never SVG, which can run
@@ -100,6 +118,8 @@ page's Markdown or `image`. Publishing copies the pictures a page uses beside it
 stay private, so a draft's pictures are never public. Updating removes copies no longer used,
 and unpublishing removes them all. Every rebuild looks for copies no longer used, so one that
 could not be removed is tried again. A missing picture is left out with a warning.
+Removal checks both the file type and the original bytes of public copies. Taking down a site
+checks known picture addresses even when its storage omits them from the folder listing.
 
 ### Edits to a published page
 
@@ -110,6 +130,20 @@ older than their page were already published and are ignored. `unpublish` carrie
 writing on as the draft. `publish`, `unpublish`, `discardChanges` and `deletePage` refuse when the
 stored changes are not the ones in `page.changes`: another tab or device wrote them. Publishing a
 page exactly as it is (to finish an update) and re-ordering keep its changes.
+
+### Version history
+
+The Suite passes `keepVersions: true` to `openPublishRepository`. This option is off by
+default for SDK callers. Before replacing a draft, discarding changes or replacing published
+words, it keeps the previous page using the same generated accessors in
+`publish/<site>/versions/<id>-<timestamp>-<digest>.ttl`. Files are private. An identical
+retry can reuse a snapshot after a lost reply. If it cannot be stored, the save stops.
+Changing only the menu position needs no snapshot.
+
+`listVersions(site, page, before?)` returns up to 20 earlier versions at a time, newest first.
+Pass the returned `more` to read the next group. The Suite restores the words as a draft with
+the current page address and menu position. Existing links keep working and the published copy
+stays as it was. Versions and the pictures they reference are retained until permanent deletion.
 
 ### Deleting
 
@@ -125,10 +159,20 @@ words.
   from a publish or delete that stopped and may have left something public.
 - `undoTrashPage` and `undoTrashSite` take what the delete answered with and put everything back as
   it was, public again if it was public. A site its owner had closed stays closed.
-- `expired(record)` tells whether its `TRASH_DAYS` (30) are over by the storage's clock. The app
-  asks when Publish opens, and then deletes it for good.
-- `deletePage` and `deleteSite` delete for good. They also work on what is not in the trash, and
-  take that off the public site first.
+- `expired(record)` checks the 30 days (`TRASH_DAYS`) against the storage clock. A server save
+  date later than the recorded deletion starts the period later. An unavailable clock postpones
+  automatic deletion. The app checks when Publish opens.
+- `deletePage` and `deleteSite` conditionally claim the entry in Trash before removing its private
+  files. The generated document uses a local `#deleting` subject until deletion finishes. A reader
+  sees `erasing: true` and can finish the deletion. A stale Restore fails its version check. An
+  older client with no support for this state will leave the source alone. The address released
+  when the item went into Trash may already have new content, so this step leaves it alone.
+  Callers can also delete an active item directly, which takes it off the public site first.
+
+Publish closes the site's public folder before removing the generated HTML, feed and pictures.
+It checks the saved sources are still private before listing the site in Trash. A change to
+the site in Permissions during an update stays in effect. A first publication or explicit
+reopening checks for unrelated files before granting readers access to the folder.
 
 A delete that stops leaves nothing public that is said to be gone. A page stops as a published page
 that its front page marks as leaving, so the next opening finishes taking it down and keeps it as a
@@ -168,7 +212,12 @@ site's own public container, so interrupted renames and unpublishes can be repai
 While any page source is in `listPages(site).invalid`, a rebuild deletes no slug folders
 (that page may still be live) and warns with the unreadable URLs. Unpublishing requires
 a complete listing, so repair the unreadable sources first.
-It deletes only its `index.html` and copied pictures in a stale slug folder. If extra files prevent deleting
+Publish checks the feed link in a generated document and compares picture types and bytes with
+the private originals before removing public copies. It keeps independently replaced files.
+If a formerly published draft has a partial page at its old address, Publish must take that
+page down. It first verifies a private copy of any unrecognised bytes at
+`publish/<site>/recovered-<slug>-<digest>.bin` and reports its address. These files stay
+in storage after deletion. If extra files prevent deleting
 the folder, it leaves them, installs owner-only folder permissions and warns with the
 folder URL. Rebuilds continue. Reusing that slug while retained files remain is refused
 with `RetainedFilesError` (a `PublicationError` carrying the `directory`): `publish`

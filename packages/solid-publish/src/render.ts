@@ -1,8 +1,10 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { Marked, type Tokens } from "marked";
 import sanitizeHtml from "sanitize-html";
+import { footerLinks, type LookData } from "./look.js";
 import type { PageData, SiteData } from "./model.js";
 import { assertSlug } from "./slugs.js";
 import { INITIAL_COLOURS, themeStyle } from "./themes.js";
@@ -41,7 +43,7 @@ const marked = new Marked({
   },
 });
 
-export type RenderSite = SiteData & { publicUrl: string };
+export type RenderSite = SiteData & { publicUrl: string; look?: LookData };
 /**
  * No scripts, frames, forms or fonts. Pictures come from the site itself (`data:` is the tab
  * icon); any other website is allowed only when this very page shows a picture from it.
@@ -79,6 +81,15 @@ export function escapeXml(value: string): string {
       })
       .join(""),
   );
+}
+/** In saved Markdown a button is still a portable link. The marker is never a tooltip. */
+const BUTTON = "{.button}";
+export function linkPresentation(title: string | null | undefined) {
+  const button = title === BUTTON || !!title?.startsWith(`${BUTTON} `);
+  return { button, title: button ? (title as string).slice(BUTTON.length + 1) : (title ?? "") };
+}
+export function linkTitle(button: boolean, title: string): string | null {
+  return button ? (title ? `${BUTTON} ${title}` : BUTTON) : title || null;
 }
 /** Refuse protocol-relative references, backslashes, credentials and hidden schemes. */
 export function safeContentUrl(value: string, image = false): string | undefined {
@@ -167,7 +178,7 @@ export function renderMarkdown(
       "figcaption",
       "div",
     ],
-    allowedClasses: { div: ["row", "pairs", "columns"] },
+    allowedClasses: { div: ["row", "pairs", "columns"], a: ["button"] },
     allowedAttributes: {
       a: ["href", "title", "rel"],
       img: ["src", "alt", "title", "loading"],
@@ -186,12 +197,14 @@ export function renderMarkdown(
           "data-picture" in attributes
             ? pictureUrl(attributes.href, publicUrl)
             : safeContentUrl(attributes.href ?? "");
+        const { button, title } = linkPresentation(attributes.title);
         const external = href && new URL(href, publicUrl).origin !== new URL(publicUrl).origin;
         return {
           tagName: "a",
           attribs: {
             ...(href ? { href: placed(href) } : {}),
-            ...(attributes.title ? { title: attributes.title } : {}),
+            ...(title ? { title } : {}),
+            ...(href && button ? { class: "button" } : {}),
             ...(external ? { rel: "noopener noreferrer" } : {}),
           },
         };
@@ -316,6 +329,19 @@ function document(site: RenderSite, shell: Shell): string {
     .filter((p) => p.kind === "page" && p.slug !== opening?.slug)
     .map((p) => item(e(pageUrl(site, p)), p.title, pageUrl(site, p) === url))
     .join("");
+  const banner = pictureUrl(site.look?.picture, url);
+  // A header may appear on every page. It is never a request to a third party.
+  const header =
+    banner && new URL(banner, url).origin === new URL(url).origin
+      ? `<img class="banner" src="${e(banner)}" alt="">`
+      : "";
+  const links = footerLinks(site.look?.footerLinks)
+    .map(
+      ({ label, href }) =>
+        `<li><a href="${e(href)}" rel="noopener noreferrer">${e(label)}</a></li>`,
+    )
+    .join("");
+  const footer = links ? `<nav aria-label="Footer"><ul>${links}</ul></nav>` : "";
   const picture = pictureUrl(shell.image, url);
   const [back, ink] = INITIAL_COLOURS[site.theme];
   const initial = [...site.name.trim()][0] as string;
@@ -343,7 +369,7 @@ function document(site: RenderSite, shell: Shell): string {
     // A host may legally hold ";", which would end the directive; such a picture is not shown.
     if (origin !== own && /^https:\/\/[\w.:[\]-]+$/.test(origin)) elsewhere.add(origin);
   }
-  return `<!doctype html><html lang="${e(site.inLanguage)}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${e(policy([...elsewhere]))}"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${e(front ? site.name : `${title} · ${site.name}`)}</title><meta name="description" content="${e(description)}"><meta name="author" content="${e(site.author)}">${properties.map(([property, value]) => `<meta property="${property}" content="${e(value)}">`).join("")}<meta name="twitter:card" content="${picture ? "summary_large_image" : "summary"}">${front?.fingerprint ? `<meta name="${FINGERPRINT}" content="${e(front.fingerprint)}">` : ""}<link rel="canonical" href="${e(canonical)}"><link rel="icon" href="${e(icon)}"><link rel="alternate" type="application/rss+xml" title="${e(site.name)}" href="${feed}"><style>${themeStyle(site.theme)}</style></head><body class="${site.theme}"><a class="skip" href="#content">Skip to content</a><header>${front && !front.titled ? `<h1>${name}</h1>` : `<p class="name">${name}</p>`}${site.description ? `<p>${e(site.description)}</p>` : ""}<nav aria-label="Site navigation"><ul>${item(home, "Home", atHome)}${navigation}</ul></nav></header><main id="content" tabindex="-1">${content}</main><footer><p>Written by ${e(site.author)}</p>${opening ? "" : `<a href="${feed}">RSS feed</a>`}</footer></body></html>`;
+  return `<!doctype html><html lang="${e(site.inLanguage)}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${e(policy([...elsewhere]))}"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${e(front ? site.name : `${title} · ${site.name}`)}</title><meta name="description" content="${e(description)}"><meta name="author" content="${e(site.author)}">${properties.map(([property, value]) => `<meta property="${property}" content="${e(value)}">`).join("")}<meta name="twitter:card" content="${picture ? "summary_large_image" : "summary"}">${front?.fingerprint ? `<meta name="${FINGERPRINT}" content="${e(front.fingerprint)}">` : ""}<link rel="canonical" href="${e(canonical)}"><link rel="icon" href="${e(icon)}"><link rel="alternate" type="application/rss+xml" title="${e(site.name)}" href="${feed}"><style>${themeStyle(site.theme, site.look?.accent)}</style></head><body class="${site.theme}"><a class="skip" href="#content">Skip to content</a><header>${header}${front && !front.titled ? `<h1>${name}</h1>` : `<p class="name">${name}</p>`}${site.description ? `<p>${e(site.description)}</p>` : ""}<nav aria-label="Site navigation"><ul>${item(home, "Home", atHome)}${navigation}</ul></nav></header><main id="content" tabindex="-1">${content}</main><footer><p>Written by ${e(site.author)}</p>${opening ? "" : `<a href="${feed}">RSS feed</a>`}${footer}</footer></body></html>`;
 }
 function pictureTag(site: RenderSite, page: PageData, name: "cover" | "thumb"): string {
   const src = pictureUrl(page.image, pageUrl(site, page));
@@ -469,7 +495,7 @@ export function renderFeed(site: RenderSite, pages: readonly PageData[]): string
 }
 const FINGERPRINT = "publish-version";
 /** Raised whenever the published HTML changes, so that existing sites are brought up to date. */
-const RENDER_VERSION = 6;
+const RENDER_VERSION = 8;
 /**
  * Names everything the public files are made from: the site's settings, its published pages and
  * this renderer. The front page carries it and is written last, so a public copy whose
@@ -483,6 +509,7 @@ export async function publicationFingerprint(
   const source = JSON.stringify([
     RENDER_VERSION,
     [name, description, author, theme, inLanguage, publicUrl],
+    [site.look?.accent, site.look?.picture, site.look?.footerLinks],
     // Menu order counts, but not the numbers behind it; posts are ordered by date.
     [...publishedPosts(pages), ...publishedPages(pages).filter((p) => p.kind === "page")].map(
       (p) => [

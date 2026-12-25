@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   homePage,
@@ -265,7 +266,12 @@ export function SiteView({ site, pages }: { site: StoredSite; pages: StoredPage[
           aria-label={`Preview ${site.data.name}`}
           onClick={() => setPreview({})}
         >
-          <SiteThumbnail siteUrl={site.url} publicUrl={root} site={site.data} pages={content} />
+          <SiteThumbnail
+            siteUrl={site.url}
+            publicUrl={root}
+            site={{ ...site.data, look: site.look?.data }}
+            pages={content}
+          />
         </button>
         <div className="pub-site-about">
           <AppHeading>{site.data.name}</AppHeading>
@@ -405,7 +411,7 @@ export function SiteView({ site, pages }: { site: StoredSite; pages: StoredPage[
         onClose={() => setPreview(undefined)}
         siteUrl={site.url}
         publicUrl={root}
-        site={site.data}
+        site={{ ...site.data, look: site.look?.data }}
         pages={content}
         {...(preview?.slug ? { start: preview.slug } : {})}
         note={

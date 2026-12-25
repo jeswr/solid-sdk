@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { erasedAfter, type StoredPage, type StoredSite, TRASH_DAYS } from "@jeswr/solid-publish";
 import { Button, EmptyState, toast } from "@jeswr/suite-ui";
@@ -55,6 +56,7 @@ export function TrashView() {
     ...snapshot.trash.sites.map((site) => ({
       url: site.url,
       name: site.data.name,
+      erasing: site.erasing,
       kind: "Site",
       deleted: site.data.deleted as Date,
       restore: () => void restoreSite(site),
@@ -67,6 +69,7 @@ export function TrashView() {
       (snapshot.trash.pages[site.url] ?? []).map((page) => ({
         url: page.url,
         name: nameOf(page),
+        erasing: page.erasing,
         kind: `${page.data.kind === "post" ? "Post" : "Page"} in ${site.data.name}`,
         deleted: page.data.deleted as Date,
         restore: () => void restorePage(site, page),
@@ -98,27 +101,32 @@ export function TrashView() {
               <div className="pub-page-info">
                 <h2>{item.name}</h2>
                 <p className="pub-muted">
-                  {item.kind} · Deleted for good on {formatDay(erasedAfter(item.deleted))}
+                  {item.kind} ·{" "}
+                  {item.erasing
+                    ? "Deletion started. Finish deleting this item."
+                    : `Kept until ${formatDay(erasedAfter(item.deleted))}`}
                 </p>
               </div>
               <div className="pub-actions">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  aria-label={`Restore ${item.name}`}
-                  disabled={offline.disabled}
-                  onClick={item.restore}
-                >
-                  Restore
-                </Button>
+                {!item.erasing && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    aria-label={`Restore ${item.name}`}
+                    disabled={offline.disabled}
+                    onClick={item.restore}
+                  >
+                    Restore
+                  </Button>
+                )}
                 <Button
                   size="sm"
                   variant="ghost"
-                  aria-label={`Delete forever: ${item.name}`}
+                  aria-label={`${item.erasing ? "Finish deleting" : "Delete forever"}: ${item.name}`}
                   disabled={offline.disabled}
                   onClick={item.erase}
                 >
-                  Delete forever
+                  {item.erasing ? "Finish deleting" : "Delete forever"}
                 </Button>
               </div>
             </li>

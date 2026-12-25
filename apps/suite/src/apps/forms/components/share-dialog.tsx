@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   Button,
@@ -85,9 +86,11 @@ function sendFillLink({ shape, label }: FormModel) {
 function emailLink({ label }: FormModel, link: string) {
   // A link to an email has a limit, and the form's own link is the part that has to fit.
   const subject = [...(label?.trim() || "A form for you")].slice(0, 80).join("");
-  const text = `Please answer this form: ${link}\n`;
+  const text = `Please fill in this form using the link below.\n\n${link}\n`;
   const { href, paste } = emailAppLink({ to: [], cc: [], subject, text });
-  return paste.length ? emailAppLink({ to: [], cc: [], subject: "", text }).href : href;
+  if (!paste.length) return href;
+  const shorter = emailAppLink({ to: [], cc: [], subject: "", text });
+  return shorter.paste.length ? undefined : shorter.href;
 }
 
 export async function copyFillLink(shape: string) {
@@ -174,6 +177,7 @@ export function ShareDialog({
     !issues.length &&
     (kind !== "people" || (!accounts.checking && others.length > 0 && others.length <= MAX_PEOPLE));
   const link = fillLink(window.location.origin, shape);
+  const email = emailLink(form.model, link);
   return (
     <Dialog open onOpenChange={(value) => !value && !busy && close()}>
       <DialogContent
@@ -243,11 +247,17 @@ export function ShareDialog({
                   </Button>
                 </div>
                 <div className="fm-actions">
-                  <Button variant="outline" asChild>
-                    <a href={emailLink(form.model, link)}>
-                      <Mail aria-hidden="true" /> Email
-                    </a>
-                  </Button>
+                  {email ? (
+                    <Button variant="outline" asChild>
+                      <a href={email} title="Send by email">
+                        <Mail aria-hidden="true" /> Email
+                      </a>
+                    </Button>
+                  ) : (
+                    <p className="fm-muted">
+                      Copy the link into your email. It’s too long to add automatically.
+                    </p>
+                  )}
                   {canSend && (
                     <Button variant="outline" onClick={() => sendFillLink(form.model)}>
                       <Share2 aria-hidden="true" /> Send link

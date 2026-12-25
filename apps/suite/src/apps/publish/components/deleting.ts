@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { type StoredPage, type StoredSite, TRASH_DAYS } from "@jeswr/solid-publish";
 import { toast } from "@jeswr/suite-ui";
 import { nameOf } from "../lib/editor";
@@ -15,14 +16,14 @@ async function tell(work: Promise<Undo | undefined>, name: string, open: boolean
     : undefined;
   const undo = await work;
   if (!undo) {
-    toast.dismiss(notice);
+    if (notice !== undefined) toast.dismiss(notice);
     return false;
   }
   const bringBack = async () => {
     const working = open ? toast.loading("Bringing it back…") : undefined;
     if (await undo())
       toast.success(`“${name}” is back`, working === undefined ? {} : { id: working });
-    else toast.dismiss(working);
+    else if (working !== undefined) toast.dismiss(working);
   };
   toast.success(`Deleted “${name}”`, {
     ...(notice === undefined ? {} : { id: notice }),

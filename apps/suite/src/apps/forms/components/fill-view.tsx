@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { Button, Checkbox, EmptyState, ErrorState, Label, LoadingSkeleton } from "@jeswr/suite-ui";
 import Link from "next/link";
@@ -26,6 +27,7 @@ import type { ChosenFiles } from "../lib/files";
 import { answersFolder, formDocument, formParam, picturesFolder } from "../lib/form-url";
 import { type FormModel, type FormValues, hasClosed } from "../lib/questions";
 import { type Score, score } from "../lib/quiz";
+import { signalAnswers } from "../lib/seen";
 import { AnswerForm } from "./answer-form";
 import { Marks } from "./marks";
 
@@ -321,6 +323,7 @@ function Answering({
       arrived.clear();
       if (model.quiz?.shown) setMarks(score(model, stored));
       setStatus("sent");
+      if (route === "own") signalAnswers();
       if (copying) await keepCopy(stored, form);
     } catch (error) {
       setStatus("writing");
@@ -407,6 +410,7 @@ function Answering({
         <AnswerForm
           // A new answer starts with nothing marked as wrong.
           key={draft.id}
+          answerId={draft.id}
           form={model}
           inputs={draft.inputs}
           chosen={chosen}

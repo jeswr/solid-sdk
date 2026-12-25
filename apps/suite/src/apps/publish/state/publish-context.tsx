@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { PublicationError, type PublishRepository } from "@jeswr/solid-publish";
 import { toast } from "@jeswr/suite-ui";
@@ -110,10 +111,24 @@ function Connected({
   }, [repository, session]);
   useEffect(() => {
     void workspace.load();
+    const check = () => void workspace.checkAccess();
+    const visible = () => {
+      if (document.visibilityState === "visible") check();
+    };
+    const sites = new URL("public/sites/", session.storageUrl).href;
+    const stop = session.subscribe((url) => {
+      if (url.startsWith(sites) && /^[a-z0-9-]+\/(?:\.acl|\.acr)?$/.test(url.slice(sites.length)))
+        check();
+    });
+    window.addEventListener("focus", check);
+    document.addEventListener("visibilitychange", visible);
     return () => {
+      stop();
+      window.removeEventListener("focus", check);
+      document.removeEventListener("visibilitychange", visible);
       workspace.dispose();
     };
-  }, [workspace]);
+  }, [workspace, session]);
   return <Context value={{ session, repository, workspace }}>{children}</Context>;
 }
 export function usePublish() {

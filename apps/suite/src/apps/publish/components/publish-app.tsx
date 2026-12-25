@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import type { StoredPage, StoredSite } from "@jeswr/solid-publish";
 import {
@@ -40,16 +41,20 @@ function Boot({
   message?: string | undefined;
 }) {
   return (
-    <div className="pub-boot">
-      <AppHeading>{error ? "Couldn't open Publish" : "Opening Publish"}</AppHeading>
-      {error ? (
-        <ErrorState error="unreachable" actions={{ retry }}>
-          <p>{message ?? "Your sites couldn't be opened. Check your connection and try again."}</p>
-        </ErrorState>
-      ) : (
-        <LoadingSkeleton label="Opening your sites" preset="list" />
-      )}
-    </div>
+    <AppFrame app="publish" sidebar={null}>
+      <div className="pub-boot">
+        <AppHeading>{error ? "Couldn't open Publish" : "Opening Publish"}</AppHeading>
+        {error ? (
+          <ErrorState error="unreachable" actions={{ retry }}>
+            <p>
+              {message ?? "Your sites couldn't be opened. Check your connection and try again."}
+            </p>
+          </ErrorState>
+        ) : (
+          <LoadingSkeleton label="Opening your sites" preset="list" />
+        )}
+      </div>
+    </AppFrame>
   );
 }
 const STATUS = {
@@ -59,7 +64,7 @@ const STATUS = {
   unfinished: "Not finished",
 };
 /** One site at a glance: what it looks like, who can see it, and the next thing to do. */
-function SiteCard({ site, pages }: { site: StoredSite; pages: StoredPage[] }) {
+export function SiteCard({ site, pages }: { site: StoredSite; pages: StoredPage[] }) {
   const { repository, session, snapshot } = usePublish();
   const [preview, setPreview] = useState(false);
   const status = siteStatus(site, pages, snapshot.closed);
@@ -69,9 +74,17 @@ function SiteCard({ site, pages }: { site: StoredSite; pages: StoredPage[] }) {
   const front = new URL("index.html", root).href;
   const content = useMemo(() => previewPages(pages), [pages]);
   const updated = new Date(
-    Math.max(Number(site.data.modified), ...pages.map((page) => Number(changed(page)))),
+    pages.reduce(
+      (latest, page) => Math.max(latest, +changed(page)),
+      Math.max(+site.data.modified, +(site.look?.data.modified ?? site.data.modified)),
+    ),
   );
-  const look = { siteUrl: site.url, publicUrl: root, site: site.data, pages: content };
+  const look = {
+    siteUrl: site.url,
+    publicUrl: root,
+    site: { ...site.data, look: site.look?.data },
+    pages: content,
+  };
   return (
     <article className="pub-site-card">
       <SiteThumbnail {...look} />
@@ -309,21 +322,19 @@ function Session() {
   if (state.status === "error") return <Boot error />;
   if (state.status === "signed-out")
     return (
-      <div className="pub-boot">
-        <AppHeading>Publish</AppHeading>
-        <p>Sign in to open your sites.</p>
-      </div>
+      <AppFrame app="publish" sidebar={null}>
+        <div className="pub-boot">
+          <AppHeading>Publish</AppHeading>
+          <p>Sign in to open your sites.</p>
+        </div>
+      </AppFrame>
     );
   return (
     <PublishProvider
       key={`${state.session.mode}:${state.session.webId}`}
       session={state.session}
       // The rail and the header stay, whatever the storage does.
-      fallback={(error, retry, message) => (
-        <AppFrame app="publish" sidebar={null}>
-          <Boot error={error} retry={retry} message={message} />
-        </AppFrame>
-      )}
+      fallback={(error, retry, message) => <Boot error={error} retry={retry} message={message} />}
     >
       <Suspense fallback={<Boot />}>
         <Workspace />
