@@ -79,7 +79,8 @@ describe("which cards moved", () => {
 describe("recording what a person changes", () => {
   it("keeps what each thing was before, and nothing for a change of view", () => {
     const before = prefs({ pinned: [u("a")], colours: { [u("a")]: "red" } });
-    expect(recordChanges(NONE, before, { ...before, view: "list" }, ROOT, 5)).toBe(NONE);
+    const listed = prefs({ ...before, view: "list" });
+    expect(recordChanges(NONE, before, listed, ROOT, 5)).toBe(NONE);
     const after = prefs({ colours: { [u("a")]: "teal", [u("b")]: "default" }, order: [u("b")] });
     const changes = recordChanges(NONE, before, after, ROOT, 5);
     expect([...changes]).toEqual([

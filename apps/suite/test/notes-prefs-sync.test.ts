@@ -20,7 +20,7 @@ type Answer = (
   url: string,
   init: RequestInit,
   pod: typeof fetch,
-) => Promise<Response> | Response | undefined;
+) => Promise<Response | undefined> | Response | undefined;
 
 /** One pod, and browsers that open Notes on it, each with storage of its own. */
 function world() {
