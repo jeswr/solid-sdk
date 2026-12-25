@@ -347,6 +347,7 @@ function SessionCalendarProvider({
     ready: calendars.status === "ready",
     online: connection === "online",
     revision,
+    hidden: prefs.hidden.includes(hostedFolder(session.storageUrl)),
     colour: prefs.hostedColour,
     first: () => cache.values(),
   });
