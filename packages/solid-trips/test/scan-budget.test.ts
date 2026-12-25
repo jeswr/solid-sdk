@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Fable 5.2
 // Int3 delta-4 N2/N3: the trust check leaves no abort listener behind, scan() verifies a few
 // documents at a time without issuing more checks than a serial pass, and a document read in
@@ -197,4 +198,38 @@ describe("scan timeout", () => {
     expect(notice).toEqual({ skipped: 2, capped: true });
     expect(getEventListeners(made[0]?.signal as AbortSignal, "abort")).toEqual([]);
   });
+});
+
+it("applies one combined limit to separate sources with their own pages", async () => {
+  const { store, plant } = await fixture();
+  await plant(`${root}mail/`, 102);
+  await plant(`${root}other/`, 100);
+  const scanned = await store.scan([]);
+  expect(scanned.notice).toEqual({ skipped: 2, capped: true });
+  expect(scanned.reservations).toHaveLength(200);
+});
+it("marks the scan incomplete when its index lookup runs out of time", async () => {
+  const made = signals();
+  const { store } = await fixture();
+  const reading = store.scan([]);
+  made[0]?.abort();
+  expect((await reading).notice).toEqual({ skipped: 1, capped: true });
+});
+it("still returns the trip if checking its readers times out", async () => {
+  const made = signals();
+  const { store } = await fixture(async (url, folder, created) => {
+    if (!folder && !created && url.startsWith(`${root}trips/`)) {
+      setTimeout(()=>made.at(-1)?.abort(),0);
+      await never();
+    }
+  });
+  const trip = await store.saveTrip({
+    id: "pending:t",
+    name: "Home",
+    startDate: "2026-10-02",
+    endDate: "2026-10-04",
+    reservations: [],
+  });
+  const loaded = await store.load();
+  expect(loaded.trips[0]?.name).toEqual(trip.name);
 });

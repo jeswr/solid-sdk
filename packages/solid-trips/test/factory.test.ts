@@ -1,15 +1,16 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
 import { checkOwnerOnly } from "@jeswr/pod-access";
-import { setGrants } from "@jeswr/pod-access/roles";
+import { readAccessModes, setGrants } from "@jeswr/pod-access/roles";
 import { createTypeIndex } from "@jeswr/pod-type-index";
 import { createPodClient } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { beforeEach, expect, it, vi } from "vitest";
-import { openTripsStore } from "../src/index.js";
+import { NOBODY, openTripsStore, TripsPrivacyError, verifiedReaders } from "../src/index.js";
 
-vi.mock("@jeswr/pod-access", () => ({ checkOwnerOnly: vi.fn() }));
-vi.mock("@jeswr/pod-access/roles", () => ({ setGrants: vi.fn() }));
+vi.mock("@jeswr/pod-access", () => ({ checkOwnerOnly: vi.fn(), createOwnerOnlySweep: vi.fn() }));
+vi.mock("@jeswr/pod-access/roles", () => ({ setGrants: vi.fn(), readAccessModes: vi.fn() }));
 vi.mock("@jeswr/pod-type-index", () => ({ createTypeIndex: vi.fn() }));
 vi.mock("@jeswr/storage-client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@jeswr/storage-client")>()),
@@ -200,4 +201,50 @@ it("forwards a trusted ACP dialect to every seal and owner-only verification", a
   for (const [options] of vi.mocked(checkOwnerOnly).mock.calls)
     expect(options).toMatchObject({ acpDialect: "ess" });
   expect(register).toHaveBeenCalledOnce();
+});
+
+it("refuses disagreement about the types of readers and who may edit", async () => {
+  const { storage } = await fixture();
+  const url = `${root}trips/trip.ttl`;
+  const read = verifiedReaders(storage, owner, fetch, { editable: () => true, acpDialect: "ess" });
+  const webId = "https://traveller.example/#me";
+  const reader = { agent: { type: "webid", id: webId }, modes: ["read"] };
+  vi.mocked(checkOwnerOnly).mockResolvedValue({
+    private: false,
+    reasons: [{ subject: "agent", modes: ["read"], reason: "non-owner" }],
+  });
+  const modes = (resource: unknown[]) =>
+    vi
+      .mocked(readAccessModes)
+      .mockResolvedValue({ resource } as Awaited<ReturnType<typeof readAccessModes>>);
+  for (const resource of [
+    [{ ...reader, modes: ["control"] }],
+    [{ agent: { type: "authenticated" }, modes: ["read"] }],
+    [],
+    [reader, { agent: { type: "public" }, modes: ["read"] }],
+    [{ ...reader, modes: ["read", "write"] }],
+  ]) {
+    modes(resource);
+    await expect(read(url)).rejects.toBeInstanceOf(TripsPrivacyError);
+  }
+  modes([reader]);
+  await expect(read(url)).resolves.toEqual({ people: [webId], link: false, editors: [] });
+  expect(readAccessModes).toHaveBeenCalledWith(
+    url,
+    expect.objectContaining({ implementation: "ess" }),
+  );
+});
+it("only the explicit demo uses its local access rules when present", async () => {
+  await fixture();
+  const store = await openTripsStore(fetch, root, owner, true);
+  const url = `${root}trips/a.ttl`;
+  for (const status of [404, 200]) {
+    fetch.mockResolvedValueOnce(new Response(null, { status }));
+    await store.look([url]);
+    expect(store.readers(url)).toEqual(NOBODY);
+  }
+  expect(checkOwnerOnly).toHaveBeenCalledOnce();
+  vi.mocked(checkOwnerOnly).mockRejectedValue(new Error("fixture"));
+  await store.look([url]);
+  expect(store.readers(url)).toEqual(NOBODY);
 });

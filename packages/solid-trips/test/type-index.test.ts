@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 import { checkOwnerOnly } from "@jeswr/pod-access";
 import { createTypeIndex } from "@jeswr/pod-type-index";
@@ -200,4 +201,16 @@ it("reads the profile once for the private index check and the registration afte
   await expect(verifyPrivateIndex()).rejects.toThrow("owner-only");
   await index.find("http://schema.org/Trip");
   expect(fetch).toHaveBeenCalledTimes(4);
+});
+
+it("leaves registration on a non-Solid backend to that backend", async () => {
+  const storage = createMemoryStorage({ protocol: "lws", root });
+  const fetch = vi.fn<typeof globalThis.fetch>();
+  await tripsTypeIndex(storage, fetch, owner, false).verifyPrivateIndex();
+  expect(fetch).not.toHaveBeenCalled();
+});
+it("treats an empty preferences file as having no private index", async () => {
+  const { storage, verifyPrivateIndex } = await fixture(true);
+  await storage.write(`${root}private/prefs`, "", { contentType: "text/turtle", ifMatch: "*" });
+  await expect(verifyPrivateIndex()).rejects.toMatchObject({ missing: true });
 });
