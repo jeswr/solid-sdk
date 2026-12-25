@@ -46,6 +46,8 @@ async function format(page: Page, label: string) {
 }
 
 // App routes sit behind the shell session guard; start signed in to the demo account.
+const SCREENS = "../../artifacts/screens/docs";
+
 test.beforeEach(async ({ page }) => {
   await seedDemoSession(page);
 });
@@ -53,7 +55,7 @@ test.beforeEach(async ({ page }) => {
 test("creates, saves, reloads and formats a document accessibly", async ({ page }, testInfo) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  await mkdir("e2e/screenshots", { recursive: true });
+  await mkdir(SCREENS, { recursive: true });
   const suffix = testInfo.project.name;
   await page.goto("/docs");
   // The demo account already has documents, so the list rather than the empty state shows.
@@ -135,11 +137,11 @@ test("creates, saves, reloads and formats a document accessibly", async ({ page 
   await expect(page.getByRole("link", { name: "Back to documents" })).toBeFocused();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await audit(page);
-  await page.screenshot({ path: `e2e/screenshots/docs-editor-${suffix}.png`, fullPage: true });
+  await page.screenshot({ path: `${SCREENS}/docs-editor-${suffix}.png`, fullPage: true });
   await page.getByRole("link", { name: "Back to documents" }).click();
   await expect(page.getByRole("link", { name: "Editor test plan", exact: true })).toBeVisible();
   await audit(page);
-  await page.screenshot({ path: `e2e/screenshots/docs-list-${suffix}.png`, fullPage: true });
+  await page.screenshot({ path: `${SCREENS}/docs-list-${suffix}.png`, fullPage: true });
   await page.getByRole("button", { name: "Actions for Editor test plan", exact: true }).click();
   await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
   await expect(page.getByText("Deleted “Editor test plan”", { exact: true })).toBeVisible({
