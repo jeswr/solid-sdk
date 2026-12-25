@@ -13,12 +13,19 @@ import { DataFactory, Store } from "n3";
 import ShaclValidator from "rdf-validate-shacl";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { fileURLToPath } from "url";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
-import { publishedRecordPolicy } from "../src/mechanisms/record-policy.js";
-import { recordEntryDataset, recordEntryFrom, recordGraphIri } from "../src/model/store/record.js";
 import {
+  openFiledRanges,
+  publishedRecordPolicy,
+  recordPeriods,
+} from "../src/mechanisms/record-policy.js";
+import { recordEntryDataset, recordEntryFrom, recordGraphIri } from "../src/model/store/record.js";
+import { AgentRuntime } from "../src/runtime/agent.js";
+import type { EffectAdapter } from "../src/runtime/operations.js";
+import {
+  type EvidenceLedger,
   keptPoint,
   type LedgerEntry,
   type LedgerHead,
@@ -26,6 +33,7 @@ import {
   verifyLedger,
   verifyLedgerRange,
 } from "../src/store/ledger.js";
+import type { StateStore } from "../src/store/state.js";
 import { decodeCompactPayload } from "../src/wire/inspect.js";
 import { required } from "./helpers/runtime-controls.js";
 
@@ -44,8 +52,25 @@ interface Kept {
   readonly requests: Removal[];
 }
 
+type Scenario = ReturnType<typeof loadCase>["scenario"];
+interface Agent {
+  readonly runtime: AgentRuntime;
+  readonly ledger: EvidenceLedger;
+  readonly store: StateStore;
+  /** Move this agent's own clock on from the scenario's. */
+  advance(days: number): void;
+}
+interface Observing {
+  readonly id?: string;
+  /** Change how the host's adapter for the forum behaves. */
+  readonly forum?: (adapter: EffectAdapter, agent: () => Agent) => Partial<EffectAdapter>;
+}
+
 /** Run a case and keep what each ledger under a policy was given and asked. */
-async function observe(change: (scenario: ReturnType<typeof loadCase>["scenario"]) => void) {
+async function observe(
+  change: (scenario: Scenario) => void,
+  { id = "record-policy", forum }: Observing = {},
+) {
   const { append, prepareRemoval } = MemoryLedger.prototype;
   const seen = new Map<MemoryLedger, Kept>();
   const keptFor = (ledger: MemoryLedger) => {
@@ -68,13 +93,44 @@ async function observe(change: (scenario: ReturnType<typeof loadCase>["scenario"
     });
     return removal;
   };
+  const runtimes: Agent[] = [];
+  const create = AgentRuntime.create.bind(AgentRuntime);
+  const created = vi.spyOn(AgentRuntime, "create").mockImplementation(async (options, ...rest) => {
+    let days = 0;
+    let agent: Agent | undefined;
+    const now = options.now ?? (() => new Date());
+    const effects = options.effects?.map((adapter) =>
+      forum && adapter.id === "urn:scenario:forum"
+        ? { ...adapter, ...forum(adapter, () => required(agent)) }
+        : adapter,
+    );
+    const runtime = await create(
+      {
+        ...options,
+        ...(effects ? { effects } : {}),
+        now: () => new Date(now().getTime() + days * DAY),
+      },
+      ...rest,
+    );
+    agent = {
+      runtime,
+      ledger: options.ledger,
+      store: options.store,
+      advance: (more) => {
+        days += more;
+      },
+    };
+    runtimes.push(agent);
+    return runtime;
+  });
   try {
-    const loaded = loadCase(root, "record-policy");
+    const loaded = loadCase(root, id);
     change(loaded.scenario);
     await runScenario(loaded.profile, loaded.scenario, { compare: false });
     const ledgers = [...seen.values()];
-    return { ledgers, agents: ledgers.filter(({ requests }) => requests.length) };
+    return { ledgers, agents: ledgers.filter(({ requests }) => requests.length), runtimes };
   } finally {
+    created.mockRestore();
     Object.assign(MemoryLedger.prototype, { append, prepareRemoval });
   }
 }
@@ -252,4 +308,185 @@ describe("a claim the forum did not settle", () => {
     expect(entries[0]?.seq).toBe(1);
     expect(sam.requests.every(({ removed }) => !removed)).toBe(true);
   }, 60_000);
+});
+
+describe("a filing that no claim stands behind", () => {
+  const until = (last: string) => (scenario: Scenario) => {
+    scenario.stopAfter = last;
+  };
+  const filings = (entries: readonly LedgerEntry[]) => ({
+    filed: recordsOf(entries, "record-range-filed").length,
+    released: recordsOf(entries, "record-range-released").length,
+  });
+  const sams = (agents: readonly Agent[]) => required(agents[0]);
+
+  it("is let go when the host's adapter shows that nothing was filed", async () => {
+    const { runtimes } = await observe(until("approve-claim"), {
+      forum: () => ({
+        execute: async () => ({ conclusion: "not-executed", reason: "the forum was not reached" }),
+      }),
+    });
+    const { ledger, runtime } = sams(runtimes);
+    expect(filings(ledger.entries())).toEqual({ filed: 1, released: 1 });
+    const [filed, released] = ["record-range-filed", "record-range-released"].map((type) =>
+      required(recordsOf(ledger.entries(), type)[0]),
+    );
+    expect(released?.record).toMatchObject({
+      case: filed?.record.case,
+      forum: filed?.record.forum,
+      activity: filed?.record.activity,
+    });
+    // The agent's own outcome entry comes first, and is what the release rests on.
+    const outcome = required(ledger.entries().find(({ seq }) => seq === (released?.seq ?? 0) - 1));
+    expect(outcome.record).toMatchObject({
+      type: "outcome",
+      activity: filed?.record.activity,
+      conclusion: "not-executed",
+    });
+    const periods = recordPeriods(ledger.entries(), undefined);
+    expect(periods.some(({ heldBy }) => heldBy === "open-claim")).toBe(false);
+    await runtime.removeExpiredRecord();
+    const dataset = await recordEntryDataset(required(released));
+    expect(recordEntryFrom(dataset, recordGraphIri(required(released).hash))).toEqual(released);
+  }, 60_000);
+
+  it("is let go when the forum took no claim under that case, and the first claim is not", async () => {
+    const { ledgers, runtimes } = await observe((scenario) => {
+      const at = scenario.script.findIndex(({ id }) => id === "approve-claim");
+      const again = ["file-claim", "approve-claim"].map((id) => ({
+        ...structuredClone(required(scenario.script.find((step) => step.id === id))),
+        id: `${id}-again`,
+      }));
+      // The same case id for another claim.
+      Object.assign(required(again[0]), { allegation: "records-differ" });
+      scenario.script.splice(at + 1, 0, ...(again as Scenario["script"]));
+      scenario.stopAfter = "approve-claim-again";
+    });
+    expect(
+      ledgers.flatMap((ledger) => recordsOf(original(ledger), "forum-record-requested")),
+    ).toHaveLength(1);
+    const { ledger } = sams(runtimes);
+    expect(filings(ledger.entries())).toEqual({ filed: 2, released: 1 });
+    const [first, second] = recordsOf(ledger.entries(), "record-range-filed");
+    expect(first?.record.case).toBe(second?.record.case);
+    expect(recordsOf(ledger.entries(), "record-range-released")[0]?.record.activity).toBe(
+      second?.record.activity,
+    );
+    expect(openFiledRanges(ledger.entries()).map(({ activity }) => activity)).toEqual([
+      first?.record.activity,
+    ]);
+  }, 60_000);
+
+  it.each([
+    ["the outcome is uncertain", { conclusion: "uncertain", reason: "no answer" }],
+    ["the forum refused it on its merits", { conclusion: "completed", observed: { ok: false } }],
+  ] as const)(
+    "still holds the range when %s",
+    async (_when, outcome) => {
+      const { runtimes } = await observe(until("approve-claim"), {
+        forum: () => ({ execute: async () => outcome }),
+      });
+      const { ledger, runtime, advance } = sams(runtimes);
+      // The peer's own word that nothing was done changes nothing.
+      const [filed] = recordsOf(ledger.entries(), "record-range-filed");
+      ledger.append(
+        {
+          type: "peer-outcome-report",
+          activity: filed?.record.activity,
+          conclusion: "not-executed",
+        } as never,
+        required(ledger.entries().at(-1)).at,
+      );
+      advance(400);
+      await runtime.removeExpiredRecord();
+      expect(filings(ledger.entries())).toEqual({ filed: 1, released: 0 });
+      expect(
+        recordPeriods(ledger.entries(), undefined).some(({ heldBy }) => heldBy === "open-claim"),
+      ).toBe(true);
+      expect(ledger.entries()[0]?.seq).toBe(1);
+    },
+    60_000,
+  );
+
+  it("is on the saved record before the forum is asked, and again before it is asked again", async () => {
+    const asked: number[] = [];
+    // A retry needs no fresh approval when the mandate allows the claim without one.
+    const autonomous = (scenario: Scenario) => {
+      const { autonomous: alone, withApproval } = required(scenario.mandates[0]);
+      (alone as unknown[]).push(...withApproval.splice(0));
+      scenario.stopAfter = "file-claim";
+    };
+    const { runtimes } = await observe(autonomous, {
+      forum: (_adapter, agent) => ({
+        execute: async () => {
+          const { ledger, store } = agent();
+          const filed = recordsOf(ledger.entries(), "record-range-filed");
+          const saved = store.load().ledgerAuditHead?.seq ?? 0;
+          asked.push(filed.filter(({ seq }) => seq <= saved).length);
+          return { conclusion: "uncertain", reason: "no answer" };
+        },
+        reconcile: async () => ({ conclusion: "not-executed", reason: "no such claim" }),
+      }),
+    });
+    const { ledger, runtime } = sams(runtimes);
+    expect(asked).toEqual([1]);
+    await runtime.recover();
+    expect(asked).toEqual([1, 2]);
+    expect(openFiledRanges(ledger.entries())).toHaveLength(2);
+    // Once the attempts run out, the last word is that nothing was filed.
+    await runtime.recover();
+    await runtime.recover();
+    expect(asked).toEqual([1, 2, 3]);
+    expect(filings(ledger.entries())).toEqual({ filed: 3, released: 1 });
+    expect(openFiledRanges(ledger.entries())).toEqual([]);
+  }, 60_000);
+});
+
+describe("an agent that pays or is paid", () => {
+  const keep = (scenario: Scenario) => {
+    for (const party of scenario.parties)
+      if (party.runs === "agent")
+        Object.assign(party, { recordPolicy: { period: "P30D", segmentEntries: 6 } });
+  };
+
+  it("can remove its record once the host has said the agreements ended", async () => {
+    const { runtimes } = await observe(
+      (scenario) => {
+        keep(scenario);
+        scenario.branches = [];
+      },
+      { id: "pay-an-invoice" },
+    );
+    const paying = runtimes.filter(({ ledger }) =>
+      ledger.entries().some(({ record }) => String(record.type).startsWith("payment-")),
+    );
+    expect(paying.length).toBeGreaterThanOrEqual(3);
+    const referred: string[] = [];
+    for (const { ledger, runtime, advance } of paying) {
+      const named = ledger
+        .entries()
+        .filter(({ record }) => /^payment-(receipt|agreement)/.test(record.type));
+      advance(400);
+      await runtime.removeExpiredRecord();
+      const holding = runtime.agreementsHoldingRecord();
+      expect(holding.length).toBeGreaterThan(0);
+      // Nothing about the payment goes while the agreement it names is in effect.
+      for (const entry of named) expect(ledger.entries()).toContainEqual(entry);
+      for (const { agreement, formed } of holding) {
+        if (!formed) referred.push(agreement);
+        await runtime.recordAgreementEnded(agreement, "The invoice was paid.");
+      }
+      expect(runtime.agreementsHoldingRecord()).toEqual([]);
+      const count = ledger.entries().length;
+      advance(30);
+      expect((await runtime.removeExpiredRecord()).entries).toBeGreaterThan(count - 7);
+      expect(verifyLedger(ledger.entries()).ok).toBe(true);
+      const left = new Set(ledger.entries().map(({ hash }) => hash));
+      // A later exchange about the same agreement is not held for good either.
+      expect(named.filter(({ hash }) => left.has(hash)).length).toBeLessThan(7);
+    }
+    // The payer and the payee hold the agreement itself. The provider only saw its digest.
+    expect(new Set(referred).size).toBe(1);
+    expect(referred[0]).toMatch(/^sha-256:/);
+  }, 120_000);
 });

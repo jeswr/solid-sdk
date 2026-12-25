@@ -14,11 +14,12 @@ import { tmpdir } from "os";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join } from "path";
 import ShaclValidator from "rdf-validate-shacl";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
 import {
   buildRecordPolicy,
   type EntryPeriod,
+  expiredSegments,
   publishedRecordPolicy,
   recordPeriods,
 } from "../src/mechanisms/record-policy.js";
@@ -28,8 +29,10 @@ import {
   FileLedger,
   keptPoint,
   type LedgerEntry,
+  type LedgerHead,
   type LedgerRecord,
   MemoryLedger,
+  prefixCheckpoint,
   readLedgerSegment,
   verifyLedger,
   verifyLedgerAtHead,
@@ -206,16 +209,18 @@ describe("the period of an entry", () => {
   });
 
   it("follows a message or action digest to the conversation of an entry that names none", () => {
+    const messageDigest = digestOf("message");
+    const actionDigest = digestOf("action");
     const periods = periodsOf([
-      [{ type: "gate-check", messageDigest: "sha-256:m" }, 1],
-      [talk("a", { digest: "sha-256:m" }), 1],
-      [{ type: "approval-consumed", id: "urn:test:approval" }, 2],
-      [{ type: "approval", id: "urn:test:approval", actionDigest: "sha-256:act" }, 2],
+      [{ type: "gate-check", messageDigest }, 1],
+      [talk("a", { digest: messageDigest }), 1],
+      [{ type: "approval-consumed", id: "urn:test:approval", actionDigest }, 2],
+      [{ type: "approval", id: "urn:test:approval", actionDigest }, 2],
       [
         {
           type: "authorisation-decision",
           action: { conversation: conversation("a") },
-          actionDigest: "sha-256:act",
+          actionDigest,
         },
         2,
       ],
@@ -223,6 +228,40 @@ describe("the period of an entry", () => {
       [talk("b"), 40],
     ]);
     expect(periods.slice(1, 7).map(endsOn)).toEqual([39, 39, 39, 39, 39, 39]);
+  });
+
+  it("does not take an id, a nested digest or a string that isn't a digest for a link", () => {
+    const digest = digestOf("shared");
+    for (const [inA, unplaced] of [
+      [{ id: "urn:test:shared" }, { id: "urn:test:shared" }],
+      [{ id: "urn:test:shared" }, { messageId: "urn:test:shared" }],
+      [{ id: digest }, { messageDigest: digest }],
+      [{ digest }, { statement: { digest } }],
+      [{ operation: { digest } }, { digest }],
+      [{ digest: "urn:test:shared" }, { digest: "urn:test:shared" }],
+      [{}, { statement: { conversation: conversation("a") } }],
+      [{}, { note: conversation("a") }],
+    ]) {
+      const periods = periodsOf([
+        [{ type: "unknown-kind", ...unplaced }, 1],
+        // The peer closed this one at once. The entry above can still belong to b.
+        [talk("b"), 1],
+        [talk("a", inA), 1],
+        [closing("a"), 1],
+        [closing("b"), 20],
+      ]);
+      expect(endsOn(periods[1])).toBe(50);
+    }
+  });
+
+  it("counts a conversation as closed at its latest closing entry", () => {
+    const periods = periodsOf([
+      [talk("a"), 1],
+      [closing("a"), 5],
+      [{ type: "closed-locally", conversation: conversation("a") }, 12],
+      [closing("a"), 9],
+    ]);
+    expect(endsOn(periods[1])).toBe(42);
   });
 
   it("gives an entry it can't place the latest end of any conversation it could belong to", () => {
@@ -237,6 +276,70 @@ describe("the period of an entry", () => {
     ]);
     // Conversations a and b were running, and c was the next to begin.
     expect(endsOn(periods[3])).toBe(90);
+  });
+
+  it("lets an entry it can't place carry on the conversations still open", () => {
+    const outcome = { type: "outcome", activity: "urn:test:activity", conclusion: "completed" };
+    const rows: Row[] = [
+      [talk("a"), 1],
+      [talk("closed"), 1],
+      [closing("closed"), 1],
+      [outcome, 29],
+      [talk("b"), 31],
+    ];
+    expect(periodsOf(rows).slice(1).map(endsOn)).toEqual([59, 31, 31, 61, 61]);
+    // Each one is a further entry, for as long as the stated period doesn't pass without one.
+    expect(endsOn(periodsOf([...rows, [outcome, 55], [outcome, 80]])[1])).toBe(110);
+    expect(
+      endsOn(
+        periodsOf([
+          [talk("a"), 1],
+          [outcome, 32],
+        ])[1],
+      ),
+    ).toBe(31);
+    expect(
+      endsOn(
+        periodsOf([
+          [talk("a"), 1],
+          [outcome, 20],
+          [outcome, 51],
+        ])[1],
+      ),
+    ).toBe(50);
+  });
+
+  it("does not let what was never let in carry a conversation on", () => {
+    for (const type of ["rejection", "gate-check", "gate-decision", "verification", "duplicate"])
+      expect(
+        endsOn(
+          periodsOf([
+            [talk("a"), 1],
+            [{ type }, 20],
+          ])[1],
+        ),
+        type,
+      ).toBe(31);
+  });
+
+  it("removes nothing under a stated policy it can't read", () => {
+    for (const stated of [
+      { ...policy, period: "P3650D", note: "a member of a later version" },
+      { ...policy, period: "P10Y" },
+      "P30D",
+    ]) {
+      const { ledger } = fill(
+        new MemoryLedger({ segmentMaxEntries: 1 }),
+        [
+          [talk("a"), 0],
+          [talk("b"), 400],
+        ],
+        stated,
+      );
+      expect(recordPeriods(ledger.entries(), policy)[0]?.ends).toBe(Number.POSITIVE_INFINITY);
+      ledger.keepByPolicy(policy);
+      expect(ledger.prepareRemoval(day(9999))).toBeUndefined();
+    }
   });
 
   it("extends to the end of the time for claims", () => {
@@ -288,6 +391,131 @@ describe("the period of an entry", () => {
     }
   });
 
+  it("finds an agreement by the digest of its terms", () => {
+    const termsDigest = digestOf("terms");
+    const formed = (name: string): Row => [
+      { type: "agreement", id: `urn:test:${name}`, conversation: conversation(name), termsDigest },
+      2,
+    ];
+    const ended = (name: string, days: number): Row => [
+      { type: "agreement-ended", agreement: `urn:test:${name}`, conversation: conversation(name) },
+      days,
+    ];
+    const paid: Row = [{ type: "payment-receipt-recorded", agreement: termsDigest }, 3];
+    const decided: Row = [
+      {
+        type: "authorisation-decision",
+        action: { conversation: conversation("c"), parameters: { agreement: termsDigest } },
+      },
+      3,
+    ];
+    const rows = [formed("a"), paid, decided];
+    expect(periodsOf(rows).map(({ heldBy }) => heldBy)).toEqual([
+      "activation",
+      "agreement",
+      "agreement",
+      "agreement",
+    ]);
+    const over = periodsOf([...rows, ended("a", 10)]);
+    expect(over.some(({ heldBy }) => heldBy)).toBe(false);
+    expect(over.slice(1, 4).map(endsOn)).toEqual([40, 40, 40]);
+    // Two agreements can have the same terms. The name holds until both have ended.
+    const both = [...rows, formed("b"), ended("a", 10)];
+    expect(periodsOf(both)[2]?.heldBy).toBe("agreement");
+    expect(endsOn(periodsOf([...both, ended("b", 20)])[2])).toBe(50);
+  });
+
+  it("holds an agreement it can't resolve until its end is recorded under that name", () => {
+    const agreement = digestOf("terms agreed elsewhere");
+    const paid: Row = [{ type: "payment-receipt-recorded", agreement }, 3];
+    expect(periodsOf([paid])[1]?.heldBy).toBe("agreement");
+    const over = periodsOf([paid, [{ type: "agreement-ended", agreement }, 10]]);
+    expect(over[1]).toEqual({ seq: 2, ends: START + 40 * DAY });
+  });
+
+  it("does not let an agreement service's state end an agreement of this record", () => {
+    const agreement = "urn:test:agreement";
+    const periods = periodsOf([
+      [{ type: "agreement", id: agreement, conversation: conversation("a") }, 1],
+      [{ type: "agreement-transition", agreement, status: "ended" }, 2],
+    ]);
+    expect(periods[1]?.heldBy).toBe("agreement");
+  });
+
+  it("holds what a duty or a check says came from an agreement of this record", () => {
+    const agreement = "urn:test:agreement";
+    const rows = (id: string): Row[] => [
+      [talk("other", { note: agreement }), 1],
+      [talk("other", { source: agreement }), 1],
+      [talk("other", { appliedRule: agreement }), 1],
+      [closing("other"), 1],
+      [{ type: "agreement", id, conversation: conversation("a") }, 1],
+      [{ type: "duty-created", source: agreement }, 1],
+    ];
+    const held = (id: string) => periodsOf(rows(id)).map(({ heldBy }) => heldBy);
+    const yes = "agreement";
+    expect(held(agreement).slice(1)).toEqual([undefined, yes, yes, undefined, yes, yes]);
+    // A name in these members that no agreement in the record has holds nothing.
+    expect(held("urn:test:another").slice(1, 5)).toEqual(Array(4).fill(undefined));
+  });
+
+  it("finds the conversation of what was sent and received by the message it names", () => {
+    const id = "urn:test:message";
+    const sent = (name: string) => ({
+      type: "message-out",
+      id,
+      conversation: conversation(name),
+    });
+    const long: Row[] = [
+      [talk("long"), 60],
+      [closing("long"), 60],
+    ];
+    const naming = {
+      released: { type: "item-released", message: id },
+      checked: { type: "gate-check", gate: "outbound-gate", messageId: id },
+      received: { type: "item-received", message: id },
+      again: { type: "duplicate", message: id },
+      checkedIn: { type: "gate-check", gate: "inbound-gate", messageId: id },
+      refused: { type: "rejection", message: id },
+    };
+    const lasts = (before: Row[], record: Record<string, unknown>, after: Row[]) =>
+      endsOn(
+        periodsOf([...before, [{ ...record } as Row[0], 1], ...after, ...long])[before.length + 1],
+      );
+    // An id of the agent's own is found before and after, one of the peer's only before.
+    const out: Row[] = [
+      [sent("a"), 1],
+      [closing("a"), 9],
+    ];
+    const into: Row[] = [
+      [talk("a", { id }), 1],
+      [closing("a"), 9],
+    ];
+    expect(lasts([], naming.checked, out)).toBe(39);
+    expect(lasts([], naming.released, out)).toBe(39);
+    expect(lasts(into, naming.received, [])).toBe(39);
+    expect(lasts(into, naming.again, [])).toBe(39);
+    // What a peer named can't stand for what the agent sent, or the other way round.
+    expect(lasts([], naming.checked, into)).toBe(39);
+    expect(lasts(into, naming.checked, [])).toBe(90);
+    expect(lasts(out, naming.received, [])).toBe(90);
+    // A sender that uses the id again later moves nothing, and an id nobody used names nothing.
+    expect(lasts(into, naming.received, [[talk("b", { id }), 50]])).toBe(39);
+    expect(lasts([], naming.received, into)).toBe(39);
+    for (const record of [naming.checkedIn, naming.refused])
+      expect(lasts(into, record, [])).toBe(90);
+    expect(
+      lasts(
+        [
+          [talk("a"), 1],
+          [closing("a"), 9],
+        ],
+        { type: "duplicate" },
+        [],
+      ),
+    ).toBe(90);
+  });
+
   it("holds a pending agreement, and one it can't show the end of", () => {
     const agreement = "urn:test:agreement";
     const transition = (status: string): Row => [
@@ -320,11 +548,94 @@ describe("the period of an entry", () => {
     expect(held([closed("one", "urn:test:another-forum")])).toEqual([3]);
     expect(held([closed("one")])).toEqual([]);
     expect(held([closed("one"), filed("one", 1, 2)])).toEqual([2]);
+    // Ranges can overlap, and closing one claim leaves the other.
+    expect(held([filed("two", 1, 4), filed("three", 5, 6)])).toEqual([2, 3, 4, 6]);
+    expect(held([filed("two", 1, 4), closed("one")])).toEqual([2, 3, 4]);
     // Bounds that can't be read hold everything up to the filing.
     expect(held([[{ type: "record-range-filed", case: "x", forum: "f" }, 3]])).toEqual([
       1, 2, 3, 4, 5, 6,
     ]);
   });
+
+  it("lets go of a filing that was not made, and of no other", () => {
+    const filed = (activity: string | undefined): Row => [
+      {
+        type: "record-range-filed",
+        case: "urn:test:case",
+        forum: "urn:test:forum",
+        ...(activity ? { activity } : {}),
+        from: 1,
+        through: 2,
+      },
+      3,
+    ];
+    const released = (change: Record<string, unknown> = {}): Row => [
+      {
+        type: "record-range-released",
+        case: "urn:test:case",
+        forum: "urn:test:forum",
+        activity: "urn:test:one",
+        ...change,
+      },
+      4,
+    ];
+    const held = (rows: Row[]) => periodsOf([[talk("a"), 1], ...rows])[1]?.heldBy;
+    expect(held([filed("urn:test:one"), released()])).toBeUndefined();
+    expect(held([filed("urn:test:one"), filed("urn:test:one"), released()])).toBeUndefined();
+    for (const rows of [
+      [filed("urn:test:one"), filed("urn:test:two"), released()],
+      [filed("urn:test:one"), released({ case: "urn:test:another" })],
+      [filed("urn:test:one"), released({ forum: "urn:test:another" })],
+      [filed("urn:test:one"), released({ activity: "urn:test:two" })],
+      [filed(undefined), released({ activity: undefined })],
+      [released(), filed("urn:test:one")],
+      [filed("urn:test:one"), [{ type: "outcome", activity: "urn:test:one" }, 4]] as Row[],
+    ])
+      expect(held(rows)).toBe("open-claim");
+  });
+
+  it("takes time close to linear in the size of the record", () => {
+    // The earlier rules took minutes and gigabytes here: a loop over agreements for each entry,
+    // and a set of the running conversations for each entry that names none.
+    const many = 20_000;
+    const digest = (name: string, i: number) => digestOf([name, i]);
+    const rows: Record<string, unknown>[] = [];
+    const each = (record: (i: number) => Record<string, unknown>) => {
+      for (let i = 0; i < many; i++) rows.push(record(i));
+    };
+    each((i) => talk(`${i}`, { digest: digest("message", i) }));
+    each((i) => ({
+      type: "agreement",
+      id: `urn:test:agreement:${i}`,
+      conversation: conversation(`${i}`),
+      termsDigest: digest("terms", i % 5),
+    }));
+    each(() => ({ type: "rejection", reason: "bad-signature" }));
+    each((i) => ({ type: "outcome", activity: `urn:test:activity:${i}` }));
+    each((i) => ({ type: "payment-receipt-recorded", agreement: digest("terms", i % 5) }));
+    each((i) => ({
+      type: "record-range-filed",
+      case: `urn:test:case:${i}`,
+      forum: "urn:test:forum",
+      from: i,
+      through: i + many,
+    }));
+    each((i) => ({
+      type: "forum-claim-closed",
+      case: `urn:test:case:${i}`,
+      forum: "urn:test:forum",
+    }));
+    each((i) => ({ type: "agreement-ended", agreement: `urn:test:agreement:${i}` }));
+    const entries = rows.map((record, index): LedgerEntry => {
+      const seq = index + 1;
+      return { seq, at: day(1), prev: "", hash: "", record: record as LedgerRecord };
+    });
+    const start = performance.now();
+    const periods = recordPeriods(entries, policy);
+    expect(performance.now() - start).toBeLessThan(20_000);
+    expect(periods).toHaveLength(8 * many);
+    expect(periods.every(({ ends, heldBy }) => !heldBy && ends === START + 31 * DAY)).toBe(true);
+  }, 60_000);
 });
 
 const makers = {
@@ -500,8 +811,145 @@ describe.each(Object.entries(makers))("removal from a %s ledger", (_name, make) 
     ]);
   });
 
-  it("needs a policy, and the statement in force", () => {
+  it("keeps the receipts of an earlier kept point that a remaining range still relies on", () => {
+    // It names a range from entry 2 through entry 9.
+    const receipt = `e30.${Buffer.from(
+      JSON.stringify({ seq: 9, hash: digestOf("ninth"), interval: { from: { seq: 2 } } }),
+    ).toString("base64url")}.c2ln`;
+    const { ledger } = kept([
+      [{ type: "witness-receipt-held", receipt }, 1],
+      [closing("a"), 1],
+      ...rows.slice(2, 8),
+    ]);
+    const receiptsAfter = (days: number, through: number) => {
+      const removal = required(ledger.prepareRemoval(day(days)));
+      expect(removal.through.seq).toBe(through);
+      removal.remove();
+      return keptPoint(ledger.entries())?.witnessReceipts;
+    };
+    expect(receiptsAfter(31, 3)).toEqual([receipt]);
+    // The entry that held it is gone, and the kept point is what still has it.
+    expect(receiptsAfter(32, 6)).toEqual([receipt]);
+  });
+
+  it("removes once, however often it is asked to", () => {
+    const { ledger } = kept();
+    const removal = required(ledger.prepareRemoval(day(41)));
+    removal.remove();
+    const rest = structuredClone(ledger.entries());
+    removal.remove();
+    expect(ledger.entries()).toEqual(rest);
+    expect(verifyLedger(rest).ok).toBe(true);
+  });
+
+  it("removes under the policy its record states when opened without one", () => {
     const { ledger } = fill(make(), rows);
+    expect(ledger.statesRecordPolicy()).toBe(true);
+    expect(ledger.prepareRemoval(day(30))).toBeUndefined();
+    required(ledger.prepareRemoval(day(41))).remove();
+    expect(keptPoint(ledger.entries())?.point.seq).toBe(9);
+    expect(verifyLedger(ledger.entries()).ok).toBe(true);
+  });
+
+  it("keeps the period of a policy that only the kept point still shows", () => {
+    // The statement with the long period is removed, and entries it was in force for remain.
+    const long = activation(buildRecordPolicy({ period: "P90D" }), "long");
+    const ledger = make();
+    ledger.append(long.record, day(0), long.digest);
+    for (const [record, days] of [
+      [talk("a"), 0],
+      [talk("a"), 0],
+      [talk("b"), 50],
+      [talk("b"), 50],
+      [talk("b"), 50],
+      [talk("c"), 60],
+    ] as Row[])
+      ledger.append(record, day(days), long.digest);
+    ledger.keepByPolicy(policy);
+    const first = required(ledger.prepareRemoval(day(90)));
+    expect(first.through.seq).toBe(3);
+    first.remove();
+    expect(ledger.entries().some(({ record }) => record.type === "implementation-statement")).toBe(
+      false,
+    );
+    expect(ledger.prepareRemoval(day(139))).toBeUndefined();
+    expect(required(ledger.prepareRemoval(day(140))).through.seq).toBe(6);
+  });
+
+  it("lets a later entry name an agreement whose own entries were removed", () => {
+    const termsDigest = digestOf("terms");
+    const agreement = "urn:test:agreement";
+    const a = conversation("a");
+    const { ledger } = kept([
+      [{ type: "agreement", id: agreement, conversation: a, termsDigest }, 1],
+      [{ type: "agreement-ended", agreement, conversation: a }, 5],
+      [closing("a"), 5],
+      [{ type: "payment-receipt-recorded", agreement: termsDigest }, 34],
+      [{ type: "item-received", agreement }, 34],
+      [talk("b"), 34],
+    ]);
+    const first = required(ledger.prepareRemoval(day(40)));
+    expect(first.through.seq).toBe(3);
+    first.remove();
+    const [checkpoint] = ledger
+      .entries()
+      .filter(({ record }) => record.type === "ledger-checkpoint");
+    expect(checkpoint?.record.endedAgreements).toEqual({
+      [termsDigest]: day(5),
+      [agreement]: day(5),
+    });
+    expect(ledger.prepareRemoval(day(63))).toBeUndefined();
+    const second = required(ledger.prepareRemoval(day(64)));
+    expect(second.through.seq).toBe(6);
+    second.remove();
+    // Nothing left names it, so the next kept point doesn't either.
+    expect(
+      ledger.entries().findLast(({ record }) => record.type === "ledger-checkpoint")?.record,
+    ).not.toHaveProperty("endedAgreements");
+    // An altered end is noticed, since the checkpoint is an entry like any other.
+    const forged = structuredClone(ledger.entries()) as LedgerEntry[];
+    const target = required(forged.find(({ record }) => record.type === "ledger-checkpoint"));
+    (target.record as Record<string, unknown>).endedAgreements = { [agreement]: day(1) };
+    expect(verifyLedger(forged).ok).toBe(false);
+  });
+
+  it("finds the terms of an agreement whose formation was removed before its end", () => {
+    const termsDigest = digestOf("terms");
+    const agreement = "urn:test:agreement";
+    const a = conversation("a");
+    const { ledger } = kept([
+      [{ type: "agreement", id: agreement, conversation: a, termsDigest }, 1],
+      [talk("a"), 1],
+      [{ type: "agreement-ended", agreement, conversation: a }, 5],
+      [closing("a"), 5],
+      [{ type: "payment-receipt-recorded", agreement: termsDigest }, 6],
+    ]);
+    required(ledger.prepareRemoval(day(35))).remove();
+    expect(ledger.entries()[0]?.record.type).toBe("agreement-ended");
+    expect(recordPeriods(ledger.entries(), policy)[2]?.heldBy).toBe("agreement");
+    expect(
+      recordPeriods(ledger.entries(), policy, {
+        checkpoint: required(prefixCheckpoint(ledger.entries())),
+      })[2],
+    ).toEqual({ seq: 6, ends: START + 36 * DAY });
+  });
+
+  it("removes nothing when a time in the record can't be read, or is later than now", () => {
+    for (const at of ["not a time", day(500)]) {
+      const { ledger, digest } = kept();
+      // A file ledger refuses to write a time that can't be read.
+      if (at === "not a time" && ledger instanceof FileLedger) continue;
+      ledger.append({ type: "recovery" }, at, digest);
+      expect(ledger.prepareRemoval(day(400))).toBeUndefined();
+      expect(ledger.entries()[0]?.seq).toBe(1);
+    }
+  });
+
+  it("needs a policy, and the statement in force", () => {
+    const { ledger } = fill(make(), rows, null);
+    expect(ledger.statesRecordPolicy()).toBe(false);
+    expect(() => ledger.prepareRemoval(day(400))).toThrow("not kept under a record policy");
+    expect(() => ledger.keepByPolicy({ ...policy, period: "P1D" })).toThrow("at least 30 days");
     expect(() => ledger.prepareRemoval(day(400))).toThrow("not kept under a record policy");
     ledger.keepByPolicy(policy);
     expect(() => ledger.prepareRemoval(day(400), digestOf("another"))).toThrow(
@@ -550,11 +998,54 @@ describe("an altered kept point", () => {
       [{ implementation: { seq: 1 } }, "invalid checkpointed implementation activation"],
       [{ lastPrunedHash: digestOf("x") }, "missing prefix without a checkpoint"],
     ] as const) {
-      // A writer that seals its own false kept point still can't make it agree with the rest.
+      // The writer seals each of these itself. The chain check catches a kept point whose own
+      // parts disagree, and nothing more: the next test shows what it can't catch.
       const forged = new MemoryLedger();
       const entry = forged.append({ ...checkpoint.record, ...change }, day(41), first?.statement);
       expect(verifyLedger([required(first), entry])).toMatchObject({ ok: false, problem });
     }
+  });
+
+  it("does not show that the period was kept, or who signed the kept activation", () => {
+    // A writer can delete at once and seal a kept point to match, with an activation that
+    // nobody signed. That needs the signature check of AC-14 and an earlier witness receipt.
+    const { ledger, digest } = fill(new MemoryLedger(), [
+      [talk("a"), 0],
+      [talk("a"), 0],
+    ]);
+    const [first, , last] = ledger.entries();
+    ledger.append(
+      {
+        type: "ledger-checkpoint",
+        prunedSegments: ["segment-1"],
+        lastPrunedSeq: 2,
+        lastPrunedHash: required(last).prev,
+        note: "entries removed at the end of their period under the record policy",
+        implementation: first,
+        statement: digest,
+        witnessReceipts: [],
+      } as unknown as LedgerRecord,
+      day(0),
+    );
+    expect(verifyLedger(ledger.entries().slice(2))).toMatchObject({ ok: true });
+  });
+
+  it("is the last one written when two name the same point", () => {
+    const { ledger, digest } = fill(new MemoryLedger({ segmentMaxEntries: 3 }), [
+      [talk("a"), 1],
+      [closing("a"), 1],
+      [talk("b"), 40],
+    ]);
+    ledger.keepByPolicy(policy);
+    // Interrupted before anything was deleted.
+    required(ledger.prepareRemoval(day(40), digest));
+    const boundary = required(ledger.entries()[2]);
+    const receipt = `e30.${Buffer.from(
+      JSON.stringify({ seq: boundary.seq, hash: boundary.hash }),
+    ).toString("base64url")}.c2ln`;
+    ledger.append({ type: "witness-receipt-held", receipt } as LedgerRecord, day(40), digest);
+    required(ledger.prepareRemoval(day(40), digest)).remove();
+    expect(keptPoint(ledger.entries())?.witnessReceipts).toEqual([receipt]);
   });
 
   it("fails when an entry is missing from the middle", () => {
@@ -584,6 +1075,30 @@ describe("an altered kept point", () => {
   });
 });
 
+describe("the segments that may be removed", () => {
+  const { ledger } = fill(new MemoryLedger(), [
+    [talk("a"), 1],
+    [talk("b"), 1],
+    [talk("c"), 1],
+  ]);
+  const entries = ledger.entries();
+  const point = (index: number) => {
+    const { seq, hash } = required(entries[index]);
+    return { seq, hash };
+  };
+
+  it("end at points that are on the chain", () => {
+    const expired = (boundaries: LedgerHead[]) =>
+      expiredSegments(entries, boundaries, policy, day(400));
+    expect(expired([point(0), point(2)])).toEqual([point(0), point(2)]);
+    expect(expired([{ ...point(0), hash: point(1).hash }, point(2)])).toEqual([]);
+    expect(expired([point(0), { ...point(2), hash: point(1).hash }])).toEqual([point(0)]);
+    expect(expired([{ ...point(3), seq: 99 }])).toEqual([]);
+    // A segment holds at least one entry.
+    expect(expired([point(0), point(0), point(2)])).toEqual([point(0)]);
+  });
+});
+
 describe("a file ledger whose agent published a policy", () => {
   const many: Row[] = Array.from({ length: 12 }, (_, i) => [talk(`c${i}`), i * 100]);
   const bounds = { segmentMaxEntries: 2, maxSegments: 1 };
@@ -594,9 +1109,44 @@ describe("a file ledger whose agent published a policy", () => {
     expect(withPolicy.ledger.segments()).toHaveLength(6);
     const configured = new FileLedger(ledgerPath(), bounds);
     configured.keepByPolicy(policy);
-    fill(configured, many, undefined);
+    fill(configured, many, null);
     expect(configured.entries()).toHaveLength(13);
     expect(configured.preparePruning(day(5000))).toBeUndefined();
+  });
+
+  it("is not read again for each entry when opened without the policy", () => {
+    const path = ledgerPath();
+    fill(new FileLedger(path, bounds), many);
+    const reopened = new FileLedger(path, bounds);
+    const reads = vi.spyOn(reopened, "entries");
+    for (let i = 0; i < 20; i++) reopened.append(talk("late"), day(5000));
+    for (let i = 0; i < 20; i++) expect(reopened.preparePruning(day(5000))).toBeUndefined();
+    expect(reads.mock.calls.length).toBeLessThanOrEqual(1);
+    expect(reopened.entries()[0]?.seq).toBe(1);
+  });
+
+  it("is not pruned by count when only the kept point still shows the policy", () => {
+    const path = ledgerPath();
+    const { ledger } = fill(new FileLedger(path, bounds), many.slice(0, 2));
+    required(ledger.prepareRemoval(day(130))).remove();
+    expect(ledger.entries().some(({ record }) => record.type === "implementation-statement")).toBe(
+      false,
+    );
+    const reopened = new FileLedger(path, bounds);
+    const [first] = reopened.entries();
+    for (let i = 0; i < 10; i++) reopened.append(talk("late"), day(130));
+    expect(reopened.segments().length).toBeGreaterThan(bounds.maxSegments);
+    expect(reopened.entries()[0]).toEqual(first);
+  });
+
+  it("notices a policy published after it was opened", () => {
+    const path = ledgerPath();
+    fill(new FileLedger(path, { segmentMaxEntries: 2, maxSegments: 50 }), many, null);
+    const ledger = new FileLedger(path, { segmentMaxEntries: 2, maxSegments: 7 });
+    const { record, digest } = activation(policy, "2");
+    ledger.append(record, day(1200), digest);
+    for (let i = 0; i < 10; i++) ledger.append(talk("late"), day(1201), digest);
+    expect(ledger.entries()[0]?.seq).toBe(1);
   });
 
   it("still prunes by count, with the same checkpoint, when no policy was published", () => {

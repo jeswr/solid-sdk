@@ -215,6 +215,7 @@ awp:RecordCheckpointShape a sh:NodeShape;
     sh:property [ sh:path awp:checkpointNote; sh:name "checkpointNote"; sh:maxCount 1; sh:minCount 1; sh:datatype xsd:string ];
     sh:property [ sh:path ans:keptStatement; sh:name "statement"; sh:maxCount 1; sh:datatype xsd:string ];
     sh:property [ sh:path ans:keptWitnessReceipts; sh:name "witnessReceipts"; sh:maxCount 1; sh:node awp:StoreOrderedValuesShape ];
+    sh:property [ sh:path ans:keptAgreementEnds; sh:name "endedAgreements"; sh:maxCount 1; sh:node awp:StoreNamedValuesShape ];
     sh:property [ sh:path awp:recordFieldOrder; sh:name "recordFieldOrder"; sh:maxCount 1; sh:node awp:StoreOrderedValuesShape ].
 
 awp:UntypedRecordShape a sh:NodeShape;
@@ -753,6 +754,7 @@ ans:RecordRangeFiledShape a sh:NodeShape;
     sh:name "RecordRangeFiled";
     sh:property [ sh:path ans:forumCase; sh:minCount 1; sh:maxCount 1; sh:nodeKind sh:IRI ];
     sh:property [ sh:path ans:forum; sh:minCount 1; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path ans:filingActivity; sh:minCount 1; sh:maxCount 1; sh:nodeKind sh:IRI ];
     sh:property [ sh:path awp:conversation; sh:minCount 1; sh:maxCount 1; sh:nodeKind sh:IRI ];
     sh:property [ sh:path ans:rangeFrom; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:integer; sh:minInclusive 0 ];
     sh:property [ sh:path ans:rangeThrough; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:integer; sh:minInclusive 0 ];
@@ -769,11 +771,20 @@ ans:ForumClaimClosedShape a sh:NodeShape;
     sh:property [ sh:path awp:at; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:dateTime ];
     sh:property [ sh:path awp:recordFieldOrder; sh:maxCount 1; sh:node awp:StoreOrderedValuesShape ].
 
+ans:RecordRangeReleasedShape a sh:NodeShape;
+    sh:targetClass ans:RecordRangeReleased;
+    sh:name "RecordRangeReleased";
+    sh:property [ sh:path ans:forumCase; sh:minCount 1; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path ans:forum; sh:minCount 1; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path ans:filingActivity; sh:minCount 1; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:at; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:dateTime ];
+    sh:property [ sh:path awp:recordFieldOrder; sh:maxCount 1; sh:node awp:StoreOrderedValuesShape ].
+
 ans:AgreementEndedShape a sh:NodeShape;
     sh:targetClass ans:AgreementEnded;
     sh:name "AgreementEnded";
     sh:property [ sh:path awp:agreement; sh:minCount 1; sh:maxCount 1; sh:nodeKind sh:IRI ];
-    sh:property [ sh:path awp:conversation; sh:minCount 1; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:conversation; sh:maxCount 1; sh:nodeKind sh:IRI ];
     sh:property [ sh:path ans:agreementEndCondition; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:string ];
     sh:property [ sh:path ans:agreementEndedAt; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:dateTime ];
     sh:property [ sh:path awp:at; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:dateTime ];

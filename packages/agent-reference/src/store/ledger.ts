@@ -33,9 +33,11 @@ import { DataFactory } from "n3";
 import { digestOf } from "../core/canonical.js";
 import {
   activationStatesRecordPolicy,
+  agreementEndsForKeptPoints,
   expiredSegments,
   type RecordPolicy,
   receiptsForKeptPoint,
+  recordPolicySchema,
 } from "../mechanisms/record-policy.js";
 import { recordEntryDataset, recordEntryFrom, recordGraphIri } from "../model/store/record.js";
 import {
@@ -132,9 +134,12 @@ export interface EvidenceLedger {
   preparePruning?(at: string, statement?: string): (() => void) | undefined;
   /** Keep every entry for its stated period. Turns count-based pruning off for good. */
   keepByPolicy?(policy: RecordPolicy): void;
+  /** Whether a statement in the record publishes a record policy. It binds every later writer. */
+  statesRecordPolicy?(): boolean;
   /**
-   * Under `keepByPolicy`, write a checkpoint for each segment at the oldest end whose
-   * entries have all ended their period and are not held. Undefined when there is none.
+   * Under `keepByPolicy`, or a policy the record states, write a checkpoint for each segment at
+   * the oldest end whose entries have all ended their period and are not held. Undefined when
+   * there is none.
    */
   prepareRemoval?(at: string, statement?: string): RecordRemoval | undefined;
   readonly requiresTrustedCheckpoint?: boolean;
@@ -237,7 +242,7 @@ export interface MemoryLedgerOptions {
 function plannedRemoval(
   entries: readonly LedgerEntry[],
   boundaries: readonly { readonly point: LedgerHead; readonly name: string }[],
-  policy: RecordPolicy,
+  policy: RecordPolicy | undefined,
   at: string,
 ) {
   const check = verifyLedger(entries);
@@ -249,8 +254,9 @@ function plannedRemoval(
     boundaries.map(({ point }) => point),
     policy,
     at,
-    activation,
+    { ...(checkpoint ? { checkpoint } : {}), ...(activation ? { activation } : {}) },
   );
+  const agreementEnds = agreementEndsForKeptPoints(entries, expired, checkpoint);
   const earlier = checkpoint?.record.witnessReceipts;
   const receipts = [
     ...(Array.isArray(earlier) ? earlier : []),
@@ -272,6 +278,9 @@ function plannedRemoval(
       note: "entries removed at the end of their period under the record policy",
       ...(activation ? { implementation: activation, statement: activation.statement } : {}),
       witnessReceipts: receiptsForKeptPoint(receipts, point),
+      ...(Object.keys(agreementEnds[segment]!).length
+        ? { endedAgreements: agreementEnds[segment]! }
+        : {}),
     };
     return { point, record };
   });
@@ -284,6 +293,7 @@ export class MemoryLedger implements EvidenceLedger {
   private tip: LedgerHead = { seq: 0, hash: GENESIS };
   #reloaded = false;
   #policy?: RecordPolicy;
+  #statesPolicy = false;
   readonly #segmentMaxEntries: number;
 
   /** Entries are held as one list; a segment is each run of `segmentMaxEntries` of them. */
@@ -302,6 +312,7 @@ export class MemoryLedger implements EvidenceLedger {
     const ledger = new MemoryLedger(options);
     ledger.#reloaded = true;
     for (const entry of saved) ledger.list.push(entry);
+    ledger.#statesPolicy = statesRecordPolicy(saved);
     const last = saved.at(-1);
     if (last) ledger.tip = { seq: last.seq, hash: last.hash };
     ledger.committed = last ? last.recordDigest !== undefined : (options.rangeCommitments ?? false);
@@ -335,6 +346,7 @@ export class MemoryLedger implements EvidenceLedger {
       statement,
     );
     this.list.push(entry);
+    this.#statesPolicy ||= activationStatesRecordPolicy(entry);
     this.tip = { seq: entry.seq, hash: entry.hash };
     return entry;
   }
@@ -344,11 +356,16 @@ export class MemoryLedger implements EvidenceLedger {
   }
 
   keepByPolicy(policy: RecordPolicy): void {
-    this.#policy = policy;
+    this.#policy = recordPolicySchema.parse(policy);
+  }
+
+  statesRecordPolicy(): boolean {
+    return this.#statesPolicy;
   }
 
   prepareRemoval(at: string, statement = this.list.at(-1)?.statement): RecordRemoval | undefined {
-    if (!this.#policy) throw new Error("This ledger is not kept under a record policy");
+    if (!this.#policy && !this.#statesPolicy)
+      throw new Error("This ledger is not kept under a record policy");
     const tail = this.list.at(-1);
     if (!tail) return undefined;
     if (statement !== tail.statement)
@@ -658,6 +675,8 @@ export class FileLedger implements EvidenceLedger {
   private currentFormat?: SegmentFormat;
   private incompleteTail: boolean;
   private policy?: RecordPolicy;
+  /** Whether the record states a policy. Undefined until something needs to know. */
+  private policyStated?: boolean;
 
   constructor(
     private readonly path: string,
@@ -675,6 +694,7 @@ export class FileLedger implements EvidenceLedger {
     if (tail) this.last = { seq: tail.seq, hash: tail.hash };
     this.committed = tail?.recordDigest !== undefined;
     this.statement = tail?.statement;
+    if (!tail) this.policyStated = false;
   }
 
   enableRangeCommitments(): void {
@@ -753,6 +773,7 @@ export class FileLedger implements EvidenceLedger {
     const tail = prefix.at(-1);
     this.last = tail && { seq: tail.seq, hash: tail.hash };
     this.incompleteTail = false;
+    this.policyStated = statesRecordPolicy(prefix);
     this.committed ||= tail?.recordDigest !== undefined;
     this.statement = tail?.statement;
   }
@@ -766,7 +787,7 @@ export class FileLedger implements EvidenceLedger {
     dropped: readonly LedgerEntry[],
   ): void {
     const [first] = dropped;
-    if (!first || !(this.policy || statesRecordPolicy(prefix))) return;
+    if (!first || !(this.policy || statesRecordPolicy([...prefix, ...dropped]))) return;
     const path = `${this.path}.uncommitted-${String(first.seq).padStart(6, "0")}-${digestOf(dropped).slice(8, 24)}`;
     // The name binds the content: a copy left by an interrupted recovery is this one.
     if (existsSync(path)) return;
@@ -802,6 +823,7 @@ export class FileLedger implements EvidenceLedger {
     if (!existed) fsyncDir(dirname(this.path));
     this.last = { seq: entry.seq, hash: entry.hash };
     this.statement = entry.statement;
+    if (activationStatesRecordPolicy(entry)) this.policyStated = true;
     this.currentFormat = format;
     this.currentCount++;
   }
@@ -840,12 +862,19 @@ export class FileLedger implements EvidenceLedger {
   }
 
   keepByPolicy(policy: RecordPolicy): void {
-    this.policy = policy;
+    this.policy = recordPolicySchema.parse(policy);
     this.pruningDeferred = true;
   }
 
+  /** Reads the record at most once: a later activation is noticed when it is written. */
+  statesRecordPolicy(): boolean {
+    this.policyStated ??= statesRecordPolicy(this.entries());
+    return this.policyStated;
+  }
+
   prepareRemoval(at: string, statement = this.statement): RecordRemoval | undefined {
-    if (!this.policy) throw new Error("This ledger is not kept under a record policy");
+    if (!this.policy && !this.statesRecordPolicy())
+      throw new Error("This ledger is not kept under a record policy");
     if (this.incompleteTail) throw new Error("Cannot append to an incomplete ledger segment");
     if (statement !== this.statement)
       throw new Error("Cannot checkpoint a statement outside its activation interval");
@@ -877,7 +906,8 @@ export class FileLedger implements EvidenceLedger {
   }
 
   preparePruning(at: string, statement = this.statement): (() => void) | undefined {
-    if (this.policy) return undefined;
+    // A writer opened without the policy still can't break the period the agent published.
+    if (this.policy || this.policyStated) return undefined;
     const archived = this.segments();
     const excess = archived.length - this.bounds.maxSegments;
     if (excess <= 0) return undefined;
@@ -888,8 +918,8 @@ export class FileLedger implements EvidenceLedger {
     const entries = this.entries();
     const check = verifyLedger(entries);
     if (!check.ok) throw new Error(`Cannot prune the evidence ledger: ${check.problem}`);
-    // A writer opened without the policy still can't break the period the agent published.
-    if (statesRecordPolicy(entries)) return undefined;
+    this.policyStated ??= statesRecordPolicy(entries);
+    if (this.policyStated) return undefined;
     let activation = checkpointedImplementation(entries);
     let index = 0;
     // Every possible retained prefix needs a checkpoint if deletion is interrupted.
@@ -960,10 +990,13 @@ function implementationContinuityProblem(
   if (entry.statement !== statement) return "implementation statement is not in force";
 }
 
-function prefixCheckpoint(entries: readonly LedgerEntry[]): LedgerEntry | undefined {
+/** The checkpoint that states the point the retained entries follow. */
+export function prefixCheckpoint(entries: readonly LedgerEntry[]): LedgerEntry | undefined {
   const first = entries[0];
   if (!first || first.seq === 1) return undefined;
-  return entries.find(
+  // An interrupted removal leaves a checkpoint for a point that a later one names again. The
+  // later one was written from everything the record held by then.
+  return entries.findLast(
     (entry) =>
       entry?.record?.type === "ledger-checkpoint" &&
       entry.record.producer !== "core" &&

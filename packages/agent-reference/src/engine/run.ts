@@ -3209,6 +3209,11 @@ async function runPath(
                     params.operation === "submit"
                       ? await required(forum).submit(String(params.request))
                       : await required(forum).answer(String(params.request));
+                  if ("noClaim" in result && "reason" in result)
+                    return {
+                      conclusion: "not-executed" as const,
+                      reason: `the forum took no claim: ${result.reason}`,
+                    };
                   return {
                     conclusion: "completed" as const,
                     observed: JSON.parse(JSON.stringify(result)) as JsonObject,

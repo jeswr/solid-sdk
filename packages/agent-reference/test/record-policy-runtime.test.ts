@@ -6,11 +6,18 @@ import { tmpdir } from "os";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join } from "path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { digestOf } from "../src/core/canonical.js";
+import { factProvenance } from "../src/gates/common.js";
+import { recordPeriods } from "../src/mechanisms/record-policy.js";
 import { signStatement } from "../src/mechanisms/statements.js";
+import { CONFIG_ED25519 } from "../src/profile/configurations.js";
 import type { AgentRuntime, AgentRuntimeOptions } from "../src/runtime/agent.js";
+import type { EffectAdapter, HandlerContext } from "../src/runtime/operations.js";
+import { craftSigned } from "../src/scenarios/common.js";
 import {
   type EvidenceLedger,
   FileLedger,
+  type FileLedgerOptions,
   keptPoint,
   type LedgerHead,
   MemoryLedger,
@@ -19,9 +26,16 @@ import {
 } from "../src/store/ledger.js";
 import { MemoryStateStore } from "../src/store/state.js";
 import { decodeCompactPayload } from "../src/wire/inspect.js";
-import { controlsFixture, principal, required, sender } from "./helpers/runtime-controls.js";
+import {
+  controlsFixture,
+  operation,
+  principal,
+  required,
+  sender,
+} from "./helpers/runtime-controls.js";
 
 const DAY = 86_400_000;
+const START = "2026-11-13T09:00:00.000Z";
 const RECEIPT = "awp-record-anchor+jws";
 const recordPolicy = { period: "P30D" };
 
@@ -30,11 +44,11 @@ afterEach(() => {
   vi.restoreAllMocks();
   for (const path of directories.splice(0)) rmSync(path, { recursive: true, force: true });
 });
-function fileLedger() {
+function fileLedger(bounds: FileLedgerOptions = { segmentMaxEntries: 4 }) {
   const directory = mkdtempSync(join(tmpdir(), "record-policy-runtime-"));
   directories.push(directory);
   const path = join(directory, "evidence.ledger");
-  return () => new FileLedger(path, { segmentMaxEntries: 4 });
+  return () => new FileLedger(path, bounds);
 }
 
 async function kept(
@@ -321,10 +335,291 @@ describe("a held witness receipt", () => {
 describe("the end of an agreement", () => {
   it("is recorded only for an agreement in the record, with its condition", async () => {
     const { runtime, ledger } = await kept();
-    const before = ledger.entries().length;
-    await expect(runtime.recordAgreementEnded("urn:agreement:other", "expiry")).rejects.toThrow(
-      "No such agreement",
+    const agreement = "urn:agreement:one";
+    const conversation = "urn:conversation:one";
+    ledger.append(
+      { type: "agreement", id: agreement, conversation, termsDigest: digestOf("terms") },
+      START,
     );
+    const before = ledger.entries().length;
+    for (const [name, condition, problem] of [
+      ["urn:agreement:other", "expiry", "No such agreement"],
+      [agreement, "", "Expected the condition"],
+      [agreement, "  ", "Expected the condition"],
+      [digestOf("terms"), "expiry", `by its id: ${agreement}`],
+    ] as const)
+      await expect(runtime.recordAgreementEnded(name, condition)).rejects.toThrow(problem);
     expect(ledger.entries().length).toBe(before);
+    expect(runtime.agreementsHoldingRecord()).toEqual([{ agreement, formed: true }]);
+    await runtime.recordAgreementEnded(agreement, "expiry");
+    expect(ledger.entries().at(-1)?.record).toMatchObject({ agreement, conversation });
+    expect(runtime.agreementsHoldingRecord()).toEqual([]);
+  });
+
+  it("can be recorded for one the record only refers to", async () => {
+    const f = await kept(fileLedger()());
+    const agreement = digestOf("terms agreed elsewhere");
+    f.ledger.append({ type: "payment-receipt-recorded", agreement, order: "urn:order:1" }, START);
+    f.advance(400 * DAY);
+    // The payment is in the segment still being written, so more has to follow it.
+    await f.start(f.runtime);
+    const held = await f.runtime.removeExpiredRecord();
+    expect(held.through?.seq ?? 0).toBeLessThan(
+      required(f.ledger.entries().find(({ record }) => record.agreement === agreement)).seq,
+    );
+    expect(f.runtime.agreementsHoldingRecord()).toEqual([{ agreement, formed: false }]);
+    await f.runtime.recordAgreementEnded(agreement, "The payment it covers was made.");
+    expect(f.ledger.entries().at(-1)?.record).not.toHaveProperty("conversation");
+    f.advance(30 * DAY);
+    await f.runtime.removeExpiredRecord();
+    expect(
+      f.ledger.entries().some(({ record }) => record.type === "payment-receipt-recorded"),
+    ).toBe(false);
+    expect(verifyLedger(f.ledger.entries()).ok).toBe(true);
+  });
+});
+
+describe("identifiers a peer chooses", () => {
+  /**
+   * One exchange under identifiers the peer picked, then another conversation whose last entry
+   * is on day 25. Gives the period of every entry and what each day's removal takes.
+   */
+  async function exchange(
+    chosen: { conversation?: string; id?: string },
+    { closed = false, days = [] as number[] } = {},
+  ) {
+    const f = await controlsFixture();
+    const ledger = new MemoryLedger({ segmentMaxEntries: 1 });
+    const runtime = await f.make({ ledger, recordPolicy });
+    const send = async (index: number, change: Record<string, unknown>, body = {}) => {
+      const message = f.message(index) as Record<string, unknown> & { body: object };
+      const signed = { ...message, ...change, body: { ...message.body, ...body } };
+      return runtime.receive((await craftSigned(f.peer, signed as never)) as never);
+    };
+    // An agreement nobody made is refused, and that closes the conversation.
+    const basis = closed ? { basis: { kind: "agreement", agreement: "urn:agreement:none" } } : {};
+    await send(1, chosen, basis);
+    const first = ledger.entries().length;
+    f.advance(DAY);
+    await send(2, { conversation: Victim });
+    f.advance(24 * DAY);
+    await send(3, { conversation: Victim });
+    const periods = recordPeriods(ledger.entries(), undefined).map(({ ends, heldBy }) => [
+      (ends - Date.parse(START)) / DAY,
+      heldBy,
+    ]);
+    const types = ledger.entries().map(({ record }) => record.type);
+    const removed: number[] = [];
+    let now = 25;
+    for (const at of days) {
+      f.advance((at - now) * DAY);
+      now = at;
+      removed.push((await runtime.removeExpiredRecord()).entries);
+    }
+    return { first, periods, types, removed, total: types.length };
+  }
+  const Victim = "urn:conversation:victim";
+  const names = {
+    "the agent": principal.actor,
+    "the party": principal.party,
+    "the operation": operation.id,
+    "the configuration": CONFIG_ED25519,
+    "the peer itself": sender.actor,
+    "another conversation": Victim,
+    "another message": "urn:msg:catalogue:2",
+  };
+
+  it.each(
+    Object.entries(names),
+  )("can be that of %s without moving another entry", async (what, id) => {
+    for (const closed of [false, true]) {
+      const plain = await exchange({ conversation: "urn:conversation:plain" }, { closed });
+      expect(new Set(plain.periods.slice(plain.first).map(([ends]) => ends))).toEqual(
+        new Set([55]),
+      );
+      const asMessage = await exchange({ conversation: "urn:conversation:plain", id }, { closed });
+      if (what !== "another message") expect(asMessage.periods).toEqual(plain.periods);
+      if (what === "another conversation") continue;
+      const asConversation = await exchange({ conversation: id }, { closed });
+      expect(asConversation.types).toEqual(plain.types);
+      expect(asConversation.periods).toEqual(plain.periods);
+    }
+  });
+
+  it.each([
+    false,
+    true,
+  ])("neither shorten nor stop removal (closed by the agent: %s)", async (closed) => {
+    for (const conversation of ["urn:conversation:plain", ...Object.values(names)]) {
+      if (conversation === Victim) continue;
+      const { first, removed, total } = await exchange(
+        { conversation },
+        { closed, days: [29.9, 31.5, 54.9, 55] },
+      );
+      expect(removed.slice(0, 3)).toEqual([0, first, 0]);
+      // The last entry is in the segment still being written, until the removals above add to it.
+      expect(removed[3]).toBeGreaterThanOrEqual(total - first - 1);
+    }
+  });
+});
+
+describe("the agent's own effects", () => {
+  const adapter: EffectAdapter = {
+    id: "urn:test:adapter",
+    execute: async () => ({ conclusion: "uncertain", reason: "no answer" }),
+    reconcile: async () => ({ conclusion: "completed", observed: {} }),
+  };
+
+  async function acted(extra: Partial<AgentRuntimeOptions>) {
+    const f = await controlsFixture();
+    const ledger = new MemoryLedger({ segmentMaxEntries: 1 });
+    f.onInvoke.mockImplementation(((ctx: HandlerContext) => ({
+      type: "effect",
+      plan: {
+        adapter: adapter.id,
+        key: "urn:test:effect",
+        params: {},
+        intent: { ...f.handler.intentForInvoke?.(ctx as never), effectAdapter: adapter.id },
+        activityType: "urn:test:activity",
+      },
+    })) as never);
+    const runtime = await f.make({ ledger, effects: [adapter], ...extra });
+    await runtime.receive((await f.signed(1)) as never);
+    const effects = () =>
+      ledger
+        .entries()
+        .filter(({ record }) => record.type === "activity" || record.type === "outcome");
+    return { ...f, runtime, ledger, effects };
+  }
+
+  it("say which conversation they belong to, and only under a policy", async () => {
+    const conversation = "urn:conversation:catalogue:1";
+    const withPolicy = await acted({ recordPolicy });
+    expect(withPolicy.effects().map(({ record }) => record)).toMatchObject([
+      { type: "activity", conversation },
+      { type: "outcome", conversation },
+    ]);
+    const without = await acted({});
+    expect(without.effects()).toHaveLength(2);
+    for (const { record } of without.effects()) expect(record).not.toHaveProperty("conversation");
+  });
+
+  it("carry the conversation on when they conclude late", async () => {
+    const f = await acted({ recordPolicy });
+    f.advance(28 * DAY);
+    await f.runtime.recover();
+    expect(f.effects()).toHaveLength(3);
+    f.advance(3 * DAY);
+    await f.start(f.runtime);
+    const first = required(
+      f.ledger.entries().find(({ record }) => record.type === "message-in"),
+    ).seq;
+    expect((await f.runtime.removeExpiredRecord()).entries).toBeLessThan(first);
+    f.advance(28 * DAY);
+    expect((await f.runtime.removeExpiredRecord()).through?.seq).toBeGreaterThan(first);
+  });
+});
+
+describe("a claim's ranges", () => {
+  const range = {
+    type: "record-range-filed",
+    case: "urn:case:one",
+    forum: "urn:forum:one",
+    activity: "urn:activity:one",
+    conversation: "urn:conversation:one",
+    from: 0,
+    through: 2,
+    segment: digestOf("segment"),
+    at: START,
+  };
+  const decision = (source: string, settled: boolean, about = range.case) => {
+    const id = `urn:decision:${source}:${settled}:${about}`;
+    return {
+      id,
+      digest: digestOf(id),
+      kind: "claim" as const,
+      accepted: true,
+      label: "Fictional decision",
+      claimType: "forum.decision",
+      ...factProvenance(source, []),
+      subject: sender.party,
+      statement: { id, case: about, settled },
+    };
+  };
+
+  it("are let go only by the forum they were filed with, for that case, once it is settled", async () => {
+    const { runtime, ledger, advance } = await kept();
+    ledger.append(range, START);
+    const closings = () =>
+      ledger.entries().filter(({ record }) => record.type === "forum-claim-closed").length;
+    const admit = (item: ReturnType<typeof decision>) =>
+      // biome-ignore lint/complexity/useLiteralKeys: stands in for the admitted signed decision
+      runtime["gateMemory"].facts.set(item.id, item as never);
+    for (const item of [
+      decision("urn:forum:two", true),
+      decision(sender.actor, true),
+      decision(sender.party, true),
+      decision(range.forum, true, "urn:case:two"),
+      decision(range.forum, false),
+    ]) {
+      admit(item);
+      await runtime.removeExpiredRecord();
+      expect(closings()).toBe(0);
+    }
+    advance(400 * DAY);
+    expect((await runtime.removeExpiredRecord()).entries).toBe(0);
+    admit(decision(range.forum, true));
+    expect((await runtime.removeExpiredRecord()).entries).toBeGreaterThan(0);
+    expect(closings()).toBe(1);
+  });
+});
+
+describe("an agent opened without the option over a record that states a policy", () => {
+  it("still keeps the record by that policy, and can remove what has expired", async () => {
+    const open = fileLedger();
+    const f = await kept(open());
+    const again = open();
+    const reopened = await f.make({ ledger: again });
+    expect(reopened.description()).not.toHaveProperty("recordPolicy");
+    const before = again.entries().length;
+    f.advance(29 * DAY);
+    expect((await reopened.removeExpiredRecord()).entries).toBe(0);
+    f.advance(2 * DAY);
+    const { entries } = await reopened.removeExpiredRecord();
+    expect(entries).toBeGreaterThan(0);
+    expect(entries).toBeLessThan(before);
+    expect(verifyLedger(again.entries()).ok).toBe(true);
+    expect(open().entries()).toEqual(again.entries());
+  });
+
+  it("does not read the record again for each exchange", async () => {
+    const open = fileLedger({ segmentMaxEntries: 4, maxSegments: 2 });
+    const f = await kept(open());
+    const again = open();
+    const reopened = await f.make({ ledger: again });
+    await f.start(reopened);
+    const reads = vi.spyOn(again, "entries");
+    for (let i = 0; i < 5; i++) await f.start(reopened);
+    expect(again.segments().length).toBeGreaterThan(2);
+    const withPolicy = reads.mock.calls.length;
+
+    const plain = fileLedger({ segmentMaxEntries: 4, maxSegments: 5_000 })();
+    const other = await controlsFixture();
+    const without = await other.make({ ledger: plain });
+    await other.start(without);
+    const plainReads = vi.spyOn(plain, "entries");
+    for (let i = 0; i < 5; i++) await other.start(without);
+    expect(withPolicy).toBeLessThanOrEqual(plainReads.mock.calls.length);
+  });
+
+  it("does not remove from a mirrored record", async () => {
+    const f = await kept();
+    const recordMirror = { flush: async () => true } as unknown as NonNullable<
+      NonNullable<AgentRuntimeOptions["gates"]>["recordMirror"]
+    >;
+    const reopened = await f.make({ ledger: f.ledger, gates: { recordMirror } });
+    f.advance(400 * DAY);
+    await expect(reopened.removeExpiredRecord()).rejects.toThrow("mirrored");
+    expect(f.ledger.entries()[0]?.seq).toBe(1);
   });
 });

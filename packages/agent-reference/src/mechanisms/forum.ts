@@ -694,6 +694,14 @@ export class LocalForum {
       },
     };
   }
+  /** A case id is used once. `noClaim` says that the case is not about the claim submitted. */
+  private caseTaken(current: Case, claim: Case["claim"]) {
+    return {
+      ok: false,
+      reason: "evidence-invalid",
+      ...(digestOf(current.claim) === digestOf(claim) ? {} : { noClaim: true }),
+    };
+  }
   async submit(jws: string) {
     const gateRun = ++this.gateRun;
     const check = await verifyStatement(jws, {
@@ -709,7 +717,7 @@ export class LocalForum {
     const claim = check.payload;
     if (!claim || check.signer?.subject !== claim.actor || check.signer.party !== claim.party) {
       this.check(gateRun, "integrity", "bad-signature");
-      return { ok: false, reason: "bad-signature" };
+      return { ok: false, reason: "bad-signature", noClaim: true };
     }
     this.check(gateRun, "integrity");
     this.check(gateRun, "source");
@@ -724,7 +732,7 @@ export class LocalForum {
       request: "",
     };
     const current = this.cases()[c.id];
-    if (current) return { ok: false, reason: "evidence-invalid" };
+    if (current) return this.caseTaken(current, claim);
     const segment = await this.segment(
       claim.segment,
       claim.party,
@@ -768,7 +776,8 @@ export class LocalForum {
       deadline: c.deadline,
     });
     const cases = this.cases();
-    if (cases[c.id]) return { ok: false, reason: "evidence-invalid" };
+    const opened = cases[c.id];
+    if (opened) return this.caseTaken(opened, claim);
     this.record({
       type: "forum-record-requested",
       case: c.id,
@@ -810,7 +819,7 @@ export class LocalForum {
       answer.request !== c.request
     ) {
       this.check(gateRun, "integrity", "evidence-invalid");
-      return { ok: false, reason: "evidence-invalid" };
+      return { ok: false, reason: "evidence-invalid", ...(c ? {} : { noClaim: true }) };
     }
     if (c.decision) return { ok: false, reason: "expired" };
     if (Date.parse(this.options.now()) > Date.parse(c.deadline)) {

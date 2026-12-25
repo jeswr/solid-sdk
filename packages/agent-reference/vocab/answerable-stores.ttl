@@ -1398,6 +1398,16 @@ ans:keptWitnessReceipts a rdf:Property;
     rdfs:domain awp:RecordCheckpoint;
     rdfs:range schema:ItemList.
 
+ans:keptAgreementEnds a rdf:Property;
+    rdfs:label "Kept agreement ends";
+    rdfs:comment "The end of each agreement that a remaining entry names and whose formation or end was among the entries removed, by the name the entry uses.";
+    rdfs:domain awp:RecordCheckpoint;
+    rdfs:range awp:NamedValueCollection.
+
+ans:RecordRangeReleased a owl:Class;
+    rdfs:label "Record range released";
+    rdfs:comment "A range the agent recorded as filed that no claim stands behind, because the filing was not executed.".
+
 ans:RecordRangeFiled a owl:Class;
     rdfs:label "Record range filed";
     rdfs:comment "A range of the agent's own record that it filed with a forum. The entries in it are held until the forum closes the claim.".
@@ -1423,6 +1433,12 @@ ans:forumCase a rdf:Property;
 ans:forum a rdf:Property;
     rdfs:label "Forum";
     rdfs:comment "The forum a claim is filed with.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range rdfs:Resource.
+
+ans:filingActivity a rdf:Property;
+    rdfs:label "Filing activity";
+    rdfs:comment "The agent's own activity that filed the range.";
     rdfs:domain rdfs:Resource;
     rdfs:range rdfs:Resource.
 

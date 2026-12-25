@@ -450,6 +450,7 @@ const payloads: Readonly<Record<string, PayloadSpec>> = {
       // Written only when entries are removed under a record policy (AC-4a).
       statement: text(ANS + "keptStatement", true),
       witnessReceipts: list(ANS + "keptWitnessReceipts", true),
+      endedAgreements: open(ANS + "keptAgreementEnds", true),
     },
   },
   "record-range-filed": {
@@ -457,6 +458,7 @@ const payloads: Readonly<Record<string, PayloadSpec>> = {
     fields: {
       case: iri(ANS + "forumCase"),
       forum: iri(ANS + "forum"),
+      activity: iri(ANS + "filingActivity"),
       conversation: iri("conversation"),
       from: field("integer", ANS + "rangeFrom"),
       through: field("integer", ANS + "rangeThrough"),
@@ -473,11 +475,21 @@ const payloads: Readonly<Record<string, PayloadSpec>> = {
       at,
     },
   },
+  "record-range-released": {
+    className: ANS + "RecordRangeReleased",
+    fields: {
+      case: iri(ANS + "forumCase"),
+      forum: iri(ANS + "forum"),
+      activity: iri(ANS + "filingActivity"),
+      at,
+    },
+  },
   "agreement-ended": {
     className: ANS + "AgreementEnded",
     fields: {
       agreement: iri("agreement"),
-      conversation: iri("conversation"),
+      // Absent when the record names the agreement but doesn't hold its formation.
+      conversation: iri("conversation", true),
       condition: text(ANS + "agreementEndCondition"),
       endedAt: field("time", ANS + "agreementEndedAt"),
       at,

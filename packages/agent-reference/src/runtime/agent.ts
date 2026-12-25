@@ -236,8 +236,11 @@ import {
 import { type PolicyEngine, solidOdrlEngine } from "../mechanisms/policy-engine.js";
 import { auditReleases } from "../mechanisms/record-audit.js";
 import {
+  agreementsInEffect,
+  agreementsNamedIn,
   buildRecordPolicy,
   durationWords,
+  type FiledRange,
   openFiledRanges,
   type RecordPolicy,
   type RecordPolicyOptions,
@@ -320,6 +323,7 @@ import {
   type LedgerRangeEntry,
   type LedgerRecord,
   legacyApprovalRedaction,
+  prefixCheckpoint,
   verifyLedger,
   verifyLedgerAtHead,
   verifyLedgerEntrySeal,
@@ -749,6 +753,7 @@ export class AgentRuntime {
   private readonly store: StateStore;
   private readonly ledger: EvidenceLedger;
   private readonly recordPolicy?: RecordPolicy;
+  private filedRanges?: readonly FiledRange[];
   private readonly clock: () => Date;
   /** The writer may advance the checkpoint only when it opened at the saved head. */
   private ledgerAuditTrusted: boolean;
@@ -5488,25 +5493,45 @@ export class AgentRuntime {
     });
   }
 
+  /**
+   * Whether the record is kept for a stated period. A policy the record already states binds
+   * an agent that is opened without the option too.
+   */
+  private keepsRecordByPolicy(): boolean {
+    return this.recordPolicy !== undefined || this.ledger.statesRecordPolicy?.() === true;
+  }
+
   private requireRecordPolicy(): void {
-    if (!this.recordPolicy) throw new Error("This agent states no record policy");
+    if (!this.keepsRecordByPolicy()) throw new Error("This agent states no record policy");
+  }
+
+  /** The filed ranges that hold entries, read from the record once and after each change. */
+  private openFiledRanges(): readonly FiledRange[] {
+    this.filedRanges ??= openFiledRanges(this.auditEntries());
+    return this.filedRanges;
+  }
+
+  private recordFiling(record: LedgerEntry["record"]): void {
+    this.record(record);
+    this.filedRanges = undefined;
   }
 
   /**
    * Before a range is filed, record which entries it covers, so that they are held until the
    * forum closes the claim (AC-4a). `recordEvidenceFor` has already verified the request.
    */
-  private recordFiledRange(plan: EffectPlan): void {
-    if (!this.recordPolicy) return;
+  private recordFiledRange(plan: EffectPlan, activity: Iri): void {
+    if (!this.keepsRecordByPolicy()) return;
     const payload = decodeCompactPayload(String(plan.params.request));
     const request = forumClaimSchema.or(forumAnswerSchema).parse(payload);
     const segment = recordSegmentSchema.parse(decodeCompactPayload(request.segment));
     if (!plan.intent.recipient || !segment.terminal)
       throw new Error("A filed range names its forum and its terminal");
-    this.record({
+    this.recordFiling({
       type: "record-range-filed",
       case: request.type === "ForumClaim" ? request.id : request.case,
       forum: plan.intent.recipient,
+      activity,
       conversation: segment.conversation,
       from: segment.anchor?.seq ?? 0,
       through: segment.terminal.seq,
@@ -5516,27 +5541,47 @@ export class AgentRuntime {
   }
 
   /**
+   * Release the ranges an effect filed when its own adapter states that nothing was done:
+   * the forum was not reached, or took no claim. What a peer says about it releases nothing,
+   * and neither does an uncertain outcome.
+   */
+  private releaseUnfiledRanges(effect: EffectState): void {
+    if (!this.effectAdapters.get(effect.adapter)?.releasesRecord || !this.keepsRecordByPolicy())
+      return;
+    const unfiled = new Map(
+      this.openFiledRanges()
+        .filter(({ activity }) => activity === effect.activity)
+        .map((range) => [canonicalJson([range.forum, range.case]), range]),
+    );
+    for (const range of unfiled.values())
+      this.recordFiling({
+        type: "record-range-released",
+        case: range.case,
+        forum: range.forum,
+        activity: effect.activity,
+        at: this.now(),
+      });
+  }
+
+  /**
    * Release the ranges of each claim whose forum has settled it, by its own admitted decision.
    * A decision that says the claim is not settled releases nothing.
    */
   private closeFiledClaims(): void {
-    if (!this.recordPolicy) return;
+    if (!this.keepsRecordByPolicy()) return;
     const decisions = [...this.gateMemory.facts.values()].filter(
       ({ claimType, statement }) => claimType === "forum.decision" && statement?.settled === true,
     );
     if (!decisions.length) return;
     const open = new Map(
-      openFiledRanges(this.auditEntries()).map((range) => [
-        canonicalJson([range.forum, range.case]),
-        range,
-      ]),
+      this.openFiledRanges().map((range) => [canonicalJson([range.forum, range.case]), range]),
     );
     for (const range of open.values()) {
       const decision = decisions.find(
         ({ source, statement }) => source === range.forum && statement?.case === range.case,
       );
       if (decision)
-        this.record({
+        this.recordFiling({
           type: "forum-claim-closed",
           case: range.case,
           forum: range.forum,
@@ -5547,24 +5592,45 @@ export class AgentRuntime {
   }
 
   /**
+   * The agreements that hold entries of the record now, each by the name to end it with.
+   * `formed` is false when entries name the agreement but the record doesn't show its formation,
+   * such as one a payment refers to by the digest of its terms.
+   */
+  agreementsHoldingRecord(): readonly { readonly agreement: string; readonly formed: boolean }[] {
+    this.requireRecordPolicy();
+    const entries = this.auditEntries();
+    return agreementsInEffect(entries, prefixCheckpoint(entries));
+  }
+
+  /**
    * Record that an agreement ended at the time or on the condition its own terms state. The
    * runtime reads no domain terms, so the host says so. Until it does, an agreement counts as
-   * in effect and every entry that concerns it is held.
+   * in effect and every entry that concerns it is held. An agreement the record only refers to
+   * is ended by the name its entries use.
    */
   recordAgreementEnded(agreement: string, condition: string): Promise<void> {
     return this.exclusive(async () => {
       this.requireRecordPolicy();
       this.ensureRecordWritable();
-      const formed = this.auditEntries().find(
+      if (!condition.trim()) throw new Error("Expected the condition that ended the agreement");
+      const entries = this.auditEntries();
+      const formed = entries.find(
         ({ record }) => record.type === "agreement" && record.id === agreement,
       );
-      if (!formed) throw new Error("No such agreement in this agent's record");
-      if (!condition.trim()) throw new Error("Expected the condition that ended the agreement");
+      if (!formed) {
+        const same = entries.flatMap(({ record }) =>
+          record.type === "agreement" && record.termsDigest === agreement ? [record.id] : [],
+        );
+        if (same.length)
+          throw new Error(`End an agreement in this record by its id: ${same.join(", ")}`);
+        if (!entries.some(({ record }) => agreementsNamedIn(record).has(agreement)))
+          throw new Error("No such agreement in this agent's record");
+      }
       const at = this.now();
       const entry = this.record({
         type: "agreement-ended",
         agreement,
-        conversation: formed.record.conversation,
+        ...(formed ? { conversation: formed.record.conversation } : {}),
         condition,
         // The period never starts before the entry that shows the end.
         endedAt: at,
@@ -5634,6 +5700,8 @@ export class AgentRuntime {
     return this.exclusive(async () => {
       this.requireRecordPolicy();
       this.ensureRecordWritable();
+      if (this.options.gates?.recordMirror)
+        throw new Error("Removing entries of a mirrored record is not supported");
       this.closeFiledClaims();
       const removal = this.ledger.prepareRemoval?.(this.now(), this.#implementation.digest);
       this.persist();
@@ -11295,6 +11363,7 @@ export class AgentRuntime {
       effectKey: plan.key,
       actor: this.identity.actor,
       ...(this.identity.party ? { onBehalfOf: this.identity.party } : {}),
+      ...this.effectConversation(planned),
       startedAt: at,
       status: "intended",
     });
@@ -11358,7 +11427,7 @@ export class AgentRuntime {
       startedAt: at,
     };
     if (queryGrant) this.recordDatasetQueryGrant(ownerId, queryGrant);
-    if (adapter.releasesRecord) this.recordFiledRange(plan);
+    if (adapter.releasesRecord) this.recordFiledRange(plan, planned.activity);
     this.state.effects[plan.key] = attempting;
     this.countAction(ownerId);
     this.persist(); // WRITE-AHEAD: the attempt (and everything before it) is durable first
@@ -11401,6 +11470,16 @@ export class AgentRuntime {
   }
 
   /**
+   * The conversation an effect belongs to, for a record kept by policy: the period of the
+   * effect's entries depends on it, and nothing else in them says it.
+   */
+  private effectConversation({ conversation }: EffectState): { conversation?: Iri } {
+    return this.keepsRecordByPolicy() && this.state.conversations[conversation]
+      ? { conversation }
+      : {};
+  }
+
+  /**
    * Record an effect's conclusion. The receipt owed to the peer (if any) is emitted into
    * the outbox in the SAME snapshot as the conclusion, so a crash leaves either both or
    * neither; recover() re-derives whichever is missing.
@@ -11419,9 +11498,11 @@ export class AgentRuntime {
       ...(result.conclusion === "completed"
         ? { observed: result.observed }
         : { reason: result.reason }),
+      ...this.effectConversation(effect),
       method,
       at,
     });
+    if (final && result.conclusion === "not-executed") this.releaseUnfiledRanges(effect);
     const challenge = effect.emailChallenge;
     if (challenge && result.conclusion === "completed")
       this.state.emailChallenges[canonicalJson([challenge.to, challenge.purpose])] =
@@ -11627,7 +11708,7 @@ export class AgentRuntime {
           );
         this.markApprovalConsumed(plan.intent, true)?.();
         if (queryGrant) this.recordDatasetQueryGrant(effect.conversation, queryGrant);
-        if (adapter.releasesRecord) this.recordFiledRange(plan);
+        if (adapter.releasesRecord) this.recordFiledRange(plan, effect.activity);
         this.countAction(effect.conversation);
         const retrying: EffectState = { ...effect, authorities, attempts: effect.attempts + 1 };
         this.state.effects[effect.key] = retrying;
