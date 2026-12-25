@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import {
   type Finding,
   insights,
@@ -21,6 +22,7 @@ import {
   pairVerdict,
   pickedPair,
   sameEveryWeekday,
+  steadyFindings,
   weekDays,
   weeksBack,
   wholeDays,
@@ -40,6 +42,25 @@ const repeat = (length: number, value: (i: number) => number) =>
   Array.from({ length }, (_, i) => value(i));
 
 describe("the last seven days", () => {
+  it("needs at least three observations in both weeks to describe a change in an average", () => {
+    const points = daily(
+      "journal.mood",
+      repeat(14, (i) => (i < 7 ? 3 : 4)),
+    );
+    const weeks = (before: number, latest: number) =>
+      lastSevenDays(
+        {
+          ...points,
+          points: points.points.filter((_, i) => i < before || (i >= 7 && i < 7 + latest)),
+        },
+        now,
+        "UTC",
+      );
+    expect(weeks(7, 1)).toEqual({ value: 4, days: 1, delta: null });
+    expect(weeks(1, 7).delta).toBeNull();
+    expect(weeks(2, 2).delta).toBeNull();
+    expect(weeks(3, 3).delta).toBe(1);
+  });
   it("averages a daily measure and leaves today and gaps out", () => {
     const steps = daily("health.steps", [...repeat(7, () => 5000), ...repeat(7, () => 6000)]);
     const withToday = { ...steps, points: [...steps.points, { at: today, value: 10 }] };
@@ -226,6 +247,34 @@ describe("what stands out", () => {
 });
 
 describe("two kinds of day", () => {
+  it("leaves a tiny, steady difference out of findings, including with the two measures reversed", () => {
+    const x = daily(
+      "health.sleep",
+      repeat(90, (i) => 360 + ((i * 13) % 29) * 4),
+    );
+    const y = daily(
+      "health.heartRate",
+      x.points.map((p) => 65 - (p.value - 360) / 60),
+    );
+    const all = [x, y];
+    const findings = insights(all, { timeZone: "UTC" });
+    expect(findings.length).toBeGreaterThan(0);
+    expect(steadyFindings(all, "UTC")).toEqual([]);
+    expect(describeFinding(findings[0] as Finding, all)).toBeNull();
+    expect(goesWith(x, all, findings, "UTC").links).toEqual([]);
+    expect(goesWith(y, all, findings, "UTC").links).toEqual([]);
+    for (const [a, b] of [
+      [x, y],
+      [y, x],
+    ] as const) {
+      const result = laggedCorrelation(a, b, "UTC");
+      expect(pickedPair(result, 0, 2)).toMatchObject({
+        linked: false,
+        verdict: "Little difference.",
+      });
+      expect(compareDays(a, b, result.pairs, 0)).not.toBeNull();
+    }
+  });
   const steps = daily("health.steps", []);
   const sleep = daily("health.sleep", []);
   const pairs = repeat(20, (i) => i).map((i) => ({
@@ -283,6 +332,23 @@ describe("two kinds of day", () => {
 });
 
 describe("measures in words", () => {
+  it("uses Health's units in labels, differences, chart scales and the values a chart reads back", () => {
+    const weight = { ...daily("health.weight", [73]), unit: "kg", weightUnit: "lb" as const };
+    const pounds = drawn(weight);
+    expect(pounds.of(73)).toBeCloseTo(160.9374, 3);
+    expect(pounds.value(pounds.of(73))).toBe("160.9 lb");
+    expect(pounds.axis(160)).toBe("160");
+    expect(changeText(weight, -1)).toBe("Down 2.2 lb on the week before");
+    const stone = { ...weight, weightUnit: "st" as const };
+    const split = drawn(stone);
+    expect(split.axis(11.5)).toBe("11.5");
+    expect(split.value(split.of(73))).toBe("11 st 6.9 lb");
+    expect(split.value(11.999)).toBe("12 st 0 lb");
+    expect(changeText(stone, 0.1)).toBe("Up 0.2 lb on the week before");
+    expect(changeText(stone, 7)).toBe("Up 1 st 1.4 lb on the week before");
+    expect(changeText(stone, 0.0001)).toBe("Same as the week before");
+    expect(metric({ ...stone, weightUnit: "kg" }).format(73)).toBe("73 kg");
+  });
   it("says hours and minutes", () => {
     expect([0, 45, 60, 432].map(duration)).toEqual(["0 min", "45 min", "1 h", "7 h 12 min"]);
   });

@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // @vitest-environment jsdom
 import { WalletUnsupportedError } from "@jeswr/solid-wallet";
 import { StorageError } from "@jeswr/storage-client";
@@ -275,6 +276,37 @@ it("shows an unsupported pod distinctly, without shared-storage or permissions a
   expect(alert).not.toMatch(/shared|private storage|Check Wallet and Settings/);
   expect(container.querySelector("button")).toBeNull();
   expect(repository.list).not.toHaveBeenCalled();
+});
+it("explains a forbidden pod write when there is no form to show the error", async () => {
+  const url = "https://pod.example/wallet/one.ttl";
+  const item = {
+    name: "Passport",
+    kind: "passport" as const,
+    created: new Date(),
+    modified: new Date(),
+    url,
+    etag: '"v1"',
+  };
+  seams.open.mockResolvedValue({
+    repository: {
+      initialise: vi.fn(async () => {}),
+      retryRegistration: vi.fn(async () => ({ state: "registered" })),
+      list: vi.fn(async () => [item]),
+      save: vi.fn().mockRejectedValue(new StorageError("forbidden", { method: "PUT", url })),
+    },
+  });
+  await act(async () =>
+    root.render(
+      <WalletProvider session={session}>
+        <Content />
+      </WalletProvider>,
+    ),
+  );
+  await act(async () => {
+    await observed?.state.save({ ...item, favourite: true }, item).catch(() => {});
+  });
+  expect(seams.failure).toHaveBeenLastCalledWith(expect.stringContaining("You don't have access"));
+  expect(observed?.snapshot.items).toEqual([item]);
 });
 it("says that cards couldn't be moved, not that the others went back too", async () => {
   const item = {

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { calendarIO, importICal } from "../src/apps/calendar/lib/model";
 import {
@@ -17,6 +18,8 @@ import { discoverCalendars } from "../src/apps/calendar/state/repository";
 import type { CalendarInfo } from "../src/apps/calendar/state/view";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
+import { purgeDeviceKeys } from "../src/lib/session/device-storage";
+import { closeOpenCopies } from "../src/lib/session/open-copies";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { act, click, h, mount } from "./drive-ui-dom";
 
@@ -130,6 +133,162 @@ it("adds once, then updates the same event and keeps the person's reminders", as
   ).toBe("2 events updated in Personal");
   expect(await documentsOf(personal)).toHaveLength(2);
   expect(await documentsOf(work)).toHaveLength(0);
+});
+
+it("keeps personal changes through repeated manual adds, even across calendars and sessions", async () => {
+  const original = { ...flight, description: "Booking notes" };
+  const first = await addEntries(session, calendars, personal, [original]);
+  const url = first.entries[0]?.url as string;
+  const stored = await io().loadEvent(url);
+  if (!stored) throw new Error("Missing event");
+  const mine = {
+    ...stored.data,
+    name: "Leave home for the airport",
+    start: new Date("2027-01-08T06:30:00Z"),
+    location: undefined,
+    reminders: [{ triggerOffset: "-PT1H" }],
+  };
+  await io().saveEvent(url, mine, { etag: stored.etag as string });
+  const later = {
+    ...flight,
+    name: "New flight",
+    location: "Terminal 3",
+    description: "Check in at gate 9",
+    end: new Date("2027-01-08T13:15:00Z"),
+  };
+  const updated = await addEntries({ ...session }, calendars, work, [later]);
+  expect(updated.entries).toMatchObject([
+    { outcome: "updated", start: mine.start, calendar: personal },
+  ]);
+  expect((await io().loadEvent(url))?.data).toMatchObject({
+    ...mine,
+    description: later.description,
+  });
+  expect((await addEntries(session, calendars, work, [later])).entries).toMatchObject([
+    { outcome: "unchanged", start: mine.start },
+  ]);
+  expect(await documentsOf(work)).toHaveLength(0);
+  // No travel details or source addresses in the device record.
+  for (const text of [flight.name, later.description, flight.source, mine.name])
+    expect(JSON.stringify(localStorage)).not.toContain(text);
+});
+
+it("treats every difference as personal without a reliable record, but honours an explicit previous entry", async () => {
+  const first = await addEntries(session, calendars, personal, [stay]);
+  const url = first.entries[0]?.url as string;
+  const later = { ...stay, name: "Revised", start: "2027-01-10" };
+  const other = { ...session, webId: "https://another.example/#me" };
+  expect((await addEntries(other, calendars, personal, [later])).entries[0]?.outcome).toBe(
+    "unchanged",
+  );
+  localStorage.clear();
+  expect((await addEntries(session, calendars, personal, [later])).entries[0]?.outcome).toBe(
+    "unchanged",
+  );
+  expect((await io().loadEvent(url))?.data.name).toBe(stay.name);
+  const [key] = Object.keys(localStorage);
+  localStorage.setItem(key as string, "broken");
+  expect((await addEntries(session, calendars, personal, [later])).entries[0]?.outcome).toBe(
+    "unchanged",
+  );
+  const set = vi.spyOn(Object.getPrototypeOf(localStorage), "setItem").mockImplementation(() => {
+    throw new Error("No space");
+  });
+  const synced = await addEntries(session, calendars, undefined, [{ ...later, was: stay }]);
+  expect(synced.entries[0]?.outcome).toBe("updated");
+  expect((await io().loadEvent(url))?.data.name).toBe(later.name);
+  set.mockRestore();
+});
+
+it("neither replaces a different event at the old address nor undoes someone's later edits", async () => {
+  const added = await addEntries(session, calendars, personal, [flight]);
+  const url = added.entries[0]?.url as string;
+  const stored = await io().loadEvent(url);
+  if (!stored) throw new Error("Missing event");
+  await io().saveEvent(
+    url,
+    { ...stored.data, description: "Bring lunch" },
+    { etag: stored.etag as string },
+  );
+  await expect(removeAdded(session, added.entries)).rejects.toThrow(/changed/);
+  const changed = await io().loadEvent(url);
+  if (!changed) throw new Error("Missing edited event");
+  await io().saveEvent(
+    url,
+    { ...changed.data, uid: "someone-else" },
+    { etag: changed.etag as string },
+  );
+  expect(
+    (await addEntries(session, calendars, personal, [{ ...flight, name: "Updated" }])).failed,
+  ).toEqual(["Updated"]);
+  expect((await io().loadEvent(url))?.data.description).toBe("Bring lunch");
+});
+
+it("checks the version straight away for Undo when the pod omits a validator", async () => {
+  const noTag: PodSession = {
+    ...session,
+    fetch: async (input, init) => {
+      const response = await session.fetch(input, init);
+      if (init?.method === "PUT") response.headers.delete("etag");
+      return response;
+    },
+  };
+  const added = await addEntries(noTag, calendars, personal, [flight]);
+  expect(added.entries[0]?.outcome).toBe("added");
+  await removeAdded(noTag, added.entries);
+  expect(await documentsOf(personal)).toEqual([]);
+});
+
+it("doesn't lose a source change after a failed write, or write a record after sign-out", async () => {
+  const { entries } = await addEntries(session, calendars, personal, [flight]);
+  const url = entries[0]?.url as string;
+  const later = { ...flight, name: "Delays" };
+  const failing: PodSession = {
+    ...session,
+    fetch: (input, init) =>
+      init?.method === "PUT"
+        ? Promise.resolve(new Response(null, { status: 412 }))
+        : session.fetch(input, init),
+  };
+  expect((await addEntries(failing, calendars, work, [later])).failed).toEqual(["Delays"]);
+  expect((await addEntries(session, calendars, work, [later])).entries[0]?.outcome).toBe("updated");
+  expect((await io().loadEvent(url))?.data.name).toBe("Delays");
+  const ending: PodSession = {
+    ...session,
+    fetch: async (input, init) => {
+      if (init?.method === "PUT") {
+        await closeOpenCopies(session.webId);
+        purgeDeviceKeys({ ...session, id: "alice", kind: "demo" });
+      }
+      return session.fetch(input, init);
+    },
+  };
+  expect((await addEntries(ending, calendars, work, [stay])).entries[0]?.outcome).toBe("added");
+  expect(Object.keys(localStorage)).toEqual([]);
+});
+
+it("keeps an add when its version can't be checked, or changes just as Undo is sent", async () => {
+  const noVersion: PodSession = {
+    ...session,
+    fetch: async (input, init) => {
+      const response = await session.fetch(input, init);
+      response.headers.delete("etag");
+      return response;
+    },
+  };
+  const added = await addEntries(noVersion, calendars, personal, [flight]);
+  expect(added.failed).toEqual([]);
+  await expect(removeAdded(session, added.entries)).rejects.toThrow(/changed/);
+  const other = await addEntries(session, calendars, personal, [stay]);
+  const raced: PodSession = {
+    ...session,
+    fetch: (input, init) =>
+      init?.method === "DELETE"
+        ? Promise.resolve(new Response(null, { status: 412 }))
+        : session.fetch(input, init),
+  };
+  await expect(removeAdded(raced, other.entries)).rejects.toThrow(/changed/);
+  expect(await documentsOf(personal)).toHaveLength(2);
 });
 
 it("finds an entry again after it was moved to another calendar", async () => {

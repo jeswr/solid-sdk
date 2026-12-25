@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import {
   type WalletItemData,
   WalletPrivacyError,
@@ -7,7 +8,8 @@ import {
 } from "@jeswr/solid-wallet";
 import { type CacheStorage, MAX_CACHE_CHARS, requestOf } from "@/lib/offline/read-cache";
 import type { PodSession } from "@/lib/session/pod-session";
-import { walletCacheKey } from "./offline-cache-key";
+import { removeWalletCopy, walletCacheKey } from "./offline-cache-key";
+import { type Preview, WalletFiles } from "./offline-files";
 
 /**
  * Wallet's saved copy for offline use, so a card and its code open where there is no signal.
@@ -25,7 +27,8 @@ import { walletCacheKey } from "./offline-cache-key";
  * - A 401 or 403 for the folder or a card removes it at once, as does a 404 for the folder and a
  *   privacy check that answered no.
  * - Settings > Offline turns it off, and signing out removes it (`@/lib/session/device-storage`).
- * Attached files and credentials are not in it.
+ * Photos and PDFs go in the account's IndexedDB database, tied to this list. Credentials stay
+ * on the pod.
  */
 export interface SavedCards {
   items: WalletRecord[];
@@ -50,6 +53,8 @@ export type LoadFailure = "unreached" | "failing" | "answered";
 export interface LoadWatch {
   /** Whether nothing the load asked has been answered yet. */
   silent(): boolean;
+  /** Some privacy checks only return "not proven", even when the pod explicitly denied access. */
+  denied(): boolean;
   failure(error: unknown): LoadFailure;
 }
 
@@ -83,11 +88,14 @@ function cardFrom(stored: StoredCard): WalletRecord {
 }
 
 export class WalletCopy {
+  readonly files: WalletFiles;
   private readonly key: string;
   private readonly folder: string;
   private enabled: boolean | null;
+  private closed = false;
   /** Saved while the setting was unknown: written once it is known to be on. */
   private waiting: SavedCards | undefined;
+  private preview: Preview | undefined;
   /** What became of the requests so far. */
   private seen = {
     /** Got an answer of any kind. */
@@ -98,6 +106,7 @@ export class WalletCopy {
     unsent: 0,
     /** Refused by the pod. */
     refused: 0,
+    denied: 0,
     /** Answered with a server error. */
     faults: 0,
   };
@@ -112,19 +121,37 @@ export class WalletCopy {
     this.key = walletCacheKey(session.webId, session.storageUrl);
     this.folder = new URL("wallet/", session.storageUrl).href;
     this.enabled = options.enabled;
+    this.files = new WalletFiles(this.key, `${this.folder}files/`, () =>
+      this.enabled ? (this.read()?.items ?? []) : [],
+    );
   }
 
   /** Off: nothing is saved or shown, and the existing copy is removed. */
   setEnabled(enabled: boolean) {
+    if (this.closed) return;
     this.enabled = enabled;
     if (!enabled) this.clear();
-    else if (this.waiting) this.save(this.waiting);
+    else if (this.waiting) this.save(this.waiting, this.preview);
+  }
+
+  private cancelPending() {
+    this.waiting = undefined;
+    this.preview = undefined;
+    this.files.cancel();
+  }
+
+  /** Sign-out settles this instance before the shell clears copies for the departing account. */
+  close() {
+    this.closed = true;
+    this.enabled = false;
+    this.cancelPending();
   }
 
   clear() {
-    this.waiting = undefined;
+    if (this.closed) return;
+    this.cancelPending();
     try {
-      this.storage?.removeItem(this.key);
+      removeWalletCopy(this.storage, this.key);
     } catch {
       /* Storage may be blocked. */
     }
@@ -155,14 +182,19 @@ export class WalletCopy {
   }
 
   /** Keep what a complete load returned. Call only when its privacy checks passed. */
-  save(cards: SavedCards) {
+  save(cards: SavedCards, preview?: Preview) {
     this.waiting = this.enabled === null ? cards : undefined;
+    this.preview = this.waiting ? preview : undefined;
     this.unsaved = false;
     if (!this.enabled) return;
     try {
       const text = JSON.stringify(cards);
       if (text.length > MAX_CACHE_CHARS) throw new RangeError("Saved copy is too large.");
-      this.storage?.setItem(this.key, text);
+      const attachments =
+        cards.items.some((item) => item.file) || this.read()?.items.some((item) => item.file);
+      if (!this.storage) throw new Error("Storage is unavailable.");
+      this.storage.setItem(this.key, text);
+      if (attachments) void this.files.sync(preview);
     } catch {
       // Some of the cards would look like all of them: keep none, and say so (`unsaved`).
       this.clear();
@@ -178,7 +210,13 @@ export class WalletCopy {
     const cards = this.waiting ?? this.read();
     if (!cards) return;
     const others = cards.items.filter((item) => item.url !== url);
-    this.save({ ...cards, items: card ? [...others, card] : others });
+    this.save({ ...cards, items: card ? [...others, card] : others }, this.preview);
+  }
+
+  /** Undefined when the list itself is not being saved. */
+  async keepUpload(url: string, blob: Blob) {
+    if (this.enabled && !this.unsaved) return this.files.save(url, blob);
+    return undefined;
   }
 
   /** The folder itself, its cards and their access documents, not what is attached to them. */
@@ -202,14 +240,26 @@ export class WalletCopy {
         else if (!signal?.aborted) this.seen[error instanceof TypeError ? "lost" : "unsent"]++;
         throw error;
       }
+      if (this.closed) return response;
       this.seen.answered++;
       const { status } = response;
       if (status >= 500) this.seen.faults++;
       const gone = (status === 404 || status === 410) && url === this.folder;
+      const reading = method === "GET" || method === "HEAD";
+      const files = `${this.folder}files/`;
+      // A preview or credential read can overlap a list refresh. Its refusal applies only
+      // to that document. The folders themselves are checked when opening the wallet.
       if (
-        (method === "GET" || method === "HEAD") &&
-        (gone || ((status === 401 || status === 403) && this.holds(url)))
-      ) {
+        reading &&
+        status === 403 &&
+        (this.holds(url) || url === files || url === `${this.folder}credentials/`)
+      )
+        this.seen.denied++;
+      if (reading && url.startsWith(files) && [401, 403, 404, 410].includes(status)) {
+        // If the browser won't remove just that file, no saved list may unlock it again.
+        if (url === files || !(await this.files.forget(url))) this.clear();
+      }
+      if (reading && (gone || ((status === 401 || status === 403) && this.holds(url)))) {
         this.seen.refused++;
         this.clear();
       }
@@ -223,6 +273,7 @@ export class WalletCopy {
     const since = (what: keyof typeof before) => this.seen[what] - before[what];
     return {
       silent: () => since("answered") === 0,
+      denied: () => since("denied") > 0,
       failure: (error) => {
         if (since("refused")) return "answered";
         if (this.options.offline() || (since("lost") && !since("answered"))) return "unreached";

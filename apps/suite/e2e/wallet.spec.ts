@@ -1,12 +1,14 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import AxeBuilder from "@axe-core/playwright";
 import { credentialToJsonLd, generateKeyPairForSuite, issue } from "@jeswr/solid-vc";
 import { expect, type Page, test } from "@playwright/test";
 import { strToU8, zipSync } from "fflate";
+import { saved as calendarSaved, eventEditor } from "./calendar/fixtures";
 import { seedDemoSession } from "./demo-session";
 import { searchBox, searchFor } from "./header-search";
 
@@ -450,6 +452,14 @@ test("adds a passport with a PDF by keyboard, reads and copies its number and op
   const edit = page.getByRole("dialog", { name: "Edit Robin's passport", exact: true });
   await expect(edit.getByText("One is attached to this card")).toBeVisible();
   await expect(edit.getByText("The old one is deleted when you save.")).toBeHidden();
+  await edit.getByLabel("Choose another").setInputFiles({
+    name: "empty.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.alloc(0),
+  });
+  await expect(edit.getByRole("alert")).toContainText("This file is empty.");
+  await expect(edit.getByText("One is attached to this card")).toBeVisible();
+  await expect(edit.getByText("The old one is deleted when you save.")).toBeHidden();
   await page.keyboard.press("Escape");
   await expect(open.getByRole("button", { name: "Edit" })).toBeFocused();
   await page.keyboard.press("Escape");
@@ -706,10 +716,11 @@ test("finds a card while its name is typed, and opens it", async ({ page }) => {
 test("two cards deleted one after the other can both be brought back", async ({ page }) => {
   for (const name of ["Alice's passport", "Willow gym"]) {
     await page.getByRole("button", { name, exact: true }).click();
-    await page
+    const remove = page
       .getByRole("dialog", { name, exact: true })
-      .getByRole("button", { name: "Delete", exact: true })
-      .click();
+      .getByRole("button", { name: "Delete", exact: true });
+    await expect(remove).toHaveAccessibleDescription(/8 seconds.*leave Wallet.*can't be undone/);
+    await remove.click();
     await expect(page.getByText(`Deleted “${name}”`)).toBeVisible();
   }
   await page.keyboard.press("Control+z");
@@ -848,4 +859,709 @@ test("gives a card's code away as a picture that can be scanned", async ({ page 
   await expect(page.getByText(/^Anyone you give the (bar)?code to/)).toBeVisible();
   const typed = await page.locator(".wallet-face-number strong").textContent();
   expect(typed?.replace(/\s/g, "")).toContain(found?.text);
+});
+test("adding a ticket again keeps changes made in Calendar", async ({ page }) => {
+  await addCard(page, "Ticket or booking", {
+    With: "Ferry",
+    Date: "2027-02-03",
+    "Booking reference": "PRIVATE-TICKET-93",
+  });
+  await saved(page);
+  const add = async () => {
+    await page.getByRole("button", { name: "Ferry ticket", exact: true }).click();
+    await page.getByRole("button", { name: "Add to calendar", exact: true }).click();
+    const panel = page.getByRole("dialog", { name: "Add to calendar" });
+    const choose = panel.getByRole("button", { name: "Add event", exact: true });
+    const open = panel.getByRole("link", { name: "Open in Calendar" });
+    await expect(choose.or(open)).toBeVisible({ timeout: 30_000 });
+    if (await choose.isVisible()) await choose.click();
+    await open.click();
+    await expect(page.locator(".cal-details")).toBeVisible();
+    await expect(page.locator(".cal-details")).not.toContainText("PRIVATE-TICKET-93");
+  };
+  await add();
+  await page.locator(".cal-details").getByRole("button", { name: "Edit", exact: true }).click();
+  const editor = eventEditor(page);
+  await editor.getByLabel("Title", { exact: true }).fill("Meet Sam before the ferry");
+  await editor.getByRole("textbox", { name: "Description", exact: true }).fill("Bring the bikes");
+  await editor.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(editor).toBeHidden();
+  await calendarSaved(page);
+  await page.goto("/wallet");
+  await add();
+  await expect(page.locator(".cal-details")).toContainText("Meet Sam before the ferry");
+  await expect(page.locator(".cal-details")).toContainText("Bring the bikes");
+});
+
+test.describe("touch", () => {
+  test.use({ hasTouch: true });
+  test("tabbing back to Time brings the entire field into view above the keyboard", async ({
+    page,
+  }) => {
+    await newCard(page).tap();
+    await page
+      .getByRole("button", { name: /^Ticket or booking/ })
+      .first()
+      .tap();
+    const form = page.getByRole("dialog", { name: "Add ticket or booking" });
+    const time = form.getByLabel("Time", { exact: true });
+    const seat = form.getByLabel("Seat", { exact: true });
+    await expect(time).toBeVisible();
+    await page.setViewportSize({ width: page.viewportSize()?.width ?? 375, height: 410 });
+    await seat.focus();
+    // Start with the first segment partly hidden under the top edge of the sheet.
+    await time.evaluate((input) => {
+      const sheet = input.closest('[role="dialog"]');
+      if (!sheet) throw new Error("Missing card form");
+      sheet.scrollTop += input.getBoundingClientRect().top - sheet.getBoundingClientRect().top + 11;
+    });
+    await page.keyboard.press("Shift+Tab");
+    await expect(time).toBeFocused();
+    await expect(time).toBeInViewport({ ratio: 1 });
+  });
+  test("a scrolled picker opens a card at the beginning, with Save clear of the fields", async ({
+    page,
+  }) => {
+    const width = page.viewportSize()?.width ?? 375;
+    await page.setViewportSize({ width, height: 720 });
+    await newCard(page).tap();
+    const picker = page.getByRole("dialog", { name: "What would you like to add?" });
+    const library = picker.getByRole("button", { name: /^Library card/ });
+    await library.evaluate((button) => button.scrollIntoView({ block: "center" }));
+    await expect.poll(() => picker.evaluate((dialog) => dialog.scrollTop)).toBeGreaterThan(0);
+    await library.tap();
+    const form = page.getByRole("dialog", { name: "Add library card" });
+    await expect(form.getByRole("heading", { name: "Add library card" })).toBeInViewport({
+      ratio: 1,
+    });
+    await expect(form.getByLabel("Borrower number")).toBeInViewport({ ratio: 1 });
+    await expect(form.getByRole("heading", { name: "Add library card" })).toBeFocused();
+    await page.setViewportSize({ width, height: 400 });
+    const notes = form.getByLabel("Notes", { exact: true });
+    await notes.fill("Keep this in view");
+    await notes.scrollIntoViewIfNeeded();
+    const save = form.getByRole("button", { name: "Add to wallet" });
+    await expect(save).toBeInViewport({ ratio: 1 });
+    const bottom = await notes.evaluate((field) => field.getBoundingClientRect().bottom);
+    expect(bottom).toBeLessThanOrEqual(
+      await save.evaluate((button) => button.getBoundingClientRect().top),
+    );
+    await axe(page);
+  });
+});
+test("double text size keeps the card list, ticket actions and editor within the screen", async ({
+  page,
+}) => {
+  await page.addStyleTag({ content: "html { font-size: 200% !important }" });
+  const overflow = (element: Element) => element.scrollWidth - element.clientWidth;
+  expect.soft(await page.getByRole("main").evaluate(overflow)).toBe(0);
+  const dialog = page.getByRole("dialog");
+  await page.getByRole("button", { name: "Alice's passport", exact: true }).click();
+  const remind = dialog.getByRole("button", { name: "Remind me to renew" });
+  await expect(remind).toBeVisible();
+  expect.soft(await dialog.evaluate(overflow)).toBe(0);
+  await remind.click();
+  await expect(dialog.getByLabel(/Add .* to Tasks for/)).toBeVisible();
+  expect.soft(await dialog.evaluate(overflow)).toBe(0);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await page.getByRole("button", { name: "Travel insurance", exact: true }).click();
+  const renew = dialog.getByRole("button", { name: "Enter the new one" });
+  await expect(renew).toBeVisible();
+  expect.soft(await renew.evaluate((button) => button.scrollHeight - button.clientHeight)).toBe(0);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await page.getByRole("button", { name: "Flight to Lisbon", exact: true }).click();
+  await expect(dialog.getByRole("button", { name: "Archive on this device" })).toBeVisible();
+  expect.soft(await dialog.evaluate(overflow)).toBe(0);
+  await dialog.getByRole("button", { name: "Edit", exact: true }).click();
+  await expect(dialog.getByLabel("Seat", { exact: true })).toBeVisible();
+  expect(await dialog.evaluate(overflow)).toBe(0);
+});
+test("renewal starts at Expires and its buttons have a solid background", async ({ page }) => {
+  await page.getByRole("button", { name: "Travel insurance", exact: true }).click();
+  await page.getByRole("button", { name: "Enter the new one" }).click();
+  const form = page.getByRole("dialog", { name: "Renew Travel insurance" });
+  // Measure alpha in any colour space, including the theme's wide-gamut colours.
+  const alpha = await form.locator(".wallet-form-foot").evaluate((bar) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 1;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Couldn't check the button bar");
+    context.fillStyle = getComputedStyle(bar).backgroundColor;
+    context.fillRect(0, 0, 1, 1);
+    return context.getImageData(0, 0, 1, 1).data[3];
+  });
+  expect(alpha).toBe(255);
+  await expect(form.getByLabel("Expires", { exact: true })).toBeFocused();
+  await expect(form.getByLabel("Expires", { exact: true })).toBeInViewport({ ratio: 1 });
+  await expect(form.getByLabel("Policy number")).toHaveValue("DEMO-INS-731");
+});
+
+for (const format of ["photo", "PDF"] as const)
+  test(`a card's ${format} opens offline after a reload and goes with its saved copy`, async ({
+    page,
+    context,
+  }) => {
+    const name = "Climbing cover";
+    await newCard(page).click();
+    const form = page.getByRole("dialog");
+    await form.getByRole("button", { name: /^Insurance/ }).click();
+    await form.getByLabel("Name for this card").fill(name);
+    const file =
+      format === "photo"
+        ? {
+            name: "cover.png",
+            mimeType: "image/png",
+            buffer: Buffer.from(
+              "iVBORw0KGgoAAAANSUhEUgAAACgAAAAoCAIAAAADnC86AAAAMklEQVR4nO3NAQ0AMAgAoPvSZrGCKY3h5qAAkV1vw19ZxWKxWCwWi8VisVgsFovFR+MBqi8CCmELqA0AAAAASUVORK5CYII=",
+              "base64",
+            ),
+          }
+        : {
+            name: "cover.pdf",
+            mimeType: "application/pdf",
+            buffer: Buffer.from(
+              "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF",
+            ),
+          };
+    await form.getByLabel("Choose a file").setInputFiles(file);
+    await form.getByRole("button", { name: "Add to wallet" }).click();
+    await expect(form).toBeHidden();
+    await saved(page);
+    const open = page.getByRole("button", { name, exact: true });
+    const detail = page.getByRole("dialog", { name, exact: true });
+    const preview = detail.getByRole("region", { name: "Attached file" });
+    if (format === "photo") {
+      await open.click();
+      await expect(preview.getByRole("img", { name })).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(detail).toBeHidden();
+    }
+    await page.evaluate(async () => {
+      await navigator.serviceWorker.ready;
+    });
+    await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+    await context.setOffline(true);
+    await page.reload();
+    await open.click();
+    if (format === "photo") {
+      await expect(preview.getByRole("img", { name })).toBeVisible();
+    } else {
+      await expect(preview.getByTitle(`PDF preview: ${name}`)).toBeVisible();
+    }
+    await detail.getByRole("button", { name: "Show full screen" }).press("Enter");
+    const show = page.locator(".wallet-show");
+    if (format === "photo") {
+      const photo = show.getByRole("img", { name: `Attached to ${name}` });
+      await expect(photo).toBeVisible();
+      await expect
+        .poll(() => photo.evaluate((image: HTMLImageElement) => image.naturalWidth))
+        .toBe(40);
+      await axe(page);
+    } else {
+      await expect(show.getByTitle(`PDF preview: ${name}`)).toBeVisible();
+      const pdf = await show
+        .getByRole("link", { name: `Download ${name}` })
+        .evaluate(async (link: HTMLAnchorElement) => (await fetch(link.href)).text());
+      expect(pdf).toBe(file.buffer.toString());
+    }
+    await context.setOffline(false);
+    await page.goto("/settings/offline");
+    const kept = () =>
+      page.evaluate(async () =>
+        (await indexedDB.databases()).some(({ name }) => name?.startsWith("suite.wallet.files.")),
+      );
+    await expect.poll(kept).toBe(true);
+    await page.getByRole("checkbox", { name: "Keep my recent items available offline" }).uncheck();
+    await expect.poll(kept).toBe(false);
+  });
+
+test("an empty card asks for details and a short year keeps the form to correct", async ({
+  page,
+}) => {
+  await newCard(page).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: /^Membership/ }).click();
+  const add = dialog.getByRole("button", { name: "Add to wallet" });
+  await add.press("Enter");
+  await expect(dialog.getByRole("alert")).toContainText(/name.*number/);
+  const name = dialog.getByLabel("Name for this card");
+  await expect(name).toBeFocused();
+  await name.fill("Swimming");
+  const end = dialog.getByLabel("Expires", { exact: true });
+  await end.fill("0027-01-01");
+  await add.press("Enter");
+  await expect(name).toHaveValue("Swimming");
+  await expect(end).toBeFocused();
+  await expect(end).toHaveAccessibleDescription(/year.*1900/);
+  await axe(page);
+  await end.fill("2027-01-01");
+  await add.press("Enter");
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("button", { name: "Swimming", exact: true })).toBeVisible();
+});
+
+test("a repeated number asks before saving, and lets someone keep both cards", async ({ page }) => {
+  await addCard(page, "Loyalty card", { Shop: "Boots", "Card number": "6338 1234 5678" });
+  await newCard(page).click();
+  const form = page.getByRole("dialog");
+  await form.getByRole("button", { name: /^Loyalty card/ }).click();
+  const id = form.getByLabel("Card number", { exact: true });
+  await id.fill("633812345678");
+  await form.getByLabel("Shop", { exact: true }).fill("Boots");
+  const add = form.getByRole("button", { name: "Add to wallet" });
+  await add.click();
+  const warning = page.getByRole("alertdialog", { name: "Add another copy?" });
+  await expect(warning).toContainText("Boots loyalty card");
+  await expect(warning).not.toContainText("6338");
+  await axe(page);
+  await warning.getByRole("button", { name: "Keep editing" }).press("Enter");
+  await expect(id).toHaveValue("633812345678");
+  await add.press("Enter");
+  await warning.getByRole("button", { name: "Add another", exact: true }).press("Enter");
+  await expect(form).toBeHidden();
+  await expect(
+    page.getByRole("button", { name: "Boots loyalty card, ends 5678", exact: true }),
+  ).toHaveCount(2);
+});
+
+test("opening a card or its barcode clears the Added message at once", async ({ page }) => {
+  await addCard(page, "Loyalty card", { Shop: "Corner", "Card number": "2023010" });
+  const notice = page.getByText("Added “Corner loyalty card”");
+  await expect(notice).toBeVisible();
+  await page.getByRole("button", { name: "Alice's passport", exact: true }).click();
+  await expect(notice).toHaveCount(0, { timeout: 2000 });
+  await page.keyboard.press("Escape");
+  await addCard(page, "Loyalty card", { Shop: "Park", "Card number": "3010291" });
+  const next = page.getByText("Added “Park loyalty card”");
+  await expect(next).toBeVisible();
+  await page.getByRole("button", { name: "Show the barcode for Park loyalty card" }).click();
+  await expect(next).toHaveCount(0, { timeout: 2000 });
+  await expect(page.getByRole("img", { name: "Barcode for 3010291" })).toBeVisible();
+});
+
+test("finds a boarding pass, a plane ticket and a license by everyday words", async ({ page }) => {
+  for (const [query, found] of [
+    ["boarding pass", "Flight to Lisbon"],
+    ["plane", "Flight to Lisbon"],
+    ["license", "Driving licence"],
+  ] as const) {
+    await searchFor(page, "Search your cards", query);
+    await expect(page.locator("[data-card]")).toHaveText([found]);
+    await page.getByRole("button", { name: "Clear search" }).click();
+  }
+});
+
+test("both sides of a saved card open together without a connection", async ({ page, context }) => {
+  const name = "Rock club cover";
+  await newCard(page).click();
+  const form = page.getByRole("dialog");
+  await form.getByRole("button", { name: /^Insurance/ }).click();
+  await form.getByLabel("Name for this card").fill(name);
+  const side = async (colour: string) => ({
+    name: `${colour}.png`,
+    mimeType: "image/png",
+    buffer: Buffer.from(
+      await page.evaluate((colour) => {
+        const canvas = document.createElement("canvas");
+        canvas.width = 240;
+        canvas.height = 130;
+        const context = canvas.getContext("2d");
+        if (!context) throw new Error("Canvas unavailable");
+        context.fillStyle = colour;
+        context.fillRect(0, 0, 240, 130);
+        return canvas.toDataURL().split(",")[1] as string;
+      }, colour),
+      "base64",
+    ),
+  });
+  await form.getByLabel("Choose a file").setInputFiles(await side("red"));
+  await form.getByLabel("Add back photo").setInputFiles(await side("blue"));
+  await expect(form).toContainText("one image");
+  await axe(page);
+  await form.getByRole("button", { name: "Remove back" }).press("Enter");
+  await expect(form).not.toContainText("blue.png");
+  await form.getByLabel("Add back photo").setInputFiles(await side("blue"));
+  await form.getByRole("button", { name: "Add to wallet" }).press("Enter");
+  await expect(form).toBeHidden();
+  await saved(page);
+  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+  await context.setOffline(true);
+  await page.reload();
+  await page.getByRole("button", { name, exact: true }).press("Enter");
+  await page.getByRole("button", { name: "Show full screen" }).press("Enter");
+  const both = page.getByRole("img", { name: `Attached to ${name}` });
+  await expect(both).toBeVisible();
+  const colours = await both.evaluate(async (image: HTMLImageElement) => {
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = 50;
+    canvas.height = 60;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Canvas unavailable");
+    context.drawImage(image, 0, 0, 50, 60);
+    return [context.getImageData(25, 10, 1, 1).data[0], context.getImageData(25, 50, 1, 1).data[2]];
+  });
+  expect(colours[0]).toBeGreaterThan(240);
+  expect(colours[1]).toBeGreaterThan(240);
+  await axe(page);
+});
+
+test("contact details in a card's Notes are keyboard links and the original text stays editable", async ({
+  page,
+}) => {
+  const notes =
+    "Ring +44 (0)20 7946 0001\nEmail help@cover.example.org\nWeb https://cover.example.org/claim.";
+  const name = "Outdoors cover";
+  await addCard(page, "Insurance", { "Name for this card": name, Notes: notes });
+  await page.getByRole("button", { name, exact: true }).click();
+  const detail = page.getByRole("dialog", { name, exact: true });
+  const telephone = detail.getByRole("link", { name: "+44 (0)20 7946 0001" });
+  await expect(telephone).toHaveAttribute("href", "tel:+442079460001");
+  await telephone.focus();
+  await page.keyboard.press("Tab");
+  const email = detail.getByRole("link", { name: "help@cover.example.org" });
+  await expect(email).toBeFocused();
+  await expect(email).toHaveAttribute("href", "mailto:help@cover.example.org");
+  await page.keyboard.press("Tab");
+  const site = detail.getByRole("link", { name: "https://cover.example.org/claim" });
+  await expect(site).toBeFocused();
+  await expect(site).toHaveAttribute("rel", /noreferrer/);
+  await axe(page);
+  await detail.getByRole("button", { name: "Edit" }).press("Enter");
+  await expect(page.getByLabel("Notes", { exact: true })).toHaveValue(notes);
+});
+
+test("ticket time, gate and seat stay on the ticket and only the time goes to the all-day event", async ({
+  page,
+}) => {
+  const name = "Coastal ferry";
+  await addCard(page, "Ticket or booking", {
+    "Name for this card": name,
+    "Booking reference": "REF-PRIVATE",
+    Date: "2026-11-11",
+    Notes: "Take photo ID",
+    Time: "18:40",
+    Gate: "West 4",
+    Seat: "16A",
+  });
+  const card = page.getByRole("article").filter({ hasText: name });
+  await expect(card).toContainText("Today");
+  await expect(card).toContainText("18:40");
+  await card.getByRole("button", { name, exact: true }).press("Enter");
+  const detail = page.getByRole("dialog", { name, exact: true });
+  await expect(detail.locator(".wallet-face")).toContainText("18:40");
+  await detail.getByRole("button", { name: "Show full screen" }).press("Enter");
+  const show = page.locator(".wallet-show");
+  await expect(show).toContainText("18:40");
+  await expect(show).toContainText("West 4");
+  await expect(show).toContainText("16A");
+  await expect(show).not.toContainText("Take photo ID");
+  await show.getByRole("button", { name: "Done" }).press("Enter");
+  await expect(detail).toBeVisible();
+  await detail.getByRole("button", { name: "Edit" }).click();
+  const form = page.getByRole("dialog", { name: "Edit Coastal ferry" });
+  await expect(form.getByLabel("Time", { exact: true })).toHaveValue("18:40");
+  await form.getByLabel("Time", { exact: true }).fill("18:45");
+  await expect(form.getByLabel("Notes", { exact: true })).toHaveValue(/Take photo ID/);
+  await form.getByRole("button", { name: "Save changes" }).press("Enter");
+  await detail.getByRole("button", { name: "Add to calendar" }).click();
+  const panel = page.getByRole("dialog", { name: "Add to calendar" });
+  const choose = panel.getByRole("button", { name: "Add event", exact: true });
+  const open = panel.getByRole("link", { name: "Open in Calendar" });
+  await expect(choose.or(open)).toBeVisible({ timeout: 30_000 });
+  if (await choose.isVisible()) await choose.click();
+  await open.click();
+  await expect(page.locator(".cal-details")).toContainText("Coastal ferry, 18:45");
+  await expect(page.locator(".cal-details")).not.toContainText(
+    /REF-PRIVATE|Take photo ID|West 4|16A/,
+  );
+});
+
+test("a valid printed number offers EAN and saves the chosen barcode", async ({ page }) => {
+  await newCard(page).click();
+  const form = page.getByRole("dialog");
+  await form.getByRole("button", { name: /^Loyalty card/ }).click();
+  await form.getByLabel("Shop", { exact: true }).fill("Green market");
+  const number = form.getByLabel("Card number", { exact: true });
+  const ean = form.getByRole("button", { name: "Use EAN barcode" });
+  await number.fill("2633 0055 5019 4");
+  await expect(ean).toHaveCount(0);
+  await number.fill("2633 0055 5019 5");
+  await ean.press("Enter");
+  await expect(form.getByLabel("What it holds")).toHaveValue("2633005550195");
+  await expect(form.getByRole("img", { name: "EAN barcode" })).toBeVisible();
+  await form.getByRole("button", { name: "Add to wallet" }).click();
+  // The sample Green Lane Market card has the very same EAN.
+  const warning = page.getByRole("alertdialog", { name: "Add another copy?" });
+  await expect(warning).toContainText("Green Lane Market");
+  await warning.getByRole("button", { name: "Add another", exact: true }).press("Enter");
+  await expect(form).toBeHidden();
+  await expect(page).toHaveURL(/\/wallet\/?$/);
+  await page.reload();
+  await page.getByRole("button", { name: "Show the code for Green market loyalty card" }).click();
+  await expect(page.getByRole("img", { name: /EAN barcode/ })).toBeVisible();
+});
+
+test("keeps a draft when switching to a credential, pasting text and going back", async ({
+  page,
+}) => {
+  await newCard(page).click();
+  const form = page.getByRole("dialog");
+  await form.getByRole("button", { name: /^Membership/ }).click();
+  const name = form.getByLabel("Name for this card", { exact: true });
+  await name.fill("Hill walking club");
+  await form.getByRole("button", { name: "Change", exact: true }).press("Enter");
+  const credential = form.getByRole("button", { name: /^Digital credential/ });
+  await credential.press("Enter");
+  const prompt = page.getByRole("alertdialog");
+  await prompt.getByRole("button", { name: "Keep editing" }).press("Enter");
+  await form.getByRole("button", { name: /^Membership/ }).press("Enter");
+  await expect(name).toHaveValue("Hill walking club");
+  await form.getByRole("button", { name: "Change", exact: true }).press("Enter");
+  await credential.press("Enter");
+  await prompt.getByRole("button", { name: "Discard", exact: true }).press("Enter");
+  const text = form.getByLabel("Or paste its text");
+  await text.fill('{"draft":true}');
+  await form.getByLabel("Choose the credential file").setInputFiles({
+    name: "credential.json",
+    mimeType: "application/json",
+    buffer: Buffer.from('{"replacement":true}'),
+  });
+  await expect(prompt).toHaveAccessibleName("Replace the credential text?");
+  await axe(page);
+  await page.keyboard.press("Escape");
+  await expect(text).toHaveValue('{"draft":true}');
+  await form.getByRole("button", { name: "Back", exact: true }).press("Enter");
+  await prompt.getByRole("button", { name: "Keep editing" }).press("Enter");
+  await expect(text).toHaveValue('{"draft":true}');
+  await form.getByRole("button", { name: "Back", exact: true }).press("Enter");
+  await prompt.getByRole("button", { name: "Discard", exact: true }).press("Enter");
+  await expect(credential).toBeVisible();
+});
+
+test("archives a membership on this device and returns it to Wallet offline", async ({
+  page,
+  context,
+}) => {
+  const card = page.getByRole("button", { name: "Willow gym", exact: true });
+  const detail = page.getByRole("dialog", { name: "Willow gym", exact: true });
+  const archive = page.locator(".wallet-archive");
+  const summary = archive.locator("summary");
+  await card.press("Enter");
+  const move = detail.getByRole("button", { name: "Archive on this device" });
+  await expect(move).toHaveAccessibleDescription(/expiry alerts.*sign out/i);
+  await move.press("Enter");
+  await expect(detail.getByRole("button", { name: "Return to Wallet" })).toBeVisible();
+  await expect(detail).toContainText("In Archive on this device");
+  await axe(page);
+  await page.keyboard.press("Escape");
+  await expect(summary).toBeFocused();
+  await expect(summary).toHaveText("Archive (1)");
+  await expect(card).toBeHidden();
+  await page.reload();
+  await expect(summary).toBeVisible();
+  await expect(card).toBeHidden();
+  await page.goto("/wallet?q=Willow");
+  await expect(archive.getByRole("button", { name: "Willow gym", exact: true })).toBeVisible();
+  await page.goto("/wallet");
+  await expect(summary).toBeVisible();
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.ready;
+  });
+  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+  await context.setOffline(true);
+  await page.reload();
+  await expect(summary).toBeVisible();
+  await summary.press("Enter");
+  await card.press("Enter");
+  await detail.getByRole("button", { name: "Return to Wallet" }).press("Enter");
+  await expect(move).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(card).toBeFocused();
+  await expect(summary).toHaveCount(0);
+  await context.setOffline(false);
+  await page.reload();
+  await expect(card).toBeVisible();
+  await expect(summary).toHaveCount(0);
+});
+
+test("distinguishes a saved card from a blocked offline photo and lets the owner retry", async ({
+  page,
+  context,
+}) => {
+  // Block only the attachment database. The demo pod itself also uses IndexedDB.
+  await page.evaluate(() => {
+    const open = indexedDB.open.bind(indexedDB);
+    Object.defineProperty(indexedDB, "open", {
+      configurable: true,
+      value: (name: string, version?: number) => {
+        if (name.startsWith("suite.wallet.files."))
+          throw new DOMException("Full", "QuotaExceededError");
+        return open(name, version);
+      },
+    });
+  });
+  await newCard(page).click();
+  const form = page.getByRole("dialog");
+  await form.getByRole("button", { name: /^Membership/ }).click();
+  await form.getByLabel("Name for this card").fill("Pool entry");
+  await form.getByLabel("Choose a file").setInputFiles({
+    name: "cover.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAACgAAAAoCAIAAAADnC86AAAAMklEQVR4nO3NAQ0AMAgAoPvSZrGCKY3h5qAAkV1vw19ZxWKxWCwWi8VisVgsFovFR+MBqi8CCmELqA0AAAAASUVORK5CYII=",
+      "base64",
+    ),
+  });
+  await form.getByRole("button", { name: "Add to wallet" }).click();
+  await expect(form).toBeHidden();
+  const notice = page.getByText(/Couldn't confirm an offline copy of the attached file/);
+  await expect(notice).toBeVisible();
+  const card = page.getByRole("button", { name: "Pool entry", exact: true });
+  await card.click();
+  const preview = page.getByRole("region", { name: "Attached file" });
+  await expect(preview.getByRole("img", { name: "Pool entry" })).toBeVisible();
+  const retry = preview.getByRole("button", { name: "Try saving offline again" });
+  await expect(retry).toBeVisible();
+  await page.evaluate(() => Reflect.deleteProperty(indexedDB, "open"));
+  await retry.press("Enter");
+  await expect(preview.getByText("Photo saved for offline use.")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(notice).toHaveCount(0);
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.ready;
+  });
+  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+  await context.setOffline(true);
+  await page.reload();
+  await card.click();
+  await expect(preview.getByRole("img", { name: "Pool entry" })).toBeVisible();
+  await context.setOffline(false);
+});
+
+test("a code typed during a slow photo scan wins and survives a reload", async ({ page }) => {
+  await newCard(page).click();
+  await page.getByRole("button", { name: /^Ticket or booking/ }).click();
+  const form = page.getByRole("dialog", { name: "Add ticket or booking", exact: true });
+  await form.getByLabel("Name for this card").fill("Gallery evening");
+  await form.getByText("Set the code by hand").click();
+  await form.getByLabel("Kind of code").selectOption("qr");
+  await page.evaluate(() => {
+    const decode = window.createImageBitmap.bind(window);
+    const wait = new Promise<void>((resolve) => {
+      window.addEventListener("finish-test-photo", () => resolve(), { once: true });
+    });
+    Object.defineProperty(window, "createImageBitmap", {
+      configurable: true,
+      value: async (file: ImageBitmapSource) => {
+        if (file instanceof File && file.name === "slow.png") await wait;
+        return decode(file);
+      },
+    });
+  });
+  await form.getByLabel("From a photo").setInputFiles({
+    name: "slow.png",
+    mimeType: "image/png",
+    buffer: await codePicture("987654321", "QRCode"),
+  });
+  await expect(form.getByText("Looking for a code…")).toBeVisible();
+  await form.getByLabel("What it holds").fill("FRIDAY-42");
+  await expect(form.getByText("Kept your change. Stopped reading the photo.")).toBeAttached();
+  await page.evaluate(() => window.dispatchEvent(new Event("finish-test-photo")));
+  await expect(form.getByLabel("What it holds")).toBeFocused();
+  await expect(form.getByLabel("Booking reference")).toHaveValue("");
+  await form.getByRole("button", { name: "Add to wallet", exact: true }).click();
+  await expect(form).toBeHidden();
+  await saved(page);
+  await page.reload();
+  await page.getByRole("button", { name: "Gallery evening", exact: true }).click();
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await expect(page.getByLabel("What it holds")).toHaveValue("FRIDAY-42");
+});
+
+test("after turning copies off an open Wallet never promises a device save", async ({
+  page,
+  context,
+}) => {
+  await page.goto("/settings/offline");
+  await page.getByRole("checkbox", { name: "Keep my recent items available offline" }).uncheck();
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        Object.keys(localStorage).some((k) => k.startsWith("suite.wallet.cache.")),
+      ),
+    )
+    .toBe(false);
+  await page.goto("/wallet");
+  const passport = page.getByRole("button", { name: "Alice's passport", exact: true });
+  await expect(passport).toBeVisible();
+  await context.setOffline(true);
+  await expect(page.getByText(/Keep Wallet open to see these cards/)).toBeVisible();
+  await expect(page.getByText(/These are the cards saved on this device/)).toHaveCount(0);
+  await passport.press("Enter");
+  await expect(page.getByRole("dialog", { name: "Alice's passport", exact: true })).toBeVisible();
+  await context.setOffline(false);
+});
+
+test("a refused photo disappears from the device while its card stays available offline", async ({
+  page,
+  context,
+}) => {
+  const name = "Climbing permit";
+  await newCard(page).click();
+  const form = page.getByRole("dialog");
+  await form.getByRole("button", { name: /^Membership/ }).click();
+  await form.getByLabel("Name for this card").fill(name);
+  await form.getByLabel("Choose a file").setInputFiles({
+    name: "entry.png",
+    mimeType: "image/png",
+    buffer: await codePicture("permit", "QRCode"),
+  });
+  await form.getByRole("button", { name: "Add to wallet" }).click();
+  await expect(form).toBeHidden();
+  await saved(page);
+  const card = page.getByRole("button", { name, exact: true });
+  const file = page.getByRole("region", { name: "Attached file" });
+  await card.click();
+  await expect(file.getByRole("img", { name })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(form).toBeHidden();
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.ready;
+  });
+  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+
+  // The card can still be read. Only a request for its private file gets a refusal.
+  await page.addInitScript(() => {
+    let pod: typeof window.__suiteDemoPod;
+    Object.defineProperty(window, "__suiteDemoPod", {
+      get: () => pod,
+      set(next: NonNullable<typeof pod>) {
+        const send = next.fetch;
+        const check: typeof fetch = async (input, init) => {
+          const url = input instanceof Request ? input.url : String(input);
+          const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+          if (method === "GET" && /\/wallet\/files\/[^/.]+$/.test(url))
+            return new Response(null, { status: 403 });
+          return send(input, init);
+        };
+        pod = Object.assign(next, { fetch: check });
+      },
+    });
+  });
+  await page.reload();
+  await card.click();
+  await expect(file.getByText(/You don't have access/)).toBeVisible();
+  await expect(file.getByRole("img")).toHaveCount(0);
+  await expect(file.getByText(/Can't reach your storage/)).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(form).toBeHidden();
+  await context.setOffline(true);
+  await page.reload();
+  await card.press("Enter");
+  await expect(file.getByText(/isn't saved on this device/)).toBeVisible();
+  await expect(file.getByRole("img")).toHaveCount(0);
+  await context.setOffline(false);
 });

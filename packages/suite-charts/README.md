@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
+<!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
 # @jeswr/suite-charts
 
 Shared, accessible SVG charts for Solid Suite: Health, knowledge graphs, Insights,
@@ -98,6 +99,7 @@ interface BarChartProps extends ChartBase {
   data: readonly { id: string; label: string; value: number }[];
   unit: string;
   orientation?: "vertical" | "horizontal"; // default vertical
+  roundDomain?: boolean; // extend the numeric axis to round, labelled bounds
   formatY?: (v: number) => string;
   formatValue?: (v: number) => string;
   columns?: readonly [label: string, value: string];

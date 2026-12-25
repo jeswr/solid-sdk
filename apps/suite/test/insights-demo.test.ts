@@ -1,10 +1,14 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
-import { insights } from "@jeswr/suite-insights";
 import { describe, expect, it, vi } from "vitest";
 import { ensureSample as seedHealth } from "../src/apps/health/demo/sample";
 import { ensureSample } from "../src/apps/insights/demo/sample";
-import { availableSeries, describeFinding, notices } from "../src/apps/insights/lib/presentation";
+import {
+  availableSeries,
+  describeFinding,
+  notices,
+  steadyFindings,
+} from "../src/apps/insights/lib/presentation";
 import { loadSources } from "../src/apps/insights/lib/sources";
 import { ensureSample as seedMoney } from "../src/apps/money/demo/sample";
 import { ensureSample as seedMusic } from "../src/apps/music/demo/sample";
@@ -47,7 +51,7 @@ describe("Insights demo pod", { timeout: 90_000 }, () => {
     const sources = await loadSources({ session, now, timeZone: "UTC" });
     expect(sources.find((s) => s.id === "health")?.days).toBeGreaterThanOrEqual(119);
     const series = availableSeries(sources, now, "UTC");
-    const told = insights(series, { timeZone: "UTC" }).flatMap(
+    const told = steadyFindings(series, "UTC").flatMap(
       (finding) => describeFinding(finding, series)?.title ?? [],
     );
     expect(told).toContain("You sleep longer the day after you walk more");

@@ -19,6 +19,7 @@ import { DRIVE_LISTINGS_PREFIX } from "@/apps/drive/state/listings-key";
 import { HEALTH_PENDING_PREFIX } from "@/apps/health/lib/browser/pending-key";
 import { GET_STARTED_PREFIX } from "@/apps/home/state/get-started";
 import { HOME_TODAY_PREFIX } from "@/apps/home/state/today-copy-key";
+import { INSIGHTS_CACHE_PREFIX } from "@/apps/insights/state/offline-cache-key";
 import { ENDINGS_PREFIX, FILES_PREFIX } from "@/apps/music/state/unfinished";
 import {
   CAPTURE_QUEUE_PREFIX,
@@ -31,7 +32,11 @@ import {
   CACHE_PREFIX as TASKS_CACHE_PREFIX,
 } from "@/apps/tasks/state/offline-cache-key";
 import { SAVED_TRIPS_PREFIX } from "@/apps/trips/lib/data/saved";
-import { WALLET_CACHE_PREFIX } from "@/apps/wallet/state/offline-cache-key";
+import {
+  removeWalletCopy,
+  WALLET_ARCHIVE_PREFIX,
+  WALLET_CACHE_PREFIX,
+} from "@/apps/wallet/state/offline-cache-key";
 import { AGREEMENTS_PREFIX, forgetAgreements } from "@/lib/other-pods/agreements";
 import type { SuiteAccount } from "@/shell/session/types";
 
@@ -191,8 +196,23 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
     atSignOut: "delete",
     copy: true,
   },
+  // Field hashes used to recognise edits to an event added from another app.
+  {
+    prefix: "suite:calendar:offered:v1:",
+    owns: byWebId,
+    shared: "storage",
+    atSignOut: "delete",
+    copy: true,
+  },
   {
     prefix: CALENDAR_CACHE_PREFIX,
+    owns: byWebId,
+    shared: "storage",
+    atSignOut: "delete",
+    copy: "offline",
+  },
+  {
+    prefix: INSIGHTS_CACHE_PREFIX,
     owns: byWebId,
     shared: "storage",
     atSignOut: "delete",
@@ -204,6 +224,13 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
     shared: "storage",
     atSignOut: "delete",
     copy: "offline",
+    remove: removeWalletCopy,
+  },
+  {
+    prefix: WALLET_ARCHIVE_PREFIX,
+    owns: byWebId,
+    shared: "storage",
+    atSignOut: "delete",
   },
   {
     prefix: HOME_TODAY_PREFIX,
@@ -632,8 +659,11 @@ export function clearOfflineCopies(
   eachKey(
     storage,
     (entry) => entry.atSignOut === "delete" && entry.copy === "offline",
-    (_entry, key, rest) => {
-      if (rest === webIdAndStorage(account)) storage?.removeItem(key);
+    (entry, key, rest) => {
+      if (!storage || rest !== webIdAndStorage(account)) return;
+      const { remove } = entry as Deleted;
+      if (remove) remove(storage, key);
+      else storage.removeItem(key);
     },
   );
 }

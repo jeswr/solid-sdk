@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import {
   type CredentialCheck,
@@ -18,7 +19,7 @@ import {
 } from "@jeswr/suite-ui";
 import { OnlineGate } from "@jeswr/suite-ui/sync";
 import { ArrowUpDown, ChevronRight, Plus, ScanBarcode, Star, TriangleAlert } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useDateFormat } from "@/lib/use-date-format";
 import { AppHeading } from "@/shell/app-frame";
 import { isShortcutLayerTarget } from "@/shell/lib/shortcuts";
@@ -36,9 +37,13 @@ import {
   searchCards,
 } from "../lib/card-types";
 import { expiryAlert, expiryText } from "../lib/dates";
+import { readTicket } from "../lib/ticket";
 import { verdict } from "../lib/verdict";
+import { archiveId, readArchive, setArchived } from "../state/archive";
+import { walletArchiveKey } from "../state/offline-cache-key";
 import { useWallet } from "../state/wallet-context";
 import type { UndoableDelete } from "../state/wallet-state";
+import { AccessDenied } from "./access-denied";
 import { ArrangeCards } from "./arrange-cards";
 import { CardFace, CardIcon, cardColour } from "./card-face";
 import { useCodesOffline } from "./code-symbol";
@@ -90,7 +95,7 @@ function DeletedMessage({ name, undo }: { name: string; undo: () => void }) {
 }
 
 export function WalletHome({ tellSidebar }: { tellSidebar?: (cards: SidebarCards) => void }) {
-  const { state, snapshot } = useWallet();
+  const { state, snapshot, session, savedListAt } = useWallet();
   const { online, offline, reason } = usePodAccess();
   const { formatDateTime } = useDateFormat();
   const noticeId = useId();
@@ -104,6 +109,22 @@ export function WalletHome({ tellSidebar }: { tellSidebar?: (cards: SidebarCards
   const handed = useRef<File>(undefined);
   const now = new Date();
   const { items } = snapshot;
+  const archiveKey = walletArchiveKey(session.webId, session.storageUrl);
+  const [archive, setArchive] = useState(() => readArchive(archiveKey));
+  useEffect(() => {
+    const refresh = (event: StorageEvent) => {
+      if (event.key === archiveKey || event.key === null) setArchive(readArchive(archiveKey));
+    };
+    setArchive(readArchive(archiveKey));
+    window.addEventListener("storage", refresh);
+    return () => window.removeEventListener("storage", refresh);
+  }, [archiveKey]);
+  const archived = useMemo(
+    () =>
+      new Set(archive.size ? items.filter((item) => archive.has(archiveId(archiveKey, item))) : []),
+    [items, archive, archiveKey],
+  );
+  const current = (item: WalletRecord) => !archived.has(item);
   // At a gate or a till there may be no signal, so what draws the codes is fetched ahead.
   useCodesOffline(items.some((item: CodedItem) => !!item.code));
   const everyGroup = groupCounts(items);
@@ -117,7 +138,8 @@ export function WalletHome({ tellSidebar }: { tellSidebar?: (cards: SidebarCards
   const groups = groupCounts(found);
   const active = groups.some((entry) => entry.group === group) ? group : "all";
   const matches = searchCards(found, "", active);
-  const { cards, past } = arrangeCards(matches, now);
+  const { cards, past } = arrangeCards(matches.filter(current), now);
+  const inArchive = orderCards(matches.filter((item) => archived.has(item)));
   const names = items.map(({ name }) => name);
   /** Two cards with one name are told apart by the end of their number, as they are on sight. */
   const spoken = (item: WalletRecord) => {
@@ -126,7 +148,7 @@ export function WalletHome({ tellSidebar }: { tellSidebar?: (cards: SidebarCards
     return twice && tail ? `${item.name}, ends ${tail}` : item.name;
   };
   const alerts = items
-    .filter((item) => expiryAlert(item, now))
+    .filter((item) => current(item) && expiryAlert(item, now))
     .sort((a, b) => Number(a.expires) - Number(b.expires));
   const detail = items.find((item) => cardRef(item) === selection.ref);
   const { view } = selection;
@@ -151,7 +173,12 @@ export function WalletHome({ tellSidebar }: { tellSidebar?: (cards: SidebarCards
     const place = [cardRef(item), beside.current]
       .map((ref) => all.find((element) => element.dataset.card === ref))
       .find(Boolean);
-    place?.closest("details")?.setAttribute("open", "");
+    const fold = place?.closest("details");
+    if (fold?.matches(".wallet-archive:not([open])")) {
+      fold.querySelector("summary")?.focus();
+      return;
+    }
+    fold?.setAttribute("open", "");
     if (place) place.focus();
     else focusButton();
   };
@@ -167,7 +194,7 @@ export function WalletHome({ tellSidebar }: { tellSidebar?: (cards: SidebarCards
     else focusButton();
   };
   function remove(item: WalletRecord) {
-    const listed = [...cards, ...past];
+    const listed = [...cards, ...past, ...inArchive];
     const at = listed.indexOf(item);
     const next = listed[at + 1] ?? listed[at - 1];
     beside.current = next && cardRef(next);
@@ -178,14 +205,27 @@ export function WalletHome({ tellSidebar }: { tellSidebar?: (cards: SidebarCards
     undo();
     requestAnimationFrame(focusCard(item));
   };
+  const addedNotice = useRef<ReturnType<typeof toast.success>>(undefined);
+  const dismissAdded = useCallback(() => {
+    if (addedNotice.current === undefined) return;
+    toast.dismiss(addedNotice.current);
+    addedNotice.current = undefined;
+  }, []);
+  useEffect(() => {
+    if (selection.ref) dismissAdded();
+  }, [selection.ref, dismissAdded]);
+  useEffect(() => dismissAdded, [dismissAdded]);
   function added(all: WalletRecord[], open = true) {
     const item = all[0] as WalletRecord;
     if (open) arrived.current = item;
-    if (all.length > 1) return void toast.success(`Added ${all.length} cards`);
-    toast.success(`Added “${item.name}”`, {
-      duration: 8000,
-      action: { label: "Open", onClick: () => selection.open({ view: "card", card: item }) },
-    });
+    dismissAdded();
+    addedNotice.current =
+      all.length > 1
+        ? toast.success(`Added ${all.length} cards`)
+        : toast.success(`Added “${item.name}”`, {
+            duration: 8000,
+            action: { label: "Open", onClick: () => selection.open({ view: "card", card: item }) },
+          });
   }
   useEffect(() => {
     const latest = undoable.at(-1);
@@ -234,6 +274,7 @@ export function WalletHome({ tellSidebar }: { tellSidebar?: (cards: SidebarCards
     const busy = snapshot.busy.includes(item.url);
     const tail = numberTail(item.identifier);
     const issuer = issuerText(item.issuerName);
+    const time = type.dated && readTicket(item.notes).time;
     const checked = item.credential && checks[item.credential];
     return (
       <article className="wallet-card" key={item.url}>
@@ -296,6 +337,12 @@ export function WalletHome({ tellSidebar }: { tellSidebar?: (cards: SidebarCards
                     ? verdict(checked).brief
                     : "Open to check"
                   : expiryText(item, now)}
+              {!busy && !claimed(item) && time && (
+                <>
+                  {item.expires && " · "}
+                  <strong>{time}</strong>
+                </>
+              )}
             </span>
             {showsCode(item) && (
               <button
@@ -337,9 +384,11 @@ export function WalletHome({ tellSidebar }: { tellSidebar?: (cards: SidebarCards
       {!online && snapshot.loadedAt && (
         <div role="status" id={noticeId} className="wallet-notice wallet-row">
           <p>
-            {offline ? "You're offline." : "Couldn't reach your pod."} These are the cards saved on
-            this device on {formatDateTime(snapshot.loadedAt)}. You need a connection to add, change
-            or delete one.
+            {offline ? "You're offline." : "Couldn't reach your pod."}{" "}
+            {savedListAt()?.getTime() === snapshot.loadedAt.getTime()
+              ? `These are the cards saved on this device on ${formatDateTime(snapshot.loadedAt)}.`
+              : "Keep Wallet open to see these cards. This list isn't saved here."}{" "}
+            You need a connection to add, change or delete one.
           </p>
           {!offline && (
             <Button variant="outline" size="sm" onClick={() => void state.refresh()}>
@@ -352,6 +401,12 @@ export function WalletHome({ tellSidebar }: { tellSidebar?: (cards: SidebarCards
         <p role="status" className="wallet-notice">
           Your cards couldn't be saved on this device, so they won't open without a connection. The
           browser's storage may be full.
+        </p>
+      )}
+      {snapshot.fileUnsaved && (
+        <p role="status" className="wallet-notice">
+          Your card is in your pod. Couldn't confirm an offline copy of the attached file. Open the
+          card with a connection to try again.
         </p>
       )}
       {!!snapshot.skippedRecords && (
@@ -422,6 +477,8 @@ export function WalletHome({ tellSidebar }: { tellSidebar?: (cards: SidebarCards
       )}
       {snapshot.phase === "error" && snapshot.error instanceof WalletUnsupportedError ? (
         <WalletUnsupported />
+      ) : snapshot.phase === "error" && snapshot.denied ? (
+        <AccessDenied retry={() => void state.refresh()} />
       ) : snapshot.phase === "error" ? (
         <ErrorState
           error="unreachable"
@@ -492,6 +549,12 @@ export function WalletHome({ tellSidebar }: { tellSidebar?: (cards: SidebarCards
               <div className="wallet-grid">{past.map(face)}</div>
             </details>
           )}
+          {inArchive.length > 0 && (
+            <details className="wallet-past wallet-archive" open={!!query || undefined}>
+              <summary>Archive ({inArchive.length})</summary>
+              <div className="wallet-grid">{inArchive.map(face)}</div>
+            </details>
+          )}
         </>
       )}
       <span className="wallet-new-gate">
@@ -539,7 +602,7 @@ export function WalletHome({ tellSidebar }: { tellSidebar?: (cards: SidebarCards
         />
       ) : view === "arrange" && ready ? (
         <ArrangeCards
-          items={orderCards(arrangeCards(items, now).cards)}
+          items={orderCards(arrangeCards(items.filter(current), now).cards)}
           save={(places) => void state.arrange(places)}
           close={selection.close}
           closed={() => arrangeButton.current?.focus()}
@@ -556,6 +619,15 @@ export function WalletHome({ tellSidebar }: { tellSidebar?: (cards: SidebarCards
           <ItemDetail
             key={detail.url}
             item={detail}
+            archive={{
+              archived: archived.has(detail),
+              change: (next) => {
+                const updated = setArchived(archiveKey, archiveId(archiveKey, detail), next);
+                if (!updated) return false;
+                setArchive(updated);
+                return true;
+              },
+            }}
             close={selection.close}
             edit={() => selection.open({ view: "edit", card: detail })}
             renew={() => selection.open({ view: "renew", card: detail })}

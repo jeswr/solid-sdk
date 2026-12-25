@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // @vitest-environment jsdom
 // Wallet as it opens at a till with no signal: the real page, provider and repository, over a pod
 // in memory that can be cut off.
@@ -11,6 +12,7 @@ import { walletCacheKey } from "@/apps/wallet/state/offline-cache-key";
 import { SILENCE_MS, WalletProvider } from "@/apps/wallet/state/wallet-context";
 import { createDemoPod } from "@/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_NAME, DEMO_ROOT, DEMO_WEBID } from "@/lib/demo-pod/seed";
+import { closeOpenCopies, hasOpenCopies } from "@/lib/session/open-copies";
 import type { PodSession } from "@/lib/session/pod-session";
 import { AccountsContext } from "@/shell/session/accounts-context";
 import type { AccountsContextValue } from "@/shell/session/accounts-provider";
@@ -207,6 +209,8 @@ it("forgets the cards when the pod says they may not be read", async () => {
   cut = { status: 403 };
   open();
   expect((await screen.findByRole("alert")).textContent).toContain("private storage");
+  expect(screen.getByRole("alert").textContent).toContain("You don't have access");
+  expect(screen.getByRole("button", { name: "Try again" })).toBeDefined();
   expect(localStorage.getItem(KEY)).toBeNull();
   // The next time there is no signal, there is nothing to show and it says why.
   cleanup();
@@ -216,6 +220,39 @@ it("forgets the cards when the pod says they may not be read", async () => {
   // With a connection it opens without being asked.
   await connection(true);
   await card();
+});
+
+it("cannot replace the copy after sign-out catches a load or a delayed preference", async () => {
+  const gate = Promise.withResolvers<void>();
+  const send = session.fetch;
+  session = {
+    ...session,
+    fetch: async (input, init) => {
+      await gate.promise;
+      return send(input, init);
+    },
+  };
+  const view = open();
+  await act(async () => {
+    await closeOpenCopies(DEMO_WEBID);
+    localStorage.removeItem(KEY);
+    gate.resolve();
+  });
+  await card();
+  expect(localStorage.getItem(KEY)).toBeNull();
+  settings.value = { ready: true, preferences: { offline: false } };
+  view.use(null);
+  settings.value = { ready: true, preferences: { offline: true } };
+  view.use(null);
+  const first = sent.length;
+  await act(async () =>
+    pod.fetch(`${DEMO_ROOT}wallet/check.txt`, { method: "PUT", body: "updated" }),
+  );
+  await waitFor(() => expect(sent.length).toBeGreaterThan(first));
+  await card();
+  expect(localStorage.getItem(KEY)).toBeNull();
+  view.unmount();
+  expect(hasOpenCopies(DEMO_WEBID)).toBe(false);
 });
 
 /** Opens Wallet once, so that this device has a copy, and leaves it. */
@@ -312,6 +349,7 @@ it("keeps the cards on the screen while the pod only has errors", async () => {
   cut = { status: 403 };
   await act(async () => pod.fetch(`${DEMO_ROOT}wallet/other.txt`, { method: "PUT", body: "y" }));
   await screen.findByRole("alert");
+  expect(screen.getByRole("alert").textContent).toContain("You don't have access");
   expect(screen.queryByRole("button", { name: "Alice's passport" })).toBeNull();
   expect(localStorage.getItem(KEY)).toBeNull();
 });
@@ -363,6 +401,28 @@ it("leaves out a card whose delete is still on its way, and shows it again if th
   await act(async () => finish(new Response(null, { status: 500 })));
   await card();
   await waitFor(() => expect(localStorage.getItem(KEY)).toContain("Alice's passport"));
+});
+
+it("calls cards in memory available only while open when the device copy has gone", async () => {
+  const page = open();
+  await card();
+  await waitFor(() => expect(localStorage.getItem(KEY)).not.toBeNull());
+  settings.value = { ready: true, preferences: { offline: false } };
+  page.use(null);
+  await waitFor(() => expect(localStorage.getItem(KEY)).toBeNull());
+  await connection(false);
+  await card();
+  expect(notice()).toBeNull();
+  expect(screen.getByText(/Keep Wallet open to see these cards/)).toBeTruthy();
+  // Enabling copies again while offline can't have saved the displayed list.
+  settings.value = { ready: true, preferences: { offline: true } };
+  page.use(null);
+  expect(notice()).toBeNull();
+  expect(screen.getByText(/Keep Wallet open to see these cards/)).toBeTruthy();
+  await connection(true);
+  await waitFor(() => expect(localStorage.getItem(KEY)).not.toBeNull());
+  await connection(false);
+  expect(notice()).not.toBeNull();
 });
 
 it("says so when the cards can't be saved on this device", async () => {
@@ -457,4 +517,35 @@ it("says that an attached file and a credential's check need a connection", asyn
       "needs a connection",
     ),
   );
+});
+
+it("still opens the card when the browser blocks access to IndexedDB itself", async () => {
+  const first = open();
+  await card();
+  await waitFor(() => expect(localStorage.getItem(KEY)).not.toBeNull());
+  first.unmount();
+  const copy = JSON.parse(localStorage.getItem(KEY) as string);
+  const withFile = copy.items.find((item: { credential?: string }) => !item.credential);
+  withFile.file = `${DEMO_ROOT}wallet/files/front`;
+  localStorage.setItem(KEY, JSON.stringify(copy));
+  await connection(false);
+  sent = [];
+  open();
+  const target = await card(withFile.name);
+  vi.stubGlobal("indexedDB", undefined);
+  try {
+    Object.defineProperty(globalThis, "indexedDB", {
+      configurable: true,
+      get() {
+        throw new DOMException("Storage is blocked", "SecurityError");
+      },
+    });
+    fireEvent.click(target);
+    expect((await screen.findByRole("region", { name: "Attached file" })).textContent).toContain(
+      "Opening it needs a connection",
+    );
+    expect(sent).toEqual([]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
