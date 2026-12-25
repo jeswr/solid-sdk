@@ -49,10 +49,15 @@ export function inviteHref(
 }
 /** What the new event there doesn't take over; undefined when that is nothing. */
 export function inviteNote({ start, end, recurrence }: CalendarEvent): string | undefined {
-  if (recurrence) return "Only this date goes there, without its repeats.";
-  if (typeof start === "string")
-    return typeof end === "string" && +localDate(end) - +localDate(start) > 36 * 60 * 60 * 1000
-      ? "Only its first day goes there, from 9:00 to 10:00 until you change it."
-      : "It starts there at 9:00 until you change it.";
-  return undefined;
+  const notes: string[] = [];
+  if (recurrence) notes.push("Only one date goes there, without the repeats.");
+  if (typeof start === "string") {
+    const days = typeof end === "string" && +localDate(end) - +localDate(start) > 36 * 3_600_000;
+    notes.push(
+      days
+        ? "Only the first day goes there, from 9:00 to 10:00 until you change it."
+        : "It is from 9:00 to 10:00 there until you change it.",
+    );
+  }
+  return notes.length ? notes.join(" ") : undefined;
 }

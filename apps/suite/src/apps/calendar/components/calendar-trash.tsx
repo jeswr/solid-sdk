@@ -28,9 +28,9 @@ import { TRASH_DAYS } from "../state/trash";
 import {
   type DeletedEvent,
   deleteForever,
-  isTrashPrivate,
   loadTrash,
   restoreEvent,
+  trashAudience,
 } from "../state/trash-store";
 import {
   type CalendarInfo,
@@ -105,7 +105,7 @@ export function CalendarTrash() {
   const [homeless, setHomeless] = useState<DeletedEvent>();
   const [busy, setBusy] = useState(false);
   /** Undefined until the pod has said who can see Trash. */
-  const [onlyOwner, setOnlyOwner] = useState<boolean>();
+  const [seenBy, setSeenBy] = useState<Awaited<ReturnType<typeof trashAudience>>>();
   const heading = useRef<HTMLHeadingElement>(null);
   const list = useRef<HTMLUListElement>(null);
   /** Where the keyboard goes on: the button that asked, or the row an event has just left. */
@@ -135,7 +135,10 @@ export function CalendarTrash() {
     // An empty Trash may have no folder yet, and there is nothing in it to see.
     if (!some) return;
     let current = true;
-    void isTrashPrivate(session).then((found) => current && setOnlyOwner(found));
+    void trashAudience(session).then(
+      (found) => current && setSeenBy(found),
+      () => current && setSeenBy("failed"),
+    );
     return () => {
       current = false;
     };
@@ -174,9 +177,9 @@ export function CalendarTrash() {
     void change(items.indexOf(item), async () => {
       await restoreEvent(session, item, calendar);
       reload();
-      const seenBy = await calendarAudience(session, calendar);
+      const audience = await calendarAudience(session, calendar);
       toast(`Restored '${name}' to ${calendar.title}`, {
-        ...((!seenBy || seenBy.people > 0 || seenBy.link) && {
+        ...((!audience || audience.people > 0 || audience.link) && {
           description: "Everyone who can see that calendar can see it again.",
         }),
         action: {
@@ -244,9 +247,11 @@ export function CalendarTrash() {
       </header>
       <p className="cal-muted">
         Events you delete from your calendars stay here for {TRASH_DAYS} days
-        {onlyOwner && ", where only you can see them"}.
-        {onlyOwner === false &&
-          " Your pod couldn't confirm that only you can see them: check who can open the calendar folder in Drive."}
+        {seenBy === "owner" && ", where only you can see them"}.
+        {seenBy === "others" &&
+          " Other people can see them too, because the folder they are in is shared."}
+        {(seenBy === "unknown" || seenBy === "failed") &&
+          " Your pod couldn't confirm that only you can see them."}
       </p>
       {state.status === "ready" && state.incomplete && (
         <div className="cal-warning" role="status">

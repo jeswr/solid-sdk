@@ -153,11 +153,10 @@ export async function deleteEvent(
 export const deletedText = ({ name, recurrence }: CalendarEvent, mode: SeriesMode) =>
   `Deleted '${name}'${recurrence && mode !== "this" ? " and its repeats" : ""}`;
 const NO_UNDO = "It can't be brought back, because your pod didn't say who could see it.";
-const NOT_KEPT =
-  "It isn't in Trash, because your pod couldn't confirm that only you would see it there.";
+const NOT_KEPT = "It isn't in Trash, because your pod couldn't keep a private copy there.";
 /** Said when a deletion that waited was sent, and its event couldn't be kept. */
 export const notKeptLater = (name: string | undefined) =>
-  `${name ? `'${name}', which you deleted,` : "An event you deleted"} isn't in Trash, because your pod couldn't confirm that only you would see it there.`;
+  `${name ? `'${name}', which you deleted,` : "An event you deleted"} isn't in Trash, because your pod couldn't keep a private copy there.`;
 /** What else the message says; nothing when Undo and Trash both have the event. */
 export function deletionNote({ undo, kept }: Pick<Deletion, "undo" | "kept">): string | undefined {
   if (undo) return kept === false ? NOT_KEPT : undefined;

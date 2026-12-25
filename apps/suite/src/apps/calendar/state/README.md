@@ -108,7 +108,7 @@ is whole again, unless it was changed meanwhile: then both stay as they are.
 An event that is deleted altogether from one of the person's own calendars is kept in
 `calendar/.trash/` for 30 days, one document each: its own statements and a record of where it was
 and when it went, in the form Contacts uses (`trash-store.ts`). The folder is made for the owner
-alone and checked before each copy. When the pod refuses the folder or shows that others can see it,
+alone and checked before each copy. When the pod refuses it, is full or shows that others can see it,
 the event is deleted without a copy and the message says so. When the pod can't be asked just now
 (no connection, or an answer such as 503), the event stays. Calendars don't look in the folder.
 

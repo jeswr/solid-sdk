@@ -117,12 +117,17 @@ export async function keepCopy(
 /** What an event is called, for a message about it. */
 export const nameOf = async (account: CalendarAccount, url: string): Promise<string | undefined> =>
   (await pod(account).io.loadEvent(url))?.data.name;
-/** Whether only the owner can see Trash now. False too when the pod doesn't say. */
-export const isTrashPrivate = (account: CalendarAccount): Promise<boolean> =>
-  readAudience({ ...account, mode: account.mode ?? "solid" }, trashFolder(account.storageUrl)).then(
-    ({ state }) => state === "private",
-    () => false,
+/** Who can see Trash now: `unknown` when the pod's answer doesn't tell, `failed` without one. */
+export async function trashAudience(
+  account: CalendarAccount,
+): Promise<"owner" | "others" | "unknown" | "failed"> {
+  const audience = await readAudience(
+    { ...account, mode: account.mode ?? "solid" },
+    trashFolder(account.storageUrl),
   );
+  if (audience.state === "unknown") return audience.failed ? "failed" : "unknown";
+  return audience.state === "private" ? "owner" : "others";
+}
 /** Takes a copy out of Trash; one that is gone already is no failure. */
 export const dropCopy = (account: CalendarAccount, address: string) => pod(account).remove(address);
 /** Takes the copy out again when the event was not deleted after all, and only then. */

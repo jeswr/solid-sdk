@@ -24,6 +24,10 @@ const isRefusal = (error: unknown) => {
   const status = (error as { status?: unknown } | undefined)?.status;
   return typeof status === "number" && status >= 400 && status < 500 && !PASSING.has(status);
 };
+/** A full pod, or one that doesn't know the request, won't take a copy later either. */
+const NEVER = new Set([501, 507]);
+const takesNoCopy = (error: unknown) =>
+  isRefusal(error) || NEVER.has((error as { status?: number } | undefined)?.status ?? 0);
 /** The account, noting what went wrong on the way to its pod: the checks made there don't say. */
 function watched(account: CalendarAccount) {
   let trouble: unknown;
@@ -117,13 +121,20 @@ export function createTrash(
             copies.add(keep);
             return true;
           },
-          (error: unknown) => {
+          async (error: unknown) => {
             const cause = trouble() ?? error;
             // Without a connection the deletion waits, and its copy with it.
             if (!navigator.onLine || isNetworkUnavailable(cause)) throw networkUnavailable();
-            if (cause === error && (isRefusal(error) || error instanceof PrivateContainerError))
-              return false;
-            on.failed();
+            if (cause === error) {
+              if (takesNoCopy(error)) return false;
+              // This says that the folder wasn't shown to be private, not whether it was asked.
+              if (error instanceof PrivateContainerError) {
+                const audience = await store().then(({ trashAudience }) => trashAudience(account));
+                if (audience === "others" || audience === "unknown") return false;
+              }
+            }
+            // Whoever waits for the deletion speaks of any other failure.
+            if (!asked.has(keep) || cause instanceof CalendarHttpError) on.failed();
             throw cause;
           },
         );

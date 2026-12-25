@@ -178,6 +178,7 @@ it("asks for a calendar when the event's own is gone", async () => {
   await fill(`${DEMO_ROOT}calendar/gone/fair.ttl`);
   const mounted = await mount(h(CalendarApp, { children: h(CalendarTrash) }));
   await until(() => expect(text()).toContain("Calendar no longer there"));
+  await until(() => expect(text()).toContain("for 30 days, where only you can see them."));
   await press("Restore Event 0");
   await until(() => expect(text()).toContain("The calendar it was in is no longer there"));
   expect(stored()).toHaveLength(1);

@@ -17,10 +17,10 @@ import {
   type DeletedEvent,
   deleteForever,
   dropCopy,
-  isTrashPrivate,
   keepCopy,
   loadTrash,
   restoreEvent,
+  trashAudience,
 } from "../src/apps/calendar/state/trash-store";
 import { TRASH_RETENTION_DAYS } from "../src/apps/contacts/lib/model/trash";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
@@ -211,15 +211,13 @@ describe("deleting an event", () => {
     expect([Boolean(undo), kept]).toEqual([true, undefined]);
     expect(on.inTrash()).toEqual([]);
   });
-  it.each<[string, (at: string, method: string) => boolean]>([
+  it.each<[string, (at: string, method: string) => boolean, number?]>([
     ["the folder can't be made", (at, method) => method === "PUT" && at === folder],
     ["the copy is refused", (at, method) => method === "PUT" && at !== folder],
     ["who can see the folder isn't known", (_, method) => method !== "PUT"],
-  ])("deletes it with Undo, and says it isn't kept, when %s", async (_, refused) => {
-    on.net.hook = (at, method) =>
-      at.startsWith(folder) && refused(at, method)
-        ? new Response(null, { status: 403 })
-        : undefined;
+    ["the pod is full", (_, method) => method === "PUT", 507],
+  ])("deletes it with Undo, and says it isn't kept, when %s", async (_, refused, status = 403) => {
+    on.net.hook = (at, method) => answer(at.startsWith(folder) && refused(at, method), status);
     const { undo, kept } = await on.remove();
     expect(kept).toBe(false);
     expect(await on.text(url)).toBe(404);
@@ -254,6 +252,17 @@ describe("deleting an event", () => {
     await on.box.flush();
     expect(await on.text(url)).toBe(404);
     await only();
+  });
+  it("leaves the event when the folder is private after all", async () => {
+    // The first answer about who can see it was cut off on its way.
+    let asked = 0;
+    on.net.hook = (at, method) => {
+      if (!at.startsWith(folder) || method === "PUT") return undefined;
+      asked += 1;
+      return answer(asked === 1, 403);
+    };
+    await on.remove().catch(() => undefined);
+    expect(await on.text(url)).toBe(BODY);
   });
   it("leaves the event when something else goes wrong", async () => {
     on.net.hook = (at, method) => {
@@ -432,14 +441,16 @@ describe("who can see Trash", () => {
     await expect(keepCopy(account, url, address)).rejects.toThrow("private");
     expect(await on.text(address)).toBe(404);
     expect(await readers(folder)).toEqual(others);
-    expect(await isTrashPrivate(account)).toBe(false);
+    expect(await trashAudience(account)).toBe("others");
   });
   it("is only said to be the owner when the pod says so", async () => {
     await keepCopy(on.account, url, `${folder}one.ttl`);
     const { mode: _, ...unnamed } = on.account;
-    expect(await isTrashPrivate(unnamed)).toBe(true);
+    expect(await trashAudience(unnamed)).toBe("owner");
+    on.net.hook = (_, method) => answer(method !== "GET", 403);
+    expect(await trashAudience(unnamed)).toBe("unknown");
     on.net.hook = () => "offline";
-    expect(await isTrashPrivate({ ...unnamed })).toBe(false);
+    expect(await trashAudience(unnamed)).toBe("failed");
   });
 });
 
