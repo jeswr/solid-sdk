@@ -47,6 +47,7 @@ export function InlineTitle({
   };
   return (
     <Input
+      dir="auto"
       ref={inputRef}
       aria-label="Document title"
       title={title || "Untitled document"}

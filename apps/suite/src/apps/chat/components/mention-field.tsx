@@ -156,6 +156,7 @@ export function MentionField({
   return (
     <div className="chat-mention-field">
       <Textarea
+        dir="auto"
         {...props}
         ref={field}
         value={shown}

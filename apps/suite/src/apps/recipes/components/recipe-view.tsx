@@ -84,9 +84,15 @@ export function RecipeView({
       <header className="recipes-hero">
         <div>
           {facts && <p className="recipes-muted">{facts}</p>}
-          <AppHeading>{recipe.name}</AppHeading>
+          <AppHeading>
+            <span dir="auto">{recipe.name}</span>
+          </AppHeading>
           {rating}
-          {recipe.description && <p className="recipes-description">{recipe.description}</p>}
+          {recipe.description && (
+            <p dir="auto" className="recipes-description">
+              {recipe.description}
+            </p>
+          )}
           <dl className="recipes-facts">
             {times.map(([label, value]) => (
               <div key={label}>
@@ -141,7 +147,7 @@ export function RecipeView({
             {recipe.ingredients.map((ingredient, index) =>
               isHeading(ingredient) ? (
                 // biome-ignore lint/suspicious/noArrayIndexKey: positions tell repeated lines apart
-                <li key={index} className="recipes-part">
+                <li dir="auto" key={index} className="recipes-part">
                   {ingredient.trim().slice(0, -1)}
                 </li>
               ) : (
@@ -154,7 +160,7 @@ export function RecipeView({
                       changeKitchen((current) => toggleIngredient(current, url, index))
                     }
                   />
-                  <Label htmlFor={`ingredient-${index}`}>
+                  <Label dir="auto" htmlFor={`ingredient-${index}`}>
                     {formatIngredient(ingredient, { factor, units })}
                   </Label>
                 </li>
@@ -171,8 +177,8 @@ export function RecipeView({
             {steps.map((step, index) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: positions tell repeated steps apart
               <li key={index}>
-                {step.heading && <h3>{step.heading}</h3>}
-                <p>{convertTemperatures(step.text, units)}</p>
+                {step.heading && <h3 dir="auto">{step.heading}</h3>}
+                <p dir="auto">{convertTemperatures(step.text, units)}</p>
               </li>
             ))}
           </ol>

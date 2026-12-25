@@ -99,7 +99,7 @@ export function TemplateRow({ session }: { session: PodSession }) {
     <section className="docs-templates" aria-labelledby={`${id}-title`}>
       <h2 id={`${id}-title`}>
         <Button variant="ghost" size="sm" aria-expanded={shown} onClick={fold}>
-          <Chevron aria-hidden="true" />
+          <Chevron className="suite-rtl-mirror" aria-hidden="true" />
           Start from a template
         </Button>
       </h2>

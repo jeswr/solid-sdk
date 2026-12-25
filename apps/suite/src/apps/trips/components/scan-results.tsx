@@ -66,7 +66,7 @@ export function ScanResults({
         return (
           <article key={suggestion.id}>
             <div>
-              <h3>{suggestion.name}</h3>
+              <h3 dir="auto">{suggestion.name}</h3>
               <p className="tr-muted">
                 {formatDays(suggestion.startDate, suggestion.endDate)} · {count}{" "}
                 {count === 1 ? "booking" : "bookings"}

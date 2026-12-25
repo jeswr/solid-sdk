@@ -107,7 +107,7 @@ export function Reader({
             {timeOfDay(entry.created)}
           </DialogDescription>
           {/* Without a title this repeats the first words, which are right below. */}
-          <DialogTitle className={entry.title?.trim() ? "jn-reader-title" : "sr-only"}>
+          <DialogTitle dir="auto" className={entry.title?.trim() ? "jn-reader-title" : "sr-only"}>
             {entryHeading(entry)}
           </DialogTitle>
           {(entry.mood || entry.location || entry.weather) && (
@@ -159,7 +159,7 @@ export function Reader({
         {(earlier || later) && (
           <nav className="jn-turn" aria-label="Other entries">
             <Button variant="ghost" disabled={!earlier} onClick={() => turn(earlier)}>
-              <ChevronLeft size={18} aria-hidden="true" />
+              <ChevronLeft className="suite-rtl-mirror" size={18} aria-hidden="true" />
               <span>
                 <small>Earlier</small>
                 {earlier ? entryHeading(earlier) : "No earlier entries"}
@@ -170,7 +170,7 @@ export function Reader({
                 <small>Later</small>
                 {later ? entryHeading(later) : "No later entries"}
               </span>
-              <ChevronRight size={18} aria-hidden="true" />
+              <ChevronRight className="suite-rtl-mirror" size={18} aria-hidden="true" />
             </Button>
           </nav>
         )}

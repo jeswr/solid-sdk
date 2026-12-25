@@ -92,6 +92,10 @@
 .tsk-detail-description-text :is(p, h3, h4, h5, h6, ul, ol, pre, blockquote) {
   margin: 0;
 }
+/* Each paragraph reads in the direction of its own words. */
+.tsk-detail-description-text :is(p, h1, h2, h3, h4, h5, h6, li) {
+  unicode-bidi: plaintext;
+}
 .tsk-detail-description-text :is(h3, h4, h5, h6) {
   font-size: var(--text-base);
   font-weight: 600;

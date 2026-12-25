@@ -197,7 +197,7 @@ export const EditorHeader = memo(function EditorHeader({
   return (
     <div className="wb-head" data-undo-scope="native">
       <IconButton label="All boards" variant="ghost" onClick={onBack}>
-        <ArrowLeft size={19} aria-hidden="true" />
+        <ArrowLeft className="suite-rtl-mirror" size={19} aria-hidden="true" />
       </IconButton>
       <BoardTitle title={title} onRename={onRename} />
       <span className="wb-save" data-state={readOnly ? "readonly" : status}>

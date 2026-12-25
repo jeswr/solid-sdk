@@ -184,6 +184,9 @@
 .chat-archived[open] summary svg {
   rotate: 90deg;
 }
+[dir="rtl"] .chat-archived[open] summary svg {
+  rotate: -90deg;
+}
 .chat-archived summary:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;

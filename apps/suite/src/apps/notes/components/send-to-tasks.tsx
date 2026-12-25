@@ -110,7 +110,9 @@ export function SendToTasksDialog({
         </DialogDescription>
         <ul className="notes-send-tasks-list">
           {pending.map((task) => (
-            <li key={task.id}>{task.title}</li>
+            <li dir="auto" key={task.id}>
+              {task.title}
+            </li>
           ))}
         </ul>
         {failure && (

@@ -102,7 +102,7 @@ export function MailAttachment({ attachment }: { attachment: AttachmentView }) {
     <>
       <Button variant="outline" className="mail-attachment" onClick={() => setOpen(true)}>
         <FileTypeIcon contentType={attachment.contentType} name={attachment.name} decorative />
-        <span>{attachment.name}</span>
+        <span dir="auto">{attachment.name}</span>
         <small>{formatBytes(attachment.size)}</small>
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>

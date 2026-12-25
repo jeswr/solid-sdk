@@ -169,7 +169,7 @@
   overflow-y: auto;
 }
 .mon-dialog h2 {
-  padding-right: var(--space-6);
+  padding-inline-end: var(--space-6);
 }
 .mon-two-fields,
 .mon-mapping-grid {
@@ -228,7 +228,7 @@
   font-size: var(--text-sm);
 }
 .mon-simple-table th {
-  text-align: left;
+  text-align: start;
   color: var(--foreground-muted);
   font-weight: 500;
   background: var(--surface-2);
@@ -242,7 +242,7 @@
 }
 .mon-simple-table td:last-child,
 .mon-simple-table th:last-child {
-  text-align: right;
+  text-align: end;
 }
 .mon-tree-hint {
   margin-bottom: var(--space-4);
@@ -278,7 +278,7 @@
   background: transparent;
   box-shadow: none;
   min-height: 24px;
-  text-align: left;
+  text-align: start;
 }
 .mon-tree-spacer {
   width: 36px;
@@ -291,10 +291,12 @@
 }
 .mon-tree-children {
   min-width: 0;
-  margin: 0 0 0 var(--space-6);
-  padding: 0 0 0 var(--space-2);
+  margin-block: 0;
+  margin-inline: var(--space-6) 0;
+  padding-block: 0;
+  padding-inline: var(--space-2) 0;
   border: 0;
-  border-left: 1px solid var(--border);
+  border-inline-start: 1px solid var(--border);
 }
 .mon-steps {
   list-style: none;
@@ -372,7 +374,7 @@
   border: 0;
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-md);
-  margin-right: var(--space-2);
+  margin-inline-end: var(--space-2);
   cursor: pointer;
 }
 .mon-new-category > div {
@@ -626,7 +628,7 @@
   }
   .mon-preview-list td:nth-child(5) {
     grid-area: 1 / 3 / 3 / 4;
-    padding-left: var(--space-3);
+    padding-inline-start: var(--space-3);
   }
   .mon-dialog {
     top: auto;
@@ -716,6 +718,10 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+/* An inline arrow can't be turned round. */
+.mon-rule-text > .suite-rtl-mirror {
+  display: inline-block;
+}
 .mon-rule-actions {
   display: flex;
   gap: var(--space-1);
@@ -746,7 +752,7 @@
 /* AUTHORED-BY Codex GPT-6.1-Sol */
 .mon-budget-input input {
   width: 100%;
-  text-align: right;
+  text-align: end;
   font-variant-numeric: tabular-nums;
 }
 .mon-budget-input span {
@@ -965,8 +971,9 @@
   display: grid;
   gap: var(--space-2);
   margin: 0;
-  padding: var(--space-1) 0 0 var(--space-3);
-  border-left: 2px solid var(--border);
+  padding-block: var(--space-1) 0;
+  padding-inline: var(--space-3) 0;
+  border-inline-start: 2px solid var(--border);
   font-size: var(--text-sm);
   list-style: none;
 }
@@ -1088,6 +1095,8 @@
 
 /* Charts */
 .mon-plot {
+  /* Drawn from left to right in every language, like the positions its script sets. */
+  direction: ltr;
   position: relative;
   margin-top: var(--space-5);
   padding-left: 3rem;
@@ -1338,7 +1347,7 @@
   align-content: center;
   align-self: stretch;
   min-width: 0;
-  text-align: left;
+  text-align: start;
 }
 .mon-tx-title {
   font-weight: 500;
@@ -1389,7 +1398,7 @@ button.mon-chip:not(:disabled):hover {
 .mon-tx-amount {
   display: grid;
   justify-items: end;
-  text-align: right;
+  text-align: end;
 }
 .mon-card-balance,
 .mon-card-balance .mon-amount {
@@ -1426,7 +1435,7 @@ button.mon-chip:not(:disabled):hover {
   align-items: center;
   gap: var(--space-2);
   min-height: 40px;
-  margin-right: auto;
+  margin-inline-end: auto;
   font-size: var(--text-sm);
 }
 .mon-more {
@@ -1453,7 +1462,7 @@ button.mon-chip:not(:disabled):hover {
   min-height: 44px;
   padding: var(--space-1) var(--space-2);
   border-radius: var(--radius-md);
-  text-align: left;
+  text-align: start;
 }
 .mon-picker button > span:nth-child(2) {
   flex: 1;
@@ -1527,7 +1536,7 @@ button.mon-chip:not(:disabled):hover {
 }
 .mon-entry-category > button {
   justify-self: start;
-  margin-left: calc(-1 * var(--space-3));
+  margin-inline-start: calc(-1 * var(--space-3));
 }
 .mon-parts {
   display: grid;
@@ -1564,7 +1573,7 @@ button.mon-chip:not(:disabled):hover {
   clip-path: inset(50%);
 }
 .mon-parts li input {
-  text-align: right;
+  text-align: end;
   font-variant-numeric: tabular-nums;
 }
 .mon-parts-left {
@@ -1762,11 +1771,11 @@ button.mon-chip:not(:disabled):hover {
     grid-row: 2;
     grid-column: -3 / -1;
     justify-content: flex-start;
-    margin-left: calc(-1 * var(--space-3));
+    margin-inline-start: calc(-1 * var(--space-3));
   }
   .mon-tx .mon-chip[data-empty],
   .mon-tx .mon-chip[data-guess] {
-    margin-left: var(--space-3);
+    margin-inline-start: var(--space-3);
   }
   /* A category that is only words sits close under the name; a chip keeps its own room. */
   .mon-tx .mon-tx-category:not(:has([data-empty])) {
@@ -1837,8 +1846,8 @@ button.mon-chip:not(:disabled):hover {
     font-size: var(--text-lg);
   }
   .mon-tree-children {
-    margin-left: var(--space-3);
-    padding-left: 0;
+    margin-inline-start: var(--space-3);
+    padding-inline-start: 0;
   }
 }
 @media (max-width: 599px) {
@@ -1855,7 +1864,7 @@ button.mon-chip:not(:disabled):hover {
   }
 }
 .mon-bank-check {
-  margin-left: calc(-1 * var(--space-3));
+  margin-inline-start: calc(-1 * var(--space-3));
 }
 .mon-ledger-history {
   border-bottom: 1px solid var(--border);

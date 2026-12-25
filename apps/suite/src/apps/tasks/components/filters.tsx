@@ -216,7 +216,13 @@ function FilterDialog({
           <fieldset disabled={busy}>
             <label htmlFor={`${id}-name`}>
               Filter name
-              <Input id={`${id}-name`} name="name" required defaultValue={filter?.name ?? ""} />
+              <Input
+                dir="auto"
+                id={`${id}-name`}
+                name="name"
+                required
+                defaultValue={filter?.name ?? ""}
+              />
             </label>
             {!renameOnly && written !== undefined && (
               <>
@@ -387,7 +393,7 @@ function FilterRow({ filter }: { filter: SavedFilter }) {
     <li className="tsk-project-row">
       <Link href={href} aria-current={path === href ? "page" : undefined}>
         <Filter size={18} aria-hidden="true" />
-        <span>{filter.name}</span>
+        <span dir="auto">{filter.name}</span>
       </Link>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>

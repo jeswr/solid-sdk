@@ -123,7 +123,7 @@ export function MailSidebar() {
                           aria-current={pathname === `/mail/${folder.key}` ? "page" : undefined}
                         >
                           <Icon size={18} aria-hidden="true" />
-                          <span>{folder.title}</span>
+                          <span dir="auto">{folder.title}</span>
                           <FolderCount folder={folder} />
                         </Link>
                       </li>
@@ -159,7 +159,7 @@ export function MailSidebar() {
                         }
                       >
                         <Tag size={18} aria-hidden="true" />
-                        <span>{folder.title}</span>
+                        <span dir="auto">{folder.title}</span>
                         <FolderCount folder={folder} />
                       </Link>
                     </li>
@@ -210,6 +210,7 @@ export function MailSidebar() {
           >
             <label htmlFor={titleId}>Label name</label>
             <Input
+              dir="auto"
               id={titleId}
               autoFocus
               value={title}

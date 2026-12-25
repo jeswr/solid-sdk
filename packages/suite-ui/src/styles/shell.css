@@ -163,6 +163,9 @@
 .suite-nav-group[data-state="closed"] svg {
   transform: rotate(-90deg);
 }
+[dir="rtl"] .suite-nav-group[data-state="closed"] svg {
+  transform: rotate(90deg);
+}
 .suite-sidebar-nav h3 {
   margin: 0;
 }

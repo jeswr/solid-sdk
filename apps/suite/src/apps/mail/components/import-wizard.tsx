@@ -257,6 +257,7 @@ export function ImportWizard() {
           </section>
           <label htmlFor={nameId}>Account name</label>
           <Input
+            dir="auto"
             id={nameId}
             value={account}
             onChange={(event) => setName(event.target.value)}

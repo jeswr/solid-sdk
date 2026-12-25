@@ -917,7 +917,7 @@ function HydratedEditor({
               aria-label="Back to documents"
               onClick={returnToList}
             >
-              <ArrowLeft aria-hidden="true" size={20} />
+              <ArrowLeft className="suite-rtl-mirror" aria-hidden="true" size={20} />
             </Link>
             <span className="docs-title-icon">
               <AppIcon app="docs" size={32} decorative />

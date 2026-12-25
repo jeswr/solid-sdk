@@ -244,7 +244,7 @@ function TrendCard({ card, goals, now }: { card: DashboardCard; goals: Goals; no
     <article className="hlt-metric-card" data-testid={`health-card-${card.id}`}>
       <Link className="hlt-card-link" href={`/health/m/${card.id}`}>
         <h3>{card.label}</h3>
-        <ChevronRight size={18} aria-hidden="true" />
+        <ChevronRight className="suite-rtl-mirror" size={18} aria-hidden="true" />
       </Link>
       {card.latest ? (
         <>

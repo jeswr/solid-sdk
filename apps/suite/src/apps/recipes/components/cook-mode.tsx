@@ -155,7 +155,7 @@ export function CookMode({
               {lines.map((line, index) =>
                 isHeading(line) ? (
                   // biome-ignore lint/suspicious/noArrayIndexKey: positions tell repeated lines apart
-                  <li key={index} className="recipes-part">
+                  <li dir="auto" key={index} className="recipes-part">
                     {line.trim().slice(0, -1)}
                   </li>
                 ) : (
@@ -168,7 +168,9 @@ export function CookMode({
                         change((current) => toggleIngredient(current, url, index))
                       }
                     />
-                    <Label htmlFor={`cook-ingredient-${index}`}>{line}</Label>
+                    <Label dir="auto" htmlFor={`cook-ingredient-${index}`}>
+                      {line}
+                    </Label>
                   </li>
                 ),
               )}
@@ -197,7 +199,7 @@ export function CookMode({
                   Step {at + 1} of {steps.length}
                   {step.part && ` · ${step.part}`}
                 </p>
-                <p ref={heading} tabIndex={-1} className="recipes-cook-text">
+                <p dir="auto" ref={heading} tabIndex={-1} className="recipes-cook-text">
                   {convertTemperatures(step.text, units)}
                 </p>
                 {waits.length > 0 && (
@@ -233,7 +235,9 @@ export function CookMode({
                 {needed.length > 0 && (
                   <ul className="recipes-cook-needed" aria-label="For this step">
                     {needed.map((index) => (
-                      <li key={index}>{lines[index]}</li>
+                      <li dir="auto" key={index}>
+                        {lines[index]}
+                      </li>
                     ))}
                   </ul>
                 )}
@@ -256,7 +260,7 @@ export function CookMode({
         <Timers />
         <footer className="recipes-cook-footer">
           <Button variant="outline" disabled={at === 0} onClick={() => move(at - 1)}>
-            <ArrowLeft aria-hidden="true" />
+            <ArrowLeft className="suite-rtl-mirror" aria-hidden="true" />
             Back
           </Button>
           {finished ? (
@@ -275,7 +279,7 @@ export function CookMode({
           ) : (
             <Button onClick={() => move(at + 1)}>
               {at === steps.length - 1 ? "Last step done" : "Next step"}
-              <ArrowRight aria-hidden="true" />
+              <ArrowRight className="suite-rtl-mirror" aria-hidden="true" />
             </Button>
           )}
         </footer>

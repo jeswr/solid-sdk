@@ -401,6 +401,7 @@ function QuickCreate({
           <label className="cal-field" htmlFor="cal-quick-title">
             Title
             <Input
+              dir="auto"
               id="cal-quick-title"
               required
               aria-label="Title"
@@ -932,6 +933,7 @@ function EventEditor({
         <label className="cal-field" htmlFor="cal-event-title">
           Title
           <Input
+            dir="auto"
             ref={titleInput}
             id="cal-event-title"
             required
@@ -994,6 +996,7 @@ function EventEditor({
         <label className="cal-field" htmlFor="cal-event-location">
           Location
           <Input
+            dir="auto"
             id="cal-event-location"
             value={data.location ?? ""}
             onChange={(e) => setData({ ...data, location: e.target.value })}
@@ -1002,6 +1005,7 @@ function EventEditor({
         <label className="cal-field" htmlFor="cal-event-description">
           Description
           <Textarea
+            dir="auto"
             id="cal-event-description"
             value={data.description ?? ""}
             onChange={(e) => setOwn({ ...own, description: e.target.value })}

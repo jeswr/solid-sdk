@@ -84,7 +84,7 @@ function Control({
                 )
               }
             />
-            <span>{option.label}</span>
+            <span dir="auto">{option.label}</span>
           </Label>
         ))}
         {own}
@@ -139,7 +139,7 @@ function Control({
           {options.map((option, index) => (
             <Label key={option.value} className="fm-choice" htmlFor={`${id}-${index}`}>
               <RadioGroupItem id={`${id}-${index}`} value={option.value} />
-              <span>{option.label}</span>
+              <span dir="auto">{option.label}</span>
             </Label>
           ))}
         </RadioGroup>
@@ -157,7 +157,9 @@ function Control({
     "aria-required": required,
   };
   if (type === "multiline")
-    return <Textarea {...common} rows={4} onChange={(event) => change(event.target.value)} />;
+    return (
+      <Textarea dir="auto" {...common} rows={4} onChange={(event) => change(event.target.value)} />
+    );
   // Numbers stay text so that a mistyped one is explained rather than silently lost.
   return (
     <Input
@@ -274,7 +276,7 @@ export function AnswerForm({
     const words = Object.hasOwn(inputs, otherKey(field)) ? inputs[otherKey(field)] : "";
     const title = (
       <>
-        {field.label ?? "Question"}
+        <bdi>{field.label ?? "Question"}</bdi>
         {field.minCount > 0 && (
           <span className="fm-required">
             {" "}
@@ -297,7 +299,7 @@ export function AnswerForm({
           </Label>
         )}
         {field.description && (
-          <p id={`${id}-help`} className="fm-muted">
+          <p dir="auto" id={`${id}-help`} className="fm-muted">
             {field.description}
           </p>
         )}
@@ -320,6 +322,7 @@ export function AnswerForm({
             own={
               choseOther(field, inputs) && (
                 <Input
+                  dir="auto"
                   id={`${id}-own`}
                   className="fm-own"
                   aria-label={`Your own answer to ${field.label ?? "this question"}`}
@@ -377,7 +380,11 @@ export function AnswerForm({
       >
         <header className="fm-answer-head">
           <Heading>{form.label ?? "Untitled form"}</Heading>
-          {place === 0 && form.description && <p className="fm-description">{form.description}</p>}
+          {place === 0 && form.description && (
+            <p dir="auto" className="fm-description">
+              {form.description}
+            </p>
+          )}
           {required && (
             <p className="fm-muted">
               <span className="fm-required" aria-hidden="true">
@@ -402,7 +409,7 @@ export function AnswerForm({
             page.fields.map(question)
           ) : (
             <section className="fm-section" aria-label={page.label ?? "Section"}>
-              {page.label && <h2>{page.label}</h2>}
+              {page.label && <h2 dir="auto">{page.label}</h2>}
               {page.fields.map(question)}
             </section>
           ))}

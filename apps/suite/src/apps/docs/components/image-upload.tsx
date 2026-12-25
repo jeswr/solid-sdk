@@ -183,6 +183,7 @@ export function ImageUpload({
           )}
           <label htmlFor={`${id}-alt`}>Describe this image for people who can't see it</label>
           <Input
+            dir="auto"
             id={`${id}-alt`}
             autoFocus
             required={!decorative && !optional}
@@ -203,6 +204,7 @@ export function ImageUpload({
             <>
               <label htmlFor={`${id}-caption`}>Caption (optional)</label>
               <Input
+                dir="auto"
                 id={`${id}-caption`}
                 maxLength={500}
                 disabled={state === "uploading"}

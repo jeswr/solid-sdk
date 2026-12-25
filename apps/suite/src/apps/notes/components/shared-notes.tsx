@@ -46,7 +46,7 @@ export function SharedNotes() {
           {rows.map(({ url, name, from, seen }) => (
             <li key={url}>
               <Link href={noteHref(url)}>
-                <strong>{name || "Untitled note"}</strong>
+                <strong dir="auto">{name || "Untitled note"}</strong>
                 <span>
                   {sharedSender(from)}
                   {seen ? "" : " · New"}

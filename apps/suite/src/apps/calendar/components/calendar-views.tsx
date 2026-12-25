@@ -146,7 +146,7 @@ export function EventButton({
     >
       <span className="cal-event-title">
         {chip && <span className="cal-chip-time">{eventTime(event.data).split("–")[0]} </span>}
-        {event.data.name}
+        <bdi>{event.data.name}</bdi>
         {compact && `, ${eventTime(event.data).split("–")[0]}`}
       </span>
       {/* Separates the title from the time in the button's text, as its aria-label does. */}
@@ -181,7 +181,7 @@ function DragGhost({
       style={{ ...style, "--cal-ghost": drag.occurrence.calendar.colour } as CSSProperties}
     >
       <span className="cal-event-title">
-        {drag.occurrence.data.name}
+        <bdi>{drag.occurrence.data.name}</bdi>
         {compact && `, ${time.split("–")[0]}`}
       </span>
       {!compact && <span className="cal-event-time">{time}</span>}

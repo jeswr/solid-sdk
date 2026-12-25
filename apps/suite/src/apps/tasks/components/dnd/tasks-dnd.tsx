@@ -361,7 +361,7 @@ export function TasksDnd({ children }: { children: ReactNode }) {
           {active ? (
             <div className="tsk-drag-overlay">
               <GripVertical size={16} aria-hidden="true" />
-              <span>{active.title}</span>
+              <span dir="auto">{active.title}</span>
             </div>
           ) : null}
         </DragOverlay>

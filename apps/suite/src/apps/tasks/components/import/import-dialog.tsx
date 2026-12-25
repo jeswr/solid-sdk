@@ -351,6 +351,7 @@ export function TasksImportDialog() {
             )}
             <label htmlFor={`${id}-name-${index}`}>Project name</label>
             <Input
+              dir="auto"
               id={`${id}-name-${index}`}
               aria-label={kind === "google" ? `Project name for ${draft.name}` : undefined}
               value={name}

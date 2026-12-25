@@ -535,7 +535,7 @@ export function DocumentList({ session }: { session: PodSession }) {
                         size={24}
                         decorative
                       />
-                      <span>{entry.title || "Untitled document"}</span>
+                      <span dir="auto">{entry.title || "Untitled document"}</span>
                       {starred.includes(entry.url) && <Star size={14} aria-label="Starred" />}
                       {entry.legacy && <Badge>Older location</Badge>}
                     </Link>
@@ -580,6 +580,7 @@ export function DocumentList({ session }: { session: PodSession }) {
             >
               <label htmlFor="rename-title">Document title</label>
               <Input
+                dir="auto"
                 id="rename-title"
                 maxLength={200}
                 value={renaming?.title ?? ""}

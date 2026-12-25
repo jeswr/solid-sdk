@@ -78,7 +78,9 @@ export function PackingList({
                   change?.((now) => tickItem(now, ref, value === true));
                 }}
               />
-              <Label htmlFor={`${ids}-${at}`}>{item.text}</Label>
+              <Label dir="auto" htmlFor={`${ids}-${at}`}>
+                {item.text}
+              </Label>
               {change && (
                 <IconButton
                   variant="ghost"
@@ -101,6 +103,7 @@ export function PackingList({
           }}
         >
           <Input
+            dir="auto"
             ref={input}
             aria-label="Add to the packing list"
             placeholder="Add something to pack"

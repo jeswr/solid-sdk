@@ -662,7 +662,11 @@ export function OrganiserDetail({
         <div className="ev-column">
           <section className="ev-panel" aria-labelledby="ev-about-title">
             <h2 id="ev-about-title">Details</h2>
-            {event.description && <p className="ev-description">{event.description}</p>}
+            {event.description && (
+              <p dir="auto" className="ev-description">
+                {event.description}
+              </p>
+            )}
             <dl className="ev-about">
               <div>
                 <dt>Who can open it</dt>

@@ -392,7 +392,7 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
             label={`Back to ${site.data.name}`}
             onClick={() => goTo({ site: siteKey })}
           >
-            <ArrowLeft size={18} aria-hidden="true" />
+            <ArrowLeft className="suite-rtl-mirror" size={18} aria-hidden="true" />
           </IconButton>
           <span className="pub-status" data-state={published || leaving ? "published" : "draft"}>
             {leaving

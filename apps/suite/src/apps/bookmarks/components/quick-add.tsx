@@ -237,6 +237,7 @@ export function QuickAdd({
       </Button>
       {details && (
         <Input
+          dir="auto"
           aria-label="Title"
           placeholder="Title"
           value={details.title}
@@ -245,6 +246,7 @@ export function QuickAdd({
       )}
       {details?.notes !== undefined && (
         <Textarea
+          dir="auto"
           aria-label="Notes"
           placeholder="Notes"
           rows={3}

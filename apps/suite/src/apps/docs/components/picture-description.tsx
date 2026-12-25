@@ -131,6 +131,7 @@ export function PictureDescription({
             </label>
           </div>
           <Input
+            dir="auto"
             id={`${id}-alt`}
             disabled={decorative}
             aria-describedby={`${id}-later`}

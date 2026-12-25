@@ -393,7 +393,8 @@
 .agent-app .agent-steps > li::before {
   content: counter(step);
   position: absolute;
-  inset: 0 auto auto 0;
+  inset-block: 0 auto;
+  inset-inline: 0 auto;
   width: 28px;
   height: 28px;
   border-radius: 50%;
@@ -410,7 +411,8 @@
   justify-content: space-between;
   gap: var(--space-2);
   width: min(100%, 520px);
-  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-4);
+  padding-block: var(--space-1);
+  padding-inline: var(--space-4) var(--space-1);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--surface-2);
@@ -1040,12 +1042,14 @@
 }
 .agent-app .agent-prov li {
   position: relative;
-  padding: 0 0 var(--space-4) var(--space-6);
+  padding-block: 0 var(--space-4);
+  padding-inline: var(--space-6) 0;
 }
 .agent-app .agent-prov li::before {
   content: "";
   position: absolute;
-  inset: 6px auto auto 0;
+  inset-block: 6px auto;
+  inset-inline: 0 auto;
   width: 11px;
   height: 11px;
   border: 2px solid var(--primary);
@@ -1054,7 +1058,8 @@
 .agent-app .agent-prov li:not(:last-child)::after {
   content: "";
   position: absolute;
-  inset: 22px auto -2px 6px;
+  inset-block: 22px -2px;
+  inset-inline: 6px auto;
   border-inline-start: 2px solid var(--border);
 }
 .agent-app .agent-prov li[data-missing]::before {

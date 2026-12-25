@@ -37,7 +37,7 @@
   padding-block: var(--space-1);
   border-radius: var(--radius-full);
   white-space: normal;
-  text-align: left;
+  text-align: start;
 }
 .suite-offline-pill .suite-status > span:last-child {
   position: absolute;
@@ -73,7 +73,8 @@
   }
 }
 .suite-sync-sheet[data-slot="sheet-content"] {
-  inset: 0 0 0 auto;
+  inset-block: 0;
+  inset-inline: auto 0;
   width: min(440px, 100%);
   max-width: 100%;
   height: 100dvh;
@@ -81,7 +82,7 @@
   border-radius: 0;
 }
 .suite-sync-sheet [data-slot="sheet-header"] {
-  padding-right: var(--space-16);
+  padding-inline-end: var(--space-16);
 }
 /* The sheet is capped at the viewport and the modal locks page scroll, so the body
    scrolls on its own; otherwise a long queue pushes Retry/Resolve off-screen. */
@@ -131,7 +132,7 @@
   padding-block: var(--space-2);
 }
 .suite-conflict-dialog [data-slot="dialog-header"] {
-  padding-right: var(--space-6);
+  padding-inline-end: var(--space-6);
 }
 .suite-conflict-actions {
   display: grid;
@@ -161,5 +162,5 @@
 .suite-offline-pill[data-sync-variant="icon"] .suite-status {
   position: absolute;
   top: 2px;
-  right: 2px;
+  inset-inline-end: 2px;
 }

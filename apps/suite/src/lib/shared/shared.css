@@ -42,7 +42,7 @@
 }
 @media (max-width: 480px) {
   .shared-row > button {
-    margin-left: auto;
+    margin-inline-start: auto;
   }
 }
 .shared-content:focus {

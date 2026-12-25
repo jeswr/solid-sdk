@@ -103,6 +103,7 @@ export function LabelOptions({ folder }: { folder: FolderView }) {
               >
                 <label htmlFor={nameId}>Label name</label>
                 <Input
+                  dir="auto"
                   id={nameId}
                   autoFocus
                   value={name}

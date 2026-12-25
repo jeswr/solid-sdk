@@ -442,7 +442,9 @@ export function JournalPage() {
   const groups = Map.groupBy(filtered.slice(0, limit), (entry) => dayKey(entry.created, timeZone));
   const memoryList = memories.map((entry) => (
     <Button key={entry.url} variant="ghost" onClick={() => openEntry(entry)}>
-      <span className="jn-memory-title">{entryHeading(entry)}</span>
+      <span dir="auto" className="jn-memory-title">
+        {entryHeading(entry)}
+      </span>
       <span className="jn-count">{entry.created.getFullYear()}</span>
     </Button>
   ));
@@ -983,13 +985,13 @@ const EntryCard = memo(function EntryCard({
     <article className="jn-entry">
       <div className="jn-entry-words">
         <h3>
-          <button type="button" className="jn-open" onClick={() => open(entry)}>
+          <button type="button" dir="auto" className="jn-open" onClick={() => open(entry)}>
             <Highlight text={heading} terms={terms} />
           </button>
         </h3>
         {/* Without a title the heading already is the opening words. */}
         {words && (entry.title || words !== heading) && (
-          <p className="jn-excerpt">
+          <p className="jn-excerpt" dir="auto">
             <Highlight text={words} terms={terms} />
           </p>
         )}

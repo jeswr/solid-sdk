@@ -141,6 +141,7 @@ function TaskDialog({
         >
           <Label htmlFor={`${id}-title`}>Task title</Label>
           <Input
+            dir="auto"
             id={`${id}-title`}
             value={title}
             onChange={(event) => setTitle(event.target.value)}
@@ -194,7 +195,7 @@ function DirectAvatar({ webId, children }: { webId: string; children: ReactNode 
 function BackLink() {
   return (
     <RoomLink href="/chat" className="chat-back" aria-label="Back to conversations">
-      <ArrowLeft size={20} aria-hidden="true" />
+      <ArrowLeft className="suite-rtl-mirror" size={20} aria-hidden="true" />
     </RoomLink>
   );
 }

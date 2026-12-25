@@ -65,7 +65,7 @@ export function Invitation({ attachment }: { attachment: AttachmentView }) {
       <CalendarDays size={20} aria-hidden="true" />
       <div>
         <p>
-          <strong>{event.name.trim() || "Untitled event"}</strong>
+          <strong dir="auto">{event.name.trim() || "Untitled event"}</strong>
         </p>
         <p>{eventTime(event)}</p>
         {event.location && (

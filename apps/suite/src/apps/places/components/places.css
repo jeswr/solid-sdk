@@ -201,7 +201,9 @@
 .pl-map-frame[data-images] {
   background-image: none;
 }
+/* Tiles and pins are placed from the middle by x and y, whichever way the page reads. */
 .pl-map-centre {
+  direction: ltr;
   position: absolute;
   left: 50%;
   top: 50%;
@@ -326,7 +328,7 @@
   position: absolute;
   z-index: 4;
   top: var(--space-2);
-  right: var(--space-2);
+  inset-inline-end: var(--space-2);
   display: grid;
   gap: var(--space-1);
   cursor: default;
@@ -334,7 +336,7 @@
 .pl-map-scale {
   position: absolute;
   z-index: 4;
-  left: var(--space-2);
+  inset-inline-start: var(--space-2);
   bottom: var(--space-2);
   padding: 0 4px;
   border: solid var(--foreground);
@@ -349,7 +351,7 @@
   min-height: 0;
   position: absolute;
   z-index: 4;
-  right: 0;
+  inset-inline-end: 0;
   bottom: 0;
   padding: 1px 6px;
   background: color-mix(in oklab, var(--surface) 88%, transparent);
@@ -365,7 +367,7 @@
   position: absolute;
   z-index: 4;
   top: var(--space-2);
-  left: var(--space-2);
+  inset-inline-start: var(--space-2);
   display: flex;
   align-items: center;
   gap: 2px;
@@ -397,7 +399,7 @@
   position: absolute;
   z-index: 5;
   top: var(--space-2);
-  left: var(--space-2);
+  inset-inline-start: var(--space-2);
   max-width: calc(100% - 72px);
   display: flex;
   flex-wrap: wrap;
@@ -437,18 +439,18 @@
   }
 }
 
-/* The floating button passes over the right edge as the page scrolls, so the map's own buttons
-   stand on the left. */
+/* The floating button passes over the end edge as the page scrolls, so the map's own buttons
+   stand at the start. */
 @media (max-width: 767px) {
   .pl-map-tools {
-    right: auto;
-    left: var(--space-2);
+    inset-inline-end: auto;
+    inset-inline-start: var(--space-2);
   }
   .pl-map[data-embedded] .pl-map-frame {
     height: 240px;
   }
   .pl-map-invite {
-    left: calc(var(--control-h) + 2 * var(--space-2));
+    inset-inline-start: calc(var(--control-h) + 2 * var(--space-2));
   }
 }
 
@@ -680,11 +682,11 @@
 .pl-event:not(:last-child)::before {
   content: "";
   position: absolute;
-  left: calc(var(--pl-time) + var(--space-3) + 18px);
+  inset-inline-start: calc(var(--pl-time) + var(--space-3) + 18px);
   top: 4px;
   bottom: -4px;
   width: 2px;
-  margin-left: -1px;
+  margin-inline-start: -1px;
   background: var(--border);
 }
 .pl-event-time {
@@ -1077,7 +1079,8 @@
 }
 .pl-bar > span {
   height: 8px;
-  border-radius: 0 4px 4px 0;
+  border-start-end-radius: 4px;
+  border-end-end-radius: 4px;
   background: var(--app-places);
 }
 .pl-bar > span + span {

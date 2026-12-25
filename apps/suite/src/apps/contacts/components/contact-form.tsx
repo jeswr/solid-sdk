@@ -702,6 +702,7 @@ function ContactDraft({
                     <div className="con-field">
                       <label htmlFor={`con-${street}`}>Street</label>
                       <Textarea
+                        dir="auto"
                         id={`con-${street}`}
                         rows={2}
                         autoComplete="off"
@@ -783,7 +784,7 @@ function ContactDraft({
           )}
           <div className="con-field">
             <label htmlFor="con-note">Note</label>
-            <Textarea id="con-note" {...form.register("note")} />
+            <Textarea dir="auto" id="con-note" {...form.register("note")} />
           </div>
           <fieldset>
             <legend>Labels</legend>

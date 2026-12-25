@@ -35,7 +35,7 @@
   align-items: flex-end;
   gap: var(--space-2);
   padding: var(--space-2);
-  padding-left: var(--space-3);
+  padding-inline-start: var(--space-3);
   background: var(--surface);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-2);
@@ -108,7 +108,7 @@
   min-height: 40px;
   padding: var(--space-2) var(--space-4);
   white-space: normal;
-  text-align: left;
+  text-align: start;
   font-weight: 450;
   border-radius: 999px;
 }
@@ -144,7 +144,7 @@
 }
 .ask-list ul {
   margin-top: var(--space-1);
-  padding-left: var(--space-5);
+  padding-inline-start: var(--space-5);
   list-style: disc;
 }
 .ask-list li {
@@ -155,7 +155,7 @@
 }
 .ask-text svg {
   display: inline;
-  margin-right: var(--space-2);
+  margin-inline-end: var(--space-2);
   vertical-align: -3px;
   color: var(--foreground-muted);
 }
@@ -171,7 +171,7 @@
 .ask-about button {
   flex: none;
   margin-block: -10px;
-  margin-left: auto;
+  margin-inline-start: auto;
   color: var(--foreground-muted);
 }
 .ask-open {
@@ -183,15 +183,16 @@
 }
 .ask-citation,
 .ask-number {
-  margin-left: 3px;
+  margin-inline-start: 3px;
   font-size: var(--text-sm);
   color: var(--foreground-muted);
 }
 .ask-number {
-  margin: 0 var(--space-2) 0 0;
+  margin-block: 0;
+  margin-inline: 0 var(--space-2);
 }
 .ask-warning {
-  margin-left: var(--space-2);
+  margin-inline-start: var(--space-2);
   padding-inline: var(--space-2);
   font-size: var(--text-sm);
   border: 1px solid var(--border);
@@ -199,8 +200,8 @@
   background: var(--surface-2);
 }
 .ask-unsupported {
-  border-left: 3px solid var(--foreground-muted);
-  padding-left: var(--space-3);
+  border-inline-start: 3px solid var(--foreground-muted);
+  padding-inline-start: var(--space-3);
 }
 .ask-scopes {
   display: flex;
@@ -298,7 +299,7 @@
 .ask-sent {
   max-height: 40vh;
   overflow-y: auto;
-  padding-left: var(--space-5);
+  padding-inline-start: var(--space-5);
   list-style: disc;
 }
 .ask-sidebar {
@@ -314,7 +315,7 @@
   height: auto;
   padding-block: var(--space-2);
   white-space: normal;
-  text-align: left;
+  text-align: start;
   font-weight: 450;
 }
 .ask-sr {

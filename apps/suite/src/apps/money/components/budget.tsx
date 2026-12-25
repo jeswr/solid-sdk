@@ -434,7 +434,7 @@ export function BudgetScreen() {
             disabled={month <= bounds.min}
             onClick={() => router.push(`/money/budget?m=${adjacent(month, -1)}`)}
           >
-            <ChevronLeft aria-hidden="true" />
+            <ChevronLeft className="suite-rtl-mirror" aria-hidden="true" />
           </IconButton>
           <p role="status">{title}</p>
           <IconButton
@@ -443,7 +443,7 @@ export function BudgetScreen() {
             disabled={month >= bounds.max}
             onClick={() => router.push(`/money/budget?m=${adjacent(month, 1)}`)}
           >
-            <ChevronRight aria-hidden="true" />
+            <ChevronRight className="suite-rtl-mirror" aria-hidden="true" />
           </IconButton>
           <Button variant="ghost" asChild>
             <Link href={`/money/budget?m=${state.today.slice(0, 7)}`}>This month</Link>

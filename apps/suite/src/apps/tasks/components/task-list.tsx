@@ -112,7 +112,7 @@ export function SectionHeader({
           onClick={() => dispatch({ type: "collapse", sectionId: section.id })}
         >
           {collapsed ? (
-            <ChevronRight size={16} aria-hidden="true" />
+            <ChevronRight className="suite-rtl-mirror" size={16} aria-hidden="true" />
           ) : (
             <ChevronDown size={16} aria-hidden="true" />
           )}
@@ -399,6 +399,7 @@ function TaskListBody({
             }}
           >
             <Input
+              dir="auto"
               ref={sectionInput}
               aria-label="Section name"
               placeholder="Section name"

@@ -122,7 +122,7 @@ export function StatsView({
           disabled={Number(value.slice(0, 4)) <= 1900}
           onClick={() => setPeriod(shiftPeriod(value, -1))}
         >
-          <ChevronLeft size={16} aria-hidden="true" />
+          <ChevronLeft className="suite-rtl-mirror" size={16} aria-hidden="true" />
         </IconButton>
         <h2 aria-live="polite">{title}</h2>
         <IconButton
@@ -131,7 +131,7 @@ export function StatsView({
           disabled={value >= today.slice(0, value.length)}
           onClick={() => setPeriod(shiftPeriod(value, 1))}
         >
-          <ChevronRight size={16} aria-hidden="true" />
+          <ChevronRight className="suite-rtl-mirror" size={16} aria-hidden="true" />
         </IconButton>
         <ToggleGroup
           type="single"

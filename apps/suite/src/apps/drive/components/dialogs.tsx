@@ -550,7 +550,7 @@ function MoveDialog({
                 toggle(url);
               }}
             >
-              <ChevronRight aria-hidden="true" size={16} />
+              <ChevronRight className="suite-rtl-mirror" aria-hidden="true" size={16} />
             </button>
             {level === 1 ? (
               <HardDrive aria-hidden="true" size={16} />

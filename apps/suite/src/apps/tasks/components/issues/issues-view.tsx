@@ -263,6 +263,7 @@ export function IssuesView({ trackerUrl }: { trackerUrl?: string }) {
             </label>
           )}
           <Input
+            dir="auto"
             aria-label="New issue title"
             placeholder="New issue"
             value={newTitle}
@@ -353,7 +354,7 @@ export function IssuesView({ trackerUrl }: { trackerUrl?: string }) {
                   .filter(({ view }) => view.state === state)
                   .map(({ view }) => (
                     <li key={view.url}>
-                      <Link data-task-url={view.url} href={href(view.url)}>
+                      <Link dir="auto" data-task-url={view.url} href={href(view.url)}>
                         {view.title}
                       </Link>
                     </li>
@@ -392,7 +393,7 @@ export function IssuesView({ trackerUrl }: { trackerUrl?: string }) {
               {rows.map(({ view, labels, updated }) => (
                 <tr key={view.url}>
                   <td>
-                    <Link data-task-url={view.url} href={href(view.url)}>
+                    <Link dir="auto" data-task-url={view.url} href={href(view.url)}>
                       {view.title}
                     </Link>
                   </td>

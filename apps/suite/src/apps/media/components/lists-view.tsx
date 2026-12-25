@@ -319,7 +319,7 @@ export function ListPage({
   return (
     <div className="media-list-page">
       <Link href={LISTS_HREF} className="media-back">
-        <ChevronLeft size={18} aria-hidden="true" />
+        <ChevronLeft className="suite-rtl-mirror" size={18} aria-hidden="true" />
         Lists
       </Link>
       <div className="media-year-head">

@@ -410,7 +410,8 @@
 .jn-fab {
   position: fixed;
   z-index: 5;
-  inset: auto 16px 24px auto;
+  inset-block: auto 24px;
+  inset-inline: auto 16px;
   display: grid;
   place-items: center;
   width: 56px;
@@ -706,6 +707,10 @@
   line-height: 1.75;
   overflow-wrap: anywhere;
 }
+/* Each paragraph reads in the direction of its own words. An alignment the writer chose stays. */
+.jn-prose :is(p, h1, h2, h3, h4, h5, h6, li) {
+  unicode-bidi: plaintext;
+}
 .jn-prose > * + * {
   margin-top: var(--space-3);
 }
@@ -978,7 +983,8 @@
 .jn-axis {
   display: flex;
   justify-content: space-between;
-  margin: var(--space-3) 0 var(--space-2) 48px;
+  margin-block: var(--space-3) var(--space-2);
+  margin-inline: 48px 0;
   color: var(--foreground-muted);
   font-size: var(--text-xs);
 }

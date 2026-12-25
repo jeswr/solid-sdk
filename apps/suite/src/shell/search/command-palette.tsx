@@ -260,7 +260,7 @@ export function CommandPalette({
                       <AppGlyph app={item.app} />
                       {item.title}
                       <span className="text-muted-foreground">{t(`apps.${item.app}`)}</span>
-                      {item.keys && <Kbd className="ml-auto">{item.keys}</Kbd>}
+                      {item.keys && <Kbd className="ms-auto">{item.keys}</Kbd>}
                     </a>
                   </CommandItem>
                 ))}
@@ -275,7 +275,7 @@ export function CommandPalette({
                     onSelect={() => select(action.run)}
                   >
                     {action.label}
-                    {action.keys && <Kbd className="ml-auto">{action.keys}</Kbd>}
+                    {action.keys && <Kbd className="ms-auto">{action.keys}</Kbd>}
                   </CommandItem>
                 ))}
               </CommandGroup>
@@ -295,7 +295,7 @@ export function CommandPalette({
                   >
                     {item.app && <AppGlyph app={item.app} />}
                     <span>{item.label}</span>
-                    {item.keys && characterKeys && <Kbd className="ml-auto">{item.keys}</Kbd>}
+                    {item.keys && characterKeys && <Kbd className="ms-auto">{item.keys}</Kbd>}
                   </a>
                 </CommandItem>
               ))}
@@ -334,7 +334,7 @@ export function CommandPalette({
                     onSelect={() => select(action.run)}
                   >
                     {action.label}
-                    {action.keys && <Kbd className="ml-auto">{action.keys}</Kbd>}
+                    {action.keys && <Kbd className="ms-auto">{action.keys}</Kbd>}
                   </CommandItem>
                 ))}
               </CommandGroup>
@@ -346,7 +346,7 @@ export function CommandPalette({
                   onSelect={() => select(() => onOpenHelp(returnFocus.current))}
                 >
                   Keyboard shortcuts
-                  {characterKeys && <Kbd className="ml-auto">?</Kbd>}
+                  {characterKeys && <Kbd className="ms-auto">?</Kbd>}
                 </CommandItem>
               </CommandGroup>
             )}

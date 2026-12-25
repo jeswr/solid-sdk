@@ -324,6 +324,7 @@ export function ImportDialog({
               <div className="tr-field">
                 <Label htmlFor={`${ids}-text`}>Confirmation email</Label>
                 <Textarea
+                  dir="auto"
                   id={`${ids}-text`}
                   rows={8}
                   value={text}

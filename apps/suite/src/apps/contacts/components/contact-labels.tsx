@@ -62,7 +62,7 @@ export function ContactLabels({
           <ul ref={chips} aria-labelledby={heading}>
             {own.map((group, index) => (
               <li key={group.url} className="con-label-chip">
-                <span>{group.data.name}</span>
+                <span dir="auto">{group.data.name}</span>
                 <button
                   type="button"
                   aria-label={`Remove label ${group.data.name}`}
@@ -124,6 +124,7 @@ export function ContactLabels({
               New label name
             </label>
             <Input
+              dir="auto"
               id={field}
               ref={input}
               value={draft}

@@ -62,6 +62,7 @@ export function TagManager({
                   }}
                 >
                   <Input
+                    dir="auto"
                     // The person just asked to rename this tag.
                     autoFocus
                     aria-label={`New name for ${tag}`}
@@ -99,7 +100,9 @@ export function TagManager({
                 </div>
               ) : (
                 <>
-                  <span className="bkm-tag-name">{tag}</span>
+                  <span dir="auto" className="bkm-tag-name">
+                    {tag}
+                  </span>
                   <span className="bkm-count">{count}</span>
                   <IconButton
                     label={`Rename ${tag}`}

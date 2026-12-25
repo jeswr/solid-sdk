@@ -65,7 +65,9 @@ export function ContactRecent({
             <Link href={email.href} prefetch={false} data-unread={email.unread || undefined}>
               <Mail size={16} aria-hidden="true" />
               <span className="con-recent-text">
-                <span className="con-recent-title">{email.subject}</span>
+                <span dir="auto" className="con-recent-title">
+                  {email.subject}
+                </span>
                 <span className="con-recent-meta">
                   {email.received ? "Received" : "Sent"}
                   {email.unread ? ", unread" : ""}

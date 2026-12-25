@@ -17,5 +17,7 @@ it("spaces Settings' fields, keeps its arrows whole and its headings as large as
 it("keeps the phone's walkthrough guide clear of the create button and the tab bar", () => {
   const phone = read("welcome/welcome.css").split("@media (max-width: 767px)")[1];
   // The button is 56px wide and 16px from the edge, above a 56px tab bar.
-  expect(phone).toMatch(/\[data-collapsed\] \{ right: 88px; bottom: calc\(56px \+ 16px/u);
+  expect(phone).toMatch(
+    /\[data-collapsed\] \{ inset-inline-end: 88px; bottom: calc\(56px \+ 16px/u,
+  );
 });

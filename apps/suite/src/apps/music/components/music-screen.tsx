@@ -138,7 +138,7 @@ function Home({ snapshot }: { snapshot: MusicSnapshot }) {
           title="Recently played"
           more={
             <Link href="/music/history">
-              History <ArrowRight size={15} aria-hidden="true" />
+              History <ArrowRight className="suite-rtl-mirror" size={15} aria-hidden="true" />
             </Link>
           }
         />
@@ -154,7 +154,7 @@ function Home({ snapshot }: { snapshot: MusicSnapshot }) {
           title="Playlists"
           more={
             <Link href="/music/playlists">
-              All playlists <ArrowRight size={15} aria-hidden="true" />
+              All playlists <ArrowRight className="suite-rtl-mirror" size={15} aria-hidden="true" />
             </Link>
           }
         />
@@ -226,7 +226,7 @@ function Home({ snapshot }: { snapshot: MusicSnapshot }) {
             title="Liked songs"
             more={
               <Link href="/music/liked">
-                See all <ArrowRight size={15} aria-hidden="true" />
+                See all <ArrowRight className="suite-rtl-mirror" size={15} aria-hidden="true" />
               </Link>
             }
           />

@@ -65,6 +65,7 @@ export function RightAnswer({
         <div className="fm-field">
           <Label htmlFor={`${id}-right`}>Right answers, one on each line</Label>
           <Textarea
+            dir="auto"
             id={`${id}-right`}
             rows={2}
             aria-describedby={`${id}-help`}

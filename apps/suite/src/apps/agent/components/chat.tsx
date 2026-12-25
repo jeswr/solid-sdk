@@ -646,7 +646,7 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
                   aria-label="All conversations"
                 >
                   <Link href="/agent/chat">
-                    <ArrowLeft size={20} aria-hidden="true" />
+                    <ArrowLeft className="suite-rtl-mirror" size={20} aria-hidden="true" />
                   </Link>
                 </Button>
               </TooltipTrigger>

@@ -122,6 +122,7 @@ function CommentForm({
         {label}
       </label>
       <Textarea
+        dir="auto"
         id={id}
         ref={input}
         rows={cancel ? 3 : 2}
@@ -340,7 +341,7 @@ function TaskCommentsPane({ store, taskUrl }: { store: TaskCommentStore; taskUrl
           cancel={cancel}
         />
       ) : (
-        <p>{plainTextLinks(comment.text)}</p>
+        <p dir="auto">{plainTextLinks(comment.text)}</p>
       )}
       {writable !== false && comment.creator === tasks.webId && !comment.deleted && (
         <div className="tsk-detail-inline">

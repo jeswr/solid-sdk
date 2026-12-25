@@ -26,6 +26,7 @@ function Signature() {
         device until you sign out.
       </p>
       <Textarea
+        dir="auto"
         aria-labelledby={ids.text}
         aria-describedby={ids.help}
         rows={4}

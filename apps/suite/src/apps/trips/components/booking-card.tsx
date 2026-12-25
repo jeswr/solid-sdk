@@ -70,7 +70,10 @@ function Facts({ item }: { item: Reservation }) {
       <>
         {(from || to) && (
           <p className="tr-route">
-            {from || "Departure"} <span aria-hidden="true">→</span>
+            {from || "Departure"}{" "}
+            <span className="suite-rtl-mirror" aria-hidden="true">
+              →
+            </span>
             <span className="sr-only"> to </span> {to || "Arrival"}
           </p>
         )}
@@ -163,7 +166,7 @@ export function BookingCard({
           <span>{lead(moment)}</span>
           {!brief && mark}
         </p>
-        <h3>{name}</h3>
+        <h3 dir="auto">{name}</h3>
         {!brief && (
           <>
             {company && <p>{company}</p>}
@@ -182,7 +185,11 @@ export function BookingCard({
             {money(item.price, item.currency)}
           </p>
         )}
-        {!brief && item.notes && <p className="tr-booking-notes">{plainTextLinks(item.notes)}</p>}
+        {!brief && item.notes && (
+          <p dir="auto" className="tr-booking-notes">
+            {plainTextLinks(item.notes)}
+          </p>
+        )}
       </div>
       {!brief && actions}
     </article>

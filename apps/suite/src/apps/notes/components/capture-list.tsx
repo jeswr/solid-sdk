@@ -229,6 +229,7 @@ export function CaptureList({
               />
             </label>
             <Input
+              dir="auto"
               disabled={disabled}
               aria-label={`List item ${index + 1}`}
               aria-description="Alt+Shift+Up or Down moves it. Ctrl+] and Ctrl+[ change its level."

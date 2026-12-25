@@ -470,6 +470,7 @@ export function VersionHistory({
           <DialogDescription>Save a named snapshot of this document.</DialogDescription>
           <label htmlFor={nameId}>Version name</label>
           <Input
+            dir="auto"
             id={nameId}
             value={name}
             maxLength={200}

@@ -96,7 +96,7 @@
   margin: 0;
 }
 .cal-view-switch {
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 .cal-week-preference select {
   color: var(--foreground);
@@ -154,7 +154,7 @@
 }
 .cal-month-day {
   border-top: 1px solid var(--border);
-  border-right: 1px solid var(--border);
+  border-inline-end: 1px solid var(--border);
   min-width: 0;
   padding: 4px;
   position: relative;
@@ -189,7 +189,7 @@
   z-index: 3;
 }
 .cal-event {
-  text-align: left;
+  text-align: start;
   color: var(--foreground);
   background: color-mix(in oklab, var(--cal-colour) var(--cal-tint), var(--surface));
   border: 1px solid color-mix(in oklab, var(--cal-colour) 30%, var(--surface));
@@ -296,7 +296,7 @@
 .cal-month-bar {
   position: absolute;
   z-index: 2;
-  left: 2px;
+  inset-inline-start: 2px;
   width: calc(var(--cal-bar-span) * (100% + 1px) - 4px);
   /* A shared button reset caps buttons at 100%; a bar must reach across its later days. */
   max-width: none;
@@ -305,12 +305,12 @@
   min-width: 0;
 }
 .cal-month-bar.cal-continues-before {
-  border-top-left-radius: 0;
-  border-bottom-left-radius: 0;
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
 }
 .cal-month-bar.cal-continues-after {
-  border-top-right-radius: 0;
-  border-bottom-right-radius: 0;
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
 }
 .cal-month-timed {
   padding-top: calc(var(--cal-bar-lanes) * 26px);
@@ -325,7 +325,7 @@
   min-height: 24px;
   width: 100%;
   padding-inline: 5px;
-  text-align: left;
+  text-align: start;
   white-space: nowrap;
 }
 .cal-overflow {
@@ -344,6 +344,8 @@
   min-height: 24px;
 }
 .cal-time-scroll {
+  /* Its columns run left to right in every language, like the positions its script sets. */
+  direction: ltr;
   height: calc(100dvh - var(--music-bar-h, 0px) - 110px);
   min-height: 320px;
   overflow: auto;
@@ -716,7 +718,7 @@
   }
   .cal-view-switch {
     flex: 1;
-    margin-left: 0;
+    margin-inline-start: 0;
   }
   .cal-view-switch button {
     flex: 1;

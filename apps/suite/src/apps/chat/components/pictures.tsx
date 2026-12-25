@@ -271,7 +271,7 @@ export function PictureViewer({
           </IconButton>
           <div className="chat-viewer-title">
             <DialogTitle>{name}</DialogTitle>
-            {item.about && <p>{item.about}</p>}
+            {item.about && <p dir="auto">{item.about}</p>}
           </div>
           {items.length > 1 && (
             <span className="chat-viewer-place" aria-hidden="true">
@@ -314,7 +314,7 @@ export function PictureViewer({
               disabled={index === 0}
               onClick={() => go(index - 1)}
             >
-              <ChevronLeft size={28} aria-hidden="true" />
+              <ChevronLeft className="suite-rtl-mirror" size={28} aria-hidden="true" />
             </IconButton>
             <IconButton
               label="Next"
@@ -324,7 +324,7 @@ export function PictureViewer({
               disabled={index === items.length - 1}
               onClick={() => go(index + 1)}
             >
-              <ChevronRight size={28} aria-hidden="true" />
+              <ChevronRight className="suite-rtl-mirror" size={28} aria-hidden="true" />
             </IconButton>
           </>
         )}

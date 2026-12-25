@@ -164,7 +164,7 @@ export function RepliesPanel({
                   <li key={invitee.webId}>
                     <Avatar name={invitee.displayName ?? shortWebId(invitee.webId)} />
                     <span>
-                      <strong>{invitee.displayName ?? shortWebId(invitee.webId)}</strong>
+                      <strong dir="auto">{invitee.displayName ?? shortWebId(invitee.webId)}</strong>
                     </span>
                   </li>
                 ))}
@@ -313,7 +313,7 @@ function Person({
           {reply.additionalGuests > 0 ? ` +${reply.additionalGuests}` : ""}
         </strong>
         <small>{about.join(", ")}</small>
-        {reply.comment && <q>{reply.comment}</q>}
+        {reply.comment && <q dir="auto">{reply.comment}</q>}
       </span>
       {late.includes(reply) && <Badge variant="outline">Late</Badge>}
       {onRemove && (

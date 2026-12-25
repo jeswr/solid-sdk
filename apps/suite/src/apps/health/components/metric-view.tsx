@@ -231,7 +231,7 @@ function MetricContent({ card }: { card: (typeof CATALOGUE)[number] }) {
   return (
     <div className="hlt-page">
       <Link href="/health" className="hlt-back">
-        ← Summary
+        <span className="suite-rtl-mirror">←</span> Summary
       </Link>
       <header className="hlt-page-header">
         <h1>{card.label}</h1>
@@ -267,7 +267,7 @@ function MetricContent({ card }: { card: (typeof CATALOGUE)[number] }) {
       </div>
       <section className="hlt-week-nav" aria-label="Period">
         <Button variant="ghost" size="sm" aria-label="Earlier" onClick={() => move(1)}>
-          <ChevronLeft size={20} aria-hidden="true" />
+          <ChevronLeft className="suite-rtl-mirror" size={20} aria-hidden="true" />
         </Button>
         <p role="status">{span}</p>
         <Button
@@ -277,7 +277,7 @@ function MetricContent({ card }: { card: (typeof CATALOGUE)[number] }) {
           disabled={back === 0}
           onClick={() => move(-1)}
         >
-          <ChevronRight size={20} aria-hidden="true" />
+          <ChevronRight className="suite-rtl-mirror" size={20} aria-hidden="true" />
         </Button>
       </section>
       {primary.status === "loading" || secondary.status === "loading" ? (

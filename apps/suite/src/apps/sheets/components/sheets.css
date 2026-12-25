@@ -100,7 +100,7 @@
   border-collapse: collapse;
   border: 1px solid var(--border);
   background: var(--surface);
-  text-align: left;
+  text-align: start;
   font-size: var(--text-sm);
 }
 .sht-table th {
@@ -116,7 +116,7 @@
 .sht-table th:last-child,
 .sht-table td:last-child {
   width: 48px;
-  text-align: right;
+  text-align: end;
 }
 .sht-table tr:hover td {
   background: var(--surface-2);
@@ -310,6 +310,8 @@
   overflow: hidden;
 }
 .sht-univer {
+  /* The engine measures its grid from the left. */
+  direction: ltr;
   position: absolute;
   inset: 0;
   /* The engine's own layers stay below the covers that say it is loading. */

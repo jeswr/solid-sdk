@@ -189,7 +189,7 @@ function BlockedPeopleDialog({ question }: { question: SafetyQuestion }) {
                   <li key={webId}>
                     <ChatAvatar id={webId} name={name} />
                     <span className="chat-member-name">
-                      <strong>{name}</strong>
+                      <strong dir="auto">{name}</strong>
                       {!name.includes(host) && <span className="chat-member-host">{host}</span>}
                       {blocked.here.has(webId) && (
                         <span className="chat-member-host">On this device only</span>
@@ -336,8 +336,8 @@ function ReportDialog({ question }: { question: Extract<SafetyQuestion, { kind: 
             }}
           >
             <blockquote className="chat-report-quote">
-              <strong>{name}</strong>
-              <p>{report.message.content || "No text"}</p>
+              <strong dir="auto">{name}</strong>
+              <p dir="auto">{report.message.content || "No text"}</p>
             </blockquote>
             <fieldset className="chat-fieldset">
               <legend>Reason</legend>
@@ -358,6 +358,7 @@ function ReportDialog({ question }: { question: Extract<SafetyQuestion, { kind: 
             </fieldset>
             <Label htmlFor={`${id}-note`}>Note (optional)</Label>
             <textarea
+              dir="auto"
               id={`${id}-note`}
               className="chat-report-note"
               rows={3}

@@ -183,7 +183,9 @@ function CalendarImportDialog({
       {calendar && (
         <ul className="tsk-calendar-preview" aria-label="Tasks to import">
           {calendar.tasks.map((task) => (
-            <li key={task.uid}>{task.title}</li>
+            <li dir="auto" key={task.uid}>
+              {task.title}
+            </li>
           ))}
         </ul>
       )}

@@ -335,6 +335,7 @@ export function ImportDialog({
             >
               <Label htmlFor="recipe-import-source">Or paste the recipe</Label>
               <Textarea
+                dir="auto"
                 id="recipe-import-source"
                 value={source}
                 onChange={(event) => setSource(event.target.value)}

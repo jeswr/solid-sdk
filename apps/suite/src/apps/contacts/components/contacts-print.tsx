@@ -31,7 +31,7 @@ export function ContactsPrint({ contacts }: { contacts: readonly ListContact[] }
       <tbody>
         {contacts.map((contact) => (
           <tr key={contact.id}>
-            <td>{contact.displayName ?? "Unnamed contact"}</td>
+            <td dir="auto">{contact.displayName ?? "Unnamed contact"}</td>
             <td>{contact.emails?.join("\n")}</td>
             <td>{contact.phones?.join("\n")}</td>
           </tr>

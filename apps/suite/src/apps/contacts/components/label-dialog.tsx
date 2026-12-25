@@ -63,6 +63,7 @@ export function LabelDialog({
         >
           <label htmlFor={field}>Label name</label>
           <Input
+            dir="auto"
             id={field}
             autoFocus
             autoComplete="off"

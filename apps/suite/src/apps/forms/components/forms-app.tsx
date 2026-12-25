@@ -40,7 +40,7 @@ function Sidebar() {
                   aria-current={open === formParam(url, folder) ? "page" : undefined}
                 >
                   <FileText size={18} aria-hidden="true" />
-                  <span>{model.label ?? "Untitled form"}</span>
+                  <span dir="auto">{model.label ?? "Untitled form"}</span>
                 </Link>
               </li>
             ))}

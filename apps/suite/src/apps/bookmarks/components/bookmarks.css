@@ -53,7 +53,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin: var(--space-5) 0 var(--space-1) var(--space-3);
+  margin-block: var(--space-5) var(--space-1);
+  margin-inline: var(--space-3) 0;
 }
 .bkm-tag-heading h2 {
   flex: 1;
@@ -145,7 +146,8 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1);
-  padding: var(--space-1) var(--space-2) var(--space-1) var(--space-3);
+  padding-block: var(--space-1);
+  padding-inline: var(--space-3) var(--space-2);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
   background: var(--surface);
@@ -407,7 +409,8 @@
 .bkm-fab {
   position: fixed;
   z-index: 5;
-  inset: auto 16px 24px auto;
+  inset-block: auto 24px;
+  inset-inline: auto 16px;
   display: grid;
   place-items: center;
   width: 56px;

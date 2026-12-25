@@ -270,7 +270,7 @@ export function ItemView({
   return (
     <article className="media-item">
       <Link href={shelfAddress} className="media-back">
-        <ChevronLeft size={18} aria-hidden="true" />
+        <ChevronLeft className="suite-rtl-mirror" size={18} aria-hidden="true" />
         Back to your shelf
       </Link>
       <div className="media-item-cover">

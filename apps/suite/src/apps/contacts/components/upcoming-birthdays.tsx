@@ -27,7 +27,7 @@ export function UpcomingBirthdays() {
       <ul>
         {upcoming.slice(0, SHOWN).map((birthday) => (
           <li key={birthday.id}>
-            <Link href={`/contacts/c/${encodeContactRef(bookUrl, birthday.id)}`}>
+            <Link dir="auto" href={`/contacts/c/${encodeContactRef(bookUrl, birthday.id)}`}>
               {birthday.name}
             </Link>{" "}
             {birthday.age && `turns ${birthday.age} `}

@@ -29,7 +29,7 @@
 }
 .tsk-swimlane > h2 {
   position: sticky;
-  left: 0;
+  inset-inline-start: 0;
   width: fit-content;
   max-width: calc(100vw - 48px);
   overflow-wrap: anywhere;
@@ -88,7 +88,8 @@
   display: grid;
   gap: 4px;
   min-height: 44px;
-  padding: 8px 8px 8px 10px;
+  padding-block: 8px;
+  padding-inline: 10px 8px;
   border: 1px solid var(--border);
   border-inline-start: 3px solid var(--border-strong);
   border-radius: var(--radius-md);

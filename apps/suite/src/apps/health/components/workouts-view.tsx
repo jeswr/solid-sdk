@@ -448,7 +448,7 @@ export function WorkoutView({ reference }: { reference: string }) {
   return (
     <div className="hlt-page hlt-narrow">
       <Link href="/health/workouts" className="hlt-back">
-        ← Workouts
+        <span className="suite-rtl-mirror">←</span> Workouts
       </Link>
       {state.status === "loading" ? (
         <>

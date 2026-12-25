@@ -156,13 +156,16 @@ export function LabelView({ label }: { label: string }) {
           </AlertDialogHeader>
           <ul className="tsk-label-projects">
             {targets.map(({ project }) => (
-              <li key={project.url}>{project.tracker.title ?? "Project"}</li>
+              <li dir="auto" key={project.url}>
+                {project.tracker.title ?? "Project"}
+              </li>
             ))}
           </ul>
           {action === "rename" && (
             <label className="tsk-label-name" htmlFor={nameId}>
               Label name
               <Input
+                dir="auto"
                 id={nameId}
                 value={nextName}
                 disabled={busy}

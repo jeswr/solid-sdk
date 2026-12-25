@@ -486,6 +486,7 @@ function Question({
             <div className="fm-field">
               <Label htmlFor={`${id}-label`}>Question</Label>
               <Textarea
+                dir="auto"
                 ref={words}
                 id={`${id}-label`}
                 rows={1}
@@ -527,6 +528,7 @@ function Question({
           <div className="fm-field">
             <Label htmlFor={`${id}-help`}>Help text (optional)</Label>
             <Input
+              dir="auto"
               id={`${id}-help`}
               value={field.description ?? ""}
               onChange={(event) => update({ ...field, description: event.target.value })}
@@ -643,7 +645,11 @@ function Question({
               </>
             )}
           </p>
-          {field.description && <span className="fm-muted">{field.description}</span>}
+          {field.description && (
+            <span dir="auto" className="fm-muted">
+              {field.description}
+            </span>
+          )}
           <Sketch field={field} quiz={!!form.quiz} />
           {form.quiz && !form.quiz.unread && markable(field) && (
             <span className="fm-muted">
@@ -752,6 +758,7 @@ function Afterwards({
       <div className="fm-field">
         <Label htmlFor="fm-thanks">Thank-you message (optional)</Label>
         <Textarea
+          dir="auto"
           id="fm-thanks"
           rows={2}
           maxLength={MAX_WORDS}
@@ -896,6 +903,7 @@ export function Designer({
         <div className="fm-field">
           <Label htmlFor="fm-title">Form title</Label>
           <Input
+            dir="auto"
             ref={title}
             id="fm-title"
             className="fm-title-input"
@@ -906,6 +914,7 @@ export function Designer({
         <div className="fm-field">
           <Label htmlFor="fm-description">Description (optional)</Label>
           <Textarea
+            dir="auto"
             id="fm-description"
             rows={2}
             value={form.description ?? ""}
@@ -941,6 +950,7 @@ export function Designer({
                   <div className="fm-field">
                     <Label htmlFor={iri}>Section {index}</Label>
                     <Input
+                      dir="auto"
                       id={iri}
                       value={label ?? ""}
                       onChange={(event) =>

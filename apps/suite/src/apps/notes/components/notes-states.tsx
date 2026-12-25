@@ -174,7 +174,7 @@ export function NotesDeviceStatus({
           <ul>
             {failed.map((capture) => (
               <li key={capture.id}>
-                <span>{capture.input.title || "Untitled note"}</span>{" "}
+                <span dir="auto">{capture.input.title || "Untitled note"}</span>{" "}
                 <Button
                   size="sm"
                   variant="ghost"
@@ -204,7 +204,7 @@ export function NotesDeviceStatus({
           <ul>
             {unchanged.map((change) => (
               <li key={change.id}>
-                <span>{change.title || "Untitled note"}</span>{" "}
+                <span dir="auto">{change.title || "Untitled note"}</span>{" "}
                 <Button
                   size="sm"
                   variant="ghost"

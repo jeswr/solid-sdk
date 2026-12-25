@@ -51,7 +51,7 @@
   position: absolute;
   z-index: 3;
   top: 100%;
-  left: 0;
+  inset-inline-start: 0;
   margin: var(--space-1) 0 0;
   min-width: 200px;
   padding: var(--space-3);
@@ -131,7 +131,7 @@
   font-size: var(--text-sm);
   font-weight: 500;
   color: var(--foreground-muted);
-  padding-right: 0;
+  padding-inline-end: 0;
 }
 .suite-table-viewport tbody {
   display: block;
@@ -140,7 +140,7 @@
 .suite-table-viewport tbody tr {
   position: absolute;
   top: 0;
-  left: 0;
+  inset-inline-start: 0;
   background: var(--surface);
 }
 .suite-table-viewport tbody tr:hover {
@@ -161,7 +161,7 @@
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
-  text-align: left;
+  text-align: start;
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -228,7 +228,7 @@
 .suite-card-row {
   position: absolute;
   top: 0;
-  left: 0;
+  inset-inline-start: 0;
   width: 100%;
   display: grid;
   gap: var(--space-4);

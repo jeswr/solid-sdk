@@ -39,7 +39,12 @@ import { SeriesScopeDialog } from "./series-scope-dialog";
 
 /** A place opens on a map only when asked; a meeting address is a link already. */
 function Location({ text }: { text: string }) {
-  if (/https?:\/\//i.test(text)) return <p className="cal-description">{plainTextLinks(text)}</p>;
+  if (/https?:\/\//i.test(text))
+    return (
+      <p dir="auto" className="cal-description">
+        {plainTextLinks(text)}
+      </p>
+    );
   const query = encodeURIComponent(text.replaceAll("\n", ", "));
   const ways = directionsTo(text);
   return (
@@ -141,7 +146,7 @@ export function EventDetails() {
   return (
     <div className="cal-details">
       <header>
-        <h2>{event.name}</h2>
+        <h2 dir="auto">{event.name}</h2>
         <IconButton ref={close} variant="ghost" label="Close event details" onClick={closeEvent}>
           <X size={20} aria-hidden="true" />
         </IconButton>
@@ -169,7 +174,9 @@ export function EventDetails() {
       {event.description && (
         <>
           <h3>Description</h3>
-          <p className="cal-description">{plainTextLinks(event.description)}</p>
+          <p dir="auto" className="cal-description">
+            {plainTextLinks(event.description)}
+          </p>
         </>
       )}
       {source && (

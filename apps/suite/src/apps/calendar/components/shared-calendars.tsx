@@ -124,7 +124,7 @@ function SharedCalendarRow({ row }: { row: SharedRow }) {
         />
         <span className="cal-swatch" style={{ backgroundColor: row.colour }} />
         <span className="cal-shared-name">
-          <span>{title}</span>
+          <span dir="auto">{title}</span>
           <span className="cal-muted" id={`${id}-about`}>
             {describe(row)}
           </span>

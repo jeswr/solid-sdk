@@ -426,7 +426,9 @@ export function Library() {
                 onSelect={() => toggleTag(name)}
               >
                 <Tag size={18} aria-hidden="true" />
-                <span className="bkm-tag-name">{name}</span>
+                <span dir="auto" className="bkm-tag-name">
+                  {name}
+                </span>
                 <span className="bkm-count">{count}</span>
               </SideLink>
             ))

@@ -226,7 +226,7 @@ a.welcome-app-card:hover {
 }
 .walkthrough-tasks {
   list-style: disc;
-  padding-left: 24px;
+  padding-inline-start: 24px;
   margin-block: 16px;
   display: grid;
   gap: 8px;
@@ -247,7 +247,7 @@ a.welcome-app-card:hover {
 .walkthrough-dock {
   position: fixed;
   z-index: 35;
-  right: 16px;
+  inset-inline-end: 16px;
   bottom: calc(16px + env(safe-area-inset-bottom));
   width: min(360px, calc(100vw - 32px));
   max-height: 70dvh;
@@ -292,14 +292,14 @@ a.welcome-app-card:hover {
    button when collapsed, above it when open. */
 @media (max-width: 767px) {
   .walkthrough-dock {
-    right: 16px;
-    left: 16px;
+    inset-inline-end: 16px;
+    inset-inline-start: 16px;
     bottom: calc(56px + 16px + 56px + 16px + env(safe-area-inset-bottom));
     width: auto;
     max-height: 50dvh;
   }
   .walkthrough-dock[data-collapsed] {
-    right: 88px;
+    inset-inline-end: 88px;
     bottom: calc(56px + 16px + env(safe-area-inset-bottom));
     padding: 4px;
   }

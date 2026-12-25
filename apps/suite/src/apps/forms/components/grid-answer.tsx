@@ -72,7 +72,7 @@ export function GridAnswer({
         ) => (
           <Label key={choice.value} className="fm-choice" htmlFor={`${name}-${index}`}>
             {box}
-            <span>{choice.label}</span>
+            <span dir="auto">{choice.label}</span>
           </Label>
         );
         if (several) {
