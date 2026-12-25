@@ -421,7 +421,7 @@ export function AccountDialog({
     watch,
     setValue,
     reset,
-    formState: { errors, isSubmitting },
+    formState: { errors, isSubmitting, isDirty },
   } = useForm<z.infer<typeof accountSchema>>({
     resolver: zodResolver(accountSchema),
     defaultValues: {
@@ -436,17 +436,24 @@ export function AccountDialog({
     ++generation.current;
     if (open) {
       operation.current = null;
-      reset({ name: "", type: "current", currency: "GBP", openingBalance: "0", date: money.today });
+      // The date changing at midnight mustn't reset the rest of an open draft.
+      reset({
+        name: "",
+        type: "current",
+        currency: "GBP",
+        openingBalance: "0",
+        date: localToday(),
+      });
     }
     return () => {
       ++generation.current;
     };
-  }, [open, reset, money.today]);
+  }, [open, reset]);
   return (
     <Modal
       open={open}
       onOpenChange={onOpenChange}
-      unsaved={Boolean(watch("name").trim()) || watch("openingBalance") !== "0"}
+      unsaved={isDirty}
       discard="Discard this account?"
       title="Add account"
       description="Enter what your bank says you have on the opening date. Statements you import can go further back."
@@ -474,6 +481,7 @@ export function AccountDialog({
           Account name
           <Input
             id="mon-money-forms-field-0"
+            readOnly={isSubmitting}
             aria-describedby="mon-account-errors"
             {...register("name")}
             aria-invalid={Boolean(errors.name)}
@@ -482,7 +490,10 @@ export function AccountDialog({
         <MoneySelect
           label="Account type"
           value={watch("type")}
-          onChange={(value) => setValue("type", value as (typeof accountTypes)[number])}
+          disabled={isSubmitting}
+          onChange={(value) =>
+            setValue("type", value as (typeof accountTypes)[number], { shouldDirty: true })
+          }
           options={accountTypes.map((value) => ({
             value,
             label: value.charAt(0).toUpperCase() + value.slice(1),
@@ -492,6 +503,7 @@ export function AccountDialog({
           Currency
           <Input
             id="mon-money-forms-field-1"
+            readOnly={isSubmitting}
             aria-describedby="mon-account-errors"
             {...register("currency")}
             maxLength={3}
@@ -507,6 +519,7 @@ export function AccountDialog({
           Opening balance
           <Input
             id="mon-money-forms-field-2"
+            readOnly={isSubmitting}
             aria-describedby="mon-account-errors"
             {...register("openingBalance")}
             inputMode="decimal"
@@ -516,6 +529,7 @@ export function AccountDialog({
           Opening date
           <Input
             id="mon-money-forms-field-3"
+            readOnly={isSubmitting}
             aria-describedby="mon-account-errors"
             {...register("date")}
             type="date"

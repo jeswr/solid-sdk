@@ -261,3 +261,48 @@ test("a rule waits for a new category instead of saving the earlier choice", asy
     "Rail pass",
   );
 });
+test("a date-only transaction draft survives Escape and carries into the next payment", async ({
+  page,
+}) => {
+  await openMoney(page, "/money/transactions?create=transaction");
+  const dialog = sheet(page);
+  const date = dialog.getByLabel("Date", { exact: true });
+  await date.fill("2026-11-05");
+  await date.press("Escape");
+  await button(page, "Keep editing").click();
+  await expect(date).toHaveValue("2026-11-05");
+  await amount(page).fill("7.81");
+  await button(dialog, "Save and add another").press("Enter");
+  await expect(amount(page)).toHaveValue("");
+  await expect(amount(page)).toBeFocused();
+  await expect(date).toHaveValue("2026-11-05");
+  await amount(page).press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+});
+
+test("an unfinished account and an unmatched bank balance both ask before closing", async ({
+  page,
+}) => {
+  await openMoney(page, "/money/accounts");
+  await button(page, "Add account").click();
+  const currency = page.getByRole("dialog").getByLabel("Currency", { exact: true });
+  await currency.fill("EUR");
+  await currency.press("Escape");
+  await button(page, "Keep editing").click();
+  await expect(currency).toHaveValue("EUR");
+  await currency.press("Escape");
+  await button(page, "Discard").click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.waitForFunction(() => !history.state?.suiteLayer);
+  await page.getByRole("main").getByRole("link", { name: "Savings", exact: true }).first().click();
+  await button(page, "Compare with your bank").click();
+  const balance = page.getByRole("dialog").getByRole("textbox");
+  await balance.fill("73.55");
+  await balance.press("Escape");
+  await button(page, "Keep editing").click();
+  await expect(balance).toHaveValue("73.55");
+  await balance.press("Escape");
+  await button(page, "Discard").click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});

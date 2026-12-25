@@ -20,7 +20,7 @@ import { CategoriesScreen } from "../src/apps/money/components/categories";
 import { dateText } from "../src/apps/money/components/format";
 import { ImportScreen } from "../src/apps/money/components/import";
 import { LedgerScreen, TransactionsScreen } from "../src/apps/money/components/ledger";
-import { OverviewScreen } from "../src/apps/money/components/overview";
+import { AccountsScreen, OverviewScreen } from "../src/apps/money/components/overview";
 import { RecurringScreen } from "../src/apps/money/components/recurring";
 import { ReportsScreen } from "../src/apps/money/components/reports";
 import { RulesScreen } from "../src/apps/money/components/rules";
@@ -2013,4 +2013,117 @@ it("keeps a category draft on a valid rule instead of saving the category it use
   await waitFor(() => expect(state.rules).toHaveLength(1));
   expect(state.rules[0]?.category).toBe(state.categories.find((c) => c.label === "Transport")?.id);
   await settled();
+});
+it("protects a transaction date draft, then keeps that date on the next blank payment", async () => {
+  await open(() => <TransactionsScreen />);
+  press("Add transaction");
+  const sheet = screen.getByRole("dialog");
+  const date = within(sheet).getByLabelText<HTMLInputElement>("Date");
+  fireEvent.change(date, { target: { value: "2026-11-28" } });
+  expect(leavingNeedsWarning()).toBe(true);
+  fireEvent.keyDown(document, { key: "Escape" });
+  press("Keep editing");
+  expect(date.value).toBe("2026-11-28");
+  fireEvent.change(within(sheet).getByLabelText("Amount (GBP)"), { target: { value: "2.55" } });
+  press("Save and add another", sheet);
+  await waitFor(() => expect(state.transactions[0]?.postingTime).toBe("2026-11-28"));
+  await settled();
+  expect(date.value).toBe("2026-11-28");
+  expect(leavingNeedsWarning()).toBe(false);
+});
+
+it("keeps an account draft with just a currency or opening date, even across midnight", async () => {
+  const f = await open(() => <AccountsScreen />);
+  press("Add account");
+  const field = (label: string) => screen.getByLabelText<HTMLInputElement>(label);
+  fireEvent.change(field("Currency"), { target: { value: "EUR" } });
+  expect(leavingNeedsWarning()).toBe(true);
+  fireEvent.keyDown(document, { key: "Escape" });
+  press("Keep editing");
+  expect(field("Currency").value).toBe("EUR");
+  fireEvent.change(field("Currency"), { target: { value: "GBP" } });
+  expect(leavingNeedsWarning()).toBe(false);
+  fireEvent.change(field("Opening date"), { target: { value: "2026-12-03" } });
+  expect(leavingNeedsWarning()).toBe(true);
+  fireEvent.change(field("Account name"), { target: { value: "Pocket" } });
+  vi.setSystemTime(new Date("2026-12-25T12:00:00Z"));
+  f.show(<AccountsScreen />);
+  await waitFor(() => expect(state.today).toBe("2026-12-25"));
+  expect(field("Opening date").value).toBe("2026-12-03");
+  expect(field("Account name").value).toBe("Pocket");
+});
+
+it("keeps a closing date draft through an incoming transaction and checks it against the new date", async () => {
+  const f = await open((id) => <LedgerScreen accountId={id} />, {
+    paid: [["Kiosk", "-4", "2026-11-15"]],
+  });
+  press("Rename account");
+  press("Close account");
+  const field = screen.getByLabelText<HTMLInputElement>("Closing date");
+  fireEvent.change(field, { target: { value: "2026-11-28" } });
+  await act(async () => {
+    await addTransaction(f.session, "later", {
+      account: f.account.id,
+      postingTime: "2026-12-07",
+      amount: "-4",
+      currency: "GBP",
+      description: "Coffee",
+    });
+    await state.refresh();
+  });
+  expect(field.value).toBe("2026-11-28");
+  expect(leavingNeedsWarning()).toBe(true);
+  press("Close account");
+  expect(field.getAttribute("aria-invalid")).toBe("true");
+  expect(state.accounts[0]?.closed).toBeFalsy();
+  fireEvent.keyDown(document, { key: "Escape" });
+  press("Keep editing");
+  expect(field.value).toBe("2026-11-28");
+});
+
+it("keeps a bank comparison draft if it doesn't match and lets a match close straight away", async () => {
+  await open((id) => <LedgerScreen accountId={id} />, { paid: [["Pay", "23"]] });
+  press("Compare with your bank");
+  const amount = screen.getByRole<HTMLInputElement>("textbox", { name: /^What your bank says/ });
+  fireEvent.change(amount, { target: { value: "42.11" } });
+  expect(leavingNeedsWarning()).toBe(true);
+  fireEvent.keyDown(document, { key: "Escape" });
+  press("Keep editing");
+  expect(amount.value).toBe("42.11");
+  fireEvent.change(amount, { target: { value: "23.00" } });
+  await shows("They match.");
+  expect(leavingNeedsWarning()).toBe(false);
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("locks a held expense until the write finishes, then returns focus to a fresh amount", async () => {
+  const f = await open(() => <TransactionsScreen />);
+  press("Add transaction");
+  const sheet = screen.getByRole("dialog");
+  const amount = within(sheet).getByLabelText<HTMLInputElement>("Amount (GBP)");
+  fireEvent.change(amount, { target: { value: "3.20" } });
+  const pod = held(f.session);
+  pod.hold();
+  press("Save and add another", sheet);
+  await waitFor(() => expect(pod.held()).toBeGreaterThan(0));
+  try {
+    for (const name of ["Amount (GBP)", "Paid to", "Date", "Note (optional)"]) {
+      const input = within(sheet).getByLabelText<HTMLInputElement>(name);
+      expect(input.readOnly || input.matches(":disabled")).toBe(true);
+    }
+    expect(within(sheet).getByRole("combobox", { name: "Category" }).matches(":disabled")).toBe(
+      true,
+    );
+    expect(
+      within(sheet).getByRole("button", { name: "Split between categories" }).matches(":disabled"),
+    ).toBe(true);
+  } finally {
+    pod.release();
+  }
+  await waitFor(() => expect(state.transactions[0]?.amount).toBe("-3.20"));
+  await settled();
+  await waitFor(() => expect(document.activeElement).toBe(amount));
+  expect(amount.value).toBe("");
+  expect(amount.readOnly || amount.matches(":disabled")).toBe(false);
 });

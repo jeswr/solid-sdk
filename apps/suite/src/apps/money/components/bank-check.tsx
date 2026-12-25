@@ -83,6 +83,8 @@ export function BankCheck({ account }: { account: AccountSummary }) {
       <Modal
         open={open}
         onOpenChange={(next) => (next ? setOpen(true) : close())}
+        unsaved={Boolean(typed) && (apart === undefined || differs)}
+        discard="Discard this comparison?"
         title="Compare with your bank"
         description={`Money has ${standing(currentBalance)} in ${account.label}, up to today.`}
       >
@@ -98,11 +100,12 @@ export function BankCheck({ account }: { account: AccountSummary }) {
                 autoComplete="off"
                 placeholder="0.00"
                 value={typed}
+                readOnly={money.saving}
                 onChange={(event) => setTyped(event.target.value)}
               />
             </label>
             {debt && (
-              <fieldset className="mon-segmented">
+              <fieldset className="mon-segmented" disabled={money.saving}>
                 <legend className="sr-only">Which way</legend>
                 {[false, true].map((credit) => (
                   <label key={String(credit)}>

@@ -336,8 +336,13 @@ export function TransactionDialog({
     chosenCategory.current = false;
     setSplit(undefined);
     setSplitError("");
-    reset({ ...input, amount: "", description: "", category: "", note: "" });
-    setFocus("amount");
+    const next = { ...input, amount: "", description: "", category: "", note: "" };
+    asOpened.current = next;
+    reset(next);
+    // reset replaces the registered controls. Focus the fresh amount once it exists.
+    requestAnimationFrame(() => {
+      if (request === generation.current) setFocus("amount");
+    });
   };
   const errorId = `${id}-errors`;
   const typed = watch();
@@ -373,7 +378,13 @@ export function TransactionDialog({
       Object.entries(asOpened.current ?? {}).some(
         ([key, value]) => typed[key as keyof Entry] !== value,
       )
-    : Boolean(typed.amount || typed.description || typed.note || split);
+    : Boolean(
+        typed.amount ||
+          typed.description ||
+          typed.note ||
+          split ||
+          (typed.date !== undefined && typed.date !== asOpened.current?.date),
+      );
   return (
     <Modal
       open={open}
@@ -389,7 +400,10 @@ export function TransactionDialog({
       initialFocus={transaction ? undefined : `${id}-amount`}
     >
       <form className="mon-form mon-entry" onSubmit={handleSubmit(submit)}>
-        <fieldset className="mon-segmented mon-entry-kind" disabled={drafts.editing}>
+        <fieldset
+          className="mon-segmented mon-entry-kind"
+          disabled={drafts.editing || isSubmitting}
+        >
           <legend className="sr-only">Kind</legend>
           {KINDS.filter((item) => !transaction || item.id !== "transfer").map((item) => (
             <label key={item.id}>
@@ -413,6 +427,7 @@ export function TransactionDialog({
           Amount ({transaction?.currency ?? from?.currency ?? "GBP"})
           <Input
             id={`${id}-amount`}
+            readOnly={isSubmitting}
             aria-describedby={errorId}
             aria-invalid={Boolean(errors.amount)}
             inputMode="decimal"
@@ -426,6 +441,7 @@ export function TransactionDialog({
           <>
             <MoneySelect
               label="From account"
+              disabled={isSubmitting}
               value={watch("account") ?? ""}
               onChange={(value) => {
                 setValue("account", value);
@@ -435,6 +451,7 @@ export function TransactionDialog({
             />
             <MoneySelect
               label="To account"
+              disabled={isSubmitting}
               placeholder="Choose an account"
               value={watch("to") ?? ""}
               onChange={(value) => setValue("to", value, { shouldValidate: Boolean(errors.to) })}
@@ -450,6 +467,7 @@ export function TransactionDialog({
               id={`${id}-description`}
               label={kind === "in" ? "Received from" : "Paid to"}
               optional={kind === "out" && optionalPayee}
+              readOnly={isSubmitting}
               value={watch("description") ?? ""}
               onChange={describe}
               suggestions={matchMerchants(known, watch("description") ?? "", kind)}
@@ -461,6 +479,7 @@ export function TransactionDialog({
               <SplitEditor
                 id={id}
                 drafts={drafts}
+                saving={isSubmitting && money.saving}
                 lines={split}
                 onChange={editSplit}
                 onWhole={(category) => {
@@ -485,6 +504,7 @@ export function TransactionDialog({
               <div className="mon-entry-category">
                 <CategorySelect
                   drafts={drafts}
+                  disabled={isSubmitting}
                   value={watch("category")}
                   onChange={(value) => {
                     chosenCategory.current = true;
@@ -497,7 +517,7 @@ export function TransactionDialog({
                     variant="ghost"
                     size="sm"
                     id={`${id}-split`}
-                    disabled={drafts.editing}
+                    disabled={drafts.editing || isSubmitting}
                     onClick={() => {
                       editSplit(newLines(typed.category));
                       requestAnimationFrame(() => document.getElementById(`${id}-part-0`)?.focus());
@@ -515,7 +535,7 @@ export function TransactionDialog({
           {kind !== "transfer" && (accounts.length > 1 || stranded) && (
             <MoneySelect
               label="Account"
-              disabled={drafts.editing}
+              disabled={drafts.editing || isSubmitting}
               value={watch("account") ?? ""}
               onChange={(value) => setValue("account", value)}
               options={accounts.map((row) => ({ value: row.id, label: row.label }))}
@@ -523,12 +543,18 @@ export function TransactionDialog({
           )}
           <label htmlFor={`${id}-date`}>
             Date
-            <Input id={`${id}-date`} aria-describedby={errorId} type="date" {...register("date")} />
+            <Input
+              id={`${id}-date`}
+              aria-describedby={errorId}
+              readOnly={isSubmitting}
+              type="date"
+              {...register("date")}
+            />
           </label>
         </div>
         <label htmlFor={`${id}-note`}>
           Note (optional)
-          <Input id={`${id}-note`} {...register("note")} />
+          <Input id={`${id}-note`} readOnly={isSubmitting} {...register("note")} />
         </label>
         {transaction?.derivedFrom && (
           <p className="mon-hint">This came from a statement, so its account can&apos;t change.</p>
@@ -580,6 +606,7 @@ export function TransactionDialog({
 function MerchantField({
   id,
   label,
+  readOnly,
   optional,
   value,
   onChange,
@@ -589,6 +616,7 @@ function MerchantField({
 }: {
   id: string;
   label: string;
+  readOnly: boolean;
   optional: boolean;
   value: string;
   onChange: (value: string) => void;
@@ -601,7 +629,7 @@ function MerchantField({
   const [active, setActive] = useState(-1);
   const exact =
     suggestions.length === 1 && suggestions[0]?.name.toLowerCase() === value.trim().toLowerCase();
-  const shown = open && !exact ? suggestions : [];
+  const shown = open && !exact && !readOnly ? suggestions : [];
   const choose = (name: string) => {
     onChange(name);
     setOpen(false);
@@ -627,6 +655,7 @@ function MerchantField({
       <Input
         id={id}
         role="combobox"
+        readOnly={readOnly}
         aria-expanded={shown.length > 0}
         aria-controls={`${id}-list`}
         aria-autocomplete="list"

@@ -121,6 +121,7 @@ export function readSplit(
 export function SplitEditor({
   id,
   drafts,
+  saving,
   lines,
   onChange,
   onWhole,
@@ -133,6 +134,7 @@ export function SplitEditor({
 }: {
   id: string;
   drafts: ReturnType<typeof useCategoryDrafts>;
+  saving: boolean;
   lines: readonly SplitLine[];
   onChange: (lines: SplitLine[]) => void;
   /** Takes the split away: the whole payment is filed under this category, if any. */
@@ -184,7 +186,7 @@ export function SplitEditor({
   const over = left?.startsWith("-");
   const done = left !== undefined && compareAmounts(left, "0") === 0;
   return (
-    <fieldset className="mon-parts">
+    <fieldset className="mon-parts" disabled={saving}>
       <legend>Split between categories</legend>
       {whole && !touched && (
         <div>

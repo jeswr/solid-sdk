@@ -27,15 +27,16 @@ export function CloseAccountDialog({
 }) {
   const { transactions, today, saving } = useMoney();
   const id = useId();
-  const [date, setDate] = useState("");
+  const [edited, setEdited] = useState<string>();
   const [problem, setProblem] = useState("");
   // Most people close an account some time after they last used it.
   const last = lastRecordIn(account.id, transactions, today) ?? today;
+  const date = edited ?? last;
   useEffect(() => {
     if (!open) return;
-    setDate(last);
+    setEdited(undefined);
     setProblem("");
-  }, [open, last]);
+  }, [open]);
   const coming = datedAfter(account.id, transactions, today);
   const { currentBalance, currency } = account;
   const size = amountText(currentBalance.replace("-", ""), currency);
@@ -43,6 +44,7 @@ export function CloseAccountDialog({
     <Modal
       open={open}
       onOpenChange={onOpenChange}
+      unsaved={date !== last}
       title={`Close ${account.label}`}
       description="It leaves your lists, your totals and what you can add to. Its transactions stay in your history and reports, and you can reopen it."
       returnFocus={() => document.querySelector<HTMLElement>(".mon-account-title button")}
@@ -79,12 +81,13 @@ export function CloseAccountDialog({
           <Input
             id={`${id}-date`}
             type="date"
+            readOnly={saving}
             max={today}
             value={date}
             aria-describedby={`${id}-problem`}
             aria-invalid={Boolean(problem)}
             onChange={(event) => {
-              setDate(event.target.value);
+              setEdited(event.target.value);
               setProblem("");
             }}
           />
