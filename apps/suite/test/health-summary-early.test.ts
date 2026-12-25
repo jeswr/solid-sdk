@@ -62,7 +62,7 @@ it("shows nothing of what it read when the folders can't be confirmed private", 
   const fetch: typeof globalThis.fetch = async (input, init) => {
     const url = input instanceof Request ? input.url : String(input);
     if (url.endsWith(".ttl")) read.push(url);
-    if (refuse && (init?.method === "PUT" || url.endsWith(".acl")))
+    if (refuse && (init?.method === "PUT" || url.endsWith(".acl") || url.endsWith("/diary/")))
       return new Response(null, { status: 503 });
     return pod.fetch(input, init);
   };
