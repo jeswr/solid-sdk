@@ -442,7 +442,7 @@ async function buildPlan(opts: {
           opts.signal?.throwIfAborted();
         }
       }
-  const targetInventory = await targetAccessLinks(target, opts.signal);
+  const targetInventory = await targetAccessLinks(target, opts.signal, MAX_ITEMS, opts.onProgress);
   const present = new Set(targetInventory.resources);
   const hasError = (url: string, root: string, errors: Set<string>) => {
     let current: string | undefined = url;
@@ -582,6 +582,12 @@ async function buildPlan(opts: {
         );
     }
     await visit(resource.targetUrl);
+    opts.onProgress?.({
+      phase: "check-target",
+      done: index + 1,
+      total: planned.length,
+      current: resource.targetUrl,
+    });
     if (resource.kind !== "container") continue;
     placeOf.set(resource.sourceUrl, resource);
     if (resource.targetUrl === target.root) continue;
@@ -626,6 +632,7 @@ async function buildPlan(opts: {
       besideCopies.set(resource.sourceUrl, resource.targetUrl);
       resource.targetUrl = row.targetUrl;
       wantedNames.add(bare(row.targetUrl));
+      await visit(row.targetUrl);
     }
   }
   const content: MovedContent & { places: Map<string, string> } = {
@@ -720,17 +727,17 @@ async function buildPlan(opts: {
     }
   };
   const empty = new Set<string>();
-  for (const [index, resource] of planned.entries()) {
-    if (
-      resource.kind !== "resource" ||
-      !(await visit(resource.targetUrl)).ok ||
-      hasError(resource.targetUrl, target.root, targetErrors)
-    )
-      continue;
+  const comparisons = planned.filter(
+    (resource) =>
+      resource.kind === "resource" &&
+      targetHeads.get(resource.targetUrl)?.ok &&
+      !hasError(resource.targetUrl, target.root, targetErrors),
+  );
+  for (const [index, resource] of comparisons.entries()) {
     opts.onProgress?.({
-      phase: "plan",
+      phase: "compare",
       done: index,
-      total: planned.length,
+      total: comparisons.length,
       current: resource.sourceUrl,
     });
     const found = await compare(resource.sourceUrl, resource.targetUrl);
@@ -747,6 +754,8 @@ async function buildPlan(opts: {
       }
     }
   }
+  if (comparisons.length)
+    opts.onProgress?.({ phase: "compare", done: comparisons.length, total: comparisons.length });
   for (const [url, head] of targetHeads) {
     const acl = aclLink(head, url, target.root);
     if (acl) targetInventory.set(url, acl);
@@ -760,18 +769,18 @@ async function buildPlan(opts: {
   ]);
   const folders = new Set(resources.map((item) => item.resource.targetUrl));
   const taken = new Set<string>();
-  const conflicted: string[] = [];
+  const conflicted = new Set<string>();
   for (const { resource } of resources) {
     const { sourceUrl, targetUrl, kind } = resource;
     // Everything inside a folder that can't be copied goes with it, without another question.
-    if (conflicted.some((folder) => sourceUrl.startsWith(folder))) continue;
+    if (isUnder(sourceUrl, conflicted)) continue;
     if (
       targetUrl !== target.root &&
       (taken.has(targetUrl) ||
         present.has(otherForm(targetUrl)) ||
         (kind === "resource" && folders.has(otherForm(targetUrl))))
     ) {
-      if (kind === "container") conflicted.push(sourceUrl);
+      if (kind === "container") conflicted.add(sourceUrl);
       report.push(
         reportItem(
           "name-conflict",
@@ -1230,9 +1239,10 @@ function* review(
   answers: Resolutions,
   leaveOut: readonly string[] = [],
 ): Generator<Progress, ExecutablePlan> {
-  const report = plan.report.filter((item) => !isLeftOut(item, leaveOut));
+  const exclusions = new Set(leaveOut);
+  const report = plan.report.filter((item) => !isLeftOut(item, exclusions));
   const unasked = new Set(
-    plan.report.filter((item) => isLeftOut(item, leaveOut)).map((item) => item.id),
+    plan.report.filter((item) => isLeftOut(item, exclusions)).map((item) => item.id),
   );
   const resolutions = Object.fromEntries(
     Object.entries(answers).filter(([id]) => !unasked.has(id)),
@@ -1273,7 +1283,7 @@ function* review(
     const existingDecision = decisions.get(`target-exists:${resource.sourceUrl}`);
     // An existing container is never written, like the skipped root: only its contents are active.
     // Unlike "skip" this does not cascade; every descendant is still proven against its policies.
-    const leftOut = isUnder(resource.sourceUrl, leaveOut);
+    const leftOut = isUnder(resource.sourceUrl, exclusions);
     const translationContext: TranslationContext = {
       resourceUrl: resource.sourceUrl,
       sourceOwner: state.source.ownerWebId,

@@ -7,6 +7,7 @@ import {
   type Progress,
   planMigration,
 } from "../../src/engine/index.js";
+import { reasons } from "../../src/engine/places.js";
 import type { MoveRow } from "../../src/engine/record.js";
 import { FakePod } from "./fake-pod.js";
 import { acl, grant, policy, resolve, stranger } from "./helpers.js";
@@ -181,6 +182,18 @@ it("finishes the folders also for a stopped run that supplied only pending paths
   const next = await executeMigration(finalizePlan(plan, resolve(plan)), sides);
   expect(next).toMatchObject({ verified: true, failed: [] });
   expect(next.stillPrivate).toBeUndefined();
+  await check();
+});
+
+it("checks previously copied files on a sharing-only resume even if the only new file is damaged", async () => {
+  const { source, stop, run, check } = await example();
+  await stop();
+  const url = `${source.root}bad.ttl`;
+  source.store(url, "broken Turtle", "text/turtle");
+  const result = await run();
+  expect(result.skipped).toContainEqual({ url, reason: reasons.invalid });
+  expect(result).toMatchObject({ copied: [], failed: [], verified: true });
+  expect(result.unshared).toBeUndefined();
   await check();
 });
 

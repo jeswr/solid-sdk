@@ -80,6 +80,10 @@ const pauseWords: Record<PauseReason, string> = {
 const phaseLabels: Record<Progress["phase"], string> = {
   crawl: "Finding your files",
   "read-access": "Reading who can open what",
+  inventory: "Finding files in your new pod",
+  "check-target": "Checking your new pod",
+  compare: "Comparing files in both pods",
+  preflight: "Checking who can still open your files",
   plan: "Preparing your plan",
   review: "Checking your choices",
   prove: "Checking who can open each copy",
@@ -753,27 +757,35 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
       };
     }
   }, [target, source, targetContainer]);
-  const questions = useMemo(
-    () => plan?.report.filter((item) => !isLeftOut(item, leftOut)) ?? [],
-    [plan, leftOut],
+  const questions = useMemo(() => {
+    const exclusions = new Set(leftOut);
+    return plan?.report.filter((item) => !isLeftOut(item, exclusions)) ?? [];
+  }, [plan, leftOut]);
+  const { unresolved, aborted } = useMemo(
+    () => ({
+      unresolved: questions.filter(
+        (item) =>
+          item.severity === "needs-decision" &&
+          !item.options.some((option) => option.id === resolutions[item.id]),
+      ).length,
+      aborted: questions.some((item) => resolutions[item.id] === "abort"),
+    }),
+    [questions, resolutions],
   );
-  const unresolved = questions.filter(
-    (item) =>
-      item.severity === "needs-decision" &&
-      !item.options.some((option) => option.id === resolutions[item.id]),
-  ).length;
-  const aborted = questions.some((item) => resolutions[item.id] === "abort");
   const behind = useMemo(
     () => (plan && target ? staysBehind(plan, resolutions, leftOut, target.root) : []),
     [plan, resolutions, leftOut, target],
   );
   const excluded = useMemo(() => new Set(behind), [behind]);
-  const nothingLeft =
-    plan !== null &&
-    plan.resources.length > 0 &&
-    !plan.resources.some(
-      (resource) => resource.kind === "resource" && !excluded.has(resource.sourceUrl),
-    );
+  const nothingLeft = useMemo(
+    () =>
+      plan !== null &&
+      plan.resources.length > 0 &&
+      !plan.resources.some(
+        (resource) => resource.kind === "resource" && !excluded.has(resource.sourceUrl),
+      ),
+    [plan, excluded],
+  );
   const ready = Boolean(
     plan &&
       source &&
@@ -853,6 +865,8 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
       const move = await openMove(pair, settings);
       controller.signal.throwIfAborted();
       if (resume) setLeftOut(move.excluded);
+      let painted: Progress["phase"] | undefined;
+      let paint = 0;
       const next = await planMigration({
         source,
         target,
@@ -864,7 +878,12 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
         unshared: goesOn ? leftUnshared() : [],
         signal: controller.signal,
         onProgress: (value) => {
-          if (generation.current === current) setProgress(value);
+          if (generation.current !== current) return;
+          if (painted !== value.phase || performance.now() >= paint || value.done === value.total) {
+            setProgress(value);
+            painted = value.phase;
+            paint = performance.now() + 80;
+          }
         },
       });
       if (generation.current !== current) return;

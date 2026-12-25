@@ -79,6 +79,10 @@ export interface Progress {
   phase:
     | "crawl"
     | "read-access"
+    | "inventory"
+    | "check-target"
+    | "compare"
+    | "preflight"
     | "plan"
     | "review"
     | "prove"

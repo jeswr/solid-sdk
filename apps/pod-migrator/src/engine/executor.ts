@@ -229,11 +229,11 @@ export async function executeMigration(
     side: PodSide,
     urls: string[],
     system: typeof state.sourceSystem,
-    preflight = false,
+    phase?: "preflight" | "check-target",
   ): Promise<Map<string, AccessDocument | undefined>> {
     const docs = new Map<string, AccessDocument | undefined>();
     if (system === "unknown") return docs;
-    for (const resource of urls) {
+    for (const [index, resource] of urls.entries()) {
       let url: string | undefined = resource;
       while (url !== undefined) {
         if (!docs.has(url)) {
@@ -247,7 +247,7 @@ export async function executeMigration(
               undefined,
               side === state.target,
             ).catch((error: Error) => {
-              if (preflight && error.cause instanceof PodResponseError) {
+              if (phase === "preflight" && error.cause instanceof PodResponseError) {
                 const reason = refusedFile(error.cause.status);
                 const entry = bySource.get(url as string);
                 if (
@@ -269,6 +269,7 @@ export async function executeMigration(
         }
         url = parent(url, side.root);
       }
+      if (phase) progress(phase, index + 1, urls.length, resource);
     }
     return docs;
   }
@@ -412,16 +413,22 @@ export async function executeMigration(
         .filter((entry) => !entry.unreadable)
         .map((entry) => entry.resource.sourceUrl),
       state.sourceSystem,
-      true,
+      "preflight",
     );
     const targetDocs = await currentDocuments(
       state.target,
       active.map((e) => e.state.resource.targetUrl),
       state.targetSystem,
+      "check-target",
     );
-    targetInventory = await targetAccessLinks(state.target, opts.signal);
+    targetInventory = await targetAccessLinks(
+      state.target,
+      opts.signal,
+      undefined,
+      opts.onProgress,
+    );
     checkRoomAfterMove(targetInventory.checked, active);
-    for (const entry of active) {
+    for (const [index, entry] of active.entries()) {
       const resource = entry.state.resource.targetUrl;
       const acl = aclLink(
         await state.target.http.head(resource, { signal: opts.signal }),
@@ -429,12 +436,19 @@ export async function executeMigration(
         state.target.root,
       );
       if (acl) targetInventory.set(resource, acl);
+      progress("check-target", index + 1, active.length * 2, resource);
     }
     for (const [group, expected] of state.groups) {
       current = group.split("#")[0] as string;
       await checkGroup(group, expected);
     }
-    for (const entry of active) {
+    for (const [index, entry] of active.entries()) {
+      progress(
+        "check-target",
+        active.length + index,
+        active.length * 2,
+        entry.state.resource.targetUrl,
+      );
       if (entry.skipped) continue;
       current = entry.state.resource.targetUrl;
       const head = await state.target.http.head(current, { signal: opts.signal });
@@ -488,6 +502,7 @@ export async function executeMigration(
         throw new TypeError("Target access document changed after review");
       if (doc?.etag) aclEtags.set(current, doc.etag);
     }
+    progress("check-target", active.length * 2, active.length * 2, current);
     for (const folder of keptFolders) {
       const { sourceUrl, targetUrl } = folder.resource;
       current = targetUrl;
@@ -974,7 +989,9 @@ export async function executeMigration(
     } catch {
       throw new TypeError("Target owner no longer controls the root");
     }
-    if (problems.length && !result.copied.length && !result.stopped) {
+    // A resume can verify and finish sharing many earlier copies without
+    // uploading a single new file. A damaged sibling is still just an omission.
+    if (problems.length && !copies.size && !result.stopped) {
       result.failed.push(...problems);
     } else {
       result.verified = !result.stopped;

@@ -59,10 +59,17 @@ export const nameBefore = (url: string): string | undefined => {
 };
 
 /** Whether something is one of these, or in a folder that is. */
-export const isUnder = (url: string, places: readonly string[]): boolean =>
-  places.some((place) => url === place || (place.endsWith("/") && url.startsWith(place)));
+export function isUnder(url: string, places: ReadonlySet<string>): boolean {
+  if (places.size === 0) return false;
+  if (places.has(url)) return true;
+  // Only a prefix ending at a slash could be a chosen folder. Work is
+  // proportional to this path's depth even for thousands of exclusions.
+  for (let slash = url.indexOf("/"); slash >= 0; slash = url.indexOf("/", slash + 1))
+    if (places.has(url.slice(0, slash + 1))) return true;
+  return false;
+}
 /** Whether the person left out everything that an item of the report is about. */
-export const isLeftOut = (item: ReportItem, leaveOut: readonly string[]): boolean =>
+export const isLeftOut = (item: ReportItem, leaveOut: ReadonlySet<string>): boolean =>
   (item.affected ?? [item.resourceUrl]).every((url) => isUnder(url, leaveOut));
 
 /** The question about copies that only their new owner can open. */
@@ -114,12 +121,10 @@ export function notCopied(
   // Leaving the new pod's own top folder as it is says nothing about what goes into it.
   const top = plan.resources.find((resource) => resource.targetUrl === targetRoot)?.sourceUrl;
   const out = new Set([...leaveOut, ...skipped]);
-  const folders = [...leaveOut, ...skipped.filter((url) => url !== top)].filter((url) =>
-    url.endsWith("/"),
-  );
+  const folders = new Set([...leaveOut, ...skipped.filter((url) => url !== top)]);
   return new Set(
     plan.resources
       .map((resource) => resource.sourceUrl)
-      .filter((url) => out.has(url) || folders.some((folder) => url.startsWith(folder))),
+      .filter((url) => out.has(url) || isUnder(url, folders)),
   );
 }

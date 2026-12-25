@@ -7,7 +7,7 @@ import { DataFactory } from "n3";
 import { checkCapacity, MAX_ITEMS } from "./inventory-limit.js";
 import { ACL, ACP, aclLink, links, parent, parse, requireOk } from "./rdf.js";
 import { ResourceReadError } from "./resource-body.js";
-import type { AccessDocument, PodSide } from "./types.js";
+import type { AccessDocument, PodSide, Progress } from "./types.js";
 
 /** Index both directions. A conflicting advertisement remains unsafe for this whole sweep. */
 export class AccessInventory {
@@ -45,17 +45,16 @@ export async function targetAccessLinks(
   side: PodSide,
   signal?: AbortSignal,
   limit = MAX_ITEMS,
+  onProgress?: (progress: Progress) => void,
 ): Promise<AccessInventory> {
   const found = new AccessInventory();
   const seen = found.checked;
   const profile = side.ownerWebId.split("#")[0] as string;
-  const queue = [side.root];
-  if (isWithinPodScope(side.root, profile)) queue.push(profile);
-  for (let index = 0; index < queue.length; index++) {
-    if (index % 128 === 127) await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  const queue = new Set([side.root]);
+  if (isWithinPodScope(side.root, profile)) queue.add(profile);
+  for (const url of queue) {
+    if (seen.size % 128 === 127) await new Promise<void>((resolve) => setTimeout(resolve, 0));
     signal?.throwIfAborted();
-    const url = queue[index] as string;
-    if (seen.has(url)) continue;
     seen.add(url);
     checkCapacity(seen.size, limit);
     const head = await side.http.head(url, { signal });
@@ -63,8 +62,9 @@ export async function targetAccessLinks(
     const acl = aclLink(head, url, side.root);
     if (head.ok) found.resources.add(url);
     if (acl) found.set(url, acl);
-    if (!head.ok || !url.endsWith("/")) continue;
-    for (const child of await targetMembers(side, url, signal)) queue.push(child);
+    if (head.ok && url.endsWith("/"))
+      for (const child of await targetMembers(side, url, signal)) queue.add(child);
+    onProgress?.({ phase: "inventory", done: seen.size, total: queue.size, current: url });
   }
   return found;
 }

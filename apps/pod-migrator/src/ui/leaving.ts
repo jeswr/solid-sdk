@@ -24,7 +24,7 @@ export function peopleLeftBehind(plan: MigrationPlan, webId: string): string[] {
 /** Whether something is in what the person left out: itself, or a folder around it. */
 export const inside = (address: string, folders: readonly string[]): boolean =>
   // `list.ttl#this` is in `list.ttl`.
-  isUnder(address.split("#", 1)[0] as string, folders);
+  isUnder(address.split("#", 1)[0] as string, new Set(folders));
 
 /** Old addresses of the files that stay in the old pod only, as things are answered now. */
 export function staysBehind(
@@ -100,7 +100,8 @@ export function planTree(plan: MigrationPlan): Entry | undefined {
 
 /** Totals of what still moves. */
 export function selection(plan: MigrationPlan, leftOut: readonly string[]) {
-  const moving = plan.resources.filter((resource) => !inside(resource.sourceUrl, leftOut));
+  const exclusions = new Set(leftOut);
+  const moving = plan.resources.filter((resource) => !isUnder(resource.sourceUrl, exclusions));
   const moved = moving.filter((resource) => resource.kind === "resource");
   let largest = moved[0];
   for (const file of moved) if ((file.size ?? 0) > (largest?.size ?? 0)) largest = file;

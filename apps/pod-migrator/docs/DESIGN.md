@@ -442,6 +442,10 @@ replay. Adding an item checks that item. Replacing a document checks its resourc
 present descendant, including children with their own ACR. Other resources cannot consult that
 document. The browser runs review and replay in short slices with progress and cancellation.
 The tests compare this traversal with a full replay over generated policy trees.
+Saved exclusions are indexed by path. The screen counts the target inventory, destination checks,
+comparisons and fresh preflight reads separately so a long run shows which work remains.
+Files that match earlier copies still count toward final verification on a sharing-only resume.
+One new damaged file is reported separately even if there was no new upload.
 Review raises a structured `PlanBlock` with the path and failing condition. The UI distinguishes
 missing file or access versions, wider permissions, loss of owner access and an inconclusive
 proof. An unexpected failure does not imply that the choices would widen access.
