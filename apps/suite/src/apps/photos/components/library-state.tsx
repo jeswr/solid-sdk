@@ -1,8 +1,38 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
+import type { ErrorCategory } from "@jeswr/suite-sdk/errors";
 import { Button, ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
 import type { ReactNode } from "react";
 import { usePhotos } from "../state/photos-context";
+
+/** Failures that `ErrorState` gives a way to try again itself, under one name or another. */
+const RETRIED: readonly ErrorCategory[] = ["offline", "unreachable", "quota", "unknown", "reauth"];
+
+/** Why the library can't be shown. Whatever the reason, the person can ask for it again. */
+export function LibraryFailure({
+  failure,
+  retry,
+  children,
+}: {
+  failure: ErrorCategory;
+  retry: () => void;
+  children?: ReactNode;
+}) {
+  return (
+    <ErrorState
+      error={failure}
+      actions={{ retry, reload: retry, signIn: retry, manageStorage: "/settings/storage" }}
+      loadingPreset="grid"
+    >
+      {children}
+      {!RETRIED.includes(failure) && (
+        <Button variant="outline" onClick={retry}>
+          Try again
+        </Button>
+      )}
+    </ErrorState>
+  );
+}
 
 /** Loading and failure, the same on every page of the library. */
 export function LibraryState({
@@ -32,16 +62,7 @@ export function LibraryState({
     );
   }
   if (state.status === "error")
-    return (
-      <ErrorState
-        error={state.failure}
-        actions={{
-          retry: () => {
-            void state.refresh();
-          },
-        }}
-      />
-    );
+    return <LibraryFailure failure={state.failure} retry={() => void state.refresh()} />;
   return (
     <>
       {state.warnings > 0 && (
