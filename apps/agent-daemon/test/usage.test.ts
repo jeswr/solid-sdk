@@ -148,3 +148,26 @@ it("counts a model it has no price for at the highest price it knows", () => {
   const dearest = Math.max(...ANTHROPIC_MODELS.map(({ price }) => price.output));
   expect(modelPrice("something-else").output).toBe(dearest);
 });
+
+it("holds more for a message that brings files, until the provider says what they cost", async () => {
+  const bytes = (size: number) => new Uint8Array(size);
+  const files = [
+    { name: "a.txt", turn: 0, content: { type: "text/plain" as const, bytes: bytes(9_000_000) } },
+    { name: "b.png", turn: 0, content: { type: "image/png" as const, bytes: bytes(900) } },
+    {
+      name: "c.pdf",
+      turn: 0,
+      content: { type: "application/pdf" as const, bytes: bytes(2_000_000) },
+    },
+    { name: "gone.pdf", turn: 0 },
+  ];
+  await gateway(async () => {
+    throw new GatewayError([
+      call({ failed: true, inputTokens: undefined, outputTokens: undefined }),
+    ]);
+  })
+    .proposer.converse?.({ ...input, files }, ctx)
+    .catch(() => {});
+  // 15,000 tokens of text, 3,000 for the picture and 100,000 for the PDF, beside the usual.
+  expect((await open().today()).dollars).toBeCloseTo(0.16 + (118_000 * 4) / 1_000_000, 5);
+});

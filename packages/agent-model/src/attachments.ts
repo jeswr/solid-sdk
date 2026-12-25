@@ -25,7 +25,9 @@ function safeName(name: string): string {
   const dot = clean.lastIndexOf(".");
   const ending = dot > 0 && clean.length - dot <= 10 ? clean.slice(dot) : "";
   const stem = [...clean.slice(0, clean.length - ending.length)];
-  return `${stem.slice(0, NAME_LENGTH - ending.length).join("")}${ending}` || "file";
+  const short = stem.slice(0, NAME_LENGTH - ending.length).join("");
+  // Cutting can leave a space at the end, which the next reading of the name would drop.
+  return `${short}${ending}`.trim() || "file";
 }
 /** Where a new file goes. `id` keeps two files with one name apart. */
 export function attachmentUrl(conversation: string, name: string, id: string): string {

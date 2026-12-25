@@ -4,6 +4,8 @@ import type { PodWorkspace } from "./workspace.js";
 
 /** The least time between two writes: often enough to read along, and light on the pod. */
 export const PROGRESS_MS = 1000;
+/** A write that takes longer is dropped, so that a slow pod never holds up the other answers. */
+export const PROGRESS_TIMEOUT_MS = 5000;
 
 /**
  * Shows the owner what the agent is doing while an answer is on its way, in one small resource
@@ -14,8 +16,19 @@ export function createProgressWriter(o: {
   readonly workspace: Pick<PodWorkspace, "progress">;
   readonly running: () => Promise<boolean>;
 }) {
-  /** Empty what an answer that was cut short left behind. */
-  const clear = () => o.workspace.progress().catch(() => {});
+  /** Something may stand there: at first, what a run that was cut short left behind. */
+  let dirty = true;
+  const inTime = () => AbortSignal.timeout(PROGRESS_TIMEOUT_MS);
+  /** Empty it, unless it is known to be empty. One that fails is made up for by the next. */
+  const clear = async () => {
+    if (!dirty) return;
+    try {
+      await o.workspace.progress(undefined, inTime());
+      dirty = false;
+    } catch {
+      // Still to be emptied.
+    }
+  };
   return {
     clear,
     /** Follow the answer to one owner turn. Call `finish` once it is written, or given up. */
@@ -30,8 +43,8 @@ export function createProgressWriter(o: {
         latest = undefined;
         try {
           if (progress && !finished && (await o.running())) {
-            shown = true;
-            await o.workspace.progress({ turn, ...progress });
+            shown = dirty = true;
+            await o.workspace.progress({ turn, ...progress }, inTime());
           }
         } catch {
           // The next one may arrive, and the answer itself does not wait for it.
@@ -55,7 +68,7 @@ export function createProgressWriter(o: {
           finished = true;
           clearTimeout(timer);
           await writing;
-          if (shown) await clear();
+          await clear();
         },
       };
     },

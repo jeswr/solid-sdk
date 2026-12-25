@@ -22,6 +22,7 @@ describe("where a file goes", () => {
     ["100% done?.txt", "100- done-.txt"],
     ["evil\u202Egpj.exe", "evil-gpj.exe"],
     [`${"long ".repeat(40)}.jpeg`, `${"long ".repeat(15)}.jpeg`],
+    [`${"a".repeat(79)} b and more words`, "a".repeat(79)],
     ["  ", "file"],
     ["\ud800.txt", "-.txt"],
   ])("keeps the name of “%s” readable and in its folder", (name, kept) => {
@@ -30,6 +31,11 @@ describe("where a file goes", () => {
     expect(new URL(at).href).toBe(at);
     expect(at.slice(attachmentFolder(CONVERSATION).length)).not.toMatch(/[/?#]/);
     expect(attachmentName(CONVERSATION, at)).toBe(kept);
+  });
+  it("can always be read back, however long the name", () => {
+    for (let length = 60; length < 90; length++)
+      for (const end of [" b", " .pdf", ". x", " b. and more words", "é b.txt"])
+        expect(attachmentName(CONVERSATION, url("a".repeat(length) + end))).toBeDefined();
   });
   it("needs an identifier of its own", () => {
     expect(() => attachmentUrl(CONVERSATION, "a.txt", "../x")).toThrow("identifier");

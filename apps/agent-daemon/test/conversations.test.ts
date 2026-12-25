@@ -443,8 +443,8 @@ it("bounds the context to the last 20 kept turns, each earlier one shortened", a
   expect(input.turns.at(-1)?.text).toBe(`latest ${"y".repeat(5000)}`);
 });
 
+const Progress = `${ROOT}agent/progress.ttl`;
 describe("showing what the agent is doing", () => {
-  const Progress = `${ROOT}agent/progress.ttl`;
   const shown = (h: ReturnType<typeof harness>) => h.pod.resources.get(Progress)?.body ?? "";
   it("shows it while the owner waits, and leaves nothing behind", async () => {
     const h = harness();
@@ -491,7 +491,7 @@ describe("showing what the agent is doing", () => {
     });
     const w = watcher(h, { running: async () => running });
     await w.pass();
-    expect(progress.mock.calls).toEqual([[]]);
+    expect(progress.mock.calls).toEqual([[undefined, expect.any(AbortSignal)]]);
     running = true;
     progress.mockRejectedValue(new Error("Pod write failed"));
     await h.turn(1, "And now?");
@@ -504,6 +504,52 @@ describe("showing what the agent is doing", () => {
     await w.pass();
     expect((await h.turns()).at(-1)?.text).toBe("Here.");
   });
+});
+
+it("empties what it showed even when the pod is slow or fails at first", async () => {
+  const h = harness();
+  const w = watcher(h);
+  await w.pass();
+  await h.turn(0, "Hello");
+  h.converse.mockImplementationOnce(async (_, { onProgress }) => {
+    onProgress?.({ step: "writing", text: "Private words" });
+    await vi.waitFor(async () => expect(h.pod.resources.get(Progress)?.body).toContain("Private"));
+    return { reply: "Hello.", proposals: [], calls: [] };
+  });
+  const write = h.pod.storage.write;
+  let failing = 1;
+  vi.spyOn(h.pod.storage, "write").mockImplementation(async (url, body, options) => {
+    if (url === Progress && !String(body).includes("Private") && failing-- > 0)
+      throw new Error("offline");
+    return write(url, body, options);
+  });
+  await w.pass();
+  expect(h.pod.resources.get(Progress)?.body).toContain("Private");
+  await w.pass();
+  expect(h.pod.resources.get(Progress)?.body).not.toContain("Private");
+});
+it("doesn't wait for a pod that never answers about it", async () => {
+  vi.spyOn(AbortSignal, "timeout").mockImplementation(() => {
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 20);
+    return controller.signal;
+  });
+  const h = harness();
+  await h.turn(0, "Hello");
+  vi.spyOn(h.workspace, "progress").mockImplementation(
+    (_, signal) =>
+      new Promise((_resolve, reject) => {
+        signal?.addEventListener("abort", () => reject(new Error("aborted")));
+      }),
+  );
+  h.converse.mockImplementationOnce(async (_, { onProgress }) => {
+    onProgress?.({ step: "looking" });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    return { reply: "Hello.", proposals: [], calls: [] };
+  });
+  await watcher(h).pass();
+  expect((await h.turns()).at(-1)?.text).toBe("Hello.");
+  vi.restoreAllMocks();
 });
 
 describe("pictures and files in a message", () => {
@@ -595,23 +641,62 @@ describe("pictures and files in a message", () => {
     const large = harness();
     const big = "x".repeat(MAX_ATTACHMENT_BYTES);
     await large.turn(0, "Before", { attachments: [await file(large, "before.txt", big)] });
-    await large.turn(1, "Now", { attachments: [await file(large, "now.txt", big)] });
+    const middle = await file(large, "middle.txt", big);
+    await large.turn(1, "Between", { attachments: [middle] });
+    await large.turn(2, "Now", { attachments: [await file(large, "now.txt", big)] });
     await large.daemon().once();
     // The earlier one no longer fits, and was already answered.
-    expect(given(large)).toEqual([[1, "now.txt", "text/plain"]]);
+    expect(given(large)).toEqual([[2, "now.txt", "text/plain"]]);
+    // Nor is anything older downloaded only to be left out.
+    const read = large.pod.requests.filter(({ method }) => method === "GET");
+    expect(read.map(({ url }) => url).filter((url) => url.endsWith("before.txt"))).toEqual([]);
   });
-  it("makes the last try without them, so a file the provider refuses is spoken of", async () => {
+  it("speaks of a file that the provider refuses, and leaves the others alone", async () => {
     const h = harness();
     await h.turn(0, "Sum this up", { attachments: [await file(h, "damaged.pdf", "%PDF-1.7")] });
     h.converse.mockImplementation(async ({ files }) => {
-      if (files?.some(({ content }) => content)) throw new GatewayError();
-      return { reply: "I couldn't open damaged.pdf.", proposals: [], calls: [] };
+      if (files?.some(({ name, content }) => content && name === "damaged.pdf"))
+        throw new GatewayError([], "request-refused");
+      return { reply: "Done.", proposals: [], calls: [] };
     });
     const w = watcher(h);
-    for (let pass = 0; pass < MAX_ATTEMPTS; pass++) await w.pass();
+    await w.pass();
+    await w.pass();
     expect(given(h, 0)).toEqual([[0, "damaged.pdf", "application/pdf"]]);
-    expect(given(h, MAX_ATTEMPTS - 1)).toEqual([[0, "damaged.pdf", undefined]]);
-    expect((await h.turns()).at(-1)?.text).toBe("I couldn't open damaged.pdf.");
+    expect(given(h, 1)).toEqual([[0, "damaged.pdf", undefined]]);
+    expect((await h.turns()).at(-1)?.text).toBe("Done.");
+    // The next message brings a sound one, and isn't held up by the damaged one.
+    await h.turn(2, "And this", { attachments: [await file(h, "good.txt", "words")] });
+    w.invalidate();
+    await w.pass();
+    expect(h.converse).toHaveBeenCalledTimes(3);
+    expect(given(h, 2)).toEqual([[2, "good.txt", "text/plain"]]);
+  });
+  it("doubts the files of earlier messages before those of the newest", async () => {
+    const h = harness();
+    await h.turn(0, "First", { attachments: [await file(h, "damaged.pdf", "%PDF-1.7")] });
+    await h.turn(1, "Second", { attachments: [await file(h, "good.txt", "words")] });
+    h.converse.mockImplementation(async ({ files }) => {
+      if (files?.some(({ name }) => name === "damaged.pdf"))
+        throw new GatewayError([], "request-refused");
+      return { reply: "Done.", proposals: [], calls: [] };
+    });
+    const w = watcher(h);
+    await w.pass();
+    await w.pass();
+    expect(given(h, 1)).toEqual([[1, "good.txt", "text/plain"]]);
+    expect((await h.turns()).at(-1)?.text).toBe("Done.");
+  });
+  it("keeps a file through failures that it has nothing to do with", async () => {
+    const h = harness();
+    await h.turn(0, "Look", { attachments: [await file(h, "a.txt", "words")] });
+    h.converse
+      .mockRejectedValueOnce(new GatewayError([], "rate-limited"))
+      .mockRejectedValueOnce(new GatewayError())
+      .mockResolvedValue({ reply: "Words.", proposals: [], calls: [] });
+    const w = watcher(h);
+    for (let pass = 0; pass < MAX_ATTEMPTS; pass++) await w.pass();
+    expect(given(h, MAX_ATTEMPTS - 1)).toEqual([[0, "a.txt", "text/plain"]]);
   });
   it("tries again when the pod can't be reached for one", async () => {
     const h = harness();

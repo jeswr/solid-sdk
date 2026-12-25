@@ -34,6 +34,7 @@ const failures = new Map<unknown, GatewayFailure>([
   ["billing_error", "billing"],
   ["model_not_found", "model-not-found"],
   ["rate_limit", "rate-limited"],
+  ["invalid_request", "request-refused"],
 ]);
 const providerFailure = (error: unknown) => new GatewayError([], failures.get(error));
 

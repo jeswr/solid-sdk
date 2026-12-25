@@ -1588,7 +1588,8 @@ describe("Current Claude models and failure reasons", () => {
     [402, "billing"],
     [404, "model-not-found"],
     [429, "rate-limited"],
-    [400, "unavailable"],
+    [400, "request-refused"],
+    [413, "request-refused"],
     [500, "unavailable"],
   ])("reports HTTP %i as %s without provider text", async (status, reason) => {
     const s = setup({}, [new Response(KEY, { status }), new Response(KEY, { status })]);
@@ -1617,13 +1618,14 @@ describe("Current Claude models and failure reasons", () => {
     }
     const other = setup({ provider: "anthropic" }, [new Response("too long", { status: 400 })]);
     expect((await failure(other.gateway.reader.extract(message, schema))).reason).toBe(
-      "unavailable",
+      "request-refused",
     );
   });
   it.each([
     ["authentication_failed", "key-refused"],
     ["billing_error", "billing"],
     ["model_not_found", "model-not-found"],
+    ["invalid_request", "request-refused"],
     ["server_error", "unavailable"],
   ])("reports the SDK error %s as %s, on a retry or an answer", async (error, reason) => {
     for (const event of [

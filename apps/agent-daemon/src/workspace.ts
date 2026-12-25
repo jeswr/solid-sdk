@@ -132,11 +132,15 @@ export class PodWorkspace {
       return false;
     }
   }
-  private async put(url: string, body: string) {
+  private async put(url: string, body: string, signal?: AbortSignal) {
     this.assertScope(url);
     try {
       // These snapshots (ACL, triage, descriptor, heartbeat) were unconditional PUTs.
-      await this.storage.write(url, body, { contentType: "text/turtle", ifMatch: "*" });
+      await this.storage.write(url, body, {
+        contentType: "text/turtle",
+        ifMatch: "*",
+        ...(signal && { signal }),
+      });
     } catch (error) {
       throw this.failure(
         error instanceof StorageError && error.status === 412
@@ -387,7 +391,11 @@ export class PodWorkspace {
    * folder is read, whatever address the message gives. Undefined when the file is gone, too large
    * or anywhere else; a pod that can't be reached is an error.
    */
-  async attachment(conversation: string, url: string): Promise<Uint8Array | undefined> {
+  async attachment(
+    conversation: string,
+    url: string,
+    limit = MAX_ATTACHMENT_BYTES,
+  ): Promise<Uint8Array | undefined> {
     if (!this.isConversation(conversation)) throw new Error("Invalid conversation");
     if (attachmentName(conversation, url) === undefined) return undefined;
     this.assertScope(url);
@@ -399,7 +407,7 @@ export class PodWorkspace {
         return undefined;
       throw this.failure("Pod read failed", error);
     }
-    return this.body(response, MAX_ATTACHMENT_BYTES);
+    return this.body(response, Math.min(limit, MAX_ATTACHMENT_BYTES));
   }
   /** Reserve the turn's numbered name; false when another writer took it first (412). */
   async appendTurn(turn: ConversationTurn): Promise<boolean> {
@@ -492,7 +500,10 @@ export class PodWorkspace {
     await this.put(resource.value, await turtle(store));
   }
   /** What the agent is doing for the owner turn it answers now; nothing at all without one. */
-  async progress(now?: ConversationProgress & { readonly turn: string }): Promise<void> {
+  async progress(
+    now?: ConversationProgress & { readonly turn: string },
+    signal?: AbortSignal,
+  ): Promise<void> {
     const store = new Store();
     const resource = node(store, this.url(PROGRESS));
     resource.iri(`${RDF}type`, `${AGENT}Progress`);
@@ -501,7 +512,7 @@ export class PodWorkspace {
       resource.text(`${AGENT}step`, now.step);
       if (now.text) resource.text(`${AGENT}partialReply`, now.text);
     }
-    await this.put(resource.value, await turtle(store));
+    await this.put(resource.value, await turtle(store), signal);
   }
   private async register(reserved: ReadonlySet<string>) {
     // Explicit private index is provisioned/discovered by the host; no public registration.

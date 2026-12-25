@@ -30,6 +30,8 @@ it.each(entries)("resolves the public %s entry point", (subpath, target) => {
   const specifier = manifest.name + (subpath === "." ? "" : subpath.slice(1));
   expect(import.meta.resolve(specifier)).toBe(entry.href);
   expect(Object.getOwnPropertyNames(modules[subpath]).sort()).toEqual(
-    subpath === "." ? ["GatewayError", "ORIGINS", "createGateway"] : ["fakeFetch"],
+    subpath === "."
+      ? ["FILE_TEXT_LIMIT", "GatewayError", "ORIGINS", "createGateway"]
+      : ["fakeFetch"],
   );
 });

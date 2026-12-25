@@ -29,7 +29,8 @@ export interface ModelCall {
 /**
  * Why a call failed, from the provider's status alone, so a host can tell the owner what to do.
  * `data-retention` is the one cause read from the provider's words: the account keeps no data, and
- * the model needs it to. `unavailable` covers everything without a more specific cause.
+ * the model needs it to. `request-refused` is a request the provider won't take as it is, for
+ * instance because of a file in it. `unavailable` covers everything without a more specific cause.
  */
 export type GatewayFailure =
   | "key-refused"
@@ -37,6 +38,7 @@ export type GatewayFailure =
   | "model-not-found"
   | "data-retention"
   | "rate-limited"
+  | "request-refused"
   | "unavailable";
 /** Errors carry counters too; provider messages, prompts and credentials never escape here. */
 export class GatewayError extends Error {
