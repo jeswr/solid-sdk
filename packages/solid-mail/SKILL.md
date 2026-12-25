@@ -1,6 +1,6 @@
 ---
 name: solid-mail
-description: Use when reading or writing mail RDF through @jeswr/solid-mail, maintaining its generated Message, Thread, Folder, Attachment and MailSettings wrappers, or changing its mail profile and compatibility facade.
+description: Use when reading or writing mail RDF through @jeswr/solid-mail, maintaining its generated Message, Thread, Folder and Attachment wrappers, or changing its mail profile and compatibility facade.
 ---
 <!-- AUTHORED-BY Codex (GPT-6.1 Sol) -->
 <!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
