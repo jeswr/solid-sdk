@@ -947,7 +947,7 @@ it("dereferences registered subjects once and treats external media instances as
   ]);
   expect(read).toHaveBeenCalledExactlyOnceWith(
     created.url,
-    expect.objectContaining({ maxBytes: 2 * 1024 * 1024 }),
+    expect.objectContaining({ maxBytes: 8 * 1024 * 1024 }),
   );
   await expect(
     repo.save(entry, {
@@ -973,6 +973,27 @@ it("marks a capped media body incomplete for both browsing and duplicate scans",
       skipped: [{ url: huge.url, reason: "payload-too-large" }],
     });
   }
+});
+
+it("reads a long imported history, which is far larger than any one entry", async () => {
+  const storage = createMemoryStorage({ root, protocol: "solid" });
+  const created = await storage.create(root, null, {
+    name: "history.ttl",
+    contentType: "text/turtle",
+  });
+  const log = buildMediaLog(created.url, { ...entry, title: "Paper Moons" });
+  const written = await storage.writeRdf(created.url, log, { ifMatch: created.etag as string });
+  const text = await (await storage.read(created.url, { maxBytes: 1024 * 1024 })).text();
+  await storage.write(created.url, `${text}\n${"# padding\n".repeat(320_000)}`, {
+    contentType: "text/turtle",
+    ifMatch: written.etag as string,
+  });
+  const index = typeIndex(new Map([[LOG_ENTRY, [created.url]]]));
+  expect(await mediaRepository(storage, index, verifiedFixture).load()).toMatchObject({
+    records: [{ id: created.url, data: { title: "Paper Moons" } }],
+    incomplete: false,
+    skipped: [],
+  });
 });
 
 it("opens a conventional Solid container with an external WebID and performs no foreign I/O", async () => {

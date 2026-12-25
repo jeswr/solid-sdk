@@ -4,6 +4,7 @@
  * came from the page is shown and edited as text only: it is never parsed as HTML, followed
  * or loaded.
  */
+import { sendSignIn } from '../popup/sign-in-form';
 import type { SessionState } from '../shared/messages';
 import {
   type CalendarAudience,
@@ -179,6 +180,7 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
     const notice = h('div', { className: 'save-notice', role: 'status' });
     const error = h('p', { id: 'save-error', className: 'form-error', role: 'alert' });
     const submit = h('button', { type: 'submit', className: 'primary' });
+    const actions = h('div', { className: 'save-actions' }, submit);
 
     function field(
       name: string,
@@ -458,6 +460,27 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
       return { kind: 'bookmark', ...base, note: held.note, tags: held.tags };
     }
 
+    /** Signs the account in again and carries on with the save; everything typed stays. */
+    function signInAgain(account: SaveAccount): HTMLElement {
+      const button = h('button', { type: 'button', className: 'secondary' }, 'Sign in and save');
+      button.addEventListener('click', async () => {
+        if (button.disabled) return;
+        button.disabled = true;
+        error.textContent = '';
+        const reply = await sendSignIn(account.webId, true);
+        if (view !== generation || !button.isConnected) return;
+        if (reply.ok && profileId === account.id) {
+          button.remove();
+          await commit();
+          return;
+        }
+        button.disabled = false;
+        error.textContent = reply.error ?? '';
+        button.focus();
+      });
+      return button;
+    }
+
     async function commit(): Promise<void> {
       if (submit.disabled) return;
       error.textContent = '';
@@ -472,6 +495,7 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
         return;
       }
       const done = kind;
+      actions.replaceChildren(submit);
       const label = submit.textContent;
       const before = known;
       // An answer that arrives during the save couldn't tell this copy from an earlier one.
@@ -511,6 +535,11 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
           ? KIND[done].button
           : label;
       error.textContent = message;
+      const account = accounts.find(({ id }) => id === profileId);
+      if (reply.signedOut && account) {
+        focus = signInAgain(account);
+        actions.prepend(focus);
+      }
       focus.focus();
       if (known === undefined && !reply.unconfirmed) scheduleCheck(0);
       // Who can see a calendar may be the very thing that changed.
@@ -610,6 +639,7 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
       select.addEventListener('change', () => {
         profileId = select.value;
         error.textContent = '';
+        actions.replaceChildren(submit);
         calendars = undefined;
         values.event.calendar = '';
         drawAccount();
@@ -631,7 +661,7 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
         h(
           'p',
           { className: 'form-hint' },
-          'Chrome doesn’t let extensions read this page, so only its address and title are filled in.',
+          'Your browser doesn’t let extensions read this page, so only its address and title are filled in.',
         ),
       );
     if (kinds.length > 1) {
@@ -655,19 +685,17 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
       );
       form.append(choices);
     }
-    form.append(
-      notice,
-      fields,
-      accountField,
-      error,
-      h('div', { className: 'save-actions' }, submit),
-    );
+    // Kept in view however long the form is.
+    form.append(notice, fields, accountField, h('div', { className: 'save-bar' }, error, actions));
     form.addEventListener('submit', (event) => {
       event.preventDefault();
       void commit();
     });
     show(form);
     drawFields();
+    // Ready to type, or to save with Enter, unless the person has already gone somewhere.
+    if (doc.activeElement === doc.body)
+      form.querySelector<HTMLElement>('#save-title')?.focus({ preventScroll: true });
   }
 
   return {

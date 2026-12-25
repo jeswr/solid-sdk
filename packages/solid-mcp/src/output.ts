@@ -289,8 +289,11 @@ export class PodOutput {
           this.pod.webId.split("#")[0] as string,
         );
         if (!discovered && profile) protectedUrls.push(profile);
-        for (const target of [...protectedUrls]) {
-          const metadata = await this.pod.head?.(target);
+        // Asked together, as in governingAuxiliaries: any failure still denies the mutation.
+        const answers = await Promise.all(
+          [...new Set(protectedUrls)].map(async (target) => this.pod.head?.(target)),
+        );
+        for (const metadata of answers) {
           if (metadata?.aclError) throw new Error(PERSONAL_DATA_DENIED);
           // Protect every governing association (WAC ACL, ACP ACRs, describedby, linkset).
           const auxiliaries = metadata?.auxiliaryResources ?? [
@@ -384,8 +387,11 @@ export class PodOutput {
         const parent = new URL(new URL(target).pathname.endsWith("/") ? "../" : ".", target).href;
         if (!this.pod.head) throw new Error();
         // Use the current port and data-access context, including decorators.
-        const metadata = await this.pod.head?.(target);
-        const parentMetadata = await this.pod.head?.(this.target(parent));
+        const { pod } = this;
+        const [metadata, parentMetadata] = await Promise.all([
+          pod.head?.(target),
+          pod.head?.(this.target(parent)),
+        ]);
         if (!metadata || !parentMetadata) throw new Error();
         requireDataMutationMetadata(target, metadata);
         requireDataMutationMetadata(target, parentMetadata);

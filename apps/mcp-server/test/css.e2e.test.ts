@@ -210,7 +210,12 @@ it("performs SDK DCR + PKCE + Solid login + consent and calls every tool on priv
   expect(await call("context_read", {})).toContain('"status":"not_found"');
   // everyday.e2e.test.ts checks what these save against the suite's own libraries.
   const day = { timeZone: "Europe/London" };
-  await call("calendar_add", { title: "Dentist", date: "tomorrow", startTime: "15:30", ...day });
+  const dentist = await json("calendar_add", {
+    title: "Dentist",
+    date: "tomorrow",
+    startTime: "15:30",
+    ...day,
+  });
   expect(await call("calendar_list", { from: "tomorrow", ...day })).toContain("Dentist");
   const task = await json("tasks_add", { title: "Milk", due: "tomorrow", ...day });
   await call("tasks_update", { id: task.added.id, priority: "high" });
@@ -218,10 +223,17 @@ it("performs SDK DCR + PKCE + Solid login + consent and calls every tool on priv
   const note = await json("notes_add", { title: "Launch", text: "Plan" });
   expect((await json("notes_search", { query: "launch" })).results[0].id).toBe(note.added.id);
   expect((await json("notes_read", { id: note.added.id })).text).toBe("Plan");
-  await call("bookmarks_add", { url: "https://example.org/" });
+  const link = await json("bookmarks_add", { url: "https://example.org/" });
   expect((await json("bookmarks_list", {})).bookmarks).toHaveLength(1);
   expect((await json("contacts_find", { query: "Carol" })).contacts).toEqual([]);
   expect((await json("day_overview", { date: "tomorrow", ...day })).tasksDue).toHaveLength(1);
+  const carol = await json("contacts_add", { name: "Carol" });
+  await call("contacts_update", { id: carol.added.id, phones: ["020 7946 0000"] });
+  await call("calendar_update", { id: dentist.added.id, startTime: "16:00", ...day });
+  await call("notes_update", { id: note.added.id, append: "Invite Carol" });
+  await call("bookmarks_update", { id: link.bookmark.id, addTags: ["later"] });
+  await call("item_remove", { type: "task", id: task.added.id, title: "Milk" });
+  expect((await json("tasks_list", { query: "milk" })).tasks).toEqual([]);
   expect(called).toEqual(new Set((await client.listTools()).tools.map((tool) => tool.name)));
   // The composition preserves the tool package's scope and purpose boundaries.
   await call("fetch", { id: "http://169.254.169.254/latest/meta-data/" }, true);
