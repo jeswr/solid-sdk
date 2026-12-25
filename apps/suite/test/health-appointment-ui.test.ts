@@ -10,6 +10,7 @@ import { localZone, shift } from "../src/apps/health/lib/diary-time";
 import { setDateLocale } from "../src/lib/dates";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import type { PodSession } from "../src/lib/session/pod-session";
+import { leavingNeedsWarning } from "../src/shell/lib/leave-warning";
 import { act, click, h, mount } from "./drive-ui-dom";
 import { withoutHealthSample } from "./health-no-sample";
 
@@ -206,6 +207,18 @@ it("puts the readable summary before the file, with plain facts from the records
   }
 });
 
+it("asks before leaving a page with questions that only exist in the preview", async () => {
+  await setup({ fill: false });
+  await eventually(() => expect(text()).toContain("Health summary"));
+  expect(leavingNeedsWarning()).toBe(false);
+  await type("Things I want to ask (optional)", "When should I come back?");
+  expect(leavingNeedsWarning()).toBe(true);
+  await click(button("Own dates"));
+  expect(leavingNeedsWarning()).toBe(true);
+  await type("Things I want to ask (optional)", "");
+  expect(leavingNeedsWarning()).toBe(false);
+});
+
 it("prints only what was chosen, with questions that are never saved", async () => {
   await setup();
   await eventually(() => expect(text()).toContain("Hay fever"));
@@ -306,6 +319,13 @@ it("offers long summaries as a complete text file only after an explicit choice"
   expect(name).toBe("Health summary.txt");
   expect(typeName).toBe("text/plain");
   expect(await file.text()).toContain(question);
+  await type("Things I want to ask (optional)", "Next visit?");
+  expect(document.body.textContent).not.toContain("temporary copy");
+  phone.share.mockResolvedValueOnce({});
+  await click(button("Share summary"));
+  await eventually(() => expect(phone.share).toHaveBeenCalledOnce());
+  expect(phone.share.mock.calls[0]?.[0]?.text).toContain("Next visit?");
+  expect(phone.save).toHaveBeenCalledOnce();
 });
 
 it("says in words what the numbers can't: changed times, no time, two sources, other units", async () => {

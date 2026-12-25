@@ -3,7 +3,7 @@
 
 import { Button } from "@jeswr/suite-ui";
 import { Share2 } from "lucide-react";
-import { type RefObject, useRef, useState } from "react";
+import { type RefObject, useLayoutEffect, useRef, useState } from "react";
 import { nativeTarget } from "@/components/native-offline-notice";
 import { saveNatively } from "@/lib/native/save-file";
 
@@ -51,6 +51,19 @@ export function AppointmentShare({ sheet }: { sheet: RefObject<HTMLElement | nul
   );
   const [fileOption, setFileOption] = useState(false);
   const active = useRef(false);
+  // Someone can trim the preview or uncheck a section while the offer is
+  // open. As soon as the preview fits in a message, avoid a temporary file.
+  useLayoutEffect(() => {
+    if (
+      fileOption &&
+      !active.current &&
+      sheet.current &&
+      appointmentText(sheet.current).length <= NATIVE_TEXT_LIMIT
+    ) {
+      setFileOption(false);
+      setStatus("ready");
+    }
+  });
   if (!nativeTarget() && typeof navigator.share !== "function") return null;
   async function open() {
     const preview = sheet.current;

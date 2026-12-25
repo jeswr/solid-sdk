@@ -122,7 +122,13 @@ test("own dates are checked, and the questions are gone after a reload", async (
   await expect(summary(page)).toBeVisible({ timeout: 30000 });
   await page.getByLabel("Things I want to ask (optional)").fill("Not kept");
   await accessible(page);
+  const warnings: string[] = [];
+  page.once("dialog", async (dialog) => {
+    warnings.push(dialog.type());
+    await dialog.accept();
+  });
   await page.reload();
+  expect(warnings).toEqual(["beforeunload"]);
   await expect(page.getByLabel("Things I want to ask (optional)")).toHaveValue("", {
     timeout: 30000,
   });

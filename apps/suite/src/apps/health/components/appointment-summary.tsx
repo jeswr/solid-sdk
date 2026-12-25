@@ -22,6 +22,7 @@ import { useDiary } from "../state/diary-context";
 import { useHealth, useHealthResource } from "../state/health-context";
 import { AppointmentShare } from "./appointment-share";
 import { AppointmentSheet, emptyParts, PARTS, type Part } from "./appointment-sheet";
+import { useHealthDraft } from "./unsaved";
 
 const PRESETS = [
   ["30d", "Last 30 days"],
@@ -160,6 +161,7 @@ export function AppointmentSummary() {
     () => new Set(PARTS.map(([part]) => part).filter((part) => part !== "notes")),
   );
   const [questions, setQuestions] = useState("");
+  useHealthDraft(questions.length > 0);
   const id = useId();
   const dates = preset === "own" ? own : { from: presetStart(preset, today), to: today };
   const chosen = rangeOf(dates);
@@ -246,7 +248,7 @@ export function AppointmentSummary() {
             onChange={(event) => setQuestions(event.target.value)}
           />
           <p id={`${id}-ask-help`} className="hlt-muted hlt-small">
-            Printed on the page and not saved anywhere. It is gone when you leave Export.
+            Included when you share or print. Health forgets your questions when you leave Export.
           </p>
         </div>
       </section>
