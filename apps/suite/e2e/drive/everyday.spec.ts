@@ -271,6 +271,12 @@ test("a finger chooses from a menu inside a file's menu", async ({
   await page.getByRole("menuitem", { name: "Open with", exact: true }).tap();
   const docs = page.getByRole("menuitem", { name: /^Docs/ });
   await expect(docs).toBeInViewport({ ratio: 1 });
+  // Beside it is no way to choose from the menu it covers.
+  await page.touchscreen.tap(100, 230);
+  await expect(docs).toHaveCount(0);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.getByRole("menuitem", { name: "Open with", exact: true }).tap();
+  await expect(docs).toBeInViewport({ ratio: 1 });
   await docs.tap();
   await expect(page).toHaveURL(/\/docs\/d\//);
   await context.close();

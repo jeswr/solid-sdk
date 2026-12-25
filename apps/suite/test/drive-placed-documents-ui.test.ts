@@ -206,6 +206,9 @@ describe("a listing", () => {
     await page.render(h(Listing, { items: again() }));
     await act(async () => new Promise((resolve) => setTimeout(resolve, 100)));
     expect(listed?.[0]?.name).toBe("Harbour.shortcut.ttl");
+    // Another file at that address is another matter.
+    await page.render(h(Listing, { items: again().map((item) => ({ ...item, etag: '"new"' })) }));
+    expect(listed?.[0]?.name).toBe("Harbour");
     await page.unmount();
   });
 });
