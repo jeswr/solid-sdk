@@ -502,6 +502,16 @@ describe("adding from a list", () => {
     expect(mocks.undo).not.toHaveBeenCalled();
   });
 });
+// Every page but one item's list opened as the shelf in the phone app.
+it.each([
+  ["diary", /^Diary/],
+  ["year", /year|20\d\d/i],
+  ["lists", "Lists"],
+])("opens %s at the phone app's address, which ends in a slash", async (page, name) => {
+  address.current = `/media/${page}/`;
+  render(<MediaApp />);
+  expect(await screen.findByRole("heading", { level: 1, name })).toBeTruthy();
+});
 it("says when an address names nothing on the shelf", async () => {
   address.current = "/media/item?ref=https%3A%2F%2Fpod.example%2Fmedia%2Fgone";
   render(<MediaApp />);

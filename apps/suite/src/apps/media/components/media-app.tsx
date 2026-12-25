@@ -13,7 +13,7 @@ import {
 import { Button, EmptyState, ErrorState, LoadingSkeleton, toast } from "@jeswr/suite-ui";
 import { BarChart3, CalendarDays, FileUp, Library, List, ListPlus, Plus } from "lucide-react";
 import Link from "next/link";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   lazy,
   type ReactNode,
@@ -29,6 +29,7 @@ import { type AppShortcut, AppShortcuts } from "@/apps/bookmarks/components/app-
 import { lendFirstLoad } from "@/lib/lend-first-load";
 import { changeTouches, foldersOf, groupReloads } from "@/lib/pod-reloads";
 import { privateContainerCheck } from "@/lib/private-container";
+import { useRoutePathname } from "@/lib/route-params";
 import { openPodClient } from "@/lib/session/pod-client";
 import { type PodSession, PodSessionProvider } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading, AppSessionGuard, PodSessionGate } from "@/shell/app-frame";
@@ -125,7 +126,7 @@ function Sidebar({
   shelf: string | null;
   create: ReactNode;
 }) {
-  const pathname = usePathname();
+  const pathname = useRoutePathname();
   const params = useSearchParams();
   const importing = params.get("do") === "import";
   const works = useMemo(() => onePerWork(records), [records]);
@@ -241,7 +242,7 @@ function Tracker({ session }: { session: PodSession }) {
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
   const connection = useConnectionState();
   const offline = connection !== "online" && session.mode !== "demo";
-  const pathname = usePathname() ?? "/media";
+  const pathname = useRoutePathname();
   const params = useSearchParams();
   const router = useRouter();
   const undo = useOptionalUndo();
