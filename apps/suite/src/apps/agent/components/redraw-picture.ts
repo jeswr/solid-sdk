@@ -18,9 +18,6 @@ export async function redrawPicture(picture: Blob): Promise<Blob | undefined> {
   const pen = sheet.getContext("2d");
   if (pen) {
     pen.imageSmoothingQuality = "high";
-    // A clear background would turn black where only JPEG can be written.
-    pen.fillStyle = "white";
-    pen.fillRect(0, 0, sheet.width, sheet.height);
     pen.drawImage(drawing, 0, 0, sheet.width, sheet.height);
   }
   drawing.close();
@@ -28,6 +25,10 @@ export async function redrawPicture(picture: Blob): Promise<Blob | undefined> {
   const made = await new Promise<Blob | null>((done) => sheet.toBlob(done, "image/webp", 0.9));
   // Some browsers can't write WebP and give a PNG, which is far too large for a photo.
   if (made?.type === "image/webp") return made;
+  // JPEG has no clear background: it would turn black.
+  pen.globalCompositeOperation = "destination-over";
+  pen.fillStyle = "white";
+  pen.fillRect(0, 0, sheet.width, sheet.height);
   const photo = await new Promise<Blob | null>((done) => sheet.toBlob(done, "image/jpeg", 0.9));
   return photo ?? undefined;
 }

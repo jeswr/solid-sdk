@@ -1,6 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
 import type { ActionProposal, ConversationTurn } from "@jeswr/agent-model";
+import { askWhileSaving } from "../../../lib/ask-while-saving";
 import type { DraftFile } from "./attachments";
+import { AgentWriteError } from "./client";
 import type { TurnAttempt } from "./conversation";
 
 /** A message on its way to the pod. */
@@ -10,6 +12,8 @@ export interface PendingTurn extends TurnAttempt {
   /** When it was sent. It is saved with this time, however many tries that takes. */
   at: string;
   failed: boolean;
+  /** Why the pod wouldn't take it, when it said so. */
+  refused?: "full" | "large" | undefined;
   /** The request it is about, such as the draft it changes. */
   about?: ActionProposal | undefined;
   files?: readonly DraftFile[] | undefined;
@@ -42,9 +46,17 @@ export interface ChatWork {
   link: string | undefined;
 }
 
+/** What the pod said about a message it wouldn't take, if trying again won't help. */
+export function refusedFor(error: unknown): PendingTurn["refused"] {
+  if (!(error instanceof AgentWriteError)) return undefined;
+  return error.status === 507 ? "full" : error.status === 413 ? "large" : undefined;
+}
+
 export function createChatWork(slug?: string): ChatWork {
   let state: ChatState = { text: "", files: [], pending: [], saved: [] };
   let tail = Promise.resolve();
+  let queued = 0;
+  const ask = askWhileSaving();
   const listeners = new Set<() => void>();
   return {
     get: () => state,
@@ -59,7 +71,10 @@ export function createChatWork(slug?: string): ChatWork {
       };
     },
     queue(job) {
-      tail = tail.then(job);
+      if (!queued++) ask(true);
+      tail = tail.then(job).finally(() => {
+        if (!--queued) ask(false);
+      });
       return tail;
     },
     slug,

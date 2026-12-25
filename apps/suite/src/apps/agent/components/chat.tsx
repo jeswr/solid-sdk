@@ -39,6 +39,7 @@ import {
   MAX_FILES,
   messageWords,
   names,
+  storedAt,
 } from "../lib/attachments";
 import {
   asChange,
@@ -47,6 +48,7 @@ import {
   focusNew,
   openChatWork,
   type PendingTurn,
+  refusedFor,
   takenBack,
   turnTime,
   withoutChange,
@@ -62,7 +64,9 @@ import {
   progressPollDelay,
   readConversationList,
   readThread,
+  releaseFile,
   TURN_TEXT_LIMIT,
+  tidyConversation,
 } from "../lib/conversation";
 import { deviceState, readMarkerKey, saveDeviceState } from "../lib/device-state";
 import { formatWhen } from "../lib/format";
@@ -340,16 +344,38 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
           saved: [...current.saved, record],
           pending: current.pending.filter(({ key }) => key !== turn.key),
         }));
-      } catch {
+      } catch (error) {
+        const refused = refusedFor(error);
         work.set((current) => ({
           pending: current.pending.map((row) =>
-            row.key === turn.key ? { ...row, from: tried.from, failed: true } : row,
+            row.key === turn.key ? { ...row, from: tried.from, failed: true, refused } : row,
           ),
         }));
         // It may have been saved although no answer came back.
         if (id && mounted.current) reload();
       }
     });
+  const removeFile = (file: DraftFile) => {
+    work.set((current) => ({ files: current.files.filter(({ key }) => key !== file.key) }));
+    composer.current?.focus();
+    if (!storedAt(file)) return;
+    // An earlier try had sent it already, so it is taken out of the pod too.
+    void work.queue(async () => {
+      const { files: others, pending: unsaved, saved: sent } = work.get();
+      const slug = work.slug;
+      if (!slug || [...others, ...unsaved.flatMap((turn) => turn.files ?? [])].includes(file))
+        return;
+      try {
+        await releaseFile(client, slug, file);
+        if (id || others.length || unsaved.length || sent.length) return;
+        // Nothing is left of a first message: neither is its conversation.
+        work.slug = undefined;
+        await tidyConversation(client, client.paths.resolveSlug("conversations", slug));
+      } catch {
+        // It stays until the conversation is deleted.
+      }
+    });
+  };
   const [preparing, setPreparing] = useState(0);
   const addFiles = async (chosen: File[]) => {
     if (!chosen.length) return;
@@ -525,10 +551,22 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
     () => invalidate(progressKey, true),
     (attempt) => progressPollDelay(attempt, says),
   );
-  const doing =
+  const told =
     telling.status === "ready" && telling.data?.answering === expecting
       ? (telling.data ?? undefined)
       : undefined;
+  // It ends when the answer is there to read. Until that has been read, what was shown stays.
+  const [last, setLast] = useState(told);
+  if (told && told !== last) setLast(told);
+  const doing = told ?? (last?.answering === expecting ? last : undefined);
+  const ended = telling.status === "ready" && !told && doing !== undefined;
+  useEffect(() => {
+    if (!ended) return;
+    invalidate(threadKey, true);
+    // A try that failed ends in the same way, without an answer.
+    const timer = setTimeout(() => setLast(undefined), 10_000);
+    return () => clearTimeout(timer);
+  }, [ended, invalidate, threadKey]);
   const stopped = status.state === "stopped";
   const quiet = stopped || status.state === "paused";
   let notice: ReactNode = null;
@@ -736,17 +774,7 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
             busy={preparing > 0}
             add={(chosen) => void addFiles(chosen)}
             files={
-              <DraftFiles
-                client={client}
-                files={files}
-                preparing={preparing}
-                remove={(file) => {
-                  work.set((current) => ({
-                    files: current.files.filter(({ key }) => key !== file.key),
-                  }));
-                  composer.current?.focus();
-                }}
-              />
+              <DraftFiles client={client} files={files} preparing={preparing} remove={removeFile} />
             }
           />
         )}

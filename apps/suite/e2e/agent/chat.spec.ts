@@ -5,7 +5,7 @@ import { serialize } from "@jeswr/rdf-serialize";
 import { expect, type Page, test } from "@playwright/test";
 import { Store } from "n3";
 import { isLoaded } from "../../src/apps/agent/lib/client";
-import { AGENT, metadataNode } from "../../src/apps/agent/lib/paths";
+import { AGENT, metadataNode, RDF } from "../../src/apps/agent/lib/paths";
 import {
   loadedRecords,
   readApprovals,
@@ -68,10 +68,11 @@ test("an answer can be read while it is being written", async ({ page }, info) =
   const log = page.getByRole("log");
   await expect(page.getByRole("status", { name: "Your agent is thinking" })).toBeVisible();
   const [turn] = loadedRecords(await readTurns(daemon.client, "welcome"));
-  const show = async (step: string, text?: string, answering = turn?.id as string) => {
+  const show = async (step?: string, text?: string, answering = turn?.id as string) => {
     const store = new Store();
     const node = metadataNode(store, daemon.client.paths.progress);
-    node.setIri(`${AGENT}answering`, answering);
+    if (step) node.setIri(`${AGENT}answering`, answering);
+    else node.setIri(`${RDF}type`, `${AGENT}Progress`);
     node.setText(`${AGENT}step`, step);
     node.setText(`${AGENT}partialReply`, text);
     const body = await serialize([...store], { format: "text/turtle" });
@@ -97,6 +98,10 @@ test("an answer can be read while it is being written", async ({ page }, info) =
   await show("writing", "You have two meetings on Monday, and the rest of the week is free.");
   await expect(log.getByText("You have two meetings on Monday")).toBeInViewport();
   await agentScreenshot(page, info, "answer-writing");
+  // It says that it is done a moment before the answer can be read here. The words stay meanwhile.
+  await show();
+  await page.waitForTimeout(2500);
+  await expect(log.getByText("You have two meetings on Monday")).toBeVisible();
   expect(await daemon.answerOwnerTurn("welcome")).toBe(true);
   await expect(log.getByText("I have read your message.")).toBeVisible();
   // What was shown on the way gives its place to the answer.

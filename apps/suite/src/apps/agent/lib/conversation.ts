@@ -3,7 +3,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import { type ConversationTurn, toRdf } from "@jeswr/agent-model";
 import { serialize } from "@jeswr/rdf-serialize";
-import { type DraftFile, messageWords, storeFiles } from "./attachments";
+import { type DraftFile, dropFile, messageWords, storedAt, storeFiles } from "./attachments";
 import { plainText } from "./chips";
 import { type AgentClient, ConflictError, isLoaded, type Loaded, type Row } from "./client";
 import { type Collection, collection, mapBounded, selectMembers } from "./collections";
@@ -71,8 +71,8 @@ export async function appendOwnerTurn(
   for (let attempt = 0; attempt < 5; attempt++) {
     const urls = (await client.list(conversation)).filter((m) => !m.container).map((m) => m.url);
     if (tried.existing && !urls.length) {
-      // It was deleted while the files were on their way: they go too.
-      if (attachments) await emptyConversation(client, conversation).catch(() => {});
+      // It was deleted while the files were on their way, now or in an earlier try: they go too.
+      if (files.length) await tidyConversation(client, conversation).catch(() => {});
       throw new Error("This conversation was deleted.");
     }
     const n = nextTurnNumber(urls, conversation);
@@ -138,6 +138,24 @@ export async function emptyConversation(client: AgentClient, conversation: strin
   await mapBounded(turns, client.discard);
   if (last) await client.discard(last);
   await client.discard(conversation);
+}
+/** Delete a conversation that never got a message, and any files that were meant for one. */
+export async function tidyConversation(client: AgentClient, conversation: string): Promise<void> {
+  if ((await client.list(conversation)).every(({ container }) => container))
+    await emptyConversation(client, conversation);
+}
+/**
+ * A file of a message that wasn't sent was taken out of it. It leaves the pod too, unless the
+ * message arrived after all. If that can't be checked, it stays.
+ */
+export async function releaseFile(client: AgentClient, id: string, file: DraftFile) {
+  const url = storedAt(file);
+  const conversation = client.paths.resolveSlug("conversations", id);
+  if (!url?.startsWith(conversation)) return;
+  const turns = (await client.list(conversation)).filter(({ container }) => !container);
+  const rows = await mapBounded(turns, (turn) => readTurn(client, turn.url));
+  if (rows.every((row) => isLoaded(row) && !row.record.attachments?.includes(url)))
+    await dropFile(client, file);
 }
 export async function newConversation(
   client: AgentClient,
@@ -236,6 +254,13 @@ export interface ConversationSummary {
   updatedAt: string;
   last: { role: "owner" | "agent"; createdAt: string };
 }
+/** By then, no device is still sending the first message of a conversation. */
+const ABANDONED_MS = 24 * 60 * 60 * 1000;
+async function isAbandoned(client: AgentClient, conversation: string) {
+  const { dataset } = await client.graph(conversation);
+  const changed = metadataNode(dataset, conversation).text("http://purl.org/dc/terms/modified");
+  return Date.parse(changed ?? "") < Date.now() - ABANDONED_MS;
+}
 /**
  * Every conversation, most recent first, from its first and last message only. One that was
  * opened but never written in has nothing to show, and is left out.
@@ -251,6 +276,9 @@ export async function readConversationList(
     async ({ url }): Promise<Row<ConversationSummary>[]> => {
       try {
         const { members } = await listed(client, url);
+        // A first message that never arrived can leave its files, where nobody would see them.
+        if (!members.length && (await isAbandoned(client, url).catch(() => false)))
+          await tidyConversation(client, url).catch(() => {});
         const [last, first] = await Promise.all(
           [members[0], members.at(-1)].map((member) => member && readTurn(client, member.url)),
         );
@@ -294,11 +322,11 @@ export function conversationTitle(text: string | undefined): string {
 
 /**
  * How long to wait before asking again how far an answer is, so that it can be read as it is
- * written. An agent that never says is asked less often. Undefined means stop.
+ * written. An agent that never says, or takes long, is asked less often. Undefined means stop.
  */
 export function progressPollDelay(attempt: number, says: boolean): number | undefined {
-  if (attempt >= 180) return undefined;
-  return says ? 1000 : 5000;
+  if (attempt < 180) return says ? 1000 : 5000;
+  return attempt < 720 ? 5000 : undefined;
 }
 /**
  * How long to wait before asking again whether an answer has arrived, for pods that don't

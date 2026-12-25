@@ -51,9 +51,13 @@ export function Composer({
   const id = useId();
   const picker = useRef<HTMLInputElement>(null);
   const over = count - MAX_FILES;
+  // Sent while still speaking, a message waits for the last words.
+  const sending = useRef(false);
+  const [complete, setComplete] = useState(false);
   // Only where the browser turns speech into words on this device: the sound goes nowhere else.
   const dictation = useDictation((words) => {
     setText([text.trimEnd(), words].filter(Boolean).join(" ").slice(0, TURN_TEXT_LIMIT));
+    setComplete(sending.current);
     input.current?.focus();
   });
   // Tasks has the same button, and its words for what went wrong.
@@ -86,9 +90,20 @@ export function Composer({
     input.current?.focus();
   };
   const submit = () => {
-    dictation.cancel();
-    send();
+    if (dictation.listening) {
+      sending.current = true;
+      dictation.toggle();
+    } else send();
   };
+  useEffect(() => {
+    if (!dictation.listening) sending.current = false;
+  }, [dictation.listening]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, with the last words in the box
+  useEffect(() => {
+    if (!complete) return;
+    setComplete(false);
+    send();
+  }, [complete]);
   const counted = text.length >= TURN_TEXT_LIMIT - 1000;
   return (
     <form
@@ -189,7 +204,11 @@ export function Composer({
           onPaste={(event) => {
             const { files: pasted, types } = event.clipboardData;
             // Words copied from a document can bring a picture of themselves. They stay words.
-            if (!pasted.length || types.includes("text/plain")) return;
+            // A file copied from a folder can bring its own name, which is no message.
+            const lines = event.clipboardData.getData("text/plain").split(/[\r\n]+/);
+            const called = [...pasted].map(({ name }) => name);
+            const named = lines.every((line) => called.some((name) => line.trim().endsWith(name)));
+            if (!pasted.length || (types.includes("text/plain") && !named)) return;
             event.preventDefault();
             add([...pasted]);
           }}
@@ -243,7 +262,7 @@ export function Composer({
           type="submit"
           variant="default"
           label="Send message"
-          disabled={busy || over > 0 || (!text.trim() && !count)}
+          disabled={busy || over > 0 || (!text.trim() && !count && !dictation.listening)}
           aria-describedby={over > 0 ? `${id}-over` : undefined}
         >
           <ArrowUp size={18} aria-hidden="true" />

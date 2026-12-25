@@ -292,9 +292,10 @@ describe("reading conversations", () => {
 });
 
 it("asks how far an answer is every second, and less often of an agent that never says", () => {
-  expect([0, 179, 180].map((attempt) => progressPollDelay(attempt, true))).toEqual([
+  expect([0, 179, 180, 720].map((attempt) => progressPollDelay(attempt, true))).toEqual([
     1000,
     1000,
+    5000,
     undefined,
   ]);
   expect(progressPollDelay(0, false)).toBe(5000);

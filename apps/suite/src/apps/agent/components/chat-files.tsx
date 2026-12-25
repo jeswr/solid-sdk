@@ -11,7 +11,7 @@ import {
   toast,
 } from "@jeswr/suite-ui";
 import { Download, FileText, ImageOff, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { saveBlob } from "../../../lib/native/save-file";
 import { type DraftFile, isPicture, type MessageFile, readFile } from "../lib/attachments";
 import type { AgentClient } from "../lib/client";
@@ -20,12 +20,28 @@ type Shown = Pick<DraftFile, "name" | "blob" | "sent">;
 const contents = (client: AgentClient, { blob, sent }: Shown) =>
   blob ? Promise.resolve(blob) : readFile(client, sent as string);
 
+/** Whether an element is on the screen, or soon will be. Once it was, it stays so. */
+function useNear(at: boolean) {
+  const place = useRef<HTMLSpanElement>(null);
+  const [near, setNear] = useState(at || typeof IntersectionObserver === "undefined");
+  useEffect(() => {
+    if (near || !place.current) return;
+    const watch = new IntersectionObserver(
+      (seen) => seen.some(({ isIntersecting }) => isIntersecting) && setNear(true),
+      { rootMargin: "400px" },
+    );
+    watch.observe(place.current);
+    return () => watch.disconnect();
+  }, [near]);
+  return { place, near };
+}
 /** An address for a picture on the page while it is shown. Undefined until it is there. */
-function usePicture(client: AgentClient, file: Shown) {
+function usePicture(client: AgentClient, file: Shown, near: boolean) {
   const [address, setAddress] = useState<string>();
   const [failed, setFailed] = useState(false);
   const { blob, sent } = file;
   useEffect(() => {
+    if (!near) return;
     let made: string | undefined;
     let active = true;
     setFailed(false);
@@ -42,12 +58,14 @@ function usePicture(client: AgentClient, file: Shown) {
       active = false;
       if (made) URL.revokeObjectURL(made);
     };
-  }, [client, blob, sent]);
+  }, [client, blob, sent, near]);
   return { address, failed, fail: () => setFailed(true) };
 }
 
 function Picture({ client, file, alt = "" }: { client: AgentClient; file: Shown; alt?: string }) {
-  const { address, failed, fail } = usePicture(client, file);
+  // The pictures of a long conversation are fetched as they come into view.
+  const { place, near } = useNear(alt !== "" || file.blob !== undefined);
+  const { address, failed, fail } = usePicture(client, file, near);
   if (failed)
     return (
       <span className="agent-file-failed">
@@ -56,7 +74,7 @@ function Picture({ client, file, alt = "" }: { client: AgentClient; file: Shown;
       </span>
     );
   // biome-ignore lint/performance/noImgElement: a private picture, already in memory
-  return address ? <img src={address} alt={alt} onError={fail} /> : null;
+  return address ? <img src={address} alt={alt} onError={fail} /> : <span ref={place} />;
 }
 
 /** The files of a message. A picture opens larger, and any other file is saved to the device. */
@@ -133,8 +151,9 @@ export function DraftFiles({
   preparing: number;
   remove(file: DraftFile): void;
 }) {
-  if (!files.length && !preparing) return null;
-  return (
+  const ready = files.length === 1 ? "1 file to send" : `${files.length} files to send`;
+  const making = preparing === 1 ? "Getting a file ready…" : `Getting ${preparing} files ready…`;
+  const list = files.length > 0 && (
     <ul className="agent-draft-files" aria-label="Files to send">
       {files.map((file) => (
         <li key={file.key}>
@@ -157,11 +176,14 @@ export function DraftFiles({
           </IconButton>
         </li>
       ))}
-      {preparing > 0 && (
-        <li role="status">
-          {preparing === 1 ? "Getting a file ready…" : `Getting ${preparing} files ready…`}
-        </li>
-      )}
     </ul>
+  );
+  return (
+    <>
+      {list}
+      <p role="status" className={preparing ? "agent-draft-making" : "sr-only"}>
+        {preparing ? making : files.length ? ready : ""}
+      </p>
+    </>
   );
 }

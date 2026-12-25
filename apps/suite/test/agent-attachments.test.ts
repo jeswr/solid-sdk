@@ -5,6 +5,7 @@ import {
   againFiles,
   type DraftFile,
   draftFile,
+  dropFile,
   FileRefused,
   forgetFiles,
   isPicture,
@@ -12,6 +13,7 @@ import {
   messageWords,
   namedAs,
   readFile,
+  storedAt,
   storeFiles,
 } from "../src/apps/agent/lib/attachments";
 import { createAgentClient } from "../src/apps/agent/lib/client";
@@ -19,6 +21,8 @@ import {
   appendOwnerTurn,
   newConversation,
   readConversationList,
+  releaseFile,
+  tidyConversation,
 } from "../src/apps/agent/lib/conversation";
 import { deleteConversation, hitIn, readAllTurns } from "../src/apps/agent/lib/conversation-names";
 import { loadedRecords } from "../src/apps/agent/lib/readers";
@@ -70,11 +74,15 @@ describe("choosing a file", () => {
     // By its bytes, whatever its name and type say.
     expect(await draftFile(chosen("scan.txt", PNG), redraw)).toMatchObject({ name: "scan.jpg" });
     expect(redraw).toHaveBeenCalledTimes(2);
-    // One that can't be drawn here is sent as it is, if the agent can read it.
-    expect(await draftFile(chosen("a.png", PNG), none)).toMatchObject({
-      name: "a.png",
-      blob: { type: "image/png" },
-    });
+  });
+  it("takes text as older programs save it", async () => {
+    const latin = new Uint8Array([0x43, 0x61, 0x66, 0xe9, 0x3b, 0x80, 0x34]);
+    const read = async (name: string, body: BlobPart, type = "") =>
+      (await draftFile(chosen(name, body, type), none)).blob?.text();
+    expect(await read("budget.csv", latin)).toBe("Café;€4");
+    expect(await read("budget", latin, "text/csv")).toBe("Café;€4");
+    expect(await read("a.txt", new Uint8Array([0xff, 0xfe, 0x48, 0, 0x69, 0]))).toBe("Hi");
+    expect(await read("b.txt", new Uint8Array([0xfe, 0xff, 0, 0x48, 0, 0x69]))).toBe("Hi");
   });
   it("leaves a GIF, a PDF and text as they are", async () => {
     const redraw = vi.fn();
@@ -97,7 +105,15 @@ describe("choosing a file", () => {
       );
     expect(await why(chosen("a.txt", ""))).toBe("“a.txt” is empty.");
     expect(await why(chosen("letter.docx", new Uint8Array([0x50, 0x4b, 3, 4])))).toBe(
-      "Your agent can't read “letter.docx”. It can read pictures, PDFs and text files, so save it as a PDF first.",
+      "“letter.docx” is a kind of file that your agent can't read. Save it as a PDF and add that.",
+    );
+    expect(await why(chosen("odd.txt", new Uint8Array([0, 1, 2, 0xff])))).toContain("can't read");
+    // A picture that can't be drawn again could say where it was taken, so it is never sent.
+    expect(await why(chosen("a.png", PNG))).toBe(
+      "“a.png” couldn't be opened. It may be damaged, or too large for this device.",
+    );
+    expect(await why(chosen("IMG_2.HEIC", "raw", "image/heic"))).toBe(
+      "“IMG_2.HEIC” is a kind of picture that can't be opened here. Save it as a JPEG or PNG first.",
     );
     expect(await why(chosen("book.txt", "x".repeat(10 * 1024 * 1024 + 1)))).toBe(
       "“book.txt” is too large. A file can be up to 10 MB.",
@@ -105,8 +121,10 @@ describe("choosing a file", () => {
     expect(await why(chosen("film.gif", `GIF89a${"x".repeat(3_500_000)}`))).toBe(
       "“film.gif” is too large. A GIF can be up to 3 MB.",
     );
-    const large = new Blob([PNG, new Uint8Array(3_500_000)]);
-    expect(await why(chosen("huge.png", large))).toBe("“huge.png” is too large for a picture.");
+    const large = vi.fn(async () => new Blob([PNG, new Uint8Array(3_500_000)]));
+    expect(await why(chosen("huge.png", PNG), large as never)).toBe(
+      "“huge.png” is too large for a picture.",
+    );
     const folder = chosen("Photos", "x");
     vi.spyOn(folder, "slice").mockImplementation(() => {
       throw new Error("NotReadableError");
@@ -213,6 +231,65 @@ describe("sending files", () => {
     });
     await expect(send("Look", [words("a.txt")], { existing: true })).rejects.toThrow("deleted");
   });
+  it("leaves nothing behind when an earlier try put a file in a deleted conversation", async () => {
+    let fail = true;
+    const { client, send } = await talk((method, url) =>
+      fail && method === "PUT" && url.includes("b1b2c3d4")
+        ? new Response(null, { status: 500 })
+        : undefined,
+    );
+    const files = [words("a.txt"), words("b.txt", "Two", "b1b2c3d4")];
+    await send("Hello", []);
+    const create = client.create;
+    vi.spyOn(client, "create").mockImplementationOnce(async (url, body, type) => {
+      await deleteConversation(client, TALK);
+      return create(url, body, type);
+    });
+    await expect(send("Look", files, { existing: true })).rejects.toThrow("500");
+    fail = false;
+    await expect(send("Look", files, { existing: true })).rejects.toThrow("deleted");
+    expect(await client.list(client.paths.conversations)).toEqual([]);
+  });
+  it("takes a file away again that was taken out of a message", async () => {
+    let fail = true;
+    const { client, send } = await talk((method, url) =>
+      fail && method === "PUT" && url.endsWith("0.ttl")
+        ? new Response(null, { status: 500 })
+        : undefined,
+    );
+    const [kept, taken] = [words("a.txt"), words("b.txt", "Two", "b1b2c3d4")];
+    await releaseFile(client, "talk", taken);
+    await expect(send("Look", [kept, taken])).rejects.toThrow("500");
+    expect(await client.list(`${TALK}files/`)).toHaveLength(2);
+    await releaseFile(client, "talk", taken);
+    expect(await client.list(`${TALK}files/`)).toHaveLength(1);
+    expect(storedAt(taken)).toBeUndefined();
+    await dropFile(client, taken);
+    // One that a message has after all stays where it is.
+    fail = false;
+    const turn = await send("Look", [kept]);
+    await releaseFile(client, "talk", kept);
+    expect((await client.list(`${TALK}files/`)).map(({ url }) => url)).toEqual(turn.attachments);
+    // So does everything that belongs to a conversation with messages.
+    await tidyConversation(client, TALK);
+    expect(await client.list(TALK)).toHaveLength(2);
+  });
+  it("clears away a first message that never arrived, a day later", async () => {
+    let modified = new Date().toISOString();
+    const { client, send } = await talk((method, url) => {
+      if (method === "PUT" && url.endsWith("0.ttl")) return new Response(null, { status: 500 });
+      if (method !== "GET" || url !== TALK) return undefined;
+      const body = `<> a <http://www.w3.org/ns/ldp#Container>; <http://www.w3.org/ns/ldp#contains> <files/>; <http://purl.org/dc/terms/modified> "${modified}"^^<http://www.w3.org/2001/XMLSchema#dateTime>. <files/> a <http://www.w3.org/ns/ldp#Container>.`;
+      return new Response(body, { headers: { "content-type": "text/turtle" } });
+    });
+    await expect(send("Look", [words("a.txt")])).rejects.toThrow("500");
+    const left = async () => (await client.list(`${TALK}files/`)).length;
+    await readConversationList(client);
+    expect(await left()).toBe(1);
+    modified = "2026-01-01T00:00:00Z";
+    await readConversationList(client);
+    expect(await left()).toBe(0);
+  });
   it("stops at a failure that is not about a file being there already", async () => {
     const { send } = await talk((method, url) =>
       method === "PUT" && url.endsWith("files/") ? new Response(null, { status: 507 }) : undefined,
@@ -244,6 +321,15 @@ describe("the files of a message", () => {
     const [one, two] = await Promise.all([readFile(client, url), readFile(client, url)]);
     expect(one).toBe(two);
     expect([one.type, await one.text()]).toEqual(["text/plain", page]);
+    expect(requests).toHaveLength(1);
+    // A long conversation doesn't fill the memory of a phone: the first are read again.
+    for (let n = 0; n < 24; n++) {
+      const next = `${TALK}files/d1b2c3${String(n).padStart(2, "0")}-n.txt`;
+      await client.create(next, "n", "text/plain");
+      await readFile(client, next);
+    }
+    requests.length = 0;
+    await readFile(client, url);
     expect(requests).toHaveLength(1);
     await client.create(`${TALK}files/c1b2c3d4-odd`, new Blob([new Uint8Array([0])]), "image/png");
     expect((await readFile(client, `${TALK}files/c1b2c3d4-odd`)).type).toBe(

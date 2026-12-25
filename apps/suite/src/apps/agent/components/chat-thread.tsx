@@ -54,6 +54,10 @@ function answered(turns: readonly ConversationTurn[], index: number): Conversati
   return before.slice(before.findLastIndex((turn) => turn.role === "agent") + 1);
 }
 
+const REFUSED = {
+  full: "Your pod is full, so this wasn't sent. Make some room in it, then try again.",
+  large: "Your pod doesn't take files this large. Edit the message to leave one out.",
+};
 const DOING = {
   looking: "Looking through your pod",
   remembering: "Checking what it remembers",
@@ -284,8 +288,9 @@ export function Thread({
                   {turn.failed ? (
                     <div role="alert" className="agent-chat-failed">
                       <p>
-                        This may not have been sent. Check your connection and try again. Trying
-                        again won't send it twice.
+                        {turn.refused
+                          ? REFUSED[turn.refused]
+                          : "This may not have been sent. Check your connection and try again. Trying again won't send it twice."}
                       </p>
                       <Button size="sm" variant="outline" onClick={() => retry(turn)}>
                         Try again

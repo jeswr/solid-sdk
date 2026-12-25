@@ -19,6 +19,7 @@ import {
   keepSearch,
   openChatWork,
   type PendingTurn,
+  refusedFor,
   searchedFor,
   takeFocusNew,
   takenBack,
@@ -36,6 +37,13 @@ import { DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
 afterEach(() => {
   vi.restoreAllMocks();
 });
+
+import { AgentWriteError } from "../src/apps/agent/lib/client";
+
+const [add, remove] = [vi.fn((_type: string) => {}), vi.fn((_type: string) => {})];
+vi.stubGlobal("addEventListener", add);
+vi.stubGlobal("removeEventListener", remove);
+
 const waiting = (at: string): PendingTurn => ({ key: at, text: "Hello", at, failed: false });
 
 describe("what is being written in a conversation", () => {
@@ -282,4 +290,26 @@ describe("an approved request that failed", () => {
     // Without a decision of the owner's to stand on, it is still a question.
     expect(rows([], [attempt])).toMatchObject([{ state: "pending" }]);
   });
+});
+
+it("asks before the tab closes only while messages are being saved", async () => {
+  add.mockClear();
+  remove.mockClear();
+  const about = (spy: typeof add) =>
+    spy.mock.calls.filter(([type]) => type === "beforeunload").length;
+  const work = createChatWork();
+  const first = work.queue(async () => {});
+  const second = work.queue(async () => {});
+  expect([about(add), about(remove)]).toEqual([1, 0]);
+  await first;
+  expect(about(remove)).toBe(0);
+  await second;
+  expect(about(remove)).toBe(1);
+});
+it("knows when a pod refused a message for good", () => {
+  expect(
+    [new AgentWriteError(507), new AgentWriteError(413), new AgentWriteError(500), "lost"].map(
+      refusedFor,
+    ),
+  ).toEqual(["full", "large", undefined, undefined]);
 });

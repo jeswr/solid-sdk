@@ -50,6 +50,19 @@ export function namedAs(name: string, type: AttachmentType): string {
 
 /** Why a file can't be added, in words for the person who chose it. */
 export class FileRefused extends Error {}
+/** Files that are words, whatever way they are written down. */
+const WORDS = /\.(txt|md|csv|tsv|json|log|ics)$/i;
+/** Text as older programs save it, Excel's CSV for instance, in the way that everything reads. */
+function older(bytes: Uint8Array): Uint8Array<ArrayBuffer> | undefined {
+  const [first, second] = bytes;
+  const marked =
+    first === 0xff && second === 0xfe
+      ? "utf-16le"
+      : first === 0xfe && second === 0xff
+        ? "utf-16be"
+        : "windows-1252";
+  return new TextEncoder().encode(new TextDecoder(marked).decode(bytes));
+}
 const megabytes = (bytes: number) => `${Math.floor(bytes / 1_000_000)} MB`;
 
 /**
@@ -67,17 +80,31 @@ export async function draftFile(
     if (!file.size) throw new FileRefused(`“${name}” is empty.`);
     const start = attachmentType(new Uint8Array(await file.slice(0, 16).arrayBuffer()));
     // A GIF stays as it is, because drawing it again would stop it moving.
-    if (start !== "image/gif" && (start?.startsWith("image/") || file.type.startsWith("image/")))
-      blob = (await redraw(file)) ?? file;
+    if (start !== "image/gif" && (start?.startsWith("image/") || file.type.startsWith("image/"))) {
+      const redrawn = await redraw(file);
+      // It is never sent as it is, because it may say where it was taken.
+      if (!redrawn)
+        throw new FileRefused(
+          start?.startsWith("image/")
+            ? `“${name}” couldn't be opened. It may be damaged, or too large for this device.`
+            : `“${name}” is a kind of picture that can't be opened here. Save it as a JPEG or PNG first.`,
+        );
+      blob = redrawn;
+    }
     const limit = start === "image/gif" ? MAX_PICTURE_BYTES : MAX_ATTACHMENT_BYTES;
     if (blob.size > limit)
       throw new FileRefused(
         `“${name}” is too large. ${start === "image/gif" ? "A GIF" : "A file"} can be up to ${megabytes(limit)}.`,
       );
-    const type = attachmentType(await bytes());
+    let type = attachmentType(await bytes());
+    if (!type && (WORDS.test(name) || file.type.startsWith("text/"))) {
+      const text = older(await bytes());
+      type = text && attachmentType(text);
+      if (type) blob = new Blob([text as BlobPart]);
+    }
     if (!type)
       throw new FileRefused(
-        `Your agent can't read “${name}”. It can read pictures, PDFs and text files, so save it as a PDF first.`,
+        `“${name}” is a kind of file that your agent can't read. Save it as a PDF and add that.`,
       );
     if (type.startsWith("image/") && blob.size > MAX_PICTURE_BYTES)
       throw new FileRefused(`“${name}” is too large for a picture.`);
@@ -91,6 +118,9 @@ export async function draftFile(
     throw error instanceof FileRefused ? error : new FileRefused(`“${name}” couldn't be read.`);
   }
 }
+
+/** An upload that takes longer than a slow line needs has stalled, and is given up. */
+const uploadTime = (size: number) => 60_000 + Math.ceil(size / 25);
 
 /** Where each file was put, so that another try doesn't send it again. */
 const stored = new WeakMap<DraftFile, string>();
@@ -111,9 +141,11 @@ export async function storeFiles(
       if (!file.blob) throw new Error("This file is no longer here");
       url = attachmentUrl(conversation, file.name, file.key);
       // Nothing else is written under its key: if it is there, an earlier try put it there.
-      await client.create(url, file.blob, file.blob.type).catch(taken);
+      await client
+        .create(url, file.blob, file.blob.type, AbortSignal.timeout(uploadTime(file.blob.size)))
+        .catch(taken);
       stored.set(file, url);
-      filesOf(client).set(url, Promise.resolve(file.blob));
+      keep(client, url, Promise.resolve(file.blob));
     }
     urls.push(url);
   }
@@ -122,24 +154,48 @@ export async function storeFiles(
 const taken = (error: unknown) => {
   if (!(error instanceof ConflictError)) throw error;
 };
+/** Where a file stands that was sent, but whose message may never have been. */
+export const storedAt = (file: DraftFile) => stored.get(file);
+/** Take such a file away again, once no message has it. */
+export async function dropFile(client: AgentClient, file: DraftFile) {
+  const url = stored.get(file);
+  if (!url) return;
+  await client.discard(url);
+  stored.delete(file);
+  filesOf(client).delete(url);
+}
 
-/** Each file is read once while the app is open. They are never changed. */
+/** Files kept in memory: enough for a screen or two, so that a long conversation fits a phone. */
+const KEPT = 24;
+/** The files that were used last are read once. They are never changed. */
 const read = new WeakMap<AgentClient, Map<string, Promise<Blob>>>();
 function filesOf(client: AgentClient) {
   const files = read.get(client) ?? new Map<string, Promise<Blob>>();
   read.set(client, files);
   return files;
 }
+function keep(client: AgentClient, url: string, file: Promise<Blob>) {
+  const files = filesOf(client);
+  files.delete(url);
+  files.set(url, file);
+  for (const oldest of files.keys()) {
+    if (files.size <= KEPT) break;
+    files.delete(oldest);
+  }
+}
 /** What is in a file of a message, as what its bytes say it is and never as a page. */
 export function readFile(client: AgentClient, url: string): Promise<Blob> {
   const files = filesOf(client);
   const known = files.get(url);
-  if (known) return known;
+  if (known) {
+    keep(client, url, known);
+    return known;
+  }
   const reading = client.bytes(url, MAX_ATTACHMENT_BYTES).then((bytes) => {
     const type = attachmentType(bytes) ?? "application/octet-stream";
     return new Blob([bytes], { type });
   });
-  files.set(url, reading);
+  keep(client, url, reading);
   // A read that failed is tried again the next time.
   reading.catch(() => files.delete(url));
   return reading;
