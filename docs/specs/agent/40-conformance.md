@@ -124,6 +124,15 @@ optionally the `raw` value and its `digest`.
   generator for development. It is not evidence, and anything that displays it MUST say so.
 - **CF-6.** A trace MUST NOT contain a private key, or personal data about a real person.
 
+**What a trace leaves out.** A third party cannot repeat every verdict from a trace and its
+scenario alone. A run also rests on the time at which each message was received, by the
+run's own clock; on the configurations the receiver accepts; and on the parties, keys and
+rules that are added while the run executes. The next version of the format adds three
+fields: `receivedAt` on a `message-in` event, `accepts` for each agent, and an `added` event
+that names each party, key or rule at the point where it is added. Until then, a checker that
+works out verdicts again from a trace reports a verdict that needs one of these as not checked.
+Comparing a trace with its outline (CF-7) is not affected.
+
 ### 1.1 The compact form, `agent-trace/0.2`
 
 A long run repeats large values, above all the payment document that each check of a payment
@@ -449,11 +458,13 @@ did not follow.
 | `mortgage-withdrawn-mandate` | Sam withdraws the mandate mid-flow. The agent's own gate stops, and the lender's status check fails |
 | `mortgage-replay` | Identical redelivery reuses the first response. Changed content under the same identifier fails integrity |
 
-All nine required scenarios have baseline traces from the reference implementation.
-The mortgage profile (MG-5, MG-10) puts the exchanges of these scenarios that carry a
-mortgage purpose under `baseline-mortgage/0.1` instead. Which configuration the nine are
-required under is an open question of that profile, and until it is answered this list
-stands as written.
+These nine are required for a claim to the baseline and are run under the mortgage
+configurations: `baseline-mortgage/0.1`, and `public-read-mortgage/0.1` for the query to the
+product index (BL-1, MG-5). A claim to the baseline names those configurations, and lists the
+layers in which they select another profile version than `baseline/0.1` does.
+All nine have traces from the reference implementation under `baseline/0.1`. Those traces were
+made before this rule and are not evidence for it. Traces under the mortgage configurations
+are still to be made.
 The additional `mortgage-stopped` trace records the refusal of a signed approval after a
 principal stop.
 
@@ -482,9 +493,11 @@ A claim says which level it is at.
 | 2. Independent | Two implementations by different teams, sharing no code, produce conforming traces against each other. |
 | 3. Deployed | In use between organizations, with real registers and real principals. |
 
-Everything in this family is at level 0 or 1 today. The explorer says so on every page.
-Level 1 shows what the design does. It does not show that independent implementations
-interoperate, and nothing here should be read as claiming that.
+Every claim in this family is at level 0 today. The reference implementation has published
+traces, with outline equality as partial engine evidence, and the opening section says why
+they do not yet support a claim at level 1. Level 1 would show what the design does. It would
+not show that independent implementations interoperate, and nothing here should be read as
+claiming that.
 
 ## 4. Making a claim
 
@@ -519,6 +532,12 @@ interoperate, and nothing here should be read as claiming that.
   entry's tuple, where a trace comes from another commit, or where the trace does not
   match the expectation when the validator makes the comparison itself. A status label
   without these is not evidence for a claim.
+  A claim at level 1 or above for a configuration other than the baseline MUST also name a
+  claim for `baseline/0.1` at level 1 or above, for the same commit, by the digest of the
+  signed claim. The baseline claim MUST cover at least the same of the three things in CF-10. A
+  run that changes one layer of the baseline exercises one or a few scenarios, and says nothing
+  about the refusals that the nine required scenarios show. A validator MUST reject a claim
+  that lacks this, or whose baseline claim it rejects.
 
 ## 5. What conformance does not cover
 
@@ -584,7 +603,17 @@ recommendations (CORE-C-6, CORE-K-5).
 - The nine required baseline traces now record one commit. What is still missing for a
   claim at level 1 is the binding of CF-12a.
 - The scenario table says that `mortgage-out-of-limit` stops (MG-8), and that the committed
-  trace of that name is the retention exception of MG-9. A note says which configuration
-  the nine required scenarios run under is an open question of the mortgage profile.
+  trace of that name is the retention exception of MG-9. A note said which configuration
+  the nine required scenarios run under was an open question of the mortgage profile.
 - The draft number is restored to 0.5. The text of 14 December 2026 gave 0.6, which no
   published description names.
+
+## Revisions of 24 December 2026
+
+- Section 3 said that everything in the family is at level 0 or 1. It now says level 0, as
+  the opening section does. No requirement changed.
+- Proposed: the nine required scenarios are run under the mortgage configurations. BL-1 has the
+  rule for a configuration made from the baseline for one domain.
+- Proposed: section 1 lists the inputs that a trace leaves out and the fields that the next
+  version of the format adds for them.
+- Proposed: CF-12a has a claim for another configuration rest on a claim for the baseline too.

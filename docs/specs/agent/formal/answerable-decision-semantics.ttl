@@ -327,11 +327,11 @@ v:ask-principal ans:tableMeaning "The agent's own principal, or a designated app
 rule:admit a ans:DecisionRule ; ans:gate gate:inbound ; ans:allVerdicts v:pass, v:not-applicable ;
     ans:necessaryOnly true ; ans:outcome o:admit ; ans:precedence 1 ; ans:clause c:CORE-C-2 .
 rule:integrity a ans:DecisionRule ; ans:gate gate:inbound ; ans:atCheck check:integrity ;
-    ans:anyVerdict v:fail ; ans:outcome o:refuse ; ans:precedence 3 ; ans:clause c:CORE-E-9 .
+    ans:anyVerdict v:fail ; ans:outcome o:refuse ; ans:precedence 4 ; ans:clause c:CORE-E-9 .
 rule:refuse a ans:DecisionRule ; ans:gate gate:inbound ; ans:anyVerdict v:fail ;
-    ans:curable false ; ans:outcome o:refuse ; ans:precedence 2 ; ans:clause c:CORE-IN-20 .
+    ans:curable false ; ans:outcome o:refuse ; ans:precedence 3 ; ans:clause c:CORE-IN-20 .
 rule:unresolved a ans:DecisionRule ; ans:gate gate:inbound ; ans:anyVerdict v:indeterminate ;
-    ans:curable false ; ans:outcome o:refuse ; ans:precedence 2 ; ans:clause c:CORE-C-3 .
+    ans:curable false ; ans:outcome o:refuse ; ans:precedence 3 ; ans:clause c:CORE-C-3 .
 rule:challenge a ans:DecisionRule ; ans:gate gate:inbound ; ans:anyVerdict v:ask-more ;
     ans:outcome o:ask-more ; ans:precedence 1 ; ans:clause c:CORE-E-9 .
 rule:replace a ans:DecisionRule ; ans:gate gate:inbound ; ans:anyVerdict v:fail ;
@@ -339,31 +339,31 @@ rule:replace a ans:DecisionRule ; ans:gate gate:inbound ; ans:anyVerdict v:fail 
 rule:resolve a ans:DecisionRule ; ans:gate gate:inbound ; ans:anyVerdict v:indeterminate ;
     ans:curable true ; ans:outcome o:ask-more ; ans:precedence 1 ; ans:clause c:CORE-C-3 .
 rule:hold-sender a ans:DecisionRule ; ans:gate gate:inbound ; ans:atCheck check:source ;
-    ans:anyVerdict v:ask-principal ; ans:outcome o:ask-principal ; ans:precedence 1 ; ans:clause c:CORE-IN-19 .
+    ans:anyVerdict v:ask-principal ; ans:outcome o:ask-principal ; ans:precedence 2 ; ans:clause c:CORE-IN-19 .
 rule:hold-objection a ans:DecisionRule ; ans:gate gate:inbound ; ans:atCheck check:authority ;
-    ans:anyVerdict v:ask-principal ; ans:outcome o:ask-principal ; ans:precedence 1 ; ans:clause c:CORE-IN-22 .
+    ans:anyVerdict v:ask-principal ; ans:outcome o:ask-principal ; ans:precedence 2 ; ans:clause c:CORE-IN-22 .
 rule:go a ans:DecisionRule ; ans:gate gate:outbound ; ans:allVerdicts v:pass, v:not-applicable ;
     ans:necessaryOnly true ; ans:outcome o:go ; ans:precedence 1 ; ans:clause c:CORE-C-2 .
 rule:stop a ans:DecisionRule ; ans:gate gate:outbound ; ans:anyVerdict v:fail ;
-    ans:outcome o:stop ; ans:precedence 1 ; ans:clause c:CORE-E-4 .
+    ans:outcome o:stop ; ans:precedence 3 ; ans:clause c:CORE-E-4 .
 rule:step-up a ans:DecisionRule ; ans:gate gate:outbound ; ans:anyVerdict v:ask-principal ;
     ans:outcome o:ask-principal ; ans:precedence 1 ; ans:clause c:CORE-OUT-7 .
 rule:refer a ans:DecisionRule ; ans:gate gate:outbound ; ans:anyVerdict v:indeterminate ;
     ans:canApprove true ; ans:outcome o:ask-principal ; ans:precedence 1 ; ans:clause c:CORE-C-3 .
 rule:blocked a ans:DecisionRule ; ans:gate gate:outbound ; ans:anyVerdict v:indeterminate ;
-    ans:canApprove false ; ans:outcome o:stop ; ans:precedence 1 ; ans:clause c:CORE-C-3 .
+    ans:canApprove false ; ans:outcome o:stop ; ans:precedence 3 ; ans:clause c:CORE-C-3 .
 rule:record-unavailable a ans:DecisionRule ; ans:gate gate:outbound ; ans:atCheck check:evidence ;
-    ans:anyVerdict v:indeterminate ; ans:outcome o:stop ; ans:precedence 2 ; ans:clause c:CORE-OUT-9a .
+    ans:anyVerdict v:indeterminate ; ans:outcome o:stop ; ans:precedence 4 ; ans:clause c:CORE-OUT-9a .
 rule:ask-other-party a ans:DecisionRule ; ans:gate gate:outbound ; ans:atCheck check:fitness ;
-    ans:anyVerdict v:ask-more ; ans:outcome o:ask-more ; ans:precedence 1 ; ans:clause c:CORE-OUT-15 .
+    ans:anyVerdict v:ask-more ; ans:outcome o:ask-more ; ans:precedence 2 ; ans:clause c:CORE-OUT-15 .
 
 # ---- Section 5.2. Check rules for inbound items and messages ----
 # Conditions that need facts a trace does not carry are stated in rdfs:comment only.
 rule:items a ans:CheckRule ; ans:itemCheck check:source, check:terms, check:fitness ;
-    rdfs:comment "A statement is an item. An item's failure is recorded against it, the failed item is never admitted, and a passing item stays admitted. Curability comes first: where one needed kind that is held up cannot be cured, the outcome is refuse whatever the others give. A failure whose reason is a candidate is replaceable only when the rules in force accept some statement the sender could supply." ;
+    rdfs:comment "A statement is an item. An item's failure is recorded against it, the failed item is never admitted, and a passing item stays admitted. Curability comes first: where one needed kind that is held up cannot be cured, the outcome is refuse whatever the others give. A failure whose reason is a candidate is replaceable only when the rules in force accept some statement the sender could supply. The reason missing-context is a candidate only at the fitness check." ;
     ans:candidateReason r:source-unknown, r:source-not-authoritative, r:method-not-accepted,
         r:stale-data, r:confidence-too-low, r:completeness-not-established,
-        r:superseded-by-better-source, r:representation-out-of-scope ;
+        r:superseded-by-better-source, r:representation-out-of-scope, r:assurance-insufficient, r:missing-context ;
     ans:orderedCases ( rule:not-curable rule:configured rule:needed-replaceable rule:uncovered rule:precondition rule:other-item ) .
 rule:not-curable a ans:CheckRule ; ans:outcome o:refuse ;
     rdfs:comment "A needed kind that is held up and that no statement the sender could supply would cure, as when its list of accepted sources is empty. Refuse, with the reason that kind's statement failed for or the code the coverage rule would give." .
@@ -405,7 +405,7 @@ rule:public-request a ans:CheckRule ;
         [ ans:atCheck check:fitness ; ans:givesVerdict v:not-applicable ; ans:verdictReason ok:no-claims ] .
 rule:public-request-integrity a ans:CheckRule ; ans:atCheck check:integrity ;
     rdfs:comment "The order of failure codes CORE-IN-1 gives for the integrity check of a public request." ;
-    ans:reasonOrder ( r:malformed r:unsigned-not-allowed r:expired r:wrong-audience r:replay-conflict ) .
+    ans:reasonOrder ( r:malformed r:unsigned-not-allowed r:wrong-audience r:expired r:replay-conflict ) .
 rule:delivery-order a ans:CheckRule ; ans:atCheck check:integrity ;
     rdfs:comment "The order of the integrity sub-checks for a delivery (CORE-IN-2a): the proof where there is one, then the audience, then the time window, then the replay key. An identical retry gives no verdict and no outcome." ;
     ans:reasonOrder ( r:bad-signature r:wrong-audience r:expired r:replay-conflict ) .
@@ -435,7 +435,7 @@ rule:record a ans:CheckRule ; ans:atCheck check:evidence ;
     rdfs:comment "Write the decision to the record before the action and the result after. A write that fails gives no verdict; the gate may wait, bounded by the profile, the action's window and every expiry a verdict relied on. A later success starts a new gate run; no success gives indeterminate with record-unavailable and stop (CORE-OUT-9a)." ;
     ans:recordReason r:record-unavailable .
 rule:stopped a ans:CheckRule ; ans:outcome o:stop ; ans:recordReason r:stopped-by-principal ;
-    rdfs:comment "The principal stopped the agent." .
+    rdfs:comment "The principal stopped the agent. An action that only ends access the agent gave itself is not stopped by this rule (CORE-E-11)." .
 rule:outgoing a ans:CheckRule ; ans:mandatoryCheck check:recipient, check:disclosure, check:evidence ;
     ans:onlyIfNoPrincipalData check:disclosure, check:data-terms ;
     rdfs:comment "Every message that leaves, whether or not it asks for anything." .
@@ -481,6 +481,7 @@ r:unsupported-term ans:appliesToCheck check:terms, check:fitness .
 r:round-limit ans:appliesToCheck check:limits-approval .
 r:mandate-invalid ans:appliesToCheck check:mandate .
 r:missing-context ans:appliesToCheck check:fitness .
+r:assurance-insufficient ans:appliesToCheck check:fitness .
 r:representation-out-of-scope ans:appliesToCheck check:source, check:fitness .
 r:source-unknown ans:appliesToCheck check:fitness .
 r:source-not-authoritative ans:appliesToCheck check:fitness .

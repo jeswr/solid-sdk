@@ -20,6 +20,10 @@ different terms a MAY (as CORE-IN-10 allows), and keeps the public code of DA-13
 refusals, which is an open question below. The `odrl-rules` 0.2 fixtures follow. The
 narrowing of `human-approval` is version 0.2 of that profile, as its section now says.
 
+Revised 24 December 2026: the question of which code a holder sends for a query refused because
+of its terms is answered. It is the uniform code of DA-13. `solid-access-control` has a closed
+mapping from terms to access rules, which is version 0.2 of that profile and is Defined.
+
 **Question: what may be done with the data, and who enforces it?**
 
 ## What this layer decides
@@ -98,8 +102,9 @@ accountability layer's question.
     refusal may reveal (CORE-X-1, DA-13). There the receiver sends the public code that
     profile gives and keeps the specific one in the record, and the record entry names
     both. For a subject-scoped query, or a request refused at admission under a grant,
-    that public code is `rule-not-accepted` (DA-13); whether a failure of terms should
-    instead be sent with another code is an open question below. Outside those refusals,
+    that public code is `rule-not-accepted` (DA-13). A failure of terms is not sent with a
+    code of its own there, because the difference would tell the reader that the holder got
+    as far as the terms. Outside those refusals,
     `rule-not-accepted`, the registry's code for a rejected derivation rule, MUST NOT be
     sent for a failure of terms.
 
@@ -400,12 +405,45 @@ should cover the routine ones.
 
 ### `solid-access-control`
 
+*Versions.* The mapping and the two rules after it, added on 24 December 2026, are version 0.2
+of `solid-access-control`, whose status is Defined. Version 0.1 is a Sketch, which is the status
+the table above gives until version 0.2 is registered. It is the text
+its registry entry pins (`ans:definedAt`), and it is unchanged (CORE-L-15). Version 0.2 has no
+description in the registry on 24 December 2026, so it cannot yet be selected.
+
 The data stays in a pod and the terms are translated into access rules on it: who can read
 which resource until when. The translation MUST NOT grant more than the mandate and the
-terms allow, and the translated rules name the policy they came from. Enforcement is then
-at the pod, which refuses a read that the rules do not allow, as well as at the agent's
-gate. Access rules express less than ODRL: they can say who may read, and they cannot say
-what the reader may do next. The remainder still travels as terms. Sketch only.
+terms allow, and the translated rules name the policy they came from.
+
+The mapping is closed:
+
+| A permission in the terms | Access mode it gives the reader it names |
+|---|---|
+| `read`, `use`, or `share` with that reader as the recipient | Read |
+| Any other permission | None |
+
+A permission gives Read only while every constraint on it is met. A permission with a
+constraint that is not met now, or that the pod cannot enforce, such as a count, gives none.
+Two constraints are treated in their own way. The end of a period is enforced by
+withdrawing the rule, as `by-reference-solid` says. The purpose is checked at the gate against
+the purpose of the exchange, and it travels in the terms.
+
+Nothing gives a mode that adds to, changes or deletes a resource, or that changes who may
+use it. A matching prohibition gives no rule. Where several policies govern the item, a rule
+is given only when each of them allows it, and it ends at the earliest end any of them
+states.
+
+- An access rule, or a mode in one, that no named permission yields is prohibited. It is
+  never left not decided, and an approval cannot add it, because prohibited gives stop (UC-4b).
+  The gate works out for itself what the terms and the mandate allow, and compares each
+  translated rule with that.
+- This profile MUST be configured together with a by-reference data access profile. An item
+  sent by value is outside what a pod can enforce.
+
+Enforcement is then at the pod, which refuses a read that the rules do not allow, as well as at
+the agent's gate. Access rules express less than ODRL: they can say who may read, and they
+cannot say what the reader may do next. The purpose, the duties and every other permission
+still travel as terms, in the signed pointer.
 
 ## Open questions
 
@@ -413,9 +451,5 @@ what the reader may do next. The remainder still travels as terms. Sketch only.
   shows and what it does not.
 - Whether the common purposes above are the right set. They are a small start, mapped to
   the Data Privacy Vocabulary; each domain profile still defines its own beneath them.
-- Which code a holder sends for a query refused because of its terms. DA-13 sends
-  `rule-not-accepted` for every subject-scoped query refusal, and UC-4b keeps that. The
-  alternatives are `not-authorised`, which the registry has, or a new code such as
-  `query-refused`. Until this is decided, DA-13's code applies.
 - Enforcement inside the receiver, for instance by confidential computing. Out of scope
   here; a profile could add it without changing the checks.

@@ -15,6 +15,13 @@ unlinkability say that a party is named by a web address and its key by a thumbp
 two known gaps. None of this changes what `baseline/0.1` or `public-read/0.1` selects. The
 draft number is unchanged, as for the other documents revised on those dates.
 
+Revised 24 December 2026: BL-1 says which configuration its scenarios are run under, and what a
+configuration made from the baseline for one domain is. BL-9 has a representation verified
+before the capacity of the configuration memory is checked, and gives the code for a step down.
+The changes to BL-9 bind a configuration published after them, and `baseline/0.1` as published
+is unchanged (CORE-L-15). BL-1 is a rule about claims, and applies to every claim to the
+baseline made from this date.
+
 ## Why there is a baseline
 
 The layers let communities choose. Choice alone does not let two agents talk: if every
@@ -86,7 +93,18 @@ service answers it only from what its description offers to everyone (DA-18).
 
 - **BL-1.** An implementation that claims to support the baseline MUST implement every profile
   in the table and the public read configuration, and MUST pass the conformance scenarios
-  listed for `baseline/0.1` in the conformance document.
+  listed for the baseline in the conformance document. Those scenarios are about a mortgage, so
+  they run under the mortgage domain's configurations (MG-5): `baseline-mortgage/0.1`, and
+  `public-read-mortgage/0.1` for the product index.
+  A **domain configuration** is one made from `baseline/0.1` or `public-read/0.1` by adding the
+  versions of one domain's vocabularies, and by taking a later version of a profile the
+  configuration already selects where the domain needs one. It adds no other profile and
+  removes none. It is a configuration in its own right, with its own identifier and its own
+  description in RDF (CORE-L-16), and its description MUST name the configuration it is made
+  from and every profile whose version differs. A trace under a domain configuration is
+  evidence for that configuration. It is evidence about the configuration it is made from only
+  in the layers where both select the same profile version, and a claim that cites it for the
+  baseline MUST list the layers where they differ.
 - **BL-2.** An implementation that supports other configurations SHOULD also accept the
   baseline, unless its principal's policy forbids it for the task in hand. When it refuses,
   it says so with `unsupported-configuration` and lists what it does accept.
@@ -196,7 +214,9 @@ run the reference agent.
   NOT accept a message under a weaker one in the same conversation, and MUST ask its
   principal before accepting one in a new conversation with a party whose stronger
   configuration it remembers. An offer unordered with a remembered configuration also
-  requires approval in a new conversation. An approval applies to the offered message
+  requires approval in a new conversation. A message refused because its configuration is
+  weaker than the one in force in the conversation, or unordered with it, is refused with
+  `configuration-mismatch`. An approval applies to the offered message
   and does not lower the party's remembered floor. The per-party memory survives restarts
   and uses the configured replay-set capacity as its size limit. The reference engine
   requires this capacity to be a positive safe integer. Time alone never expires
@@ -230,8 +250,11 @@ run the reference agent.
   rounded down and bounded between 1 and 32, with evictions disabled when the capacity is at
   most 1. If the cap prevents an eviction known to be required, the agent refuses with
   `capacity` before requesting configuration approval. For an unbound signer whose
-  representation would update configuration memory, the agent checks the capacity that
-  would apply to the represented party before requesting approval. If a held offer hits
+  representation would update configuration memory, the agent MUST verify the representation
+  first. If it does not verify, the agent refuses the offer for that reason, whatever the
+  memory holds. Only then does it check the capacity that would apply to the represented
+  party, before requesting approval. So `capacity` never tells a signer that cannot show it
+  acts for a party whether that party has an entry. If a held offer hits
   this capacity check on replay, the hold and unused approval remain available for retry
   while valid.
 

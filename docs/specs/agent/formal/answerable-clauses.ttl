@@ -219,7 +219,7 @@ c:CORE-M-12 a ans:Clause;
     dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
     ans:section "4.3 How content can travel";
     ans:level level:MUST;
-    ans:text "A `refuse`, `unsupported` or `indeterminate` MUST name in `ref` a message\n  the recipient sent in the same conversation. An offeror's signed `refuse` carrying the\n  matching terms digest may instead name its own offer as permitted by CM-7. If the\n  reference fails this check, the recipient MUST reject the notice as `protocol-violation`\n  and leave the conversation unchanged.";
+    ans:text "A `refuse`, `unsupported` or `indeterminate` MUST name in `ref` a message\n  the recipient sent in the same conversation. That message can be the recipient's own\n  `describe`: a `refuse` that names it is valid. If it passes the inbound checks, the\n  recipient MUST accept it, and it closes the conversation. An offeror's signed `refuse`\n  carrying the matching terms digest may instead name its own offer as permitted by CM-7. If\n  the reference fails this check, the recipient MUST reject the notice as `protocol-violation`\n  and leave the conversation unchanged.";
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy awp:IndeterminateBodyShape, awp:RefuseBodyShape, awp:UnsupportedBodyShape;
     ans:proseOnlyBecause "The sender and offer exception require the conversation history.".
@@ -297,7 +297,7 @@ c:CORE-E-4 a ans:Clause;
     dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
     ans:section "5.2 Before an action is taken";
     ans:level level:MUST-NOT;
-    ans:text "An agent MUST NOT take an action unless its principal's mandate allows that\n  action for this purpose and party and within its limits, the recipient is established and\n  accepted for it, no more data is disclosed than the task needs, and the terms on every\n  item sent allow this use and recipient. Where the trust framework states what a recipient\n  is registered to ask for, the data requested MUST be within that registration. Among the\n  ways the configuration allows and the recipient accepts, the agent MUST use the one that\n  reveals least: a derived statement before the statements it came from, and among derived\n  statements the one that shows the fewest parties the least (DER-21). An action that needs\n  exact-action approval is taken only after that approval. An action the mandate prohibits\n  is not taken, whatever else allows it. No action is taken after the principal has stopped\n  the agent. The decision to take an action MUST be written to the record before the action\n  is taken, and the result after. If the record cannot be written, the action MUST NOT be\n  taken.";
+    ans:text "An agent MUST NOT take an action unless its principal's mandate allows that\n  action for this purpose and party and within its limits, the recipient is established and\n  accepted for it, no more data is disclosed than the task needs, and the terms on every\n  item sent allow this use and recipient. Where the trust framework states what a recipient\n  is registered to ask for, the data requested MUST be within that registration. Among the\n  ways the configuration allows and the recipient accepts, the agent MUST use the one that\n  reveals least: a derived statement before the statements it came from, and among derived\n  statements the one that shows the fewest parties the least (DER-21). An action that needs\n  exact-action approval is taken only after that approval. An action the mandate prohibits\n  is not taken, whatever else allows it. No action is taken after the principal has stopped\n  the agent, except to end access as CORE-E-11 allows. The decision to take an action MUST be\n  written to the record before the action is taken, and the result after. If the record cannot\n  be written, the action MUST NOT be taken.";
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy gate:outbound, rule:least, rule:record, rule:stop;
     ans:proseOnlyBecause "Establishing permissions and the minimum disclosure needs the proposed action and applicable policies.".
@@ -317,7 +317,7 @@ c:CORE-E-11 a ans:Clause;
     dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
     ans:section "5.2 Before an action is taken";
     ans:level level:MUST;
-    ans:text "An agent MUST enforce limits on spend, on the rate of actions and on the\n  number of steps in one task. Loops of asking for more MUST be bounded. The principal MUST\n  be able to stop the agent. A stopped agent takes no action, and says so in its record.";
+    ans:text "An agent MUST enforce limits on spend, on the rate of actions and on the\n  number of steps in one task. Loops of asking for more MUST be bounded. The principal MUST\n  be able to stop the agent. A stopped agent takes no action, and says so in its record.\n  There is one exception, because a stop should not leave access open longer than the principal\n  agreed to. A stopped agent MAY still withdraw or delete a grant of access that it made\n  itself, when that grant has reached its end, when the action it was made for did not\n  complete, or when the principal asks for it to end. The code\n  that checks actions decides this, from the record of the grant and the rules in force, and\n  never because a message from another party or the part of the agent that proposes actions\n  asks for it. The action MUST only take access away. It goes only to the place that holds the\n  grant, and it carries nothing of the principal's beyond what names the grant. The mandate the\n  grant was made under is authority enough to end it, even when that mandate has expired or\n  been withdrawn. The rest of CORE-E-4 applies: the decision is written to the record before,\n  and the result after.";
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:limits, rule:stopped;
     ans:proseOnlyBecause "Numerical bounds and enforcement of the stop depend on runtime state.".
@@ -337,7 +337,7 @@ c:CORE-E-6 a ans:Clause;
     dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
     ans:section "5.2 Before an action is taken";
     ans:level level:MUST;
-    ans:text "A message that leaves MUST carry, for each item of data in it, terms at\n  least as strict as those the sender is itself bound by, and the quality information of\n  each claim. A claim that was derived, estimated or reported by the principal MUST NOT be\n  presented as a first-hand statement from an authority. The message carries what its\n  receiver needs to check it.";
+    ans:text "A message that leaves MUST carry, for each item of data in it, terms at\n  least as strict as those the sender is itself bound by, and the quality information of\n  each claim. A claim that was derived, estimated or reported by the principal MUST NOT be\n  presented as a first-hand statement from an authority. The message carries what its\n  receiver needs to check it.\n  Content that the agent holds only because another party's agent delivered it MAY be passed\n  on under the purpose that party declared for it, or one narrower than it. Any other purpose\n  has to come from the principal or the mandate. The declared purpose counts only once the\n  message that declared it has been admitted. The agent keeps with the content that the purpose\n  is the other party's word and not the principal's, and the record of the release says so.\n  This adds a limit and takes none away: the terms on the content and CORE-E-4 apply as before.\n  An agent's policy MAY be stricter and require a purpose that the principal or the mandate\n  gave.";
     ans:formalisation ans:ProseOnly;
     ans:proseOnlyBecause "Terms strength and claim provenance require the outgoing payload and input data.".
 
@@ -449,7 +449,7 @@ c:CORE-R-1 a ans:Clause;
     dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
     ans:section "7. The record";
     ans:level level:MUST;
-    ans:text "The agent MUST write one entry for every question it takes up about a\n  message or an action (section 5), whether the result is established, not established or\n  not decided, and one for every outcome, every request to its principal and the reply,\n  every action taken and every result observed.";
+    ans:text "Except as CORE-R-2 allows under a flood, the agent MUST write one entry for\n  every question it takes up about a message or an action (section 5), whether the result is\n  established, not established or not decided, and one for every outcome, every request to its\n  principal and the reply, every action taken and every result observed.";
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:record;
     ans:proseOnlyBecause "Record entries are not in a trace; the graph keeps only where the decision is written.".
@@ -459,7 +459,7 @@ c:CORE-R-2 a ans:Clause;
     dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
     ans:section "7. The record";
     ans:level level:MUST;
-    ans:text "Each entry MUST state the time, the message or action it concerns by\n  identifier and digest, the question, its result, the reason code, the rule\n  applied, and the configuration in force.";
+    ans:text "Each entry MUST state the time, the message or action it concerns by\n  identifier and digest, the question, its result, the reason code, the rule\n  applied, and the configuration in force.\n  Messages refused for the rate limit alone (CORE-E-12) are the one exception to an entry of\n  their own. The agent MAY record a run of them in one entry, which MUST state how many there\n  were, the times of the first and the last, the reason, and the digests of at least the most\n  recent, up to a bound the agent sets, which is at least one. The entry says how many digests\n  were left out, if any were. No message\n  that passed the rate limit may be recorded this way.";
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:reasons;
     ans:proseOnlyBecause "The fields of a record entry are not in a trace.".
@@ -781,9 +781,10 @@ c:CORE-C-3 a ans:Clause;
     dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
     ans:section "5.1 Verdicts and outcomes";
     ans:level level:MUST-NOT;
-    ans:text "`indeterminate` MUST NOT be treated as `pass`. Inbound, an indeterminate\n  verdict leads to ask for more when the sender could resolve it and to refuse otherwise.\n  Outbound, it leads to stop, or to step-up authorization when the mandate allows the\n  principal, or a designated approver, to decide such cases.";
-    ans:formalisation ans:Formalised;
-    ans:formalisedBy rule:blocked, rule:refer, rule:resolve, rule:unresolved.
+    ans:text "`indeterminate` MUST NOT be treated as `pass`. Inbound, an indeterminate\n  verdict leads to ask for more when the sender could resolve it and to refuse otherwise.\n  Outbound, it leads to stop, or to step-up authorization when the mandate allows the\n  principal, or a designated approver, to decide such cases.\n  When the verdicts that count in a gate run lead to different outcomes, the first of these\n  that any of them leads to is the outcome. Inbound: refuse, then the hold of CORE-C-7, then\n  ask for more, then admit. Outbound: stop, then stop and ask for more (CORE-OUT-15), then\n  step-up authorization, then go. So nobody is asked to decide about a message that a check\n  before the question refused, or about an action that another check stops. The order applies\n  to the verdicts the run gave. A hold under CORE-IN-19 ends the run, so the checks after it\n  give no verdict until the message is evaluated again after a yes. The reason of the outcome\n  is the reason of the first verdict, in check order, that leads to it, unless section 5.2\n  names another. For a message, the verdicts that count are those left after the rules of\n  section 5.2 for an item and the message.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:admit, rule:ask-other-party, rule:blocked, rule:challenge, rule:go, rule:hold-objection, rule:hold-sender, rule:refer, rule:refuse, rule:replace, rule:resolve, rule:step-up, rule:stop, rule:unresolved;
+    ans:proseOnlyBecause "The precedence of the rules carries the order of outcomes. Which verdict's reason the outcome takes is not modelled.".
 
 c:CORE-C-4 a ans:Clause;
     ans:clauseId "CORE-C-4";
@@ -819,7 +820,7 @@ c:CORE-IN-1 a ans:Clause;
     dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
     ans:section "5.2 Inbound checks";
     ans:level level:MUST;
-    ans:text "The receiver MUST verify the proof with key material obtained through the\n  identity profile in force, and MUST NOT accept key material supplied only by the message\n  itself. A public request has no proof (CORE-M-13). Its integrity check establishes what\n  CORE-E-1a lists and nothing else. It gives `pass` with `unsigned-public-request` when\n  all of that holds. Otherwise it gives `fail` with the code CORE-E-1a's order of\n  precedence gives: a reading error first, then `unsigned-not-allowed`, then `expired`,\n  then the audience, then `replay-conflict`. It never gives\n  `intact`. The rule the verdict cites is the configuration's rule for public requests,\n  not its rule for signed messages.";
+    ans:text "The receiver MUST verify the proof with key material obtained through the\n  identity profile in force, and MUST NOT accept key material supplied only by the message\n  itself. A public request has no proof (CORE-M-13). Its integrity check establishes what\n  CORE-E-1a lists and nothing else. It gives `pass` with `unsigned-public-request` when\n  all of that holds. Otherwise it gives `fail` with the code CORE-E-1a's order of\n  precedence gives: a reading error first, then `unsigned-not-allowed`, then\n  `wrong-audience`, then `expired`, then `replay-conflict`. It never gives\n  `intact`. The rule the verdict cites is the configuration's rule for public requests,\n  not its rule for signed messages.";
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:public-request-integrity;
     ans:proseOnlyBecause "Proof validation needs signed bytes and the identity profile; the graph keeps only the order of failure codes for a public request.".
@@ -1105,7 +1106,7 @@ c:CORE-OUT-7 a ans:Clause;
     dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
     ans:section "5.3 Outbound checks";
     ans:level level:MUST;
-    ans:text "Step-up authorization is approval, by the principal or by a designated\n  approver, of an action that the mandate does not permit outright. The approval MUST come\n  from the approver the mandate authorizes for that action. This can be the principal, a\n  person the mandate names, or the holder of a role it names. For a role, the gate MUST\n  verify who holds it at approval time through the trust framework, using the organization's\n  records. The checking code MUST build the request shown to the approver from the action and\n  the rule that requires approval. It MUST NOT be text written by the core. The approval MUST\n  be bound to the exact action by digest, MUST expire, and MUST be usable once. A payment\n  approval request that includes a task-budget exception MUST state that the exception\n  covers this exact payment once in any action window until the approval expires.";
+    ans:text "Step-up authorization is approval, by the principal or by a designated\n  approver, of an action that the mandate does not permit outright. The approval MUST come\n  from the approver the mandate authorizes for that action. This can be the principal, a\n  person the mandate names, or the holder of a role it names. For a role, the gate MUST\n  verify who holds it at approval time through the trust framework, using the organization's\n  records. The checking code MUST build the request shown to the approver from the action and\n  the rule that requires approval. It MUST NOT be text written by the core. The approver MUST\n  NOT be asked to approve an action that the action stage already stops (CORE-C-1a), or one\n  that rests on a statement the agent's own record does not support. Whether other parts of the\n  accountability check also run before the question is left open, because that would change the\n  order of CORE-C-1c. The approval MUST\n  be bound to the exact action by digest, MUST expire, and MUST be usable once. An offer that\n  leaves the other party a choice from a closed list, such as several times for a meeting, is\n  one action. Approving it approves any one of the listed choices, taken once, unless the offer\n  says that more than one may be taken and the request shows that. The request MUST show every\n  choice, and the record of the release MUST keep the approved list. The gate MUST check the\n  choice that comes back against that list, and a choice that is not on it is a new action\n  that this approval does not cover. A payment\n  approval request that includes a task-budget exception MUST state that the exception\n  covers this exact payment once in any action window until the approval expires.";
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:approval;
     ans:proseOnlyBecause "Role verification and binding a single use to the signed action require external state.".
@@ -1144,7 +1145,7 @@ c:CORE-OUT-10 a ans:Clause;
     dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
     ans:section "5.3 Outbound checks";
     ans:level level:MUST;
-    ans:text "The principal MUST be able to stop the agent. A stopped agent takes no\n  action, and says so in its record.";
+    ans:text "The principal MUST be able to stop the agent. A stopped agent takes no\n  action, and says so in its record. The one exception is ending access that the agent gave\n  itself, as CORE-E-11 states it. That is an action like any other: it has a gate run of its\n  own. The first part of the mandate check gives `pass` on the mandate the grant was made\n  under, also when it has expired or been withdrawn, and the limits part gives `pass`. Both\n  cite CORE-E-11. Every\n  other action of a stopped agent gives `fail` with `stopped-by-principal`.";
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:stopped;
     ans:proseOnlyBecause "Providing and enforcing a working stop control requires runtime evidence.".

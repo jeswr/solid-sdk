@@ -17,6 +17,9 @@ only unstructured content arrived; UNS-13a says which message a prose answer nam
 draft number is unchanged, as Answerable Core's is: configurations name Answerable Core, of
 which this document is part, by its draft number.
 
+Revised 24 December 2026: UNS-9 says when the message a prose answer replies to counts as clear
+context. UNS-14 says that the action decides whether a person is asked.
+
 **Question: what does an agent do with words, pictures and judgement that no agreed
 vocabulary can carry?**
 
@@ -156,6 +159,14 @@ prose says. So the check works on what the prose *could* say.
   decide, the action stops. Under Answerable Decision Semantics the items are tested with
   the disclosure and conditions of use checks, and the disclosure check gives
   `ask-principal` or `fail`.
+  One item of the set needs no terms that allow it: the message a prose answer (UNS-13a)
+  replies to. Telling a party what it has just said is part of the interaction it started. This
+  holds only when all of the following do: the item is the message that the answer's
+  `inReplyTo` names; its proof established the party that sent it; the answer goes to that
+  party and to nobody else; and the message arrived with no terms of its own, so that the default
+  of CORE-E-3 applies. A statement that the message carried from another source is an item of its
+  own, and this rule does not cover it. Nor does it cover an earlier message of the same
+  conversation.
 - **UNS-9a. The other side of the context rule.** UNS-9 protects the principal's data. The
   same reasoning protects the people the agent writes to. When the core's context for a task
   holds content from a source that was not accepted, free text to another party MAY leave
@@ -205,7 +216,9 @@ hotel", and the agent does.
 
 - **UNS-14. Decisions for a person.** A domain profile names the decisions that rest on
   judgement and belong to a person: discretion, a novel request, a term with no agreed
-  meaning. The gate holds the action for step-up authorization only if the mandate lets
+  meaning. The gate decides this from the action, not from the support the core names for it: a
+  decision of a listed kind goes to the person even when the core cites only accepted
+  statements. The gate holds the action for step-up authorization only if the mandate lets
   the principal or a designated approver decide that case (CORE-C-3, CORE-OUT-7). Otherwise
   the gate stops the action. The record keeps the digest of what the approver was shown and
   what they decided.
