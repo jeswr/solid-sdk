@@ -153,8 +153,10 @@ export function plan(files, root = process.cwd()) {
     ? new Set(packages.map(({ name }) => name))
     : reachedPackages(changed, packages);
   // The Suite's tests also read files of projects that it does not depend on.
-  const reached = checked.length > 0 ? suiteTests(checked, root) : { tests: [] };
-  const browser = checked.length > 0 ? browserSpecs(checked, root) : { all: false, specs: [] };
+  // A file that everything is built with reaches all of them, as the shared TypeScript settings do.
+  const reaching = everyPackage ? [...checked, "tsconfig.base.json"] : checked;
+  const reached = reaching.length > 0 ? suiteTests(reaching, root) : { tests: [] };
+  const browser = reaching.length > 0 ? browserSpecs(reaching, root) : { all: false, specs: [] };
   const pages = affected.has(SUITE) || browser.all || browser.specs.length > 0;
   const suite = pages || reached.tests.length > 0;
 
@@ -167,7 +169,8 @@ export function plan(files, root = process.cwd()) {
   let tests = withinBudget(reached, seconds);
   const whole = tests.length === reached.tests.length;
   // Every test that reaches a changed file runs, so its coverage is complete.
-  const covered = whole ? checked.filter((file) => /^apps\/suite\/src\/.*\.tsx?$/.test(file)) : [];
+  const sources = checked.filter((file) => /^apps\/suite\/src\/.*\.tsx?$/.test(file));
+  const covered = whole ? sources : [];
   // The coverage of a file that no test reaches still has to be looked at: any test will do.
   if (covered.length > 0 && tests.length === 0) tests = ["test/drive-container-versions.test.ts"];
   const unit = (tests.length > 0 ? share(tests, seconds, UNIT_RUNNERS) : []).map(
@@ -269,6 +272,9 @@ export function plan(files, root = process.cwd()) {
         : [
             `${reached.tests.length - tests.length} of the Suite's unit test files that it reaches`,
           ]),
+      ...(sources.length > covered.length
+        ? [`the full coverage that some files must have, for ${sources.length} changed files`]
+        : []),
       ...(specs.length > run.length
         ? [`${specs.length - run.length} of the Suite's browser spec files that it reaches`]
         : []),

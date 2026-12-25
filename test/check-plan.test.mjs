@@ -112,6 +112,7 @@ describe("the plan of a pull request", () => {
     expect(covered).toEqual([]);
     expect(left.map((what) => what.replace(/^\d+ /, "").slice(0, 28))).toEqual([
       "of the Suite's unit test fil",
+      "the full coverage that some ",
       "of the Suite's browser spec ",
       "every browser spec file at p",
       "the Suite's other sizes and ",
@@ -147,8 +148,9 @@ describe("the plan of a pull request", () => {
   });
 
   it("runs a sample of everything for a root file that all of it is built with", () => {
-    for (const file of ["tsconfig.base.json", "pnpm-lock.yaml", ".github/workflows/checks.yml"]) {
-      const { packages, suite, left } = plan([file], repository);
+    for (const file of ["turbo.json", "pnpm-lock.yaml", ".github/workflows/checks.yml"]) {
+      const { unit, packages, suite, left } = plan([file], repository);
+      expect(unit, file).toHaveLength(6);
       expect(suite, file).toBe(true);
       expect(packages, file).toHaveLength(6);
       expect(left.join(), file).toContain("packages and apps that use the change through others");

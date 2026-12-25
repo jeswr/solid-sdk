@@ -344,7 +344,7 @@ jobs:
           SHARD: ${{ matrix.shard }}
           MATRIX: "1"
           # Allow time after a Playwright timeout for JSON finalization and upload.
-          LIMIT_MS: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 8700000 || 1800000 }}
+          LIMIT_MS: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 8700000 || 2700000 }}
           SUITE_TEST_CAPS: ${{ matrix.caps || '{}' }}
           # Which Solid server the live journeys run on (apps/suite/e2e/shell-css/server.mjs).
           SUITE_CSS_VERSION: ${{ matrix.css }}
