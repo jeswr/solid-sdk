@@ -13,6 +13,7 @@ import { watchLive } from "@/lib/session/watch-live";
 import { useSuiteEnvironment } from "@/shell/environment";
 import type { Unsaved } from "@/shell/lib/unsaved";
 import { useLeftUnsaved } from "@/shell/unsaved/use-left-unsaved";
+import { useCommentDrafts } from "../components/comment-drafts";
 import {
   CommentsSidebar,
   CommentsToggle,
@@ -78,6 +79,7 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
         : undefined,
     [resource, runtime.session, canManage],
   );
+  const drafts = useCommentDrafts(store);
   const [open, setOpen] = useState(false);
   const [owner, setOwner] = useState(false);
   useEffect(() => {
@@ -303,7 +305,12 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
   const position = (comment: DocumentComment) => anchors.get(comment) ?? Number.MAX_SAFE_INTEGER;
   // A newly resolved conversation stays on screen until the writer finishes the reply.
   const visible = threads
-    .filter((thread) => thread.root.url === replying || filterThreads([thread], filter).length)
+    .filter(
+      (thread) =>
+        thread.root.url === replying ||
+        drafts.has(thread) ||
+        filterThreads([thread], filter).length,
+    )
     .sort((a, b) => position(a.root) - position(b.root));
   useEffect(() => {
     if (!editor) return;
@@ -355,10 +362,11 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
   const close = () => {
     setOpen(false);
     setReplying(undefined);
-    setComposer(undefined);
+    if (!drafts.get({ kind: "new" })) setComposer(undefined);
     origin.current?.focus();
   };
   const cancel = () => {
+    drafts.discard({ kind: "new" });
     setComposer(undefined);
     editor?.view.focus();
   };
@@ -367,7 +375,7 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
     try {
       const anchor = captureCommentAnchor(editor.state);
       origin.current = document.activeElement as HTMLElement;
-      setComposer(anchor);
+      if (!drafts.get({ kind: "new" })) setComposer(anchor);
       setOpen(true);
       setError(undefined);
     } catch (cause) {
@@ -472,6 +480,7 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
     ),
     sidebar: open ? (
       <CommentsSidebar
+        drafts={drafts}
         threads={visible}
         onReplying={setReplying}
         authorName={authorName}

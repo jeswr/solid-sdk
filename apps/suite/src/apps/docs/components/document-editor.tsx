@@ -33,6 +33,7 @@ import { TemplatePicker } from "@/components/templates/template-picker";
 import { encodeRef } from "@/lib/refs";
 import type { PodSession } from "@/lib/session/pod-session";
 import { AppFrame } from "@/shell/app-frame";
+import { mayLeave } from "@/shell/lib/leave-warning";
 import { chooseFiles } from "@/shell/pickers/pick";
 import { setDocumentTitle } from "../../../shell/lib/document-title";
 import { RequestAccess } from "../../../shell/share/request-access";
@@ -755,6 +756,7 @@ function HydratedEditor({
     share: sharing.open,
     copy: () =>
       void act(async () => {
+        if (!mayLeave()) return;
         await runtime.flush();
         if (!runtime.stored) return;
         const copy = await copyDocument(
@@ -767,6 +769,7 @@ function HydratedEditor({
         router.push(`/docs/d/${encodeRef(copy.url)}`);
       }),
     keepCopy: () => {
+      if (!mayLeave()) return;
       setBusy(true);
       void runtime
         .keepChangesAsCopy()
@@ -781,7 +784,7 @@ function HydratedEditor({
       titleRef.current?.select();
     },
     remove: () => {
-      if (busy) return;
+      if (busy || !mayLeave()) return;
       void act(async () => {
         if (!runtime.stored) return;
         await runtime.flush();
@@ -965,6 +968,9 @@ function HydratedEditor({
               className="docs-back"
               aria-label="Back to documents"
               onClick={returnToList}
+              onNavigate={(event) => {
+                if (!mayLeave()) event.preventDefault();
+              }}
             >
               <ArrowLeft aria-hidden="true" size={20} />
             </Link>

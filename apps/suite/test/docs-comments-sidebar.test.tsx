@@ -43,6 +43,7 @@ import { DocsStore } from "../src/apps/docs/lib/model/store";
 import * as commentAccess from "../src/apps/docs/lib/sharing/comment-access";
 import * as chips from "../src/components/chips";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
+import { leavingNeedsWarning } from "../src/shell/lib/leave-warning";
 
 const resource = "https://pod.example/docs/plan.ttl";
 const webId = "https://pod.example/profile#me";
@@ -1088,4 +1089,103 @@ it("uses a refreshed version only after the writer checks it", async () => {
   expect((field as HTMLTextAreaElement).value).toBe("My words");
   fireEvent.click(button("Save"));
   await waitFor(() => expect(edit).toHaveBeenCalledWith(newer, "My words", webId));
+});
+
+it("keeps a pending reply when the comments panel closes, until it is posted or cancelled", async () => {
+  vi.spyOn(DocumentCommentStore.prototype, "list").mockResolvedValue([thread]);
+  const view = render(<Harness />);
+  fireEvent.click(await screen.findByRole("button", { name: "Comments, 1 open" }));
+  fireEvent.click(button("Reply to thread"));
+  expect(leavingNeedsWarning()).toBe(false);
+  fireEvent.change(screen.getByLabelText("Reply"), { target: { value: "For later" } });
+  expect(leavingNeedsWarning()).toBe(true);
+  fireEvent.click(button("Close comments"));
+  expect(screen.queryByRole("complementary")).toBeNull();
+  expect(leavingNeedsWarning()).toBe(true);
+  fireEvent.click(button("Comments, 1 open"));
+  expect((screen.getByLabelText("Reply") as HTMLTextAreaElement).value).toBe("For later");
+  fireEvent.click(button("Cancel"));
+  expect(leavingNeedsWarning()).toBe(false);
+  fireEvent.click(button("Reply to thread"));
+  expect((screen.getByLabelText("Reply") as HTMLTextAreaElement).value).toBe("");
+  view.unmount();
+  expect(leavingNeedsWarning()).toBe(false);
+});
+it("leaves the words to copy when a conversation is no longer available", async () => {
+  const list = vi.spyOn(DocumentCommentStore.prototype, "list").mockResolvedValue([thread]);
+  render(<Harness />);
+  fireEvent.click(await screen.findByRole("button", { name: "Comments, 1 open" }));
+  fireEvent.click(button("Reply to thread"));
+  fireEvent.change(screen.getByLabelText("Reply"), { target: { value: "My reply" } });
+  list.mockResolvedValue([]);
+  fireEvent.focus(window);
+  const input = await screen.findByRole("textbox", { name: "Unsent reply" });
+  expect(input.hasAttribute("readonly")).toBe(true);
+  expect((input as HTMLTextAreaElement).value).toBe("My reply");
+  expect(screen.queryByRole("button", { name: "Reply" })).toBeNull();
+  fireEvent.click(button("Discard reply"));
+  expect(leavingNeedsWarning()).toBe(false);
+  expect(screen.queryByRole("textbox", { name: "Unsent reply" })).toBeNull();
+});
+it("keeps the selected quote when returning to an unsent comment", async () => {
+  vi.spyOn(DocumentCommentStore.prototype, "list").mockResolvedValue([]);
+  const create = vi.spyOn(DocumentCommentStore.prototype, "create").mockResolvedValue(root);
+  vi.spyOn(commentAccess, "afterCommentPosted").mockResolvedValue(undefined);
+  render(<Harness />);
+  fireEvent.click(button("Add comment"));
+  fireEvent.change(screen.getByRole("textbox", { name: "Add comment" }), {
+    target: { value: "Still here" },
+  });
+  fireEvent.click(button("Close comments"));
+  await act(async () => editor.commands.setTextSelection({ from: 1, to: 6 }));
+  fireEvent.click(button("Add comment"));
+  expect((screen.getByRole("textbox", { name: "Add comment" }) as HTMLTextAreaElement).value).toBe(
+    "Still here",
+  );
+  expect(screen.getByText("word")).toBeTruthy();
+  fireEvent.click(button("Comment"));
+  await waitFor(() => expect(leavingNeedsWarning()).toBe(false));
+  expect(create).toHaveBeenCalledWith("Still here", webId, anchor, undefined, undefined);
+});
+
+it("waits for the same post after reopening a reply", async () => {
+  vi.spyOn(DocumentCommentStore.prototype, "list").mockResolvedValue([thread]);
+  const posting = Promise.withResolvers<typeof root>();
+  const send = vi.spyOn(DocumentCommentStore.prototype, "reply").mockReturnValue(posting.promise);
+  vi.spyOn(commentAccess, "afterCommentPosted").mockResolvedValue(undefined);
+  render(<Harness />);
+  fireEvent.click(await screen.findByRole("button", { name: "Comments, 1 open" }));
+  fireEvent.click(button("Reply to thread"));
+  fireEvent.change(screen.getByLabelText("Reply"), { target: { value: "One reply" } });
+  fireEvent.click(button("Reply"));
+  fireEvent.click(button("Close comments"));
+  fireEvent.click(button("Comments, 1 open"));
+  const field = screen.getByLabelText("Reply");
+  expect(field.hasAttribute("disabled")).toBe(true);
+  fireEvent.submit(field.closest("form") as HTMLElement);
+  expect(send).toHaveBeenCalledOnce();
+  await act(async () => posting.resolve(root));
+  await waitFor(() => expect(screen.queryByLabelText("Reply")).toBeNull());
+  expect(leavingNeedsWarning()).toBe(false);
+});
+it("restores a draft edit with its earlier version until the writer decides", async () => {
+  const list = vi.spyOn(DocumentCommentStore.prototype, "list").mockResolvedValue([thread]);
+  render(<Harness />);
+  fireEvent.click(await screen.findByRole("button", { name: "Comments, 1 open" }));
+  await act(async () =>
+    openMenu(screen.getAllByRole("button", { name: "Comment options" })[0] as HTMLElement),
+  );
+  fireEvent.click(menuItem("Edit"));
+  const field = await screen.findByRole("textbox", { name: "Edit comment" });
+  fireEvent.change(field, { target: { value: "Still in progress" } });
+  fireEvent.keyDown(field, { key: "Escape" });
+  expect(screen.queryByRole("complementary")).toBeNull();
+  list.mockResolvedValue([{ ...thread, root: { ...root, text: "Updated", etag: '"new"' } }]);
+  fireEvent.click(button("Comments, 1 open"));
+  await screen.findByText("Updated");
+  expect((screen.getByRole("textbox", { name: "Edit comment" }) as HTMLTextAreaElement).value).toBe(
+    "Still in progress",
+  );
+  fireEvent.click(button("Cancel"));
+  expect(leavingNeedsWarning()).toBe(false);
 });
