@@ -1,0 +1,32 @@
+# AUTHORED-BY Claude Opus 5.6
+# Node, pnpm, the workspace's packages and the builds that earlier runs saved.
+name: Set up the workspace
+description: Install the workspace and restore Turbo's cache
+inputs:
+  browser:
+    description: Install the Chromium that the Suite's Playwright pins
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      with:
+        node-version: 24
+        cache: pnpm
+    # The builds of this pull request's last push (saved by `suite-types` in checks.yml), or
+    # else of the last nightly run (gate.yml).
+    - uses: actions/cache/restore@v4
+      with:
+        path: .turbo/cache
+        key: turbo-rest-${{ github.sha }}
+        restore-keys: |
+          turbo-pr-${{ github.event.pull_request.number || 'none' }}-
+          turbo-rest-
+    - shell: bash
+      run: pnpm install --frozen-lockfile
+    # Without `--with-deps`: the runner's image has Chromium's system libraries, and waiting
+    # for the package mirrors has taken ten minutes.
+    - if: inputs.browser == 'true'
+      shell: bash
+      run: pnpm --filter @jeswr/app-suite exec playwright install chromium

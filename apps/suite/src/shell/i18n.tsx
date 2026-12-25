@@ -20,6 +20,7 @@ import { DirectionProvider } from "@jeswr/suite-ui";
 import { Languages } from "lucide-react";
 import {
   createContext,
+  type MouseEvent,
   type ReactNode,
   useContext,
   useLayoutEffect,
@@ -246,10 +247,25 @@ export function LanguagePicker() {
   );
 }
 
+/**
+ * Moves the focus itself and leaves the address alone. With `#main-content` in it, the browser takes
+ * the focus back to the page's start whenever a menu or dialog closes by going back in history.
+ */
+function skipToMain(event: MouseEvent<HTMLAnchorElement>) {
+  const main = document.getElementById("main-content");
+  if (!main || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  main.focus();
+  // A page that can't take the focus is left to the browser, which reads on from there.
+  if (document.activeElement !== main) return;
+  event.preventDefault();
+  main.scrollIntoView();
+}
+
 export function SkipLink() {
   const t = useT();
   return (
-    <a className="skip-link" href="#main-content">
+    // biome-ignore lint/a11y/useValidAnchor: it goes to a place on the page, which it focuses itself
+    <a className="skip-link" href="#main-content" onClick={skipToMain}>
       {t("shell.skip")}
     </a>
   );
