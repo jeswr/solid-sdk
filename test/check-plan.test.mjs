@@ -1,0 +1,166 @@
+// AUTHORED-BY Claude Opus 5.6
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { load } from "js-yaml";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { plan, share, touchedPackages } from "../scripts/check-plan.mjs";
+import { suiteTests } from "../scripts/suite-tests.mjs";
+
+const repository = new URL("..", import.meta.url).pathname;
+const read = (path) => readFileSync(join(repository, path), "utf8");
+
+describe("the Suite's tests that a change reaches", () => {
+  let root;
+  const select = (...files) => suiteTests(files, root).tests;
+  beforeAll(() => {
+    root = mkdtempSync(join(tmpdir(), "suite-tests-"));
+    const files = {
+      "packages/shapes/package.json": JSON.stringify({
+        name: "@jeswr/shapes",
+        exports: { ".": { types: "./dist/index.d.ts", import: "./dist/index.js" } },
+      }),
+      "packages/shapes/src/index.ts":
+        'export { circle } from "./circle.js";\nexport * from "./square.js";\nexport { type Line, line as stroke } from "./line.js";',
+      "packages/shapes/src/circle.ts": "export const circle = 1;",
+      "packages/shapes/src/square.ts": "export const square = 1;",
+      "packages/shapes/src/line.ts": "export type Line = 1; export const line = 1;",
+      "apps/suite/src/apps/trips/round.ts": 'import { circle } from "@jeswr/shapes";',
+      "apps/suite/src/apps/trips/angular.ts":
+        'import {\n  square,\n} from "@jeswr/shapes";\nimport type { Line } from "../../lib/types";',
+      "apps/suite/src/lib/types.ts": "export type Line = 1;",
+      "apps/suite/src/lib/demo-pod/pod.ts": 'import "@/apps/trips/round";',
+      "apps/suite/src/apps/trips/styles.css": "",
+      "apps/suite/test/round.test.ts": 'import "../src/apps/trips/round";',
+      "apps/suite/test/angular.test.ts": 'const it = await import("@/apps/trips/angular");',
+      "apps/suite/test/stroke.test.tsx": 'import { stroke } from "@jeswr/shapes";',
+      "apps/suite/test/all.test.ts": 'import * as shapes from "@jeswr/shapes";',
+      "apps/suite/test/near.test.ts": 'import { circle } from "@jeswr/shapes";',
+      "apps/suite/test/pod.test.ts": 'import "@/lib/demo-pod/pod";',
+      "apps/suite/test/source.test.ts": 'readFileSync("../src/apps/trips/styles.css")',
+      "apps/suite/test/mocked.test.ts": 'vi.mock("@/apps/trips/round", () => ({}));',
+    };
+    for (const [path, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      writeFileSync(join(root, path), text);
+    }
+  });
+  afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+  it("follows a name through an index to the file that defines it", () => {
+    expect(select("packages/shapes/src/circle.ts")).toEqual([
+      "test/all.test.ts",
+      "test/mocked.test.ts",
+      "test/near.test.ts",
+      "test/round.test.ts",
+    ]);
+    expect(select("packages/shapes/src/line.ts")).toEqual([
+      "test/all.test.ts",
+      "test/stroke.test.tsx",
+    ]);
+  });
+
+  it("follows `export *`, later imports and imports over several lines", () => {
+    expect(select("packages/shapes/src/square.ts")).toContain("test/angular.test.ts");
+  });
+
+  it("counts a file read as text, and a test's own change", () => {
+    expect(select("apps/suite/src/apps/trips/styles.css")).toEqual(["test/source.test.ts"]);
+    expect(select("apps/suite/test/pod.test.ts")).toEqual(["test/pod.test.ts"]);
+  });
+
+  it("leaves types to the type check, and the apps' tests out of the demo pod's", () => {
+    expect(select("apps/suite/src/lib/types.ts")).toEqual([]);
+    expect(select("apps/suite/src/apps/trips/round.ts")).not.toContain("test/pod.test.ts");
+    expect(select("apps/suite/src/lib/demo-pod/pod.ts")).toEqual(["test/pod.test.ts"]);
+  });
+
+  it("runs everything for the files that every test runs with", () => {
+    for (const file of ["pnpm-lock.yaml", "apps/suite/vitest.config.ts"])
+      expect(suiteTests([file], root)).toMatchObject({ all: true });
+    expect(select("pnpm-lock.yaml")).toHaveLength(8);
+  });
+
+  it("puts the nearest tests first", () => {
+    const { steps } = suiteTests(["packages/shapes/src/circle.ts"], root);
+    expect(steps.get("test/near.test.ts")).toBeLessThan(steps.get("test/round.test.ts"));
+  });
+});
+
+describe("the plan of a pull request", () => {
+  it("runs a small change's own tests, with coverage, on few machines", () => {
+    const { unit, covered, packages, left } = plan(
+      ["apps/suite/src/apps/recipes/lib/kitchen.ts"],
+      repository,
+    );
+    expect(unit.length).toBeLessThan(6);
+    expect(packages).toEqual([]);
+    expect(covered).toEqual(["apps/suite/src/apps/recipes/lib/kitchen.ts"]);
+    expect(left.filter((what) => what.includes("unit"))).toEqual([]);
+  });
+
+  it("stays within its machines whatever changes, and says what it leaves out", () => {
+    const { unit, covered, packages, browser, suite, left } = plan(
+      ["pnpm-lock.yaml", "packages/fetch-rdf/src/index.ts", "apps/suite/src/shell/env.ts"],
+      repository,
+    );
+    expect(suite).toBe(true);
+    expect(unit).toHaveLength(6);
+    expect(unit.every(({ tests }) => tests.length > 0)).toBe(true);
+    expect(packages.length).toBeLessThanOrEqual(6);
+    expect(browser.length).toBeLessThanOrEqual(4);
+    expect(covered).toEqual([]);
+    expect(left).toHaveLength(2);
+    for (const { specs } of browser)
+      for (const spec of specs.split(" "))
+        expect(existsSync(join(repository, "apps/suite", spec)), spec).toBe(true);
+  });
+
+  it("starts nothing for documents, and the parts whose own files changed", () => {
+    expect(plan(["README.md", "packages/fetch-rdf/README.md"], repository)).toMatchObject({
+      unit: [],
+      packages: [],
+      browser: [],
+      suite: false,
+      parts: "",
+    });
+    expect(plan(["apps/notification-relay/src/index.ts"], repository).parts).toBe("^(relay-)");
+    expect(plan(["packages/agent-reference/src/index.ts"], repository).parts).toContain(
+      "agent-reference-",
+    );
+  });
+
+  it("tests a changed package and those that use it directly", () => {
+    const packages = [
+      { name: "a", folder: "packages/a", needs: [] },
+      { name: "b", folder: "packages/b", needs: ["a"] },
+      { name: "c", folder: "packages/c", needs: ["b"] },
+    ];
+    const { changed, users } = touchedPackages(["packages/a/src/x.ts"], packages);
+    expect([[...changed], [...users]]).toEqual([["a"], ["b"]]);
+  });
+
+  it("shares the work evenly and loses none of it", () => {
+    const groups = share([90, 80, 30, 20, 10], (size) => size, 3, 100);
+    expect(groups.map((group) => group.reduce((a, b) => a + b, 0)).sort()).toEqual([60, 80, 90]);
+  });
+});
+
+describe("the workflows", () => {
+  const checks = load(read(".github/workflows/checks.yml"));
+  const nightly = load(read(".github/workflows/gate.yml"));
+
+  it("waits in `gate` for every other job", () => {
+    const { gate, ...others } = checks.jobs;
+    expect([...gate.needs].sort()).toEqual(Object.keys(others).sort());
+  });
+
+  it("runs on pull requests only, with everything else by night", () => {
+    expect(Object.keys(checks.on)).toEqual(["pull_request"]);
+    expect(Object.keys(nightly.on).sort()).toEqual([
+      "schedule",
+      "workflow_call",
+      "workflow_dispatch",
+    ]);
+  });
+});

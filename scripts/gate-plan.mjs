@@ -84,7 +84,7 @@ const TASKS_CSS_INPUTS = [
 ];
 
 /** What the comparison pictures of e2e/visual show: the shared components and their pages. */
-const VISUAL_INPUTS = [
+export const VISUAL_INPUTS = [
   "packages/suite-ui/src",
   "apps/suite/src/app/dev",
   "apps/suite/src/app/globals.css",

@@ -1,0 +1,274 @@
+# AUTHORED-BY Claude Opus 5.6
+# What a pull request must pass: the checks its change can break, nearest first, in a few
+# minutes (scripts/check-plan.mjs). gate.yml runs everything each night.
+name: checks
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+# A new push replaces the checks of the one before it.
+concurrency:
+  group: checks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  TURBO_TELEMETRY_DISABLED: "1"
+  NEXT_TELEMETRY_DISABLED: "1"
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      unit: ${{ steps.plan.outputs.unit }}
+      merge: ${{ steps.plan.outputs.merge }}
+      covered: ${{ steps.plan.outputs.covered }}
+      packages: ${{ steps.plan.outputs.packages }}
+      browser: ${{ steps.plan.outputs.browser }}
+      suite: ${{ steps.plan.outputs.suite }}
+      parts: ${{ steps.plan.outputs.parts }}
+    steps:
+      # A pull request is checked out as its merge with the base, so the base is HEAD^1. The
+      # recorded traces are a gigabyte that only agent-reference's own tests read.
+      - &checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 2
+          filter: blob:none
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/packages/agent-reference/traces/
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - id: plan
+        run: TURBO_SCM_BASE=$(git rev-parse HEAD^1) node scripts/check-plan.mjs
+
+  # The guards, the lint of what changed and the tests of the repository's own scripts.
+  root:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - *checkout
+      - uses: ./.github/actions/setup
+      - run: pnpm run lint:root
+      - name: Lint what changed
+        run: |
+          git diff --name-only --diff-filter=d HEAD^1 HEAD -- '*.ts' '*.tsx' '*.mts' '*.js' '*.mjs' '*.json' '*.css' > "$RUNNER_TEMP/changed"
+          if [ -s "$RUNNER_TEMP/changed" ]; then
+            xargs -a "$RUNNER_TEMP/changed" -d '\n' pnpm exec biome check --no-errors-on-unmatched
+          fi
+      # guide-examples' tests, which Turbo puts before these, run with the packages.
+      - run: pnpm run test:root
+
+  packages:
+    needs: plan
+    if: needs.plan.outputs.packages != '[]'
+    name: packages (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.packages) }}
+    env:
+      FILTER: ${{ matrix.filter }}
+      D1_REQUIRE_BROWSER: ${{ matrix.browser && '1' || '' }}
+    steps:
+      - *checkout
+      - uses: ./.github/actions/setup
+      - name: Install the agent daemon's Chromium
+        if: matrix.browser
+        run: pnpm --filter @jeswr/app-agent-daemon exec playwright install chromium
+      - name: Build, check the types and test
+        run: |
+          read -ra filters <<< "$FILTER"
+          pnpm exec turbo run typecheck test "${filters[@]}" --concurrency=3
+
+  suite-types:
+    needs: plan
+    if: needs.plan.outputs.suite == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - *checkout
+      - uses: ./.github/actions/setup
+      - run: pnpm exec turbo run build --filter='@jeswr/app-suite^...' --concurrency=4
+      - run: pnpm --filter @jeswr/app-suite run typecheck
+
+  suite-unit:
+    needs: plan
+    if: needs.plan.outputs.unit != '[]'
+    name: suite-unit (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.unit) }}
+    env:
+      TESTS: ${{ matrix.tests }}
+      SUITE_TEST_SHARD: ${{ matrix.shard }}
+      SUITE_COVERED: ${{ needs.plan.outputs.covered }}
+    steps:
+      - *checkout
+      - uses: ./.github/actions/setup
+      - run: pnpm exec turbo run build --filter='@jeswr/app-suite^...' --concurrency=4
+      - name: Test
+        working-directory: apps/suite
+        run: |
+          read -ra tests <<< "$TESTS"
+          args=(--reporter=default)
+          if [ -n "$SUITE_TEST_SHARD" ]; then args+=(--reporter=blob --outputFile.blob=".vitest-reports/${SUITE_TEST_SHARD%/*}.json"); fi
+          # The plan already split the files, so this is not Vitest's --shard.
+          if [ -n "$SUITE_COVERED" ]; then args+=(--coverage); else args+=(--coverage.enabled=false); fi
+          pnpm exec vitest run "${args[@]}" "${tests[@]}"
+      - name: Keep the report for the coverage check
+        if: matrix.shard && needs.plan.outputs.covered != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: suite-unit-${{ matrix.name }}
+          path: apps/suite/.vitest-reports/
+          include-hidden-files: true
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  # The changed files that the Suite holds to full coverage, over every test that reaches them.
+  # A single runner checks this itself.
+  suite-coverage:
+    needs: [plan, suite-unit]
+    if: needs.plan.outputs.merge == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SUITE_COVERED: ${{ needs.plan.outputs.covered }}
+    steps:
+      - *checkout
+      - uses: ./.github/actions/setup
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: suite-unit-*
+          path: apps/suite/.vitest-reports
+          merge-multiple: true
+      - run: pnpm --filter @jeswr/app-suite exec vitest run --merge-reports --coverage
+
+  # One production build with the demo's data, which every browser runner serves.
+  suite-app:
+    needs: plan
+    if: needs.plan.outputs.browser != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - uses: ./.github/actions/setup
+      - run: pnpm exec turbo run build --filter='@jeswr/app-suite^...' --concurrency=4
+      # Saved by gate.yml's `app-cache` each night.
+      - uses: actions/cache/restore@v4
+        with:
+          path: apps/suite/.next/cache
+          key: suite-app-${{ github.sha }}
+          restore-keys: suite-app-
+      - name: Build the app
+        working-directory: apps/suite
+        env:
+          SUITE_E2E: "1"
+          NEXT_PUBLIC_DEV_FIXTURES: "1"
+          NEXT_PUBLIC_SUITE_MCP_URL: https://mcp.example/mcp
+          # `suite-types` checks the types beside this.
+          SUITE_SKIP_TYPES: "1"
+          NODE_OPTIONS: --max-old-space-size=6144
+        run: |
+          pnpm exec next build --webpack
+          # The script policy that production pages carry; every spec runs under it.
+          node scripts/web-csp.mjs
+          tar -C .next --exclude=./cache -cf - . | zstd -3 -T0 -o "$RUNNER_TEMP/app.tar.zst"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: suite-app
+          path: ${{ runner.temp }}/app.tar.zst
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+          retention-days: 1
+
+  suite-browser:
+    needs: [plan, suite-app]
+    name: suite-browser (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.browser) }}
+    steps:
+      - *checkout
+      - uses: ./.github/actions/setup
+        with:
+          browser: "true"
+      - run: pnpm exec turbo run build --filter='@jeswr/app-suite^...' --concurrency=4
+      - uses: actions/download-artifact@v4
+        with:
+          name: suite-app
+          path: ${{ runner.temp }}
+      - name: Run the scenarios
+        working-directory: apps/suite
+        env:
+          SPECS: ${{ matrix.specs }}
+          PROJECT: ${{ matrix.project }}
+          SUITE_E2E: "1"
+          SUITE_E2E_REUSE_SERVER: "1"
+          SUITE_E2E_WORKERS: "3"
+          NEXT_PUBLIC_DEV_FIXTURES: "1"
+          NEXT_PUBLIC_SUITE_MCP_URL: https://mcp.example/mcp
+        run: |
+          mkdir -p .next && tar -C .next --zstd -xf "$RUNNER_TEMP/app.tar.zst"
+          node_modules/.bin/next start --hostname 127.0.0.1 -p 3210 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for _ in $(seq 60); do
+            curl -fs --max-time 5 -o /dev/null http://127.0.0.1:3210/dev/components && break
+            kill -0 "$server"
+            sleep 1
+          done
+          read -ra specs <<< "$SPECS"
+          pnpm exec playwright test --reporter=list --retries=1 --forbid-only \
+            --update-snapshots=none --project="$PROJECT" "${specs[@]}"
+      - name: Keep the evidence of a failure
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: suite-browser-${{ matrix.name }}
+          path: artifacts/playwright/
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 7
+
+  # Whole parts of the nightly run whose own files changed.
+  parts:
+    needs: plan
+    if: needs.plan.outputs.parts != ''
+    uses: ./.github/workflows/gate.yml
+    with:
+      only: ${{ needs.plan.outputs.parts }}
+
+  # The one result to look at: green only when nothing planned failed or was cancelled.
+  gate:
+    needs: [plan, root, packages, suite-types, suite-unit, suite-coverage, suite-app, suite-browser, parts]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # A job is skipped when the plan has nothing for it. One that is skipped because a job
+      # before it failed has that failure in this list too.
+      - env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$RESULTS"
+          jq -e '.plan.result == "success" and .root.result == "success"
+            and all(.[]; .result == "success" or .result == "skipped")' <<< "$RESULTS"

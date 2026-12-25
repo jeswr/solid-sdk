@@ -15,16 +15,9 @@ on:
       - "apps/pod-drive/**"
       - ".github/workflows/sign-in-local.yml"
       - "pnpm-lock.yaml"
-  push:
-    branches: [main]
-    paths:
-      - "packages/pod-auth/**"
-      - "packages/reactive-authentication/**"
-      - "packages/app-session/**"
-      - "packages/suite-ui/src/sign-in/**"
-      - "apps/pod-drive/**"
-      - ".github/workflows/sign-in-local.yml"
-      - "pnpm-lock.yaml"
+  # Every night, for what other changes break.
+  schedule:
+    - cron: "38 5 * * *"
   workflow_dispatch:
 
 permissions:

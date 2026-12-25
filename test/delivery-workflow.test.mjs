@@ -443,14 +443,14 @@ describe("delivery gating", () => {
     expect(scripts["test:redis-live"]).toContain("RELAY_REQUIRE_LIVE_REDIS=1");
   });
 
-  it("runs the writer Vitest file for a Home-only change on a PR or push", () => {
+  it("runs the writer Vitest file for a Home-only change on a PR, and every night", () => {
     const extension = load(read(".github/workflows/extension.yml"));
-    for (const event of ["pull_request", "push"])
-      expect(
-        extension.on[event].paths.some((path) =>
-          matchesGlob("apps/suite/src/apps/home/lib/templates/index.ts", path),
-        ),
-      ).toBe(true);
+    expect(
+      extension.on.pull_request.paths.some((path) =>
+        matchesGlob("apps/suite/src/apps/home/lib/templates/index.ts", path),
+      ),
+    ).toBe(true);
+    expect(extension.on.schedule).toHaveLength(1);
     const commands = extension.jobs.e2e.steps.map(({ run }) => run).join("\n");
     expect(commands).toMatch(
       /app-extension\^\.\.\.[\s\S]*app-extension exec vitest run --coverage.enabled=false test\/class-shapes-writers\.test\.ts/,
