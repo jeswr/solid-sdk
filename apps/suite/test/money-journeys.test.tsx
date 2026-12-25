@@ -48,6 +48,7 @@ import {
 } from "../src/apps/money/lib/data/ledger";
 import { MERGE_STOPPED } from "../src/apps/money/lib/data/merge-category";
 import { saveRules } from "../src/apps/money/lib/data/rules";
+import { saveTarget } from "../src/apps/money/lib/data/targets";
 import { MoneyProvider, useMoney } from "../src/apps/money/state/money-context";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import type { PodSession } from "../src/lib/session/pod-session";
@@ -301,6 +302,43 @@ it("deletes an unused category at once with Undo, and merges one in use", async 
   await waitFor(() =>
     expect(document.activeElement?.getAttribute("aria-label")).toBe("Fun, 0 transactions"),
   );
+});
+
+it.each([
+  false,
+  true,
+])("explains what happens to a target when deleting its category (merge = %s)", async (merge) => {
+  const f = await open(() => <CategoriesScreen />, { budget: merge ? { Coffee: 1200 } : {} });
+  const goal = {
+    categoryId: f.id("Coffee"),
+    start: "2026-12",
+    amount: amountOf("GBP", 4500),
+    repeat: "P1M" as const,
+  };
+  const other = { ...goal, categoryId: f.id("Food"), amount: amountOf("GBP", 20000) };
+  await act(async () => {
+    await saveTarget(f.session, goal, undefined);
+    await saveTarget(f.session, other, undefined);
+    await state.refresh();
+  });
+  press("Delete Coffee");
+  const dialog = screen.getByRole("dialog", { name: "Delete Coffee?" });
+  expect(dialog.textContent).toContain("Its target will be hidden. Undo brings it back.");
+  expect(dialog.textContent).not.toContain("Nothing uses it");
+  if (merge) {
+    await pick("Move them to", "Food");
+    press("Move and delete", dialog);
+  } else {
+    expect(within(dialog).queryByRole("combobox")).toBeNull();
+    expect(state.categories.some((category) => category.id === goal.categoryId)).toBe(true);
+    press("Delete category", dialog);
+  }
+  await screen.findByText(merge ? "Merged “Coffee” into “Food”" : "Deleted “Coffee”");
+  await settled();
+  expect(state.targets).toEqual([other]);
+  press("Undo");
+  await waitFor(() => expect(state.targets).toEqual([goal, other]));
+  await settled();
 });
 
 it("brings a merged category back with its payments, budget and rules", async () => {

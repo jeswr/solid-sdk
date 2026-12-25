@@ -640,3 +640,48 @@ test("copying a month gives a cost preview and Undo keeps later edits", async ({
   await expect(fun).toHaveValue("55.20");
   await noSidewaysScroll(page);
 });
+test("targets stay with their category through a merge, a deletion and Undo", async ({ page }) => {
+  await openMoney(page, "/money/categories");
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await button("Add category").click();
+  await page.getByLabel("Category name", { exact: true }).fill("Walks");
+  await button("Create category").click();
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await accountClosed(page);
+  await page.goto("/money/budget");
+  const goals = [
+    ["Walks", "28"],
+    ["Coffee", "70"],
+    ["Eating out", "160"],
+  ] as const;
+  for (const [name, total] of goals) {
+    await button(`Set target for ${name} (GBP)`).press("Enter");
+    await page.getByLabel("Target amount (GBP)").fill(total);
+    await button("Save target").click();
+    await expect(page.getByRole("dialog")).toBeHidden();
+    await accountClosed(page);
+  }
+  await page.goto("/money/categories");
+  for (const name of ["Walks", "Coffee"]) {
+    await button(`Delete ${name}`).click();
+    const dialog = page.getByRole("dialog", { name: `Delete ${name}?` });
+    await expect(dialog).toContainText("Its target will be hidden. Undo brings it back.");
+    if (name === "Walks") {
+      await expect(dialog.getByRole("combobox")).toHaveCount(0);
+      await button("Delete category").click();
+    } else {
+      await choose(page, "Move them to", "Eating out");
+      await button("Move and delete").click();
+    }
+    await expect(dialog).toBeHidden();
+    await expect(button(`Delete ${name}`)).toHaveCount(0);
+    await button("Undo").press("Enter");
+    await expect(button(`Delete ${name}`)).toBeVisible();
+    await expect(button("Undo")).toHaveCount(0);
+    await saved(page);
+  }
+  await page.goto("/money/budget");
+  for (const [name, total] of goals)
+    await expect(button(`Edit target for ${name} (GBP)`)).toContainText(`£${total}.00 monthly`);
+  await noSidewaysScroll(page);
+});
