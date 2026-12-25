@@ -148,26 +148,13 @@ export async function newContext(browser: Browser, options: { width?: number } =
   // unanswered: Firefox and WebKit don't report every request of a page with a service worker.
   await context.addInitScript(() => {
     const direct = window.fetch;
-    const counted = window as { unanswered?: number; asked?: Set<{ url: string; at: number }> };
-    counted.unanswered = 0;
-    counted.asked = new Set();
-    const send: typeof fetch = async (input, init) => {
-      counted.unanswered = (counted.unanswered ?? 0) + 1;
-      const { origin, pathname } = new URL(
-        input instanceof window.Request ? input.url : String(input),
-        location.href,
-      );
-      // One of its own for each request: the same address can be asked for twice at once.
-      const asked = { url: `${origin}${pathname}`, at: Date.now() };
-      counted.asked?.add(asked);
-      try {
-        return await direct(input, init);
-      } finally {
-        counted.unanswered -= 1;
-        counted.asked?.delete(asked);
-      }
-    };
-    window.fetch = async (input, init) => {
+    // This document's own set, not a number on `window`: a request that leaving a page cuts off may
+    // end once `window` is the next page. Likely why WebKit had pages with nothing open never settle.
+    const waiting = new Set<{ url: string; at: number }>();
+    (window as { asked?: typeof waiting }).asked = waiting;
+    const answers: PodAnswer[] = [];
+    (window as { answers?: PodAnswer[] }).answers = answers;
+    const answer: typeof fetch = async (input, init) => {
       const { answerWrite, answerRequest } = window as {
         answerWrite?: (write: object) => Promise<WriteAnswer>;
         answerRequest?: (request: object) => Promise<number | undefined>;
@@ -175,18 +162,62 @@ export async function newContext(browser: Browser, options: { width?: number } =
       const request = input instanceof window.Request ? input : undefined;
       const method = init?.method ?? request?.method ?? "GET";
       const url = request?.url ?? new URL(String(input), location.href).href;
+      const send = async (body = init) => {
+        const response = await direct(input, body);
+        answers.push({ method: method.toUpperCase(), url, status: response.status });
+        return response;
+      };
       const status = await answerRequest?.({ method: method.toUpperCase(), url });
       if (status === 0) throw new TypeError("Failed to fetch");
       if (status) return Object.defineProperty(new Response("", { status }), "url", { value: url });
-      if (!answerWrite || /^(get|head|options)$/i.test(method)) return send(input, init);
-      const answer = await answerWrite({ method, url });
-      if (answer === "refuse") throw new TypeError("Failed to fetch");
-      return answer === "send" ? send(input, init) : send(input, { ...init, body: answer.body });
+      if (!answerWrite || /^(get|head|options)$/i.test(method)) return send();
+      const decided = await answerWrite({ method, url });
+      if (decided === "refuse") throw new TypeError("Failed to fetch");
+      return decided === "send" ? send() : send({ ...init, body: decided.body });
+    };
+    window.fetch = async (input, init) => {
+      const { origin, pathname } = new URL(
+        input instanceof window.Request ? input.url : String(input),
+        location.href,
+      );
+      // One of its own for each request: the same address can be asked for twice at once. One that a
+      // test holds back is as unanswered to the page as one on its way.
+      const asked = { url: `${origin}${pathname}`, at: Date.now() };
+      waiting.add(asked);
+      try {
+        return await answer(input, init);
+      } finally {
+        waiting.delete(asked);
+      }
     };
   });
+  // For `setConnected`: a page that is told it has no connection stays so when it is loaded again.
+  if (LIVE_BROWSER === "webkit")
+    await context.addInitScript(() => {
+      const real = Object.getOwnPropertyDescriptor(Navigator.prototype, "onLine")?.get;
+      Object.defineProperty(navigator, "onLine", {
+        configurable: true,
+        get: () => !sessionStorage.getItem("journey-offline") && real?.call(navigator) !== false,
+      });
+    });
   context.on("page", track);
   return context;
 }
+
+interface PodAnswer {
+  method: string;
+  url: string;
+  status: number;
+}
+/** The statuses this document was given for `url`, also where Playwright's events miss requests. */
+export const answersTo = (page: Page, method: string, url: string): Promise<number[]> =>
+  page.evaluate(
+    (wanted) =>
+      ((window as { answers?: PodAnswer[] }).answers ?? [])
+        .filter((given) => given.method === wanted.method && given.url === wanted.url)
+        .map(({ status }) => status),
+    { method, url },
+  );
 
 type WriteAnswer = "send" | "refuse" | { body: string };
 /**
@@ -220,6 +251,24 @@ export async function podTrouble(on: Page | BrowserContext, trouble?: Trouble) {
     );
   }
   current.now = trouble;
+}
+
+/**
+ * Takes the connection from a page, or gives it back. Playwright's WebKit does this by refusing
+ * every load inside the page's own process, before a service worker or the browser's memory is
+ * asked: there an offline reload is an "internal error" and a downloaded song (`blob:`) is silent,
+ * though Safari has both. It also forgets to give the connection back to that process when the page
+ * was closed meanwhile. So there the page's own requests fail and it is told that it is offline,
+ * while the page itself, loaded again, comes from the server and not from this device.
+ */
+export async function setConnected(page: Page, connected: boolean) {
+  if (LIVE_BROWSER !== "webkit") return page.context().setOffline(!connected);
+  await podTrouble(page, connected ? undefined : () => 0);
+  await page.evaluate((connected) => {
+    if (connected) sessionStorage.removeItem("journey-offline");
+    else sessionStorage.setItem("journey-offline", "yes");
+    window.dispatchEvent(new Event(connected ? "online" : "offline"));
+  }, connected);
 }
 
 /**
@@ -503,7 +552,7 @@ export async function settled(page: Page) {
         const answered = await page
           .evaluate(async () => {
             await new Promise<void>((done) => setTimeout(done));
-            return !(window as { unanswered?: number }).unanswered;
+            return !(window as { asked?: Set<unknown> }).asked?.size;
           })
           .then(
             (idle) => idle,
@@ -520,7 +569,8 @@ export async function settled(page: Page) {
       },
       { intervals: [100], timeout: 45_000, message: "the page never stopped using the pod" },
     )
-    .toBeGreaterThan(LIVE_BROWSER === "webkit" ? 15 : 6);
+    // Sheets looks for other people's edits about every 13 looks, so more would never come.
+    .toBeGreaterThan(LIVE_BROWSER === "webkit" ? 9 : 6);
   await watched.catch(async (error) => {
     const asked = await page
       .evaluate(() =>

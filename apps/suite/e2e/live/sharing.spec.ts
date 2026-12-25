@@ -9,8 +9,11 @@ const body = (page: Page) => page.getByRole("textbox", { name: "Document body" }
 
 async function writeDocument(page: Page, title: string, text: string) {
   await page.goto("/docs/new");
-  await page.getByRole("textbox", { name: "Document title", exact: true }).fill(title);
+  const name = page.getByRole("textbox", { name: "Document title", exact: true });
+  await name.fill(title);
   await body(page).fill(text);
+  // Once in WebKit the title was gone, and the document was called after its first line.
+  await expect(name).toHaveValue(title);
   await expect(page.getByText(/^Saved/).first()).toBeVisible();
   await page.getByRole("button", { name: "Share", exact: true }).click();
   return page.getByRole("dialog");

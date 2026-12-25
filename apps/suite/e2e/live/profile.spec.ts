@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 // "Make private" in Permissions on a real server: it leaves the person's own profile readable, or
 // they could not sign in again. And the way back for someone whose profile was closed.
@@ -77,7 +78,7 @@ async function publicDocument(page: Page): Promise<string> {
   return url;
 }
 
-/** Another app of this person's closes their profile. No page of the suite can on an ACP pod. */
+/** Another app of this person's closes their profile. */
 async function closeOutside(page: Page) {
   await page.goto(`${POD_ORIGIN}/.account/login/password/`);
   const client = await page.evaluate(async ({ email, password, webId }) => {
@@ -108,41 +109,38 @@ async function closeOutside(page: Page) {
   expect(refused).toEqual([]);
 }
 
-// Permissions changes nothing on an ACP pod: the next journey says so.
-if (!ACP)
-  test("Make private leaves the profile open, and its owner can sign in again", async () => {
-    test.setTimeout(240_000);
-    const page = await context.newPage();
-    await signIn(page, robin);
-    const holiday = await publicDocument(page);
-    await page.goto("/permissions");
-    await expect(page.getByText(STAYS).filter({ visible: true }).first()).toBeVisible();
-    await everyone(page).getByRole("button", { name: "Make private", exact: true }).click();
-    const dialog = page.getByRole("alertdialog", { name: "Make private?" });
-    await expect(dialog).toContainText(STAYS);
-    await dialog.getByRole("button", { name: "Remove access", exact: true }).click();
-    await expect(page.getByText("Other public and signed-in access removed")).toBeVisible();
-    await settled(page);
-    expect(await strangerGets(holiday)).toBe(401);
-    expect(await strangerGets(profile())).toBe(200);
-    await expect(
-      everyone(page).getByRole("button", { name: "Make private", exact: true }),
-    ).toBeDisabled();
-    // Signed out everywhere: a browser that knows nothing of this person.
-    await context.close();
-    context = await newContext(
-      page.context().browser() as NonNullable<ReturnType<BrowserContext["browser"]>>,
-    );
-    const again = await context.newPage();
-    await signIn(again, robin);
-    await again.goto("/permissions");
-    await expect(everyone(again)).toBeVisible();
-    await expect(repair(again)).toHaveCount(0);
-  });
+test("Make private leaves the profile open, and its owner can sign in again", async () => {
+  test.setTimeout(240_000);
+  const page = await context.newPage();
+  await signIn(page, robin);
+  const holiday = await publicDocument(page);
+  await page.goto("/permissions");
+  await expect(page.getByText(STAYS).filter({ visible: true }).first()).toBeVisible();
+  await everyone(page).getByRole("button", { name: "Make private", exact: true }).click();
+  const dialog = page.getByRole("alertdialog", { name: "Make private?" });
+  await expect(dialog).toContainText(STAYS);
+  await dialog.getByRole("button", { name: "Remove access", exact: true }).click();
+  await expect(page.getByText("Other public and signed-in access removed")).toBeVisible();
+  await settled(page);
+  expect(await strangerGets(holiday)).toBe(401);
+  expect(await strangerGets(profile())).toBe(200);
+  await expect(
+    everyone(page).getByRole("button", { name: "Make private", exact: true }),
+  ).toBeDisabled();
+  // Signed out everywhere: a browser that knows nothing of this person.
+  await context.close();
+  context = await newContext(
+    page.context().browser() as NonNullable<ReturnType<BrowserContext["browser"]>>,
+  );
+  const again = await context.newPage();
+  await signIn(again, robin);
+  await again.goto("/permissions");
+  await expect(everyone(again)).toBeVisible();
+  await expect(repair(again)).toHaveCount(0);
+});
 
-// On WAC it can.
 if (ACP)
-  test("on an ACP pod Permissions says it can't change access, and the profile stays open", async () => {
+  test("on an ACP pod with only the profile public, Make private is disabled", async () => {
     const page = await context.newPage();
     await signIn(page, robin);
     await page.goto("/permissions");

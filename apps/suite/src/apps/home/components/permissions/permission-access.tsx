@@ -32,6 +32,7 @@ import {
   modeLabel,
   type PermissionLine,
   PROFILE_STAYS_PUBLIC,
+  removalUnsupported,
   splitGroupsFolder,
 } from "../../lib/permissions";
 import { isSetUpOnly, showsProfile } from "../../lib/permissions/set-up";
@@ -159,8 +160,8 @@ const LWS_REMOVAL =
 
 /** Why a line's access can't be removed from this page at all, or "". */
 function removalBlocked(line: PermissionLine): string {
-  if (line.resources.some((r) => r.system === "acp")) return UNSUPPORTED;
-  return line.resources.some((r) => r.system === "lws") ? LWS_REMOVAL : "";
+  if (line.resources.some((r) => r.system === "lws")) return LWS_REMOVAL;
+  return line.resources.some(removalUnsupported) ? UNSUPPORTED : "";
 }
 
 /** Shared by the list and full-page detail, including the exact switch label. */
@@ -204,7 +205,9 @@ export function PermissionLines({
         // An LWS line can't be removed here, but its end date can still change.
         const durationReason =
           offline ||
-          (line.resources.some((r) => r.system === "acp") ? UNSUPPORTED : "") ||
+          (line.resources.some((r) => r.system === "acp" && removalUnsupported(r))
+            ? UNSUPPORTED
+            : "") ||
           (binding.busy ? "Saving access changes" : "");
         return (
           <section className="hm-permission-line" key={line.key} aria-label={accessLabel}>

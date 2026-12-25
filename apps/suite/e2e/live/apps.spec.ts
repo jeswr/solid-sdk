@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 // Every app that keeps something of yours (Ask and Agent are in assistant.spec.ts; Home and Insights do not), starting from an empty pod on a real server: create something through the screens,
 // reload, and find it again. The demo pod hides most of what a real server does differently, so
@@ -67,9 +68,9 @@ test("Tasks keeps a task typed into a project that is still being created", asyn
   const held = new Promise<void>((resolve) => {
     create = resolve;
   });
-  await page.route(/\/greenhouse\.ttl$/, async (route) => {
-    if (route.request().method() === "PUT") await held;
-    await route.continue();
+  await onWrite(page, async ({ method, url }) => {
+    if (method === "PUT" && /\/greenhouse\.ttl$/.test(url)) await held;
+    return "send" as const;
   });
   const drawer = page.getByRole("button", { name: "Toggle sidebar", exact: true });
   if (PHONE) await drawer.click();
@@ -200,8 +201,9 @@ test("Notes sends a note queued offline to the storage it was written for, and n
   me,
 }) => {
   const written: string[] = [];
-  page.on("request", (request) => {
-    if (request.method() === "PUT") written.push(request.url());
+  await onWrite(page, ({ method, url }) => {
+    if (method === "PUT") written.push(url);
+    return "send";
   });
   await page.goto("/notes");
   const capture = async (title: string, text: string) => {
@@ -325,9 +327,8 @@ test("Docs keeps two documents with the same name apart", async ({ page }) => {
 
 // The second time, the folder of an earlier deletion is in the way of nothing.
 test("Docs brings a deleted document back, and lets it be deleted again", async ({ page }) => {
-  // Drive moves the document's folders file by file, with its privacy checks around each one: over
-  // four minutes for the first deletion and its undoing on a busy runner. This is about the
-  // result; Drive's own tests count the requests.
+  // Drive checks privacy as it moves the folders file by file. Undo waits for both trips,
+  // over four minutes on a busy WebKit runner. Drive's own tests count the requests.
   test.setTimeout(900_000);
   await page.goto("/docs/new");
   await page.getByRole("textbox", { name: "Document title", exact: true }).fill("Bulb order");
@@ -343,7 +344,7 @@ test("Docs brings a deleted document back, and lets it be deleted again", async 
   };
   await remove();
   await page.getByRole("button", { name: "Undo", exact: true }).click();
-  await expect(row).toBeVisible({ timeout: 420_000 });
+  await expect(row).toBeVisible({ timeout: 360_000 });
   await settled(page);
   await row.click();
   await expect(page.getByRole("textbox", { name: "Document body" })).toContainText("Forty tulips");
@@ -1306,12 +1307,9 @@ test("Health keeps a diary entry, a goal, a dose and a corrected reading, and In
   await expect(button(page, /^Actions for 71 (?:kg|lb)/)).toHaveCount(0);
 
   const writes: string[] = [];
-  page.on("request", (request) => {
-    if (
-      !["GET", "HEAD", "OPTIONS"].includes(request.method()) &&
-      request.url().startsWith(me.person.storage)
-    )
-      writes.push(`${request.method()} ${new URL(request.url()).pathname}`);
+  await onWrite(page, ({ method, url }) => {
+    if (url.startsWith(me.person.storage)) writes.push(`${method} ${new URL(url).pathname}`);
+    return "send";
   });
   await page.goto("/insights/sources");
   await expect(page.getByRole("heading", { name: "Journal", exact: true })).toBeVisible();
@@ -1326,17 +1324,16 @@ test("a save still on its way when you leave an app is finished", async ({ page,
   await page.getByRole("textbox", { name: "Note title", exact: true }).fill("Left in a hurry");
   await settled(page);
   // From here every write of a note takes two seconds to reach the pod.
-  await page.route(`${me.person.storage}**`, async (route) => {
-    if (route.request().method() === "PUT" && route.request().url().includes("/notes/"))
+  await onWrite(page, async ({ method, url }) => {
+    if (method === "PUT" && url.startsWith(me.person.storage) && url.includes("/notes/"))
       await new Promise((done) => setTimeout(done, 2_000));
-    await route.continue();
+    return "send" as const;
   });
   await page.getByRole("textbox", { name: "Note text", exact: true }).fill("Shut the cold frame");
   await page.getByRole("button", { name: "Close", exact: true }).click();
   await page.getByRole("link", { name: "Tasks", exact: true }).first().click();
   await page.waitForURL(/\/tasks/);
   await settled(page);
-  await page.unrouteAll({ behavior: "wait" });
   await page.goto("/notes");
   await expect(main(page).getByText("Shut the cold frame").first()).toBeVisible();
 });
