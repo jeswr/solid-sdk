@@ -20,7 +20,7 @@ import {
   type DiaryEntry,
   type DiaryReadFailure,
 } from "../lib/data/diary";
-import { diaryDay } from "../lib/diary-time";
+import { diaryDay, diaryWeek } from "../lib/diary-time";
 import type { Range } from "../lib/model";
 import { DiaryModeProvider } from "./diary-mode-context";
 import { type AsyncState, useHealth } from "./health-context";
@@ -50,7 +50,7 @@ interface DiaryContextValue {
 const Context = createContext<DiaryContextValue | null>(null);
 /** Keeps one account-scoped month cache. Only useDiary consumers initiate reads. */
 export function DiaryProvider({ children }: { children: ReactNode }) {
-  const { session, mutate } = useHealth();
+  const { session, mutate, readable, summary } = useHealth();
   const diary = useMemo(
     () => createDiaryStore(session.fetch, session.storageUrl, session.webId),
     [session],
@@ -80,6 +80,15 @@ export function DiaryProvider({ children }: { children: ReactNode }) {
   );
   const [activated, setActivated] = useState(false);
   const activate = useCallback(() => setActivated(true), []);
+  // The summary's week of entries is read into the month cache while Health still checks its
+  // folders. A second start, after an error, reads again.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only the page that was asked for first
+  useEffect(() => {
+    if (!readable || !summary) return;
+    setActivated(true);
+    diary.invalidate();
+    diary.list(diaryWeek(new Date(), null, 0), { cached: true }).catch(() => diary.invalidate());
+  }, [readable, diary]);
   const [busy, setBusy] = useState<string[]>([]);
   const [edits, setEdits] = useState<Edit[]>([]);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);

@@ -5,12 +5,12 @@ import {
   type DoseOutcome,
   type DoseRecord,
   doseIri,
-  doseRange,
   loadDoses,
   logDoses,
   medicationOf,
   removeDose,
 } from "../lib/data/doses";
+import { loadDosesFor } from "../lib/data/opening";
 import type { ClinicalRecord } from "../lib/data/records";
 import { diaryDay } from "../lib/diary-time";
 import { useHealth, useHealthResource } from "./health-context";
@@ -28,11 +28,11 @@ const keyOf = (dose: Pick<DoseRecord, "statement" | "scheduledAt" | "iri">) =>
 
 /** The logged doses of the last two months, with a tap shown at once and undone if it fails. */
 export function useDoses() {
-  const { store, session, clock, mutate } = useHealth();
+  const { store, session, clock, mutate, opening } = useHealth();
   const day = diaryDay(clock);
   const loader = useCallback(
-    () => loadDoses(store, doseRange(new Date(`${day}T12:00:00`))),
-    [store, day],
+    () => opening.take("doses", () => loadDosesFor(store, day)),
+    [store, day, opening],
   );
   const state = useHealthResource(loader, never);
   const [edits, setEdits] = useState<Edit[]>([]);

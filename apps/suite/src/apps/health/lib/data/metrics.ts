@@ -11,7 +11,7 @@ import {
   METRICS,
   type Measurement,
   type MetricKind,
-  measurements,
+  measurementsOfKinds,
   monthKeys,
   type Precondition,
   type Range,
@@ -350,8 +350,14 @@ export async function loadMeasurements(
   );
   for (const shard of shards) {
     if (shard)
-      for (const kind of Object.keys(METRICS) as MetricKind[])
-        entries.push(...measurements(shard.document, kind, range, foreign));
+      entries.push(
+        ...measurementsOfKinds(
+          shard.document,
+          Object.keys(METRICS) as MetricKind[],
+          range,
+          foreign,
+        ),
+      );
   }
   return entries;
 }

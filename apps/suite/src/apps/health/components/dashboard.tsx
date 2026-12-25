@@ -23,7 +23,7 @@ import {
 import type { DiaryDraft } from "../lib/data/diary";
 import type { Goals, StoredGoals } from "../lib/data/goals";
 import { highlights } from "../lib/data/highlights";
-import { loadMeasurements } from "../lib/data/metrics";
+import { loadSummaryReadings } from "../lib/data/opening";
 import { diaryDay } from "../lib/diary-time";
 import { changeText, dayLabel, durationText, unitText, valueText, whenLabel } from "../lib/format";
 import type { WorkoutSummary } from "../lib/model";
@@ -267,20 +267,20 @@ function TrendCard({ card, goals, now }: { card: DashboardCard; goals: Goals; no
   );
 }
 export function Dashboard() {
-  const { store, invalidate, pending, clock, acknowledge } = useHealth();
+  const { store, invalidate, pending, clock, acknowledge, opening } = useHealth();
   const { goals, stored, load: loadGoals, save: saveGoals } = useGoals();
   const [editingGoals, setEditingGoals] = useState<StoredGoals | null>(null);
   const day = diaryDay(clock);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new day needs a new window
-  const loader = useCallback(async () => {
-    const leftOut = new Set<string>();
-    const entries = await loadMeasurements(store, dashboardRange(new Date()), (iri) =>
-      leftOut.add(iri),
-    );
-    return { entries, leftOut: leftOut.size };
-  }, [store, day]);
+  const loader = useCallback(
+    () => opening.take("readings", () => loadSummaryReadings(store)),
+    [store, day, opening],
+  );
   const state = useHealthResource(loader, neverEmpty);
-  const loadWorkouts = useCallback(() => store.loadWorkouts(), [store]);
+  const loadWorkouts = useCallback(
+    () => opening.take("workouts", () => store.loadWorkouts()),
+    [store, opening],
+  );
   const workoutState = useHealthResource(loadWorkouts, neverEmpty);
   const read = state.status === "ready" || state.status === "empty" ? state.data : null;
   const loaded = read?.entries ?? null;

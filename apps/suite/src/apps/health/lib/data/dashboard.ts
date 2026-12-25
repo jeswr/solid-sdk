@@ -1,7 +1,8 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
-import { diaryDay, shift } from "../diary-time";
+import { localZone, shift } from "../diary-time";
 import type { Measurement, MetricKind } from "../model";
+import { createBucketer } from "../stats/buckets";
 import { CATALOGUE, type MetricId, summarizeMetric } from "./metrics";
 
 /** How far back the summary looks: two months of weekly readings and a month-on-month weight. */
@@ -31,11 +32,19 @@ export function dailyValues(
   count: number,
   ending = 0,
 ): DayValue[] {
-  const byDay = new Map(
-    summarizeMetric(entries, kind, "day").buckets.map((bucket) => [bucket.key, bucket.value]),
-  );
+  return daysOf(summarizeMetric(entries, kind, "day"), now, count, ending);
+}
+/** Days of one summary, which several spans can share. */
+function daysOf(
+  { buckets }: Pick<ReturnType<typeof summarizeMetric>, "buckets">,
+  now: Date,
+  count: number,
+  ending = 0,
+): DayValue[] {
+  const dayOf = createBucketer({ period: "day", timeZone: localZone() });
+  const byDay = new Map(buckets.map((bucket) => [bucket.key, bucket.value]));
   return Array.from({ length: count }, (_, index) => {
-    const day = diaryDay(shift(now, ending - count + 1 + index));
+    const day = dayOf(shift(now, ending - count + 1 + index).getTime());
     return { day, value: byDay.get(day) ?? null };
   });
 }
@@ -72,12 +81,12 @@ export function buildDashboard(entries: readonly Measurement[], now: Date) {
       (metric.kinds as readonly MetricKind[]).includes(entry.kind),
     );
     const all = observations.filter((entry) => entry.kind === kind);
-    const latest = summarizeMetric(all, kind, "day").latest;
+    const summary = summarizeMetric(all, kind, "day");
     const partial = kind === "steps" ? -1 : 0;
     const known = (days: DayValue[]) =>
       days.flatMap(({ value }) => (value === null ? [] : [value]));
-    const recent = known(dailyValues(all, kind, now, 7, partial));
-    const before = known(dailyValues(all, kind, now, 7, partial - 7));
+    const recent = known(daysOf(summary, now, 7, partial));
+    const before = known(daysOf(summary, now, 7, partial - 7));
     const comparable =
       recent.length >= FEWEST_DAYS[metric.id] && before.length >= FEWEST_DAYS[metric.id];
     const recentAverage = average(recent);
@@ -96,16 +105,16 @@ export function buildDashboard(entries: readonly Measurement[], now: Date) {
             }))
             .sort((a, b) => a.at.getTime() - b.at.getTime())
         : [];
-    const week = dailyValues(all, kind, now, 7);
+    const week = daysOf(summary, now, 7);
     return {
       ...metric,
       observations,
       entries: all,
-      latest,
+      latest: summary.latest,
       /** Today's total or average; null until something is recorded today. */
       today: (week.at(-1) as DayValue).value,
       week,
-      month: dailyValues(all, kind, now, 30),
+      month: daysOf(summary, now, 30),
       pressure,
       recent,
       average: recentAverage,
