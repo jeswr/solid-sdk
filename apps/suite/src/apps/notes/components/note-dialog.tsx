@@ -53,6 +53,7 @@ import { captureTitle } from "../lib/ui/capture";
 import { checklistItems } from "../lib/ui/checklist";
 import { downloadFile } from "../lib/ui/download";
 import { getPendingDrafts } from "../state/draft-registry";
+import { useFoundWord } from "../state/found-word";
 import { useNotesContext } from "../state/notes-context";
 import { offerReminderPermission } from "../state/reminders";
 import { type NoteMove, useMoveWithUndo } from "../state/undo-move";
@@ -61,6 +62,7 @@ import { ChecklistActions } from "./checklist-actions";
 import { ColourPicker, ConfirmDialog, LabelChips, LabelPicker } from "./controls";
 import { LinkPopover } from "./link-popover";
 import { NoteDocsActions } from "./note-docs-actions";
+import { NoteItemSuggestions } from "./note-item-suggestions";
 import { NoteToolbar } from "./note-toolbar";
 import { NotesAvailability } from "./notes-states";
 import { ReminderChip, ReminderPicker } from "./reminder-picker";
@@ -69,6 +71,8 @@ import { ShareNote } from "./share-note";
 import { NoteVersionHistory, restoredTitle } from "./version-history";
 
 const WEEK = 7 * 24 * 60;
+const PHOTOS = "image/png,image/jpeg,image/webp";
+const IMAGES = `${PHOTOS},image/gif,image/svg+xml`;
 
 export function NoteDialog({ note }: { note: StoredNote }) {
   const {
@@ -82,6 +86,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
     pin,
     colour,
     openNote,
+    cameFrom,
     closeNote,
     opener,
     mutations,
@@ -117,6 +122,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
   const backlinks = useMemo(() => notesLinkingTo(others, note.url), [others, note.url]);
   const [image, setImage] = useState<{ file: File | null; transfer?: RichImageTransfer }>();
   const imageInput = useRef<HTMLInputElement>(null);
+  const cameraInput = useRef<HTMLInputElement>(null);
   const transfers = useRef<(data: DataTransfer | null, position?: number) => boolean>(() => false);
   const [linkOpen, setLinkOpen] = useState(false);
   const [finding, setFinding] = useState(false);
@@ -187,6 +193,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
     },
     [note.url],
   );
+  useFoundWord(editor, () => cameFrom?.(), announce);
   const chooseImage = (file: File, transfer?: RichImageTransfer) => {
     if (readOnly || image) return false;
     const error = (transfer?.images.map((item) => item.file) ?? [file])
@@ -493,18 +500,28 @@ export function NoteDialog({ note }: { note: StoredNote }) {
             if (editor) showCaret(editor.view);
           }}
         />
-        <input
-          ref={imageInput}
-          type="file"
-          hidden
-          aria-label="Choose note image"
-          accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml"
-          onChange={(event) => {
-            const file = event.target.files?.[0];
-            if (file) chooseImage(file);
-            event.target.value = "";
-          }}
-        />
+        {[
+          { ref: imageInput, "aria-label": "Choose note image", accept: IMAGES },
+          // Opens the phone's own camera, which asks for no permission.
+          {
+            ref: cameraInput,
+            "aria-label": "Photo from the camera",
+            accept: PHOTOS,
+            capture: "environment" as const,
+          },
+        ].map((props) => (
+          <input
+            key={props["aria-label"]}
+            {...props}
+            type="file"
+            hidden
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              if (file) chooseImage(file);
+              event.target.value = "";
+            }}
+          />
+        ))}
         {image && editor && (
           <ImageUpload
             editor={editor}
@@ -520,10 +537,12 @@ export function NoteDialog({ note }: { note: StoredNote }) {
             editor={editor}
             announce={announce}
             onImage={() => imageInput.current?.click()}
+            onCamera={() => cameraInput.current?.click()}
             onImageAlt={() => setImage({ file: null })}
             onLink={() => setLinkOpen(true)}
           />
         )}
+        {!readOnly && editor && <NoteItemSuggestions editor={editor} />}
         <p className="sr-only" aria-live="polite">
           {announcement}
         </p>

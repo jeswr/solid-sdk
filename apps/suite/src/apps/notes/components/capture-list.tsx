@@ -4,6 +4,7 @@ import { Button, IconButton, Input } from "@jeswr/suite-ui";
 import { Plus, X } from "lucide-react";
 import {
   type ClipboardEvent,
+  Fragment,
   type KeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   useEffect,
@@ -14,6 +15,7 @@ import { flushSync } from "react-dom";
 import type { ChecklistItem } from "../lib/capture";
 import { textToItems } from "../lib/ui/capture-text";
 import { blockEnd, moveRows, type RowStep, stepRows } from "../lib/ui/task-tree";
+import { ItemSuggestions, useItemSuggestions } from "./item-suggestions";
 
 const INDENT = 28;
 const empty: ChecklistItem = { text: "", checked: false };
@@ -39,6 +41,12 @@ export function CaptureList({
   const root = useRef<HTMLDivElement>(null);
   const [message, setMessage] = useState("");
   const [moving, setMoving] = useState<number>();
+  /** The row being typed in. */
+  const [writing, setWriting] = useState<number>();
+  const suggested = useItemSuggestions(
+    writing === undefined ? undefined : items[writing]?.text,
+    items.map((item) => item.text),
+  );
   const field = (index: number) =>
     root.current?.querySelector<HTMLInputElement>(`[aria-label="List item ${index + 1}"]`);
   // Rows are drawn at once, so that the next key typed lands in the row that has the focus.
@@ -86,6 +94,9 @@ export function CaptureList({
     if (move) {
       event.preventDefault();
       step(index, move);
+    } else if (event.key === "Escape" && suggested.items.length) {
+      event.preventDefault();
+      suggested.hide();
     } else if (event.key === "Enter" && !modifier) {
       event.preventDefault();
       if (!item.text.trim()) {
@@ -111,6 +122,14 @@ export function CaptureList({
       event.preventDefault();
       field(index + 1)?.focus();
     }
+  };
+  /** Take a suggestion, and go on to the next item when this was the last one. */
+  const pick = (index: number, text: string) => {
+    const item = items[index] as ChecklistItem;
+    const last = index === items.length - 1;
+    const next = { text: "", checked: false, ...(item.indent ? { indent: item.indent } : {}) };
+    replace(index, { ...item, text }, ...(last ? [next] : []));
+    focus(last ? index + 1 : index);
   };
   /** Several lines pasted into a list are several items. */
   const onPaste = (event: ClipboardEvent<HTMLInputElement>, index: number) => {
@@ -187,49 +206,59 @@ export function CaptureList({
   return (
     <div className="notes-capture-list" ref={root}>
       {items.map((item, index) => (
-        <div
-          key={`capture-row-${index.toString()}`}
-          className="notes-capture-row"
-          data-checked={item.checked}
-          data-moving={moving === index || undefined}
-          style={{ marginInlineStart: (item.indent ?? 0) * INDENT }}
-        >
-          <span
-            className="notes-task-handle"
-            aria-hidden="true"
-            onPointerDown={(event) => drag(event, index)}
-          />
-          {/* The label only makes the box easier to hit. */}
-          <label className="notes-capture-tick">
-            <input
-              disabled={disabled}
-              type="checkbox"
-              aria-label={`Complete item ${index + 1}`}
-              checked={item.checked}
-              onChange={() => replace(index, { ...item, checked: !item.checked })}
+        <Fragment key={`capture-row-${index.toString()}`}>
+          <div
+            className="notes-capture-row"
+            data-checked={item.checked}
+            data-moving={moving === index || undefined}
+            style={{ marginInlineStart: (item.indent ?? 0) * INDENT }}
+          >
+            <span
+              className="notes-task-handle"
+              aria-hidden="true"
+              onPointerDown={(event) => drag(event, index)}
             />
-          </label>
-          <Input
-            disabled={disabled}
-            aria-label={`List item ${index + 1}`}
-            aria-description="Alt+Shift+Up or Down moves it. Ctrl+] and Ctrl+[ change its level."
-            placeholder="List item"
-            value={item.text}
-            onChange={(event) => replace(index, { ...item, text: event.target.value })}
-            onKeyDown={(event) => onKeyDown(event, index)}
-            onPaste={(event) => onPaste(event, index)}
-          />
-          {(items.length > 1 || item.text) && (
-            <IconButton
-              label={`Remove item ${index + 1}`}
-              variant="ghost"
+            {/* The label only makes the box easier to hit. */}
+            <label className="notes-capture-tick">
+              <input
+                disabled={disabled}
+                type="checkbox"
+                aria-label={`Complete item ${index + 1}`}
+                checked={item.checked}
+                onChange={() => replace(index, { ...item, checked: !item.checked })}
+              />
+            </label>
+            <Input
               disabled={disabled}
-              onClick={() => remove(index)}
-            >
-              <X size={16} aria-hidden="true" />
-            </IconButton>
+              aria-label={`List item ${index + 1}`}
+              aria-description="Alt+Shift+Up or Down moves it. Ctrl+] and Ctrl+[ change its level."
+              placeholder="List item"
+              value={item.text}
+              onFocus={() => setWriting(index)}
+              onBlur={() => setWriting(undefined)}
+              onChange={(event) => replace(index, { ...item, text: event.target.value })}
+              onKeyDown={(event) => onKeyDown(event, index)}
+              onPaste={(event) => onPaste(event, index)}
+            />
+            {(items.length > 1 || item.text) && (
+              <IconButton
+                label={`Remove item ${index + 1}`}
+                variant="ghost"
+                disabled={disabled}
+                onClick={() => remove(index)}
+              >
+                <X size={16} aria-hidden="true" />
+              </IconButton>
+            )}
+          </div>
+          {writing === index && (
+            <ItemSuggestions
+              items={suggested.items}
+              hide={suggested.hide}
+              pick={(text) => pick(index, text)}
+            />
           )}
-        </div>
+        </Fragment>
       ))}
       <Button
         disabled={disabled}

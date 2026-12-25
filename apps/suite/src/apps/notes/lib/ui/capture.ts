@@ -56,6 +56,8 @@ function treeHtml(nodes: readonly ItemNode[]): string {
 export interface CaptureImage {
   src: string;
   alt: string;
+  /** Set while only this device has the picture (`offline/pictures.ts`). */
+  picture?: string | undefined;
 }
 
 const ITEM = /^\s*(?:([-*•])|(\d{1,4})[.)]) (.*\S.*)$/;
@@ -79,7 +81,7 @@ function linesHtml(lines: readonly string[]): string {
   return html + (open && `</${open}>`);
 }
 
-const imagesHtml = (images: readonly CaptureImage[]) =>
+export const imagesHtml = (images: readonly CaptureImage[]) =>
   images.map(({ src, alt }) => `<img src="${escapeHtml(src)}" alt="${escapeHtml(alt)}">`).join("");
 
 /**

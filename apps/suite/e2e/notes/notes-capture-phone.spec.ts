@@ -1,0 +1,200 @@
+// AUTHORED-BY Claude Opus 5.6
+// Quick capture as people do it on a phone: a photo, a shopping list, a word looked up.
+import { deflateSync } from "node:zlib";
+import type { Page } from "@playwright/test";
+import {
+  audit,
+  capture,
+  card,
+  expect,
+  noSidewaysScroll,
+  openNote,
+  searchBox,
+  test,
+} from "../fixtures/notes";
+
+/** A 2 by 2 red PNG, which every browser can draw. */
+function photo() {
+  const table = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+  const crc = (bytes: Buffer) => {
+    let c = 0xffffffff;
+    for (const byte of bytes) c = (table[(c ^ byte) & 255] as number) ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(type), data]);
+    const size = Buffer.alloc(4);
+    size.writeUInt32BE(data.length);
+    const sum = Buffer.alloc(4);
+    sum.writeUInt32BE(crc(body));
+    return Buffer.concat([size, body, sum]);
+  };
+  const head = Buffer.from([0, 0, 0, 2, 0, 0, 0, 2, 8, 2, 0, 0, 0]);
+  const row = [0, 200, 30, 30, 200, 30, 30];
+  return {
+    name: "photo.png",
+    mimeType: "image/png",
+    buffer: Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      chunk("IHDR", head),
+      chunk("IDAT", deflateSync(Buffer.from([...row, ...row]))),
+      chunk("IEND", Buffer.alloc(0)),
+    ]),
+  };
+}
+const drawn = (page: Page, where: string) =>
+  expect
+    .poll(() =>
+      page
+        .locator(where)
+        .first()
+        .evaluate((image: HTMLImageElement) => image.naturalWidth)
+        .catch(() => 0),
+    )
+    .toBeGreaterThan(0);
+
+test.describe("on a phone or tablet", () => {
+  test.use({ hasTouch: true, isMobile: true });
+
+  test("a photo goes straight into a new note, and into an open one", async ({ page }) => {
+    // Opening the camera is the phone's own doing: the page never asks for it.
+    await page.addInitScript(() => {
+      navigator.mediaDevices.getUserMedia = async () => {
+        throw new Error("Notes asked for the camera");
+      };
+    });
+    await page.goto("/notes");
+    const [chooser] = await Promise.all([
+      page.waitForEvent("filechooser"),
+      page.getByRole("button", { name: "Take a photo", exact: true }).tap(),
+    ]);
+    expect(await chooser.element().getAttribute("capture")).toBe("environment");
+    await chooser.setFiles(photo());
+    await drawn(page, ".notes-capture-images img");
+    await audit(page, "photo-capture");
+    await page.getByRole("textbox", { name: "Note title", exact: true }).fill("Parking spot");
+    await page.getByRole("textbox", { name: "Description of image 1" }).fill("Level 3, bay 12");
+    await page.getByRole("button", { name: "Close", exact: true }).tap();
+    await expect(card(page, "Parking spot")).toHaveAttribute("aria-busy", "false");
+    await page.reload();
+    await drawn(page, ".notes-card .notes-card-cover");
+    const dialog = await openNote(page, "Parking spot");
+    const [second] = await Promise.all([
+      page.waitForEvent("filechooser"),
+      dialog.getByRole("button", { name: "Take a photo", exact: true }).tap(),
+    ]);
+    expect(await second.element().getAttribute("capture")).toBe("environment");
+    await noSidewaysScroll(page, "open note");
+    await second.setFiles(photo());
+    await page.getByRole("textbox", { name: "Describe this image" }).fill("The lift");
+    await page.getByRole("button", { name: "Insert image", exact: true }).tap();
+    await expect(dialog.getByRole("img", { name: "The lift" })).toBeVisible();
+    await expect(dialog.getByRole("status").first()).toHaveText("Saved");
+    await page.reload();
+    await expect(page.getByRole("img", { name: "The lift" })).toBeVisible();
+  });
+});
+
+test("a photo taken without a connection waits on the device and goes with its note", async ({
+  page,
+  context,
+}) => {
+  await page.goto("/notes");
+  await expect(page.getByRole("heading", { name: "Notes you add appear here" })).toBeVisible();
+  await context.setOffline(true);
+  await page.getByLabel("Photo from the camera").setInputFiles(photo());
+  await drawn(page, ".notes-capture-images img");
+  await page.getByRole("textbox", { name: "Note title", exact: true }).fill("Trail sign");
+  await page.getByRole("textbox", { name: "Description of image 1" }).fill("Turn left");
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(card(page, "Trail sign")).toContainText("Saved on this device");
+  await expect(card(page, "Trail sign")).toContainText("1 picture");
+  await context.setOffline(false);
+  await expect(page.locator(".notes-device-chip")).toHaveCount(0);
+  await expect(card(page, "Trail sign")).toHaveAttribute("aria-busy", "false");
+  await page.reload();
+  await drawn(page, ".notes-card .notes-card-cover");
+  const dialog = await openNote(page, "Trail sign");
+  await expect(dialog.getByRole("img", { name: "Turn left" })).toHaveCount(1);
+  // Nothing of it stays behind on the device.
+  expect(
+    await page.evaluate(
+      () =>
+        new Promise((resolve, reject) => {
+          const wanted = indexedDB.databases();
+          void wanted.then((all) => {
+            const name = all.find((item) => item.name?.startsWith("suite.notes.pictures:"))?.name;
+            if (!name) return resolve(0);
+            const open = indexedDB.open(name);
+            open.onerror = () => reject(open.error);
+            open.onsuccess = () => {
+              const count = open.result.transaction("pictures").objectStore("pictures").count();
+              count.onsuccess = () => resolve(count.result);
+            };
+          });
+        }),
+    ),
+  ).toBe(0);
+});
+
+test("a list offers what was on earlier lists, in a new note and an open one", async ({ page }) => {
+  await page.goto("/notes");
+  await capture(page, "Last week", "[x] Oat milk\n[x] Olive oil\n[x] Bread");
+  await page.getByRole("button", { name: "New list", exact: true }).click();
+  const item = (index: number) =>
+    page.getByRole("textbox", { name: `List item ${index}`, exact: true });
+  await item(1).pressSequentially("ol");
+  const offered = page.locator(".notes-suggestions");
+  await expect(offered).toContainText("Olive oil");
+  await audit(page, "list-suggestions");
+  await offered.getByText("Olive oil", { exact: true }).click();
+  await expect(item(1)).toHaveValue("Olive oil");
+  await expect(item(2)).toBeFocused();
+  // Screen readers and the Tab key never meet the offers.
+  await expect(page.getByRole("button", { name: "Olive oil", exact: true })).toHaveCount(0);
+  await item(2).pressSequentially("oat");
+  await expect(offered).toContainText("Oat milk");
+  await offered.getByText("Hide", { exact: true }).click();
+  await item(2).pressSequentially(" mi");
+  await expect(offered).toHaveCount(0);
+  await page.getByRole("textbox", { name: "Note title", exact: true }).fill("This week");
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(card(page, "This week")).toHaveAttribute("aria-busy", "false");
+  const dialog = await openNote(page, "This week");
+  const body = dialog.getByRole("textbox", { name: "Note body", exact: true });
+  await body.getByText("oat mi", { exact: true }).click();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("bre");
+  await dialog.locator(".notes-suggestions").getByText("Bread", { exact: true }).click();
+  await expect(body.locator("li").last()).toHaveText("Bread");
+  await expect(dialog.getByRole("status").first()).toHaveText("Saved");
+  await page.reload();
+  await expect(body.locator("li").last()).toHaveText("Bread");
+});
+
+test("a search result opens at the words that were found", async ({ page }) => {
+  await page.goto("/notes");
+  const lines = Array.from({ length: 120 }, (_, index) => `Line ${index} of the minutes`);
+  lines[90] = "The lighthouse keeper called";
+  await capture(page, "Minutes", lines.join("\n"));
+  const box = await searchBox(page);
+  await box.fill("lighthouse");
+  await box.press("Enter");
+  await expect(page).toHaveURL(/\/notes\/search\?q=lighthouse/);
+  const dialog = await openNote(page, "Minutes");
+  const found = dialog.locator(".docs-find-active");
+  await expect(found).toHaveText("lighthouse");
+  await expect(found).toBeInViewport();
+  await audit(page, "opened-at-word");
+  // Opened from the list instead, the note starts at its beginning.
+  await page.keyboard.press("Escape");
+  await page.goto("/notes");
+  await openNote(page, "Minutes");
+  await expect(found).toHaveCount(0);
+  await expect(dialog.getByText("Line 0 of the minutes")).toBeInViewport();
+});
