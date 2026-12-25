@@ -38,8 +38,8 @@ export interface WacViewOptions {
   /** Asks, without credentials, what the folders above the pod give everyone. */
   publicFetch?: Fetch | undefined;
   /**
-   * A number that is another one after each write to the pod that did not go through this view.
-   * Folder rules read before it changed are not used again.
+   * A number that is another one after each write to the pod that did not go through this view, and
+   * after each notice of a change. Folder rules read before it changed are not used again.
    */
   changes?: (() => number) | undefined;
 }
@@ -158,8 +158,7 @@ async function unnamed(turtle: string): Promise<string> {
  * `folder/.acr` appears as `folder/.acl`, in the `Link` header and as an address:
  * - Reading it gives the COMPLETE access to the resource: its own rules and, because ACP adds
  *   rules up, those every folder above passes down. It is 404 while the resource has no document
- *   of its own, as in WAC. Its ETag changes with the folders' rules too, so another ETag
- *   means other access.
+ *   of its own, as in WAC. Its ETag also changes when what the folders pass on does.
  * - Writing it (conditionally, after reading it) replaces the resource's own rules. A document
  *   that takes away what a folder above gives is refused: ACP could not honour it.
  * - A reading may use folder rules read up to two seconds before, so a change made elsewhere shows
@@ -185,7 +184,10 @@ export function createWacView({
   /** What the folders passed on when a resource was last seen without rules of its own. */
   const absent = new Map<string, string>();
   /** What was last asked about the folders above, by folder. */
-  const recent = new Map<string, { since: number; before: number; answer: Promise<unknown> }>();
+  const recent = new Map<
+    string,
+    { since: number; at: number; before: number; answer: Promise<unknown> }
+  >();
   if (!new URL(root).pathname.endsWith("/")) throw new TypeError("A pod's address ends in a slash");
   let wac = false;
 
@@ -284,13 +286,13 @@ export function createWacView({
    */
   function shortly<T>(key: string, again: boolean, ask: () => Promise<T>): Promise<T> {
     const last = recent.get(key);
-    // The time of day also passes while the device sleeps. It can be set back, too.
-    const now = Date.now();
+    // The time of day also passes while the device sleeps, but it can be set back.
+    const [since, at] = [Date.now(), performance.now()];
     const before = changes();
-    const age = last ? now - last.since : RECENT_MS;
-    if (!again && last?.before === before && age >= 0 && age < RECENT_MS)
+    const isRecent = (age: number) => age >= 0 && age < RECENT_MS;
+    if (!again && last?.before === before && isRecent(since - last.since) && isRecent(at - last.at))
       return last.answer as Promise<T>;
-    const entry = { since: now, before, answer: ask() };
+    const entry = { since, at, before, answer: ask() };
     recent.set(key, entry);
     entry.answer.catch(() => {
       if (recent.get(key) === entry) recent.delete(key);

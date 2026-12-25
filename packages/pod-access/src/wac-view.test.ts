@@ -73,13 +73,16 @@ const publicFetch = vi.fn<typeof fetch>(async (input) => {
 });
 /** Moves the clock past the time for which a reading may use the folders' rules again. */
 let clock = 1_000_000;
+let running = 0;
 const later = () => {
   clock += 2_000;
+  running += 2_000;
 };
 const view = (root = ROOT) => createWacView({ fetch: server, root, publicFetch });
 
 beforeEach(() => {
   vi.spyOn(Date, "now").mockImplementation(() => clock);
+  vi.spyOn(performance, "now").mockImplementation(() => running);
   rules = new Map([
     [`${ROOT}.acr`, acr(ROOT, [owner, control("acp:PublicAgent", "acl:Read")], [owner])],
   ]);
@@ -729,6 +732,36 @@ describe("what the folders above give is asked once for readings close together"
     expect(await readers(http)).toBe(false);
     open();
     clock -= 60_000;
+    expect(await readers(http)).toBe(true);
+    rules.set(`${ROOT}.acr`, acr(ROOT, [owner], [owner]));
+    // An hour passed, but the clock says one second.
+    clock += 1_000;
+    running += 3_600_000;
+    expect(await readers(http)).toBe(false);
+  });
+
+  test("nor does a device that slept", async () => {
+    const http = view();
+    expect(await readers(http)).toBe(false);
+    open();
+    clock += 3_600_000;
+    expect(await readers(http)).toBe(true);
+  });
+
+  test("a check after a save never uses what was read while it was sent", async () => {
+    const http = view();
+    let save = () => {};
+    server.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          save = () => resolve(new Response(null, { status: 205 }));
+        }),
+    );
+    const saving = http(FILE, { method: "PUT", body: "content" });
+    expect(await readers(http)).toBe(false);
+    open();
+    save();
+    await saving;
     expect(await readers(http)).toBe(true);
   });
 

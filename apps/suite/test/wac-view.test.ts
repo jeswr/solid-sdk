@@ -59,8 +59,19 @@ describe("one view per transport and pod", () => {
     const before = asked();
     await look();
     expect(asked()).toBe(before);
-    const otherApp = coalesceReads(async () => new Response(null, { status: 205 }));
-    await otherApp(`${POD}.acr`, { method: "PUT", body: "" });
+    let end = () => {};
+    const otherApp = coalesceReads(
+      () =>
+        new Promise((resolve) => {
+          end = () => resolve(new Response(null, { status: 205 }));
+        }),
+    );
+    const writing = otherApp(`${POD}.acr`, { method: "PUT", body: "" });
+    // What is read while it is sent says nothing about access after it.
+    await look();
+    expect(asked()).toBe(before);
+    end();
+    await writing;
     await look();
     expect(asked()).toBe(before + 1);
   });
