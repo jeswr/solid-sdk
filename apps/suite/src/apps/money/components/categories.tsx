@@ -436,6 +436,7 @@ export function CategoriesScreen() {
                 <Input
                   id="mon-categories-field-0"
                   value={name}
+                  readOnly={money.saving}
                   onChange={(event) => setName(event.target.value)}
                   required
                 />
@@ -444,6 +445,7 @@ export function CategoriesScreen() {
             {dialog?.kind !== "delete" ? (
               <MoneySelect
                 label="Parent category"
+                disabled={money.saving}
                 value={parent}
                 onChange={setParent}
                 options={[
@@ -456,6 +458,7 @@ export function CategoriesScreen() {
             ) : (
               <MoneySelect
                 label="Move them to"
+                disabled={money.saving}
                 value={replacement}
                 onChange={setReplacement}
                 options={[
@@ -487,6 +490,7 @@ export function CategoriesScreen() {
                 <label className="mon-checkbox-label">
                   <input
                     type="checkbox"
+                    disabled={money.saving}
                     checked={counted}
                     onChange={(event) => setCounts(event.target.checked)}
                   />

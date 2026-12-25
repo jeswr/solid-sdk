@@ -310,6 +310,7 @@ export function RulesScreen() {
           >
             <MoneySelect
               label="When the description"
+              disabled={money.saving}
               value={draft.match}
               onChange={(match) => setDraft({ ...draft, match: match as RuleMatch })}
               options={Object.entries(MATCH_LABELS).map(([value, text]) => ({
@@ -321,6 +322,7 @@ export function RulesScreen() {
               Text
               <Input
                 id={valueId}
+                readOnly={money.saving}
                 value={draft.value}
                 maxLength={200}
                 onChange={(event) => setDraft({ ...draft, value: event.target.value })}
@@ -336,6 +338,7 @@ export function RulesScreen() {
             <CategorySelect
               drafts={drafts}
               label="File under"
+              disabled={money.saving}
               value={draft.category}
               onChange={(category) => setDraft({ ...draft, category })}
             />

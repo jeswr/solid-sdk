@@ -420,6 +420,7 @@ export function LedgerScreen({ accountId }: { accountId: string }) {
             Account name
             <Input
               id="mon-account-name"
+              readOnly={money.saving}
               value={name}
               onChange={(event) => setName(event.target.value)}
               required

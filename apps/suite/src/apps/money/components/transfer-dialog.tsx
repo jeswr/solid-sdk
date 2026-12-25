@@ -249,6 +249,7 @@ function TransferForm({
         Amount ({from?.currency ?? debit.currency})
         <Input
           id={`${id}-amount`}
+          readOnly={isSubmitting}
           aria-describedby={errorId}
           aria-invalid={Boolean(errors.amount)}
           inputMode="decimal"
@@ -259,7 +260,7 @@ function TransferForm({
       <MoneySelect
         label="From account"
         value={watch("from")}
-        disabled={fixed.from}
+        disabled={fixed.from || isSubmitting}
         onChange={(value) => {
           setValue("from", value);
           const next = accounts.find((account) => account.id === value);
@@ -278,17 +279,23 @@ function TransferForm({
         label="To account"
         placeholder="Choose an account"
         value={watch("to")}
-        disabled={fixed.to}
+        disabled={fixed.to || isSubmitting}
         onChange={(value) => setValue("to", value, { shouldValidate: Boolean(errors.to) })}
         options={targets.map((account) => ({ value: account.id, label: account.label }))}
       />
       <label htmlFor={`${id}-date`}>
         Date
-        <Input id={`${id}-date`} aria-describedby={errorId} type="date" {...register("date")} />
+        <Input
+          id={`${id}-date`}
+          aria-describedby={errorId}
+          readOnly={isSubmitting}
+          type="date"
+          {...register("date")}
+        />
       </label>
       <label htmlFor={`${id}-note`}>
         Note (optional)
-        <Input id={`${id}-note`} {...register("note")} />
+        <Input id={`${id}-note`} readOnly={isSubmitting} {...register("note")} />
       </label>
       {hints.map((hint) => (
         <p key={hint} className="mon-hint">

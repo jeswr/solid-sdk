@@ -35,7 +35,11 @@ import {
 import { loadBudgetHistory, saveBudgetAssignments } from "../src/apps/money/lib/data/budget";
 import { reparent, saveCategories } from "../src/apps/money/lib/data/categories";
 import { provision, storeOf } from "../src/apps/money/lib/data/container";
-import { addTransaction, updateTransaction } from "../src/apps/money/lib/data/ledger";
+import {
+  addTransaction,
+  createTransfer,
+  updateTransaction,
+} from "../src/apps/money/lib/data/ledger";
 import { MERGE_STOPPED } from "../src/apps/money/lib/data/merge-category";
 import { saveRules } from "../src/apps/money/lib/data/rules";
 import { MoneyProvider, useMoney } from "../src/apps/money/state/money-context";
@@ -2126,4 +2130,81 @@ it("locks a held expense until the write finishes, then returns focus to a fresh
   await waitFor(() => expect(document.activeElement).toBe(amount));
   expect(amount.value).toBe("");
   expect(amount.readOnly || amount.matches(":disabled")).toBe(false);
+});
+it.each([
+  ["category", "Add category", "Category name", "Create category"],
+  ["rename", "Rename account", "Account name", "Save name"],
+  ["rule", "Add rule", "Text", "Save rule"],
+] as const)("a slow %s save cannot swallow new typing", async (kind, start, label, save) => {
+  const f = await open((id) =>
+    kind === "rename" ? (
+      <LedgerScreen accountId={id} />
+    ) : kind === "rule" ? (
+      <RulesScreen />
+    ) : (
+      <CategoriesScreen />
+    ),
+  );
+  fireEvent.click(screen.getAllByRole("button", { name: start })[0] as HTMLElement);
+  const field = screen.getByLabelText<HTMLInputElement>(label);
+  fireEvent.change(field, { target: { value: "Travel" } });
+  if (kind === "rule") await pick("File under", "Coffee");
+  const pod = held(f.session);
+  pod.hold();
+  press(save);
+  await waitFor(() => expect(pod.held()).toBeGreaterThan(0));
+  try {
+    expect(field.readOnly).toBe(true);
+    for (const select of within(screen.getByRole("dialog")).queryAllByRole("combobox"))
+      expect(select.matches(":disabled")).toBe(true);
+  } finally {
+    pod.release();
+  }
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await settled();
+  if (kind === "rename") expect(state.accounts[0]?.label).toBe("Travel");
+  else if (kind === "rule") expect(state.rules[0]?.value).toBe("Travel");
+  else expect(state.categories.some(({ label }) => label === "Travel")).toBe(true);
+});
+
+it("a slow transfer save cannot swallow a new amount or note", async () => {
+  const f = await open(() => <TransactionsScreen />);
+  await act(async () => {
+    await createAccount(f.session, "backup", {
+      name: "Backup",
+      type: "savings",
+      currency: "GBP",
+      openingBalance: "0",
+      date: "2026-01-01",
+    });
+    await state.refresh();
+  });
+  const from = state.accounts.find((a) => a.id === f.account.id);
+  const to = state.accounts.find((a) => a.label === "Backup");
+  if (!from || !to) throw new Error("Test accounts are missing");
+  await act(async () => {
+    await createTransfer(f.session, "move", from, to, TODAY, "25");
+    await state.refresh();
+  });
+  press(/^Main to Backup/);
+  const sheet = screen.getByRole("dialog", { name: "Edit transfer" });
+  fireEvent.change(within(sheet).getByLabelText("Note (optional)"), {
+    target: { value: "Tickets" },
+  });
+  const pod = held(f.session);
+  pod.hold();
+  press("Save changes", sheet);
+  await waitFor(() => expect(pod.held()).toBeGreaterThan(0));
+  try {
+    for (const label of ["Amount (GBP)", "Date", "Note (optional)"])
+      expect(within(sheet).getByLabelText<HTMLInputElement>(label).readOnly).toBe(true);
+    for (const account of within(sheet).getAllByRole("combobox"))
+      expect(account.matches(":disabled")).toBe(true);
+  } finally {
+    pod.release();
+  }
+  await waitFor(() => expect(sheet.isConnected).toBe(false));
+  await settled();
+  expect(state.transactions).toHaveLength(2);
+  expect(state.transactions.every((row) => row.description.includes("Tickets"))).toBe(true);
 });
