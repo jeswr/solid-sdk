@@ -7,7 +7,7 @@ const viewer = (page: Page, name: string) => page.getByRole("dialog", { name, ex
 const picture = (page: Page) =>
   page.locator('.pho-slide-photo img[alt^="Cat on the bed (edited)"]');
 
-async function open(page: Page) {
+async function open(page: Page, turned = false) {
   await seedDemoSession(page);
   await page.goto("/photos");
   await expect(page.locator(".pho-page .pho-grid")).toHaveAttribute("data-count", "30", {
@@ -16,6 +16,14 @@ async function open(page: Page) {
   await page.locator('a[data-photo-ref][aria-label^="Open Cat on the bed"]').click();
   await expect(viewer(page, "Cat on the bed")).toBeVisible();
   await page.mouse.move(200, 200);
+  if (turned) {
+    await page.getByRole("button", { name: "More actions", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Rotate", exact: true }).click();
+    await expect(page.locator('.pho-slide-photo img[alt^="Cat on the bed"]')).toHaveAttribute(
+      "data-turn",
+      "90",
+    );
+  }
   await page.getByRole("button", { name: "More actions", exact: true }).click();
   await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
   await expect(editor(page).getByRole("img")).toBeVisible();
@@ -97,21 +105,122 @@ test("the crop follows the pointer and the arrow keys, and leaving asks first", 
   await expect(viewer(page, "Cat on the bed")).toBeVisible();
 });
 
-test("a turned photo is saved the way it is seen", async ({ page }) => {
-  await open(page);
+/** The colours of a picture in a few large squares, one after the other. */
+const squares = (source: HTMLCanvasElement | HTMLImageElement) => {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 8;
+  const context = canvas.getContext("2d") as CanvasRenderingContext2D;
+  context.imageSmoothingQuality = "high";
+  context.drawImage(source, 0, 0, 8, 8);
+  return [...context.getImageData(0, 0, 8, 8).data];
+};
+const difference = (one: number[], other: number[]) =>
+  one.reduce((sum, value, at) => sum + Math.abs(value - (other[at] as number)), 0) / one.length;
+
+test("a photo turned before, mirrored and straightened is saved the way it is seen", async ({
+  page,
+}) => {
+  await open(page, true);
   const dialog = editor(page);
-  const box = await dialog.getByRole("img").boundingBox();
-  if (!box) throw new Error("The photo isn't shown");
+  const image = dialog.locator("canvas");
+  const first = await image.evaluate(squares);
+  await dialog.getByRole("button", { name: "Mirror", exact: true }).click();
   await dialog.getByRole("button", { name: "Turn right", exact: true }).click();
-  await dialog.getByRole("slider", { name: "Straighten", exact: true }).fill("5");
+  await dialog.getByRole("slider", { name: "Straighten", exact: true }).fill("9");
   await expect
-    .poll(async () => {
-      const now = await dialog.getByRole("img").boundingBox();
-      return now ? now.width / now.height : 0;
-    })
-    .toBeCloseTo(box.height / box.width, 1);
+    .poll(async () => difference(first, await image.evaluate(squares)))
+    .toBeGreaterThan(8);
+  const seen = await image.evaluate(squares);
   await dialog.getByRole("button", { name: "Save copy", exact: true }).click();
   await expect(viewer(page, "Cat on the bed (edited)")).toBeVisible();
-  const [width, height] = await pixels(page);
-  expect(width / height).toBeCloseTo(box.height / box.width, 1);
+  await pixels(page);
+  expect(difference(seen, await picture(page).evaluate(squares))).toBeLessThan(4);
+  // Back leaves the copy, not a step in the editor.
+  await page.goBack();
+  await expect(page.locator(".pho-page .pho-grid")).toHaveAttribute("data-count", "31");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
+// Each try used to make a new photo, also when only the answer to the first one was lost.
+test("saving again after the connection went makes one copy", async ({ page }) => {
+  await page.addInitScript(() => {
+    type Pod = { fetch: typeof fetch };
+    let pod: Pod | undefined;
+    Object.defineProperty(window, "__suiteDemoPod", {
+      configurable: true,
+      get: () => pod,
+      set: (value: Pod | undefined) => {
+        pod = value;
+        if (!value) return;
+        const answer = value.fetch.bind(value);
+        value.fetch = async (input, init) => {
+          if (sessionStorage.getItem("gone") === "yes") throw new TypeError("Failed to fetch");
+          const response = await answer(input, init);
+          const url = input instanceof Request ? input.url : String(input);
+          const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+          if (
+            sessionStorage.getItem("gone") === "soon" &&
+            method === "PUT" &&
+            url.includes("/photos/items/")
+          ) {
+            sessionStorage.setItem("gone", "yes");
+            throw new TypeError("Failed to fetch");
+          }
+          return response;
+        };
+      },
+    });
+  });
+  await open(page);
+  const dialog = editor(page);
+  const save = dialog.getByRole("button", { name: "Save copy", exact: true });
+  await dialog.getByRole("radio", { name: "Square", exact: true }).check();
+  await page.evaluate(() => sessionStorage.setItem("gone", "soon"));
+  await save.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText(/^Couldn't save this change/)).toBeVisible();
+  await expect(save).toBeFocused();
+  await expect(dialog.getByRole("radio", { name: "Square", exact: true })).toBeChecked();
+  await page.evaluate(() => sessionStorage.removeItem("gone"));
+  await page.keyboard.press("Enter");
+  await expect(viewer(page, "Cat on the bed (edited)")).toBeVisible();
+  await page.goto("/photos");
+  await expect(page.locator(".pho-page .pho-grid")).toHaveAttribute("data-count", "31", {
+    timeout: 30_000,
+  });
+});
+
+test("Back asks before it leaves a changed photo, and arrow keys change a square", async ({
+  page,
+}) => {
+  await open(page);
+  const dialog = editor(page);
+  await dialog.getByRole("radio", { name: "Square", exact: true }).check();
+  const crop = dialog.locator(".pho-edit-crop");
+  const before = await crop.boundingBox();
+  await dialog.getByRole("button", { name: /^Bottom right corner/ }).focus();
+  await page.keyboard.press("Shift+ArrowLeft");
+  const after = await crop.boundingBox();
+  expect(after?.width).toBeLessThan((before?.width ?? 0) - 10);
+  expect(after?.width).toBeCloseTo(after?.height ?? 0, -1);
+  await page.goBack();
+  const question = page.getByRole("dialog", { name: "Leave without saving?", exact: true });
+  await expect(question).toBeVisible();
+  await question.getByRole("button", { name: "Leave", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(viewer(page, "Cat on the bed")).toBeVisible();
+});
+
+test("the photo and every control can be reached in a very small window", async ({ page }) => {
+  await open(page);
+  await page.setViewportSize({ width: 320, height: 256 });
+  const dialog = editor(page);
+  await expect
+    .poll(async () => (await dialog.locator("canvas").boundingBox())?.width)
+    .toBeGreaterThan(100);
+  for (const name of ["Straighten", "Colour"]) {
+    const slider = dialog.getByRole("slider", { name, exact: true });
+    await slider.scrollIntoViewIfNeeded();
+    await expect(slider).toBeInViewport();
+  }
 });

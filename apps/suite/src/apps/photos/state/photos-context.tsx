@@ -71,7 +71,7 @@ import {
   type TrashedPhoto,
   trashPhoto,
 } from "../lib/data/trash";
-import { type UploadResult, uploadFiles } from "../lib/data/upload";
+import { type UploadFile, type UploadResult, uploadFiles } from "../lib/data/upload";
 import { takenAt } from "../lib/library/dates";
 import { type Edit, editedName } from "../lib/library/edit";
 import { quarterTurn } from "../lib/library/turn";
@@ -118,6 +118,12 @@ const withArrived = (photos: LibraryPhoto[], arrived: readonly LibraryPhoto[]) =
   const more = arrived.filter(({ ref }) => !there.has(ref));
   return more.length ? orderLibrary([...photos, ...more]) : photos;
 };
+
+/** An edited photo that isn't in the library yet. */
+export interface NewCopy {
+  readonly id: string;
+  readonly file: UploadFile;
+}
 
 const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
 const deletedMessage = (photos: readonly Pick<LibraryPhoto, "name">[]) =>
@@ -981,53 +987,58 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
     },
     [io, run, editAlbum, newAlbum, refresh, verifyDestination, confirmWrite],
   );
-  /** Saves an edited photo beside the original, which stays as it is. Resolves with the new one. */
-  const saveCopy = useCallback(
-    async (
-      photo: LibraryPhoto,
-      image: ImageBitmap,
-      edit: Edit,
-      type: string,
-    ): Promise<LibraryPhoto | undefined> => {
-      const id = crypto.randomUUID();
+  /** An edited photo as a new file, with what the library knows about the original. */
+  const makeCopy = useCallback(
+    async (photo: LibraryPhoto, image: ImageBitmap, edit: Edit, type: string): Promise<NewCopy> => {
       const taken = takenAt(photo);
+      return {
+        id: crypto.randomUUID(),
+        file: {
+          name: editedName(photo.name, type),
+          original: await editedCopy(image, edit, type),
+          metadata: {
+            // Its own file holds no date, and the copy belongs beside the original.
+            ...(taken ? { dateTimeOriginal: `${taken}Z` } : {}),
+            ...(photo.exif.location ? { location: photo.exif.location } : {}),
+            ...(photo.description ? { description: photo.description } : {}),
+          },
+        },
+      };
+    },
+    [],
+  );
+  /**
+   * Saves a copy in the library. Asking again with the same copy, after an answer that was lost,
+   * finds the one that was saved and makes no second one.
+   */
+  const saveCopy = useCallback(
+    async ({ id, file }: NewCopy): Promise<{ photo?: LibraryPhoto | undefined } | undefined> => {
+      let photo: LibraryPhoto | undefined;
       const saved = await run(
         (s) => s,
         async () => {
-          const [result] = await uploadFiles(
-            io,
-            [
-              {
-                name: editedName(photo.name),
-                original: await editedCopy(image, edit, type),
-                metadata: {
-                  // Its own file holds no date, and the copy belongs beside the original.
-                  ...(taken ? { dateTimeOriginal: `${taken}Z` } : {}),
-                  ...(photo.exif.location ? { location: photo.exif.location } : {}),
-                  ...(photo.description ? { description: photo.description } : {}),
-                },
-              },
-            ],
-            {
-              encoder: browserEncoder,
-              // Made here from pixels alone: it holds only the place that the library shows.
-              stripLocation: false,
-              verifyDestination,
-              confirmWrite,
-              now: new Date().toISOString(),
-              id: () => id,
-            },
-          );
+          const [result] = await uploadFiles(io, [file], {
+            encoder: browserEncoder,
+            // Made here from pixels alone: it holds only the place that the library shows.
+            stripLocation: false,
+            verifyDestination,
+            confirmWrite,
+            now: new Date().toISOString(),
+            id: () => id,
+          });
           if (!result?.ok) throw result?.error;
-          return (s) => s;
+          // Shown at once: the library may not be read again until later. It is saved either way.
+          const landed = await loadLibraryPhotos(io, result.url).catch(() => []);
+          photo = landed[0];
+          return (s) => ({ ...s, photos: withArrived(s.photos, landed) });
         },
       );
-      return saved
-        ? baseline.current.photos.find(({ ref }) => ref === `${io.root}items/${id}.ttl#it`)
-        : undefined;
+      return saved ? { photo } : undefined;
     },
     [io, run, verifyDestination, confirmWrite],
   );
+  /** What was kept to try this copy again is no longer needed. */
+  const forgetCopy = useCallback(({ id }: NewCopy) => void io.uploads.delete(id), [io]);
   // Progress is shown in the same place, so the message's time starts once that has ended.
   const said = !saving && !accessProgress && announcement;
   useEffect(() => {
@@ -1058,7 +1069,9 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
     purge,
     editPhoto,
     rotate,
+    makeCopy,
     saveCopy,
+    forgetCopy,
     access,
     accessProgress,
     uploads,

@@ -30,7 +30,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { decodeRef } from "@/lib/refs";
 import { matchRouteParams } from "@/lib/route-params";
 import { openedFrom, photoShown } from "../lib/browser/last-viewed";
@@ -114,7 +114,11 @@ export function LightboxScreen() {
     () => collectionPhotos(photos, albums, favourites, from, places),
     [photos, albums, favourites, from, places],
   );
-  const photo = photos.find((item) => item.ref === ref);
+  /** The photo in the editor stays there, also when it is deleted elsewhere meanwhile. */
+  const editing = useRef<LibraryPhoto>(undefined);
+  const photo =
+    photos.find((item) => item.ref === ref) ??
+    (editing.current?.ref === ref ? editing.current : undefined);
   if (deleted.current !== ref) deleted.current = undefined;
   if (photo)
     return (
@@ -124,6 +128,7 @@ export function LightboxScreen() {
         from={from}
         play={search.get("play") === "1"}
         onDelete={remove}
+        editing={editing}
       />
     );
   if (ref && isSharedLink(ref, "items", state.session.storageUrl))
@@ -163,12 +168,22 @@ export function LightboxScreen() {
     </div>
   );
 }
+/** Once the editor's place in the history has gone, so that Back from the copy leaves the viewer. */
+function afterLayer(run: () => void) {
+  const until = Date.now() + 1_000;
+  const look = () => {
+    if (window.history.state?.suiteLayer && Date.now() < until) setTimeout(look, 30);
+    else run();
+  };
+  setTimeout(look, 30);
+}
 function OwnPhoto({
   photo,
   photos,
   from,
   play,
   onDelete,
+  editing,
 }: {
   photo: LibraryPhoto;
   photos: readonly LibraryPhoto[];
@@ -176,6 +191,7 @@ function OwnPhoto({
   play: boolean;
   /** Deletes the photo as soon as another one, or the page, is shown. */
   onDelete: (photo: LibraryPhoto) => void;
+  editing: RefObject<LibraryPhoto | undefined>;
 }) {
   const state = usePhotos();
   const leave = useClose();
@@ -253,7 +269,12 @@ function OwnPhoto({
                 <Download size={16} aria-hidden="true" /> Download original
               </DropdownMenuItem>
               {!photo.readOnly && photo.kind !== "video" && (
-                <DropdownMenuItem onSelect={() => setDialog("edit")}>
+                <DropdownMenuItem
+                  onSelect={() => {
+                    editing.current = photo;
+                    setDialog("edit");
+                  }}
+                >
                   <SlidersHorizontal size={16} aria-hidden="true" /> Edit
                 </DropdownMenuItem>
               )}
@@ -301,11 +322,14 @@ function OwnPhoto({
       {dialog === "edit" && (
         <PhotoEditor
           photo={photo}
-          onClose={() => setDialog(undefined)}
+          onClose={() => {
+            editing.current = undefined;
+            setDialog(undefined);
+          }}
           onSaved={(copy) => {
             setDialog(undefined);
             toast("Saved as a copy. The original is unchanged.");
-            navigate(copy);
+            if (copy) afterLayer(() => navigate(copy));
           }}
         />
       )}

@@ -77,7 +77,9 @@ export function mirror(edit: Edit): Edit {
 }
 /** The largest crop with this shape (width by height, on the screen), around the same middle. */
 export function shapeCrop(frame: Size, shape: number, around: Crop = WHOLE): Crop {
-  const ratio = (shape * frame.height) / frame.width;
+  const exact = (shape * frame.height) / frame.width;
+  // The photo's own shape is the whole photo, whatever a division leaves over.
+  const ratio = Math.abs(exact - 1) < 1e-9 ? 1 : exact;
   const width = Math.min(1, ratio);
   const height = width / ratio;
   const left = clamp((around.left + around.right - width) / 2, 0, 1 - width);
@@ -114,7 +116,8 @@ export function resizeCrop(
   if (shape) {
     const ratio = (shape * frame.height) / frame.width;
     // Whichever way the corner was pulled further decides, as far as there is room for both.
-    width = Math.min(Math.max(width, height * ratio), roomX, roomY * ratio);
+    const wanted = Math.abs(x) >= Math.abs(y) * ratio ? width : height * ratio;
+    width = Math.min(wanted, roomX, roomY * ratio);
     height = width / ratio;
   }
   return {
@@ -200,8 +203,13 @@ export function applyLight(pixels: Uint8ClampedArray, light: Light): void {
     pixels[at + 2] = grey + (blue - grey) * colour;
   }
 }
-/** "Beach.jpg" as "Beach (edited).jpg"; a copy of a copy keeps the one mark. */
-export function editedName(name: string): string {
-  const [, stem = name, extension = ""] = /^(.+?)(\.[a-z0-9]{2,5})?$/i.exec(name) ?? [];
-  return stem.endsWith("(edited)") ? name : `${stem} (edited)${extension}`;
+/** An edited photo keeps being a PNG, which may have see-through parts; others become a JPEG. */
+export const editedType = (type: string) => (type === "image/png" ? type : "image/jpeg");
+
+/** "Beach.heic" as "Beach (edited).jpg"; a copy of a copy keeps the one mark. */
+export function editedName(name: string, type: string): string {
+  const known = /\.(?:jpe?g|png|webp|heic|heif|avif|tiff?|gif)$/i;
+  const stem = name.replace(known, "");
+  const extension = stem === name ? "" : editedType(type) === "image/png" ? ".png" : ".jpg";
+  return `${stem.endsWith("(edited)") ? stem : `${stem} (edited)`}${extension}`;
 }

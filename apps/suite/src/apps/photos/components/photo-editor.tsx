@@ -8,16 +8,19 @@ import {
   DialogTitle,
   ErrorState,
   IconButton,
+  toast,
 } from "@jeswr/suite-ui";
 import { FlipHorizontal2, RotateCcw, RotateCw } from "lucide-react";
 import {
   type KeyboardEvent,
   type PointerEvent as ReactPointerEvent,
+  type RefObject,
   useCallback,
   useEffect,
   useRef,
   useState,
 } from "react";
+import { useBackLayer } from "@/shell/lib/back-layer";
 import { fileOrientation } from "../lib/browser/file-orientation";
 import { mediaCache } from "../lib/browser/media-cache";
 import type { LibraryPhoto } from "../lib/data/library";
@@ -39,7 +42,7 @@ import {
   WHOLE,
 } from "../lib/library/edit";
 import { turnFrom } from "../lib/library/turn";
-import { usePhotos } from "../state/photos-context";
+import { type NewCopy, usePhotos } from "../state/photos-context";
 import { ConfirmDialog } from "./album-dialogs";
 import { useDialogFocus } from "./dialog-focus";
 
@@ -66,7 +69,7 @@ const ARROWS: Record<string, readonly [number, number]> = {
 const signed = (value: number) => (value > 0 ? `+${value}` : String(value).replace("-", "−"));
 
 /** The original as the library shows it: decoded, with the turns that were made since. */
-function useOriginal(photo: LibraryPhoto, attempt: number) {
+function useOriginal(photo: LibraryPhoto, attempt: number, inUse: RefObject<boolean>) {
   const { session } = usePhotos();
   const [original, setOriginal] = useState<{ image: ImageBitmap; type: string; turns: number }>();
   const [failed, setFailed] = useState<"network" | "format">();
@@ -98,7 +101,9 @@ function useOriginal(photo: LibraryPhoto, attempt: number) {
     return () => {
       live = false;
       held.release();
-      image?.close();
+      setOriginal(undefined);
+      // A copy that is still being made from it needs it; then it goes when nothing uses it.
+      if (!inUse.current) image?.close();
     };
   }, [session, photo.contentUrl, stored, attempt]);
   return { original, failed };
@@ -143,18 +148,29 @@ function Slide({
 
 /** Crop, turn, straighten and light one photo. The original stays; the result is a new photo. */
 export function PhotoEditor({
-  photo,
+  photo: opened,
   onClose,
   onSaved,
 }: {
   photo: LibraryPhoto;
   onClose: () => void;
-  onSaved: (copy: LibraryPhoto) => void;
+  /** Without the photo when it was saved, and couldn't be read back yet. */
+  onSaved: (copy: LibraryPhoto | undefined) => void;
 }) {
-  const { saveCopy } = usePhotos();
+  const { makeCopy, saveCopy, forgetCopy } = usePhotos();
+  // As it was when the editor opened: a change made elsewhere doesn't disturb the work here.
+  const [photo] = useState(opened);
   const focus = useDialogFocus();
   const [attempt, setAttempt] = useState(0);
-  const { original, failed } = useOriginal(photo, attempt);
+  const inUse = useRef(false);
+  /** The copy that couldn't be saved, for as long as nothing else is changed. */
+  const made = useRef<{ edit: Edit; copy: NewCopy }>(undefined);
+  const forget = useCallback(() => {
+    if (made.current) forgetCopy(made.current.copy);
+    made.current = undefined;
+  }, [forgetCopy]);
+  useEffect(() => forget, [forget]);
+  const { original, failed } = useOriginal(photo, attempt, inUse);
   const [edit, setEdit] = useState<Edit>(UNEDITED);
   const [shape, setShape] = useState<Shape>("Free");
   const [busy, setBusy] = useState(false);
@@ -249,12 +265,29 @@ export function PhotoEditor({
     else onClose();
   };
   async function save() {
-    if (!original) return;
+    if (!original || !changed || busy) return;
     setBusy(true);
-    const copy = await saveCopy(photo, original.image, whole, original.type);
-    setBusy(false);
-    if (copy) onSaved(copy);
+    inUse.current = true;
+    try {
+      if (made.current?.edit !== edit) {
+        forget();
+        made.current = {
+          edit,
+          copy: await makeCopy(photo, original.image, whole, original.type),
+        };
+      }
+      const saved = await saveCopy(made.current.copy);
+      if (!saved) return;
+      made.current = undefined;
+      onSaved(saved.photo);
+    } catch {
+      toast.error("This photo couldn't be made here. It may be too large for this device.");
+    } finally {
+      inUse.current = false;
+      setBusy(false);
+    }
   }
+  useBackLayer(true, leave);
   const { left, top, right, bottom } = edit.crop;
   const percent = (part: number) => `${part * 100}%`;
   const place = {
@@ -266,7 +299,16 @@ export function PhotoEditor({
   const kept = `${Math.round((right - left) * 100)}% of the width and ${Math.round((bottom - top) * 100)}% of the height`;
   return (
     <Dialog open onOpenChange={(open) => !open && leave()}>
-      <DialogContent className="pho-editor dark" showCloseButton={false} {...focus}>
+      <DialogContent
+        className="pho-editor dark"
+        showCloseButton={false}
+        {...focus}
+        onInteractOutside={(event) => {
+          // A message about the save is read and closed without leaving.
+          if ((event.target as Element | null)?.closest?.("[data-sonner-toaster]"))
+            event.preventDefault();
+        }}
+      >
         <header>
           <Button variant="ghost" disabled={busy} onClick={leave}>
             Cancel
@@ -277,7 +319,12 @@ export function PhotoEditor({
               {photo.name}. The original stays as it is; the result is saved as a new photo.
             </DialogDescription>
           </div>
-          <Button disabled={!changed || !original || busy} onClick={() => void save()}>
+          <Button
+            disabled={!changed || !original}
+            // Not switched off while it saves, so that the keyboard stays on it.
+            aria-disabled={busy}
+            onClick={() => void save()}
+          >
             {busy ? "Saving…" : "Save copy"}
           </Button>
         </header>
@@ -330,6 +377,9 @@ export function PhotoEditor({
             )}
           </div>
         </div>
+        <p role="status" className="sr-only">
+          {edit.crop !== WHOLE && kept}
+        </p>
         <fieldset className="pho-edit-tools" disabled={!original || busy}>
           <legend className="sr-only">Changes</legend>
           <div className="pho-edit-row">

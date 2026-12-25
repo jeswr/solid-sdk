@@ -718,6 +718,11 @@ test("sharing an album opens its photos too, and removing the person closes them
   await expect(page.getByText("Shared with 1 person")).toBeVisible();
   await expect(page.locator(".pho-save-status")).not.toContainText("Updating who can open");
   await capture(page, info, "shared-album");
+  // The list of albums says so too.
+  const card = page.getByRole("link", { name: /^Ghent trip/ });
+  await page.goto("/photos/albums");
+  await expect(card).toContainText("Shared with 1 person");
+  await card.click();
   // A photo in the album is now open to Carol, and one outside it is not.
   await opens(page).first().click();
   await page.getByRole("button", { name: "Share", exact: true }).click();
@@ -737,6 +742,9 @@ test("sharing an album opens its photos too, and removing the person closes them
   await page.getByRole("button", { name: "Share", exact: true }).click();
   await expect(dialog.getByText("Alice Wilder (you)")).toBeVisible();
   await expect(dialog.getByRole("listitem", { name: CAROL_SHOWN })).toHaveCount(0);
+  await page.goto("/photos/albums");
+  await expect(card).toBeVisible();
+  await expect(card).not.toContainText("Shared");
 });
 
 test("deleting a shared album asks first and closes its photos to the person", async ({ page }) => {

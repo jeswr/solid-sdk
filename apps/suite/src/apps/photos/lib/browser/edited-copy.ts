@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
-import { applyLight, drawMatrix, type Edit, outputSize } from "../library/edit";
+import { applyLight, drawMatrix, type Edit, editedType, outputSize } from "../library/edit";
 import { encodeCanvas } from "./encode-canvas";
 
 /** Rows of pixels changed at a time, so that a large photo isn't held in memory twice. */
@@ -23,8 +23,7 @@ export async function editedCopy(photo: ImageBitmap, edit: Edit, type: string): 
       applyLight(part.data, edit.light);
       context.putImageData(part, 0, top);
     }
-  // Only a PNG may have see-through parts to keep.
-  const wanted = type === "image/png" ? type : "image/jpeg";
+  const wanted = editedType(type);
   if (wanted === "image/jpeg") {
     context.globalCompositeOperation = "destination-over";
     context.fillStyle = "white";

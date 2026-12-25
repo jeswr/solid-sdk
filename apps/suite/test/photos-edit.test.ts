@@ -129,6 +129,20 @@ describe("cropping", () => {
     const square = shapeCrop(PHOTO, 1);
     const smaller = resizeCrop(square, "bottom-right", -0.25, -0.25, PHOTO, 1);
     expect((smaller.right - smaller.left) * 400).toBeCloseTo((smaller.bottom - smaller.top) * 200);
+    // One way alone is enough, as with an arrow key or a pull straight in.
+    expect(resizeCrop(square, "bottom-right", -0.25, 0, PHOTO, 1)).toEqual({
+      left: 0.25,
+      top: 0,
+      right: 0.5,
+      bottom: 0.5,
+    });
+    expect(resizeCrop(square, "top-left", 0, 0.5, PHOTO, 1)).toEqual({
+      left: 0.5,
+      top: 0.5,
+      right: 0.75,
+      bottom: 1,
+    });
+    expect(shapeCrop({ width: 1023, height: 681 }, 1023 / 681)).toEqual(WHOLE);
     // Down has no more room, so it can't grow to the right either.
     expect(resizeCrop(square, "bottom-right", 0.25, 0, PHOTO, 1)).toEqual(square);
   });
@@ -166,8 +180,9 @@ describe("light", () => {
 });
 
 it("names the copy after the photo", () => {
-  expect(editedName("Beach.jpg")).toBe("Beach (edited).jpg");
-  expect(editedName("Cat on the bed")).toBe("Cat on the bed (edited)");
-  expect(editedName("Beach (edited).jpg")).toBe("Beach (edited).jpg");
-  expect(editedName("")).toBe(" (edited)");
+  expect(editedName("Beach.jpg", "image/jpeg")).toBe("Beach (edited).jpg");
+  expect(editedName("Beach.heic", "image/heic")).toBe("Beach (edited).jpg");
+  expect(editedName("Plan.PNG", "image/png")).toBe("Plan (edited).png");
+  expect(editedName("Cat on the bed", "image/webp")).toBe("Cat on the bed (edited)");
+  expect(editedName("Beach (edited).jpg", "image/jpeg")).toBe("Beach (edited).jpg");
 });
