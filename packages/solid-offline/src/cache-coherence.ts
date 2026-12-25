@@ -50,7 +50,7 @@ import {
   type ResponseLike,
 } from './cache-policy.js';
 import { nextPages } from './listing-pages.js';
-import type { MetadataStore } from './metadata-store.js';
+import { type MetadataStore, responseBytes, type Superseded } from './metadata-store.js';
 import type { ByteCache } from './swr.js';
 import type { CacheMetadata } from './types.js';
 
@@ -70,7 +70,15 @@ export interface CoherenceByteCache {
   put(request: Request, response: Response): Promise<void>;
   delete(request: Request, options?: CacheQueryOptions): Promise<boolean>;
   /** IndexedDB stores can commit both halves together after buffering. */
-  replace?(request: Request, response: Response, record: CacheMetadata): Promise<void>;
+  replace?(
+    request: Request,
+    response: Response,
+    record: CacheMetadata,
+    superseded?: Superseded,
+    asked?: number,
+  ): Promise<void>;
+  /** They can also drop both halves together. */
+  drop?: MetadataStore['drop'];
 }
 
 /** Response headers as they may be kept on the device: no credentials, and none of our own. */
@@ -132,35 +140,117 @@ export function metadataFromResponse(
 }
 
 /**
- * Write a response's bytes to the byte cache under the CANONICAL `(url, varyKey)`
- * key, UN-mutated (a clone, so the caller still gets a live body). Reads pass
- * `ignoreVary` so the stored `Vary` can't re-apply header matching; the
- * response's own metadata (`url`/`redirected`/`type`) is preserved.
+ * Make a cacheable answer the device's copy of its resource, in the place of the old cursor chain
+ * and, with `variants`, of every other variant. Nothing is dropped until the whole body is here:
+ * an app that is closed, or loses its network, half way through an update keeps the copy it had.
+ * An answer that can't be kept, being too large or the device full, still ends the old copies,
+ * which it has shown to be outdated. One `asked` for before the resource was refused, deleted or
+ * replaced changes nothing.
  *
- * Caller writes the matching metadata row (the two halves stay 1:1 by contract).
+ * The bytes go under the CANONICAL `(url, varyKey)` key with the response's own headers, less
+ * credentials; reads pass `ignoreVary` so the stored `Vary` can't re-apply header matching. The
+ * caller's response stays readable.
  */
-export async function putCanonicalBytes(
-  cache: CoherenceByteCache,
+export async function replaceCopies(
   rl: RequestLike,
   response: Response,
-  metadata?: { store: MetadataStore; record: CacheMetadata },
+  record: CacheMetadata,
+  deps: {
+    cache: CoherenceByteCache & ByteCache;
+    meta: MetadataStore;
+    beforeChange?(url: string): void;
+  },
+  { asked, variants }: { asked: number; variants: boolean },
+  isWithinStorage?: (url: string) => boolean,
 ): Promise<void> {
-  const varyKey = computeVaryKey(rl, resLike(response));
+  const { cache, meta } = deps;
   const copy = response.clone();
-  const headers = storedHeaders(copy.headers);
-  const key = keyRequest(rl.url, varyKey);
-  const safe = new Response(copy.body, {
-    status: copy.status,
-    statusText: copy.statusText,
-    headers,
-  });
-  if (metadata && cache.replace) {
-    await cache.replace(key, safe, metadata.record);
-  } else {
-    // Retain the Cache API seam for consumers with a separate byte store.
-    await cache.put(key, safe);
-    if (metadata) await metadata.store.put(metadata.record);
+  const stale = () => meta.overtaken(record, asked);
+  let arrived = false;
+  try {
+    const body = await responseBytes(copy);
+    arrived = true;
+    if (await stale()) return;
+    // An answer for one variant voids older ones for that variant only. Before the rows are read,
+    // so that one already being written is among them.
+    await meta.writing(variants ? rl.url : record.key, asked);
+    const rows = await meta.getByUrl(rl.url);
+    const pages = await listingPages(rl.url, rows, deps, isWithinStorage);
+    for (const page of pages) {
+      deps.beforeChange?.(page.url);
+      await meta.dropping(page.url);
+    }
+    const old = [...(variants ? rows : []), ...pages.flatMap((page) => page.records)];
+    // Their canonical key as well, whose bytes may have been left without their metadata.
+    const swept = [...(variants ? [rl.url] : []), ...pages.map((page) => page.url)];
+    const superseded: Superseded = {
+      bytes: [
+        ...old.map((row) => keyRequest(row.url, row.varyKey)),
+        ...swept.map((url) => keyRequest(url, CANONICAL_TURTLE_VARY_KEY)),
+      ],
+      rows: old.map((row) => row.key),
+    };
+    const key = keyRequest(rl.url, record.varyKey);
+    const kept = new Response(copy.body && body, {
+      status: copy.status,
+      statusText: copy.statusText,
+      headers: storedHeaders(copy.headers),
+    });
+    if (cache.replace) return await cache.replace(key, kept, record, superseded, asked);
+    // Consumers with a separate byte store, such as the Cache API, can't do it in one step: the
+    // new copy is there before the old ones go.
+    await cache.put(key, kept);
+    await meta.put(record);
+    for (const each of superseded.bytes)
+      if (each.url !== key.url) await cache.delete(each, IGNORE_VARY).catch(() => false);
+    for (const row of superseded.rows) if (row !== record.key) await meta.delete(row);
+  } catch (error) {
+    // Where the session ended or the resource changed, the same fence stops this as well.
+    if (variants && (arrived || error instanceof RangeError) && !(await stale().catch(() => true)))
+      await dropCopies(rl.url, deps, isWithinStorage).catch(() => {});
+    throw error;
   }
+}
+
+/** Drop every variant of a resource, and its cursor chain: refused, gone or not to be kept. */
+export async function dropCopies(
+  url: string,
+  deps: { cache: ByteCache; meta: MetadataStore; beforeChange?(url: string): void },
+  isWithinStorage?: (url: string) => boolean,
+  which: (record: CacheMetadata) => boolean = () => true,
+): Promise<void> {
+  // First: an older answer may be about to be written. One already being written is among the
+  // rows read after this.
+  await deps.meta.dropping(url);
+  const records = (await deps.meta.getByUrl(url)).filter(which);
+  // The old pagination links stay until every page they lead to is gone.
+  for (const page of await listingPages(url, records, deps, isWithinStorage)) {
+    deps.beforeChange?.(page.url);
+    await deps.meta.dropping(page.url);
+    await dropRecords(page.url, () => true, deps);
+  }
+  await dropRecords(url, which, deps);
+}
+
+async function dropRecords(
+  url: string,
+  which: (record: CacheMetadata) => boolean,
+  { cache, meta }: { cache: CoherenceByteCache; meta: MetadataStore },
+): Promise<void> {
+  if (cache.drop)
+    return cache.drop(
+      url,
+      which,
+      (record) => keyRequest(url, record.varyKey).url,
+      keyRequest(url, CANONICAL_TURTLE_VARY_KEY).url,
+    );
+  const records = (await meta.getByUrl(url)).filter(which);
+  await deleteVariantBytes(
+    cache,
+    url,
+    records.map((record) => record.varyKey),
+  );
+  for (const record of records) await meta.delete(record.key);
 }
 
 /**
@@ -187,20 +277,18 @@ export async function deleteVariantBytes(
   }
 }
 
-/** Evict the old cursor chain before replacing or purging its pagination metadata. */
-export async function evictListingPages(
+/** The later pages that a listing's kept copies lead to, with what is kept of each. */
+async function listingPages(
   container: string,
   records: CacheMetadata[],
-  deps: { cache: ByteCache; meta: MetadataStore; beforeChange?(url: string): void },
-  // SWR has no StorageClient; keep its local eviction within the listing's origin.
+  deps: { cache: ByteCache; meta: MetadataStore },
+  // SWR has no StorageClient; stay within the listing's origin.
   isWithinStorage: (url: string) => boolean = (url) =>
     URL.canParse(url) && new URL(url).origin === new URL(container).origin,
-): Promise<void> {
+): Promise<{ url: string; records: CacheMetadata[] }[]> {
   const pending = [{ url: container, records }];
   const seen = new Set([container]);
-  for (let index = 0; index < pending.length; index += 1) {
-    // `index` stays below `pending.length`, so the element exists.
-    const page = pending[index] as (typeof pending)[number];
+  for (const page of pending) {
     for (const record of page.records) {
       // Legacy records predate nextPages; their cached headers remain usable.
       const cached = record.nextPages
@@ -214,13 +302,6 @@ export async function evictListingPages(
       }
       void cached?.body?.cancel().catch(() => undefined);
     }
-    if (page.url === container) continue;
-    deps.beforeChange?.(page.url);
-    await deleteVariantBytes(
-      deps.cache,
-      page.url,
-      page.records.map((record) => record.varyKey),
-    );
-    for (const record of page.records) await deps.meta.delete(record.key);
   }
+  return pending.slice(1);
 }
