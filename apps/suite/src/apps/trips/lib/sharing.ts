@@ -187,13 +187,14 @@ export class TripSharingAdapter extends DependentSharingAdapter {
         noun: "Booking",
         mayWiden: async (url, { target, next, dependent }) => {
           if (!shown.has(url)) return false;
+          const item = records.get(url) as Reservation;
           if (
             [...target.people, ...next.people].some(({ role }) => role === "editor") &&
-            !addedHere.has(url) &&
+            !(addedHere.has(url) && added(item.id, trip.id)) &&
             !openToReaderOf(target, dependent)
           )
             return false;
-          await store.prepareBookingShare(records.get(url) as Reservation);
+          await store.prepareBookingShare(item);
           return true;
         },
       },

@@ -175,6 +175,15 @@ export function createTripsState(
   } = {},
 ) {
   let confirmed = initial;
+  /** A booking we created for this trip stays ours to share with it only for as long
+   * as it stays on it. Someone else may have put it back after it left. */
+  const addedHere = new Map<string, string>();
+  function confirm(snapshot: TripSnapshot) {
+    confirmed = snapshot;
+    for (const [id, on] of addedHere)
+      if (!confirmed.trips.some((trip) => trip.id === on && trip.reservations.includes(id)))
+        addedHere.delete(id);
+  }
   let pending: Pending[] = [];
   let view: TripsView = { ...initial, saving: 0 };
   let alive = true;
@@ -210,7 +219,7 @@ export function createTripsState(
    */
   async function reload(attempt: TripSnapshot = confirmed) {
     const before = confirmed;
-    confirmed = await store.load(before);
+    confirm(await store.load(before));
     noteVersions(before, attempt);
   }
   function noteVersions(
@@ -295,7 +304,7 @@ export function createTripsState(
     let settled = () => next.onSaved?.();
     let unsaved: Unsaved | undefined;
     try {
-      confirmed = await next.persist(confirmed);
+      confirm(await next.persist(confirmed));
     } catch (cause) {
       if (alive && unreachable(cause) && keepUnsent?.(confirmed, view)) {
         // They are safe on this device, and shown from there from now on.
@@ -475,8 +484,6 @@ export function createTripsState(
       trip.id === actual(tripId) || trip.id === tripId ? onto(trip, items) : trip,
     ),
   });
-  /** The bookings that the person put on a trip on this page, which nobody else can have named. */
-  const addedHere = new Map<string, string>();
   const addedTo = (id: string, tripId?: string) => {
     const on = addedHere.get(actual(id));
     return on !== undefined && (tripId === undefined || actual(on) === actual(tripId));

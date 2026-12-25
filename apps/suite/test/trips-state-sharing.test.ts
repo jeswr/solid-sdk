@@ -3,7 +3,7 @@
 // What becomes of who can open a trip and its bookings when the trip changes.
 import { type Reservation, TripsPrivacyError } from "@jeswr/solid-trips";
 import { describe, expect, it, vi } from "vitest";
-import { sharingOf } from "../src/apps/trips/lib/sharing";
+import { sharingOf, TripSharingAdapter } from "../src/apps/trips/lib/sharing";
 import { ANNA, BEN, dinner, documentOf, MAIL, stay, tripsPod } from "./trips-pod";
 
 type Kit = Awaited<ReturnType<typeof tripsPod>>;
@@ -680,5 +680,58 @@ it("keeps a booking open when a reader's second trip gained it on another device
   kit.state.removeBooking(item.id, kit.id);
   await kit.settle();
   expect(await kit.who(item.id)).toEqual([ANNA]);
+  expect(kit.failure).not.toHaveBeenCalled();
+});
+
+it.each([
+  "move",
+  "refresh",
+  "dialog already open",
+  "delete",
+])("stops treating an earlier booking as the owner's addition once it leaves the trip (%s)", async (by) => {
+  const kit = await tripsPod();
+  const trip = await kit.make("Lyon", [stay]);
+  const item = kit.booking("Casa Azul", trip) as Reservation;
+  await kit.allow(trip, ANNA, "editor");
+  await kit.state.lookAgain(trip);
+  expect(kit.state.added(item.id, trip)).toBe(true);
+  const share = async () => {
+    const dialog = new TripSharingAdapter(
+      kit.session,
+      kit.trip(trip),
+      [item],
+      kit.store,
+      kit.files,
+      kit.state.added,
+    );
+    await dialog.load(documentOf(trip), new AbortController().signal);
+    return dialog;
+  };
+  const open = by === "dialog already open" ? await share() : undefined;
+  if (by === "move") {
+    const other = await kit.make("Another trip", []);
+    kit.state.move(item.id, trip, other);
+    await kit.settle();
+    // The second trip goes away on another device. Its booking still exists.
+    await kit.store.deleteTrip(kit.trip(other));
+  } else {
+    await kit.store.saveTrip({ ...kit.trip(trip), reservations: [] });
+    await kit.state.refresh();
+  }
+  await kit.store.saveTrip({ ...kit.trip(trip), reservations: [item.id] });
+  await kit.state.refresh();
+  if (by !== "delete") {
+    const dialog = open ?? (await share());
+    await dialog.setPerson(documentOf(trip), BEN, "viewer");
+    await kit.state.lookAgain(trip);
+    expect(await kit.who(item.id)).toEqual([]);
+  }
+  kit.calls.length = 0;
+  kit.state.removeTrip(trip);
+  await kit.settle();
+  expect(kit.calls).not.toContain(`DELETE ${documentOf(item.id)}`);
+  expect((await kit.store.load()).reservations).toContainEqual(
+    expect.objectContaining({ id: item.id }),
+  );
   expect(kit.failure).not.toHaveBeenCalled();
 });
