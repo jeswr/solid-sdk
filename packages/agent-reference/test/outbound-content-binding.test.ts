@@ -25,6 +25,7 @@ import { PodRecordMirror } from "../src/standins/pod-mirror.js";
 import { FictionalSolidStorage } from "../src/standins/storage.js";
 import type { AgreementCredentialProtocol } from "../src/wire/agreement-credential.js";
 import { decodeCompactPayload } from "../src/wire/inspect.js";
+import { powerCut } from "./helpers/power-cut.js";
 import {
   controlsFixture,
   operation,
@@ -64,6 +65,7 @@ const derivationRule = ruleSchema.parse({
 
 type Gates = NonNullable<AgentRuntimeOptions["gates"]>;
 type Controls = Awaited<ReturnType<typeof controlsFixture>>;
+type Disk = Awaited<ReturnType<typeof powerCut>>;
 type Admission = { purpose?: string; taskId?: string | null; subject?: string };
 
 async function fixture({
@@ -78,6 +80,7 @@ async function fixture({
   withPersonApproval = false,
   intentParameters = {} as JsonObject,
   gates = (_f: Controls): Partial<Gates> => ({}),
+  disk = undefined as ((f: Controls) => Promise<Disk>) | undefined,
 } = {}) {
   const f = await controlsFixture();
   const at = f.now().toISOString();
@@ -202,8 +205,11 @@ async function fixture({
   };
   let paymentParameters: JsonObject | undefined;
   const extraGates = gates(f);
-  const make = () =>
-    f.make({
+  const opened = await disk?.(f);
+  const make = () => {
+    const { recordMirror, ...stores } = opened?.open() ?? {};
+    return f.make({
+      ...stores,
       mandateJws,
       handlers: [
         {
@@ -281,8 +287,10 @@ async function fixture({
             }
           : {}),
         ...extraGates,
+        ...(recordMirror ? { recordMirror } : {}),
       },
     });
+  };
   const runtime = await make();
   if (payment) {
     const supplier = (await f.cast.runtime(sender.name, [agreementHandler])).runtime;
@@ -1055,6 +1063,131 @@ it.each([
   expect(f.trace.events()).not.toContainEqual(
     expect.objectContaining({ part: "transport", kind: "message-out", messageId: id }),
   );
+});
+
+/** The rows a crash can leave for one paid relay, and the row that must answer each. */
+const answers = {
+  "payment-reserved": "payment-reservation-released",
+  "item-released": "item-release-aborted",
+  "message-release-intended": "message-release-aborted",
+} as const;
+
+async function paidRelayOnDisk() {
+  let disk: Disk | undefined;
+  const f = await fixture({
+    payment: true,
+    disk: async (controls) => {
+      disk = await powerCut(controls.now);
+      return disk;
+    },
+  });
+  const evidence = await f.admit("urn:statement:catalogue", { subject });
+  await f.runtime.checkpoint();
+  return { f, evidence, disk: required(disk) };
+}
+
+const typesFrom = (disk: Disk, seq: number) =>
+  disk
+    .rows()
+    .filter((row) => row.seq > seq)
+    .map(({ record }) => String(record.type));
+const queued = (runtime: AgentRuntime) =>
+  runtime.undeliveredOutbound().filter((entry) => entry.conversation === releaseConversation);
+const count = (types: string[], type: string) => types.filter((t) => t === type).length;
+
+it.each([
+  ["only the checks", 1, []],
+  ["the write-ahead row", 2, ["message-release-intended"]],
+  ["the reservation", 3, Object.keys(answers)],
+  ["the delivery row", 4, [...Object.keys(answers), "message-out"]],
+] as [
+  string,
+  number,
+  string[],
+][])("releases again after a crash once the mirror holds %s (sst-ans.310)", async (_, flushes, held) => {
+  const { f, evidence, disk } = await paidRelayOnDisk();
+  try {
+    const start = required(disk.rows().at(-1)).seq;
+    const before = disk.saved();
+    disk.cutAfterFlushes(flushes);
+    await f.send(evidence).catch(() => undefined);
+    expect(disk.isCut()).toBe(true);
+    const { ledgerAuditHead: head, domain, ...rest } = disk.saved();
+    // Everything mirrored is covered by the saved head. Nothing else of the step is saved.
+    expect(head?.seq).toBe(disk.mirrored());
+    const { ledgerAuditHead: from, domain: domainBefore, ...restBefore } = before;
+    expect(rest).toEqual(restBefore);
+    expect(domain).toEqual({ ...domainBefore, ["_interruptedAfter"]: from });
+
+    let runtime = await f.restart();
+    expect(queued(runtime)).toEqual([]);
+    for (const [type, answer] of Object.entries(answers))
+      expect(count(typesFrom(disk, start), answer), answer).toBe(held.includes(type) ? 1 : 0);
+    expect(count(typesFrom(disk, start), "message-out")).toBe(held.includes("message-out") ? 1 : 0);
+    expect(disk.saved().domain).toEqual(domainBefore);
+    expect(disk.saved().paymentTotals).toEqual(before.paymentTotals);
+    expect(await runtime.auditRecord()).toMatchObject({ ok: true, outside: [] });
+
+    // A second crash later on settles only its own release.
+    disk.cutAfterFlushes(flushes);
+    await f.send(evidence, { agent: runtime }).catch(() => undefined);
+    expect(disk.isCut()).toBe(true);
+    runtime.close();
+    runtime = await f.make();
+    for (const [type, answer] of Object.entries(answers))
+      expect(count(typesFrom(disk, start), answer), answer).toBe(held.includes(type) ? 2 : 0);
+
+    released(await f.send(evidence, { agent: runtime }), evidence);
+    expect(Object.values(disk.saved().paymentTotals)).toEqual([500]);
+    expect(disk.saved().duties.transfers).toHaveLength(1);
+    expect(await runtime.auditRecord()).toMatchObject({ ok: true, unjudged: 0, outside: [] });
+    runtime.close();
+  } finally {
+    disk.remove();
+  }
+});
+
+it("keeps a paid relay unsent after a crash between its decision and the save (sst-ans.143)", async () => {
+  const { f, evidence, disk } = await paidRelayOnDisk();
+  try {
+    const start = required(disk.rows().at(-1)).seq;
+    disk.cutBeforeSaving((state) =>
+      Object.values(state.outbox).some(({ conversation }) => conversation === releaseConversation),
+    );
+    await f.send(evidence).catch(() => undefined);
+    expect(disk.isCut()).toBe(true);
+    // The decision row was never mirrored, so recovery still drops it.
+    expect(typesFrom(disk, disk.mirrored())).toContain("gate-decision");
+    const runtime = await f.restart();
+    expect(queued(runtime)).toEqual([]);
+    released(await f.send(evidence, { agent: runtime }), evidence);
+    const types = typesFrom(disk, start);
+    expect(count(types, "message-out")).toBe(2);
+    for (const answer of Object.values(answers)) expect(count(types, answer), answer).toBe(1);
+    expect(await runtime.auditRecord()).toMatchObject({ ok: true, unjudged: 0, outside: [] });
+    runtime.close();
+  } finally {
+    disk.remove();
+  }
+});
+
+it("finishes a settlement that was itself interrupted, without repeating a row (sst-ans.310)", async () => {
+  const { f, evidence, disk } = await paidRelayOnDisk();
+  try {
+    const start = required(disk.rows().at(-1)).seq;
+    disk.cutAfterFlushes(4);
+    await f.send(evidence).catch(() => undefined);
+    // The next process settles the record, but dies before it saves that it has.
+    disk.nextOpen((state) => !("_interruptedAfter" in state.domain));
+    await expect(f.restart()).rejects.toThrow("The process is gone");
+    const runtime = await f.make();
+    for (const answer of Object.values(answers))
+      expect(count(typesFrom(disk, start), answer), answer).toBe(1);
+    released(await f.send(evidence, { agent: runtime }), evidence);
+    runtime.close();
+  } finally {
+    disk.remove();
+  }
 });
 
 it.each([

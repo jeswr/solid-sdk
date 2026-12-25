@@ -728,6 +728,9 @@ export interface RecordAuditResult {
 /** CORE-K-4: the saved-state entry naming the principal the state was written for. */
 const PRINCIPAL_KEY = "_principal";
 
+/** The saved-state entry naming the last record row the rest of the snapshot accounts for. */
+const INTERRUPTED_KEY = "_interruptedAfter";
+
 export class AgentRuntime {
   private readonly verifiedEmailPins = new Map<
     string,
@@ -793,6 +796,8 @@ export class AgentRuntime {
   private readonly recentSenders = new Map<string, PinnedKey>();
   private readonly seenByWireDigest = new Map<string, Iri>();
   private readonly loadedFresh: boolean;
+  /** The last saved snapshot, kept only while a record mirror needs {@link saveRecordHead}. */
+  private savedState?: RuntimeState;
   private readonly retainedProofDigests = new WeakMap<object, string>();
   private submittedOrganisationApproval?: OrganisationApproval;
   private namedApprovalQuestion?: {
@@ -1135,13 +1140,24 @@ export class AgentRuntime {
         else present();
       },
     };
-    this.options = { ...options, gates: { ...options.gates, sink: auditSink } };
+    const mirror = options.gates?.recordMirror;
+    // A mirrored row can never be replaced, so the saved head must cover it first.
+    const recordMirror = mirror && {
+      flush: async () => {
+        this.saveRecordHead();
+        return mirror.flush();
+      },
+      ...(mirror.recover ? { recover: () => mirror.recover!() } : {}),
+    };
+    const mirrorGate = recordMirror ? { recordMirror } : {};
+    this.options = { ...options, gates: { ...options.gates, ...mirrorGate, sink: auditSink } };
     const gate: GateContext = {
       reliance: {
         id: "urn:awp:installed-domain-reliance",
         rules: this.installedReliance,
       },
       ...(options.gates ?? {}),
+      ...mirrorGate,
       derivedRequests: this.state.domain.derivedRequests as unknown as Record<
         string,
         StoredDerivedRequest
@@ -1677,6 +1693,9 @@ export class AgentRuntime {
     rt.protocolVocabulary = rt.descriptionVocabulary(rt.#implementation.statement.description);
     rt.#implementationPending = true;
     const deferRecords = !rt.ledgerAuditTrusted && !!rt.ledger.recoverUncommittedSuffix;
+    // The record says these approvals were used. Keep them used, whatever became of the action.
+    for (const record of rt.interruptedRecords())
+      if (record.type === "approval-consumed") rt.state.usedApprovals[String(record.id)] = true;
     if (seedWarning) rt.warnConfigurationEvictionSeed(seedWarning);
     if (needsEvictionSeed && rt.ledger.requiresTrustedCheckpoint && !rt.ledgerAuditTrusted) {
       // Persist only the migration without changing the ledger's recovery anchor.
@@ -1700,7 +1719,7 @@ export class AgentRuntime {
         (await rt.verifiedImplementationRecord(prior))
       )
         rt.#implementationPending = false;
-      rt.writeImplementation();
+      rt.ensureRecordWritable();
     }
     await rt.loadInitialMandate(deferRecords);
     for (const entry of Object.values(rt.state.outbox))
@@ -15419,6 +15438,7 @@ export class AgentRuntime {
   private ensureRecordWritable(): void {
     this.recoverRecord();
     this.writeImplementation();
+    this.settleInterruptedStep();
     for (
       let pending = this.deferredMandateRecords[0];
       pending;
@@ -15432,6 +15452,75 @@ export class AgentRuntime {
       this.deferredMandateRecords.shift();
       pending.onRecorded?.(entry);
     }
+  }
+
+  /**
+   * Save the record's head before the mirror can hold rows past it. The rest of the snapshot
+   * stays as last saved, so a crash still undoes the step while the record keeps its rows.
+   */
+  private saveRecordHead(): void {
+    this.ensureRecordWritable();
+    const head = this.auditHeadToSave();
+    const saved = this.savedState ?? this.store.load();
+    const from = saved.ledgerAuditHead ?? LEDGER_GENESIS;
+    if (!head || head.seq === from.seq) return;
+    const next = {
+      ...saved,
+      ledgerAuditHead: head,
+      domain: { [INTERRUPTED_KEY]: { seq: from.seq, hash: from.hash }, ...saved.domain },
+    };
+    this.store.save(next);
+    this.savedState = next;
+  }
+
+  /** Rows a step wrote before the crash that lost the step itself. */
+  private interruptedRecords(): LedgerEntry["record"][] {
+    const after = this.getDomain(INTERRUPTED_KEY) as { seq: number } | undefined;
+    if (!after) return [];
+    return this.auditEntries()
+      .filter(({ seq, record }) => seq > after.seq && record.producer !== "core")
+      .map(({ record }) => record);
+  }
+
+  /**
+   * Nothing the interrupted step released was saved for carriage, so say so: give back its
+   * payments and transfers, then abort its messages. Rows already compensated are skipped,
+   * because a crash here can repeat the settlement.
+   */
+  private settleInterruptedStep(): void {
+    if (this.getDomain(INTERRUPTED_KEY) === undefined) return;
+    const payments = new Map<string, LedgerEntry["record"]>();
+    const transfers = new Map<string, LedgerEntry["record"]>();
+    const messages = new Set<string>();
+    for (const record of this.interruptedRecords()) {
+      const { type, id, releaseId, period, item, message } = record;
+      if (type === "payment-reserved") payments.set(canonicalJson([releaseId, period]), record);
+      else if (type === "payment-reservation-released")
+        payments.delete(canonicalJson([releaseId, period]));
+      else if (type === "item-released") transfers.set(canonicalJson([message, item]), record);
+      else if (type === "item-release-aborted") transfers.delete(canonicalJson([message, item]));
+      else if (type === "message-release-intended") messages.add(String(id));
+      else if (type === "message-release-aborted") messages.delete(String(id));
+    }
+    const reason = "execution-failed";
+    const at = this.now();
+    const append = <T extends LedgerRecord>(record: T) =>
+      this.appendSealedRecord(record, at, this.#implementation.digest);
+    for (const { releaseId, period, amountMinor } of payments.values())
+      append({
+        type: "payment-reservation-released",
+        releaseId,
+        period,
+        amountMinor,
+        totalMinor: this.state.paymentTotals[String(period)] ?? 0,
+        reason,
+        at,
+      });
+    for (const { item, message } of transfers.values())
+      append({ type: "item-release-aborted", item, message, reason, at });
+    const detail = "The agent stopped before it saved this message, so it was never sent.";
+    for (const id of messages) append({ type: "message-release-aborted", id, reason, detail });
+    delete this.state.domain[INTERRUPTED_KEY];
   }
 
   private record<T extends LedgerRecord>(record: T): LedgerEntry {
@@ -15482,13 +15571,18 @@ export class AgentRuntime {
     prune?.();
   }
 
+  private auditHeadToSave(): LedgerHead | undefined {
+    if (this.ledger.requiresTrustedCheckpoint && this.ledgerAuditTrusted)
+      return this.trustedAuditHead();
+    return this.ledger.reloaded !== undefined ? this.ledger.head?.() : this.state.ledgerAuditHead;
+  }
+
   private saveState(): void {
-    if (this.ledger.requiresTrustedCheckpoint && this.ledgerAuditTrusted) {
-      this.state.ledgerAuditHead = this.trustedAuditHead();
-    } else if (this.ledger.reloaded !== undefined) {
-      this.state.ledgerAuditHead = this.ledger.head?.();
-    }
-    this.store.save(copyData(this.state));
+    const head = this.auditHeadToSave();
+    if (head) this.state.ledgerAuditHead = head;
+    const saved = copyData(this.state);
+    this.store.save(saved);
+    if (this.hasRecordMirror) this.savedState = saved;
     this.captureSavedApprovals();
     this.inboundCheckpointPending = false;
   }
