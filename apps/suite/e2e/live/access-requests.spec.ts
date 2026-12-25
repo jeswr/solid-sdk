@@ -94,7 +94,8 @@ test.describe("asking for access", () => {
   async function openNotice(page: Page, title: string | RegExp) {
     await page.goto("/home");
     await bell(page).click();
-    await page.getByRole("link", { name: title }).first().click();
+    // The page looks for new notices once it is open.
+    await page.getByRole("link", { name: title }).first().click({ timeout: 45_000 });
   }
   /** Alice opens the request from its notice. */
   async function review(title: string): Promise<Page> {

@@ -126,11 +126,12 @@ export function deliveryJobs({ full, suite, relay, migrator, changed, browser })
   const css = "playwright.css.config.ts";
   const live = "playwright.live.config.ts";
   const visual = { name: "suite-visual", config: "playwright.visual.config.ts" };
-  // Half an hour of work each, so a pull request that changes the journeys waits for half of it.
-  const liveJourneys = [1, 2].map((half) => ({
-    name: `suite-live-${half}`,
+  // Nearly an hour of work for two people at a time, so a pull request that changes the journeys
+  // waits for a third of it.
+  const liveJourneys = [1, 2, 3].map((third) => ({
+    name: `suite-live-${third}`,
     config: live,
-    shard: `${half}/2`,
+    shard: `${third}/3`,
   }));
   if (full) {
     // A fresh server per project keeps CSS account state local to one viewport and theme.
@@ -177,9 +178,8 @@ export function deliveryJobs({ full, suite, relay, migrator, changed, browser })
       // Every app's journey, sign-up and sharing on a real server. The shell-css scenarios run
       // nightly: they need `next dev`, so they are slower and prove less about a deployment.
       // Then the other access-control system, over the ways an account can be set up.
-      // One runner needs its whole half hour for them, so two share both sets.
-      ...liveJourneys.map((half) => ({
-        ...half,
+      ...liveJourneys.map((third) => ({
+        ...third,
         second: {
           name: "suite-live-acp",
           access: "acp",

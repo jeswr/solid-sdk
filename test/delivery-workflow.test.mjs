@@ -27,6 +27,7 @@ describe("delivery plan", () => {
       "suite-smoke",
       "suite-live-1",
       "suite-live-2",
+      "suite-live-3",
       "tasks-css",
     ]);
     for (const file of [
@@ -85,9 +86,9 @@ describe("delivery plan", () => {
       expect(existsSync(new URL(`../apps/suite/${spec}`, import.meta.url)), spec).toBe(true);
     // Every live journey runs: unfiltered, against its own production build.
     const live = { name: "suite-live", config: "playwright.live.config.ts" };
-    expect(half).toEqual({ ...live, name: "suite-live-1", shard: "1/2" });
-    expect(otherHalf).toEqual({ ...live, name: "suite-live-2", shard: "2/2", second: acp });
-    for (const shard of ["1/2", "2/2"])
+    expect(half).toEqual({ ...live, name: "suite-live-1", shard: "1/3" });
+    expect(otherHalf).toEqual({ ...live, name: "suite-live-2", shard: "2/3", second: acp });
+    for (const shard of ["1/3", "2/3", "3/3"])
       expect(plan({ full: true })).toContainEqual({
         ...live,
         name: `suite-live-${shard[0]}`,
@@ -183,7 +184,7 @@ describe("delivery plan", () => {
 
   it("runs every live journey nightly on each kind of server and in each browser", () => {
     const rows = plan({ full: true }).filter(
-      ({ name, shard }) => name.startsWith("suite-live") && shard !== "2/2",
+      ({ name, shard }) => name.startsWith("suite-live") && (!shard || shard === "1/3"),
     );
     expect(
       rows

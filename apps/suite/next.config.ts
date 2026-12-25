@@ -93,6 +93,12 @@ const config: NextConfig = {
   devIndicators: false,
   // Yjs must be a singleton across the app, TipTap, IndexedDB and the workspace provider.
   webpack(config, { isServer, webpack }) {
+    // Source maps of every page took `next dev` past the memory of the machine that runs the shell
+    // scenarios, and nobody steps through that server's code.
+    if (process.env.SUITE_E2E === "1" && process.env.NODE_ENV === "development")
+      config.plugins = config.plugins.filter(
+        (plugin: object) => plugin.constructor.name !== "EvalSourceMapDevToolPlugin",
+      );
     // rdf-engine's lazy WASM loader includes a Node-only disk fallback. Browser
     // initialization uses its emitted WASM URL and never enters that branch.
     if (!isServer) {
