@@ -13,6 +13,7 @@ const MESSAGES = {
   busy: 'Your pod is busy. Wait a moment, then try again.',
   full: 'Your pod is full. Free some space, then try again.',
   changed: 'This has changed since it was saved, so it was left in your pod.',
+  gone: 'This is no longer in your pod.',
   invalid: 'Check what you entered, then try again.',
   stopped: 'The save was interrupted before anything was stored. Try again.',
   calendars: 'Some of your calendars couldn’t be loaded, so nothing was saved. Try again.',

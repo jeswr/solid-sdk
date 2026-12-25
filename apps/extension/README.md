@@ -36,6 +36,20 @@ events a person hosts and invites others to. Folder, format, Type Index entry an
 the folder is private are the packages' own. The form says when the page is already saved,
 which is best effort: it reads at most 2,000 entries, 8 seconds at a time and remembering what it
 has read, skips pods whose server chooses its own folder addresses, and never blocks a first save.
+
+A page that is already a bookmark opens as **Edit bookmark**, filled in from the pod; fields the
+person has typed in stay, with a button to load the saved text, and text selected on the page joins
+the note. **Save changes** writes only the changed fields with `If-Match` on the version the form
+showed, through the package's own `update`, so everything else in the document stays. If it changed
+elsewhere, nothing is written: the newest version is loaded, the person's own changes stay in the
+form, and it says which of them would replace newer text. **Remove bookmark** is also `If-Match`;
+its document is kept in session storage so that **Undo** can put it back, create-only and only while
+its folder is private. A saved recipe or event opens in the Suite itself, with another copy as the
+second choice. Bookmarks has no page for one bookmark, so its link opens the list.
+
+The Tags field offers the person's own tags, most used first, from the bookmarks that check has
+read. They are in session storage only and go when the account signs out.
+
 **Undo** deletes the new resource with `If-Match`, so one that has changed since is left alone, and
 leads back to the same form with its edits. When the account's session has ended, the form keeps
 what was typed and offers **Sign in and save**.
@@ -57,6 +71,8 @@ How it stays safe (`src/background/save/`):
   see one.
 - `details.ts` treats all of that as hostile text: bounded, stripped of control and
   direction-override characters, never rendered as HTML, never fetched.
+- `edit.ts` changes, removes and restores only files directly in the account's `bookmarks/` folder
+  that hold a bookmark, whatever address a message names.
 - `address.ts` accepts only http(s) addresses without a user name or password. It drops
   campaign parameters (`utm_*`, `gclid`, `fbclid` and similar) and `#:~:text=`, nothing else.
 - `worker.ts` accepts messages only from the popup, side panel and save window, in a top frame,

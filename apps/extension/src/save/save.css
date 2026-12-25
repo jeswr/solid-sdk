@@ -124,6 +124,26 @@
   line-height: var(--lh-sm);
 }
 .save-notice a, .form-hint a { color: var(--primary); }
+/* Below the text, a choice about it. */
+.save-offer { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: var(--space-2); }
+.save-notice .save-offer p { margin: 0; padding: 0; background: none; }
+.save-tags { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-top: var(--space-2); }
+.save-tags button {
+  max-width: 100%;
+  min-height: 28px;
+  padding: 0 var(--space-3);
+  overflow: hidden;
+  border: 1px solid var(--input);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--foreground);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.save-tags button:hover { background: var(--surface-2); }
 .save-more { margin-top: var(--space-3); }
 .save-more summary {
   min-height: var(--space-6);
@@ -208,5 +228,5 @@
 .choice small { color: var(--foreground-muted); font-size: var(--text-sm); line-height: var(--lh-sm); }
 [aria-busy="true"] > .provider-list .choice, #login-form[aria-busy="true"] .choice { opacity: 0.6; }
 @media (pointer: coarse) {
-  :is(.field, .field-row) :is(input, textarea, select), .save-kinds span, .save-more summary, .primary, .secondary { min-height: 44px; }
+  :is(.field, .field-row) :is(input, textarea, select), .save-kinds span, .save-more summary, .save-tags button, .primary, .secondary { min-height: 44px; }
 }

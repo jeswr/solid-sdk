@@ -6,12 +6,14 @@
  */
 import type { Profile } from '../../shared/messages';
 import type {
+  BookmarkVersion,
   PageDraft,
   SaveCalendarsResponse,
   SaveCheckResponse,
   SaveCommitResponse,
   SaveDefaults,
   SaveDraftResponse,
+  SaveEditResponse,
   SaveItem,
   SaveKind,
   SaveRequest,
@@ -19,6 +21,7 @@ import type {
 } from '../../shared/save';
 import { refusalMessage, savableAddress } from './address';
 import { line, pageDraft } from './details';
+import { knownTags, readBookmark, removeBookmark, restoreBookmark, updateBookmark } from './edit';
 import { SaveError, type SaveErrorCode, saveErrorCode, saveErrorMessage } from './errors';
 import { type PageReading, readTab } from './extract';
 import {
@@ -26,7 +29,6 @@ import {
   calendarAudience,
   findSaved,
   listCalendars,
-  type SavedResource,
   type Seen,
   type SeenStore,
   saveItem,
@@ -65,6 +67,8 @@ interface Receipt {
   readonly profileId: string;
   readonly url: string;
   readonly etag: string;
+  /** What a removed bookmark held; its undo puts this back. */
+  readonly removed?: string;
 }
 
 export interface SaveDependencies {
@@ -130,6 +134,7 @@ export class SaveWorker {
     | SaveCheckResponse
     | SaveCalendarsResponse
     | SaveCommitResponse
+    | SaveEditResponse
     | SaveUndoResponse
   > {
     if (!isSaveSurface(sender)) return { error: 'Saving needs the extension’s own window.' };
@@ -143,6 +148,15 @@ export class SaveWorker {
           return await this.calendars(message.profileId);
         case 'SOLID_SAVE_COMMIT':
           return await this.commit(message.profileId, message.item);
+        case 'SOLID_SAVE_UPDATE': {
+          const settings = await collectionSettings();
+          await this.write(message.profileId, (pod) =>
+            updateBookmark(pod, message.bookmark, message.changes, settings),
+          );
+          return { ok: true };
+        }
+        case 'SOLID_SAVE_REMOVE':
+          return await this.remove(message.profileId, message.bookmark);
         case 'SOLID_SAVE_UNDO':
           return await this.undo(message.undoId);
       }
@@ -150,6 +164,9 @@ export class SaveWorker {
       return {
         error: saveErrorMessage(error),
         ...(saveErrorCode(error) === 'unconfirmed' ? { unconfirmed: true } : {}),
+        ...(['changed', 'gone'].includes(saveErrorCode(error)) && 'bookmark' in message
+          ? { changed: true }
+          : {}),
         ...(saveErrorCode(error) === 'signed-out' ? { signedOut: true } : {}),
       };
     }
@@ -240,13 +257,22 @@ export class SaveWorker {
       const timeout = AbortSignal.timeout(CHECK_TIMEOUT_MS);
       const progress = { made: false };
       try {
+        const bounded = { ...pod, signal: AbortSignal.any([pod.signal, timeout]) };
         const saved = await findSaved(
-          { ...pod, signal: AbortSignal.any([pod.signal, timeout]) },
+          bounded,
           { kind, url, ...(message.start ? { start: String(message.start) } : {}) },
           this.seen(message.profileId, pod.signal, progress),
           calendars?.calendars,
         );
-        if (saved) return { ok: true, saved };
+        if (saved) {
+          const { url: file, ...found } = saved;
+          // Read now, whatever was remembered: this is the version an edit will name.
+          const bookmark =
+            kind === 'bookmark'
+              ? await readBookmark(bounded, file).catch(() => undefined)
+              : undefined;
+          return { ok: true, saved: { ...found, ...(bookmark ? { bookmark } : {}) } };
+        }
         return { ok: true, ...(saved === null && !calendars?.incomplete ? { checked: true } : {}) };
       } catch {
         // Not knowing only risks a second copy, so a slow or refusing pod doesn't block the save.
@@ -254,7 +280,14 @@ export class SaveWorker {
       }
     });
     if (!result) throw await this.ended(message.profileId, new SaveError('unreachable'));
-    return result;
+    const tags = kind === 'event' ? [] : await this.tags(message.profileId);
+    return { ...result, ...(tags.length ? { tags } : {}) };
+  }
+
+  /** The tags of the bookmarks this account's checks have read. */
+  private async tags(profileId: string): Promise<string[]> {
+    const seen = await this.session<Record<string, Seen>>(SEEN + profileId);
+    return knownTags(Object.assign({}, ...Object.values(seen)));
   }
 
   private async calendars(profileId: string): Promise<SaveCalendarsResponse> {
@@ -296,42 +329,79 @@ export class SaveWorker {
   private async commit(profileId: string, item: SaveItem): Promise<SaveCommitResponse> {
     if (!item || typeof item !== 'object') throw new SaveError('invalid');
     const settings = await collectionSettings();
-    // Whether any write left, and whether one left without an answer that settles it.
-    const writes = { sent: false, unanswered: false };
-    let saved: SavedResource | null;
-    try {
-      saved = await this.deps.withPod(profileId, (pod) =>
-        saveItem({ ...pod, fetch: watchWrites(pod.fetch, writes) }, item, settings),
-      );
-    } catch (error) {
-      const code = saveErrorCode(error);
-      if (code === 'failed' ? writes.sent : writes.unanswered && !DEFINITE.has(code))
-        throw new SaveError('unconfirmed');
-      throw error;
-    }
-    if (!saved) {
-      if (writes.sent) throw new SaveError('unconfirmed');
-      throw await this.ended(profileId, new SaveError('stopped'));
-    }
+    const saved = await this.write(profileId, (pod) => saveItem(pod, item, settings));
     const { etag } = saved;
     if (!etag) return { ok: true, openUrl: saved.openUrl };
     const undoId = crypto.randomUUID();
     try {
-      await this.update<Receipt>(RECEIPTS, (receipts) => ({
-        ...latest(receipts, MAX_RECEIPTS - 1),
-        [undoId]: { profileId, url: saved.url, etag },
-      }));
+      await this.keep(undoId, { profileId, url: saved.url, etag });
     } catch {
       return { ok: true, openUrl: saved.openUrl };
     }
     return { ok: true, openUrl: saved.openUrl, undoId };
   }
 
+  private keep(undoId: string, receipt: Receipt): Promise<void> {
+    return this.update<Receipt>(RECEIPTS, (receipts) => ({
+      ...latest(receipts, MAX_RECEIPTS - 1),
+      [undoId]: receipt,
+    }));
+  }
+
+  private async remove(profileId: string, bookmark: BookmarkVersion): Promise<SaveEditResponse> {
+    const undoId = crypto.randomUUID();
+    let kept = false;
+    const undo = () => (kept ? { undoId } : {});
+    try {
+      await this.write(profileId, (pod) =>
+        removeBookmark(pod, bookmark, async (removed) => {
+          // Signing out meanwhile drops what the account left, and this must not come after it.
+          pod.signal.throwIfAborted();
+          await this.keep(undoId, { profileId, url: bookmark.url, etag: '', removed }).then(
+            () => {
+              kept = true;
+            },
+            () => {},
+          );
+        }),
+      );
+      return { ok: true, ...undo() };
+    } catch (error) {
+      if (saveErrorCode(error) === 'unconfirmed')
+        return { error: saveErrorMessage(error), unconfirmed: true, ...undo() };
+      await this.update<Receipt>(RECEIPTS, ({ [undoId]: _unused, ...rest }) => rest);
+      throw error;
+    }
+  }
+
+  /** Run a task that writes. Its error says whether something may have been stored. */
+  private async write<T>(profileId: string, task: (pod: SavePod) => Promise<T>): Promise<T> {
+    // Whether any write left, and whether one left without an answer that settles it.
+    const writes = { sent: false, unanswered: false };
+    let done: { readonly value: T } | null;
+    try {
+      done = await this.deps.withPod(profileId, async (pod) => ({
+        value: await task({ ...pod, fetch: watchWrites(pod.fetch, writes) }),
+      }));
+    } catch (error) {
+      const code = saveErrorCode(error);
+      if (code === 'failed' ? writes.sent : writes.unanswered && !DEFINITE.has(code))
+        throw new SaveError('unconfirmed');
+      throw error;
+    }
+    if (!done) {
+      if (writes.sent) throw new SaveError('unconfirmed');
+      throw await this.ended(profileId, new SaveError('stopped'));
+    }
+    return done.value;
+  }
+
   private async undo(undoId: string): Promise<SaveUndoResponse> {
     const receipt = own(await this.session<Receipt>(RECEIPTS), undoId);
     if (!receipt) return { error: 'This save can no longer be undone here.' };
     const done = await this.deps.withPod(receipt.profileId, async (pod) => {
-      await undoSave(pod, receipt.url, receipt.etag);
+      if (receipt.removed === undefined) await undoSave(pod, receipt.url, receipt.etag);
+      else await restoreBookmark(pod, receipt.url, receipt.removed);
       return true;
     });
     if (!done)
