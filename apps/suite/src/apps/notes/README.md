@@ -266,7 +266,8 @@ once when the page is hidden or left. Changes not sent yet are recorded per note
 (`suite.notes.prefs.<WebID>:unsent:<storage>`), survive sign-out, and go out when the pod answers.
 Two devices are merged note by note, and for one note thing by thing: of two changes to the same
 thing the later one stays (`lib/prefs/changes.ts`). Places are order keys, so moving one card
-changes one entry.
+changes one entry. Moving a card leaves the places of notes this device doesn't show, such as older
+ones while offline, as they are; a place goes when Notes deletes its note for good.
 
 The first time a device opens this version, what it kept moves to the pod; where the pod already
 says something about the same note, that stands. A document that was deleted is written again from

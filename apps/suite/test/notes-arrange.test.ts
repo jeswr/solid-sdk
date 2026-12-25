@@ -80,11 +80,25 @@ describe("arranging cards", () => {
     ] as const)
       expect(moveCard(["a", "b", "c"], from, to)).toEqual(["a", "b", "c"]);
   });
-  it("keeps the other section's places and forgets deleted notes", () => {
-    expect(keepOrder(["b", "a"], ["pin", "a", "b", "gone"], new Set(["a", "b", "pin"]))).toEqual([
+  // Notes this device could not show lost their places, on every device.
+  it("keeps the other section's places, and those of notes that are not known here", () => {
+    expect(keepOrder(["b", "a"], ["pin", "a", "b", "x"], new Set(["a", "b", "pin"]))).toEqual([
       "b",
       "a",
       "pin",
+      "x",
+    ]);
+  });
+  it("forgets the stand-in address of a note that has its own by now", () => {
+    const id = "0b9e3a52-9f0c-4a5e-8a53-0123456789ab";
+    const root = "https://pod.example/notes/";
+    const [waiting, sent] = [`${root}pending-offline-${id}.ttl`, `${root}pending-${id}.ttl`];
+    // A real note may have a name that starts the same way.
+    const review = `${root}pending-review.ttl`;
+    expect(keepOrder(["a"], [waiting, sent, review], new Set(["a", waiting]))).toEqual([
+      "a",
+      waiting,
+      review,
     ]);
   });
 });

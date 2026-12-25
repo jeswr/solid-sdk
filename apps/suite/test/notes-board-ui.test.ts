@@ -131,6 +131,17 @@ const undo = () =>
   });
 
 describe("reordering cards", () => {
+  it("leaves the places of notes that are not shown here as they are", async () => {
+    const url = (title: string) => note(title).url;
+    // One is archived and still loading, the other is not on this device while offline.
+    prefs = { ...prefs, order: ["Gamma", "Older", "Alpha", "Beta", "Archived"].map(url) };
+    mocks.context = { ...mocks.context, prefs };
+    ui = await mount(tree());
+    expect(titles()).toEqual(["Pinned", "Gamma", "Alpha", "Beta"]);
+    await act(() => card("Gamma").querySelector<HTMLElement>(".notes-card-body")?.focus());
+    await key(document.activeElement as Element, "J", true);
+    expect(prefs.order).toEqual(["Alpha", "Gamma", "Beta", "Older", "Archived"].map(url));
+  });
   /** Three cards side by side under the pinned one. */
   function layOut() {
     for (const [index, title] of ["Alpha", "Beta", "Gamma"].entries())
