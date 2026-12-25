@@ -7,7 +7,13 @@ import { StorageNotice } from "../src/apps/trips/components/storage-notice";
 import { tripChangesKey } from "../src/apps/trips/lib/data/offline-key";
 import { openTrips } from "../src/apps/trips/lib/data/open";
 import { savedStore, savedTripsKey } from "../src/apps/trips/lib/data/saved";
-import { TripsProvider, useReadOnly, useTrips } from "../src/apps/trips/state/trips-context";
+import {
+  TripsProvider,
+  usePodAway,
+  useReadOnly,
+  useTrips,
+  useWaiting,
+} from "../src/apps/trips/state/trips-context";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { appQueueItems } from "../src/shell/lib/app-queues";
 import { ConnectionContext } from "../src/shell/sync/connection-state";
@@ -71,9 +77,15 @@ const context = {
 function Shown() {
   const { trips, savedAt, retry, state } = useTrips();
   const { disabled } = useReadOnly();
+  const away = usePodAway();
+  const waiting = useWaiting();
   return (
     <>
       <p>{`${trips.map(({ name }) => name)} ${savedAt === undefined ? "live" : "saved"} ${disabled ? "read" : "edit"}`}</p>
+      <output>{`${away.disabled ? "away" : "there"} ${waiting ? "waiting" : "saved"}`}</output>
+      <button type="button" onClick={() => state.removeTrip(trip.id)}>
+        Delete
+      </button>
       <button type="button" onClick={retry}>
         Again
       </button>
@@ -229,6 +241,71 @@ it("keeps a change that couldn't be sent when the connection drops while Trips i
   expect(text()).toBe("Faro saved edit");
   expect(localStorage.getItem(changes)).toContain("Faro");
   expect(toasts.error).not.toHaveBeenCalled();
+});
+it("says what needs the pod, and what is still to go to it", async () => {
+  const status = () => host.querySelector("output")?.textContent;
+  vi.mocked(openTrips).mockResolvedValue(opened());
+  await show();
+  expect(status()).toBe("there saved");
+  await setConnection("offline");
+  expect(status()).toBe("away saved");
+  await press("Rename");
+  expect(status()).toBe("away waiting");
+  // One tab at a time sends them.
+  const request = vi.fn((_name: string, run: () => Promise<void>) => run());
+  vi.stubGlobal("navigator", { ...navigator, locks: { request } });
+  await setConnection("online");
+  await act(async () => {});
+  vi.unstubAllGlobals();
+  expect(request).toHaveBeenCalledOnce();
+  expect(status()).toBe("there saved");
+});
+it("asks again about a deleted trip that changed there, if deleting it anyway fails", async () => {
+  saved();
+  connection = "offline";
+  vi.mocked(openTrips).mockRejectedValue(gone);
+  await show();
+  await press("Delete");
+  const live = opened("Braga");
+  Object.assign(live.store, { deleteTrip: vi.fn().mockRejectedValue(new Error("No")) });
+  vi.mocked(openTrips).mockResolvedValue(live);
+  await setConnection("online");
+  await act(async () => {});
+  expect(text()).toBe("Braga live edit");
+  const options = toasts.error.mock.lastCall?.[1];
+  expect(options.action.label).toBe("Delete anyway");
+  await act(async () => options.action.onClick());
+  await act(async () => {});
+  expect(text()).toBe("Braga live edit");
+  expect(localStorage.getItem(changes)).not.toBeNull();
+});
+it("goes on from this device when the connection drops while changes are being saved", async () => {
+  saved();
+  connection = "offline";
+  vi.mocked(openTrips).mockRejectedValue(gone);
+  await show();
+  await press("Rename");
+  const live = opened();
+  vi.mocked(live.store.saveTrip).mockRejectedValue(gone);
+  vi.mocked(openTrips).mockResolvedValue(live);
+  await setConnection("online");
+  await act(async () => {});
+  expect(text()).toBe("Faro saved edit");
+  expect(appQueueItems()).toHaveLength(1);
+  expect(toasts.error).not.toHaveBeenCalled();
+});
+it("keeps nothing here when the device is full, and says the change wasn't saved", async () => {
+  const live = opened();
+  vi.mocked(live.store.saveTrip).mockRejectedValue(gone);
+  vi.mocked(openTrips).mockResolvedValue(live);
+  await show();
+  const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("Full");
+  });
+  await press("Rename");
+  full.mockRestore();
+  expect(text()).toBe("Porto live edit");
+  expect(toasts.error).toHaveBeenCalledOnce();
 });
 it("takes changes from this device as soon as the connection has gone", async () => {
   const live = opened();

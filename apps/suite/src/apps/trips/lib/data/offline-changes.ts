@@ -366,9 +366,14 @@ export function offlineStore(
 ): TripsStore {
   const store = savedStore(storageUrl);
   let held = plain(shown);
+  /** The records at the last change handed over: a booking is new until its trip has it too. */
+  let told = held;
   const take = (next: Records) => {
-    // Saying it is saved when the device is full would lose it.
-    if (!kept(held, next)) throw new Error("This device couldn't keep the change");
+    if (differences(told, next).length) {
+      // Saying it is saved when the device is full would lose it.
+      if (!kept(told, next)) throw new Error("This device couldn't keep the change");
+      told = next;
+    }
     held = next;
   };
   const addressIn = (folder: string, id?: string) =>

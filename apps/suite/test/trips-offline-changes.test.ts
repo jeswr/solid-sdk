@@ -319,6 +319,8 @@ describe("saving the changes once the pod answers", () => {
         { text: "Socks", done: false },
       ]);
       expect(t.booking("Casa Azul", t.id)?.reservationNumber).toBe("HOTEL8");
+      expect(t.booking("Marisol", t.id)).toBeDefined();
+      expect(t.booking("Fialho", evora)).toBeDefined();
     };
     check();
     // Closed before the record was cleared: everything is there already.
@@ -499,6 +501,16 @@ describe("saving the changes once the pod answers", () => {
     await t.settle();
     expect(await t.back()).toEqual(nothing);
     expect(t.state.getSnapshot().trips.filter(({ name }) => name === "Evora")).toHaveLength(1);
+    expect(memory.size).toBe(0);
+  });
+  it("takes up a new booking an earlier try saved at another address", async () => {
+    const t = await away();
+    t.offline.addBooking(t.id, dinner);
+    await t.idle();
+    t.state.addBooking(t.id, dinner);
+    await t.settle();
+    expect(await t.back()).toEqual(nothing);
+    expect(t.trip(t.id).reservations).toHaveLength(2);
     expect(memory.size).toBe(0);
   });
   it("stops where it is when Trips closes, and keeps the rest", async () => {
