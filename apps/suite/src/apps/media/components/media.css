@@ -529,8 +529,10 @@
   column-gap: var(--space-8);
   row-gap: var(--space-5);
 }
-.media-back {
+.media-item > .media-back {
   grid-area: back;
+}
+.media-back {
   display: inline-flex;
   align-items: center;
   justify-self: start;
@@ -589,7 +591,8 @@
   display: grid;
   gap: var(--space-3);
 }
-.media-progress-count {
+.media-progress-count,
+.media-progress-steps {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
@@ -1099,8 +1102,9 @@
 .media-list-add [data-slot="command-input-wrapper"] {
   border: 0;
 }
-.media-list-add input {
+.media-list-add [data-slot="command"] input:focus-visible {
   outline: none;
+  box-shadow: none;
 }
 .media-list-add [data-slot="command-list"] {
   position: absolute;
@@ -1697,6 +1701,19 @@
   }
   .media-selection {
     bottom: calc(56px + env(safe-area-inset-bottom, 0px) + var(--space-3));
+    width: 100%;
+  }
+  /* The count and the way out stand above what can be done with them. */
+  .media-selection strong {
+    flex: 1 0 50%;
+  }
+  .media-selection button {
+    order: 2;
+    flex: 1;
+  }
+  .media-selection button:last-child {
+    order: 1;
+    flex: none;
   }
   /* A strip that scrolls sideways under the finger is put in order on a page of its own. */
   .media-strip > li > :is(.media-handle, .media-arrange-menu) {
@@ -1832,7 +1849,13 @@
   .media-progress :is(button, input) {
     min-height: 44px;
   }
-  .media-progress > button {
+  .media-progress-steps {
+    flex-wrap: wrap;
+  }
+  .media-progress input {
+    width: 60px;
+  }
+  .media-progress-steps > button {
     min-width: 44px;
   }
   .media-place {

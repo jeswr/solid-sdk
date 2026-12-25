@@ -97,7 +97,7 @@ function CountField({
   );
 }
 /** How far that is, once it is known how long the thing is. */
-function ProgressBar({ data }: { data: MediaEntry }) {
+function ProgressBar({ data, plain = false }: { data: MediaEntry; plain?: boolean }) {
   const percent = progressPercent(data);
   if (percent === undefined) return null;
   return (
@@ -113,9 +113,11 @@ function ProgressBar({ data }: { data: MediaEntry }) {
       >
         <span style={{ width: `${percent}%` }} />
       </div>
-      <span className="media-small" aria-hidden="true">
-        {percent}%
-      </span>
+      {!plain && (
+        <span className="media-small" aria-hidden="true">
+          {percent}%
+        </span>
+      )}
     </div>
   );
 }
@@ -167,29 +169,38 @@ export function Progress({ record }: { record: MediaRecord }) {
         {data.kind === "tv" && (
           <span className="media-progress-count">
             <CountField {...field} count="season" text="Season" value={data.season} />
+            <Button
+              variant="outline"
+              disabled={offline}
+              onClick={() => updateWithUndo(record, next, `'${data.title}': season ${next.season}`)}
+            >
+              Start season {next.season}
+            </Button>
           </span>
         )}
-        <IconButton
-          variant="outline"
-          label={unit === "page" ? "10 pages back" : "One episode back"}
-          disabled={offline || !data.progress}
-          onClick={() => go(-1)}
-        >
-          <Minus size={18} aria-hidden="true" />
-        </IconButton>
-        <span className="media-progress-count">
-          <CountField {...field} count="progress" text={place} value={data.progress ?? 0} />
-          <span aria-hidden="true">of</span>
-          <CountField {...field} count="progressTotal" label={total} value={data.progressTotal} />
-        </span>
-        <IconButton
-          variant="outline"
-          label={unit === "page" ? "10 pages on" : "Next episode"}
-          disabled={offline || atEnd(data)}
-          onClick={() => go(1)}
-        >
-          <Plus size={18} aria-hidden="true" />
-        </IconButton>
+        <div className="media-progress-steps">
+          <IconButton
+            variant="outline"
+            label={unit === "page" ? "10 pages back" : "One episode back"}
+            disabled={offline || !data.progress}
+            onClick={() => go(-1)}
+          >
+            <Minus size={18} aria-hidden="true" />
+          </IconButton>
+          <span className="media-progress-count">
+            <CountField {...field} count="progress" text={place} value={data.progress ?? 0} />
+            <span aria-hidden="true">of</span>
+            <CountField {...field} count="progressTotal" label={total} value={data.progressTotal} />
+          </span>
+          <IconButton
+            variant="outline"
+            label={unit === "page" ? "10 pages on" : "Next episode"}
+            disabled={offline || atEnd(data)}
+            onClick={() => go(1)}
+          >
+            <Plus size={18} aria-hidden="true" />
+          </IconButton>
+        </div>
         {unit === "page" && data.progressTotal && (
           <span className="media-progress-count">
             <CountField
@@ -201,22 +212,14 @@ export function Progress({ record }: { record: MediaRecord }) {
             <span aria-hidden="true">%</span>
           </span>
         )}
-        {data.kind === "tv" && (
-          <Button
-            variant="outline"
-            disabled={offline}
-            onClick={() => updateWithUndo(record, next, `'${data.title}': season ${next.season}`)}
-          >
-            Start season {next.season}
-          </Button>
-        )}
       </div>
       {error && (
         <p role="alert" className="media-form-error">
           {error}
         </p>
       )}
-      <ProgressBar data={data} />
+      {/* A book's percentage is in its own box above. */}
+      <ProgressBar data={data} plain={unit === "page"} />
     </div>
   );
 }

@@ -1,7 +1,9 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
+
+import { readFile } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import { strToU8, zipSync } from "fflate";
 import { seedDemoSession } from "./demo-session";
 
@@ -44,10 +46,10 @@ test("the front page carries on, finishes, sorts and searches", async ({ page })
   const reached = page.getByLabel("Page reached in Letters from the Moon");
   await expect(reached).toHaveValue("106");
   // Every save used to end in silence for people who can't see the page.
-  await expect(said(page)).toHaveText("Letters from the Moon: page 106", opened);
+  await expect(said(page)).toHaveText("Letters from the Moon: page 106 of 288", opened);
   await reached.fill("131");
   await reached.press("Enter");
-  await expect(said(page)).toHaveText("Letters from the Moon: page 131", opened);
+  await expect(said(page)).toHaveText("Letters from the Moon: page 131 of 288", opened);
   await page.getByRole("button", { name: "Finished Night Ferry" }).click();
   const dialog = page.getByRole("dialog", { name: "Finished Night Ferry" });
   await dialog.getByRole("slider", { name: "Rating" }).press("4");
@@ -645,5 +647,360 @@ test.describe("on a phone", () => {
     await page.goto(YEAR_PAGE);
     await expect(page.getByRole("region", { name: "Month by month" })).toBeVisible(opened);
     await accessible(page);
+  });
+});
+
+const row = (list: Locator, name: string) => list.getByRole("listitem").filter({ hasText: name });
+/** Where something stands in a list, by the number its handle says. */
+const placeOf = (list: Locator, name: string, position: number, of: number) =>
+  expect(
+    list.getByRole("button", { name: `Move ${name}, position ${position} of ${of}`, exact: true }),
+  ).toBeVisible(opened);
+async function menu(page: Page, title: string, item: string) {
+  await page.getByRole("button", { name: `More actions for ${title}` }).click();
+  await page.getByRole("menuitem", { name: item, exact: true }).click();
+}
+/** Drags something by its handle, as a mouse does, to where another one stands. */
+async function drag(page: Page, handle: Locator, to: Locator) {
+  await handle.scrollIntoViewIfNeeded();
+  const from = await handle.boundingBox();
+  const target = await to.boundingBox();
+  if (!from || !target) throw new Error("Nothing to drag");
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2 + 12, { steps: 3 });
+  await page.mouse.move(from.x + from.width / 2, target.y + target.height / 2, { steps: 8 });
+  await page.mouse.up();
+}
+
+test("a list is made, filled by typing, put in order, noted on, and survives a reload", async ({
+  page,
+}) => {
+  test.slow();
+  await open(page, "/media/lists");
+  const lists = page.getByRole("main").getByRole("list", { name: "Your lists" });
+  await expect(lists.getByRole("link", { name: /To watch with Bob/ })).toContainText(
+    "3 titles · 1 finished",
+    opened,
+  );
+  await accessible(page);
+  await page.getByRole("button", { name: "New list" }).first().click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Name").fill("For the long flight");
+  await dialog.getByLabel("Description").fill("Nothing sad.");
+  await accessible(page);
+  await page.keyboard.press("Tab");
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "For the long flight" })).toBeVisible(
+    opened,
+  );
+  await expect(page.getByText("Nothing on it yet")).toBeVisible();
+  await accessible(page);
+
+  const add = page.getByRole("combobox", { name: "Add a title to this list" });
+  for (const title of ["Paper Moons", "Canal Street", "The Salt Road"]) {
+    await add.fill(title.toLowerCase());
+    await expect(page.getByRole("option", { name: new RegExp(title) })).toBeVisible();
+    await add.press("Enter");
+    await expect(page.getByText(`Added ${title}`)).toBeVisible(opened);
+  }
+  // Something that isn't on the shelf goes on both.
+  await add.fill("Cloud Atlas of Porto");
+  await page.getByRole("option", { name: /Add “Cloud Atlas of Porto”/ }).click();
+  await expect(dialog.getByLabel("Title", { exact: true })).toHaveValue("Cloud Atlas of Porto");
+  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(dialog).toBeHidden(opened);
+  const list = page.getByRole("list", { name: "For the long flight" });
+  await placeOf(list, "Cloud Atlas of Porto", 4, 4);
+  await expect(page.getByText("3 of 4 finished")).toBeVisible();
+
+  await list.getByRole("button", { name: "Move Paper Moons, position 1 of 4" }).focus();
+  await page.keyboard.press("ArrowDown");
+  await placeOf(list, "Paper Moons", 2, 4);
+  await expect(page.locator("[data-media-moved]")).toHaveText(
+    "Moved Paper Moons to position 2 of 4",
+  );
+  await page.keyboard.press("End");
+  await placeOf(list, "Paper Moons", 4, 4);
+  await expect(
+    list.getByRole("button", { name: "Move Paper Moons, position 4 of 4" }),
+  ).toBeFocused();
+  await menu(page, "Paper Moons", "Move to top");
+  await placeOf(list, "Paper Moons", 1, 4);
+  await menu(page, "Paper Moons", "Add a note");
+  await dialog.getByLabel("Why is it on this list?").fill("Better the second time");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(row(list, "Paper Moons")).toContainText("Better the second time", opened);
+  await saved(page);
+  await accessible(page);
+  await page.reload();
+  await placeOf(list, "Paper Moons", 1, 4);
+  await expect(row(list, "Paper Moons")).toContainText("Better the second time");
+});
+
+test("a list is dragged into order, shown as covers, renamed and deleted, with Undo", async ({
+  page,
+}) => {
+  test.slow();
+  await open(page, "/media/lists");
+  await page
+    .getByRole("main")
+    .getByRole("list", { name: "Your lists" })
+    .getByRole("link", { name: /To watch with Bob/ })
+    .click(opened);
+  const list = page.getByRole("list", { name: "To watch with Bob" });
+  await placeOf(list, "After the Rain", 1, 3);
+  await drag(
+    page,
+    list.getByRole("button", { name: /^Move Rua das Flores/ }),
+    list.getByRole("listitem").first(),
+  );
+  await placeOf(list, "Rua das Flores", 1, 3);
+  await placeOf(list, "After the Rain", 2, 3);
+
+  await menu(page, "After the Rain", "Remove from this list");
+  await expect(list.getByRole("listitem")).toHaveCount(2, opened);
+  await page.getByRole("button", { name: "Undo" }).first().click();
+  await placeOf(list, "After the Rain", 2, 3);
+  await expect(row(list, "After the Rain")).toContainText("Bob has wanted to see this");
+
+  await page.getByRole("button", { name: "Show as covers" }).click();
+  await expect(page).toHaveURL(/view=covers/);
+  await list.getByRole("button", { name: "Move Rua das Flores, position 1 of 3" }).focus();
+  await page.keyboard.press("ArrowRight");
+  await placeOf(list, "Rua das Flores", 2, 3);
+  await accessible(page);
+
+  await page.getByRole("button", { name: "Edit name and description" }).click();
+  const dialog = page.getByRole("dialog", { name: "Edit list" });
+  await dialog.getByLabel("Name").fill("Sundays with Bob");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Sundays with Bob" })).toBeVisible(
+    opened,
+  );
+  await page.getByRole("button", { name: "Delete list" }).click();
+  await expect(page).toHaveURL(/\/media\/lists$/, opened);
+  await expect(page.getByRole("heading", { name: "Make a list" })).toBeVisible();
+  await expect(page.getByText("Deleted 'Sundays with Bob'")).toBeVisible();
+  await page.getByRole("button", { name: "Undo" }).first().click();
+  await page
+    .getByRole("link", { name: /Sundays with Bob/ })
+    .last()
+    .click(opened);
+  await placeOf(page.getByRole("list", { name: "Sundays with Bob" }), "After the Rain", 1, 3);
+});
+
+test("an item, or several from the shelf, are put on lists, which keep one that is deleted", async ({
+  page,
+}) => {
+  await open(page);
+  await shelf(page).getByRole("link", { name: "Canal Street" }).click();
+  await page.getByRole("button", { name: "Add to list" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add to a list" });
+  const bob = dialog.getByRole("button", { name: /To watch with Bob/ });
+  await expect(bob).toHaveAttribute("aria-pressed", "false");
+  await bob.click();
+  await expect(bob).toHaveAttribute("aria-pressed", "true", opened);
+  await expect(dialog.getByText("Added Canal Street to 'To watch with Bob'")).toBeVisible();
+  await accessible(page);
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await page.getByRole("definition").getByRole("link", { name: "To watch with Bob" }).click();
+  const list = page.getByRole("list", { name: "To watch with Bob" });
+  await placeOf(list, "Canal Street", 4, 4);
+
+  await list.getByRole("link", { name: /Canal Street/ }).click();
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(page.getByText("Deleted 'Canal Street'")).toBeVisible(opened);
+  await open(page, "/media/lists");
+  await page
+    .getByRole("main")
+    .getByRole("list", { name: "Your lists" })
+    .getByRole("link")
+    .last()
+    .click(opened);
+  await expect(row(list, "Canal Street")).toContainText("No longer on your shelf", opened);
+
+  await open(page);
+  await page.getByRole("button", { name: "Select several" }).click();
+  await shelf(page).getByRole("checkbox", { name: "Paper Moons" }).check();
+  await shelf(page).getByRole("checkbox", { name: "Tessellate" }).check();
+  const bar = page.getByRole("region", { name: "Selected items" });
+  await expect(bar.getByRole("status")).toHaveText("2 selected");
+  await accessible(page);
+  await bar.getByRole("button", { name: "Add to list" }).click();
+  await dialog.getByRole("button", { name: "New list" }).click();
+  await dialog.getByLabel("Name of the new list").fill("Favourites");
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await expect(dialog.getByText("Added 2 titles to 'Favourites'")).toBeVisible(opened);
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await bar.getByRole("button", { name: "Done" }).click();
+  await expect(bar).toHaveCount(0);
+});
+
+test("what is next keeps an order, and starting something takes it out until it is undone", async ({
+  page,
+}) => {
+  test.slow();
+  await open(page);
+  const next = page.getByRole("region", { name: "Up next" });
+  await placeOf(next, "After the Rain", 1, 5);
+  await placeOf(next, "The Greenhouse Year", 4, 5);
+  await next.getByRole("button", { name: /^Move The Greenhouse Year/ }).focus();
+  await page.keyboard.press("Home");
+  await placeOf(next, "The Greenhouse Year", 1, 5);
+  await saved(page);
+  await next.getByRole("link", { name: "Change order" }).click();
+  const mine = page.getByRole("list", { name: "Up next, in your order" });
+  await placeOf(mine, "The Greenhouse Year", 1, 5);
+  await expect(page.getByRole("combobox", { name: "Sort by" })).toHaveText("My order");
+  await drag(
+    page,
+    mine.getByRole("button", { name: /^Move Rua das Flores/ }),
+    row(mine, "After the Rain"),
+  );
+  await placeOf(mine, "Rua das Flores", 2, 5);
+  await saved(page);
+  await accessible(page);
+
+  await page.reload();
+  await placeOf(mine, "The Greenhouse Year", 1, 5);
+  await placeOf(mine, "Rua das Flores", 2, 5);
+  await mine.getByRole("button", { name: "Start The Greenhouse Year" }).click();
+  await placeOf(mine, "Rua das Flores", 1, 4);
+  await page.getByRole("button", { name: "Undo" }).first().click();
+  await placeOf(mine, "The Greenhouse Year", 1, 5);
+  await placeOf(mine, "Rua das Flores", 2, 5);
+});
+
+test("a series is followed by season and episode, and goes to the next season", async ({
+  page,
+}) => {
+  await open(page);
+  const card = page.getByRole("article").filter({ hasText: "Signal Station" }).first();
+  await expect(card).toContainText("Season 2");
+  await expect(card).toContainText("of 8");
+  await expect(card.getByRole("progressbar")).toHaveAttribute(
+    "aria-valuetext",
+    "50%, season 2, episode 4 of 8",
+  );
+  const place = page.getByLabel("Episode reached in Signal Station");
+  await place.fill("9");
+  await place.press("Enter");
+  // Nothing used to say why a number went back to what it was.
+  await expect(card.getByRole("alert")).toContainText("past the last one, 8");
+  await expect(place).toHaveValue("9");
+  await accessible(page);
+  await place.fill("8");
+  await place.press("Enter");
+  await expect(said(page)).toHaveText("Signal Station: season 2, episode 8 of 8", opened);
+  await card.getByRole("button", { name: "Start season 3 of Signal Station" }).click();
+  await expect(place).toHaveValue("0", opened);
+  await expect(card).toContainText("Season 3");
+  await page.getByRole("button", { name: "Undo" }).first().click();
+  await expect(place).toHaveValue("8", opened);
+  await card.getByRole("link", { name: "Signal Station" }).click();
+  await expect(page.getByLabel("Episodes in the season")).toHaveValue("8", opened);
+  await page.getByRole("button", { name: "Start season 3" }).click();
+  await expect(page.getByLabel("Season", { exact: true })).toHaveValue("3", opened);
+  await accessible(page);
+});
+
+test("a book says how much of it is read, takes a percentage, and explains its length", async ({
+  page,
+}) => {
+  await open(page);
+  await page.getByRole("link", { name: "Letters from the Moon", exact: true }).first().click();
+  const reached = page.getByLabel("Page", { exact: true });
+  await expect(reached).toHaveValue("96", opened);
+  const percent = page.getByLabel("Percentage read");
+  await expect(percent).toHaveValue("33");
+  await percent.fill("50");
+  await percent.press("Enter");
+  await expect(reached).toHaveValue("144", opened);
+  await expect(page.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "50");
+  await accessible(page);
+  await page.getByRole("button", { name: "Edit details" }).click();
+  const dialog = page.getByRole("dialog", { name: "Edit details" });
+  await dialog.getByLabel("Number of pages").fill("100");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "Page 144 is past the last one, 100. Change one of the two.",
+  );
+  await dialog.getByLabel("Number of pages").fill("300");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toBeHidden(opened);
+  await expect(page.getByText("Book · 2023 · 300 pages")).toBeVisible();
+});
+
+test("a private note stands apart from the review and goes along in the export", async ({
+  page,
+}) => {
+  await open(page);
+  await shelf(page).getByRole("link", { name: "Canal Street" }).click();
+  await expect(page.getByLabel("Private note")).toHaveCount(0);
+  await page.getByRole("button", { name: "Add a private note" }).click();
+  const note = page.getByLabel("Private note");
+  await expect(note).toBeFocused();
+  await note.fill("Carol cried at the second bridge.");
+  await page.getByRole("heading", { level: 1 }).click();
+  await saved(page);
+  await accessible(page);
+  await page.reload();
+  await expect(note).toHaveValue("Carol cried at the second bridge.", opened);
+  await expect(page.getByLabel("Review", { exact: true })).toHaveValue(/Watched with Carol/);
+  await open(page, "/media?do=import");
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export 26 items" }).click();
+  const text = await readFile(await (await download).path(), "utf8");
+  expect(text).toContain("Private note");
+  expect(text).toContain("Carol cried at the second bridge.");
+});
+
+test("the shelf sorts by when things were added", async ({ page }) => {
+  await open(page, "/media?sort=added&view=list");
+  // Finished three days ago and on the list for two: the list comes first by date added.
+  await expect(shelf(page).getByRole("listitem").first()).toContainText("After the Rain", opened);
+  await expect(page.getByRole("combobox", { name: "Sort by" })).toHaveText("Date added");
+});
+
+test.describe("with a finger", () => {
+  test.use({ viewport: PHONE, hasTouch: true, isMobile: true });
+  test("what is next is dragged into order, and a list is made and filled", async ({ page }) => {
+    test.slow();
+    await open(page, "/media?status=want&sort=mine");
+    const mine = page.getByRole("list", { name: "Up next, in your order" });
+    await placeOf(mine, "Rua das Flores", 3, 5);
+    const handle = await mine.getByRole("button", { name: /^Move Rua das Flores/ }).boundingBox();
+    const top = await row(mine, "After the Rain").boundingBox();
+    if (!handle || !top) throw new Error("Nothing to drag");
+    const x = handle.x + handle.width / 2;
+    const from = handle.y + handle.height / 2;
+    const to = top.y + top.height / 2;
+    const touch = await page.context().newCDPSession(page);
+    const send = (type: "touchStart" | "touchMove" | "touchEnd", y?: number) =>
+      touch.send("Input.dispatchTouchEvent", {
+        type,
+        touchPoints: y === undefined ? [] : [{ x, y }],
+      });
+    await send("touchStart", from);
+    for (let step = 1; step <= 8; step++) await send("touchMove", from + ((to - from) * step) / 8);
+    await send("touchEnd");
+    await placeOf(mine, "Rua das Flores", 1, 5);
+    await saved(page);
+    await accessible(page);
+
+    await open(page, "/media/lists");
+    await page.getByRole("button", { name: "New list" }).tap();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Name").fill("Rainy days");
+    await dialog.getByRole("button", { name: "Create" }).tap();
+    await page.getByRole("combobox", { name: "Add a title to this list" }).fill("canal");
+    await page.getByRole("option", { name: /Canal Street/ }).tap();
+    await expect(
+      page.getByRole("list", { name: "Rainy days" }).getByRole("listitem"),
+    ).toContainText("Canal Street", opened);
+    await accessible(page);
+    await page.goBack();
+    await expect(page.getByRole("heading", { level: 1, name: "Lists" })).toBeVisible(opened);
   });
 });

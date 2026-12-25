@@ -1,6 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
-// A film and a book from the list to the diary, and a yearly goal, in an empty pod on a real server.
+// A film and a book from the list to the diary, a yearly goal, a list, and an order for what is
+// next, in an empty pod on a real server.
 
+import type { Page } from "@playwright/test";
 import { expect, settled, test } from "./people";
 
 test("Media logs a film that was on the list, moves a book on, and keeps a goal", async ({
@@ -47,4 +49,91 @@ test("Media logs a film that was on the list, moves a book on, and keeps a goal"
   await settled(page);
   await page.reload();
   await expect(goal).toHaveAttribute("aria-valuemax", "10");
+});
+
+/** Something on the shelf, by its name and kind alone. */
+async function shelve(page: Page, titles: readonly string[]) {
+  const dialog = page.getByRole("dialog");
+  await page.goto("/media");
+  await page.getByRole("button", { name: "Add item", exact: true }).first().click();
+  for (const title of titles) {
+    await dialog.getByLabel("Title", { exact: true }).fill(title);
+    await dialog.getByRole("button", { name: "Add another", exact: true }).click();
+    await expect(dialog.getByText(`Added ${title}.`)).toBeVisible();
+  }
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(dialog).toBeHidden();
+}
+test("Media keeps a list with its order and notes, and brings a deleted one back", async ({
+  page,
+}) => {
+  test.slow();
+  const main = page.getByRole("main");
+  const dialog = page.getByRole("dialog");
+  await shelve(page, ["The Hidden Orchard", "Low Tide"]);
+  await page.goto("/media/lists");
+  await main.getByRole("button", { name: "New list" }).first().click();
+  await dialog.getByLabel("Name").fill("To watch with Sam");
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await expect(main.getByRole("heading", { level: 1, name: "To watch with Sam" })).toBeVisible();
+  const add = main.getByRole("combobox", { name: "Add a title to this list" });
+  for (const title of ["The Hidden Orchard", "Low Tide"]) {
+    await add.fill(title);
+    await page.getByRole("option", { name: new RegExp(`^${title}`) }).click();
+    await expect(main.getByText(`Added ${title}`)).toBeVisible();
+  }
+  const list = main.getByRole("list", { name: "To watch with Sam" });
+  // Two changes one after the other, the second over what the first one saved.
+  await list.getByRole("button", { name: "Move Low Tide, position 2 of 2" }).focus();
+  await page.keyboard.press("ArrowUp");
+  await expect(list.getByRole("button", { name: "Move Low Tide, position 1 of 2" })).toBeVisible();
+  await list.getByRole("button", { name: "More actions for Low Tide" }).click();
+  await page.getByRole("menuitem", { name: "Add a note" }).click();
+  await dialog.getByLabel("Why is it on this list?").fill("Sam asked twice");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toBeHidden();
+  await settled(page);
+  await page.reload();
+  await expect(list.getByRole("listitem").first()).toContainText("Low Tide");
+  await expect(list.getByRole("listitem").first()).toContainText("Sam asked twice");
+
+  await main.getByRole("button", { name: "Delete list" }).click();
+  await expect(page.getByText("Deleted 'To watch with Sam'")).toBeVisible();
+  await page.getByRole("button", { name: "Undo" }).first().click();
+  await main.getByRole("link", { name: /To watch with Sam/ }).click();
+  await settled(page);
+  await page.reload();
+  await expect(list.getByRole("listitem")).toHaveCount(2);
+  await expect(list.getByRole("listitem").first()).toContainText("Sam asked twice");
+});
+
+test("Media keeps what is next in order, and starting takes it out until it is undone", async ({
+  page,
+}) => {
+  test.slow();
+  const main = page.getByRole("main");
+  await shelve(page, ["The Hidden Orchard", "Low Tide", "Paper Boats"]);
+  const next = main.getByRole("region", { name: "Up next" });
+  const at = (title: string, position: number, of: number) =>
+    expect(
+      next.getByRole("button", { name: `Move ${title}, position ${position} of ${of}` }),
+    ).toBeVisible();
+  // What was added last comes first until there is an order.
+  await at("Paper Boats", 1, 3);
+  await next.getByRole("button", { name: /^Move The Hidden Orchard/ }).focus();
+  await page.keyboard.press("Home");
+  await at("The Hidden Orchard", 1, 3);
+  await settled(page);
+  await page.reload();
+  await at("The Hidden Orchard", 1, 3);
+
+  await next.getByRole("link", { name: "The Hidden Orchard" }).click();
+  await main.getByRole("radio", { name: "Watching" }).check();
+  await expect(page.getByText("'The Hidden Orchard': Watching")).toBeVisible();
+  await page.getByRole("button", { name: "Undo" }).first().click();
+  await expect(main.getByRole("radio", { name: "Want to watch" })).toBeChecked();
+  await settled(page);
+  await page.goto("/media");
+  await at("The Hidden Orchard", 1, 3);
+  await at("Paper Boats", 2, 3);
 });

@@ -361,6 +361,7 @@ function Tracker({ session }: { session: PodSession }) {
   useMediaSearchItems(
     session.webId,
     state.loading || state.error || state.incomplete ? undefined : state.records,
+    lists.lists,
   );
   const update: MediaContextValue["update"] = (record, patch) => {
     void change(record, patch).catch((error: unknown) =>
