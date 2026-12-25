@@ -658,6 +658,34 @@ describe("composer component with the real cache and model", () => {
     await open("last");
     expect(input().value).toBe("Boiler quote, Ann");
   });
+  it("does not offer a filled-in form's words again once they are saved", async () => {
+    const release = Promise.withResolvers<void>();
+    const create = cache.store.createTask.bind(cache.store);
+    const creating = vi.spyOn(cache.store, "createTask").mockImplementation(async (...args) => {
+      await release.promise;
+      return create(...args);
+    });
+    const open = (key: string, given?: { title: string; description: string }) =>
+      act(async () =>
+        root.render(
+          createElement(Composer, { key, project: inbox, modal: true, given, onClose: vi.fn() }),
+        ),
+      );
+    await open("filled", { title: "Boiler quote", description: "" });
+    await type("Boiler quote, Ann");
+    await act(async () => {
+      query<HTMLFormElement>("form.tsk-composer").dispatchEvent(
+        new Event("submit", { bubbles: true, cancelable: true }),
+      );
+    });
+    await act(() => vi.waitFor(() => expect(creating).toHaveBeenCalledOnce()));
+    // Left with the browser's Back, and quick add opened, both before the answer.
+    await open("next");
+    expect(input().value).toBe("Boiler quote, Ann");
+    await act(async () => release.resolve());
+    await act(() => vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([])));
+    expect(input().value).toBe("");
+  });
   it("uses the current day for date presets after an idle midnight", async () => {
     await act(async () =>
       root.render(createElement(Composer, { project: inbox, onClose: vi.fn() })),

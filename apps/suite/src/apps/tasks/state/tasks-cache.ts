@@ -2263,7 +2263,6 @@ export class TasksCache {
         (state) => newProject(state, created ?? optimistic),
         async () => {
           created ??= await this.store.createProject(title, false, operation);
-          this.savedAddresses.set(url, created.url);
           const current = retry ? await this.store.readProject(created.url) : created;
           let project = current;
           try {
@@ -2275,6 +2274,9 @@ export class TasksCache {
             // Import can continue in this project even when sidebar ordering could not be saved.
             if (!onPositionFailure) throw error;
             onPositionFailure();
+          } finally {
+            // Not before: a task entered while its place is being saved waits for the project.
+            this.savedAddresses.set(url, created.url);
           }
           // Its empty folder is read after all, so that there is a copy of it offline.
           this.dirtyReads.add(project.url);

@@ -246,7 +246,7 @@ function TasksChrome({ children }: { children: ReactNode }) {
     return () => removeEventListener("tasks:quick-add", open);
   }, []);
   // A new project's change of address is no navigation.
-  const place = projectUrl && firstUrl ? `${firstUrl} ${boardRef ?? ""}` : pathname;
+  const place = projectUrl && firstUrl ? `${firstUrl} ${pathname.endsWith("/board")}` : pathname;
   // biome-ignore lint/correctness/useExhaustiveDependencies: navigation closes the overlay.
   useEffect(() => {
     setQuickAdd(false);

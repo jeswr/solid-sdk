@@ -191,8 +191,8 @@ export function Composer({
   // Words from saves that failed after their form had moved on wait here for the next form.
   const unsavedKey = `${place} unsaved`;
   // A save outlives this drawing of the form: it writes to the place the form has by then.
-  const latestKey = useRef({ storageKey, unsavedKey });
-  latestKey.current = { storageKey, unsavedKey };
+  const latestKey = useRef({ place, storageKey, unsavedKey });
+  latestKey.current = { place, storageKey, unsavedKey };
   const [restored] = useState(() => {
     // What a filled-in form was left with waits for the next form here, and that is this one.
     const left = readDraft(`${place} given`);
@@ -606,7 +606,11 @@ export function Composer({
       else if (prepared.closed !== "sent") {
         // Tried again from its message, after the words were given back.
         dropReturned(latestKey.current.unsavedKey, prepared.typed);
-        if (!mounted.current) dropSentDraft(latestKey.current.storageKey, prepared.typed);
+        if (!mounted.current) {
+          const { place, storageKey } = latestKey.current;
+          // Quick add may have taken over the words of a filled-in form.
+          for (const key of new Set([storageKey, place])) dropSentDraft(key, prepared.typed);
+        }
       }
     } catch (error) {
       returnWords(prepared);

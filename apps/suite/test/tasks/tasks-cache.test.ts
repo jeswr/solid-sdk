@@ -201,6 +201,26 @@ describe("Tasks cache and pure optimistic helpers", () => {
     expect((await cache.savedProject(pending))?.url).toBe(saved.url);
     expect(failures).not.toHaveBeenCalled();
   });
+  it("keeps a new project's first address until its place in the list is saved too", async () => {
+    const { cache, store } = await setup();
+    const release = deferred<void>();
+    const update = store.updateProject.bind(store);
+    const entered = deferred<void>();
+    vi.spyOn(store, "updateProject").mockImplementationOnce(async (...args) => {
+      entered.resolve();
+      await release.promise;
+      return update(...args);
+    });
+    const saving = cache.createProject("Plot 14");
+    const pending = cache.getSnapshot().projects.find((item) => item.tracker.title === "Plot 14");
+    if (!pending) throw new Error("Expected the new project on screen");
+    await entered.promise;
+    // A task entered now would otherwise look for a project that is not on screen yet.
+    expect(cache.addressOf(pending.url)).toBe(pending.url);
+    release.resolve();
+    const saved = await saving;
+    expect(cache.addressOf(pending.url)).toBe(saved?.url);
+  });
   it("adds nothing when the new project could not be saved", async () => {
     const { cache, failures, store } = await setup();
     vi.spyOn(store, "createProject").mockRejectedValueOnce(new Error("offline"));
