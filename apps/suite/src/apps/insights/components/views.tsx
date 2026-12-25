@@ -4,7 +4,6 @@
 import {
   calendarDay,
   dailySeries,
-  insights,
   laggedCorrelation,
   mean,
   robustSummary,
@@ -61,6 +60,7 @@ import {
   pairVerdict,
   pickedPair,
   sameEveryWeekday,
+  steadyFindings,
   weekDays,
   weeksBack,
 } from "../lib/presentation";
@@ -88,7 +88,7 @@ export function Overview() {
   const series = useMemo(() => availableSeries(sources, now, timeZone), [sources, now, timeZone]);
   const findings = useMemo(
     () =>
-      insights(series, { timeZone, limit: 6 }).flatMap((finding) => {
+      steadyFindings(series, timeZone, 6).flatMap((finding) => {
         const told = describeFinding(finding, series);
         return told ? [{ finding, ...told }] : [];
       }),
@@ -378,10 +378,7 @@ export function Explore() {
   const { sources, timeZone, now } = useInsights();
   const asked = useSearchParams();
   const series = useMemo(() => availableSeries(sources, now, timeZone), [sources, now, timeZone]);
-  const findings = useMemo(
-    () => insights(series, { timeZone, limit: Number.POSITIVE_INFINITY }),
-    [series, timeZone],
-  );
+  const findings = useMemo(() => steadyFindings(series, timeZone), [series, timeZone]);
   const [xId, setX] = useState(asked?.get("x") ?? "health.steps");
   /** Asked about one thing only, it opens with what goes with that most. */
   const [strongest] = useState(() => {
@@ -532,8 +529,9 @@ export function Explore() {
               </dl>
               <p className="ins-muted">
                 Both run from -1 to 1, and 0 is no link. Two things that each rise or fall over the
-                months can look linked without being so. Overview leaves those out, and any link
-                weak enough to be chance among everything it compares.
+                months can look linked without being so, and so can two that were both unusual for a
+                few days. Overview leaves those out, and any link weak enough to be chance among
+                everything it compares.
               </p>
             </details>
           </article>

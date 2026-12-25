@@ -6,6 +6,7 @@ import {
   calendarDay,
   dailySeries,
   type Finding,
+  insights,
   laggedCorrelation,
   mean,
   robustSummary,
@@ -13,7 +14,9 @@ import {
   shiftDay,
   weekdayAggregation,
 } from "@jeswr/suite-insights";
+import { formatDays } from "@/lib/dates";
 import { metric } from "./metrics";
+import { restsOnSpell } from "./spell";
 
 /**
  * One value for each whole day, so today's half-finished count is never compared with a full day.
@@ -237,6 +240,16 @@ export function compareDays(
     groups: [group(`Over ${limit}`, above), group(`Up to ${limit}`, below)],
   };
 }
+/** The links to tell of, strongest first, without those that one spell of days accounts for. */
+export function steadyFindings(
+  series: readonly Series[],
+  timeZone: string,
+  limit = Number.POSITIVE_INFINITY,
+): Finding[] {
+  return insights(series, { timeZone, limit: Number.POSITIVE_INFINITY })
+    .filter((finding) => !restsOnSpell(finding.pairs))
+    .slice(0, limit);
+}
 export function describeFinding(finding: Finding, series: readonly Series[]) {
   const x = series.find((s) => s.id === finding.xId);
   const y = series.find((s) => s.id === finding.yId);
@@ -326,7 +339,8 @@ const NEAR = 1;
 export const FURTHEST = 7;
 /**
  * What Compare says about two series someone picked. It holds a link to the same test as Overview:
- * steady without drift, alike by rank, and beyond chance among everything there is to compare.
+ * steady without drift, alike by rank, beyond chance among everything there is to compare, and
+ * there without any one spell of days.
  */
 export function pickedPair(
   { pairs, pearson, spearman }: ReturnType<typeof laggedCorrelation>,
@@ -339,15 +353,22 @@ export function pickedPair(
     return { linked: false, verdict };
   const lags = 2 * (Math.abs(lagDays) <= NEAR ? NEAR : FURTHEST) + 1;
   const rank = spearman.coefficient ?? 0;
-  const linked =
+  const likely =
     Math.abs(rank) >= 0.3 &&
     Math.sign(rank) === Math.sign(coefficient) &&
     beyondChance(pairs, coefficient, ((among * (among - 1)) / 2) * lags);
-  return linked
-    ? { linked, verdict }
-    : {
-        linked,
-        verdict: "This could be chance.",
-        why: "They move together a little, but a few odd days or a slow drift in both could look the same.",
-      };
+  if (!likely)
+    return {
+      linked: false,
+      verdict: "This could be chance.",
+      why: "They move together a little, but a few odd days or a slow drift in both could look the same.",
+    };
+  const spell = restsOnSpell(pairs);
+  return spell
+    ? {
+        linked: false,
+        verdict: "No steady link.",
+        why: `Much of this comes from ${formatDays(spell.from, spell.to)}. On the other days they go together much less.`,
+      }
+    : { linked: true, verdict };
 }
