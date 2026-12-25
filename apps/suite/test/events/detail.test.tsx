@@ -1252,6 +1252,31 @@ it("doesn't tell somebody invited after a change, or taken off since, that it ch
   await press([...view.host.querySelectorAll('[role="dialog"]')].at(-1) as Element, "Remove");
   await vi.waitFor(() => expect(telling(view.host)?.textContent).toContain("Tell 1 guest"));
 });
+it("says which dates a deletion affects before the host removes a reply", async () => {
+  const removeReply = vi.fn();
+  const controller = organise();
+  Object.assign(controller.repository, { removeReply });
+  const all = reply("Kit");
+  const one = reply("Lou", { onDate: new Date("2099-02-01") });
+  vi.mocked(readReplies).mockResolvedValue({ ...page, total: 2, replies: [all, one] });
+  const view = await mount(
+    detail({
+      ...event,
+      visibility: "link",
+      repeats: "FREQ=WEEKLY;COUNT=5",
+      timeZone: "Europe/London",
+    }),
+  );
+  const ask = async (name: string) => {
+    await click(
+      view.host.querySelector(`button[aria-label="Delete the reply from ${name}"]`) as Element,
+    );
+    return view.host.querySelector('[role="dialog"]')?.textContent;
+  };
+  expect(await ask("Kit")).toContain("This reply covers every date.");
+  expect(await ask("Lou")).toMatch(/This reply is only for [^.]+February/);
+  expect(removeReply).not.toHaveBeenCalled();
+});
 it("lets the host delete a reply after asking, and says when that couldn't be confirmed", async () => {
   const controller = organise();
   const removeReply = vi

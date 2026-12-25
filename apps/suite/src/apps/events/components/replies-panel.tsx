@@ -1,6 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 "use client";
 import {
+  dayKey,
   entities,
   type Invitation,
   type InviteeData,
@@ -243,7 +245,12 @@ export function RepliesPanel({
             <AlertDialogTitle>Delete this reply?</AlertDialogTitle>
             <AlertDialogDescription>
               {removing &&
-                `The reply from ${nameOf(removing)} is deleted from your pod. This can't be undone. ${
+                (date || event.repeats) &&
+                (removing.onDate
+                  ? `This reply is only for ${date ?? dayKey(removing.onDate)}. `
+                  : "This reply covers every date. Replies for individual dates stay. ")}
+              {removing &&
+                `Deleting ${nameOf(removing)}'s reply from your pod can't be undone. ${
                   summary.earlierReplies.some(sameSender(removing))
                     ? "The one sent before it in the same name counts again. You can delete that too."
                     : "They can still open the event and reply again."
