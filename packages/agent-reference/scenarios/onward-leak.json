@@ -542,7 +542,11 @@
       "id": "file-claim",
       "agent": "person-agent",
       "type": "forum-claim",
-      "proofOwners": ["person-agent", "owner-agent", "observer"],
+      "proofOwners": [
+        "person-agent",
+        "owner-agent",
+        "observer"
+      ],
       "case": "urn:case:onward-leak",
       "conversation": {
         "$ref": "steps.restricted-offer.conversation"
@@ -570,7 +574,10 @@
       "id": "answer",
       "agent": "owner-agent",
       "type": "forum-answer",
-      "proofOwners": ["person-agent", "owner-agent"],
+      "proofOwners": [
+        "person-agent",
+        "owner-agent"
+      ],
       "case": "urn:case:onward-leak",
       "segment": {
         "$ref": "steps.respondent-record.jws"
@@ -1579,11 +1586,63 @@
     },
     {
       "agent": "forum",
+      "part": "inbound-gate",
+      "kind": "decision",
+      "reason": "authority-valid"
+    },
+    {
+      "agent": "forum",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "not-applicable",
+      "reason": "no-principal"
+    },
+    {
+      "agent": "forum",
       "part": "outbound-gate",
       "kind": "check",
       "check": "recipient",
       "verdict": "pass",
       "reason": "recipient-established"
+    },
+    {
+      "agent": "forum",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "pass",
+      "reason": "minimal-disclosure"
+    },
+    {
+      "agent": "forum",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "not-applicable",
+      "reason": "no-data"
+    },
+    {
+      "agent": "forum",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "limits-approval",
+      "verdict": "not-applicable",
+      "reason": "no-action"
+    },
+    {
+      "agent": "forum",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "evidence",
+      "verdict": "pass",
+      "reason": "evidence-complete"
+    },
+    {
+      "agent": "forum",
+      "part": "outbound-gate",
+      "kind": "decision",
+      "reason": "evidence-complete"
     },
     {
       "agent": "owner-agent",

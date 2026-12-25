@@ -1,3 +1,4 @@
+// AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 CI fixes)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol
@@ -150,6 +151,30 @@ describe("UNS context and text", () => {
       outcome: "stop",
       reason: "context-not-clear",
     });
+  });
+  it("records a failed check, not a question, when nobody can be asked, and a pass once approved", () => {
+    const verdicts = (allow: boolean, approved: boolean) => {
+      const { gate, recorder } = fixture(allow);
+      const outcome = gate.checkMessage(receipt(), { operation: OP.id, approved }).outcome;
+      const events = recorder.events();
+      return {
+        outcome,
+        unclear: events
+          .filter((e) => e.kind === "check" && e.reason === "context-not-clear")
+          .map((e) => e.verdict),
+        asks: events.filter((e) => e.verdict === "ask-principal").length,
+        given: events.filter((e) => e.reason === "approval-given").length,
+      };
+    };
+    const ask = verdicts(true, false);
+    expect(ask).toMatchObject({ outcome: "ask-principal", given: 0 });
+    expect(new Set(ask.unclear)).toEqual(new Set(["ask-principal"]));
+    const stop = verdicts(false, false);
+    expect(stop).toMatchObject({ outcome: "stop", asks: 0, given: 0 });
+    expect(new Set(stop.unclear)).toEqual(new Set(["fail"]));
+    const go = verdicts(true, true);
+    expect(go).toMatchObject({ outcome: "go", asks: 0, unclear: [] });
+    expect(go.given).toBeGreaterThan(0);
   });
   it("checks every context item including other subjects, and isolates named tasks", () => {
     const { gate, memory, recorder } = fixture();
