@@ -496,6 +496,36 @@ describe("a column that says debit or credit beside each amount", () => {
       "Date,Description,Amount,Card\n2026-08-01,Shop,-6.00,Debit\n2026-08-02,Pay,101.00,Debit\n";
     expect(await look(next)).toMatchObject({ sure: false, unclear: "Card" });
   });
+  const Card = "Date,Description,Amount,Card\n";
+  const Type = "Date,Description,Amount,Type\n";
+  it("is to be looked at when a flip was for a file without signs", async () => {
+    await take(`${Card}2026-07-01,Pay,100.00,Debit\n`, {
+      columns: { date: 0, description: 1, amount: 2, marker: 3 },
+      flip: true,
+    });
+    // Spending came in as money received.
+    expect(await look(`${Card}2026-08-01,Shop,-6.00,Debit\n`)).toMatchObject({ sure: false });
+  });
+  it.each([
+    { columns: { date: 0, description: 1, amount: 2, marker: 3 } },
+    { columns: { date: 0, description: 1, amount: 2 }, unmarked: true, flip: true },
+  ] satisfies CsvOptions[])("is asked about once for a card that counts spending as positive, with %o", async (options) => {
+    const text = (month: string) =>
+      `${Type}2026-${month}-01,Shop,5.00,Debit\n2026-${month}-02,Paid,-100.00,Credit\n`;
+    expect(await look(text("07"))).toMatchObject({ sure: false, amounts: ["-5", "100"] });
+    await take(text("07"), options);
+    expect(await look(text("08"))).toMatchObject({ sure: true, amounts: ["-5", "100"] });
+  });
+  it("is to be looked at when it tells some apart, though the amounts had signs before", async () => {
+    await take(`${Type}2026-07-01,Shop,5.00,Debit\n2026-07-02,Back,-3.00,Debit\n`, {
+      columns: { date: 0, description: 1, amount: 2 },
+    });
+    expect(
+      await look(
+        `${Type}2026-08-01,Shop,6.00,Debit\n2026-08-02,Pay,101.00,Credit\n2026-08-03,Bank,2.00,Fee\n`,
+      ),
+    ).toMatchObject({ sure: false, unclear: "Type" });
+  });
   it.each([
     { columns: { date: 0, description: 1, amount: 2 } },
     { columns: { date: 0, description: 1, amount: 2 }, unmarked: true },

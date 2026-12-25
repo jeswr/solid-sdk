@@ -32,14 +32,17 @@ import {
   type PreviewRow,
   previewImport,
   readImportPlan,
-  signsAgree,
+  signsBeside,
   suggestMapping,
 } from "./import";
 
 export type { StatementAnswers, StatementPart };
 
 type Suggested = ReturnType<typeof suggestMapping>;
-export type Mapping = Omit<Suggested, "options"> & { readonly options: CsvOptions };
+export type Mapping = Omit<Suggested, "options" | "unclear"> & {
+  readonly options: CsvOptions;
+  readonly unclear?: string | undefined;
+};
 export type BankFile =
   /** `sure` when nothing about the columns has to be asked. */
   | { readonly kind: "columns"; readonly mapping: Mapping; readonly sure: boolean }
@@ -80,7 +83,7 @@ async function matchedBefore(
   account: string,
   transactions: readonly Transaction[],
   headers: readonly string[],
-): Promise<{ readonly options: CsvOptions; readonly signed: boolean } | undefined> {
+): Promise<{ readonly options: CsvOptions; readonly rows: readonly string[][] } | undefined> {
   const latest = new Map<string, string>();
   for (const { account: own, derivedFrom, postingTime } of transactions)
     if (
@@ -98,13 +101,11 @@ async function matchedBefore(
       if (!response.ok || previous?.format !== "csv" || previous.options.hasHeader === false)
         return undefined;
       const { only: _only, currency: _currency, ...options } = previous.options;
-      const [names = [], ...rows] = parseCsv(await response.text(), options.delimiter);
+      const rows = parseCsv(await response.text(), options.delimiter);
+      const [names = []] = rows;
       const same =
         names.length === headers.length && names.every((name, at) => name === headers[at]);
-      const { amount } = options.columns;
-      const at = typeof amount === "string" ? names.indexOf(amount) : amount;
-      const signed = at !== undefined && hasSigns(rows.map((row) => row[at] as string));
-      return same ? { options, signed } : undefined;
+      return same ? { options, rows } : undefined;
     } catch {
       // What an earlier file says only saves a step.
       return undefined;
@@ -134,27 +135,43 @@ export async function readBankFile(
   if (mapping) {
     const before = await matchedBefore(once, account, transactions, mapping.headers);
     // The same names can come with dates written another way, as from another bank.
-    // Nor can columns that leave out debits and credits, unless a person said so or the amounts had
-    // signs of their own, nor ones whose debits and credits go against the signs of this file.
-    const { unclear, ...rest } = mapping;
-    const usable = before && readable(text, before.options) === "yes";
-    const saved = usable ? before.options.columns.marker : undefined;
-    const again = usable && { ...rest, options: before.options };
-    if (again && saved !== undefined) {
+    // Nor is their use settled if a column of debits and credits, or its place beside the signs of
+    // the amounts, isn't as it was.
+    const { unclear, tells, twoWay, headers } = mapping;
+    if (before && readable(text, before.options) === "yes") {
+      const { options, rows } = before;
       const at = (column: Column) =>
-        cellsOf(mapping.rows, typeof column === "string" ? rest.headers.indexOf(column) : column);
-      const agrees = signsAgree(at(saved), at(before.options.columns.amount as Column));
-      const column = typeof saved === "string" ? saved : (rest.headers[saved] as string);
-      return agrees
-        ? { kind: "columns", mapping: again, sure: true }
-        : { kind: "columns", mapping: { ...again, unclear: column }, sure: false };
+        typeof column === "string" ? headers.indexOf(column) : column;
+      const amount = at(options.columns.amount ?? -1);
+      const saved = options.columns.marker;
+      const { columns: found }: CsvOptions = mapping.options;
+      const beside = saved ?? (tells ? found.marker : undefined);
+      let settled: boolean;
+      if (beside !== undefined && amount >= 0) {
+        const signs = (all: readonly string[][]) =>
+          signsBeside(cellsOf(all, at(beside)), cellsOf(all, amount));
+        const now = signs(mapping.rows);
+        settled =
+          (now !== "none" && now !== "mixed" && now === signs(rows)) ||
+          (saved !== undefined && (now === "none" || (now === "with" && !options.flip)));
+      } else
+        settled =
+          unclear === undefined ||
+          options.unmarked === true ||
+          (!twoWay && amount >= 0 && hasSigns(cellsOf(rows, amount)));
+      if (settled)
+        return {
+          kind: "columns",
+          mapping: { ...mapping, unclear: undefined, options },
+          sure: true,
+        };
+      if (saved !== undefined)
+        return {
+          kind: "columns",
+          mapping: { ...mapping, unclear: headers[at(saved)], options },
+          sure: false,
+        };
     }
-    if (
-      again &&
-      !mapping.tells &&
-      (before.signed || before.options.unmarked || unclear === undefined)
-    )
-      return { kind: "columns", mapping: again, sure: true };
     // Nothing in the file says for sure which way its money went, so somebody has to look.
     if (unclear !== undefined && !isKnownBankCsv(text) && readable(text, mapping.options) !== "no")
       return { kind: "columns", mapping, sure: (await importStatus(once, text)) !== "new" };

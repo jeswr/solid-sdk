@@ -40,16 +40,16 @@ function saysOut(value: string): boolean | undefined {
   const out = OUTWARDS.test(value);
   return out === INWARDS.test(value) ? undefined : out;
 }
-/** Whether amounts that have signs have the ones that the words beside them say. */
-export function signsAgree(says: readonly string[], amounts: readonly string[]) {
-  return (
-    !hasSigns(amounts) ||
-    says.every((value, row) => {
-      const written = amounts[row] as string;
-      const out = saysOut(value);
-      return out === undefined || !/[1-9]/.test(written) || out === isNegative(written);
-    })
-  );
+/** How the signs that amounts have, if any, go with the words beside them. */
+export function signsBeside(says: readonly string[], amounts: readonly string[]) {
+  if (!hasSigns(amounts)) return "none";
+  const same = says.flatMap((value, row) => {
+    const written = amounts[row] as string;
+    const out = saysOut(value);
+    return out === undefined || !/[1-9]/.test(written) ? [] : [out === isNegative(written)];
+  });
+  if (same.every(Boolean)) return "with";
+  return same.some(Boolean) ? "mixed" : "against";
 }
 /** A column's cells, without its name. */
 export const cellsOf = (rows: readonly string[][], at: number) =>
@@ -66,6 +66,8 @@ function directions(
   readonly unclear?: number;
   /** Both words are in it, and nothing else. */
   readonly tells?: boolean;
+  /** Some rows of the unclear one say one word, and some the other. */
+  readonly twoWay?: boolean;
   /** One that the amounts' own signs go before, though another reader may think otherwise. */
   readonly doubted?: number;
 } {
@@ -77,26 +79,26 @@ function directions(
     .map((column) => ({
       ...column,
       ways: new Set(column.says.map(saysOut).filter((out) => out !== undefined)).size,
-      agrees: signsAgree(column.says, amounts),
+      signs: signsBeside(column.says, amounts),
     }));
   const marked = all.filter(({ says }) => says.length > 0 && says.every(isMarker));
   // Only one with both words tells payments apart. One word on every row can be the card's kind.
   const both = marked.filter(({ ways }) => ways > 1);
   const [first] = both;
   if (first) {
-    const sure = both.length === 1 && first.agrees;
+    const sure = both.length === 1 && ["none", "with"].includes(first.signs);
     return { marker: first.at, tells: true, ...(!sure && { unclear: first.at }) };
   }
   if (hasSigns(amounts)) {
-    const against = all.filter(({ agrees }) => !agrees);
+    const against = all.filter(({ signs }) => signs !== "with");
     const unclear = against.find(({ ways }) => ways > 1);
-    if (unclear) return { unclear: unclear.at };
+    if (unclear) return { unclear: unclear.at, twoWay: true };
     return against[0] ? { doubted: against[0].at } : {};
   }
   const [only] = marked;
   if (only) return { marker: only.at, unclear: only.at };
   const some = all.find(({ ways }) => ways > 0);
-  return some ? { unclear: some.at } : {};
+  return some ? { unclear: some.at, twoWay: some.ways > 1 } : {};
 }
 export function suggestMapping(text: string) {
   const delimiter = sniffDelimiter(text);
@@ -118,6 +120,7 @@ export function suggestMapping(text: string) {
     marker = -1,
     unclear,
     tells = false,
+    twoWay = false,
     doubted = unclear,
   } = directions(rows, hasHeader ? amount : -1);
   const columns = !hasHeader
@@ -152,6 +155,7 @@ export function suggestMapping(text: string) {
     ...(unclear !== undefined && { unclear: headers[unclear] as string }),
     /** The column that says so has both debits and credits. */
     tells,
+    twoWay,
     /** The one to have an eye on when another reader reads the file. */
     ...(doubted !== undefined && { doubted: headers[doubted] as string }),
     sample: rows.slice(hasHeader ? 1 : 0, hasHeader ? 4 : 3),
