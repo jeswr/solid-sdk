@@ -509,9 +509,20 @@
   background: none;
   line-height: 1.4;
 }
+.agent-app .agent-composer-row textarea::placeholder {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .agent-app .agent-composer-row button {
   flex-shrink: 0;
   border-radius: 50%;
+}
+/* A phone's keyboard has a microphone of its own, and the row has little room. */
+@media (pointer: coarse) and (hover: none) {
+  .agent-app .agent-composer-row button[aria-pressed] {
+    display: none;
+  }
 }
 .agent-app .agent-composer-row button[aria-pressed="true"] {
   background: var(--primary-soft);

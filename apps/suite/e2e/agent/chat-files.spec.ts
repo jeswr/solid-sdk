@@ -17,7 +17,7 @@ const picture = (page: Page, name = "Garden plan.png") =>
   page.evaluate(async (called) => {
     const canvas = Object.assign(document.createElement("canvas"), { width: 3000, height: 2000 });
     const pen = canvas.getContext("2d") as CanvasRenderingContext2D;
-    pen.fillStyle = "#2f7d4f";
+    pen.fillStyle = "seagreen";
     pen.fillRect(0, 0, 3000, 2000);
     pen.fillStyle = "white";
     pen.font = "300px sans-serif";

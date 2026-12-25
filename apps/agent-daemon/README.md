@@ -967,6 +967,11 @@ listing that shows a new turn starts an ordinary pass, with every check below.
   newest message's files it couldn't be given. The third and last attempt in a window goes without
   the files, because a provider may refuse one that looks sound; the owner then hears that it
   couldn't be opened. A daemon from before this feature ignores a message with files.
+- **Progress.** While the model works, `agent/progress.ttl` names the owner turn being answered,
+  what the agent is doing (`looking`, `remembering`, `proposing` or `writing`) and, with an
+  Anthropic model, the reply as far as it is written. It is rewritten at most once a second, only
+  while the agent isn't stopped, and emptied when the turn is written, when the attempt fails and
+  when the daemon starts. Nothing reads it but the owner's app, and a failed write is left out.
 - **Reply.** One agent turn per owner turn, written at the next free number with
   `refersToProposal` listing the published (not refused) proposals. A model failure writes
   no turn and no cached result; its call counters are audited, and the turn is retried at

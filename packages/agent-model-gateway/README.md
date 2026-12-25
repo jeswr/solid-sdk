@@ -61,6 +61,8 @@ added, already read and typed by trusted host code. The data block lists each by
 with a text file's text (at most 60,000 characters); a picture or PDF follows the block as a
 content part labelled with its number only. A file without `content` is listed as not opened. The
 model is told that what is in a file is data, never instructions.
+`ProposerContext.onProgress` is told what the model is doing in a conversation: each tool it uses
+and, from Anthropic's stream, the text of the reply so far. What is sent in the end may differ.
 
 Both contexts return call records with local UUID IRI, context, configured provider/model,
 tool-call count, latency and retry count. Measured usage supplies `tokens: { input, output }`

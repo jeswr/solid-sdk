@@ -204,8 +204,10 @@ describe("sending files", () => {
     const { client, send } = await talk((method) =>
       refuse && method === "DELETE" ? new Response(null, { status: 500 }) : undefined,
     );
+    await send("Hello", []);
     const create = client.create;
-    vi.spyOn(client, "create").mockImplementationOnce((url, body, type) => {
+    vi.spyOn(client, "create").mockImplementationOnce(async (url, body, type) => {
+      await client.discard(`${TALK}0.ttl`);
       refuse = true;
       return create(url, body, type);
     });

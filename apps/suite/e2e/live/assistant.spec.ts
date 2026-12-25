@@ -4,6 +4,9 @@
 import { markKnownGap } from "./known-gaps";
 import { expect, settled, test } from "./people";
 
+/** One green dot. */
+const DOT =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 test.beforeEach(() => markKnownGap(test.info()));
 
 test("Ask answers from a task that was just added, and goes on from there", async ({ page }) => {
@@ -51,6 +54,14 @@ test("Agent keeps a conversation, its new name, and nothing of it once it is del
   await page.getByRole("button", { name: "Look around first" }).click();
   await start("Plan the orchard");
   await start("Order seed potatoes");
+  // A picture and a list go with the next message, and are there again after a reload.
+  await page.getByLabel("Choose pictures or files").setInputFiles([
+    { name: "Bed.png", mimeType: "image/png", buffer: Buffer.from(DOT, "base64") },
+    { name: "Seed list.txt", mimeType: "text/plain", buffer: Buffer.from("Charlotte, Pink Fir") },
+  ]);
+  await expect(page.getByRole("list", { name: "Files to send" }).getByRole("listitem")).toHaveCount(
+    2,
+  );
   await box.fill("Two kilos of Charlotte");
   await box.press("Enter");
   await expect(page.getByRole("log").getByText("Sending…")).toHaveCount(0);
@@ -65,6 +76,15 @@ test("Agent keeps a conversation, its new name, and nothing of it once it is del
   await page.reload();
   await expect(page.getByRole("heading", { name: "Spring planting" })).toBeVisible();
   await expect(page.getByRole("log").getByText("Two kilos of Charlotte")).toBeVisible();
+  await expect(
+    page
+      .getByRole("log")
+      .getByRole("button", { name: /^Open Bed\./ })
+      .locator("img"),
+  ).toBeVisible();
+  const saved = page.waitForEvent("download");
+  await page.getByRole("log").getByRole("button", { name: "Save Seed list.txt" }).click();
+  expect((await saved).suggestedFilename()).toBe("Seed list.txt");
 
   await list.getByRole("searchbox", { name: "Search conversations" }).fill("charlotte");
   await expect(list.getByRole("status")).toHaveText("1 conversation found");
