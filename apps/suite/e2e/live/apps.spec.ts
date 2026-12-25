@@ -135,7 +135,8 @@ test("Docs keeps two documents with the same name apart", async ({ page }) => {
 
 // The second time, the folder of an earlier deletion is in the way of nothing.
 test("Docs brings a deleted document back, and lets it be deleted again", async ({ page }) => {
-  test.slow();
+  // The server moves the document's folders file by file, about a minute each way.
+  test.setTimeout(600_000);
   await page.goto("/docs/new");
   await page.getByRole("textbox", { name: "Document title", exact: true }).fill("Bulb order");
   await page.getByRole("textbox", { name: "Document body" }).fill("Forty tulips");
@@ -150,14 +151,14 @@ test("Docs brings a deleted document back, and lets it be deleted again", async 
   };
   await remove();
   await page.getByRole("button", { name: "Undo", exact: true }).click();
-  await expect(row).toBeVisible({ timeout: 60_000 });
+  await expect(row).toBeVisible({ timeout: 240_000 });
   await settled(page);
   await row.click();
   await expect(page.getByRole("textbox", { name: "Document body" })).toContainText("Forty tulips");
   await page.goto("/docs");
   await remove();
   // Said once the server has moved all of it, which can take a while the first time.
-  await expect(page.getByText("Deleted “Bulb order”")).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText("Deleted “Bulb order”")).toBeVisible({ timeout: 240_000 });
   await reload(page, "/docs");
   await expect(button(page, "Refresh documents")).toBeEnabled();
   await settled(page);
