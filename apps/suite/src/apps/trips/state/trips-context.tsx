@@ -17,6 +17,7 @@ import {
 } from "react";
 import { askWhileSaving } from "@/lib/ask-while-saving";
 import type { PodSession } from "@/lib/session/pod-session";
+import { watchLive } from "@/lib/session/watch-live";
 import { useDateRefresh } from "@/lib/use-date-format";
 import { appQueueItems, reportAppQueue, subscribeAppQueues } from "@/shell/lib/app-queues";
 import { reportUnsaved } from "@/shell/lib/unsaved";
@@ -39,19 +40,23 @@ import { forgetTrips, keepTrips, recallTrips, savedTripsKey, unreachable } from 
 import { spareTickets, ticketCopies } from "../lib/data/tickets";
 import { tripAccess } from "../lib/sharing";
 import { tellReplayed } from "./replay-notices";
+import type { SharedTripState } from "./shared-trip-state";
 import { createTripTickets, type TripTickets } from "./trip-tickets";
 import { createTripsState, type TripsState } from "./trips-state";
 
 type Ready = {
   state: TripsState;
   store: TripsStore;
-  tickets: TripTickets;
+  /** Only the owner can attach or open tickets. */
+  tickets?: TripTickets;
   session: PodSession;
   /** When the trips shown were read, if they are the copy on this device. */
   savedAt?: number | undefined;
   /** Opens the pod again. */
   retry: () => void;
 };
+/** Watching each trip is one more connection or request every few seconds. */
+const MOST_WATCHED = 5;
 const device = () => window.localStorage;
 const Context = createContext<Ready | null>(null);
 type Opened = Omit<Ready, "tickets">;
@@ -235,6 +240,38 @@ export function TripsProvider({
       following.copies?.close();
     };
   }, [following, ready]);
+  // A trip that others may edit changes without this page doing it.
+  const watched = useRef("");
+  const editable = useCallback(
+    () =>
+      ready && ready.savedAt === undefined && ready.session === session
+        ? ready.state
+            .getSnapshot()
+            .trips.filter(({ id }) => ready.store.readers(id)?.editors.length)
+            .map(({ id }) => id.split("#")[0] as string)
+            .sort()
+        : [],
+    [ready, session],
+  );
+  useEffect(() => {
+    if (!ready || ready.session !== session || ready.savedAt !== undefined) return;
+    let stops: (() => void)[] = [];
+    const { state } = ready;
+    const follow = () => {
+      const topics = editable().slice(0, MOST_WATCHED);
+      if (watched.current === topics.join(" ")) return;
+      watched.current = topics.join(" ");
+      for (const stop of stops) stop();
+      stops = topics.map((topic) => watchLive(session, topic, () => void state.refresh()));
+    };
+    follow();
+    const leave = state.subscribe(follow);
+    return () => {
+      leave();
+      watched.current = "";
+      for (const stop of stops) stop();
+    };
+  }, [ready, session, editable]);
   const value = useMemo(
     () => ready && following && { ...ready, tickets: following.tickets },
     [ready, following],
@@ -264,6 +301,28 @@ async function saveKept(
   const { locks } = navigator;
   if (locks) await locks.request("suite-trips-changes", run);
   else await run();
+}
+/** Lets the forms and lists of Trips change a trip that is in someone else's pod. */
+export function SharedTripProvider({
+  state,
+  session,
+  children,
+}: {
+  state: SharedTripState;
+  session: PodSession;
+  children: ReactNode;
+}) {
+  const value = useMemo(
+    () => ({
+      // The forms ask for these alone.
+      state: state as unknown as TripsState,
+      store: { readers: () => undefined, owns: () => false } as unknown as TripsStore,
+      session,
+      retry: () => void state.refresh(),
+    }),
+    [state, session],
+  );
+  return <Context value={value}>{children}</Context>;
 }
 export function useTrips() {
   useDateRefresh();

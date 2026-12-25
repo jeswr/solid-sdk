@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 /** The tickets of a booking: added in its form, and opened from its card. */
@@ -55,6 +56,7 @@ export function TicketField({
   const id = useId();
   const [adding, setAdding] = useState<string>();
   const [problem, setProblem] = useState<string>();
+  if (!files) return null;
   const room = MAX_TICKETS - tickets.length;
   const take = async (chosen: File[]) => {
     onBusy(true);
@@ -160,7 +162,7 @@ function TicketDialog({ ticket, close }: { ticket: TicketFile; close: () => void
     let url: string | undefined;
     let active = true;
     setShown(undefined);
-    tickets.open(ticket).then(
+    tickets?.open(ticket).then(
       (file) => {
         if (!active) return;
         url = file.type === "application/pdf" ? pdfBlobUrl(file) : rasterBlobUrl(file);
@@ -222,6 +224,7 @@ export function TicketButton({ item }: { item: Reservation }) {
   const { tickets } = useTrips();
   const [open, setOpen] = useState<TicketFile>();
   const trigger = useRef<HTMLButtonElement>(null);
+  if (!tickets) return null;
   const own = (item.tickets ?? []).filter(tickets.owns);
   const [only] = own;
   if (!only) return null;

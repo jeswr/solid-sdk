@@ -9,7 +9,7 @@ import { useNeedsConnection } from "@/shell/sync/requires-online";
 import { sharedTripHref } from "../lib/address";
 import { money } from "../lib/cost";
 import { readWords } from "../lib/packing";
-import { sharingOf, TripSharingAdapter } from "../lib/sharing";
+import { sharedWithTrip, sharingOf, TripSharingAdapter } from "../lib/sharing";
 import { useTrips } from "../state/trips-context";
 
 const documentOf = (id: string) => id.split("#")[0] as string;
@@ -36,9 +36,16 @@ const personal = (item: Reservation) =>
 export function ShareTrip({ trip, close }: { trip: Trip; close: () => void }) {
   const { trips, reservations, store, state, session } = useTrips();
   // The dialog shares what it listed when it opened. Anything added since needs it opened again.
-  const [{ own, elsewhere, adapter }] = useState(() => {
+  const [{ own, apart, elsewhere, adapter }] = useState(() => {
     const found = sharingOf(trip, trips, reservations, store);
-    return { ...found, adapter: new TripSharingAdapter(session, trip, found.own, store) };
+    const own = sharedWithTrip(found, store, state.added);
+    return {
+      own,
+      // Taking someone's access away covers these too.
+      apart: found.own.filter((item) => !own.includes(item)),
+      elsewhere: found.elsewhere,
+      adapter: new TripSharingAdapter(session, trip, found.own, store, undefined, state.added),
+    };
   });
   const url = documentOf(trip.id);
   const href = sharedTripHref(
@@ -60,7 +67,7 @@ export function ShareTrip({ trip, close }: { trip: Trip; close: () => void }) {
       kind="document"
       adapter={adapter}
       caps={wacShareCapabilities}
-      roles={["viewer"]}
+      roles={["viewer", "editor"]}
       groupSession={session}
       groupsRemoveOnly
       suiteHref={new URL(href, window.location.href).href}
@@ -68,7 +75,8 @@ export function ShareTrip({ trip, close }: { trip: Trip; close: () => void }) {
       notice={
         <div className="tr-share-notice">
           <p>
-            People can view this trip, and not change it.
+            Viewers can't change this trip. Editors can change its name, dates, notes and packing
+            list, and add bookings. They can't change the bookings you keep in Trips.
             {written.length > 0 && ` They see its ${written.join(" and ")} too.`}
           </p>
           {own.length > 0 && (
@@ -92,6 +100,19 @@ export function ShareTrip({ trip, close }: { trip: Trip; close: () => void }) {
               )}
             </>
           )}
+          {apart.length > 0 && (
+            <>
+              <p>
+                Someone else can edit this trip, so these aren't shared until you choose to share
+                each one on the trip's page:
+              </p>
+              <ul aria-label="Bookings you haven't shared">
+                {apart.map((item) => (
+                  <li key={item.id}>{bookingName(item)}</li>
+                ))}
+              </ul>
+            </>
+          )}
           {elsewhere.length > 0 && (
             <>
               <p>These are kept with your mail, so they aren't shared:</p>
@@ -103,6 +124,10 @@ export function ShareTrip({ trip, close }: { trip: Trip; close: () => void }) {
               <p>To share one, close this and choose Copy into Trips in its menu.</p>
             </>
           )}
+          <p>
+            When you let someone edit, any booking that nobody here can open yet waits for you to
+            share it on the trip's page.
+          </p>
           <p>Bookings you add later aren't shared until you choose to.</p>
         </div>
       }
@@ -138,6 +163,8 @@ export function SharingNotice({
     store,
   );
   const ids = (items: readonly Reservation[]) => items.map(({ id }) => id);
+  /** Where others can change what the trip names, each booking is the owner's own choice. */
+  const oneByOne = !!readers?.editors.length;
   const shared = readers && !includes(NOBODY, readers);
   // Without a connection nothing could be checked, which the page says already.
   const unchecked = !offline && (!readers || unknown.length > 0);
@@ -151,7 +178,7 @@ export function SharingNotice({
           <p>
             {readers
               ? `Trips couldn't check who can open ${named(unknown)}, or someone else can change it.`
-              : "Trips couldn't check who can open this trip, or someone else can change it."}{" "}
+              : "Trips couldn't check who can open this trip, or who can change it."}{" "}
             Trips won't save changes to it until that's settled.
           </p>
           <Button
@@ -179,13 +206,31 @@ export function SharingNotice({
             {named(missing)}. Sharing {missing.length === 1 ? "it" : "them"} includes any
             confirmation number, name, cost and notes.
           </p>
-          <Button
-            size="sm"
-            disabled={disabled}
-            onClick={() => state.shareBookings(trip.id, ids(missing))}
-          >
-            Share {count(missing)}
-          </Button>
+          {oneByOne ? (
+            <ul>
+              {missing.map((item) => (
+                <li key={item.id}>
+                  <span>{bookingName(item)}</span>
+                  <Button
+                    size="sm"
+                    disabled={disabled}
+                    aria-label={`Share ${bookingName(item)}`}
+                    onClick={() => state.shareBookings(trip.id, [item.id])}
+                  >
+                    Share
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <Button
+              size="sm"
+              disabled={disabled}
+              onClick={() => state.shareBookings(trip.id, ids(missing))}
+            >
+              Share {count(missing)}
+            </Button>
+          )}
         </div>
       )}
       {astray.length > 0 && (

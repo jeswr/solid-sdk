@@ -30,9 +30,10 @@ const session = {
   reset: async () => {},
   displayName: "Example",
 } as PodSession;
-const store = { load: vi.fn(async () => ({ trips: [], reservations: [] })) } as unknown as Awaited<
-  ReturnType<typeof openTrips>
->["store"];
+const store = {
+  readers: () => undefined,
+  load: vi.fn(async () => ({ trips: [], reservations: [] })),
+} as unknown as Awaited<ReturnType<typeof openTrips>>["store"];
 function Consumer() {
   const value = useTrips();
   return (
@@ -107,6 +108,7 @@ it("requires its provider and reports asynchronous write failures through toast"
   root = createRoot(host);
   const failedStore = {
     ...store,
+    readers: () => undefined,
     saveTrip: vi.fn(async () => {
       throw new Error("offline");
     }),

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
@@ -177,7 +178,7 @@ export function TripPage({
         bookings={reservations}
         now={now}
         reader={session.displayName}
-        mark={(item) => !isTrusted(item) && <Unverified item={item} />}
+        mark={(item) => !isTrusted(item) && <Unverified item={item} trip={trip} />}
         tickets={(item) => <TicketButton item={item} />}
         actions={(item) => (
           <BookingActions item={item} trip={trip} edit={(booking) => book({ booking })} />

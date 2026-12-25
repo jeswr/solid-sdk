@@ -104,7 +104,7 @@ it("shares from the trip's page, naming each booking with its confirmation numbe
   expect(dialog.textContent).toContain("change or cancel a booking");
   const { url, roles, adapter, suiteHref, additionalAction, onSaved } = dialogProps();
   expect(url).toBe(documentOf(id));
-  expect(roles).toEqual(["viewer"]);
+  expect(roles).toEqual(["viewer", "editor"]);
   const link = new URL(suiteHref);
   expect(link.searchParams.get("trip")).toBe(documentOf(id));
   expect(link.searchParams.getAll("with")).toHaveLength(1);
@@ -161,11 +161,20 @@ it("offers to close a booking that people who can't open the trip can open", asy
 });
 
 it("says when it can't tell who has access, and looks again", async () => {
-  await kit.allow(id, ANNA, "editor");
+  await kit.allow(id, ANNA);
+  // A rule for anyone signed in, which Trips doesn't count as sharing with a person.
+  const rules = `${documentOf(id)}.acl`;
+  const before = await (await kit.pod.fetch(rules)).text();
+  const write = (body: string) =>
+    kit.pod.fetch(rules, { method: "PUT", headers: { "content-type": "text/turtle" }, body });
+  await write(
+    `${before}\n[] a <http://www.w3.org/ns/auth/acl#Authorization>; <http://www.w3.org/ns/auth/acl#agentClass> <http://www.w3.org/ns/auth/acl#AuthenticatedAgent>; <http://www.w3.org/ns/auth/acl#accessTo> <${documentOf(id)}>; <http://www.w3.org/ns/auth/acl#mode> <http://www.w3.org/ns/auth/acl#Read>.`,
+  );
   await openOwn();
   expect(sharing()?.textContent).toContain("couldn't check who can open this trip");
   await press("See who has access");
   await press("Done");
+  await write(before);
   await kit.allow(id, ANNA, null);
   await kit.allow(kit.trip(id).reservations[0] as string, ANNA, "editor");
   await press("Check again");
@@ -205,6 +214,8 @@ async function shareWithAnnaOwn() {
   await kit.allow(id, ANNA);
 }
 
+/** The documents that Anna may change. */
+const mayWrite = new Set<string>();
 /** Anna's account, whose requests the pod answers by its own rules once she agrees to be known. */
 function anna(overrides: Partial<Record<keyof PodSession, unknown>> = {}) {
   const granted = new Set<string>();
@@ -216,7 +227,10 @@ function anna(overrides: Partial<Record<keyof PodSession, unknown>> = {}) {
     const text = rules.ok ? await rules.text() : "";
     const open = text.includes("foaf/0.1/Agent") || (granted.has(url) && text.includes(ANNA));
     if (!open) return new Response(null, { status: granted.has(url) ? 403 : 401 });
-    return kit.pod.fetch(input, init);
+    const answer = await kit.pod.fetch(input, init);
+    const headers = new Headers(answer.headers);
+    headers.set("wac-allow", mayWrite.has(url) ? 'user="read write"' : 'user="read"');
+    return new Response(answer.body, { status: answer.status, headers });
   };
   const session = {
     mode: "solid",
@@ -412,4 +426,25 @@ it("the owner's own link opens the trip to edit, at its usual address", async ()
   expect(mocks.replace).toHaveBeenCalledWith(
     `/trips?trip=${encodeURIComponent(documentOf(id).split("/").at(-1) as string)}`,
   );
+});
+
+it("someone who may edit a trip changes it from their own account", async () => {
+  await kit.allow(id, ANNA, "editor");
+  mayWrite.add(documentOf(id));
+  await openTheirs(anna().session);
+  await screen.findByText("This trip is private");
+  await press("Open with your account");
+  expect(await screen.findByText(/You can edit it and add bookings/)).toBeDefined();
+  await press("Edit trip");
+  fireEvent.change(screen.getByLabelText("Trip name"), { target: { value: "Lisboa" } });
+  await press("Save changes");
+  await waitFor(() => expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Lisboa"));
+  const item = screen.getByLabelText("Add to the packing list");
+  fireEvent.change(item, { target: { value: "Passport" } });
+  await press("Add");
+  await waitFor(async () => {
+    const [trip] = (await kit.store.load()).trips.filter((entry) => entry.id === id);
+    expect(trip).toMatchObject({ name: "Lisboa", checklist: "- [ ] Passport" });
+  });
+  mayWrite.clear();
 });
