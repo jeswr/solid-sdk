@@ -6,14 +6,17 @@ import { toast } from "@jeswr/suite-ui";
 import {
   createContext,
   type ReactNode,
+  useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
 import { askWhileSaving } from "@/lib/ask-while-saving";
 import type { PodSession } from "@/lib/session/pod-session";
+import { watchLive } from "@/lib/session/watch-live";
 import { useDateRefresh } from "@/lib/use-date-format";
 import { reportUnsaved } from "@/shell/lib/unsaved";
 import { useOptionalPreferences } from "@/shell/settings/preferences";
@@ -29,6 +32,7 @@ import {
   unreachable,
 } from "../lib/data/saved";
 import { tripAccess } from "../lib/sharing";
+import type { SharedTripState } from "./shared-trip-state";
 import { createTripsState, type TripsState } from "./trips-state";
 
 type Ready = {
@@ -40,6 +44,8 @@ type Ready = {
   /** Opens the pod again. */
   retry: () => void;
 };
+/** Watching each trip is one more connection or request every few seconds. */
+const MOST_WATCHED = 5;
 const device = () => window.localStorage;
 const Context = createContext<Ready | null>(null);
 export function TripsProvider({
@@ -124,11 +130,65 @@ export function TripsProvider({
       state?.dispose();
     };
   }, [session, attempt, copies, key, retry]);
+  // A trip that others may edit changes without this page doing it.
+  const watched = useRef("");
+  const editable = useCallback(
+    () =>
+      ready && ready.savedAt === undefined && ready.session === session
+        ? ready.state
+            .getSnapshot()
+            .trips.filter(({ id }) => ready.store.readers(id)?.editors.length)
+            .map(({ id }) => id.split("#")[0] as string)
+            .sort()
+        : [],
+    [ready, session],
+  );
+  useEffect(() => {
+    if (!ready || ready.session !== session || ready.savedAt !== undefined) return;
+    let stops: (() => void)[] = [];
+    const { state } = ready;
+    const follow = () => {
+      const topics = editable().slice(0, MOST_WATCHED);
+      if (watched.current === topics.join(" ")) return;
+      watched.current = topics.join(" ");
+      for (const stop of stops) stop();
+      stops = topics.map((topic) => watchLive(session, topic, () => void state.refresh()));
+    };
+    follow();
+    const leave = state.subscribe(follow);
+    return () => {
+      leave();
+      watched.current = "";
+      for (const stop of stops) stop();
+    };
+  }, [ready, session, editable]);
   return ready?.session === session ? (
     <Context value={ready}>{children}</Context>
   ) : (
     fallback(failed, retry)
   );
+}
+/** Lets the forms and lists of Trips change a trip that is in someone else's pod. */
+export function SharedTripProvider({
+  state,
+  session,
+  children,
+}: {
+  state: SharedTripState;
+  session: PodSession;
+  children: ReactNode;
+}) {
+  const value = useMemo(
+    () => ({
+      // The forms ask for these alone.
+      state: state as unknown as TripsState,
+      store: { readers: () => undefined, owns: () => false } as unknown as TripsStore,
+      session,
+      retry: () => void state.refresh(),
+    }),
+    [state, session],
+  );
+  return <Context value={value}>{children}</Context>;
 }
 export function useTrips() {
   useDateRefresh();

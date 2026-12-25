@@ -1,11 +1,18 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-/** A trip in someone else's pod, to view. Everything on the page but the frame is their text. */
-import { NotATripError, readSharedTrip, type SharedTrip, tripBookings } from "@jeswr/solid-trips";
-import { Button, LoadingSkeleton, Toaster } from "@jeswr/suite-ui";
-import { ArrowLeft, TriangleAlert } from "lucide-react";
+/** A trip in someone else's pod, to view, or to change if its owner lets you. Everything on the page but the frame is their text. */
+import {
+  bookingName,
+  NotATripError,
+  type Reservation,
+  readSharedTrip,
+  type SharedTrip,
+  tripBookings,
+} from "@jeswr/solid-trips";
+import { Button, IconButton, LoadingSkeleton, Toaster, toast } from "@jeswr/suite-ui";
+import { ArrowLeft, Pencil, Plus, Trash2, TriangleAlert } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { AddToCalendar } from "@/apps/calendar/components/add-to-calendar";
 import { useForeignOwner } from "@/apps/drive/state/foreign-owner";
 import { OpenSharedLink } from "@/components/open-shared-link";
@@ -16,6 +23,7 @@ import { agreedAddresses, nameAgreement } from "@/lib/other-pods/agreements";
 import { rememberOpenedItem } from "@/lib/other-pods/opened-items";
 import { sharedTransport } from "@/lib/other-pods/transport";
 import type { PodSession } from "@/lib/session/pod-session";
+import { watchLive } from "@/lib/session/watch-live";
 import { AppFrame, AppHeading } from "@/shell/app-frame";
 import { tripEntries } from "../lib/calendar-entries";
 import {
@@ -26,6 +34,9 @@ import {
   withheld,
 } from "../lib/shared";
 import { countdown, localDay } from "../lib/when";
+import { createSharedTripState } from "../state/shared-trip-state";
+import { SharedTripProvider } from "../state/trips-context";
+import { BookingEditor, TripEditor } from "./editors";
 import { Itinerary } from "./itinerary";
 import { useNow } from "./use-now";
 import { ViewLinks } from "./view-links";
@@ -37,6 +48,8 @@ const back = (
   </Button>
 );
 const device = () => window.localStorage;
+const nothing = () => () => {};
+type Form = { trip: true } | { booking?: Reservation; day?: string; idea?: boolean };
 const some = (count: number) => (count === 1 ? "1 booking" : `${count} bookings`);
 
 export function SharedTripPage({
@@ -53,7 +66,8 @@ export function SharedTripPage({
   const now = useNow();
   const allowed = mayOpenAddress(session, url);
   const [attempt, setAttempt] = useState(0);
-  const [found, setFound] = useState<SharedTrip>();
+  const [read, setFound] = useState<SharedTrip>();
+  const [form, setForm] = useState<Form>();
   const [failure, setFailure] = useState<unknown>();
   /** What the reader has agreed to open with their account. */
   const [asked, setAsked] = useState<ReadonlySet<string>>(
@@ -75,6 +89,30 @@ export function SharedTripPage({
     );
     return () => controller.abort();
   }, [session, url, allowed, attempt]);
+  const state = useMemo(
+    () =>
+      read &&
+      createSharedTripState(sharedTransport(session), url, read, (message) => toast.error(message)),
+    [session, url, read],
+  );
+  const view = useSyncExternalStore(
+    state?.subscribe ?? nothing,
+    () => state?.getSnapshot(),
+    () => undefined,
+  );
+  const found = view?.found;
+  useEffect(() => {
+    if (!state) return;
+    const account = { ...session, fetch: sharedTransport(session) };
+    const stop = watchLive(account, url, () => void state.refresh());
+    const focused = () => void state.refresh();
+    window.addEventListener("focus", focused);
+    return () => {
+      stop();
+      window.removeEventListener("focus", focused);
+      state.dispose();
+    };
+  }, [session, url, state]);
   const owner = useForeignOwner(session, url, allowed);
   useEffect(() => {
     // An account that was signed out meanwhile has had its list removed.
@@ -129,7 +167,7 @@ export function SharedTripPage({
         />
       </>,
     );
-  if (!found)
+  if (!found || !state)
     return page(
       <>
         <AppHeading>Shared trip</AppHeading>
@@ -158,6 +196,18 @@ export function SharedTripPage({
           </p>
         </div>
         <div className="tr-actions tr-trip-actions">
+          {found.editable && (
+            <>
+              <Button onClick={() => setForm({})}>
+                <Plus size={16} aria-hidden="true" />
+                Add booking
+              </Button>
+              <Button variant="outline" onClick={() => setForm({ trip: true })}>
+                <Pencil size={16} aria-hidden="true" />
+                Edit trip
+              </Button>
+            </>
+          )}
           <AddToCalendar
             session={session}
             entries={tripEntries(trip, tripBookings(trip, bookings))}
@@ -166,7 +216,10 @@ export function SharedTripPage({
       </header>
       <p className="tr-notice">
         <strong>{owner ?? host}</strong>
-        {owner && ` (${host})`} shared this trip. You can view it, and not change it.
+        {owner && ` (${host})`} shared this trip.{" "}
+        {found.editable
+          ? "You can edit it and add bookings. Only its owner can change the other bookings."
+          : "You can view it, and not change it."}
       </p>
       {ask.length > 0 && grant && (
         <div className="tr-notice tr-sharing">
@@ -222,7 +275,46 @@ export function SharedTripPage({
             </span>
           )
         }
+        {...(found.editable && {
+          add: (day: string) => setForm({ day }),
+          addIdea: () => setForm({ idea: true }),
+          write: (change: Parameters<typeof state.editWords>[1]) =>
+            state.editWords(trip.id, change),
+          actions: (item: Reservation) =>
+            state.editable(item) && (
+              <>
+                <IconButton
+                  variant="ghost"
+                  label={`Edit ${bookingName(item)}`}
+                  onClick={() => setForm({ booking: item })}
+                >
+                  <Pencil size={16} aria-hidden="true" />
+                </IconButton>
+                <IconButton
+                  variant="ghost"
+                  label={`Remove ${bookingName(item)}`}
+                  onClick={() => {
+                    const undo = state.removeBooking(item.id);
+                    toast(`Removed '${bookingName(item)}'`, {
+                      action: { label: "Undo", onClick: undo },
+                    });
+                  }}
+                >
+                  <Trash2 size={16} aria-hidden="true" />
+                </IconButton>
+              </>
+            ),
+        })}
       />
+      {form && (
+        <SharedTripProvider state={state} session={session}>
+          {"trip" in form ? (
+            <TripEditor trip={trip} close={() => setForm(undefined)} />
+          ) : (
+            <BookingEditor trip={trip} {...form} close={() => setForm(undefined)} />
+          )}
+        </SharedTripProvider>
+      )}
     </div>,
   );
 }

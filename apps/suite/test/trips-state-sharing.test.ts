@@ -85,12 +85,14 @@ describe("a booking added to a shared trip", () => {
     const kit = await shared();
     kit.state.addBooking(kit.id, dinner);
     await kit.settle();
-    await kit.allow(kit.id, BEN, "editor");
+    // Whoever is handed control could let others in.
+    const spy = vi.spyOn(kit.store, "readers").mockReturnValue(undefined);
     await kit.state.lookAgain(kit.id);
     expect(kit.sharing().readers).toBeUndefined();
     kit.state.shareBookings(kit.id, [kit.at("Marisol").id]);
     await kit.settle();
     expect(kit.failure).toHaveBeenLastCalledWith(expect.stringContaining("Couldn't share every"));
+    spy.mockRestore();
     expect(await kit.who(kit.at("Marisol").id)).toEqual([]);
     kit.state.shareBookings("gone", []);
     await kit.settle();
@@ -252,7 +254,7 @@ describe("a booking that leaves a shared trip", () => {
   });
 });
 
-it("closes a booking to people who can't be shown to open the other trip that has it", async () => {
+it("leaves a booking open to someone who may edit the other trip that has it", async () => {
   const kit = await shared([stay, dinner]);
   const [one, two] = [kit.at("Casa Azul").id, kit.at("Marisol").id];
   const york = await kit.make("York", []);
@@ -271,7 +273,7 @@ it("closes a booking to people who can't be shown to open the other trip that ha
   await kit.state.lookAgain(kit.id);
   kit.state.closeBookings(kit.id, [two]);
   await kit.settle();
-  expect(await kit.who(two)).toEqual([ANNA]);
+  expect(await kit.who(two)).toEqual([ANNA, BEN]);
   expect(kit.failure).not.toHaveBeenCalled();
 });
 

@@ -175,7 +175,7 @@ export function TripPage({
         bookings={reservations}
         now={now}
         reader={session.displayName}
-        mark={(item) => !isTrusted(item) && <Unverified item={item} />}
+        mark={(item) => !isTrusted(item) && <Unverified item={item} trip={trip} />}
         actions={(item) => (
           <BookingActions item={item} trip={trip} edit={(booking) => book({ booking })} />
         )}
