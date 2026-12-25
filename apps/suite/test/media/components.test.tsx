@@ -319,10 +319,7 @@ describe("adding and finishing", () => {
   it("asks before typed text is lost, and closes at once without any", async () => {
     const close = vi.fn();
     render(
-      within(
-        mediaContext(),
-        <AddDialog initialKind="book" onClose={close} onSave={savedRecord} />,
-      ),
+      within(mediaContext(), <AddDialog initialKind="book" onClose={close} onSave={savedRecord} />),
     );
     const title = screen.getByLabelText<HTMLInputElement>("Title");
     fireEvent.change(title, { target: { value: "Winter Kitchen" } });

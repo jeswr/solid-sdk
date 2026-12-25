@@ -12,7 +12,6 @@ import {
 } from "../../../../packages/suite-ui/node_modules/@testing-library/react";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: () => {}, push: () => {} }) }));
-vi.mock("@/shell/lib/back-layer", () => ({ useBackLayer: () => {} }));
 vi.mock("@/shell/app-frame", () => ({
   AppHeading: ({ children }: { children: ReactNode }) => <h1>{children}</h1>,
 }));

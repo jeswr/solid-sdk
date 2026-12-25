@@ -1,18 +1,19 @@
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { BackLayerProvider, type OpenBackLayer } from "@jeswr/suite-ui";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { useKeyboardRoom } from "../../src/apps/media/components/keyboard-room";
 import { AddToListDialog } from "../../src/apps/media/components/list-dialogs";
 import { mediaContext, record, within } from "./kit";
 
-const layers = vi.hoisted(() => [] as { open: boolean; close: () => void }[]);
-vi.mock("@/shell/lib/back-layer", () => ({
-  useBackLayer: (open: boolean, close: () => void) => {
-    layers.push({ open, close });
-  },
-}));
+/** What Back closes, the last one first. */
+const layers: (() => void)[] = [];
+const opened: OpenBackLayer = (close) => {
+  layers.push(close);
+  return () => void layers.splice(layers.indexOf(close), 1);
+};
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -72,12 +73,12 @@ it("asks before the name of a new list is thrown away", async () => {
   vi.mocked(context.listActions.create).mockResolvedValue({
     data: { title: "Flight" },
   } as never);
-  render(within(context, <AddToListDialog chosen={[record()]} onClose={close} />));
-  const back = () =>
-    layers
-      .filter(({ open }) => open)
-      .at(-1)
-      ?.close();
+  render(
+    <BackLayerProvider value={opened}>
+      {within(context, <AddToListDialog chosen={[record()]} onClose={close} />)}
+    </BackLayerProvider>,
+  );
+  const back = () => act(() => layers.at(-1)?.());
   const name = () => screen.getByLabelText<HTMLInputElement>("Name of the new list");
   fireEvent.change(name(), { target: { value: "Flight" } });
   back();
