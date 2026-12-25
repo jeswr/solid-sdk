@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
@@ -11,13 +12,14 @@ import type { DatasetCore, Term } from "@rdfjs/types";
 import { AclResource } from "@solid/object";
 import { DataFactory } from "n3";
 import { refusalOf, wacView } from "@/lib/wac-view";
-import { classifySubject } from "../model/classify";
+import { classificationForType, classifySubject } from "../model/classify";
 import { type Classification, classificationForClass } from "../model/domains";
 import { primarySubject, readResource, subjectOf } from "../model/rdf";
 import type { RegisteredLocation } from "../model/type-index";
 import { addsUp, readAcpPolicy } from "./acp-rules";
 import { aggregateHoldings, classifyAgent } from "./aggregate";
 import { namedBy } from "./kept-items";
+import { profileOf } from "./profile-place";
 import { readGrantRecords, recordsFrom } from "./records";
 import type { GrantRecordIndex, PermissionsSnapshot, WalkedAccess } from "./types";
 import { ACL, ACP, AccessNode, isExposureCondition, UnsupportedAccessError } from "./vocab";
@@ -195,6 +197,9 @@ export async function loadPermissions(
     const url = location.container ?? location.instance;
     if (url) classes.set(url, classificationForClass(location.forClass));
   }
+  // The profile document may say more about itself than about the account.
+  // Its access applies to the signed-in person's identity either way.
+  classes.set(profileOf(options.webId), classificationForType("identity"));
   const names = new Map<string, string>();
   const albums = new Map<string, string[]>();
   const nodes: WalkedAccess[] = [];

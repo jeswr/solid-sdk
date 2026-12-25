@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 // Permissions on Community Solid Server with ACP: a document for each place, and folders that add
 // to what is inside them.
@@ -127,6 +128,7 @@ describe("Permissions on an ACP pod", () => {
       [card]: "<#me> <https://schema.org/name> 'Alice'.",
       [`${card}.acr`]: acr(card, [all, rule(EVERYONE, "acl:Read, acl:Write")]),
     });
+    expect(row(await it.load(), "public")?.lines[0]?.dataType?.label).toBe("Identity");
     await it.apply(planRevoke(await it.load(), "make-private", ROOT, OWNER));
     expect(places(await it.load(), "public")).toEqual([`${card} resource read`]);
   });

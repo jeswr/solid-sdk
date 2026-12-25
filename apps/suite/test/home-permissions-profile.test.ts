@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 // "Make private" in Permissions also took the public Read off the account's own profile. Apps and
 // servers read it without signing in, so its owner could be locked out of everything.
@@ -117,6 +118,12 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("taking away all public access leaves the profile readable", () => {
+  it("shows the signed-in account's profile as Identity even without an explicit person type", async () => {
+    const pod = server({ ...shared, ...cardRules(rule(EVERYONE, own(CARD), "acl:Read")) });
+    const row = publicRow((await pod.load()).rows);
+    expect(profileLines(row, ME).map((line) => line.dataType?.label)).toEqual(["Identity"]);
+    expect(row.lines).toHaveLength(2);
+  });
   it("never writes a rule that only lets people read it", async () => {
     const pod = server({ ...shared, ...cardRules(rule(EVERYONE, own(CARD), "acl:Read")) });
     const { undo } = await makePrivate(pod);
