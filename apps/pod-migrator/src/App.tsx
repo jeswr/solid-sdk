@@ -55,6 +55,7 @@ const phaseLabels: Record<Progress["phase"], string> = {
   plan: "Preparing your plan",
   review: "Checking your choices",
   prove: "Checking who can open each copy",
+  read: "Reading your files",
   lock: "Making your new folders, private at first",
   copy: "Copying your files",
   grant: "Setting who can open what",
@@ -1339,7 +1340,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
               <p>Keep this tab open until the move is finished.</p>
               <ProgressView progress={progress} cancelling={cancelling} settingUp={settingUp} />
               <ol className="run-phases">
-                {(["lock", "copy", "grant", "verify"] as const).map((phase) => (
+                {(["read", "lock", "copy", "grant", "verify"] as const).map((phase) => (
                   <li key={phase} aria-current={progress?.phase === phase ? "step" : undefined}>
                     {phaseLabels[phase]}
                   </li>

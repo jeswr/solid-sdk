@@ -89,6 +89,10 @@ A damaged, missing, refused or changed file is listed under “Files that were l
 own reason. Other files can still move. If a folder cannot be listed or the sharing cannot be
 checked safely, the app stops or asks how to handle it before copying.
 
+The app reads, validates and copies one file at a time. It hashes the exact bytes to send,
+including any chosen link updates. Before opening a shared copy, and again in the final check,
+it reads back the file and compares its media type and SHA-256 digest.
+
 For large plans the app checks choices and sharing in small steps. Each change to a folder's
 rules rechecks the files and folders below it. The same checks run on fresh rules before any
 write. File uploads use Blob bodies, including files above the sign-in library's 16 MiB raw

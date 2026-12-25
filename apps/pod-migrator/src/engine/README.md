@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY GPT-6.3 Astra -->
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 
@@ -144,7 +145,7 @@ DESIGN.md as follows. These notes are colocated with the engine and reflected in
   Local generated policies and serializations of already validated graphs use `parseRdf` directly.
   A short CORS body with hidden Content-Encoding is treated as length-free because compression can expand it;
   basic/default responses with reliable lengths still reject short bodies. Target verification
-  requires exact equality with the retained upload bytes and needs no conversion. These checks trust
+  compares SHA-256 over the returned bytes with the pre-upload digest and needs no conversion. These checks trust
   the source server's account of its own data; a server lying in both representations is outside
   the [documented threat model](../../docs/DESIGN.md#threat-model-and-completeness).
   Partial representations and redirects are refused. No remote JSON-LD contexts are fetched.

@@ -77,13 +77,15 @@ Data crosses from source to target only as bytes plus a content type. No header,
 4. **Review** (UI). Show the plan: resource counts, bytes, and every report item with its
    options. Nothing has been written yet. The user resolves each item or aborts. Resolutions can
    be applied in bulk to items of one kind that offer the same options; groups stay separate.
-5. **Execute** (writes, target only). Four phases, in order:
-   - *Validate.* Before any destination mutation, recheck source and target access, then
-     fetch, validate and retain every selected file body (including any requested IRI rewrite).
-     Skip unreadable, missing, malformed and changed files individually. A branch with only
-     bad files gets no new containers, placeholders or ACLs. The retained bodies consume memory proportional to the selected content. This
-     implementation buffers the complete migration rather than re-fetching bodies after validation.
-   - *Lock.* Create each target container top down. Immediately after creating one, write an
+5. **Execute** (writes, target only). Recheck source and target access before any mutation.
+   Repeat the first three steps for one file at a time, then share what arrived.
+   - *Read.* Fetch and validate the next file, including any requested IRI rewrite. Skip
+     unreadable, missing, malformed and changed files individually. A branch with only
+     bad files gets no new containers, placeholders or ACLs. Keep a SHA-256 digest of the
+     exact upload bytes and release the body after the write. Memory for file contents
+     depends on the largest file and its conversions. Metadata scales with the item count.
+   - *Lock.* Create missing parents top down. Empty source folders also move. Immediately
+     after creating a folder, write an
      owner-only ACL/ACR on it (owner gets Read, Write, Control on the container and its members;
      nothing else). Before writing any resource directly into a target container that already
      existed before the migration, first create it empty, lock it owner-only, then write its
@@ -131,8 +133,8 @@ Data crosses from source to target only as bytes plus a content type. No header,
      Installed/live CSS 7.2 confirms conversion consumes the full stored stream and omits the
      stored length. This CSS conversion behaviour supplies independent evidence within the
      stated threat model. Matching lengths or ETags alone do not supply evidence; JSON-LD's
-     complete syntax frames its body independently. A graph mismatch always fails before any
-     destination write, without trying another conversion. An unavailable conversion
+     complete syntax frames its body independently. A graph mismatch always fails before
+     writing that file, without trying another conversion. An unavailable conversion
      (including errors or an echoed original media type) fails closed for security-relevant reads and
      data matching a visible length. Plain source files and source container listings remain data:
      length-free data keeps its received bytes without a warning when conversion is unavailable:
@@ -147,8 +149,8 @@ Data crosses from source to target only as bytes plus a content type. No header,
      `warn` log entry naming it. Access documents are never copied as bytes; they are
      translated from the proven graph. Explicit IRI rewriting
      parses and reserializes RDF anyway; duplicate lexical triples are not preserved in
-     that mode. Byte verification compares against the complete retained body actually written,
-     so exact equality establishes target completeness without requesting another serialization.
+     that mode. Byte verification compares the SHA-256 digest of the target response against
+     the digest computed before upload, without requesting another serialization.
      Different bytes fail verification.
 
      JSON-LD copies validate the complete JSON syntax and UTF-8 without expanding any context.
@@ -177,8 +179,9 @@ Data crosses from source to target only as bytes plus a content type. No header,
      members). Every intermediate state is a subset of the final state, which is a subset of the
      source.
 6. **Verify.** Re-read each written ACL/ACR, re-parse it, and compare it with the planned rules.
-   Read back each copied resource with its copied media type in `Accept`; compare its bytes and
-   media type. Produce a final report (downloadable JSON).
+   Read back each copied resource with its copied media type in `Accept` and compare its digest
+   and media type. Shared copies also get this check before granting access. Produce a final report
+   (downloadable JSON).
 
 Cancel is available at every step. A cancel during execute stops after the in-flight request;
 everything already copied stays owner-only or at its final, never-wider state, and the report

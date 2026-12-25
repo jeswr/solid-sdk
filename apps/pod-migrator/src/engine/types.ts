@@ -70,6 +70,7 @@ export interface Progress {
     | "plan"
     | "review"
     | "prove"
+    | "read"
     | "lock"
     | "copy"
     | "grant"

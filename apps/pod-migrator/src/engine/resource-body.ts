@@ -1,8 +1,15 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6
 import { extractMediaType, parseRdf, SUPPORTED_RDF_MEDIA_TYPES } from "@jeswr/fetch-rdf";
 import type { Store } from "n3";
 import { isomorphic } from "./isomorphism.js";
 import type { PodHttp } from "./types.js";
+
+/** Hash the exact byte range before releasing a file, including a rewritten one. */
+export async function contentHash(bytes: Uint8Array): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", bytes as Uint8Array<ArrayBuffer>);
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
 
 /** Retain the affected resource through planning, preflight and verification. */
 export class ResourceReadError extends TypeError {
@@ -20,8 +27,9 @@ interface ReadOptions {
   semantic?: boolean;
   /** Network data used to decide access: unavailable completeness evidence refuses the read. */
   securityRelevant?: boolean;
-  /** Retained upload bytes: exact equality establishes target completeness. */
+  /** A one-file comparison during planning, or a digest for a later network read. */
   expected?: Uint8Array;
+  expectedHash?: string;
   /** False only for explicit RDF rewriting. */
   verbatim?: boolean;
   /**
@@ -85,8 +93,9 @@ export async function readBody(response: Response, url: string, options: ReadOpt
   }
   const expected = options.expected;
   if (
-    expected &&
-    (bytes.length !== expected.length || bytes.some((value, i) => value !== expected[i]))
+    (expected &&
+      (bytes.length !== expected.length || bytes.some((value, i) => value !== expected[i]))) ||
+    (options.expectedHash && (await contentHash(bytes)) !== options.expectedHash)
   )
     throw new ResourceReadError(url, "Content verification failed");
   const contentType = response.headers.get("content-type");
@@ -116,6 +125,7 @@ export async function readBody(response: Response, url: string, options: ReadOpt
     if (
       type !== "application/ld+json" &&
       !expected &&
+      !options.expectedHash &&
       (options.securityRelevant ||
         length === null ||
         (identity && bytes.byteLength === Number(length))) &&

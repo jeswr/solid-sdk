@@ -25,7 +25,7 @@ import {
   requireRepresentation,
   requireStored,
 } from "./rdf.js";
-import { ResourceReadError, readResourceBytes } from "./resource-body.js";
+import { contentHash, ResourceReadError, readResourceBytes } from "./resource-body.js";
 import { AccessInventory, assertSpecificAccess, targetAccessLinks } from "./target-access.js";
 import type {
   AccessDocument,
@@ -118,7 +118,19 @@ export async function executeMigration(
   const aclUrls = new Map<string, string>();
   let targetInventory = new AccessInventory();
   const aclEtags = new Map<string, string>();
-  const bytesCopied = new Map<string, { bytes: Uint8Array; contentType: string }>();
+  const copies = new Map<string, { hash: string; contentType: string }>();
+  async function verifyContent(url: string) {
+    const copy = copies.get(url);
+    if (!copy) return;
+    const response = requireRepresentation(
+      await state.target.http.get(url, { accept: copy.contentType, signal: opts.signal }),
+    );
+    if (
+      extractMediaType(response.headers.get("content-type")) !== extractMediaType(copy.contentType)
+    )
+      throw new TypeError("Content type verification failed");
+    await readResourceBytes(response, url, { expectedHash: copy.hash });
+  }
   const written = new Map<string, EffectivePolicy>();
   const oldLinks: string[] = [];
   const omitted = new Set<string>();
@@ -382,12 +394,12 @@ export async function executeMigration(
     const places = new Map(
       resources.map(({ state: { resource } }) => [resource.sourceUrl, resource.targetUrl]),
     );
-    const validated = new Map<string, { bytes: Uint8Array; contentType: string }>();
-    // Validate and retain every body before the attempt creates any destination state.
-    for (const entry of files) {
+    const readFile = async (index: number, entry: (typeof active)[number]) => {
       checkCancel();
       current = entry.state.resource.targetUrl;
       const { sourceUrl, targetUrl } = entry.state.resource;
+      progress("read", index, files.length, sourceUrl);
+      checkCancel();
       try {
         const moved = await movedContent(sourceUrl, targetUrl, {
           version: entry.state.sourceVersion,
@@ -403,9 +415,8 @@ export async function executeMigration(
               `${reason}. Copied the received bytes; their RDF graph matches the complete source graph, but duplicate triples, comments or formatting may differ.`,
             ),
         });
-        const { bytes, contentType } = moved;
         if (moved.oldLinks) oldLinks.push(targetUrl);
-        validated.set(current, { bytes, contentType });
+        return moved;
       } catch (error) {
         checkCancel();
         if (error instanceof PodResponseError && error.status === 401) throw error;
@@ -417,28 +428,14 @@ export async function executeMigration(
           error,
         );
       }
-    }
+    };
     // A folder containing only unreadable files must not leave a trail of empty
     // containers behind. Truly empty source folders still move.
     const hasChildren = new Set(
       active.map((e) => parent(e.state.resource.targetUrl, state.target.root)),
     );
-    const needed = new Set<string>();
-    for (const {
-      state: { resource },
-    } of active) {
-      if (hasChildren.has(resource.targetUrl) || omitted.has(resource.sourceUrl)) continue;
-      let url: string | undefined = resource.targetUrl;
-      while (url !== undefined && !needed.has(url)) {
-        needed.add(url);
-        url = parent(url, state.target.root);
-      }
-    }
-    const containers = active
-      .filter(
-        (e) => e.state.resource.kind === "container" && needed.has(e.state.resource.targetUrl),
-      )
-      .sort((a, b) => a.state.resource.targetUrl.length - b.state.resource.targetUrl.length);
+    const containers = active.filter((e) => e.state.resource.kind === "container");
+    const pending = new Map(containers.map((e) => [e.state.resource.targetUrl, e]));
     const lockFolder = async (index: number, entry: (typeof active)[number]) => {
       checkCancel();
       current = entry.state.resource.targetUrl;
@@ -462,13 +459,28 @@ export async function executeMigration(
       created = undefined;
       progress("lock", index + 1, containers.length, current);
     };
-    const copyFile = async (index: number, entry: (typeof active)[number]) => {
+    // Lock each branch top down, immediately before its first validated child.
+    const ensureFolders = async (path: string) => {
+      const branch = [];
+      let folder: string | undefined = path;
+      while (folder !== undefined) {
+        const entry = pending.get(folder);
+        if (entry) branch.push(entry);
+        folder = parent(folder, state.target.root);
+      }
+      for (const entry of branch.reverse()) {
+        await lockFolder(containers.length - pending.size, entry);
+        pending.delete(entry.state.resource.targetUrl);
+      }
+    };
+    const copyFile = async (
+      index: number,
+      entry: (typeof active)[number],
+      { bytes, contentType }: Awaited<ReturnType<typeof movedContent>>,
+    ) => {
       checkCancel();
       current = entry.state.resource.targetUrl;
-      const { bytes, contentType } = validated.get(current) as {
-        bytes: Uint8Array;
-        contentType: string;
-      };
+      const hash = await contentHash(bytes);
       checkCancel();
       let etag = entry.state.targetEtag;
       if (!entry.state.exists) {
@@ -503,7 +515,7 @@ export async function executeMigration(
       );
       filling = false;
       created = undefined;
-      bytesCopied.set(current, { bytes, contentType });
+      copies.set(current, { hash, contentType });
       result.copied.push(current);
       if (entry.opens && getsSharing(entry)) waiting.add(current);
       log("info", `Copied ${current}`);
@@ -515,14 +527,18 @@ export async function executeMigration(
      */
     let refused = Number.POSITIVE_INFINITY;
     try {
-      for (const [index, entry] of containers.entries()) await lockFolder(index, entry);
+      for (const entry of containers)
+        if (!hasChildren.has(entry.state.resource.targetUrl))
+          await ensureFolders(entry.state.resource.targetUrl);
       for (const [index, entry] of files.entries()) {
         const { sourceUrl, targetUrl } = entry.state.resource;
-        if (omitted.has(sourceUrl)) continue;
-        const size = validated.get(targetUrl)?.bytes.length as number;
+        const file = await readFile(index, entry);
+        if (!file) continue;
+        const size = file.bytes.length;
+        if (size < refused) await ensureFolders(targetUrl);
         if (size < refused)
           try {
-            await copyFile(index, entry);
+            await copyFile(index, entry, file);
             continue;
           } catch (error) {
             if (
@@ -552,7 +568,7 @@ export async function executeMigration(
     const arrived = active.filter(({ shareOnly, state: { resource, exists } }) =>
       resource.kind === "container"
         ? exists || written.has(resource.targetUrl)
-        : shareOnly || bytesCopied.has(resource.targetUrl),
+        : shareOnly || copies.has(resource.targetUrl),
     );
     const grants = arrived
       .filter(getsSharing)
@@ -591,6 +607,8 @@ export async function executeMigration(
           context,
         );
       }
+      // Do not open a changed file to anyone, even before the final check.
+      if (entry.opens) await verifyContent(current);
       await writeAcl(
         current,
         policy,
@@ -633,23 +651,7 @@ export async function executeMigration(
         )
           throw new TypeError("Access verification failed");
       }
-      const copied = bytesCopied.get(current);
-      if (copied) {
-        const response = requireRepresentation(
-          await state.target.http.get(current, {
-            accept: copied.contentType,
-            signal: opts.signal,
-          }),
-        );
-        if (
-          extractMediaType(response.headers.get("content-type")) !==
-          extractMediaType(copied.contentType)
-        )
-          throw new TypeError("Content type verification failed");
-        await readResourceBytes(response, current, {
-          expected: copied.bytes,
-        });
-      }
+      await verifyContent(current);
       progress("verify", index + 1, arrived.length, current);
     }
     current = state.target.root;
@@ -687,7 +689,7 @@ export async function executeMigration(
       entry.state.resource.kind === "resource" &&
       !entry.shareOnly &&
       !omitted.has(entry.state.resource.sourceUrl) &&
-      !bytesCopied.has(entry.state.resource.targetUrl) &&
+      !copies.has(entry.state.resource.targetUrl) &&
       !(result.stopped && result.failed[0]?.url === entry.state.resource.targetUrl)
     )
       result.skipped.push({
@@ -698,7 +700,7 @@ export async function executeMigration(
             ? reasons.cancelled
             : reasons.unfinished,
       });
-  const mentions = oldLinks.filter((url) => bytesCopied.has(url));
+  const mentions = oldLinks.filter((url) => copies.has(url));
   if (mentions.length) result.oldLinks = mentions;
   persist();
   return result;
