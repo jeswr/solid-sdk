@@ -1138,3 +1138,28 @@ test("both sides of a saved card open together without a connection", async ({ p
   expect(colours[1]).toBeGreaterThan(240);
   await axe(page);
 });
+
+test("contact details in a card's Notes are keyboard links and the original text stays editable", async ({
+  page,
+}) => {
+  const notes =
+    "Ring +44 (0)20 7946 0001\nEmail help@cover.example.org\nWeb https://cover.example.org/claim.";
+  const name = "Outdoors cover";
+  await addCard(page, "Insurance", { "Name for this card": name, Notes: notes });
+  await page.getByRole("button", { name, exact: true }).click();
+  const detail = page.getByRole("dialog", { name, exact: true });
+  const telephone = detail.getByRole("link", { name: "+44 (0)20 7946 0001" });
+  await expect(telephone).toHaveAttribute("href", "tel:+442079460001");
+  await telephone.focus();
+  await page.keyboard.press("Tab");
+  const email = detail.getByRole("link", { name: "help@cover.example.org" });
+  await expect(email).toBeFocused();
+  await expect(email).toHaveAttribute("href", "mailto:help@cover.example.org");
+  await page.keyboard.press("Tab");
+  const site = detail.getByRole("link", { name: "https://cover.example.org/claim" });
+  await expect(site).toBeFocused();
+  await expect(site).toHaveAttribute("rel", /noreferrer/);
+  await axe(page);
+  await detail.getByRole("button", { name: "Edit" }).press("Enter");
+  await expect(page.getByLabel("Notes", { exact: true })).toHaveValue(notes);
+});

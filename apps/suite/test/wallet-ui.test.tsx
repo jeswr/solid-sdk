@@ -1750,3 +1750,21 @@ it("locks changes while a save is pending and keeps the form after a failure", a
   expect(field("Passport number").value).toBe("KEEP");
   expect(alertText()).toContain("Couldn't save");
 });
+
+it("links a helpline, email address and web page in the original note without sending the card anywhere", async () => {
+  const notes = "Help +44 (0)20 7946 0001\nclaims@example.org or https://cover.example.org/help.";
+  const insurance = { ...passport, kind: "insurance" as const, notes };
+  vi.mocked(state.repository.list).mockResolvedValueOnce([insurance]);
+  await state.refresh();
+  await act(async () => root.render(<WalletHome />));
+  await press(insurance.name);
+  const block = document.querySelector(".wallet-fields [data-wide=true] dd");
+  expect(block?.textContent).toBe(notes);
+  const links = [...(block?.querySelectorAll("a") ?? [])];
+  expect(links.map((a) => a.getAttribute("href"))).toEqual([
+    "tel:+442079460001",
+    "mailto:claims@example.org",
+    "https://cover.example.org/help",
+  ]);
+  expect(links[2]?.rel).toContain("noreferrer");
+});

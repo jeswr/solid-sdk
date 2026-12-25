@@ -409,6 +409,11 @@
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
+.wallet-fields a {
+  color: var(--foreground);
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}
 .wallet-detail-foot {
   flex: 1;
   min-width: 0;

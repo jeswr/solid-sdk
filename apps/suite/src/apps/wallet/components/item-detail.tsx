@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import type { CredentialCheck, WalletRecord } from "@jeswr/solid-wallet";
 import {
@@ -28,6 +29,7 @@ import { type CodedItem, showsCode } from "../lib/card-code";
 import { cardType, issuerText, numberTail, ownTags } from "../lib/card-types";
 import { expiryAlert, expiryText, longDate } from "../lib/dates";
 import { whyFileStays } from "../lib/files";
+import { noteLinks } from "../lib/note-links";
 import { useWallet } from "../state/wallet-context";
 import { AttachedFile } from "./attached-file";
 import { CardCodeView, useCardCode, useWakeLock } from "./card-code-view";
@@ -209,7 +211,30 @@ export function ItemDetail({
               {fields.map(([label, value]) => (
                 <div key={label} data-wide={label === "Notes"}>
                   <dt>{label}</dt>
-                  <dd>{value}</dd>
+                  <dd>
+                    {label === "Notes"
+                      ? noteLinks(value).map(({ href, text, offset }) =>
+                          href ? (
+                            <a
+                              href={href}
+                              key={offset}
+                              rel="noopener noreferrer"
+                              aria-label={
+                                href.startsWith("tel:")
+                                  ? `Call ${text}`
+                                  : href.startsWith("mailto:")
+                                    ? `Email ${text}`
+                                    : undefined
+                              }
+                            >
+                              {text}
+                            </a>
+                          ) : (
+                            text
+                          ),
+                        )
+                      : value}
+                  </dd>
                 </div>
               ))}
             </dl>
