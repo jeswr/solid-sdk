@@ -15,6 +15,14 @@ function memory() {
   } as unknown as Storage;
   return { values, storage: () => storage };
 }
+function browserStorage() {
+  const { values, storage } = memory();
+  Object.defineProperties(storage(), {
+    length: { get: () => values.size },
+    key: { value: (at: number) => [...values.keys()][at] ?? null },
+  });
+  return { values, storage };
+}
 /** A Web Locks stand-in: a lock is held until its callback's promise settles. */
 function lockManager() {
   const held = new Set<string>();
@@ -42,6 +50,63 @@ function lockManager() {
   };
 }
 
+it("isolates writes in open tabs even when the other tab writes between reading and saving", async () => {
+  const { values, storage } = browserStorage();
+  const locks = lockManager();
+  const first = createDraftStorage(key, { storage, locks, id: "first" });
+  const second = createDraftStorage(key, { storage, locks, id: "second" });
+  await first.load();
+  await second.load();
+  const write = storage().setItem;
+  let raced = false;
+  storage().setItem = (name, value) => {
+    if (!raced) {
+      raced = true;
+      second.save(record("two"));
+    }
+    write(name, value);
+  };
+  first.save(record("one"));
+  expect(values.size).toBe(2);
+  first.dispose();
+  second.dispose();
+  await vi.waitFor(() => expect(locks.held.size).toBe(0));
+  const next = createDraftStorage(key, { storage, locks, id: "next" });
+  expect((await next.load()).sort()).toEqual([record("one"), record("two")]);
+  next.save(record("joined"));
+  expect(values.size).toBe(1);
+  expect(storage().getItem(key)).toContain("joined");
+  next.dispose();
+});
+it("leaves a newer record and changed window entries alone when saving a recovered edit", async () => {
+  const { values, storage } = browserStorage();
+  const future = JSON.stringify({ version: 3, windows: { other: { value: "new format" } } });
+  values.set(key, future);
+  const first = createDraftStorage(key, { storage, locks: null, id: "first", now: () => 1 });
+  expect(await first.load()).toEqual([]);
+  first.save(record("early"));
+  expect(values.get(key)).toBe(future);
+  const next = createDraftStorage(key, { storage, locks: null, id: "next", staleAfter: 0 });
+  expect(await next.load()).toEqual([record("early")]);
+  first.save(record("later"));
+  next.save(empty);
+  expect(values.get(key)).toBe(future);
+  expect([...values.values()].join()).toContain("later");
+  expect([...values.values()].join()).not.toContain("early");
+});
+it("keeps separate storage slots when the browser supports locks but hides the lock list", async () => {
+  const { values, storage } = browserStorage();
+  const locks = lockManager();
+  locks.query.mockRejectedValue(new Error("private"));
+  const a = createDraftStorage(key, { storage, locks, id: "a" });
+  const b = createDraftStorage(key, { storage, locks, id: "b" });
+  await Promise.all([a.load(), b.load()]);
+  a.save(record("first"));
+  b.save(record("second"));
+  expect(values.size).toBe(2);
+  a.dispose();
+  b.dispose();
+});
 it("keeps each window's drafts when two tabs write the same key", async () => {
   const { values, storage } = memory();
   const a = createDraftStorage(key, { storage, locks: null, id: "a" });

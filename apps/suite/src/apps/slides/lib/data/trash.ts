@@ -1,6 +1,11 @@
 // AUTHORED-BY Claude Opus 5.6
 import { createPodScopedFetch } from "@jeswr/guarded-fetch";
-import type { DeckRepository, StoredDeck } from "@jeswr/solid-slides";
+import {
+  type DeckRepository,
+  DeckVersionError,
+  isStrongEtag,
+  type StoredDeck,
+} from "@jeswr/solid-slides";
 import type { PodSession } from "@/lib/session/pod-session";
 import { UNTITLED } from "../templates";
 
@@ -63,7 +68,7 @@ export async function closeDeckParts(
  */
 export async function trashDeck(
   session: PodSession,
-  { url, deck }: StoredDeck,
+  { url, deck, etag }: StoredDeck,
   uploads: (deck: string) => Promise<readonly string[]>,
   stillOpen: StillOpen,
 ): Promise<void> {
@@ -88,13 +93,17 @@ export async function trashDeck(
       return closeRest(deck.name || UNTITLED);
     throw error;
   }
+  // The six seconds for Undo can include somebody else's save. Drive checks this
+  // version again during the move, so it must be the one the person chose.
+  if (!isStrongEtag(item.etag) || (item.etag !== etag && `W/${item.etag}` !== etag))
+    throw new DeckVersionError();
   const { done, failed } = await trashItems(
     client,
     new URL("drive/", session.storageUrl).href,
     [{ ...item, app: "slides", name: deck.name || item.name }],
     { webId: session.webId, now: new Date() },
   );
-  if (failed.length || !done.length) throw new Error("The presentation wasn't moved to Trash");
+  if (!done.length) throw failed[0]?.error ?? new Error("The presentation wasn't moved to Trash");
   await closeRest(deck.name || item.name);
 }
 

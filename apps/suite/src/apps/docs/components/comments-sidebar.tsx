@@ -204,6 +204,12 @@ export interface CommentActions {
   owner?: boolean;
   /** False for someone who may add comments but not change what is there. */
   change?: boolean;
+  /** Let a host that refreshes conversations keep an active composer mounted.
+   * Returning false leaves the current draft and its mentions in place. */
+  draft?: {
+    start: (comment: DocumentComment, kind: "edit" | "reply") => boolean;
+    end: () => void;
+  };
   reply: (root: DocumentComment, text: string, mentions?: string[]) => Promise<boolean>;
   edit: (comment: DocumentComment, text: string) => Promise<boolean>;
   delete: (comment: DocumentComment) => Promise<boolean>;
@@ -233,6 +239,7 @@ function CommentMessage({
   const reasonId = useId();
   const closeEdit = () => {
     stop();
+    actions.draft?.end();
     message.current?.querySelector<HTMLElement>("header button")?.focus();
   };
   const item = (label: ReactNode, onSelect: () => void) => (
@@ -262,7 +269,13 @@ function CommentMessage({
                   </DropdownMenuItem>
                 )}
                 {changes && own && !editing && (
-                  <DropdownMenuItem onSelect={choose(review)}>Edit</DropdownMenuItem>
+                  <DropdownMenuItem
+                    onSelect={choose(() => {
+                      if (actions.draft?.start(comment, "edit") !== false) review();
+                    })}
+                  >
+                    Edit
+                  </DropdownMenuItem>
                 )}
                 {changes &&
                   item(
@@ -456,7 +469,13 @@ export function CommentsSidebar({
                 <Check aria-hidden="true" size={16} /> Resolve
               </VersionAction>
             )}
-            <VersionAction variant="ghost" reason={reason} run={() => setReplying(root.url)}>
+            <VersionAction
+              variant="ghost"
+              reason={reason}
+              run={() => {
+                if (actions.draft?.start(root, "reply") !== false) setReplying(root.url);
+              }}
+            >
               Reply to thread
             </VersionAction>
           </div>
@@ -470,6 +489,7 @@ export function CommentsSidebar({
             submit={(text, mentions) => actions.reply(root, text, mentions)}
             cancel={() => {
               setReplying(undefined);
+              actions.draft?.end();
               panel.current?.querySelector<HTMLElement>("h2")?.focus();
             }}
           />

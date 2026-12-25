@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   type Deck,
   duplicateSlide,
+  duplicateSlides,
   movePictures,
   newDeck,
   newSlide,
@@ -47,6 +48,28 @@ const deck = (objects?: SlideObject[]): Deck => ({
 });
 
 describe("objects placed on a slide", () => {
+  it("keeps optional groups and entrances through the model and Markdown", async () => {
+    const source = deck([
+      { ...picture, group: "same", entrance: "rise", entranceClick: 0 },
+      { ...note, group: "same", entrance: "another effect", entranceClick: 7 },
+    ]);
+    for (const pointByPoint of [true, false]) {
+      const expected = {
+        ...source,
+        slides: source.slides.map((slide) => ({ ...slide, pointByPoint })),
+      };
+      expect(await parseDeckDocument(url, await serializeDeck(url, expected))).toEqual(expected);
+      expect(deckFromMarkdown(deckToMarkdown(expected))).toEqual(expected);
+    }
+    for (const entranceClick of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+      expect(() => buildDeck(url, deck([{ ...picture, entranceClick }]))).toThrow();
+    }
+    expect(() => buildDeck(url, deck([{ ...picture, group: 1 as never }]))).toThrow();
+    expect(() => buildDeck(url, deck([{ ...picture, entrance: true as never }]))).toThrow();
+    expect(() =>
+      buildDeck(url, { ...source, slides: [{ ...newSlide(), pointByPoint: "yes" as never }] }),
+    ).toThrow();
+  });
   it("writes a presentation without any exactly as before there were any", async () => {
     const before = `<${url}#it> a <http://schema.org/PresentationDigitalDocument>;
     <http://purl.org/dc/terms/created> "2026-12-01T09:00:00.000Z"^^<http://www.w3.org/2001/XMLSchema#dateTime>;
@@ -84,6 +107,36 @@ describe("objects placed on a slide", () => {
     const { slides, ...rest } = deck([picture]);
     const twice = { ...rest, slides: duplicateSlide(slides, 0, "two") };
     expect(parseDeck(url, buildDeck(url, twice))).toEqual(twice);
+  });
+  it("gives each copy its own groups while keeping membership and click order", () => {
+    const objects = [
+      { ...note, group: "g", entranceClick: 4 },
+      { ...picture, group: "g" },
+      { ...note, id: "box", group: "" },
+      { ...note, id: "shape", group: "" },
+      { ...note, id: "alone" },
+    ];
+    const slides = [
+      { ...newSlide("a"), objects },
+      { ...newSlide("b"), objects },
+    ];
+    const names = new Set(["g", ""]);
+    for (const copy of [
+      duplicateSlide(slides, 1)[2],
+      ...duplicateSlides(slides, new Set(["a", "b"])).slice(2),
+    ]) {
+      const [first, second, third, fourth, last] = copy?.objects ?? [];
+      expect(first?.entranceClick).toBe(4);
+      expect(first?.group).toBe(second?.group);
+      expect(third?.group).toBe(fourth?.group);
+      expect(last?.group).toBeUndefined();
+      for (const group of [first?.group, third?.group]) {
+        expect(group).toBeTypeOf("string");
+        expect(names.has(group as string)).toBe(false);
+        names.add(group as string);
+      }
+    }
+    expect(objects.map(({ group }) => group)).toEqual(["g", "g", "", "", undefined]);
   });
   it("refuses two with one identifier, and files whose objects can't be read", () => {
     expect(() => buildDeck(url, deck([picture, picture]))).toThrow("unique");

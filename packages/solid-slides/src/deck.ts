@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import type { PresentationData, SlideData, SlideObjectData } from "./generated/model.js";
 
 export const THEMES = [
@@ -121,13 +122,26 @@ export function insertSlide(slides: readonly Slide[], at: number, slide = newSli
     throw new TypeError("Slide identifiers must be unique");
   return renumber([...slides.slice(0, at), slide, ...slides.slice(at)]);
 }
+/** Copy a set of objects together without linking the copy back to an original group. */
+export function copyObjectGroups(objects: readonly SlideObject[]): SlideObject[] {
+  const names = new Map<string, string>();
+  return objects.map((object) => {
+    if (object.group === undefined) return object;
+    const group = names.get(object.group) ?? crypto.randomUUID();
+    names.set(object.group, group);
+    return { ...object, group };
+  });
+}
+function copySlide(slide: Slide, id: string): Slide {
+  return { ...slide, id, ...(slide.objects ? { objects: copyObjectGroups(slide.objects) } : {}) };
+}
 export function duplicateSlide(
   slides: readonly Slide[],
   index: number,
   id: string = crypto.randomUUID(),
 ): Slide[] {
   indexIn(slides, index);
-  return insertSlide(slides, index + 1, { ...(slides[index] as Slide), id });
+  return insertSlide(slides, index + 1, copySlide(slides[index] as Slide, id));
 }
 export function deleteSlide(slides: readonly Slide[], index: number): Slide[] {
   indexIn(slides, index);
@@ -161,7 +175,7 @@ export function duplicateSlides(
   const last = slides.findLastIndex(({ id }) => ids.has(id));
   return renumber([
     ...slides.slice(0, last + 1),
-    ...copies.map((slide) => ({ ...slide, id: copyOf(slide.id) })),
+    ...copies.map((slide) => copySlide(slide, copyOf(slide.id))),
     ...slides.slice(last + 1),
   ]);
 }

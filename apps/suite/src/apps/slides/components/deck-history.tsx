@@ -91,7 +91,13 @@ export function DeckHistory({
       // What is on screen becomes a version of its own first, so going back loses nothing.
       if (!(await store.settle(url))) throw new Error("The presentation isn't saved yet");
       await versions.keep(address, { now: true });
-      store.edit(url, { ...version, created: deck.created });
+      if (!store.restoreVersion(url, deck, version)) {
+        toast.error(
+          "The presentation changed while you were looking. Check the latest version and try again.",
+        );
+        setRestoring(false);
+        return;
+      }
       toast.success(
         "Went back to the earlier version. Undo, or version history, brings the other back.",
       );

@@ -25,6 +25,7 @@ import {
 import { type Editor, useEditorState } from "@tiptap/react";
 import {
   Bold,
+  ChartColumn,
   ChevronDown,
   ImagePlus,
   Italic,
@@ -55,6 +56,7 @@ import {
   type TextStyle,
   textStyle,
 } from "../lib/text/formatting";
+import { AnimateTool } from "./animate-tool";
 import { type SlideActions, slidesLabel } from "./filmstrip";
 import { ObjectTools, ShapeTool } from "./object-tools";
 import { shortcutKeys } from "./shortcut-keys";
@@ -209,7 +211,13 @@ const NOTHING = {
   table: false,
 };
 /** Adds a table, and changes the one the cursor is in. */
-function TableTool({ editor }: { editor: Editor | null }) {
+function TableTool({
+  editor,
+  onTable,
+}: {
+  editor: Editor | null;
+  onTable: (() => void) | undefined;
+}) {
   const inside =
     useEditorState({
       editor,
@@ -227,9 +235,9 @@ function TableTool({ editor }: { editor: Editor | null }) {
         variant="ghost"
         size="sm"
         className="sld-tool"
-        disabled={!editor}
+        disabled={!editor && !onTable}
         onMouseDown={keepCursor}
-        onClick={() => editor && insertTable(editor)}
+        onClick={() => (editor ? insertTable(editor) : onTable?.())}
       >
         {face}
       </Button>
@@ -404,7 +412,10 @@ export function EditorToolbar({
   actions,
   picked,
   onTextBox,
+  onTable,
+  onChart,
   onShape,
+  onPointByPoint,
   editing,
   describing,
   setDescribing,
@@ -430,7 +441,11 @@ export function EditorToolbar({
   /** Every slide chosen in the strip, which the slide options apply to. */
   picked: ReadonlySet<string>;
   onTextBox: () => void;
+  onTable: () => void;
+  onChart: (() => void) | undefined;
   onShape: (shape: Shape) => void;
+  /** Whether the slide's text comes in one point at a time when presenting. */
+  onPointByPoint: (on: boolean) => void;
   /** What is chosen on the slide; the toolbar's tools are for that. */
   editing: ObjectEditing;
   describing: boolean;
@@ -447,8 +462,8 @@ export function EditorToolbar({
   useEffect(() => {
     if (some && bar.current) bar.current.scrollLeft = 0;
   }, [some, target]);
-  const [open, setOpen] = useState<"new" | "layout" | "theme">();
-  const toggle = (name: "new" | "layout" | "theme") => (next: boolean) =>
+  const [open, setOpen] = useState<"new" | "layout" | "theme" | "animate">();
+  const toggle = (name: NonNullable<typeof open>) => (next: boolean) =>
     setOpen(next ? name : undefined);
   const id = useId();
   // A menu gives the focus back to its button before a dialog or file picker takes it.
@@ -576,10 +591,30 @@ export function EditorToolbar({
         <span className="sld-tool-label">Text box</span>
       </Button>
       <ShapeTool disabled={!slide} onChoose={onShape} />
-      {!some && <TableTool editor={editor} />}
+      <AnimateTool
+        slide={slide}
+        editing={editing}
+        open={open === "animate"}
+        setOpen={toggle("animate")}
+        onPointByPoint={onPointByPoint}
+      />
+      {!some && <TableTool editor={editor} onTable={slide ? onTable : undefined} />}
+      {onChart && (
+        <Button
+          variant="ghost"
+          size="sm"
+          className="sld-tool"
+          aria-label="Chart from Sheets"
+          onClick={onChart}
+        >
+          <ChartColumn aria-hidden="true" size={18} />
+          <span className="sld-tool-label">Chart</span>
+        </Button>
+      )}
       <Separator orientation="vertical" className="sld-divide" />
       {some ? (
         <div className="sld-object-tools">
+          {editing.writing && <TableTool editor={editor} onTable={undefined} />}
           <ObjectTools
             editing={editing}
             palette={deckPalette(deck)}

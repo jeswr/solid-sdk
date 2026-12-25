@@ -2,6 +2,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { seedDemoSession } from "./demo-session";
+import { capture } from "./slides-capture";
 
 const panel = (page: Page) => page.getByRole("complementary", { name: "Comments" });
 const strip = (page: Page) => page.getByRole("navigation", { name: "Slides", exact: true });
@@ -120,4 +121,84 @@ test("keeps what was written when it can't be sent", async ({ page }) => {
   );
   await page.context().setOffline(false);
   await comment(page, "Written on a train");
+});
+
+test("a reply waits while comments are closed and the editor checks before leaving it behind", async ({
+  page,
+}) => {
+  await choose(page, "Comment on this slide");
+  await comment(page, "Which season?");
+  const thread = panel(page).getByRole("article");
+  await thread.getByRole("button", { name: "Reply to thread" }).click();
+  const answer = thread.getByRole("textbox", { name: "Reply" });
+  await answer.fill("Early autumn");
+  await panel(page).getByRole("button", { name: "Close comments" }).click();
+  await expect(panel(page)).toBeHidden();
+  const confirm = page.waitForEvent("dialog");
+  const click = page.getByRole("button", { name: "All presentations", exact: true }).click();
+  const warning = await confirm;
+  expect(warning.type()).toBe("confirm");
+  await warning.dismiss();
+  await click;
+  await choose(page, /^Show comments/);
+  await expect(answer).toBeFocused();
+  await expect(answer).toHaveValue("Early autumn");
+  await page.keyboard.press("Escape");
+  await expect(panel(page)).toBeHidden();
+  await choose(page, /^Show comments/);
+  await expect(answer).toHaveValue("Early autumn");
+  await answer.press("ControlOrMeta+Enter");
+  await expect(thread.getByText("Early autumn")).toBeVisible();
+  await page.getByRole("button", { name: "All presentations", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Presentations", exact: true })).toBeVisible();
+});
+
+test("comments keep the original reply and the latest saved words during simultaneous edits", async ({
+  page,
+  context,
+}) => {
+  await choose(page, "Comment on this slide");
+  await comment(page, "When should we start?");
+  await panel(page)
+    .getByRole("button", { name: /Comment on slide \d/ })
+    .click();
+  await comment(page, "Can we add a map?");
+  const first = panel(page).getByRole("article").filter({ hasText: "When should we start?" });
+  const second = panel(page).getByRole("article").filter({ hasText: "Can we add a map?" });
+  await first.getByRole("button", { name: "Reply to thread" }).click();
+  const reply = first.getByRole("textbox", { name: "Reply" });
+  await reply.fill("Before noon");
+  await second.getByRole("button", { name: "Reply to thread" }).click();
+  await expect(reply).toHaveValue("Before noon");
+  await expect(reply).toBeFocused();
+  await expect(panel(page).getByRole("alert")).toContainText("Finish or cancel");
+  await capture(page, "reply-draft");
+  await reply.press("ControlOrMeta+Enter");
+  await expect(first.getByText("Before noon")).toBeVisible();
+  await expect(second.getByRole("textbox")).toHaveCount(0);
+  const edit = async (where: Page) => {
+    const thread = panel(where).getByRole("article").filter({ hasText: "Before noon" });
+    await thread.getByRole("button", { name: "Comment options" }).first().click();
+    await where.getByRole("menuitem", { name: "Edit", exact: true }).click();
+    return thread.getByRole("textbox", { name: "Edit comment" });
+  };
+  const own = await edit(page);
+  await own.fill("How about Friday?");
+  const other = await context.newPage();
+  await other.goto(page.url());
+  await choose(other, /^Show comments/);
+  const remote = await edit(other);
+  await remote.fill("How about Thursday?");
+  await remote.press("ControlOrMeta+Enter");
+  await expect(panel(other).getByText("How about Thursday?")).toBeVisible();
+  await page.bringToFront();
+  await expect(panel(page).getByRole("alert")).toContainText("Copy your changes");
+  await expect(own).toHaveValue("How about Friday?");
+  await expect(panel(page).getByRole("button", { name: "Save", exact: true })).toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
+  await capture(page, "comment-changed");
+  await panel(page).getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(panel(page).getByText("How about Thursday?")).toBeVisible();
 });

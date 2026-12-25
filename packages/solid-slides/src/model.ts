@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { type DatasetCore, parseRdf } from "@jeswr/fetch-rdf";
 import { serialize } from "@jeswr/rdf-serialize";
 import { DatasetWrapper, TermWrapper } from "@rdfjs/wrapper";
@@ -41,6 +42,22 @@ export function prepareDeck(resource: string, input: Deck) {
   });
   const projected = parseDeck(resource, store);
   if (!projected) throw new TypeError("Invalid presentation");
+  // Generated accessors can omit invalid optional values. Refuse an edit that would silently
+  // change what is grouped, or what the audience sees on a click. Positions may reorder slides.
+  const byId = new Map(deck.slides.map((slide) => [slide.id, slide]));
+  for (const slide of projected.slides) {
+    const input = byId.get(slide.id) as Slide;
+    if (slide.pointByPoint !== input.pointByPoint) throw new TypeError("Invalid slide animation");
+    input.objects?.forEach((object, at) => {
+      const saved = slide.objects?.[at];
+      if (
+        saved?.group !== object.group ||
+        saved?.entrance !== object.entrance ||
+        saved?.entranceClick !== object.entranceClick
+      )
+        throw new TypeError("Invalid group or entrance");
+    });
+  }
   return { store, deck: projected };
 }
 /** The slash can't come from an identifier, which is encoded, so no two objects share an address. */

@@ -71,6 +71,43 @@ one is made for the owner alone, and `privateTypeIndex.ttl` and `prefs.ttl` are 
 (the app sees 403) while others can read them. The demo pod skips both. Health, Money and other
 apps with only private data use `ownerOnlyContainers` (`src/lib/private-container.ts`).
 
+## Slides
+
+Open **Slides** to start a presentation or import a Markdown or PowerPoint file.
+Use **Star** to put a saved presentation in **Starred** on this device until you
+sign out. **Trash** opens the bin in Drive, where you can restore deleted presentations.
+
+- Shift-click objects, or use **Choose several objects** on a touch screen.
+  Choose **Group** in **Arrange** or the context menu. Ctrl+G groups and
+  Ctrl+Shift+G ungroups (use Cmd on a Mac). Groups have one level. Grouping
+  brings the objects together in the stack on the same side of the slide text
+  as the frontmost member. Move, resize, align and space a group as one object.
+  Double-click a member or press Enter to work inside. Escape returns to the group.
+- In **Animate**, choose which objects enter together and whether to show text
+  point by point. **Present** steps through the occupied clicks in both directions.
+  Markdown keeps the original click numbers. PowerPoint keeps groups with a common
+  entrance together and exports members with separate entrances individually.
+- Paste a range of cells to make an editable table. **Insert** (under **File**
+  on phones) also offers a movable table and **Chart from Sheets**. Paste or
+  choose a chart picture, preview it and describe it for readers. This inserts
+  a snapshot. It gives readers no access to the spreadsheet.
+- Closing **Comments** keeps unfinished words on the page. Reopen it to carry on.
+  If a conversation disappears or someone edits the same comment, you can still
+  copy your words. Finish or cancel the draft before starting another reply.
+
+Open windows refresh after a save and on return to a presentation. Slides combines
+independent edits using the last common version. When the same part changes twice,
+you can download your version, keep it as a copy or use the saved one. This browser keeps
+unsent slide edits separately for each window when storage is available. A refusal to
+read or save pauses automatic retries for that file. Restore access and choose
+**Try again**, or download your work before leaving. If a shared presentation
+no longer opens, **Download my earlier changes** recovers the draft from this
+device as Markdown. Import that file in Slides to keep working. It contains
+picture addresses, so pictures still depend on access to their files.
+Readers get new pictures
+once the presentation containing them has saved. If this fails, use **Share pictures**
+in **Share** after saving.
+
 ## Browser tests
 
 `e2e/<app>` drives each app in the demo pod, on a production build with fixtures. A pull request runs

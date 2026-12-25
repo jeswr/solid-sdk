@@ -34,17 +34,229 @@ function setup(decks = [item()]) {
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 describe("serial optimistic deck saves", () => {
+  it("checks a clean presentation while another one is saving", async () => {
+    const first = item();
+    const second = { ...item("Other"), url: `${container}other.ttl` };
+    const { store, repo } = setup([first, second]);
+    const writing = Promise.withResolvers<StoredDeck>();
+    vi.mocked(repo.save).mockReturnValueOnce(writing.promise);
+    store.edit(first.url, newDeck("Changed"));
+    const pending = store.flush();
+    const updated = { ...second, etag: '"2"', deck: newDeck("Updated") };
+    const read = vi.fn(async () => updated);
+    Object.assign(repo, { read });
+    await store.refresh(second.url);
+    expect(store.getSnapshot().decks).toContainEqual(updated);
+    await store.refresh(first.url);
+    expect(read).toHaveBeenCalledOnce();
+    writing.resolve(first);
+    await pending;
+  });
+  it("respects a version another tab restored after earlier saves were confirmed", async () => {
+    const original = item();
+    const { store, repo } = setup([original]);
+    const { url } = original;
+    store.edit(url, { ...original.deck, name: "First" });
+    await store.flush();
+    const first = store.getSnapshot().decks[0] as StoredDeck;
+    store.edit(url, { ...first.deck, name: "Second" });
+    await store.flush();
+    store.edit(url, { ...first.deck, name: "Third" });
+    vi.mocked(repo.save).mockImplementationOnce(async (_, deck) => {
+      throw new DeckConflictError(deck, { ...first, etag: '"restored"' });
+    });
+    await store.flush();
+    expect(store.getSnapshot().conflict).toMatchObject({
+      local: { name: "Third" },
+      remote: { deck: { name: "First" } },
+    });
+    expect(repo.save).toHaveBeenCalledTimes(3);
+  });
+  it("retries just the chosen file after another presentation finishes saving", async () => {
+    const refused = item();
+    const other = { ...item("Other"), url: `${container}other.ttl` };
+    const { store, repo } = setup([refused, other]);
+    vi.mocked(repo.save).mockRejectedValueOnce({ status: 403 });
+    store.edit(refused.url, newDeck("Please keep"));
+    await store.flush();
+    const saving = Promise.withResolvers<StoredDeck>();
+    vi.mocked(repo.save).mockReturnValueOnce(saving.promise);
+    store.edit(other.url, newDeck("More"));
+    const automatic = store.flush(false, false, false);
+    const retry = store.flush(false, false, refused.url);
+    saving.resolve(other);
+    await Promise.all([automatic, retry]);
+    expect(repo.save).toHaveBeenCalledTimes(3);
+    expect(store.getSnapshot()).toMatchObject({ refused: [], pending: 0 });
+  });
+  it("saves the latest edit once when the preceding file took time to save", async () => {
+    const first = item();
+    const second = { ...item("Other"), url: `${container}other.ttl` };
+    const { store, repo } = setup([first, second]);
+    store.edit(first.url, newDeck("One"));
+    store.edit(second.url, newDeck("Two"));
+    const saving = Promise.withResolvers<StoredDeck>();
+    vi.mocked(repo.save).mockReturnValueOnce(saving.promise);
+    const both = store.flush();
+    store.edit(second.url, newDeck("Two again"));
+    saving.resolve(first);
+    await both;
+    expect(store.getSnapshot().pending).toBe(0);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(repo.save).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(repo.save).mock.lastCall?.[1].name).toBe("Two again");
+  });
+  it("keeps a refused save paused after reopening, until a person chooses to retry", async () => {
+    const { store, repo, persist } = setup();
+    vi.mocked(repo.save).mockRejectedValueOnce({ status: 403 });
+    store.edit(item().url, newDeck("Still here"));
+    await store.flush();
+    const next = setup();
+    next.store.restore(persist.mock.lastCall?.[0]);
+    await vi.advanceTimersByTimeAsync(5000);
+    await next.store.flush(true);
+    expect(next.repo.save).not.toHaveBeenCalled();
+    expect(next.store.getSnapshot()).toMatchObject({
+      pending: 1,
+      refused: [item().url],
+      error: true,
+    });
+    await next.store.flush();
+    expect(next.repo.save).toHaveBeenCalledOnce();
+    expect(next.store.getSnapshot()).toMatchObject({ pending: 0, error: false, refused: [] });
+  });
+  it("honours a newer receipt arriving while a conflict is being compared", async () => {
+    const { store, repo } = setup();
+    const first = Promise.withResolvers<StoredDeck>();
+    const second = Promise.withResolvers<StoredDeck>();
+    vi.mocked(repo.save).mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    const { url } = item();
+    store.edit(url, newDeck("First"));
+    const saving = store.flush();
+    const latest = newDeck("Latest");
+    store.edit(url, latest);
+    const leaving = store.flush(true);
+    const other = { ...item("Earlier"), etag: '"2"' };
+    first.reject(
+      new DeckConflictError(newDeck("First"), {
+        ...other,
+        get deck() {
+          second.resolve({ ...item(), deck: latest, etag: '"3"' });
+          return other.deck;
+        },
+      }),
+    );
+    await Promise.all([leaving, saving]);
+    expect(store.getSnapshot()).toMatchObject({
+      conflict: null,
+      pending: 0,
+      decks: [{ etag: '"3"', deck: { name: "Latest" } }],
+    });
+    expect(repo.save).toHaveBeenCalledTimes(2);
+  });
+  it("pauses refused writes to this account until asked and goes on saving other files", async () => {
+    const first = item();
+    const second = { ...item("Other"), url: `${container}another.ttl` };
+    const { store, repo, report } = setup([first, second]);
+    const writes: string[] = [];
+    vi.mocked(repo.save).mockImplementation(async (current, deck) => {
+      writes.push(current.url);
+      if (current.url === first.url && writes.length === 1)
+        throw Object.assign(new Error("denied"), { status: 403 });
+      return { ...current, etag: '"5"', deck };
+    });
+    store.edit(first.url, newDeck("One"));
+    await vi.advanceTimersByTimeAsync(650);
+    expect(store.getSnapshot().refused).toEqual([first.url]);
+    expect(report).not.toHaveBeenCalled();
+    store.edit(first.url, newDeck("One more"));
+    store.edit(second.url, newDeck("Two"));
+    await vi.advanceTimersByTimeAsync(15000);
+    await store.flush(true, false);
+    expect(writes).toEqual([first.url, second.url]);
+    expect(store.getSnapshot()).toMatchObject({ pending: 1, error: true });
+    expect(store.getSnapshot().decks[0]?.deck.name).toBe("One more");
+    await store.flush();
+    expect(writes).toEqual([first.url, second.url, first.url]);
+    expect(store.getSnapshot()).toMatchObject({ pending: 0, error: false, refused: [] });
+  });
+  it("checks for changes again after a stalled read and ignores its late answer", async () => {
+    const original = item();
+    const { store, repo } = setup([original]);
+    const old = Promise.withResolvers<StoredDeck>();
+    const read = vi
+      .fn()
+      .mockReturnValueOnce(old.promise)
+      .mockResolvedValue({ ...item("New"), etag: '"2"' });
+    Object.assign(repo, { read });
+    const expired = vi.fn();
+    const first = store.refresh(original.url).catch(expired);
+    await vi.advanceTimersByTimeAsync(90_000);
+    expect(expired).toHaveBeenCalledOnce();
+    expect(read.mock.calls[0]?.[1]?.aborted).toBe(true);
+    await first;
+    expect(store.getSnapshot().unreadable).toEqual([]);
+    await store.refresh(original.url);
+    old.resolve({ ...item("Older"), etag: '"0"' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.getSnapshot().decks[0]?.deck.name).toBe("New");
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it("pauses a refused refresh until asked and keeps viewing rights when a fresh read is silent", async () => {
+    const original = { ...item(), canWrite: false };
+    const { store, repo } = setup([original]);
+    const read = vi
+      .fn()
+      .mockRejectedValueOnce(Object.assign(new Error("no"), { code: "forbidden" }))
+      .mockResolvedValue({ ...item("Changed"), etag: '"2"' });
+    Object.assign(repo, { read });
+    await store.refresh(original.url);
+    await store.refresh(original.url);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(store.getSnapshot().unreadable).toEqual([original.url]);
+    await store.refresh(original.url, true);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(store.getSnapshot().unreadable).toEqual([]);
+    expect(store.getSnapshot().decks[0]).toMatchObject({
+      canWrite: false,
+      deck: { name: "Changed" },
+    });
+    read.mockResolvedValue({ ...item("Changed"), etag: '"2"', canWrite: true });
+    await store.refresh(original.url);
+    expect(store.getSnapshot().decks[0]?.canWrite).toBe(true);
+    read.mockRejectedValue(new Error("offline"));
+    await expect(store.refresh(original.url)).rejects.toThrow("offline");
+    expect(store.getSnapshot().unreadable).toEqual([]);
+  });
+  it("does not report a later error for an edit whose save was already confirmed", async () => {
+    const { store, repo, report } = setup();
+    const early = Promise.withResolvers<StoredDeck>();
+    vi.mocked(repo.save).mockImplementationOnce(() => early.promise);
+    store.edit(item().url, newDeck("Earlier"));
+    const slow = store.flush();
+    store.edit(item().url, newDeck("Later"));
+    await store.flush(true);
+    early.reject(new Error("closed"));
+    await slow;
+    expect(report).not.toHaveBeenCalled();
+    expect(store.getSnapshot()).toMatchObject({ error: false, pending: 0 });
+  });
   it("publishes immediately, debounces, uses latest content and persists pending drafts", async () => {
     const { store, repo, persist } = setup();
+    const written = vi.fn();
+    const stop = store.onSaved(written);
     const changed = vi.fn();
     const off = store.subscribe(changed);
     store.edit(item().url, newDeck("First"));
     store.edit(item().url, newDeck("Latest"));
     expect(store.getSnapshot().decks[0]?.deck.name).toBe("Latest");
     expect(repo.save).not.toHaveBeenCalled();
+    expect(written).not.toHaveBeenCalled();
     expect(JSON.parse(persist.mock.calls.at(-1)?.[0] as string).drafts[0].deck.name).toBe("Latest");
     await vi.advanceTimersByTimeAsync(650);
     expect(repo.save).toHaveBeenCalledTimes(1);
+    expect(written).toHaveBeenCalledExactlyOnceWith(item().url);
+    stop();
     expect(store.getSnapshot().pending).toBe(0);
     expect(changed).toHaveBeenCalled();
     off();
@@ -202,6 +414,31 @@ describe("delete with undo", () => {
       expect.objectContaining({ url: `${container}new.ttl` }),
     );
     store.dispose();
+  });
+  it("keeps the last words and pauses writes if saving for Trash is refused", async () => {
+    const { repo, store, report } = setup();
+    const { url } = item();
+    vi.mocked(repo.save).mockRejectedValueOnce({ status: 403 });
+    store.edit(url, newDeck("Last words"));
+    store.remove(url);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(store.getSnapshot().decks[0]?.deck.name).toBe("Last words");
+    expect(store.getSnapshot()).toMatchObject({ refused: [url], pending: 1, error: true });
+    expect(repo.save).toHaveBeenCalledOnce();
+    expect(repo.remove).not.toHaveBeenCalled();
+    expect(report).toHaveBeenCalledWith(expect.stringContaining("permission"));
+    await store.flush(false, false, url);
+    expect(store.getSnapshot().pending).toBe(0);
+  });
+  it("explains when another tab saved a newer version before Trash", async () => {
+    const { repo, store, report } = setup();
+    const { url } = item();
+    vi.mocked(repo.remove).mockRejectedValueOnce(new DeckVersionError());
+    store.remove(url);
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(store.getSnapshot().decks[0]?.url).toBe(url);
+    expect(report).toHaveBeenCalledWith(expect.stringContaining("version"));
+    expect(store.getSnapshot().pending).toBe(0);
   });
   it("saves the last edits before the file goes to Trash, also after a reload", async () => {
     const { store, repo, persist } = setup();
@@ -615,6 +852,83 @@ describe("overlapping saves", () => {
     expect(read).not.toHaveBeenCalled();
     store.dispose();
   });
+  it("recovers two local drafts and includes disjoint edits saved since both tabs closed", async () => {
+    const { from, titled, theirs } = shared();
+    const a = setup([from]);
+    const b = setup([from]);
+    a.store.edit(from.url, titled(from.deck, "one", "First"));
+    b.store.edit(from.url, { ...from.deck, theme: "warm" });
+    const remote = theirs();
+    const c = setup([remote]);
+    vi.mocked(c.repo.save).mockImplementation(async (item, deck) => {
+      if (item.etag !== remote.etag) throw new DeckConflictError(deck, remote);
+      return { ...remote, etag: '"10"', deck };
+    });
+    c.store.restore([a.persist.mock.lastCall?.[0], b.persist.mock.lastCall?.[0]]);
+    expect(c.persist).toHaveBeenCalledTimes(1);
+    await c.store.flush();
+    expect(c.store.getSnapshot()).toMatchObject({
+      pending: 0,
+      conflict: null,
+      decks: [
+        {
+          deck: {
+            theme: "warm",
+            slides: [{ title: "First" }, { title: "Theirs" }],
+          },
+        },
+      ],
+    });
+  });
+  it("keeps two recovered drafts with overlapping changes available for a decision", async () => {
+    const { from } = shared();
+    const a = setup([from]);
+    const b = setup([from]);
+    a.store.edit(from.url, { ...from.deck, theme: "warm" });
+    b.store.edit(from.url, { ...from.deck, theme: "slate" });
+    const c = setup([from]);
+    c.store.restore(a.persist.mock.lastCall?.[0]);
+    c.store.restore(b.persist.mock.lastCall?.[0]);
+    expect(c.store.getSnapshot().decks[0]?.deck.theme).toBe("warm");
+    expect(c.store.getSnapshot().conflict?.local.theme).toBe("slate");
+    expect(c.store.resolveConflict(true)).toBeTruthy();
+    expect(c.store.getSnapshot().decks.map((d) => d.deck.theme)).toEqual(["slate", "warm"]);
+  });
+  it("keeps the local draft when there is room for only the latest version", () => {
+    const { from, repo, titled } = shared();
+    const report = vi.fn();
+    const save = vi.fn((value: string) => {
+      if (JSON.parse(value).drafts[0].base) throw new Error("quota");
+    });
+    const store = new SlidesStore(repo, [from], report, save);
+    store.edit(from.url, titled(from.deck, "one", "Important"));
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(save.mock.lastCall?.[0] as string).drafts[0].deck.slides[0].title).toBe(
+      "Important",
+    );
+    expect(store.getSnapshot().deviceError).toBe(false);
+    expect(report).not.toHaveBeenCalled();
+  });
+  it("keeps the newest receipt after a later save finishes before an earlier one", async () => {
+    const { from, store, repo, titled } = shared();
+    const first = Promise.withResolvers<StoredDeck>();
+    const a = titled(from.deck, "one", "Early");
+    const b = titled(from.deck, "one", "Later");
+    vi.mocked(repo.save)
+      .mockImplementationOnce(() => first.promise)
+      .mockResolvedValueOnce({ ...from, etag: '"3"', deck: b });
+    store.edit(from.url, a);
+    const flight = store.flush();
+    store.edit(from.url, b);
+    await store.flush(true);
+    first.resolve({ ...from, etag: '"2"', deck: a });
+    await flight;
+    expect(store.getSnapshot().decks[0]).toMatchObject({
+      etag: '"3"',
+      deck: { slides: [{ title: "Later" }, { title: "two" }] },
+    });
+    expect(store.getSnapshot().pending).toBe(0);
+  });
   it("forgets steps that someone else's change has overtaken", async () => {
     const { store, from, titled, read, titles, theirs } = shared();
     store.edit(from.url, titled(from.deck, "two", "Mine"));
@@ -728,6 +1042,58 @@ describe("several conflicts", () => {
   });
 });
 describe("draft recovery", () => {
+  it("writes and removes only direct collection members when recovering this device's drafts", async () => {
+    const original = item();
+    const { store, repo } = setup([original]);
+    const addresses = [
+      "../notes/n.ttl",
+      "sub/other.ttl",
+      "%2e%2e/file.ttl",
+      "%2Fnotes.ttl",
+      "other.ttl?version=1",
+      "a.ttl#s",
+      "",
+    ];
+    const files = addresses.map((part) => ({ ...item(), url: container + part }));
+    store.restore(
+      JSON.stringify({
+        drafts: files,
+        trash: files.map((entry) => ({ item: entry, url: entry.url, deadline: 0 })),
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(repo.save).not.toHaveBeenCalled();
+    expect(repo.remove).not.toHaveBeenCalled();
+    expect(store.getSnapshot().decks).toEqual([original]);
+  });
+  it("keeps the editing tab's work if a different tab had scheduled the same file for Trash", async () => {
+    const edit = JSON.stringify({ drafts: [item("New words")] });
+    const removal = JSON.stringify({ trash: [{ url: item().url, item: item(), deadline: 0 }] });
+    for (const records of [
+      [edit, removal],
+      [removal, edit],
+    ]) {
+      const { store, repo, report } = setup();
+      store.restore(records);
+      await vi.advanceTimersByTimeAsync(6500);
+      expect(repo.remove).not.toHaveBeenCalled();
+      expect(store.getSnapshot().decks).toMatchObject([{ deck: { name: "New words" } }]);
+      expect(repo.save).toHaveBeenCalledOnce();
+      expect(report).toHaveBeenCalledWith(expect.stringContaining("Trash"));
+    }
+  });
+  it("keeps both snapshots when one tab edited before choosing Trash", async () => {
+    const edit = JSON.stringify({ drafts: [item("New words")] });
+    const removal = JSON.stringify({
+      trash: [{ url: item().url, item: item("Other words"), edited: true, deadline: 0 }],
+    });
+    const { store, repo } = setup();
+    store.restore([removal, edit]);
+    expect(store.getSnapshot().conflict?.local.name).toBe("Other words");
+    await vi.advanceTimersByTimeAsync(6500);
+    expect(repo.remove).not.toHaveBeenCalled();
+    expect(store.getSnapshot().decks).toMatchObject([{ deck: { name: "New words" } }]);
+  });
   it("restores every valid entry even when one is undecodable", async () => {
     const { store, report } = setup([item(), other()]);
     store.restore(
@@ -868,6 +1234,30 @@ it("waits for a presentation to have its address, and says when it still has non
   await expect(store.whenSaved(url)).resolves.toBeUndefined();
   await expect(store.whenSaved(url)).resolves.toBe(`${container}created.ttl`);
   await expect(store.whenSaved(url)).resolves.toBe(`${container}created.ttl`);
+  await store.dispose();
+});
+it("only offers copies still on an editable slide to its readers", async () => {
+  const first = "https://a.example/1.png";
+  const second = "https://a.example/2.png";
+  const current = item();
+  const { url } = current;
+  const copies = new Map([
+    [first, `${container}one.png`],
+    [second, `${container}two.png`],
+  ]);
+  const changed = {
+    ...current,
+    deck: { ...current.deck, slides: [{ ...newSlide("a"), image: second }] },
+  };
+  const { store } = setup([current]);
+  expect(store.replacePictures(url, copies)).toEqual([]);
+  expect(store.getSnapshot().pending).toBe(0);
+  store.adopt({ ...changed, canWrite: false });
+  expect(store.replacePictures(url, copies)).toEqual([]);
+  expect(store.getSnapshot().pending).toBe(0);
+  store.adopt({ ...changed, canWrite: true });
+  expect(store.replacePictures(url, copies)).toEqual([`${container}two.png`]);
+  expect(store.getSnapshot().decks[0]?.deck.slides[0]?.image).toBe(`${container}two.png`);
   await store.dispose();
 });
 it("swaps a presentation's pictures for its own copies without adding an undo step", async () => {
@@ -1091,6 +1481,31 @@ describe("presentations outside the collection", () => {
     JSON.stringify({ drafts: [{ url, etag: '"6"', deck: newDeck(name) }] });
   const refusal = (code: string) => Object.assign(new Error("no"), { code });
 
+  it("resumes a refused shared edit only on request, even after another visit", async () => {
+    const first = setup([]);
+    first.store.adopt(theirs());
+    first.store.edit(url, newDeck("Written here"));
+    vi.mocked(first.repo.save).mockRejectedValueOnce(refusal("forbidden"));
+    await first.store.flush();
+    await first.store.dispose();
+    const second = setup([]);
+    second.store.restore(first.persist.mock.lastCall?.[0]);
+    expect(second.store.getSnapshot()).toMatchObject({ pending: 0, error: false, refused: [] });
+    second.store.adopt(theirs(false));
+    expect(second.store.parkedDraft(url)?.name).toBe("Written here");
+    await second.store.dispose();
+    const third = setup([]);
+    third.store.restore(second.persist.mock.lastCall?.[0]);
+    third.store.adopt(theirs(true));
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(third.repo.save).not.toHaveBeenCalled();
+    expect(third.store.getSnapshot()).toMatchObject({ pending: 1, error: true, refused: [url] });
+    await third.store.flush(false, false, url);
+    expect(third.repo.save).toHaveBeenCalledOnce();
+    expect(third.store.getSnapshot()).toMatchObject({ pending: 0, error: false, refused: [] });
+    await third.store.dispose();
+  });
+
   it("edits and saves one that can be changed, and ignores edits to one that can't", async () => {
     const { store, repo } = setup();
     store.adopt(theirs(true));
@@ -1259,6 +1674,43 @@ describe("presentations outside the collection", () => {
     expect(store.getSnapshot().conflict).toMatchObject({ url, local: { name: "Mine" } });
     expect(report).toHaveBeenCalledTimes(1);
   });
+});
+it("waits for a saved version before sharing new pictures and checks which ones remain", async () => {
+  const original = item();
+  const { store, repo } = setup([original]);
+  const { url, deck } = original;
+  const image = `${container}picture.png`;
+  const insert = () => store.edit(url, { ...deck, slides: [{ ...newSlide("one"), image }] });
+  insert();
+  const refused = Object.assign(new Error("Refused"), { status: 403 });
+  vi.mocked(repo.save).mockRejectedValueOnce(refused);
+  await expect(store.savedPictures(url, [image])).resolves.toBeUndefined();
+  expect(repo.save).toHaveBeenCalledOnce();
+  await store.flush(false, false, url);
+  await expect(store.savedPictures(url, [image, `${container}gone.png`])).resolves.toEqual([image]);
+  store.edit(url, deck);
+  await expect(store.savedPictures(url, [image])).resolves.toEqual([]);
+  store.adopt({ ...original, canWrite: false });
+  await expect(store.savedPictures(url, [image])).resolves.toBeUndefined();
+});
+it("keeps both sides of a conflict while an earlier version is being prepared", async () => {
+  const original = item();
+  const { store, repo } = setup([original]);
+  const { url, deck } = original;
+  const changed = { ...deck, name: "Revised" };
+  store.edit(url, changed);
+  vi.mocked(repo.save).mockRejectedValueOnce(new DeckConflictError(changed, item("Renamed")));
+  await expect(store.settle(url)).resolves.toBe(false);
+  expect(store.getSnapshot().conflict?.local.name).toBe("Revised");
+  expect(store.restoreVersion(url, deck, item("Earlier").deck)).toBe(false);
+  store.resolveConflict(false);
+  const current = store.getSnapshot().decks[0] as StoredDeck;
+  expect(store.restoreVersion(url, deck, item("Earlier").deck)).toBe(false);
+  expect(store.getSnapshot().decks[0]?.deck.name).toBe("Renamed");
+  expect(store.restoreVersion(url, current.deck, item("Earlier").deck)).toBe(true);
+  expect(store.getSnapshot().decks[0]?.deck.name).toBe("Earlier");
+  expect(store.undoEdit(url)?.after.name).toBe("Renamed");
+  await store.dispose();
 });
 it("says whether the pod has every edit, before an earlier version replaces them", async () => {
   const { store, repo } = setup([item()]);

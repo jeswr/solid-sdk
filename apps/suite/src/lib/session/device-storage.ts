@@ -112,7 +112,7 @@ const byJsonAccount: Owns = (rest, { webId, storageUrl }) =>
 /** Slides: `<kind>:<webId>:<storage>` */
 const byKindAndWebId: Owns = (rest, account, value) =>
   byWebId(rest.slice(rest.indexOf(":") + 1), account, value);
-/** Publish: `[webId, "<kind>:<storage>", …]` */
+/** Publish and Slides: `[webId, "<kind>:<storage>", …]` */
 const byJsonStorage: Owns = (rest, account) =>
   byJson(rest, account, () => null) &&
   (parsed(rest) as unknown[])[1] === `${account.kind}:${account.storageUrl}`;
@@ -304,6 +304,8 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
   // Other people's trips and presentations opened here (`lib/other-pods/opened-items.ts`).
   { prefix: "trips:shared:", owns: byWebId, shared: true, atSignOut: "delete" },
   { prefix: "solid-slides:shared:", owns: byKindAndWebId, shared: true, atSignOut: "delete" },
+  // One star per saved presentation so tabs can update different choices independently.
+  { prefix: "solid-slides:starred:", owns: byJsonStorage, atSignOut: "delete" },
   // Other people's boards opened here (`whiteboard/lib/opened-boards.ts`).
   { prefix: "whiteboard.opened.v1:", owns: byEncodedWebId, shared: true, atSignOut: "delete" },
   // Text being typed in this tab, in its session storage.

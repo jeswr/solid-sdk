@@ -15,23 +15,27 @@ import {
   useState,
 } from "react";
 import { SLIDE_WIDTH } from "../lib/design";
+import { groupMembers, groupsOf } from "../lib/groups";
 import {
-  around,
   bounds,
   edgesOf,
   type Guide,
+  groupFrame,
   type Handle,
   holdsText,
   isLine,
   isTextBox,
+  keepProportions,
   lineBetween,
   lineEnds,
   objectName,
   PADDING,
   type Point,
   resized,
+  resizedGroup,
   snap,
   snapLines,
+  turnedGroup,
   turnedTo,
 } from "../lib/objects";
 import { ObjectMenu } from "./object-tools";
@@ -63,10 +67,14 @@ export function useObjectDrag(
     ids: readonly string[],
     onClick?: () => void,
   ) => {
-    const { objects } = latest.current;
-    const moving = objects.filter(({ id }) => ids.includes(id));
+    const { objects, slideId, inside } = latest.current;
+    const movingIds = new Set(ids);
+    const moving = objects.filter(({ id }) => movingIds.has(id));
     const [only] = moving;
     if (!stage.current || !only) return;
+    const several = moving.length > 1;
+    const box = groupFrame(moving);
+    const frame = several ? box : only;
     const { pointerId, clientX, clientY } = event;
     /** Where the pointer is on the slide; measured each time, as the page may move under it. */
     const at = ({ clientX, clientY }: { clientX: number; clientY: number }): Point => {
@@ -76,7 +84,9 @@ export function useObjectDrag(
     };
     const from = at(event);
     const lines = snapLines(
-      objects.filter((object) => !moving.includes(object) && !isLine(object)).map(bounds),
+      groupsOf(objects.filter((object) => !movingIds.has(object.id)))
+        .filter((unit) => unit.length > 1 || !isLine(unit[0] as SlideObject))
+        .map(groupFrame),
       height,
     );
     let patches: Map<string, Partial<SlideObject>> | undefined;
@@ -98,7 +108,6 @@ export function useObjectDrag(
       if (grip === "move") {
         if (event.shiftKey)
           by = Math.abs(by.x) > Math.abs(by.y) ? { x: by.x, y: 0 } : { x: 0, y: by.y };
-        const box = around(moving.map(bounds));
         const nudge = stick(edgesOf({ ...box, x: box.x + by.x, y: box.y + by.y }));
         if (event.shiftKey) {
           if (!by.x) nudge.x = 0;
@@ -113,9 +122,10 @@ export function useObjectDrag(
             },
           ]),
         );
-      } else if (grip === "turn")
-        patches = new Map([[only.id, { rotation: turnedTo(only, to, event.shiftKey) }]]);
-      else if ("end" in grip) {
+      } else if (grip === "turn") {
+        const rotation = turnedTo(frame, to, event.shiftKey);
+        patches = several ? turnedGroup(moving, rotation) : new Map([[only.id, { rotation }]]);
+      } else if ("end" in grip) {
         const ends = lineEnds(only);
         const other = ends[1 - grip.end] as Point;
         const old = ends[grip.end] as Point;
@@ -135,15 +145,17 @@ export function useObjectDrag(
           [only.id, grip.end ? lineBetween(other, next) : lineBetween(next, other)],
         ]);
       } else {
-        const keep = !!only.image || event.shiftKey;
-        if (!only.rotation && !keep) {
+        const keep = (several ? keepProportions(moving) : !!only.image) || event.shiftKey;
+        if ((several || !only.rotation) && !keep) {
           const nudge = stick({
-            x: grip.x ? [only.x + (grip.x > 0 ? only.width : 0) + by.x] : [],
-            y: grip.y ? [only.y + (grip.y > 0 ? only.height : 0) + by.y] : [],
+            x: grip.x ? [frame.x + (grip.x > 0 ? frame.width : 0) + by.x] : [],
+            y: grip.y ? [frame.y + (grip.y > 0 ? frame.height : 0) + by.y] : [],
           });
           by = { x: by.x + nudge.x, y: by.y + nudge.y };
         }
-        patches = new Map([[only.id, resized(only, grip, by, keep)]]);
+        patches = several
+          ? resizedGroup(moving, grip, by, keep)
+          : new Map([[only.id, resized(only, grip, by, keep)]]);
       }
       setPreview(patches);
       setGuides(found);
@@ -152,12 +164,37 @@ export function useObjectDrag(
       stop.current?.();
       setPreview(undefined);
       setGuides([]);
-      if (!keep) return;
-      if (!patches) onClick?.();
-      else
-        latest.current.change(ids, patches, {
-          said: grip === "move" ? "Moved" : grip === "turn" ? "Turned" : "Resized",
-        });
+      if (!keep || slideId !== latest.current.slideId) return;
+      if (!patches) {
+        onClick?.();
+        return;
+      }
+      // A member may have joined, or another tab changed a property we are about to set.
+      // Independent edits, including typing during a move, still go through.
+      const current = latest.current.objects;
+      const byId = new Map(current.map((object) => [object.id, object]));
+      const movingGroup = inside === undefined || several;
+      const changed = moving.some((before) => {
+        const now = byId.get(before.id);
+        const fields = Object.keys(patches?.get(before.id) ?? {}) as (keyof SlideObject)[];
+        return (
+          !now ||
+          before.group !== now.group ||
+          before.x !== now.x ||
+          before.y !== now.y ||
+          before.width !== now.width ||
+          before.height !== now.height ||
+          before.rotation !== now.rotation ||
+          fields.some((key) => before[key] !== now[key])
+        );
+      });
+      if (changed || (movingGroup && groupMembers(current, ids).length !== moving.length)) {
+        latest.current.announce("The selection changed. Try again.");
+        return;
+      }
+      latest.current.change(ids, patches, {
+        said: grip === "move" ? "Moved" : grip === "turn" ? "Turned" : "Resized",
+      });
     };
     const up = (event: PointerEvent) => event.pointerId === pointerId && end(true);
     const cancel = (event: PointerEvent) => event.pointerId === pointerId && end(false);
@@ -184,7 +221,38 @@ export function useObjectDrag(
     (object: SlideObject): SlideObject => ({ ...object, ...preview?.get(object.id) }),
     [preview],
   );
-  return { start, shown, guides };
+  /** A hit on a member acts on the same selection, whether above the slide text or under it. */
+  const press = (event: ReactPointerEvent, object: SlideObject, behind = false) => {
+    const { id, group } = object;
+    const chosen = editing.selected.has(id);
+    const inside = editing.inside !== undefined && editing.inside === group;
+    const select = () => editing.choose([id], inside ? group : undefined);
+    if (event.button !== 0 || !event.isPrimary) {
+      if (!chosen) select();
+      return;
+    }
+    const ids = chosen ? editing.chosenIds : inside ? [id] : groupMembers(editing.objects, [id]);
+    if (event.shiftKey || editing.picking) {
+      if (!chosen || editing.picking) editing.toggle(id);
+      else start(event, "move", ids, () => editing.toggle(id));
+      return;
+    }
+    // The first tap chooses. A swipe that starts on an unselected object can still scroll.
+    if (event.pointerType === "touch" && !chosen && !behind) return;
+    if (!chosen) select();
+    start(event, "move", ids, () => {
+      if (chosen && ids.length === 1 && holdsText(object)) editing.write(id);
+      else if (
+        chosen &&
+        (event.pointerType === "touch" || behind) &&
+        !inside &&
+        editing.names.has(id)
+      )
+        editing.enter(id);
+      else select();
+    });
+  };
+  return { start, shown, guides, press };
 }
 export type ObjectDrag = ReturnType<typeof useObjectDrag>;
 
@@ -204,34 +272,21 @@ function ObjectButton({
   onDescribe: () => void;
 }) {
   const { id } = object;
-  const chosen = editing.chosen.some((entry) => entry.id === id);
-  const ids = chosen ? editing.chosen.map((entry) => entry.id) : [id];
+  const chosen = editing.selected.has(id);
+  const ids = editing.chosenIds;
+  const name = editing.names.get(id);
+  const inside = name && editing.inside === object.group;
+  const select = () => editing.choose([id], inside ? object.group : undefined);
   const pressed = useRef(false);
+  const toggled = useRef(false);
   const edit = (first?: string) => {
-    if (holdsText(object)) editing.write(id, first);
+    if (name && !inside && !first) editing.enter(id);
+    else if (holdsText(object)) editing.write(id, first);
   };
   const onPointerDown = (event: ReactPointerEvent) => {
     pressed.current = true;
-    if (event.button !== 0 || !event.isPrimary) {
-      if (!chosen) editing.choose([id]);
-      return;
-    }
-    if (event.shiftKey) {
-      const others = editing.chosen.map((entry) => entry.id).filter((entry) => entry !== id);
-      if (!chosen) {
-        editing.choose([...others, id]);
-        return;
-      }
-      drag.start(event, "move", ids, () => editing.choose(others));
-      return;
-    }
-    // On a touch screen the first tap chooses, so that a swipe that starts here still scrolls.
-    if (event.pointerType === "touch" && !chosen) return;
-    if (!chosen) editing.choose([id]);
-    drag.start(event, "move", ids, () => {
-      if (chosen && ids.length === 1) edit();
-      else editing.choose([id]);
-    });
+    toggled.current = event.shiftKey || editing.picking;
+    drag.press(event, object);
   };
   const onKeyDown = (event: KeyboardEvent) => {
     const command = event.metaKey || event.ctrlKey;
@@ -249,11 +304,19 @@ function ObjectButton({
       editing.layer(event.shiftKey ? (up ? "front" : "back") : up ? "forward" : "backward");
     } else if (event.key === "Delete" || event.key === "Backspace") editing.remove(ids);
     else if (command && key === "d") editing.duplicate();
-    else if (command && key === "a") editing.choose(editing.objects.map((entry) => entry.id));
+    else if (command && !event.altKey && key === "g") {
+      if (event.shiftKey) editing.ungroup();
+      else editing.group();
+    } else if (command && key === "a") editing.choose(editing.objects.map((entry) => entry.id));
     else if (event.key === "Escape") {
-      editing.choose([]);
-      editing.focus();
-    } else if (event.key === " " && !chosen) editing.choose([id]);
+      if (inside) editing.leave();
+      else if (editing.picking) editing.pickSeveral();
+      else {
+        editing.choose([]);
+        editing.focus();
+      }
+    } else if (event.key === " " && (editing.picking || event.shiftKey)) editing.toggle(id);
+    else if (event.key === " " && !chosen) select();
     else if (event.key === "Enter" || event.key === "F2" || event.key === " ") edit();
     else if (event.key.length === 1 && !command && !event.altKey && holdsText(object))
       edit(event.key);
@@ -266,31 +329,44 @@ function ObjectButton({
       className="sld-object-hit"
       data-object={id}
       data-chosen={chosen || undefined}
+      data-member={name ? "" : undefined}
       data-line={isLine(object) || undefined}
       aria-pressed={chosen}
-      aria-label={objectName(object)}
+      aria-label={name ? `${objectName(object)}, ${name}` : objectName(object)}
       aria-describedby={help}
       style={placeOf(object)}
       onPointerDown={onPointerDown}
+      onPointerCancel={() => {
+        pressed.current = false;
+        toggled.current = false;
+      }}
       onKeyDown={onKeyDown}
       onFocus={() => {
-        if (!pressed.current && !chosen) editing.choose([id]);
+        if (!pressed.current && !chosen && !editing.picking) select();
       }}
       onBlur={() => {
         pressed.current = false;
       }}
       onClick={(event) => {
-        pressed.current = false;
         // A tap, or the press a screen reader makes.
-        if (!chosen && !event.shiftKey) editing.choose([id]);
+        if (event.detail === 0 && editing.picking) editing.toggle(id);
+        else if (!event.shiftKey && !editing.picking && !toggled.current) {
+          if (!chosen) select();
+          else if (event.detail === 0 && name && !inside) editing.enter(id);
+        }
         event.currentTarget.focus({ preventScroll: true });
+        pressed.current = false;
+        toggled.current = false;
+      }}
+      onDoubleClick={(event) => {
+        if (name && !inside && !editing.picking && !event.shiftKey) editing.enter(id);
       }}
     >
       {isLine(object) && <LineTarget line={object} />}
     </button>
   );
   return (
-    <ObjectMenu editing={editing} disabled={coarse} onDescribe={onDescribe}>
+    <ObjectMenu member={id} editing={editing} disabled={coarse} onDescribe={onDescribe}>
       {button}
     </ObjectMenu>
   );
@@ -319,9 +395,14 @@ function ObjectEditor({
   const grows = isTextBox(object);
   const field = useRef<HTMLDivElement>(null);
   const { change, first } = editing;
-  // A text box is as high as what is in it.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: measured again when these change it.
+  // Grow for words entered here. Opening a fitted box, undo or an incoming edit
+  // must leave the author's chosen size alone.
+  const measuredText = useRef<string>(undefined);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a measurement belongs to the text just entered.
   useLayoutEffect(() => {
+    const entered = measuredText.current;
+    measuredText.current = undefined;
+    if (entered !== text) return;
     const words = field.current?.closest<HTMLElement>(".sld-fit")?.offsetHeight ?? 0;
     const needed = Math.ceil(words + 2 * PADDING.y);
     if (grows && needed > height) change([id], { height: needed }, { typing: "text" });
@@ -349,9 +430,12 @@ function ObjectEditor({
       <div ref={field} className="sld-writing">
         <SlideTextField
           value={text}
-          label={`Text in ${objectName({ ...object, text: "", alt: "" }).toLowerCase()}`}
+          label={`Text in ${objectName(object).split(":", 1)[0]?.toLowerCase()}`}
           placeholder="Type here"
-          onChange={(markdown) => change([id], { text: markdown }, { typing: "text" })}
+          onChange={(markdown) => {
+            measuredText.current = markdown;
+            change([id], { text: markdown }, { typing: "text" });
+          }}
           onEditor={(editor, focused) => {
             onEditor(editor, focused);
             if (!editor || started.current) return;
@@ -363,7 +447,11 @@ function ObjectEditor({
               const text = early.current;
               // At once, as the next letter may be on its way.
               editor.view.focus();
-              editor.commands.setTextSelection(editor.state.doc.content.size);
+              const doc = editor.state.doc;
+              // A new standalone table starts in its first heading. Existing prose starts at the end.
+              editor.commands.setTextSelection(
+                doc.firstChild?.type.name === "table" ? 4 : doc.content.size,
+              );
               if (text) editor.commands.insertContent({ type: "text", text });
             });
           }}
@@ -459,12 +547,22 @@ export function ObjectFrames({
     height: share(h, height),
     ...(rotation ? { rotate: `${rotation}deg` } : {}),
   });
-  const single = editing.chosen.length === 1;
+  const single = editing.units.length === 1;
+  const inside =
+    editing.inside === undefined
+      ? []
+      : editing.objects.filter((item) => item.group === editing.inside).map(drag.shown);
   return (
     // The keyboard does all of this from the object itself.
     <div className="sld-frames" aria-hidden="true">
-      {editing.chosen.map((stored) => {
-        const object = drag.shown(stored);
+      {inside.length > 1 && (
+        <div className="sld-group-outline" style={styleOf({ id: "", ...groupFrame(inside) })} />
+      )}
+      {editing.units.map((unit) => {
+        const members = unit.map(drag.shown);
+        const grouped = members.length > 1;
+        const first = members[0] as SlideObject;
+        const object: SlideObject = grouped ? { id: first.id, ...groupFrame(members) } : first;
         const { id } = object;
         const grip = (kind: Grip) => ({
           onPointerDown: (event: ReactPointerEvent) => {
@@ -472,7 +570,11 @@ export function ObjectFrames({
             // The focus stays where it is, in the text or on the object.
             event.preventDefault();
             event.stopPropagation();
-            drag.start(event, kind, [id]);
+            drag.start(
+              event,
+              kind,
+              members.map((item) => item.id),
+            );
           },
         });
         if (isLine(object))
@@ -494,14 +596,22 @@ export function ObjectFrames({
             </div>
           );
         return (
-          <div key={id} className="sld-select" style={styleOf(object)}>
-            {editing.writing?.id === id &&
+          <div
+            key={id}
+            className="sld-select"
+            data-group={grouped || undefined}
+            style={styleOf(object)}
+          >
+            {(editing.writing?.id === id || (single && grouped)) &&
               EDGES.map(({ name }) => (
                 <span key={name} className="sld-edge" data-side={name} {...grip("move")} />
               ))}
             {single && (
               <>
-                {[...CORNERS, ...(object.image ? [] : EDGES)].map(({ name, x, y }) => (
+                {[
+                  ...CORNERS,
+                  ...(object.image || (grouped && keepProportions(members)) ? [] : EDGES),
+                ].map(({ name, x, y }) => (
                   <span
                     key={name}
                     className="sld-grip"

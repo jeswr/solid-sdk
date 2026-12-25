@@ -1,9 +1,9 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
-import { safeHttpIri } from "@jeswr/rdf-serialize";
-import { type Deck, decodeDeck, type Slide } from "@jeswr/solid-slides";
+import type { Deck, Slide } from "@jeswr/solid-slides";
 import { Button, EmptyState, IconButton, toast } from "@jeswr/suite-ui";
 import {
   ArrowLeft,
@@ -22,20 +22,26 @@ import {
   type PointerEvent,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
 import { createPortal } from "react-dom";
 import { SLIDE_WIDTH, slideHeight } from "../lib/design";
+import { revealClicks } from "../lib/reveal";
 import {
   elapsedTime,
   isPresenterCommand,
   type LaserPoint,
   laserAt,
   placeOf,
-  presentationStep,
   presentingKey,
   readLaser,
+  readShown,
+  revealStep,
+  type Showing,
+  type Shown,
+  showNext,
   slideNumberKeys,
   startingSlide,
   swipeStep,
@@ -46,14 +52,6 @@ import { SharedDeckContext } from "./slide-picture";
 
 /** How long the controls stay once the pointer stops. */
 const IDLE_MS = 2500;
-/** What the presenting window tells presenter view after every change. */
-interface Shown {
-  deck: Deck;
-  url: string;
-  index: number;
-  started: number;
-  black: boolean;
-}
 /** The red dot that shows the audience where to look. */
 function LaserDot({ at }: { at: LaserPoint | null }) {
   return (
@@ -66,17 +64,45 @@ function LaserDot({ at }: { at: LaserPoint | null }) {
     )
   );
 }
+/** A saved click can be far from its neighbour, or disappear during a talk. Count real steps. */
+function useProgress(slide: Slide | undefined, at: number) {
+  const clicks = useMemo(() => (slide ? revealClicks(slide) : [0]), [slide]);
+  const step = clicks.findLastIndex((click) => click <= at);
+  return { click: clicks[step] as number, step, last: clicks.length - 1 };
+}
+/** Whether what the latest click brought is to play its way in. */
+function useArriving(now: Omit<Showing, "arriving">): boolean {
+  const [showing, setShowing] = useState<Showing>({ ...now, arriving: now.click === 0 });
+  const next = showNext(showing, now);
+  if (JSON.stringify(next) !== JSON.stringify(showing)) setShowing(next);
+  return next.arriving;
+}
+/** How far a slide that shows things one at a time has come. */
+const stepLabel = (click: number, last: number) => `Step ${click} of ${last}`;
 /** How long one slide takes to give way to the next: `--sld-turn` in slides.css. */
 const TURN_MS = 450;
 /** The slide shown, and for a moment the one before it, underneath, while the new one moves in. */
-function Turning({ slide, index, deck }: { slide: Slide; index: number; deck: Deck }) {
-  const [now, setNow] = useState({ slide, index });
+function Turning({
+  slide,
+  index,
+  click,
+  black,
+  deck,
+}: {
+  slide: Slide;
+  index: number;
+  click: number;
+  black: boolean;
+  deck: Deck;
+}) {
+  const [now, setNow] = useState({ slide, index, click });
+  const arriving = useArriving({ id: slide.id, index, click, black });
   const [before, setBefore] = useState<typeof now>();
   if (slide.id !== now.slide.id) {
     const moves = deck.transition && !matchMedia("(prefers-reduced-motion: reduce)").matches;
     setBefore(moves ? now : undefined);
-    setNow({ slide, index });
-  }
+    setNow({ slide, index, click });
+  } else if (click !== now.click) setNow({ ...now, click });
   // biome-ignore lint/correctness/useExhaustiveDependencies: another slide starts the time again.
   useEffect(() => {
     if (!before) return;
@@ -87,7 +113,7 @@ function Turning({ slide, index, deck }: { slide: Slide; index: number; deck: De
     <>
       {before && before.slide.id !== slide.id && (
         <div key={before.slide.id} className="sld-turned" aria-hidden="true" inert>
-          <SlideCanvas slide={before.slide} deck={deck} />
+          <SlideCanvas slide={before.slide} deck={deck} click={before.click} />
         </div>
       )}
       <div
@@ -95,10 +121,23 @@ function Turning({ slide, index, deck }: { slide: Slide; index: number; deck: De
         data-turn={before && deck.transition}
         data-back={(before && before.index > index) || undefined}
       >
-        <SlideCanvas slide={slide} deck={deck} />
+        <SlideCanvas slide={slide} deck={deck} click={click} arriving={arriving} />
       </div>
     </>
   );
+}
+/** The same slide in presenter view, which shows what the audience sees. */
+function CurrentSlide({
+  slide,
+  shown: { deck, index, black },
+  click,
+}: {
+  slide: Slide;
+  shown: Shown;
+  click: number;
+}) {
+  const arriving = useArriving({ id: slide.id, index, click, black });
+  return <SlideCanvas slide={slide} deck={deck} click={click} arriving={arriving} />;
 }
 const laserOn = (event: PointerEvent<HTMLElement>) =>
   laserAt(event.currentTarget.getBoundingClientRect(), event);
@@ -153,15 +192,19 @@ export function Presenter({
   const slides = visibleSlides(deck.slides);
   const [at, setAt] = useState(() => {
     const index = startingSlide(deck.slides, from);
-    return { id: slides[index]?.id, order: slides.map(({ id }) => id) };
+    return { id: slides[index]?.id, order: slides.map(({ id }) => id), click: 0 };
   });
   // Someone else may change the slides meanwhile; the audience keeps seeing the same one.
   const index = placeOf(slides, at);
+  const slide = slides[index];
+  const { click, step, last } = useProgress(slide, at.id === slide?.id ? at.click : 0);
   if (
     slides.length &&
-    (at.id !== slides[index]?.id || at.order.join() !== slides.map(({ id }) => id).join())
+    (at.id !== slide?.id ||
+      at.click !== click ||
+      at.order.join() !== slides.map(({ id }) => id).join())
   )
-    setAt({ id: slides[index]?.id, order: slides.map(({ id }) => id) });
+    setAt({ id: slide?.id, order: slides.map(({ id }) => id), click });
   const [black, setBlack] = useState(false);
   const [idle, setIdle] = useState(false);
   const [full, setFull] = useState(false);
@@ -173,8 +216,8 @@ export function Presenter({
   }, []);
   const [started] = useState(() => Date.now());
   const channel = useRef<BroadcastChannel | null>(null);
-  const latest = useRef<Shown>({ deck, url, index, started, black });
-  latest.current = { deck, url, index, started, black };
+  const latest = useRef<Shown>({ deck, url, index, click, started, black });
+  latest.current = { deck, url, index, click, started, black };
   const stage = useRef<HTMLDivElement>(null);
   const closing = useRef(onClose);
   closing.current = onClose;
@@ -185,15 +228,15 @@ export function Presenter({
   /** Every way of moving through the slides comes here: keys, clicks, swipes and presenter view. */
   const press = useCallback(
     (key: string): boolean => {
-      const { deck, index } = latest.current;
+      const { deck } = latest.current;
       const slides = visibleSlides(deck.slides);
-      const next = presentationStep(key, index, slides.length);
+      const next = revealStep(key, latest.current, slides);
       if (next === undefined) return false;
       if (next === "exit") close();
       else if (next === "black") setBlack((on) => !on);
       else {
         setBlack(false);
-        setAt(({ order }) => ({ id: slides[next]?.id, order }));
+        setAt(({ order }) => ({ id: slides[next.index]?.id, order, click: next.click }));
       }
       return true;
     },
@@ -233,8 +276,8 @@ export function Presenter({
     };
   }, [channelId, press]);
   useEffect(() => {
-    channel.current?.postMessage(JSON.stringify({ deck, url, index, started, black }));
-  }, [deck, url, index, started, black]);
+    channel.current?.postMessage(JSON.stringify({ deck, url, index, click, started, black }));
+  }, [deck, url, index, click, started, black]);
   /** Set while the control, rather than Escape, leaves full screen: that keeps presenting. */
   const leaving = useRef(false);
   const toggleFull = useCallback(() => {
@@ -289,7 +332,6 @@ export function Presenter({
   }, [stir]);
   const touch = useRef<{ x: number; y: number } | null>(null);
   const swiped = useRef(false);
-  const slide = slides[index];
   return createPortal(
     // biome-ignore lint/a11y/useKeyWithClickEvents: the window's key handler covers the keyboard.
     <div
@@ -343,7 +385,7 @@ export function Presenter({
               }
             : {})}
         >
-          <Turning slide={slide} index={index} deck={deck} />
+          <Turning slide={slide} index={index} click={click} black={black} deck={deck} />
           <LaserDot at={dot} />
         </div>
       ) : (
@@ -354,9 +396,9 @@ export function Presenter({
       )}
       <div className="sld-present-controls">
         <IconButton
-          label="Previous slide"
+          label={click > 0 ? "Hide the last thing shown" : "Previous slide"}
           variant="ghost"
-          disabled={index === 0}
+          disabled={index === 0 && click === 0}
           onClick={() => press("ArrowLeft")}
         >
           <ArrowLeft aria-hidden="true" size={20} />
@@ -364,12 +406,13 @@ export function Presenter({
         <span role="status" className="sr-only">
           {black && "Screen is black. "}
           Slide {slides.length ? index + 1 : 0} of {slides.length}
+          {last > 0 && `. ${stepLabel(step, last)}`}
         </span>
         <SlidePicker slides={slides} index={index} onChoose={press} />
         <IconButton
-          label="Next slide"
+          label={step < last ? "Show the next thing" : "Next slide"}
           variant="ghost"
-          disabled={index >= slides.length - 1}
+          disabled={index >= slides.length - 1 && step >= last}
           onClick={() => press("ArrowRight")}
         >
           <ArrowRight aria-hidden="true" size={20} />
@@ -412,23 +455,6 @@ export function Presenter({
   );
 }
 
-function readShown(data: string): Shown | undefined {
-  try {
-    const parsed = JSON.parse(data);
-    if (!Number.isInteger(parsed.index) || parsed.index < 0 || !Number.isFinite(parsed.started))
-      return;
-    return {
-      deck: decodeDeck(JSON.stringify(parsed.deck)),
-      url: safeHttpIri(parsed.url) ?? "",
-      index: parsed.index,
-      started: parsed.started,
-      black: parsed.black === true,
-    };
-  } catch {
-    // Ignore malformed messages from other pages on this site.
-    return;
-  }
-}
 /** Time spent presenting, which the speaker can pause and restart. */
 function Timer({ started }: { started: number }) {
   const [now, setNow] = useState(Date.now);
@@ -519,6 +545,10 @@ export function PresenterWindow({ channelId }: { channelId: string }) {
       channel.current = null;
     };
   }, [channelId, toggleLaser]);
+  const slides = shown ? visibleSlides(shown.deck.slides) : [];
+  const current = shown && slides[shown.index];
+  const next = shown && slides[shown.index + 1];
+  const { click, step, last } = useProgress(current, shown?.click ?? 0);
   if (ended)
     return (
       <main className="sld-presenter-window">
@@ -534,9 +564,6 @@ export function PresenterWindow({ channelId }: { channelId: string }) {
         />
       </main>
     );
-  const slides = visibleSlides(shown.deck.slides);
-  const current = slides[shown.index];
-  const next = slides[shown.index + 1];
   return (
     <SharedDeckContext value={{ url: shown.url, allowed: 0 }}>
       <main className="sld-presenter-window">
@@ -558,7 +585,7 @@ export function PresenterWindow({ channelId }: { channelId: string }) {
                     }
                   : {})}
               >
-                <SlideCanvas slide={current} deck={shown.deck} />
+                <CurrentSlide slide={current} shown={shown} click={click} />
                 <LaserDot at={dot} />
               </div>
             )}
@@ -578,15 +605,25 @@ export function PresenterWindow({ channelId }: { channelId: string }) {
           </section>
         </div>
         <footer>
-          <Button variant="outline" disabled={!shown.index} onClick={() => send("ArrowLeft")}>
+          <Button
+            variant="outline"
+            disabled={!shown.index && !click}
+            onClick={() => send("ArrowLeft")}
+          >
             <ArrowLeft aria-hidden="true" size={18} />
             Previous
           </Button>
           <span role="status" className="sr-only">
             Slide {slides.length ? shown.index + 1 : 0} of {slides.length}
+            {last > 0 && `. ${stepLabel(step, last)}`}
           </span>
           <SlidePicker slides={slides} index={shown.index} onChoose={send} />
-          <Button disabled={!next} onClick={() => send("ArrowRight")}>
+          {last > 0 && (
+            <span className="sld-steps" aria-hidden="true">
+              {stepLabel(step, last)}
+            </span>
+          )}
+          <Button disabled={!next && step >= last} onClick={() => send("ArrowRight")}>
             Next
             <ArrowRight aria-hidden="true" size={18} />
           </Button>

@@ -62,7 +62,10 @@ export function createDraftStorage(
   const now = options.now ?? Date.now;
   const staleAfter = options.staleAfter ?? 30 * 60 * 1000;
   const prefix = `${key}:window:`;
-  const adopted = new Set<string>();
+  // Only one current window writes the legacy key. Others write their own v2 records,
+  // so concurrent localStorage read/modify/write cycles cannot erase another draft.
+  let destination = key;
+  const adopted = new Map<string, Map<string, string>>();
   let release: (() => void) | undefined;
   /** Settles when this window closes; every lock it holds is held until then. */
   const holding = new Promise<void>((resolve) => {
@@ -85,11 +88,11 @@ export function createDraftStorage(
    * other window adopts the same entry. Resolves false when another window holds it, and
    * undefined when the lock could not be requested at all.
    */
-  const claim = (owner: string): Promise<boolean | undefined> =>
+  const claim = (name: string): Promise<boolean | undefined> =>
     new Promise((resolve) => {
       try {
         (locks as Locks)
-          .request(`${prefix}${owner}`, { ifAvailable: true }, (lock) => {
+          .request(name, { ifAvailable: true }, (lock) => {
             resolve(Boolean(lock));
             return lock ? holding : Promise.resolve();
           })
@@ -98,13 +101,14 @@ export function createDraftStorage(
         resolve(undefined);
       }
     });
-  const read = (): Record<string, Entry> => {
-    const raw = storage().getItem(key);
+  const read = (source: string): Record<string, Entry> | undefined => {
+    const raw = storage().getItem(source);
     if (raw === null) return {};
     try {
       const parsed = JSON.parse(raw);
+      if (parsed?.version !== undefined && parsed.version !== VERSION) return undefined;
       if (parsed?.version === VERSION && parsed.windows && typeof parsed.windows === "object") {
-        const windows: Record<string, Entry> = {};
+        const windows: Record<string, Entry> = Object.create(null);
         for (const [owner, entry] of Object.entries(parsed.windows as Record<string, Entry>))
           if (typeof entry?.value === "string" && Number.isFinite(entry.at)) windows[owner] = entry;
         return windows;
@@ -122,41 +126,86 @@ export function createDraftStorage(
       names.filter((name) => name.startsWith(prefix)).map((name) => name.slice(prefix.length)),
     );
   };
+  const write = (source: string, windows: Record<string, Entry>) => {
+    if (Object.keys(windows).length)
+      storage().setItem(source, JSON.stringify({ version: VERSION, windows }));
+    else storage().removeItem(source);
+  };
+  const remaining = (source: string) => {
+    const windows = read(source);
+    if (windows) {
+      for (const [owner, value] of adopted.get(source) ?? []) {
+        // In browsers without locks a sleeping tab might have come back meanwhile.
+        if (windows[owner]?.value === value) delete windows[owner];
+      }
+    }
+    return windows;
+  };
   return {
     async load() {
-      const windows = read();
+      const sources = [key];
+      const local = storage();
+      if (typeof local.key === "function") {
+        for (let at = 0; at < local.length; at++) {
+          const name = local.key(at);
+          if (name?.startsWith(prefix)) sources.push(name);
+        }
+      }
+      const records = sources.map((source) => [source, read(source)] as const);
       let live: Set<string> | undefined;
       try {
         live = await liveWindows();
       } catch {
         live = undefined;
       }
+      if (typeof local.key === "function") {
+        // A window holding its own lock can only see itself alone if it got there first.
+        // Where taking locks works but listing them isn't supported, reserve the slot instead.
+        const first = live?.size === 1 && live.has(id);
+        const reserved =
+          locks && typeof locks.query !== "function" && (await claim(`${key}:primary`));
+        if (!first && !reserved) destination = prefix + id;
+      }
       const values: string[] = [];
-      for (const [owner, entry] of Object.entries(windows)) {
-        if (owner === id) continue;
-        const open = live ? live.has(owner) : now() - entry.at < staleAfter;
-        if (open) continue;
-        let value = entry.value;
-        if (locks && !adopted.has(owner)) {
-          if ((await claim(owner)) === false) continue;
-          // Another window may have adopted and cleared the entry before the claim.
-          const latest = read()[owner];
-          if (!latest) continue;
-          value = latest.value;
+      for (const [source, windows] of records) {
+        if (!windows) continue;
+        const accepted = adopted.get(source) ?? new Map<string, string>();
+        for (const [owner, entry] of Object.entries(windows)) {
+          if (owner === id) continue;
+          const open = live ? live.has(owner) : now() - entry.at < staleAfter;
+          if (open) continue;
+          let value = entry.value;
+          if (locks && !accepted.has(owner)) {
+            if ((await claim(prefix + owner)) === false) continue;
+            // Another window may have adopted and cleared the entry before the claim.
+            const latest = read(source)?.[owner];
+            if (!latest) continue;
+            value = latest.value;
+          }
+          accepted.set(owner, value);
+          values.push(value);
         }
-        adopted.add(owner);
-        values.push(value);
+        if (accepted.size) adopted.set(source, accepted);
       }
       return values;
     },
     save(value) {
-      const windows = read();
-      for (const owner of adopted) delete windows[owner];
+      let windows = remaining(destination);
+      if (!windows) {
+        // Leave a record written in a newer format untouched.
+        destination = prefix + id;
+        windows = {};
+      }
       if (hasEntries(value)) windows[id] = { at: now(), value };
       else delete windows[id];
-      if (Object.keys(windows).length)
-        storage().setItem(key, JSON.stringify({ version: VERSION, windows }));
-      else storage().removeItem(key);
+      write(destination, windows);
+      // Do this only once the combined record has been stored successfully.
+      for (const source of adopted.keys()) {
+        if (source === destination) continue;
+        const left = remaining(source);
+        if (left) write(source, left);
+      }
+      adopted.clear();
     },
     dispose() {
       release?.();

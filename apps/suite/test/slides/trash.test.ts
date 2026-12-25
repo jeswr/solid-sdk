@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
-import { newDeck, newSlide } from "@jeswr/solid-slides";
+import { DeckVersionError, newDeck, newSlide } from "@jeswr/solid-slides";
 import { expect, it, vi } from "vitest";
 import { createSolidDriveClient } from "../../src/apps/drive/lib/client/client";
 import {
@@ -68,6 +68,18 @@ it("puts a deleted presentation in Drive's Trash under its title, and it comes b
   ]);
   await restoreItems(client, drive, entries);
   expect((await opened.read(item.url)).deck.name).toBe("Quarterly plan");
+});
+
+it("only trashes the presentation version that was chosen", async () => {
+  const { opened, repository, client, drive } = await setup();
+  const first = await repository.create(newDeck("Original"));
+  const second = await repository.save(first, { ...first.deck, name: "Later" });
+  await expect(repository.remove(first)).rejects.toBeInstanceOf(DeckVersionError);
+  await expect(repository.remove({ ...second, etag: "" })).rejects.toBeInstanceOf(DeckVersionError);
+  expect((await opened.read(second.url)).deck.name).toBe("Later");
+  expect(await listTrash(client, drive)).toEqual([]);
+  await repository.remove({ ...second, etag: `W/${second.etag}` });
+  expect((await listTrash(client, drive)).map((entry) => entry.name)).toEqual(["Later"]);
 });
 
 it("takes a presentation that is already gone as deleted", async () => {
