@@ -2843,9 +2843,10 @@ export function createSolidDriveClient(options: {
                   verifyHeaders: (headers) => {
                     verifyScopeHeaders(scope, url, headers);
                   },
-                  // The populated destination supplies the later Undo receipt.
+                  // The finished destination supplies the later Undo receipt: its children, and on
+                  // some servers its access document, have changed the version it was made with.
                   // Cleanup uses only transitions from our committed mutations.
-                  etag: node.children.length ? validator(url, current.etag) : copiedEtag,
+                  etag: validator(url, current.etag),
                   children: [...expected],
                 });
               } else
