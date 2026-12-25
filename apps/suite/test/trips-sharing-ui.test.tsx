@@ -161,11 +161,20 @@ it("offers to close a booking that people who can't open the trip can open", asy
 });
 
 it("says when it can't tell who has access, and looks again", async () => {
-  await kit.allow(id, ANNA, "manager" as "editor");
+  await kit.allow(id, ANNA);
+  // A rule for anyone signed in, which Trips doesn't count as sharing with a person.
+  const rules = `${documentOf(id)}.acl`;
+  const before = await (await kit.pod.fetch(rules)).text();
+  const write = (body: string) =>
+    kit.pod.fetch(rules, { method: "PUT", headers: { "content-type": "text/turtle" }, body });
+  await write(
+    `${before}\n[] a <http://www.w3.org/ns/auth/acl#Authorization>; <http://www.w3.org/ns/auth/acl#agentClass> <http://www.w3.org/ns/auth/acl#AuthenticatedAgent>; <http://www.w3.org/ns/auth/acl#accessTo> <${documentOf(id)}>; <http://www.w3.org/ns/auth/acl#mode> <http://www.w3.org/ns/auth/acl#Read>.`,
+  );
   await openOwn();
   expect(sharing()?.textContent).toContain("couldn't check who can open this trip");
   await press("See who has access");
   await press("Done");
+  await write(before);
   await kit.allow(id, ANNA, null);
   await kit.allow(kit.trip(id).reservations[0] as string, ANNA, "editor");
   await press("Check again");
@@ -423,8 +432,8 @@ it("someone who may edit a trip changes it from their own account", async () => 
   await kit.allow(id, ANNA, "editor");
   mayWrite.add(documentOf(id));
   await openTheirs(anna().session);
-  const allow = screen.queryByRole("button", { name: /with your account|Open with|Allow/ });
-  if (allow) await act(async () => void fireEvent.click(allow));
+  await screen.findByText("This trip is private");
+  await press("Open with your account");
   expect(await screen.findByText(/You can edit it and add bookings/)).toBeDefined();
   await press("Edit trip");
   fireEvent.change(screen.getByLabelText("Trip name"), { target: { value: "Lisboa" } });
