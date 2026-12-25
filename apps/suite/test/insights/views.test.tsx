@@ -636,6 +636,31 @@ describe("coming back to a day chosen on a chart", () => {
   });
 });
 describe("sources and refreshing", () => {
+  it("explains the longer read and lets a person hide a measure seen only in the year", () => {
+    current.sources = [empty("health", "Health")];
+    current.year = [
+      {
+        id: "health",
+        label: "Health",
+        status: "found",
+        days: 1,
+        series: [
+          {
+            id: "health.weight",
+            label: "Weight",
+            unit: "kg",
+            aggregation: "last",
+            points: [{ at: "2026-02-01", value: 75 }],
+          },
+        ],
+      },
+    ];
+    show(<Sources />);
+    expect(screen.getByText(/A year was read for Trends/)).toBeTruthy();
+    fireEvent.click(screen.getByText("Choose Health measures"));
+    fireEvent.click(screen.getByRole("switch", { name: "Show Weight" }));
+    expect(current.setOn).toHaveBeenCalledWith("health.weight", false);
+  });
   it("can hide one measure, restore it later, and tells the person if the choice could not be kept", () => {
     const shown = series[0];
     if (!shown) throw new Error("missing steps");

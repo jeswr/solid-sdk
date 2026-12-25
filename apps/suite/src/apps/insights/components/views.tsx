@@ -879,16 +879,22 @@ export function Trends() {
   );
 }
 export function Sources() {
-  const { sources, refreshing, setOn, temporaryChoices } = useInsights();
+  const { sources: recent, year, refreshing, setOn, temporaryChoices } = useInsights();
+  // A measure seen only in the longer read still needs a switch here.
+  const sources = year ?? recent;
   return (
     <>
       <AppHeading>Sources</AppHeading>
       <p className="ins-muted">
-        Insights reads the last five months from these apps. A day without steps, sleep or another
-        reading is left out, not counted as zero. For spending, plays, tasks and events it counts as
-        none. From Journal it reads only the mood you picked. Turn an app off and Insights stops
-        reading it on this device. Hide a measure to leave it out of charts, comparisons and the
-        numbers kept offline.
+        {year
+          ? "A year was read for Trends. Overview and Compare use the last five months."
+          : "Insights reads the last five months, or a year when you choose it in Trends."}{" "}
+        A day without a reading is left out. For spending, plays, tasks and events it counts as
+        none. Insights uses only your mood from Journal.
+      </p>
+      <p className="ins-muted">
+        Turn an app off to stop Insights reading it on this device. Hide a measure to leave it out
+        of charts, comparisons and the numbers kept offline.
       </p>
       {temporaryChoices && (
         <p className="ins-notice" role="status">
