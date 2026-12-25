@@ -500,6 +500,11 @@
 .ins-sources li + li {
   border-top: 1px solid var(--border);
 }
+/* The switch track is a fixed 40 × 24 px. Keep its thumb and travel in the same units
+   when the reader enlarges text, including on the individual measure switches. */
+.ins-sources [data-slot="switch"] {
+  --spacing: 4px;
+}
 .ins-sources li > [role="switch"] {
   grid-column: 4;
   grid-row: 1;

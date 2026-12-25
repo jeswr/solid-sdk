@@ -613,3 +613,25 @@ test("reads older Health days on request and opens the same year offline", async
   await expect(chart.locator(".ins-day")).not.toContainText("2 Feb 2026");
   await context.setOffline(false);
 });
+
+test("double text size keeps source and measure switches inside their tracks", async ({ page }) => {
+  await open(page, "/sources");
+  await page.addStyleTag({ content: "html { font-size: 200% !important }" });
+  await page.getByText("Choose Health measures", { exact: true }).click();
+  for (const name of ["Read Health", "Show Steps"]) {
+    const control = page.getByRole("switch", { name, exact: true });
+    await expect(control).toBeChecked();
+    const fits = await control.evaluate((element) => {
+      const thumb = element.querySelector('[data-slot="switch-thumb"]')?.getBoundingClientRect();
+      const track = element.getBoundingClientRect();
+      return (
+        thumb &&
+        thumb.left >= track.left &&
+        thumb.right <= track.right &&
+        thumb.top >= track.top &&
+        thumb.bottom <= track.bottom
+      );
+    });
+    expect.soft(fits, name).toBe(true);
+  }
+});
