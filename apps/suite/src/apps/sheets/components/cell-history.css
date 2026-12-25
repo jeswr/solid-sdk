@@ -1,0 +1,29 @@
+/* AUTHORED-BY Claude Opus 5.6 */
+.sht-cell-history[data-slot="dialog-content"] {
+  max-height: calc(100dvh - var(--space-6));
+  overflow: auto;
+}
+.sht-cell-history ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sht-cell-history li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px var(--space-2);
+  padding-block: var(--space-2);
+  border-block-end: 1px solid var(--border);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.sht-cell-history li > small {
+  grid-column: 1;
+  color: var(--foreground-muted);
+  font-size: var(--text-xs);
+}
+.sht-cell-history li > span {
+  grid-area: 1 / 2;
+  color: var(--foreground-muted);
+  font-size: var(--text-xs);
+}

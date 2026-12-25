@@ -16,12 +16,20 @@ import { useDateFormat } from "@/lib/use-date-format";
 import type { SheetEngine, Snapshot } from "../lib/contract";
 import { loadEngine } from "../lib/engine";
 import type { SheetVersion, VersionHistory } from "../lib/versions";
-import { compareWithNow } from "../lib/versions/compare";
+import { type ChangedCell, changedCells, describeChanges } from "../lib/versions/compare";
 import { ChartWorkspace } from "./chart-workspace";
+import { VersionChanges } from "./version-changes";
 import "./version-history.css";
 
 /** A separate read-only engine has no change listeners or save connection. */
-export function VersionPreview({ snapshot }: { snapshot: Snapshot }) {
+export function VersionPreview({
+  snapshot,
+  changes,
+}: {
+  snapshot: Snapshot;
+  /** The cells that differ now, to outline them. */
+  changes?: readonly ChangedCell[] | undefined;
+}) {
   const host = useRef<HTMLDivElement>(null);
   const [error, setError] = useState(false);
   const [engine, setEngine] = useState<SheetEngine>();
@@ -58,6 +66,7 @@ export function VersionPreview({ snapshot }: { snapshot: Snapshot }) {
   return (
     <section aria-label="Version preview" className="sht-version-preview">
       {error && <p role="alert">Couldn't preview this version.</p>}
+      {engine && changes && <VersionChanges engine={engine} changes={changes} />}
       <div ref={host} className="sht-version-grid" />
       {/* It draws the charts over the cells, and asking for it lets a finger scroll them. */}
       {engine && <ChartWorkspace engine={engine} snapshot={snapshot} readOnly open={false} />}
@@ -119,9 +128,9 @@ export function SheetVersionHistory({
     const day = dayOf(new Date(version.created));
     days.set(day, [...(days.get(day) ?? []), version]);
   }
-  const difference = useMemo(() => {
+  const changes = useMemo(() => {
     const now = preview && currentRef.current?.();
-    return now && compareWithNow(preview, now);
+    return now && changedCells(preview, now);
   }, [preview]);
   const titleOf = ({ name, created }: SheetVersion) => {
     const at = new Date(created);
@@ -273,7 +282,7 @@ export function SheetVersionHistory({
             {selected && (
               <div>
                 <h3>{titleOf(selected)}</h3>
-                {difference && <p>{difference}</p>}
+                {changes && <p>{describeChanges(changes)}</p>}
               </div>
             )}
             {selected && (
@@ -444,7 +453,7 @@ export function SheetVersionHistory({
                 <span />
               </div>
             )}
-            {preview && <VersionPreview snapshot={preview} />}
+            {preview && <VersionPreview snapshot={preview} changes={changes} />}
           </div>
         </div>
       </DialogContent>
