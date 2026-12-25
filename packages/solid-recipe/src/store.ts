@@ -155,6 +155,15 @@ const SHOPPING = "https://jeswr.org/ns/recipe#ShoppingCollection";
 const CHANGE_ATTEMPTS = 6;
 /** Most documents a recipe box can hold and still be listed: recipes, meal plans and any others. */
 export const MAX_BOX_DOCUMENTS = 2000;
+/** One more document and the box couldn't be listed again. Nothing was saved. */
+export class RecipeBoxFullError extends RangeError {
+  constructor() {
+    super(
+      `Your recipe box is full: it holds ${MAX_BOX_DOCUMENTS.toLocaleString("en")} recipes and weekly plans. Delete some recipes first`,
+    );
+    this.name = "RecipeBoxFullError";
+  }
+}
 const MAX_LIST_BYTES = 4_000_000;
 const READ_TIMEOUT_MS = 10_000;
 const READ_CONCURRENCY = 8;
@@ -473,7 +482,9 @@ export function recipeStore(
       throw new Error("This pod does not support reserving one meal plan per week");
     const file = `week-${encodeURIComponent(name)}.ttl`;
     const url = new URL(encodeURIComponent(file), planContainer).href;
+    requireRoom();
     await reserve(planContainer, url);
+    documents++;
     return url;
   }
   async function writePlan(url: string, ifMatch: string, plan: MealPlanData): Promise<PlanRecord> {
@@ -513,6 +524,11 @@ export function recipeStore(
     if (!data) throw new Error("Couldn't read the shopping list");
     return { etag: current.etag, stored: storedList(data), modified: data.modified };
   }
+  /** How many documents the box held when it was last listed, and what was made or deleted since. */
+  let documents = 0;
+  function requireRoom() {
+    if (documents >= MAX_BOX_DOCUMENTS) throw new RecipeBoxFullError();
+  }
   function rememberRecipe(url: string) {
     recipeVersion++;
     knownRecipes.add(recipeSubject(url));
@@ -542,6 +558,7 @@ export function recipeStore(
           return urls;
         }),
       );
+      documents = count;
       const urls = listed.flat();
       // Bounded groups keep listing order, and stop at the first failure that ends the listing.
       for (let start = 0; start < urls.length; start += READ_CONCURRENCY) {
@@ -581,6 +598,7 @@ export function recipeStore(
         reservation = undefined;
       }
       if (!reservation) {
+        requireRoom();
         const created = await storage.create(container, null, {
           contentType: "text/turtle",
           name,
@@ -588,6 +606,7 @@ export function recipeStore(
         });
         reservation = { url: created.url, etag: receipt(created) };
         reservations.set(key, reservation);
+        documents++;
       }
       const { url, attemptedBody } = reservation;
       await checkWrite(url, [container]);
@@ -617,7 +636,10 @@ export function recipeStore(
         // Leave no empty file behind. The condition keeps one that was written after all, which
         // the next try finds.
         await storage.delete(url, { ifMatch }).then(
-          () => reservations.delete(key),
+          () => {
+            reservations.delete(key);
+            documents--;
+          },
           () => undefined,
         );
         throw error;
@@ -656,6 +678,7 @@ export function recipeStore(
         await checkResource(storage, url, [container]);
         const current = await read(url);
         await storage.delete(url, { ifMatch });
+        documents--;
         if (current.etag === ifMatch && /^text\/turtle\b/i.test(current.contentType))
           deleted = { url, body: current.body };
       } catch (error) {

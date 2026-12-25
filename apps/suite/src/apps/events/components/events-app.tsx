@@ -110,26 +110,36 @@ function EventsWorkspace() {
   }>();
   const create = (from: Omit<NonNullable<typeof creating>, "id"> = {}) =>
     setCreating({ ...from, id: crypto.randomUUID() });
-  const createNew = () => {
+  /** What was being written, unless that is done: the page can be loaded again while it is being
+   * published. */
+  const unfinished = () => {
     const kept = keptForm(session.webId);
-    // The page can be loaded again while one is being published: that one is done.
     const made = kept && controller.addressOf(kept.id);
-    if (kept && !events.some(({ url }) => url === made)) setCreating({ ...kept, kept: true });
+    return events.some(({ url }) => url === made) ? undefined : kept;
+  };
+  const createNew = () => {
+    const kept = unfinished();
+    if (kept) setCreating({ ...kept, kept: true });
     else create();
   };
   // A link can ask for a new event with its details, as Calendar does to invite people. The address
   // loses them once they are in the form, so that a reload or Back doesn't start another.
   const wanted = useRef(readNewEvent(query));
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, when the events are known
   useEffect(() => {
     const template = wanted.current;
     if (!template || loading) return;
     wanted.current = undefined;
     router.replace(eventsHref({ view: "upcoming" }));
-    const kept = keptForm(session.webId);
+    const kept = unfinished();
     if (kept) {
       setCreating({ ...kept, kept: true });
       toast("You were still writing this event. Save or discard it, then start the new one again.");
-    } else setCreating({ template, id: crypto.randomUUID() });
+    } else {
+      const id = crypto.randomUUID();
+      keepForm(session.webId, { id, template, invitees: [] });
+      setCreating({ template, id });
+    }
   }, [loading, router, session]);
   /** The form that is open now is done with. Another may have been started since. */
   const forget = () => {

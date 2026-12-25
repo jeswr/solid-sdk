@@ -7,7 +7,12 @@ import { StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { describe, expect, it, vi } from "vitest";
 import { recipeSubject } from "../src/model.js";
-import { openRecipeStore, recipeStore } from "../src/store.js";
+import {
+  MAX_BOX_DOCUMENTS,
+  openRecipeStore,
+  RecipeBoxFullError,
+  recipeStore,
+} from "../src/store.js";
 
 const wiring = vi.hoisted(() => ({ client: vi.fn(), index: vi.fn(), register: vi.fn() }));
 vi.mock("@jeswr/storage-client", async (original) => ({
@@ -151,6 +156,32 @@ it("rejects a listing above the bound without returning partial results", async 
       };
   });
   await expect(store.list()).rejects.toThrow("too large");
+});
+
+// The box with one document more didn't open again, so nothing could be deleted from it either.
+it("takes no more documents than it can list, until one is deleted", async () => {
+  const { store, storage, container } = await setup();
+  const first = await store.create(recipe);
+  const other = await storage.create(container, "x", { contentType: "text/plain" });
+  const listAll = vi.spyOn(storage, "listAll").mockImplementation(async function* () {
+    for (let index = 0; index < MAX_BOX_DOCUMENTS; index++)
+      yield {
+        url: index ? other.url : first.url,
+        kind: "resource",
+        contentType: "text/turtle",
+        size: 0,
+        modified: null,
+        types: [],
+      };
+  });
+  await store.list();
+  listAll.mockRestore();
+  const create = vi.spyOn(storage, "create");
+  await expect(store.create({ ...recipe, name: "Soup" })).rejects.toThrow(RecipeBoxFullError);
+  await expect(store.savePlan({ name: "2026-W40" })).rejects.toThrow("it holds 2,000");
+  expect(create).not.toHaveBeenCalled();
+  await store.remove(first);
+  expect((await store.create({ ...recipe, name: "Soup" })).data.name).toBe("Soup");
 });
 
 it.each([

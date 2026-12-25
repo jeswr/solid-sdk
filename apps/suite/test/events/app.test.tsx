@@ -282,6 +282,15 @@ it("fills in a new event from the address, once, and saves nothing by itself", a
   expect([copy, kept]).toEqual([undefined, undefined]);
   expect(router.replace).toHaveBeenCalledExactlyOnceWith("/events");
   expect(controller.submit).not.toHaveBeenCalled();
+  // A reload loses nothing, although the address no longer says it.
+  await form();
+  expect((mocks.form as Form).template?.name).toBe("Supper");
+  // Unless that one was published meanwhile.
+  const { id } = JSON.parse(sessionStorage.getItem("events:form:undefined") as string);
+  mocks.query = new URLSearchParams({ new: "1", name: "Dinner" });
+  await mount(show([{ ...event, url: controller.addressOf(id) }]));
+  expect((mocks.form as Form).template?.name).toBe("Dinner");
+  expect((mocks.form as Form).kept).toBeUndefined();
 });
 it("shows what was being written instead of losing it to a link for another event", async () => {
   type Form = Parameters<typeof EventForm>[0];
@@ -305,6 +314,7 @@ it("takes only what makes sense from such an address", () => {
   expect(read({ start: "soon", end: start })?.startDate?.getHours()).toBe(19);
   expect(read({ name: "x".repeat(300) })?.name).toHaveLength(200);
   expect(read({})?.name).toBeUndefined();
+  expect(read({ start: "2099-02-01" })?.startDate).toEqual(new Date(2099, 1, 1));
 });
 // With the pod out of reach there was only a message on an empty page, and no way to another app.
 it.each(["loading", "error", "signed-out"])("keeps the suite around it when %s", async (status) => {

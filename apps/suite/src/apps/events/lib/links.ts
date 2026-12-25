@@ -67,7 +67,9 @@ export function readNewEvent(
   const text = (key: keyof typeof LONGEST) =>
     query.get(key)?.trim().slice(0, LONGEST[key]) || undefined;
   const date = (key: "start" | "end") => {
-    const value = new Date(query.get(key) ?? "");
+    const text = query.get(key) ?? "";
+    // A day by itself is that day here, not in Greenwich.
+    const value = new Date(/^\d{4}-\d\d-\d\d$/.test(text) ? `${text}T00:00` : text);
     return Number.isNaN(+value) ? undefined : value;
   };
   const usual = defaultTimes(new Date());

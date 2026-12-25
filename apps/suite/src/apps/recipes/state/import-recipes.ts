@@ -5,6 +5,7 @@
  * checks: only the waiting is shared, by adding a few at a time.
  */
 import {
+  RecipeBoxFullError,
   type RecipeData,
   RecipePrivacyError,
   type RecipeRecord,
@@ -43,6 +44,7 @@ function reasonOf(error: unknown): string {
   if (code === "insufficient-storage") return "Your pod is full.";
   if (code === "rate-limited" || code === "server") return "Your pod was too busy.";
   if (code === "forbidden" || code === "unauthenticated") return "Your pod refused it.";
+  if (error instanceof RecipeBoxFullError) return `${error.message}.`;
   if (error instanceof RangeError || code === "payload-too-large") return "It is too large.";
   return "Your pod didn't save it.";
 }

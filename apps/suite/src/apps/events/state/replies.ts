@@ -41,6 +41,8 @@ class ReplyStore {
   private listeners = new Set<() => void>();
   private waiting: (() => void)[] = [];
   private running = 0;
+  /** Replies the host deleted. A reading that began before that may still hold them. */
+  private deleted = new Set<string>();
   constructor(private readonly fetch: typeof globalThis.fetch) {}
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
@@ -52,7 +54,10 @@ class ReplyStore {
     return this.entries.get(url) ?? EMPTY;
   }
   private set(url: string, patch: Partial<RepliesState>) {
-    this.entries.set(url, { ...this.get(url), ...patch });
+    const next = { ...this.get(url), ...patch };
+    if (next.replies.some((reply) => this.deleted.has(reply.url)))
+      next.replies = next.replies.filter((reply) => !this.deleted.has(reply.url));
+    this.entries.set(url, next);
     for (const listener of this.listeners) listener();
   }
   private async slot<T>(work: () => Promise<T>): Promise<T> {
@@ -111,7 +116,8 @@ class ReplyStore {
   }
   /** Take one that was deleted off the list. */
   remove(url: string, reply: string) {
-    this.set(url, { replies: this.get(url).replies.filter((row) => row.url !== reply) });
+    this.deleted.add(reply);
+    this.set(url, {});
   }
 }
 const stores = new WeakMap<typeof globalThis.fetch, ReplyStore>();

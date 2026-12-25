@@ -1450,6 +1450,13 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
       if (stored.publication !== "published" || stored.visibility !== "link")
         throw new Error("Only a published link invitation can show its guest list this way");
       listFactory();
+      if (!stored.guestListVisible)
+        try {
+          // One that hiding left behind names people who were told since that nobody sees them.
+          await removeGuestList(storage, stored.url);
+        } catch (cause) {
+          throw new GuestListError("show", false, cause);
+        }
       let saved = stored.guestListVisible ? stored : await say(storage, stored, true);
       try {
         if (saved === stored) saved = await announceAgain(storage, stored);
@@ -1499,8 +1506,11 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
       listWrites.set(event.url, Promise.allSettled([listWrites.get(event.url), writing]));
       const { created } = await writing;
       if (!created) return list;
-      // Hidden from another tab since it was read. Some servers (Community Solid Server) take a
-      // write that asks for a certain version when the document is gone, and make it anew.
+      // Hidden from another tab since it was read? Some servers (Community Solid Server) take a
+      // write that asks for a certain version when the document is gone, and make it anew. Others
+      // say the same of any write: then the event still says that there is a list, and it is open.
+      const now = await readInvitation(fresh, event.url);
+      if (showsGuestList(now) && (await storedGuestList(storage, event.url))?.open) return list;
       await removeGuestList(storage, event.url);
       return undefined;
     },
