@@ -10,6 +10,7 @@ import { editorExtensions } from "../src/apps/docs/editor/extensions";
 import { convertImport, validateImportFile } from "../src/apps/docs/editor/import-document";
 import { MAX_IMPORT_BYTES } from "../src/apps/docs/lib/convert/docx-import";
 import { exportMarkdown } from "../src/apps/docs/lib/convert/markdown";
+import { footnotesAsList, footnotesOf, jsonFootnotes } from "../src/apps/docs/lib/editor/footnotes";
 import type { PodSession } from "../src/lib/session/pod-session";
 
 const session = {
@@ -70,22 +71,26 @@ describe("imports through the real editor schema", () => {
       result.json.content
         ?.filter((node) => node.type !== "paragraph" || node.content?.length)
         .map((node) => node.type),
-    ).toEqual([
-      "heading",
-      "bulletList",
-      "table",
-      "image",
-      "paragraph",
-      "horizontalRule",
-      "paragraph",
-      "orderedList",
+    ).toEqual(["heading", "bulletList", "table", "image", "paragraph"]);
+    const ids = jsonFootnotes(result.json);
+    expect(ids).toHaveLength(1);
+    expect(Object.keys(footnotesOf(result.json))).toEqual(ids);
+    expect(footnotesOf(result.json)[ids[0] as string]).toEqual([
+      {
+        type: "paragraph",
+        content: [{ type: "text", text: "This footnote must be reported and omitted." }],
+      },
     ]);
+    expect(
+      footnotesAsList(result.json)
+        .content?.slice(-2)
+        .map((node) => node.type),
+    ).toEqual(["horizontalRule", "orderedList"]);
     expect(result.json.content?.find((node) => node.type === "image")?.attrs).toMatchObject({
       src: "https://pod.test/docs/fixture/assets/pixel.png",
       alt: "Fixture image",
     });
     expect(result.skipped).toEqual([
-      { label: "Footnotes moved to the end", count: 1, kept: true },
       { label: "Some formatting may differ from the original", count: 1 },
     ]);
     expect(upload).toHaveBeenCalledTimes(1);

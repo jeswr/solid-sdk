@@ -203,6 +203,24 @@ describe("HTML", () => {
     expect(jsonWords(json)).not.toContain("The note");
     expect(jsonWords(json)).not.toContain("[1]");
   });
+  it("keeps reciprocal navigation links and the words around them in the text", () => {
+    const root = document.createElement("div");
+    root.innerHTML =
+      '<p><a id="one" href="#two">Next</a></p><p id="two">A chapter <a href="#one">Previous</a></p>';
+    const before = root.innerHTML;
+    expect(takeFootnotes(root).size).toBe(0);
+    expect(root.innerHTML).toBe(before);
+  });
+  it("keeps pictures, page breaks and neighbouring empty notes beside an imported note", () => {
+    const root = document.createElement("div");
+    root.innerHTML =
+      '<p>Text<sup><sup><a id="a" href="#first">1</a></sup></sup><sup><a id="b" href="#second">2</a></sup></p><div><img alt="Plan"><hr data-kind="page-break"><ol><li id="first"><p>One<a href="#a">↩</a></p></li><li id="second"><p><a href="#b">↩</a></p></li></ol></div>';
+    const taken = takeFootnotes(root);
+    expect([...taken.values()]).toEqual(["<p>One</p>", "<p></p>"]);
+    expect(root.querySelector("img")?.getAttribute("alt")).toBe("Plan");
+    expect(root.querySelector("hr")?.dataset.kind).toBe("page-break");
+    expect(root.querySelector("sup")).toBeNull();
+  });
   it("leaves other links inside a page alone", () => {
     const root = document.createElement("div");
     root.innerHTML =

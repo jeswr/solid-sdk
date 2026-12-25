@@ -194,6 +194,18 @@ const noteAround = (place: Element) =>
   place.closest("li,aside,[style*='mso-element:footnote' i],[style*='mso-element:endnote' i]") ??
   place.closest("p,div") ??
   place;
+// A number and its link can each be superscript in the file. Never lift an
+// adjoining picture or a paragraph just because it contributes no text.
+function onlyChildOf(child: Element, parent: Element) {
+  return parent.childElementCount === 1 && parent.textContent === child.textContent;
+}
+function raisedSign(link: Element) {
+  let sign = link;
+  while (sign.parentElement?.tagName === "SUP" && onlyChildOf(sign, sign.parentElement))
+    sign = sign.parentElement;
+  return sign;
+}
+const marker = /^\[?(?:\p{N}+|[ivxlcdm]+|[*†‡§]+)\]?$/iu;
 /**
  * Takes the notes out of HTML from here, Word, Google Docs, GitHub or Pandoc, and leaves our
  * signs where they were linked from. All of them link a number to a later part of the page
@@ -210,35 +222,31 @@ export function takeFootnotes(root: Element | DocumentFragment): Map<string, str
   const signs: [Element, string][] = [];
   const back: Element[] = [];
   for (const anchor of anchors) {
+    if (!marker.test(anchor.textContent.trim()) || anchor.querySelector("img,br")) continue;
     const name = target(anchor);
     const own = anchor.getAttribute("role") === "doc-noteref" ? OWN.exec(name)?.[1] : undefined;
     const place = places.get(name);
     const note = place && noteAround(place);
+    if (note?.querySelector("img,table,hr,video,audio")) continue;
     const from = [...names(anchor), ...names(anchor.parentElement)];
     const returns =
-      note &&
-      anchor.compareDocumentPosition(note) & 4 /* follows */ &&
-      [...note.querySelectorAll('a[href^="#"]')].filter((link) => from.includes(target(link)));
-    if (note && ((returns && returns.length) || notes.has(note))) {
+      note && anchor.compareDocumentPosition(note) & 4 /* follows */
+        ? [...note.querySelectorAll('a[href^="#"]')].filter((link) => from.includes(target(link)))
+        : [];
+    if (note && (returns.length || notes.has(note))) {
       const id = notes.get(note) ?? own ?? newFootnoteId();
       notes.set(note, id);
       signs.push([anchor, id]);
-      if (returns) back.push(...returns);
+      back.push(...returns);
     } else if (own) signs.push([anchor, own]);
   }
   for (const [anchor, id] of signs) {
-    const parent = anchor.parentElement;
-    const alone = parent?.tagName === "SUP" && parent.textContent === anchor.textContent;
     const sign = anchor.ownerDocument.createElement("a");
     sign.href = footnoteHref(id);
     sign.textContent = SIGN;
-    (alone ? parent : anchor).replaceWith(sign);
+    raisedSign(anchor).replaceWith(sign);
   }
-  for (const link of back) {
-    const parent = link.parentElement as Element;
-    const alone = parent.tagName === "SUP" && parent.textContent === link.textContent;
-    (alone ? parent : link).remove();
-  }
+  for (const link of back) raisedSign(link).remove();
   for (const [note, id] of notes) {
     // What set the number or the arrow apart from the words goes with it.
     taken.set(
@@ -252,11 +260,12 @@ export function takeFootnotes(root: Element | DocumentFragment): Map<string, str
     while (
       empty.parentElement &&
       empty.parentElement !== root &&
-      empty.parentElement.textContent?.trim() === empty.textContent?.trim()
+      onlyChildOf(empty, empty.parentElement)
     )
       empty = empty.parentElement;
     const line = empty.previousElementSibling;
-    if (line?.tagName === "HR" && !empty.nextElementSibling) line.remove();
+    if (line?.tagName === "HR" && !line.hasAttribute("data-kind") && !empty.nextElementSibling)
+      line.remove();
     empty.remove();
   }
   return taken;
