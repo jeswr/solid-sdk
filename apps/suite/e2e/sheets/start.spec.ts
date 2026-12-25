@@ -155,3 +155,37 @@ test("keeps what is typed the moment a new spreadsheet can be typed in", async (
     .poll(() => page.evaluate(() => window.__sheetsEngine?.exportCsv()))
     .toMatch(/^Quarterly/);
 });
+
+// Somebody else's change makes the engine select the cells again, and it moved the keyboard to
+// them: an open menu closed under the pointer, and the rest of a comment went into a cell.
+test("a change by somebody else leaves the keyboard where it is", async ({ page }) => {
+  await page.goto("/sheets/new");
+  await waitForEngine(page);
+  const selectAgain = () =>
+    page.evaluate(() => {
+      const engine = window.__sheetsEngine;
+      engine?.load(engine.snapshot());
+    });
+  await chooseFrom(page, "Insert", "Comment");
+  const words = page.getByRole("textbox", { name: "Comment on A1" });
+  await expect(words).toBeFocused();
+  await page.keyboard.type("Is this ");
+  await selectAgain();
+  // The engine asks for the keyboard a moment later, more than once.
+  await page.waitForTimeout(300);
+  await page.keyboard.type("right?");
+  await expect(words).toHaveValue("Is this right?");
+
+  const menu = page
+    .getByRole("navigation", { name: "Spreadsheet menus" })
+    .getByRole("button")
+    .first();
+  if (!(await menu.isVisible())) return; // A phone has one menu, which holds the page.
+  await menu.click();
+  await expect(page.getByRole("menu")).toBeVisible();
+  await selectAgain();
+  await page.waitForTimeout(300);
+  await expect(page.getByRole("menu")).toBeVisible();
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("menuitem").first()).toBeFocused();
+});

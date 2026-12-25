@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import type { ResourceGrant } from "./grants.js";
@@ -337,6 +338,16 @@ export interface FetchForOptions {
   extraResourceOrigins?: readonly string[];
 }
 
+/**
+ * What the signed-in account gets in the folder above one of its storages; see
+ * {@link PodAuth.accessAboveStorage}. Only `"closed"`, a 403 to its token, says that the folders above
+ * give it no read access to what is below them, provided that the 403 is the server's access decision
+ * and not a proxy's answer to any token. `"open"`: they do, to this account, to every signed-in account or
+ * to everyone, which cannot be told apart. `"none"`: the storage is at its origin's root, so no
+ * folder is above it. `"unknown"`: anything else.
+ */
+export type AboveStorage = "closed" | "open" | "none" | "unknown";
+
 /** Suite authentication and credential-free session lifecycle. */
 export interface PodAuth {
   fetch: typeof fetch;
@@ -424,4 +435,23 @@ export interface PodAuth {
   grants?(): readonly ResourceGrant[];
   /** Whether `url` is inside one of this account's resource grants. Synchronous. */
   isWithinGrantedScope?(url: string | URL): boolean;
+  /**
+   * Whether the folders above `storage` let this account read below them. On a server with ACP
+   * (Community Solid Server) their rules reach into the pod, the owner cannot read those rules, and
+   * a request without credentials misses one for signed-in accounts. This sends a signed-in
+   * HEAD for a random name in the folder that holds the storage (a second one, to the same address,
+   * if the server asks for a DPoP nonce), and answers with a status class only.
+   *
+   * `storage` must be exactly a storage found from the WebID (`Identity.storages`), not a configured
+   * root. The caller cannot choose the address, and `fetch` and the boundary gain nothing. Redirects
+   * are refused, no sign-in, picker or browser is started, and it ends after 10 seconds, without
+   * cutting off a token refresh, which finishes and is kept. Everything
+   * that fails, including no session, an LWS session and a UMA server, is `"unknown"`; the promise
+   * rejects only with an aborted `signal`'s reason. Interactive cores only; agents and test doubles
+   * may omit it.
+   */
+  accessAboveStorage?(
+    storage: string,
+    options?: { signal?: AbortSignal | undefined },
+  ): Promise<AboveStorage>;
 }

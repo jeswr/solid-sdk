@@ -7,6 +7,7 @@ import { currentFolderIri, currentFolderNames } from "@jeswr/pod-connectors/mail
 import { parseMailbox } from "@jeswr/solid-mail";
 import type { DatasetCore, Quad } from "@rdfjs/types";
 import { DataFactory, Store } from "n3";
+import { listedSize } from "@/lib/listed-size";
 import { mapConcurrent } from "@/lib/parallel";
 import { type KeptDocument, KeptDocuments, type Listed } from "./kept.js";
 import { MailboxDataset } from "./mailbox.js";
@@ -179,7 +180,7 @@ export class MailStore {
     return containedResources(dataset, url).map((child) => ({
       url: child.value,
       modified: child.modified,
-      size: child.size,
+      size: listedSize(child),
     }));
   }
   async load(url: string, create = false): Promise<LoadedMail> {

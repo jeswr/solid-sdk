@@ -42,7 +42,12 @@ test("demo Home card opens Shared with me, filters apps and opens a friend's doc
   const paper = page.getByRole("article", { name: "Document page", exact: true });
   await expect(paper.getByRole("heading", { name: "Launch plan", exact: true })).toBeVisible();
   await expect(paper.getByRole("heading", { name: "On the day", exact: true })).toBeVisible();
-  await expect(page.getByText("View only. Ask the owner for edit access.")).toBeVisible();
+  await expect(
+    page.getByText(
+      "View only. You can read, copy and download it. Ask its owner if you need to edit.",
+      { exact: true },
+    ),
+  ).toBeVisible();
 });
 
 test("removing a share persists across the page and Home card", async ({ page }) => {

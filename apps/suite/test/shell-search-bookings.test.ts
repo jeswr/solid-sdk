@@ -19,7 +19,7 @@ async function searching(bookings: ReservationInput[], folder = "trips/reservati
     const url = written.replace("trips/reservations/", folder);
     const text = await (await kit.session.fetch(written)).text();
     const dataset = await parseRdf(text.replaceAll(written, url), "text/turtle", { baseIRI: url });
-    index.describe(
+    await index.describe(
       { url, kind: "resource", contentType: "text/turtle", size: 1, modified: null, types: [] },
       dataset,
     );

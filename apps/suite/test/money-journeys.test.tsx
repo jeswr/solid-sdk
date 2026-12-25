@@ -903,6 +903,20 @@ it("says that it can't tell money in from money out, and takes a column away for
   expect(document.querySelector(".mon-preview-list")?.textContent).toContain("+£5.00");
 });
 
+it("says how to turn a card statement round that counts spending as positive", async () => {
+  await open(() => <ImportScreen />);
+  await choose(
+    "Date,Description,Amount\n2026-12-01,Shop,5.00\n2026-12-02,Kiosk,6.00\n2026-12-03,Payment received,-100.00\n",
+  );
+  press("Continue");
+  await shows("2 rows come in as money received");
+  fireEvent.click(screen.getByRole("checkbox", { name: /the wrong way round$/ }));
+  await waitFor(() =>
+    expect(document.querySelector(".mon-preview-list")?.textContent).toContain("+£100.00"),
+  );
+  expect(document.body.textContent).not.toContain("come in as money received");
+});
+
 it("tries again after a lost connection, and doesn't keep what was read for another account", async () => {
   const f = await open(() => <ImportScreen />);
   const pod = held(f.session);

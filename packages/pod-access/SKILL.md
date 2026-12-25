@@ -37,7 +37,7 @@ supplied owner WebID may have any modes; groups, public/authenticated agents, ot
 non-owner grants must refuse. Unsupported models report that fact. ACP requires a trusted CSS/ESS dialect. Keep
 unsupported matcher forms, partial ACR management, parser complexity and missing/unreadable documents closed.
 Policies above `storage.root` are never examined: reaching the caller-supplied root requires its HEAD to
-advertise `rel="type"` pim:Storage, else `not-storage-root`. Read access documents through `storage.read` and
+advertise `rel="type"` pim:Storage, else `not-storage-root`. On CSS ACP, folders above the pod still pass rules in: without `signedInAbove: (root, signal) => auth.accessAboveStorage?.(root, { signal })` (pod-auth; never a session `fetch`) one for every signed-in account goes unseen and `private: true` can be wrong (README). Read access documents through `storage.read` and
 the roles 1 MiB bounded reader; refuse targets equal to the resource only after URL normalisation. Preserve 100%
 coverage and document read-time races; this check neither locks policies nor proves caller write access.
 

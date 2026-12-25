@@ -107,6 +107,7 @@ import { completeFunctions } from "./complete";
 import { followDateOrder, followPastedDates } from "./date-order";
 import { freeKeys } from "./free-keys";
 import { sheetFunctions } from "./functions";
+import { keepKeyboard } from "./keep-keyboard";
 import { gridKeyboard } from "./keyboard";
 import {
   HIDDEN_MENUS,
@@ -213,6 +214,7 @@ export const mountUniver: MountEngine = async (container, options) => {
   const pivots: PivotLayouts = new Map();
   let speaker: ReturnType<typeof createSpeaker> | undefined;
   let reader: ReturnType<typeof sheetReader>;
+  const keep = keepKeyboard(container);
   // Listens before the engine does, which takes every Tab for the cells.
   const keyboard =
     options.speech &&
@@ -1237,7 +1239,7 @@ export const mountUniver: MountEngine = async (container, options) => {
       sortListeners.add(listener);
       return () => sortListeners.delete(listener);
     },
-    focus: () => injector.get(ILayoutService).focus(),
+    focus: () => keep.allow(() => injector.get(ILayoutService).focus()),
     drawn: () => injector.get(LifecycleService).onStage(LifecycleStages.Rendered),
     async run(action) {
       if ((readOnly || commentsLoading) && !READING.has(action)) return false;
@@ -1614,6 +1616,7 @@ export const mountUniver: MountEngine = async (container, options) => {
       tools.dispose();
       textNumbers.dispose();
       keys.dispose();
+      keep.dispose();
       hiding.dispose();
       kept.dispose();
       selections.clear();

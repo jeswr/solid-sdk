@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 // Calendars shared between two real accounts on the live server.
-import { type Page, test } from "@playwright/test";
+import { type Locator, type Page, test } from "@playwright/test";
 import { markKnownGap } from "./known-gaps";
 import { expect, pageErrors, type SignedIn, settled, signedIn } from "./people";
 
@@ -53,6 +53,12 @@ async function share(page: Page, calendar: string) {
   await page.getByRole("menuitem", { name: "Share…", exact: true }).click();
   return page.getByRole("dialog");
 }
+/** Bob's row among the people with access; the message that says he lost it names him too. */
+const withAccess = (dialog: Locator) =>
+  dialog
+    .getByRole("region", { name: "People with access" })
+    .getByRole("listitem")
+    .filter({ hasText: bob.person.name });
 /** Shares the calendar with Bob in this role, and returns the link to send him. */
 async function shareWithBob(page: Page, calendar: string, role: "Viewer" | "Editor") {
   const dialog = await share(page, calendar);
@@ -62,7 +68,7 @@ async function shareWithBob(page: Page, calendar: string, role: "Viewer" | "Edit
   await dialog.getByRole("combobox", { name: "New person's role", exact: true }).click();
   await page.getByRole("option", { name: role, exact: true }).click();
   await dialog.getByRole("button", { name: "Add", exact: true }).click();
-  const row = dialog.getByRole("listitem").filter({ hasText: bob.person.name });
+  const row = withAccess(dialog);
   await expect(row.getByRole("combobox")).toContainText(role);
   await dialog.getByRole("button", { name: "Copy link", exact: true }).click();
   await expect(dialog.getByText("Link copied", { exact: true })).toBeVisible();
@@ -83,6 +89,8 @@ async function added(link: string): Promise<Page> {
 }
 
 test("a calendar shared to view shows its events beside that person's own, until it is taken back", async () => {
+  // Two people and two rounds of sharing, which takes most of the usual limit with ACP.
+  test.slow();
   const page = await alice.context.newPage();
   await page.goto(WEEK);
   await createCalendar(page, "Allotment");
@@ -105,7 +113,9 @@ test("a calendar shared to view shows its events beside that person's own, until
   await save(page, await createEvent(page, "Seed order", "Allotment"));
   await theirs.getByRole("button", { name: "Allotment calendar menu", exact: true }).click();
   await theirs.getByRole("menuitem", { name: "About this calendar", exact: true }).click();
+  await expect(theirs).toHaveURL(/\/calendar\/shared/);
   await theirs.goBack();
+  await expect(theirs).toHaveURL(/\/calendar\/week\?d=2027-01-06$/);
   await theirs.reload();
   await ask.getByRole("button", { name: "Open with your account", exact: true }).click();
   await expect(event(theirs, "Seed order")).toBeVisible();
@@ -113,10 +123,11 @@ test("a calendar shared to view shows its events beside that person's own, until
   await page.goto(WEEK);
   await loaded(page);
   const dialog = await share(page, "Allotment");
-  const row = dialog.getByRole("listitem").filter({ hasText: bob.person.name });
+  const row = withAccess(dialog);
   await row.getByRole("combobox").click();
   await page.getByRole("option", { name: "Remove access", exact: true }).click();
-  await expect(row).toHaveCount(0);
+  // The calendar and its folder are closed and read again, one request after the other.
+  await expect(row).toHaveCount(0, { timeout: 60_000 });
   await dialog.getByRole("button", { name: "Done", exact: true }).click();
   await theirs.reload();
   await loaded(theirs);

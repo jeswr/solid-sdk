@@ -98,6 +98,10 @@ export interface Statement {
   readonly questions?: PlainCsvQuestions;
   /** A question has no answer yet, so there are no parts. */
   readonly unanswered?: boolean;
+  /** A column that may say which way money went, for the person to look at. */
+  readonly doubt?: string;
+  /** Only signs say which way money went. */
+  readonly bySign?: boolean;
 }
 
 const field = (value: string) => `"${value.replace(/\s+/g, " ").trim().replaceAll('"', '""')}"`;
@@ -314,6 +318,8 @@ function readOther(text: string, answers: StatementAnswers | undefined, add: Add
     skipped: read.skipped,
     questions: read.questions,
     ...(!read.rows && { unanswered: true }),
+    ...(read.doubt !== undefined && { doubt: read.doubt }),
+    ...(read.bySign && { bySign: true }),
   };
 }
 

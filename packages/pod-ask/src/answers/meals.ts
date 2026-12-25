@@ -9,6 +9,15 @@ import { totals, value, written } from "./money.js";
 
 const isPlanned = ({ item }: Entry) => fact(item, "type")?.value === "planned meal";
 const isEaten = ({ item }: Entry) => fact(item, "type")?.value === "food diary";
+/** In the order of the day; what a plan has without a meal is for any of them. */
+const PLANNED_MEALS = ["breakfast", "lunch", "dinner"];
+const mealOf = ({ item }: Entry) => (item.group ?? "").toLowerCase();
+/** What a meal is called in a plan. */
+const CALLED: Record<string, readonly string[]> = {
+  supper: ["dinner"],
+  tea: ["dinner"],
+  brunch: ["breakfast", "lunch"],
+};
 const MEAL = "breakfast|lunch|dinner|supper|tea|brunch|a snack|snacks";
 
 /** "What's for dinner tonight?" */
@@ -30,15 +39,29 @@ export const planned: Answerer = (context) => {
     ...(isPlan ? {} : { to: today }),
     label: isPlan ? "from today" : onDay(today, today),
   };
-  // The plan has one list of recipes for each day, not a time.
+  const wanted = meal === undefined ? undefined : (CALLED[meal] ?? [meal]);
+  // The plan has a day for each recipe, not a time.
   const days = {
     ...(period.from ? { from: period.from } : {}),
     ...(period.to ? { to: period.to } : {}),
     label: period.label,
   };
   const plan = corpus.entries
-    .filter((entry) => isPlanned(entry) && inPeriod(entry.date, days))
-    .sort((a, b) => (a.date?.at ?? 0) - (b.date?.at ?? 0));
+    .filter(
+      (entry) =>
+        isPlanned(entry) &&
+        inPeriod(entry.date, days) &&
+        (!wanted || !mealOf(entry) || wanted.includes(mealOf(entry))),
+    )
+    .sort(
+      (a, b) =>
+        (a.date?.at ?? 0) - (b.date?.at ?? 0) ||
+        PLANNED_MEALS.indexOf(mealOf(a)) - PLANNED_MEALS.indexOf(mealOf(b)),
+    );
+  // A plan with dinners alone is one dish a day, as people say it.
+  const severalMeals = plan.some((entry) => !["", "dinner"].includes(mealOf(entry)));
+  const forMeal = (entry: Entry) =>
+    severalMeals && mealOf(entry) && wanted?.length !== 1 ? ` for ${mealOf(entry)}` : "";
   const events = meal
     ? having(corpus, corpus.stemsOf(meal), ["event"]).flatMap(({ entry }) =>
         entry.spans.filter((span) => overlaps(span, period)).map((span) => ({ entry, span })),
@@ -49,7 +72,7 @@ export const planned: Answerer = (context) => {
     const any = corpus.entries.some(isPlanned);
     return result(
       "not-found",
-      `${any ? "Your meal plan has nothing" : "Your pod has no meal plan"} ${any ? period.label : ""}`.trim() +
+      `${any ? `Your meal plan has nothing${meal ? ` for ${meal}` : ""}` : "Your pod has no meal plan"} ${any ? period.label : ""}`.trim() +
         (corpus.entries.some(({ item }) => item.kind === "recipe")
           ? `. You have ${amountOf(corpus.entries.filter(({ item }) => item.kind === "recipe").length, "recipe")} to choose from.`
           : "."),
@@ -66,7 +89,7 @@ export const planned: Answerer = (context) => {
         ? `Your meal plan ${single ? `${period.label} has` : "has"} ${listed(
             plan.map(
               (entry) =>
-                `${quote(titleOf(entry.item), 80)}${single ? "" : ` ${onDay(entry.date?.day ?? "", today)}`}`,
+                `${quote(titleOf(entry.item), 80)}${forMeal(entry)}${single ? "" : ` ${onDay(entry.date?.day ?? "", today)}`}`,
             ),
             7,
           )}.`

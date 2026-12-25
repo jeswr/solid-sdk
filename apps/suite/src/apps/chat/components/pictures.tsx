@@ -12,6 +12,7 @@ import {
 import { ChevronLeft, ChevronRight, Download, HardDrive, Play, X } from "lucide-react";
 import Link from "next/link";
 import {
+  Fragment,
   type KeyboardEvent,
   type PointerEvent,
   type ReactNode,
@@ -175,6 +176,16 @@ const apart = {
 };
 /** Pixels a finger moves before it counts as a swipe. */
 const SWIPE = 50;
+/** Where the picture on screen is now. One deleted from here leaves the next one in its place. */
+function placeOf(
+  items: readonly PictureItem[],
+  { at, url }: { at: number; url: string | undefined },
+): number {
+  // The same picture can be there twice, sent again.
+  if (items[at]?.url === url) return at;
+  const now = items.findIndex((item) => item.url === url);
+  return now < 0 ? Math.min(at, items.length - 1) : now;
+}
 /**
  * One picture or video at a time over everything else, with those around it a key, a button or a
  * swipe away. `actions` are what else the reader may do with the one on screen, such as delete it.
@@ -194,10 +205,14 @@ export function PictureViewer({
   actions?: (item: PictureItem) => ReactNode;
 }) {
   const { client } = useChat();
-  const [wanted, setWanted] = useState(start);
-  // One deleted from here leaves the next one in its place.
-  const index = Math.min(wanted, items.length - 1);
+  const [wanted, setWanted] = useState({ at: start, url: items[start]?.url });
+  // The one on screen stays there while others come, go or change places: Delete is about it.
+  const index = placeOf(items, wanted);
   const item = items[index];
+  const url = item?.url;
+  useEffect(() => {
+    setWanted((now) => (now.at === index && now.url === url ? now : { at: index, url }));
+  }, [index, url]);
   const content = useRef<HTMLDivElement>(null);
   const empty = !item;
   const close = useRef(onClose);
@@ -213,7 +228,10 @@ export function PictureViewer({
   useMedia(beside(1), "picture");
   useMedia(beside(-1), "picture");
   if (!item) return null;
-  const go = (to: number) => setWanted(Math.min(items.length - 1, Math.max(0, to)));
+  const go = (to: number) => {
+    const at = Math.min(items.length - 1, Math.max(0, to));
+    setWanted({ at, url: items[at]?.url });
+  };
   const name = attachmentLabel(item.url);
   const keys = (event: KeyboardEvent<HTMLElement>) => {
     event.stopPropagation();
@@ -269,7 +287,8 @@ export function PictureViewer({
               </Link>
             </Button>
           )}
-          {actions?.(item)}
+          {/* A question about one picture goes away with it, and is never about the next. */}
+          <Fragment key={`actions ${item.url}`}>{actions?.(item)}</Fragment>
         </div>
         <DialogDescription className="sr-only">
           {item.video ? "Video" : "Image"} shared in this chat

@@ -22,11 +22,10 @@
  */
 
 import {
-  deleteVariantBytes,
-  evictListingPages,
+  dropCopies,
   IGNORE_VARY,
   metadataFromResponse,
-  putCanonicalBytes,
+  replaceCopies,
   resLike,
 } from './cache-coherence.js';
 import {
@@ -308,8 +307,8 @@ async function forcedRevalidate(
 ): Promise<HandleResult> {
   let terminal: 'updated' | 'revalidated' | 'revalidate-failed' = 'revalidate-failed';
   let previous: { record?: CacheMetadata; cached?: Response } = {};
-  async function finish(fresh: Response): Promise<HandleResult> {
-    const { result, changed } = await finalizeForced(rl, fresh, deps, previous);
+  async function finish(fresh: Response, asked: number): Promise<HandleResult> {
+    const { result, changed } = await finalizeForced(rl, fresh, deps, previous, asked);
     if (authoritative(fresh.status)) {
       terminal = changed ? 'updated' : 'revalidated';
     }
@@ -342,6 +341,7 @@ async function forcedRevalidate(
         headers: condHeaders,
         cache: 'no-cache',
       });
+      const asked = await deps.meta.asking();
       const fresh = await deps.fetch(condRequest);
 
       // A `304` only CONFIRMS our cached bytes when WE sent the validator that earned
@@ -349,7 +349,7 @@ async function forcedRevalidate(
       // (roborev High). If the record had no ETag we sent no validator, so a `304`
       // (e.g. earned by an `If-Modified-Since` the caller's request happened to carry,
       // or a misbehaving server) does NOT validate OUR bytes — never serve them. We
-      // re-fetch unconditionally (purging first) so the caller gets a confirmed body.
+      // re-fetch unconditionally so the caller gets a confirmed body.
       if (fresh.status === 304 && record?.etag) {
         // Confirmed: serve the cached bytes (now proven fresh), touch fetchedAt.
         const keyReq = keyRequest(rl.url, record.varyKey);
@@ -362,16 +362,14 @@ async function forcedRevalidate(
             source: 'request-no-cache-revalidated',
           };
         }
-        // Bytes evicted under us → fall through to a fresh unconditional read below
-        // (purge first so no stale variant can survive). Re-fetch without the
-        // conditional so we get a body.
+        // Bytes evicted under us → fall through to a fresh unconditional read below,
+        // without the conditional so we get a body.
       }
 
       // Either a `304` we did NOT validate (no stored ETag), or a `304` whose bytes
       // were evicted: re-fetch UNCONDITIONALLY (strip any `If-None-Match`) so the
-      // caller is guaranteed a real body, and purge any stale variant first.
+      // caller is guaranteed a real body, which then replaces every stale variant.
       if (fresh.status === 304) {
-        await purgeAllVariants(rl.url, deps);
         const unconditional = new Headers(request.headers);
         // Strip EVERY conditional validator (roborev Medium) — not just If-None-Match
         // but also If-Modified-Since (and the other precondition headers) — or the
@@ -383,18 +381,19 @@ async function forcedRevalidate(
         unconditional.delete('if-unmodified-since');
         unconditional.delete('if-range');
         if (!unconditional.has('cache-control')) unconditional.set('cache-control', 'no-cache');
+        const askedAgain = await deps.meta.asking();
         const refetch = await deps.fetch(
           new Request(request, { method: 'GET', headers: unconditional, cache: 'no-cache' }),
         );
-        return finish(refetch);
+        return finish(refetch, askedAgain);
       }
 
-      // Authoritative answer (200/403/404/etc.): purge every stale variant and store
+      // Authoritative answer (200/403/404/etc.): drop every stale variant and store
       // the new one iff cacheable, regardless of whether we previously held an ETag
       // (roborev High: the no-ETag path must ALSO purge a stale positive entry when
       // the fresh answer is non-cacheable — no-store/private or 403/404 — so an old
       // positive ACL can never survive to be served later).
-      return finish(fresh);
+      return finish(fresh, asked);
     },
     () => terminal,
   );
@@ -419,6 +418,7 @@ async function finalizeForced(
   fresh: Response,
   deps: SwrDeps,
   previous: { record?: CacheMetadata; cached?: Response },
+  asked: number,
 ): Promise<{ result: HandleResult; changed: boolean }> {
   // Preserve cached bytes on transient failures.
   if (!authoritative(fresh.status)) {
@@ -435,16 +435,14 @@ async function finalizeForced(
   // change. Without validators compare bounded bytes, so subscribers can safely
   // reread even when the server always returns 200.
   let changed = previous.record !== undefined;
-  // A change/revoke affects the whole resource → purge ALL variants first, so a
-  // stale positive entry can never survive a non-cacheable (no-store/403/404)
-  // answer or a failed/oversized comparison stream.
-  try {
-    if (changed && decision.cacheable && previous.cached)
-      changed = !(await sameRepresentation(rl.url, previous.record, previous.cached, fresh));
-  } finally {
-    await purgeAllVariants(rl.url, deps);
-  }
-  if (decision.cacheable) await store(rl, fresh, deps, decision.negative);
+  // A change/revoke affects the whole resource. A stale positive entry never survives a
+  // refusal or an answer that may not be kept: it goes at once. A new version takes its
+  // place in one step, once all of it has arrived.
+  const replaces = decision.cacheable && !decision.negative;
+  if (!replaces) await purgeAllVariants(rl.url, deps);
+  if (decision.cacheable) await store(rl, fresh, deps, decision.negative, asked, replaces);
+  if (changed && decision.cacheable && previous.cached)
+    changed = !(await sameRepresentation(rl.url, previous.record, previous.cached, fresh));
   return {
     result: {
       response: withCacheProvenance(fresh, 'miss'),
@@ -552,17 +550,7 @@ function varyHeaders(vary: string | undefined): Headers {
  * variants (or legacy pre-canonical rows) readable — a stale-serve / no-leak hole.
  */
 async function purgeAllVariants(url: string, deps: SwrDeps): Promise<void> {
-  const rows = await deps.meta.getByUrl(url);
-  await evictListingPages(url, rows, deps);
-  // Drop EVERY variant's bytes (+ the defensive canonical-Turtle orphan sweep).
-  await deleteVariantBytes(
-    deps.cache,
-    url,
-    rows.map((row) => row.varyKey),
-  );
-  for (const row of rows) {
-    await deps.meta.delete(row.key);
-  }
+  await dropCopies(url, deps);
 }
 
 /**
@@ -589,13 +577,16 @@ async function networkAndMaybeStore(
   deps: SwrDeps,
   _origin: 'miss' | 'expired-negative',
 ): Promise<HandleResult> {
+  const asked = await deps.meta.asking();
   const response = await deps.fetch(request);
   const decision = classifyResponse(rl, resLike(response));
+  // Refused or gone: at once, whenever the body of that answer comes.
+  if (requiresPurge(response.status)) await purgeAllVariants(rl.url, deps);
   if (!decision.cacheable) {
     return { response: withCacheProvenance(response, 'miss'), source: 'network-miss-nostore' };
   }
   // GET only (HEAD is metadata-only, handled upstream).
-  await store(rl, response, deps, decision.negative);
+  await store(rl, response, deps, decision.negative, asked);
   return { response: withCacheProvenance(response, 'miss'), source: 'network-miss-store' };
 }
 
@@ -611,23 +602,21 @@ async function networkAndMaybeStore(
  *
  * Only ever called for GET responses — HEAD is metadata-only and handled upstream
  * in `handleFetch` (it never reaches here, so it can never clobber GET bytes, #6).
+ *
+ * `variants`: the answer replaces the whole resource, so every other variant goes in the same step.
  */
 async function store(
   rl: RequestLike,
   response: Response,
   deps: SwrDeps,
   negative: boolean,
+  asked: number,
+  variants = false,
 ): Promise<void> {
-  const now = deps.now();
-  // Cache misses can still have metadata after byte eviction; retain the old
-  // pagination links until their cursor chain is gone, before overwriting them.
-  await evictListingPages(rl.url, await deps.meta.getByUrl(rl.url), deps);
-  // Store the bytes UN-mutated under the canonical (url, varyKey) key + the 1:1
+  // Bytes are stored UN-mutated under the canonical (url, varyKey) key + the 1:1
   // metadata row (the shared coherence primitives — see `cache-coherence.ts`).
-  await putCanonicalBytes(deps.cache, rl, response, {
-    store: deps.meta,
-    record: metadataFromResponse(rl, resLike(response), now, negative),
-  });
+  const record = metadataFromResponse(rl, resLike(response), deps.now(), negative);
+  await replaceCopies(rl, response, record, deps, { asked, variants });
 }
 
 /**
@@ -659,6 +648,7 @@ async function revalidate(
         const condHeaders = new Headers(request.headers);
         condHeaders.set('If-None-Match', etag);
         const condRequest = new Request(request, { method: 'GET', headers: condHeaders });
+        const asked = await deps.meta.asking();
         const fresh = await deps.fetch(condRequest);
 
         if (fresh.status === 304) {
@@ -672,11 +662,10 @@ async function revalidate(
         if (fresh.status >= 200 && fresh.status < 300) {
           const decision = classifyResponse(rl, resLike(fresh));
           if (decision.cacheable) {
-            // A change replaces the whole resource: drop EVERY stale variant for this
-            // URL first (other Vary keys / legacy rows), then store the new canonical
+            // A change replaces the whole resource: EVERY stale variant for this URL
+            // (other Vary keys / legacy rows) goes with the write of the new canonical
             // one — so `lookupRecord` can't keep matching an old variant.
-            await purgeAllVariants(rl.url, deps);
-            await store(rl, fresh, deps, decision.negative);
+            await store(rl, fresh, deps, decision.negative, asked, true);
           } else {
             // 2xx but NOT cacheable now (e.g. the server added Cache-Control:
             // no-store/private). Leaving ANY variant's bytes + metadata would keep
@@ -698,7 +687,7 @@ async function revalidate(
           const decision = classifyResponse(rl, resLike(fresh));
           await purgeAllVariants(rl.url, deps);
           if (decision.cacheable) {
-            await store(rl, fresh, deps, decision.negative);
+            await store(rl, fresh, deps, decision.negative, asked);
           }
           return { kind: '200-replaced' };
         }
