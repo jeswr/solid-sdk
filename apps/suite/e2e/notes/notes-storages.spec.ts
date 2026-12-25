@@ -133,7 +133,10 @@ test("a full Takeout gives its Keep notes without the photos beside them", async
       ),
     ),
   });
-  await expect(page.getByText("There is too much in that ZIP to read at once.")).toBeVisible();
+  // Half a gigabyte is unpacked before the limit is met, with "Reading your notes…" shown.
+  await expect(page.getByText("There is too much in that ZIP to read at once.")).toBeVisible({
+    timeout: 30_000,
+  });
 });
 
 test("the lists are read again until they answer, long after the connection came back", async ({

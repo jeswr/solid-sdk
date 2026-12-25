@@ -166,15 +166,15 @@ test("a list offers what was on earlier lists, in a new note and an open one", a
   await expect(card(page, "This week")).toHaveAttribute("aria-busy", "false");
   const dialog = await openNote(page, "This week");
   const body = dialog.getByRole("textbox", { name: "Note body", exact: true });
-  await body.getByText("oat mi", { exact: true }).first().click();
+  await body.locator("p", { hasText: "oat mi" }).click();
   await page.keyboard.press("End");
   await page.keyboard.press("Enter");
   await page.keyboard.type("bre");
   await dialog.locator(".notes-suggestions").getByText("Bread", { exact: true }).click();
-  await expect(body.locator("li").last()).toHaveText("Bread");
+  await expect(body.locator("li p").last()).toHaveText("Bread");
   await expect(dialog.getByRole("status").first()).toHaveText("Saved");
   await page.reload();
-  await expect(body.locator("li").last()).toHaveText("Bread");
+  await expect(body.locator("li p").last()).toHaveText("Bread");
 });
 
 test("a search result opens at the words that were found", async ({ page }) => {
