@@ -33,6 +33,7 @@ import {
 import { aclLink } from "./links";
 import {
   appendMessage,
+  closePoll,
   editMessage,
   messageResource,
   readMessages,
@@ -72,6 +73,7 @@ import {
   readJoinedRooms,
 } from "./rooms";
 import { ChatModelError, httpIri, segment, strongEtag } from "./validation";
+import { appendVote, type VoteInput } from "./votes";
 
 export interface ChatDocument {
   url: string;
@@ -661,6 +663,23 @@ export async function unreact(
     state,
   );
 }
+/** Resolves without a write when this is their vote already. */
+export async function castVote(
+  fetch: typeof globalThis.fetch,
+  room: string,
+  input: VoteInput,
+): Promise<void> {
+  const state = await reactionDocument(fetch, room, input.message, input.actor);
+  const { context } = state;
+  await appendEvent(
+    fetch,
+    room,
+    input.message,
+    (dataset) => appendVote(dataset, room, input, context),
+    context?.document,
+    state,
+  );
+}
 async function mutate(
   fetch: typeof globalThis.fetch,
   room: string,
@@ -703,6 +722,15 @@ export function saveMessageEdit(
     (dataset) => editMessage(dataset, subject, actor, content, at),
     actor,
   );
+}
+export function closeOwnPoll(
+  fetch: typeof globalThis.fetch,
+  room: string,
+  subject: string,
+  actor: string,
+  at: Date,
+) {
+  return mutate(fetch, room, subject, (dataset) => closePoll(dataset, subject, actor, at), actor);
 }
 export function deleteOwnMessage(
   fetch: typeof globalThis.fetch,

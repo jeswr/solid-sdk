@@ -18,6 +18,8 @@ export class ChatModelError extends Error {
       | "not-author"
       | "deleted"
       | "duplicate"
+      /** The poll takes no more votes. */
+      | "closed"
       | "missing-etag"
       | "unsafe-acl"
       | "too-large"

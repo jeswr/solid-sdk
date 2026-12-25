@@ -40,6 +40,8 @@ import {
   blockedUrl,
   ChatModelError,
   formerBlockedUrl,
+  type PollInput,
+  pollText,
   type ReadPreferences,
   type RoomAboutInput,
   roomSettings,
@@ -866,6 +868,27 @@ export function useChatActions() {
       },
       async react(url: string, subject: string, emoji: string) {
         await client.react(url, subject, emoji);
+        invalidate();
+      },
+      /** `id` and `at` stay the same when it is tried again, so it is never asked twice. */
+      async sendPoll(url: string, poll: PollInput, { id, at }: { id: string; at: Date }) {
+        try {
+          await client.send(url, pollText(poll), { id, at, poll });
+        } catch (error) {
+          if (!(error instanceof ChatModelError && error.code === "duplicate")) throw error;
+        }
+        invalidate();
+      },
+      async vote(url: string, subject: string, answers: readonly string[]) {
+        try {
+          await client.vote(url, subject, answers);
+        } finally {
+          // Also after a failure: the poll may have been closed or deleted meanwhile.
+          invalidate();
+        }
+      },
+      async closePoll(url: string, subject: string) {
+        await client.closePoll(url, subject);
         invalidate();
       },
       async toTask(url: string, subject: string, task: { title: string; due?: Date }) {

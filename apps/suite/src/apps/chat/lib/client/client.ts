@@ -27,7 +27,10 @@ import {
   ChatIoError,
   type ChatMessage,
   ChatModelError,
+  castVote,
+  closeOwnPoll,
   countUnread,
+  countVotes,
   createRoom as createModelRoom,
   dayUrl,
   deleteAttachment as deleteModelAttachment,
@@ -49,6 +52,8 @@ import {
   memberDocument,
   mendRoomAccess,
   messageResource,
+  type PollInput,
+  type PollVote,
   type Reaction,
   type RoomAboutInput,
   react,
@@ -57,6 +62,7 @@ import {
   readReactions,
   type readRoom,
   readRoomLayout,
+  readVotes,
   removeJoinedRoom,
   removeMessage,
   removeRoomMembers as removeModelRoomMembers,
@@ -76,6 +82,7 @@ import {
   strongEtag,
   unreact,
   uploadAttachment,
+  type VoteRecord,
 } from "../model";
 import { copyMessageTask, loadProfile, loadRoomFiles, type PersonProfile } from "../model/extras";
 import {
@@ -178,6 +185,8 @@ export interface Message extends ChatMessage {
   deleted: boolean;
   edited: boolean;
   reactions: ReactionSummary[];
+  /** In a poll: who chose what, without the people who are blocked. */
+  votes?: PollVote[];
 }
 /** What the conversation list says about one room, from the days its unread count reads. */
 export interface RoomSummary {
@@ -734,7 +743,7 @@ export class ChatClient {
   private hear(
     room: string,
     messages: readonly ChatMessage[],
-    reactions: readonly Reaction[] = [],
+    reactions: readonly Pick<Reaction, "id" | "actorId">[] = [],
   ): void {
     const members = this.canOpen(room) ? `${roomContainer(room)}members/` : undefined;
     for (const { id, author } of messages)
@@ -752,7 +761,11 @@ export class ChatClient {
       this.reactionSources.delete(oldest);
     }
   }
-  private remember(messages: ChatMessage[], reactions?: Map<string, Reaction[]>): Message[] {
+  private remember(
+    messages: ChatMessage[],
+    reactions?: Map<string, Reaction[]>,
+    votes?: ReadonlyMap<string, PollVote[]>,
+  ): Message[] {
     return messages.map((message) => {
       const result = displayMessage(message);
       result.reactions = reactions
@@ -761,6 +774,10 @@ export class ChatClient {
             this.webId,
           )
         : (this.known.get(message.id)?.reactions ?? []);
+      if (message.poll)
+        result.votes = votes
+          ? (votes.get(message.id) ?? []).filter(({ voter }) => !this.blocked.has(voter))
+          : (this.known.get(message.id)?.votes ?? []);
       this.known.set(result.id, result);
       return result;
     });
@@ -818,17 +835,23 @@ export class ChatClient {
     const messages = this.dated(url, page.messages, at.remote);
     const reactions = new Map<string, Reaction[]>();
     const known = new Set(messages.map((message) => message.id));
+    const polls = new Map(messages.flatMap(({ id, poll }) => (poll ? [[id, poll] as const] : [])));
+    const votes: VoteRecord[] = [];
     const marks = background ? this.marks.list : this.marks.room;
     for (const document of page.documents) {
       marks.note(document.url, document.etag, document.dataset.size === 0);
       const source = readReactions(document.dataset, document.url, known, page.memberContainers);
       this.rememberSource(document.url, source);
+      votes.push(...readVotes(document.dataset, document.url, polls, page.memberContainers));
       for (const [message, found] of source)
         reactions.set(message, [...(reactions.get(message) ?? []), ...found]);
     }
-    this.hear(url, messages, [...reactions.values()].flat());
+    this.hear(url, messages, [
+      ...[...reactions.values()].flat(),
+      ...votes.map(({ id, voter }) => ({ id, actorId: voter })),
+    ]);
     return {
-      messages: this.remember(messages, reactions),
+      messages: this.remember(messages, reactions, countVotes(votes, polls)),
       next: page.next,
       dropped: page.dropped + page.messages.length - messages.length,
     };
@@ -1090,6 +1113,7 @@ export class ChatClient {
       at = new Date(),
       inReplyTo,
       forwarded,
+      poll,
       signal,
     }: {
       id?: string;
@@ -1097,6 +1121,8 @@ export class ChatClient {
       inReplyTo?: string | undefined;
       /** Passed on from another conversation, which the message does not say. */
       forwarded?: boolean | undefined;
+      /** Makes it a poll; `text` is then its `pollText`. */
+      poll?: PollInput | undefined;
       signal?: AbortSignal;
     } = {},
   ): Promise<Message> {
@@ -1109,6 +1135,7 @@ export class ChatClient {
       content: text,
       ...(inReplyTo !== undefined ? { inReplyTo } : {}),
       ...(forwarded ? { forwarded } : {}),
+      ...(poll ? { poll } : {}),
     };
     const fetch = abortableFetch(this.at(room).fetch, signal);
     const send = () => sendMessage(fetch, room, input);
@@ -1181,6 +1208,22 @@ export class ChatClient {
     for (const source of this.reactionSources.values())
       for (const [id, found] of source) reactions.set(id, [...(reactions.get(id) ?? []), ...found]);
     this.remember(messages, reactions);
+  }
+  /** Makes `answers` (their addresses) the account's vote; none takes it back. */
+  async vote(room: string, subject: string, answers: readonly string[]): Promise<void> {
+    await castVote(this.at(room).fetch, room, {
+      id: crypto.randomUUID(),
+      message: subject,
+      actor: this.webId,
+      answers,
+      at: new Date(),
+    });
+  }
+  async closePoll(room: string, subject: string): Promise<void> {
+    this.own(subject);
+    const { fetch } = this.at(room);
+    const { dataset } = await closeOwnPoll(fetch, room, subject, this.webId, new Date());
+    this.remember(readMessages(dataset));
   }
   /** An edited or deleted message may be the one `latestMessage` found. */
   private changed(room: string): void {
