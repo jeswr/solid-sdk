@@ -1007,3 +1007,79 @@ for (const format of ["photo", "PDF"] as const)
     await page.getByRole("checkbox", { name: "Keep my recent items available offline" }).uncheck();
     await expect.poll(kept).toBe(false);
   });
+
+test("an empty card asks for details and a short year keeps the form to correct", async ({
+  page,
+}) => {
+  await newCard(page).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: /^Membership/ }).click();
+  const add = dialog.getByRole("button", { name: "Add to wallet" });
+  await add.press("Enter");
+  await expect(dialog.getByRole("alert")).toContainText(/name.*number/);
+  const name = dialog.getByLabel("Name for this card");
+  await expect(name).toBeFocused();
+  await name.fill("Swimming");
+  const end = dialog.getByLabel("Expires", { exact: true });
+  await end.fill("0027-01-01");
+  await add.press("Enter");
+  await expect(name).toHaveValue("Swimming");
+  await expect(end).toBeFocused();
+  await expect(end).toHaveAccessibleDescription(/year.*1900/);
+  await axe(page);
+  await end.fill("2027-01-01");
+  await add.press("Enter");
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("button", { name: "Swimming", exact: true })).toBeVisible();
+});
+
+test("a repeated number asks before saving, and lets someone keep both cards", async ({ page }) => {
+  await addCard(page, "Loyalty card", { Shop: "Boots", "Card number": "6338 1234 5678" });
+  await newCard(page).click();
+  const form = page.getByRole("dialog");
+  await form.getByRole("button", { name: /^Loyalty card/ }).click();
+  const id = form.getByLabel("Card number", { exact: true });
+  await id.fill("633812345678");
+  await form.getByLabel("Shop", { exact: true }).fill("Boots");
+  const add = form.getByRole("button", { name: "Add to wallet" });
+  await add.click();
+  const warning = page.getByRole("alertdialog", { name: "Add another copy?" });
+  await expect(warning).toContainText("Boots loyalty card");
+  await expect(warning).not.toContainText("6338");
+  await axe(page);
+  await warning.getByRole("button", { name: "Keep editing" }).press("Enter");
+  await expect(id).toHaveValue("633812345678");
+  await add.press("Enter");
+  await warning.getByRole("button", { name: "Add another", exact: true }).press("Enter");
+  await expect(form).toBeHidden();
+  await expect(
+    page.getByRole("button", { name: "Boots loyalty card, ends 5678", exact: true }),
+  ).toHaveCount(2);
+});
+
+test("opening a card or its barcode clears the Added message at once", async ({ page }) => {
+  await addCard(page, "Loyalty card", { Shop: "Corner", "Card number": "2023010" });
+  const notice = page.getByText("Added “Corner loyalty card”");
+  await expect(notice).toBeVisible();
+  await page.getByRole("button", { name: "Alice's passport", exact: true }).click();
+  await expect(notice).toHaveCount(0, { timeout: 2000 });
+  await page.keyboard.press("Escape");
+  await addCard(page, "Loyalty card", { Shop: "Park", "Card number": "3010291" });
+  const next = page.getByText("Added “Park loyalty card”");
+  await expect(next).toBeVisible();
+  await page.getByRole("button", { name: "Show the barcode for Park loyalty card" }).click();
+  await expect(next).toHaveCount(0, { timeout: 2000 });
+  await expect(page.getByRole("img", { name: "Barcode for 3010291" })).toBeVisible();
+});
+
+test("finds a boarding pass, a plane ticket and a license by everyday words", async ({ page }) => {
+  for (const [query, found] of [
+    ["boarding pass", "Flight to Lisbon"],
+    ["plane", "Flight to Lisbon"],
+    ["license", "Driving licence"],
+  ] as const) {
+    await searchFor(page, "Search your cards", query);
+    await expect(page.locator("[data-card]")).toHaveText([found]);
+    await page.getByRole("button", { name: "Clear search" }).click();
+  }
+});

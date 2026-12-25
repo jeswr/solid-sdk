@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import {
   type CredentialCheck,
@@ -18,7 +19,7 @@ import {
 } from "@jeswr/suite-ui";
 import { OnlineGate } from "@jeswr/suite-ui/sync";
 import { ArrowUpDown, ChevronRight, Plus, ScanBarcode, Star, TriangleAlert } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useDateFormat } from "@/lib/use-date-format";
 import { AppHeading } from "@/shell/app-frame";
 import { isShortcutLayerTarget } from "@/shell/lib/shortcuts";
@@ -178,14 +179,27 @@ export function WalletHome({ tellSidebar }: { tellSidebar?: (cards: SidebarCards
     undo();
     requestAnimationFrame(focusCard(item));
   };
+  const addedNotice = useRef<ReturnType<typeof toast.success>>(undefined);
+  const dismissAdded = useCallback(() => {
+    if (addedNotice.current === undefined) return;
+    toast.dismiss(addedNotice.current);
+    addedNotice.current = undefined;
+  }, []);
+  useEffect(() => {
+    if (selection.ref) dismissAdded();
+  }, [selection.ref, dismissAdded]);
+  useEffect(() => dismissAdded, [dismissAdded]);
   function added(all: WalletRecord[], open = true) {
     const item = all[0] as WalletRecord;
     if (open) arrived.current = item;
-    if (all.length > 1) return void toast.success(`Added ${all.length} cards`);
-    toast.success(`Added “${item.name}”`, {
-      duration: 8000,
-      action: { label: "Open", onClick: () => selection.open({ view: "card", card: item }) },
-    });
+    dismissAdded();
+    addedNotice.current =
+      all.length > 1
+        ? toast.success(`Added ${all.length} cards`)
+        : toast.success(`Added “${item.name}”`, {
+            duration: 8000,
+            action: { label: "Open", onClick: () => selection.open({ view: "card", card: item }) },
+          });
   }
   useEffect(() => {
     const latest = undoable.at(-1);

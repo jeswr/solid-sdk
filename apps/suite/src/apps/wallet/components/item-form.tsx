@@ -13,6 +13,14 @@ import {
   type WalletRecord,
 } from "@jeswr/solid-wallet";
 import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
   Button,
   Dialog,
   DialogContent,
@@ -34,6 +42,7 @@ import {
   type CardType,
   cardType,
   defaultName,
+  duplicateCard,
   ownTags,
   storedTags,
 } from "../lib/card-types";
@@ -394,6 +403,8 @@ function CardForm({
   const [asOpened] = useState(typed);
   useUnsaved(typed !== asOpened || !!file, onUnsaved);
   const [reading, setReading] = useState(false);
+  const [duplicate, setDuplicate] = useState<ReturnType<typeof duplicateCard>>();
+  const [invalid, setInvalid] = useState<{ field: string; text: string }>();
   const [error, setError] = useState("");
   const alert = useRef<HTMLParagraphElement>(null);
   const picture = useBlobUrl(file?.type.startsWith("image/") ? file : undefined);
@@ -408,6 +419,24 @@ function CardForm({
     setError(text);
     requestAnimationFrame(() => alert.current?.scrollIntoView({ block: "nearest" }));
   }
+  function askFor(field: string, text: string) {
+    setInvalid({ field, text });
+    requestAnimationFrame(() => {
+      const input = document.getElementById(`${prefix}-${field}`);
+      input?.focus({ preventScroll: true });
+      input?.scrollIntoView({ block: "center" });
+    });
+  }
+  const issue = (field: string) =>
+    invalid?.field === field && (
+      <p id={`${prefix}-issue`} role="alert">
+        {invalid.text}
+      </p>
+    );
+  const described = (field: string) =>
+    invalid?.field === field
+      ? ({ "aria-invalid": true, "aria-describedby": `${prefix}-issue` } as const)
+      : {};
   /** A boarding pass's code says what would otherwise be typed. What is there already stays. */
   function fromCode(found: string): boolean {
     const details = type.id === "ticket" ? boardingPassDetails(found, new Date()) : undefined;
@@ -435,17 +464,42 @@ function CardForm({
     setError("");
     setFile(next);
   }
-  async function submit() {
+  async function submit(confirmed: boolean) {
+    if (busy || reading) return;
     if (!online) throw new Error("You're offline. Reconnect, then save.");
+    if (
+      !signed &&
+      !name.trim() &&
+      !issuer.trim() &&
+      !identifier.trim() &&
+      !code &&
+      !file &&
+      !attached
+    )
+      return askFor("name", "Give the card a name or add a number, a photo or a code.");
     // A signed card's dates are what its issuer said, times included.
     const validFrom = signed ? item.validFrom : inputDate(from);
     const until = signed ? item.expires : inputDate(expires);
+    // A date input fills in 0027 for 27. An existing historical or signed date can stay.
+    if (!signed) {
+      for (const [field, date, old] of [
+        ["from", validFrom, item?.validFrom],
+        ["expires", until, item?.expires],
+      ] as const) {
+        if (date && date.getUTCFullYear() < 1900 && (!old || storedDay(old) !== storedDay(date)))
+          return askFor(field, "Enter a four-digit year from 1900 onwards, like 2027.");
+      }
+    }
     if (renew && !until)
       throw new Error("Enter the new expiry date, so Wallet can warn you before it runs out.");
     if (validFrom && until && validFrom > until)
       throw new Error("The expiry date is before the start date.");
     const problem = code !== (item?.code ?? "") ? await unfit(code) : undefined;
     if (problem) throw new Error(problem);
+    if (!item && !pass && !confirmed) {
+      const same = duplicateCard(snapshot.items, type, identifier, code);
+      if (same) return setDuplicate(same);
+    }
     const now = new Date();
     const data: CodedItem = {
       created: item?.created ?? now,
@@ -478,21 +532,25 @@ function CardForm({
       <Label htmlFor={`${prefix}-${key}`}>{label}</Label>
       <Input
         id={`${prefix}-${key}`}
+        {...described(key)}
         value={value}
         placeholder={placeholder}
         autoComplete="off"
         maxLength={1000}
         onChange={(event) => set(event.target.value)}
       />
+      {issue(key)}
     </div>
   );
   return (
     <form
       className="wallet-form"
+      onChange={() => setInvalid(undefined)}
       onSubmit={(event) => {
         event.preventDefault();
         setError("");
-        submit().catch((reason) => fail(message(reason)));
+        setInvalid(undefined);
+        submit(false).catch((reason) => fail(message(reason)));
       }}
     >
       {!signed && (
@@ -549,9 +607,11 @@ function CardForm({
               <Input
                 type="date"
                 id={`${prefix}-from`}
+                {...described("from")}
                 value={from}
                 onChange={(event) => setFrom(event.target.value)}
               />
+              {issue("from")}
             </div>
           )}
           <div>
@@ -559,10 +619,12 @@ function CardForm({
             <Input
               type="date"
               id={`${prefix}-expires`}
+              {...described("expires")}
               data-renew={renew || undefined}
               value={expires}
               onChange={(event) => setExpires(event.target.value)}
             />
+            {issue("expires")}
           </div>
           {type.years && (
             <fieldset className="wallet-quick">
@@ -690,6 +752,24 @@ function CardForm({
           {busy ? "Saving…" : item ? "Save changes" : "Add to wallet"}
         </Button>
       </div>
+      <AlertDialog open={!!duplicate} onOpenChange={(open) => !open && setDuplicate(undefined)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Add another copy?</AlertDialogTitle>
+            <AlertDialogDescription>
+              “{duplicate?.card.name}” in your wallet already has this {duplicate?.by}.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep editing</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => submit(true).catch((reason) => fail(message(reason)))}
+            >
+              Add another
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </form>
   );
 }

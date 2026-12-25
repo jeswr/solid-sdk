@@ -305,6 +305,23 @@ it("offers to open the card that was just added", async () => {
   await press("Open");
   expect(window.location.search).toBe("?card=two.ttl");
 });
+it("dismisses the add notice on opening a card without having to use its Open button", async () => {
+  state.repository.save = vi.fn(async () => passport);
+  await act(async () => root.render(<Page />));
+  await act(async () =>
+    window.history.pushState({ walletLayer: true }, "", "/wallet?view=new&type=passport"),
+  );
+  await fill("Name for this card", passport.name);
+  await press("Add to wallet");
+  const notice = `Added “${passport.name}”`;
+  await says(notice);
+  await vi.waitFor(() => expect(window.location.search).toBe(""));
+  await press(passport.name);
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(document.body.textContent).not.toContain(notice);
+  });
+});
 it("F2: wallet's undo runs before the shell's bubble listener, once, and skips handled events", async () => {
   await act(async () => root.render(<WalletHome />));
   await press(item.name);
@@ -407,6 +424,64 @@ it("holds a membership up as a barcode, and says when a number can't be one", as
   expect(dialog().querySelector("svg[role=img]")).toBeNull();
   expect(dialog().textContent).toContain("CAFÉ-1");
   expect(dialog().textContent).toContain("can't hold the character “É”");
+});
+it.each([
+  "membership",
+  "loyalty",
+  "passport",
+])("keeps a blank %s open with a way to put it right", async (kind) => {
+  const save = vi.spyOn(state, "save").mockResolvedValue(passport);
+  await act(async () => root.render(<ItemForm type={ofType(kind)} close={vi.fn()} />));
+  await fill("Name for this card", "   ");
+  await press("Add to wallet");
+  expect(save).not.toHaveBeenCalled();
+  expect(document.querySelector('[role="alert"]')?.textContent).toMatch(/name.*number/);
+  await vi.waitFor(() => expect(document.activeElement).toBe(field("Name for this card")));
+  await fill("Name for this card", "Bouldering");
+  await press("Add to wallet");
+  expect(savedCard(save).name).toBe("Bouldering");
+});
+it("asks about a two-digit year and keeps all the fields until it is corrected", async () => {
+  const save = vi.spyOn(state, "save").mockResolvedValue(passport);
+  await act(async () => root.render(<ItemForm type={ofType("passport")} close={vi.fn()} />));
+  await fill("Passport number", "ABC9");
+  await fill("Expires", "0027-02-28");
+  await press("Add to wallet");
+  expect(save).not.toHaveBeenCalled();
+  expect(document.querySelector('[role="alert"]')?.textContent).toMatch(/year.*1900/);
+  await vi.waitFor(() => expect(document.activeElement).toBe(field("Expires")));
+  await fill("Expires", "2027-02-28");
+  await fill("Valid from", "0026-02-28");
+  await press("Add to wallet");
+  expect(save).not.toHaveBeenCalled();
+  await vi.waitFor(() => expect(document.activeElement).toBe(field("Valid from")));
+  await fill("Valid from", "2026-02-28");
+  await press("Add to wallet");
+  expect(savedCard(save)).toMatchObject({ identifier: "ABC9", expires: new Date("2027-02-28") });
+});
+it("waits for agreement to add a duplicate and doesn't match an edited card to itself", async () => {
+  const existing = cardOf("loyal", {
+    name: "Boots",
+    kind: "loyalty-card",
+    identifier: "6338 1234 5678",
+  });
+  vi.mocked(state.repository.list).mockResolvedValue([existing]);
+  await state.refresh();
+  const save = vi.spyOn(state, "save").mockResolvedValue(existing);
+  await act(async () => root.render(<ItemForm type={ofType("loyalty")} close={vi.fn()} />));
+  await fill("Card number", "633812345678");
+  await press("Add to wallet");
+  expect(save).not.toHaveBeenCalled();
+  expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain("Boots");
+  await press("Keep editing");
+  expect(field("Card number").value).toBe("633812345678");
+  await press("Add to wallet");
+  await press("Add another");
+  expect(save).toHaveBeenCalledOnce();
+  await act(async () => root.render(<ItemForm key="edit" item={existing} close={vi.fn()} />));
+  await fill("Notes", "Kept");
+  await press("Save changes");
+  expect(savedCard(save).notes).toBe("Kept");
 });
 it("asks only what a kind needs, and keeps what was typed when the kind changes", async () => {
   const save = vi.spyOn(state, "save").mockResolvedValue({ ...passport });

@@ -86,10 +86,11 @@ it("keeps an uploaded attachment only after the pod saves its card, and can read
   await state.refresh();
   expect(await copy.files.read(first)).toBeUndefined();
   expect(repository.preview).toHaveBeenCalledTimes(1);
-  repository.list.mockResolvedValueOnce([card(first)]);
+  const sync = vi.spyOn(copy.files, "sync");
+  repository.list.mockResolvedValueOnce([card(`${first}-new`)]);
   await state.refresh();
   state.dispose();
-  await copy.files.sync();
+  await sync.mock.results[0]?.value;
   expect(repository.preview).toHaveBeenCalledTimes(1);
 });
 
