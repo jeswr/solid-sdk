@@ -24,7 +24,7 @@ import {
   Label,
   toast,
 } from "@jeswr/suite-ui";
-import { MoreHorizontal, SquarePen, X } from "lucide-react";
+import { CalendarClock, MoreHorizontal, SquarePen, X } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { askWhileSaving } from "../../../lib/ask-while-saving";
@@ -57,6 +57,7 @@ import {
   restoreConversation,
 } from "../lib/restore-conversation";
 import { whileSaving } from "../lib/while-saving";
+import { useRepeats } from "./repeat-question";
 import { QueryRows } from "./states";
 
 /** From this many letters on, a search looks in every message. */
@@ -106,6 +107,7 @@ export function ConversationList({
   useEffect(() => {
     if (listed.status === "ready") hidden.listed(listed.data.map(({ url }) => url));
   }, [listed, hidden]);
+  const repeating = new Set(useRepeats().map(({ conversation }) => conversation));
   const invalidate = useAgentInvalidate();
   const [typed, setWords] = useState(() => searchedFor(session));
   const setTyped = (words: string) => {
@@ -308,7 +310,12 @@ export function ConversationList({
                     aria-current={slug === current ? "page" : undefined}
                     data-unread={unread || undefined}
                   >
-                    <span className="agent-chat-title">{row.title}</span>
+                    <span className="agent-chat-title">
+                      {repeating.has(row.id) && (
+                        <CalendarClock size={14} role="img" aria-label="Repeats" />
+                      )}
+                      {row.title}
+                    </span>
                     <time dateTime={hit?.turn?.createdAt ?? row.updatedAt}>
                       {formatStamp(hit?.turn?.createdAt ?? row.updatedAt, now)}
                     </time>

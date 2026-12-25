@@ -10,6 +10,7 @@ import { mapBounded } from "./collections";
 import { NAME, nextTurnNumber, readTurn, restoreTurn } from "./conversation";
 import { renameConversation } from "./conversation-names";
 import { metadataNode } from "./paths";
+import { type Repeat, readRepeats, saveRepeat } from "./repeats";
 
 /** More than this is not held in memory for an Undo that is seldom used. */
 export const KEEP_TURNS = 1000;
@@ -21,6 +22,8 @@ export interface KeptConversation {
   files: readonly { url: string; blob: Blob }[];
   /** What its owner called it, if anything. */
   name: string | undefined;
+  /** The question in it that its owner has answered at a set time, if any. */
+  repeat: Repeat | undefined;
 }
 
 async function nameOf(client: AgentClient, conversation: string) {
@@ -52,9 +55,10 @@ export async function keepConversation(
 ): Promise<KeptConversation | undefined> {
   try {
     const folder = attachmentFolder(conversation);
-    const [members, name] = await Promise.all([
+    const [members, name, repeats] = await Promise.all([
       client.list(conversation),
       nameOf(client, conversation),
+      readRepeats(client),
     ]);
     if (members.some(({ container, url }) => container && url !== folder)) return undefined;
     const urls = members.filter(({ container }) => !container).map(({ url }) => url);
@@ -64,7 +68,8 @@ export async function keepConversation(
     const rows = await mapBounded(urls, (url) => readTurn(client, url));
     if (!rows.every(isLoaded)) return undefined;
     const turns = rows.map(({ record }) => record);
-    return { conversation, turns, files: await filesOf(client, folder, turns), name };
+    const repeat = repeats.find((one) => one.conversation === conversation);
+    return { conversation, turns, files: await filesOf(client, folder, turns), name, repeat };
   } catch {
     return undefined;
   }
@@ -80,7 +85,7 @@ const there = (error: unknown) => {
  */
 export async function restoreConversation(
   client: AgentClient,
-  { conversation, turns, files, name }: KeptConversation,
+  { conversation, turns, files, name, repeat }: KeptConversation,
   /** Messages that were saved while it was being deleted. */
   late: readonly ConversationTurn[] = [],
 ): Promise<void> {
@@ -94,6 +99,7 @@ export async function restoreConversation(
   if (newest) await restoreTurn(client, newest);
   await mapBounded(others, (turn) => restoreTurn(client, turn));
   if (name) await renameConversation(client, conversation, name);
+  if (repeat) await saveRepeat(client, repeat);
 }
 
 /** The conversations that are not shown, because they are on their way out of the pod. */

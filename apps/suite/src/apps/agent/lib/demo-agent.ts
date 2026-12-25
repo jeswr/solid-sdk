@@ -104,8 +104,11 @@ function startWork(session: PodSession, client: AgentClient, load: LoadRuntime):
       schedule(DEMO_REPLY_MS);
   });
   schedule(DEMO_FIRST_PASS_MS);
+  // The time of a repeating question comes without anything else changing.
+  const clock = setInterval(() => schedule(0), DEMO_HEARTBEAT_MS);
   return () => {
     active = false;
+    clearInterval(clock);
     clearTimeout(timer);
     unsubscribe();
   };

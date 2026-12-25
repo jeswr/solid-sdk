@@ -25,6 +25,7 @@ import { MessageFiles } from "./chat-files";
 import { ProposalCard } from "./chat-proposal";
 import { MessageText } from "./chat-text";
 import { type InlineMemoryState, MemoryInlineCard } from "./memories";
+import { RepeatQuestion } from "./repeat-question";
 
 /** Loaded when it is needed: it brings what writes to Tasks and Calendar. */
 const AdditionCard = dynamic(() => import("./chat-addition").then((module) => module.AdditionCard));
@@ -262,6 +263,7 @@ export function Thread({
                           <Pencil size={14} aria-hidden="true" />
                         </IconButton>
                       )}
+                      {turn.role === "owner" && <RepeatQuestion turn={turn} />}
                       {turn.text.trim() && (
                         <IconButton
                           variant="ghost"

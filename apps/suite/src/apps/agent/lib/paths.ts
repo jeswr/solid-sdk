@@ -77,6 +77,7 @@ export function agentPaths(workspace: string) {
     conversations: at("conversations/"),
     /** What the owner calls each conversation. */
     conversationNames: at("conversations/names.ttl"),
+    conversationRepeats: at("conversations/repeats.ttl"),
     proposals: at("proposals/"),
     approvals: at("approvals/"),
     mandates: at("mandates/"),

@@ -97,6 +97,7 @@ import { ConversationList } from "./chat-list";
 import { Thread, type ThreadRequests } from "./chat-thread";
 import { useMemoryDecisions } from "./memories";
 import { redrawPicture } from "./redraw-picture";
+import { RepeatStrip } from "./repeat-question";
 import { SetupSteps } from "./setup-steps";
 import { useDaemonStatus } from "./status-pill";
 import { useFileDrop } from "./use-file-drop";
@@ -727,30 +728,33 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
             </Button>
           </div>
         ) : started ? (
-          <Thread
-            key={threadKey}
-            turns={turns}
-            pending={unsent}
-            requests={{ ...requests, memories, busy: deciding || remember.busy }}
-            session={session}
-            client={client}
-            now={now}
-            at={params.get("at") ?? undefined}
-            waiting={expecting !== undefined}
-            progress={doing}
-            notice={notice}
-            retry={(turn) => {
-              work.set((current) => ({
-                pending: current.pending.map((row) =>
-                  row.key === turn.key ? { ...row, failed: false } : row,
-                ),
-              }));
-              void save(turn);
-            }}
-            discard={discard}
-            again={again}
-            ask={send}
-          />
+          <>
+            {id && <RepeatStrip conversation={`${client.paths.conversations}${id}/`} />}
+            <Thread
+              key={threadKey}
+              turns={turns}
+              pending={unsent}
+              requests={{ ...requests, memories, busy: deciding || remember.busy }}
+              session={session}
+              client={client}
+              now={now}
+              at={params.get("at") ?? undefined}
+              waiting={expecting !== undefined}
+              progress={doing}
+              notice={notice}
+              retry={(turn) => {
+                work.set((current) => ({
+                  pending: current.pending.map((row) =>
+                    row.key === turn.key ? { ...row, failed: false } : row,
+                  ),
+                }));
+                void save(turn);
+              }}
+              discard={discard}
+              again={again}
+              ask={send}
+            />
+          </>
         ) : (
           <div className="agent-chat-scroller agent-chat-welcome">
             <h3>What can I help with?</h3>
