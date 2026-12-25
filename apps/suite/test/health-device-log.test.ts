@@ -67,6 +67,39 @@ it("counts distinct unsent entries at sign-out, scopes by account and storage an
   allowDeviceWrites(account);
   expect(() => keepEntry({ ...account, active: () => false }, reading)).toThrow("Signed out");
 });
+it("only allows a pulse alongside a pressure and preserves all three numbers", () => {
+  const parts = [...reading.parts, { kind: "heartRate", value: 78 } as const];
+  expect(() =>
+    keepEntry(account, { ...reading, parts: [...reading.parts, { kind: "weight", value: 78 }] }),
+  ).toThrow();
+  expect(localStorage.length).toBe(0);
+  keepEntry(account, { ...reading, parts });
+  expect(waiting(account)).toEqual({ entries: [{ ...reading, parts }], unreadable: false });
+});
+it("requires a copy to be readable before telling the person it was kept", () => {
+  const silent = vi.spyOn(window.Storage.prototype, "setItem").mockImplementationOnce(() => {});
+  try {
+    expect(() => keepEntry(account, reading)).toThrow("Storage unavailable");
+    expect(waiting(account)).toEqual({ entries: [], unreadable: false });
+  } finally {
+    silent.mockRestore();
+  }
+});
+it("flags an entry that disappears between listing and reading, and tries the next one", () => {
+  keepEntry(account, reading);
+  const another = { ...reading, id: crypto.randomUUID() };
+  keepEntry(account, another);
+  const missing = vi.spyOn(window.Storage.prototype, "getItem").mockReturnValueOnce(null);
+  try {
+    const { entries, unreadable } = waiting(account);
+    expect(unreadable).toBe(true);
+    expect(entries).toHaveLength(1);
+    expect([reading, another]).toContainEqual(entries[0]);
+    expect(waiting(account).entries).toHaveLength(2);
+  } finally {
+    missing.mockRestore();
+  }
+});
 it("refuses a forged target or an unreadable local entry and keeps the original for recovery", () => {
   keepEntry(account, reading);
   const key = localStorage.key(0) as string;

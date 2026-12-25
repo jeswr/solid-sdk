@@ -118,6 +118,16 @@ it("counts unpacked bytes even when a route claims to fit", async () => {
 it("rejects a ZIP64 directory count", async () => {
   await expect(opened(damage(archive({}), END, 10, 0xffff, 2))).rejects.toThrow("too large");
 });
+it.each([1, 3])("rejects a two-file ZIP that claims to have %i entries", async (count) => {
+  const bytes = archive({ [`apple${routePath}`]: text(GPX) });
+  damage(bytes, END, 8, count, 2);
+  damage(bytes, END, 10, count, 2);
+  await expect(opened(bytes)).rejects.toThrow("Couldn't read");
+});
+it("rejects a split ZIP or a directory overlapping the end record before offering routes", async () => {
+  await expect(opened(damage(archive({}), END, 4, 1, 2))).rejects.toThrow("Couldn't read");
+  await expect(opened(damage(archive({}), END, 16, 0x7fffffff))).rejects.toThrow("Couldn't read");
+});
 
 it("reads export.xml in bounded chunks", async () => {
   const chunks = await Array.fromAsync(exportChunks(new File([XML], "export.xml")));
