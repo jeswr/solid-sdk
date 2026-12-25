@@ -150,6 +150,8 @@ test("creates, saves, reloads and formats a document accessibly", async ({ page 
   await expect(page.getByRole("link", { name: "Editor test plan", exact: true })).toHaveCount(0, {
     timeout: 15_000,
   });
+  // The message that it is being deleted has an Undo too, until it has faded out.
+  await expect(page.getByText("Deleting “Editor test plan”…", { exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(page.getByRole("link", { name: "Editor test plan", exact: true })).toBeVisible({
     timeout: 15_000,
