@@ -24,7 +24,7 @@ vi.mock("../src/lib/chat-blocked", async (original) => ({
 }));
 
 const inbox = vi.hoisted(() => ({ changed: new Set<() => void>() }));
-vi.mock("../src/lib/shared/inbox-setup", () => ({
+vi.mock("../src/lib/shared/inbox-change", () => ({
   onInboxChange: (listener: () => void) => {
     inbox.changed.add(listener);
     return () => inbox.changed.delete(listener);

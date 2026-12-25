@@ -25,7 +25,7 @@ import {
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { type AccountIdSet, createAccountIdSet } from "@/lib/account-id-set";
 import type { PodSession } from "@/lib/session/pod-session";
-import { onInboxChange } from "@/lib/shared/inbox-setup";
+import { onInboxChange } from "@/lib/shared/inbox-change";
 import { sharedInboxStore } from "@/lib/shared/inbox-store";
 import { useSuiteEnvironment } from "@/shell/environment";
 import { type AskedItem, askedCompanions, readAskedItem } from "@/shell/share/asked-item";

@@ -2,8 +2,8 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import type { PodSession } from "@/lib/session/types";
+import { onInboxChange } from "@/lib/shared/inbox-change";
 import { InboxOffer, useInboxMissing } from "@/lib/shared/inbox-offer";
-import { onInboxChange } from "@/lib/shared/inbox-setup";
 import { sharedInboxStore } from "@/lib/shared/inbox-store";
 
 /** Whether other people's apps can leave this account a notice, such as an owner's answer. */

@@ -29,13 +29,8 @@ import {
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
-import {
-  canHaveInbox,
-  type InboxSetupError,
-  inboxState,
-  onInboxChange,
-  setUpInbox,
-} from "@/lib/shared/inbox-setup";
+import { canHaveInbox, onInboxChange } from "@/lib/shared/inbox-change";
+import { type InboxSetupError, inboxState, setUpInbox } from "@/lib/shared/inbox-setup";
 import { AppHeading } from "@/shell/app-frame";
 import { permissionDate } from "../../lib/permissions/view";
 import { requestedDurationText } from "../../lib/requests/duration";
