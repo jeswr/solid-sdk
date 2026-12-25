@@ -27,7 +27,7 @@ export async function unsentMessage(
   const people = (list: readonly string[]) => list.map((email) => ({ email }));
   const attachments = await Promise.all(
     files.map(async (file) => {
-      const type = file.type.replace(/;.*/s, "").trim();
+      const type = file.type.slice(0, `${file.type};`.indexOf(";")).trim();
       return {
         filename: fileName(file.name),
         // Text would have to have its line ends changed; as plain bytes a file stays what it is.
