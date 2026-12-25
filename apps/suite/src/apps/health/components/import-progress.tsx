@@ -106,7 +106,16 @@ export function ImportProgressBar({
       <p role="status" aria-label="Import progress" className="sr-only">
         {cancelling ? "Cancelling…" : announced}
       </p>
-      <Button ref={cancel} size="sm" variant="outline" onClick={onCancel}>
+      <Button
+        ref={cancel}
+        size="sm"
+        variant="outline"
+        onClick={onCancel}
+        // It takes the focus from Import: Enter held a moment too long there is no Cancel.
+        onKeyDown={(event) => {
+          if (event.repeat) event.preventDefault();
+        }}
+      >
         {cancelling ? "Cancelling…" : "Cancel"}
       </Button>
     </div>

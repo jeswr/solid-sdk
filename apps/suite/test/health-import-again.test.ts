@@ -8,8 +8,9 @@ import { PodSource } from "../src/apps/ask/lib/items/source";
 import {
   type ImportProgress,
   importHealth,
-  MOST_HEART_RATES,
+  MOST_HEART_RATES_A_DAY,
   MOST_IN_A_MONTH,
+  MOST_STEPS,
   nothingSaved,
   type SavedMonth,
   saveImported,
@@ -307,7 +308,7 @@ describe("undoing an import", () => {
     const heart = (id: number): Measurement => ({
       ...steps(60, `h${id}`),
       kind: "heartRate",
-      at: new Date(Date.UTC(2026, 10, 3) + id * 60_000),
+      at: new Date(Date.UTC(2026, 10, 3) + id * 25 * 60_000),
     });
     await save(store, [steps(500, "mine")]);
     const before = new Set((await quads(NOVEMBER)).map(String));
@@ -374,7 +375,7 @@ it("never fills a month beyond what Health can open again", async () => {
   const { store } = setup();
   const full = emptyHealthDocument();
   vi.spyOn(full, "observations", "get").mockReturnValue(
-    Array.from({ length: MOST_IN_A_MONTH - 1 }) as never,
+    Array.from({ length: MOST_IN_A_MONTH - 1 }, () => full.observation(NOVEMBER)) as never,
   );
   const read = vi.fn(async () => ({ document: full, etag: '"1"', url: NOVEMBER }));
   const write = vi.fn();
@@ -392,7 +393,7 @@ it("never fills a month beyond what Health can open again", async () => {
   ]);
   expect([pair.added.length, pair.tooMany.length]).toEqual([0, 2]);
 });
-describe("a month with more heart rates than fit", () => {
+describe("a month with more readings than fit", () => {
   const rate = (id: number, every = 4): Measurement => ({
     iri: `${BASE}import#csv-r${id}`,
     kind: "heartRate",
@@ -408,39 +409,42 @@ describe("a month with more heart rates than fit", () => {
     const write = vi.fn();
     return { month, write, store: { ...store, read, write } as unknown as typeof store };
   };
-  // Heart rate came first in the file and took all 10,000, so there were no steps and no sleep.
-  it("still has room for steps, and keeps heart rates from all of the month", async () => {
+  // Heart rate came first in the file and took the whole month, so there were no steps and no
+  // sleep. With a limit for the month it was still so when they came in a later batch.
+  it("still has room for steps and sleep, and keeps heart rates from all of each day", async () => {
     const { store, month, write } = inMemory();
-    const rates = Array.from({ length: 10_500 }, (_, id) => rate(id));
-    const all = [...rates, steps(4000), { ...steps(28_800, "night"), kind: "sleep" as const }];
-    const first = await save(store, all);
-    const saved = first.added.filter(({ kind }) => kind === "heartRate");
-    expect(saved).toHaveLength(MOST_HEART_RATES);
-    expect(first.added).toHaveLength(MOST_HEART_RATES + 2);
-    expect(first.tooMany).toHaveLength(2500);
-    // The month ended where the room did, on the 28th.
-    const times = saved.map(({ at }) => at.getTime());
-    expect(times[0]).toBe(rates[0]?.at.getTime());
+    // Four hundred a day, for three days and the morning of the fourth.
+    const rates = Array.from({ length: 1400 }, (_, id) => rate(id, 3.6));
+    const walked = Array.from({ length: MOST_STEPS + 3 }, (_, id) => ({
+      ...steps(10, `s${id}`),
+      at: new Date(Date.UTC(2026, 10, 1) + id * 60_000),
+    }));
+    const night = { ...steps(28_800, "night"), kind: "sleep" as const };
+    const first = await save(store, rates);
+    expect(first.added).toHaveLength(4 * MOST_HEART_RATES_A_DAY);
+    expect(first.tooMany).toHaveLength(1400 - 4 * MOST_HEART_RATES_A_DAY);
+    const times = first.added.map(({ at }) => at.getTime());
     const gaps = times.slice(1).map((time, index) => time - (times[index] as number));
-    expect(Math.max(...gaps)).toBeLessThanOrEqual(8 * 60_000);
-    expect((rates.at(-1)?.at.getTime() ?? 0) - (times.at(-1) ?? 0)).toBeLessThanOrEqual(480_000);
+    // Two and a half times fewer: none is more than three places from the next.
+    expect(Math.max(...gaps)).toBeLessThanOrEqual(3 * 3.6 * 60_000);
+    const later = await save(store, walked);
+    expect([later.added.length, later.tooMany.length]).toEqual([MOST_STEPS, 3]);
+    expect((await save(store, [night])).added).toHaveLength(1);
 
     // The same file again adds none of those left out, nor in the place of a deleted one.
     write.mockClear();
-    const { iri } = saved[5] as Measurement;
+    const { iri } = first.added[5] as Measurement;
     month.document = withoutReadings(month.document, [iri]);
     markDeleted(month.document, iri);
-    const again = await save(store, all);
-    expect([again.added.length, again.known.length]).toEqual([0, MOST_HEART_RATES + 1]);
+    const again = await save(store, [...rates, ...walked, night]);
+    expect(again.added).toEqual([]);
     expect(again.leftOut.map((entry) => entry.iri)).toEqual([iri]);
-    expect(again.tooMany.map((entry) => entry.iri)).toEqual(
-      first.tooMany.map((entry) => entry.iri),
-    );
+    expect(again.tooMany).toHaveLength(first.tooMany.length + 3);
     expect(write).not.toHaveBeenCalled();
-    // And another batch has none either, but other kinds do.
-    const more = await save(store, [rate(20_000, 2), saved[5] as Measurement, steps(1, "more")]);
-    expect(more.tooMany.map(({ kind }) => kind)).toEqual(["heartRate"]);
-    expect(more.added.map(({ kind }) => kind)).toEqual(["steps"]);
+    // A newer file goes on where that one stopped: the rest of the fourth day is full, the fifth
+    // is new.
+    const newer = Array.from({ length: 400 }, (_, id) => rate(1600 + id, 3.6));
+    expect((await save(store, newer)).added).toHaveLength(MOST_HEART_RATES_A_DAY);
   }, 60_000);
   it("leaves heart rate what the other kinds don't need", async () => {
     const { store, month } = inMemory();

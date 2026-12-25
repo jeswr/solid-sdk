@@ -151,13 +151,19 @@ const AT_ONCE = 200;
  * How many readings a month can hold from files. Health reads a month's document whole and never
  * one over 16 MiB, so a month with more could not be opened again.
  */
-export const MOST_IN_A_MONTH = 10_000;
+export const MOST_IN_A_MONTH = 12_000;
 /**
- * How many of those can be heart rates. A watch adds one every few minutes, and in a workout every
- * few seconds, so without a limit of their own they would leave no room for steps and sleep.
+ * How many heart rates a day of it can hold. A watch adds one every few minutes, and in a workout
+ * every few seconds, so without a limit they would leave no room for steps and sleep. By the day,
+ * a newer export still adds the days that weren't over in the last one.
  */
-export const MOST_HEART_RATES = 8000;
-const isHeartRate = ({ kind }: Measurement) => kind === "heartRate";
+export const MOST_HEART_RATES_A_DAY = 150;
+/** How many step counts a month can hold. More would leave no room for sleep and the rest. */
+export const MOST_STEPS = 6000;
+const STEPS = "steps";
+/** What a reading takes its room from: the month's steps, or the heart rates of its day. */
+const shareOf = ({ kind, at }: Pick<Measurement, "kind" | "at">) =>
+  kind === STEPS ? STEPS : at.toISOString().slice(0, 10);
 /** So many of the items as fit, taken from all along the list. */
 const spread = <T>(items: readonly T[], most: number): T[] =>
   items.length <= most
@@ -261,39 +267,61 @@ export async function saveImported(
           saved.updated.push({ from: there, to });
         }
       };
-      const others = group.filter((sample) => !isHeartRate(sample));
+      const others = group.filter(({ kind }) => kind !== STEPS && kind !== "heartRate");
+      // Steps before heart rates, for what room there is.
+      const limited = [
+        ...group.filter(({ kind }) => kind === STEPS),
+        ...group.filter(({ kind }) => kind === "heartRate"),
+      ];
+      // Counted by address first, so that each kind keeps to its own share whichever comes first
+      // in the file, or in an earlier batch of it.
+      const fresh = new Map<string, Measurement>();
+      const shares = new Map<string, number>();
+      const count = (reading: Pick<Measurement, "kind" | "at">) => {
+        const share = shareOf(reading);
+        shares.set(share, (shares.get(share) ?? 0) + 1);
+      };
+      const gone = new Map<string, Measurement>();
+      for (const sample of limited) {
+        await breathe();
+        const iri = addressOf(sample);
+        if (!mentions(document, iri)) fresh.set(iri, sample);
+        // One that was deleted or moved keeps its place. Else the next import would fill that with
+        // one of those there was no room for.
+        else if (!storedReading(document, { iri, kind: sample.kind })) gone.set(iri, sample);
+      }
+      for (const sample of gone.values()) count(sample);
+      if (fresh.size)
+        for (const observation of document.observations) {
+          await breathe();
+          for (const kind of ["heartRate", "steps"] as const) {
+            const stored = measurementOf(document, observation, kind, EVER, () => {});
+            if (stored) count(stored);
+          }
+        }
+      const chosen = new Set<string>();
+      const waiting = new Map<string, [string, Measurement][]>();
+      for (const entry of fresh) {
+        const share = shareOf(entry[1]);
+        waiting.set(share, [...(waiting.get(share) ?? []), entry]);
+      }
+      for (const [share, entries] of waiting) {
+        const most = share === STEPS ? MOST_STEPS : MOST_HEART_RATES_A_DAY;
+        const inOrder = entries.sort(([, a], [, b]) => a.at.getTime() - b.at.getTime());
+        const fits = Math.max(most - (shares.get(share) ?? 0), 0);
+        // The first heart rates alone would leave the end of the day blank.
+        const kept = share === STEPS ? inOrder.slice(0, fits) : spread(inOrder, fits);
+        for (const [iri] of kept) chosen.add(iri);
+      }
       for (const [index, sample] of others.entries()) {
         await breathe();
         // Half a blood pressure reading is none, so a month without room for both is full.
         if (room === 1 && isPair(sample, others[index + 1])) room = 0;
         save(sample, room > 0);
       }
-      const rates = group.filter(isHeartRate);
-      if (rates.length) {
-        const fresh = new Map<string, number>();
-        const gone = new Set<string>();
-        for (const rate of rates) {
-          await breathe();
-          const iri = addressOf(rate);
-          if (!mentions(document, iri)) fresh.set(iri, rate.at.getTime());
-          // One that was deleted or moved keeps its place. Else the next import would fill that
-          // with one of those there was no room for.
-          else if (!storedReading(document, { iri, kind: rate.kind })) gone.add(iri);
-        }
-        let taken = gone.size;
-        if (fresh.size)
-          for (const observation of document.observations) {
-            await breathe();
-            if (measurementOf(document, observation, "heartRate", EVER, () => {})) taken++;
-          }
-        const inOrder = [...fresh].sort(([, a], [, b]) => a - b).map(([iri]) => iri);
-        const fits = Math.min(room, MOST_HEART_RATES - taken);
-        // The first ones would leave the end of the month blank.
-        const chosen = new Set(spread(inOrder, Math.max(fits, 0)));
-        for (const rate of rates) {
-          await breathe();
-          save(rate, chosen.has(addressOf(rate)));
-        }
+      for (const sample of limited) {
+        await breathe();
+        save(sample, room > 0 && chosen.has(addressOf(sample)));
       }
       signal?.throwIfAborted();
       onTry(saved);

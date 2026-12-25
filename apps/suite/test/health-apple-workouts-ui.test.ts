@@ -289,7 +289,7 @@ it("names the kinds that a month had no room for", async () => {
     }),
   );
   expect(host.textContent).toBe(
-    "12 step, 2,500 heart rate and 2 blood pressure readings not saved. A month in Health holds up to 10,000 readings, of which up to 8,000 heart rate.",
+    "12 step, 2,500 heart rate and 2 blood pressure readings not saved. A month in Health holds up to 12,000 readings, with up to 6,000 step counts and 150 heart rates a day.",
   );
   await unmount();
   const one = await mount(h(ImportOutcome, { known: 0, leftOut: 0, tooMany: { sleep: 1 } }));

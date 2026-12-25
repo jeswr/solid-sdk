@@ -1,6 +1,11 @@
 // AUTHORED-BY Claude Opus 5.6
 import { MOST_IN_A_YEAR } from "../lib/data/apple-workouts";
-import { MOST_HEART_RATES, MOST_IN_A_MONTH, type WorkoutProgress } from "../lib/data/import";
+import {
+  MOST_HEART_RATES_A_DAY,
+  MOST_IN_A_MONTH,
+  MOST_STEPS,
+  type WorkoutProgress,
+} from "../lib/data/import";
 import { CATALOGUE } from "../lib/data/metrics";
 import type { MetricKind } from "../lib/model";
 
@@ -42,8 +47,8 @@ export function ImportOutcome({
       {Object.values(tooMany).some(Boolean) && (
         <p>
           {kindsText(tooMany)} not saved. A month in Health holds up to{" "}
-          {MOST_IN_A_MONTH.toLocaleString()} readings, of which up to{" "}
-          {MOST_HEART_RATES.toLocaleString()} heart rate.
+          {MOST_IN_A_MONTH.toLocaleString()} readings, with up to {MOST_STEPS.toLocaleString()} step
+          counts and {MOST_HEART_RATES_A_DAY} heart rates a day.
         </p>
       )}
     </>
