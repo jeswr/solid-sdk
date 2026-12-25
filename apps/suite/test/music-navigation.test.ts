@@ -17,7 +17,10 @@ vi.mock("@/lib/session/pod-session", () => ({
     session: { webId: "https://pod.test/#me", storageUrl: "https://pod.test/" },
   }),
 }));
-vi.mock("next/navigation", () => ({ usePathname: () => "/music" }));
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/music",
+  useRouter: () => ({ push: () => {} }),
+}));
 vi.mock("../src/apps/music/components/playlist-dialogs", () => ({ CreatePlaylist: () => null }));
 vi.mock("../src/apps/music/state/music-context", () => ({
   MusicProvider: ({ children }: { children: ReactNode }) => children,

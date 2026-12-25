@@ -34,7 +34,7 @@ import {
   TermWrapper,
 } from "@rdfjs/wrapper";
 import { DataFactory, Parser, Store, Writer } from "n3";
-import { assetOf, assetStream, storedSize } from "./assets";
+import { assetOf, assetStream, storedBody, storedSize } from "./assets";
 
 const LDP = "http://www.w3.org/ns/ldp#";
 const POSIX = "http://www.w3.org/ns/posix/stat#";
@@ -472,7 +472,7 @@ export function createDemoPod(options: DemoPodOptions): DemoPod {
     if (reservedDescriptionPath(url)) return respond(409);
     // All asynchronous body work precedes the precondition and mutation. No
     // await is allowed in the critical section below (including notifications).
-    const body = await bodyBytes(init.body);
+    const body = await storedBody(await bodyBytes(init.body));
     if (preconditionFails(url, headers)) return respond(412);
     // A path through an existing file cannot become a container.
     for (let parent = parentOf(url); parent; parent = parentOf(parent)) {
