@@ -4,8 +4,76 @@ import { expect, it } from "vitest";
 import { executeMigration, finalizePlan, planMigration } from "../../src/engine/index.js";
 import { reasons } from "../../src/engine/places.js";
 import { serialize } from "../../src/engine/rdf.js";
+import type { MoveRow } from "../../src/engine/record.js";
 import { acl, grant, pods, policy, resolve, stranger } from "./helpers.js";
 import { RdfNode } from "./rdf-node.js";
+
+it.each([
+  "copy",
+  "old rules",
+  "new child",
+] as const)("checks a change to the %s while saving the sharing receipt before opening anything", async (change) => {
+  const { source, target } = await pods("acp", "wac");
+  const path = change === "new child" ? "folder/" : "file";
+  const from = source.root + path,
+    to = target.root + path;
+  source.store(from, path.endsWith("/") ? "" : "public");
+  source.setAcl(
+    from,
+    await acl(
+      source,
+      from,
+      policy(grant(undefined, { appliesTo: path.endsWith("/") ? "both" : "resource" })),
+    ),
+  );
+  const privateRules = await acl(source, from);
+  const protectedFile = change === "new child" ? `${to}secret` : to;
+  let changed = false;
+  const leaks: string[] = [];
+  target.afterWrite = async (url) => {
+    if (changed && (await target.permissions(protectedFile)).has("read")) leaks.push(url);
+  };
+  const sides = {
+    source: source.side(),
+    target: target.side(),
+    journal: {
+      previous: new Map(),
+      async put(row: MoveRow) {
+        if (row.targetUrl !== to || row.stage !== "sharing") return;
+        changed = true;
+        if (change === "old rules") source.setAcl(from, privateRules);
+        else target.store(protectedFile, "this is private");
+      },
+    },
+  };
+  const plan = await planMigration(sides);
+  const result = await executeMigration(finalizePlan(plan, resolve(plan)), sides);
+  expect(changed).toBe(true);
+  expect(leaks).toEqual([]);
+  expect(await target.permissions(protectedFile)).toEqual(new Set());
+  if (change === "new child") expect(result.stillPrivate).toEqual([to]);
+  else expect(result.verified).toBe(false);
+});
+
+it("does not claim a disappeared file is still there and private", async () => {
+  const { source, target } = await pods("acp", "wac");
+  const from = `${source.root}a`,
+    to = `${target.root}a`;
+  source.store(from, "mine");
+  source.denied.set(`GET ${source.acl(from)}`, 403);
+  const sides = { source: source.side(), target: target.side() };
+  const plan = await planMigration(sides);
+  const result = await executeMigration(finalizePlan(plan, resolve(plan)), {
+    ...sides,
+    onProgress: ({ phase, current }) => {
+      if (phase === "verify" && current === to) target.data.delete(to);
+    },
+  });
+  expect(target.data.has(to)).toBe(false);
+  expect(result.stillPrivate).toBeUndefined();
+  expect(result.verified).toBe(false);
+  expect(result.failed[0]?.url).toBe(to);
+});
 
 it.each([
   "edited",

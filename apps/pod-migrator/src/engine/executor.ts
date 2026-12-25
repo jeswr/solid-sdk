@@ -326,8 +326,8 @@ export async function executeMigration(
     policy: EffectivePolicy,
     mergeDocument?: AccessDocument,
     locking = false,
-    recheck?: () => Promise<void>,
-  ): Promise<void> {
+    recheck?: () => Promise<boolean>,
+  ): Promise<boolean> {
     const acl = aclUrls.get(url);
     if (!acl) throw new TypeError("Target has no discoverable ACL link");
     // Rediscover after every creation and immediately before each ACL PUT.
@@ -359,6 +359,10 @@ export async function executeMigration(
       etag = document.etag ?? undefined;
     }
     if (document && !strongTag(etag)) throw new TypeError("Safe access writes require an ETag");
+    // Journal writes, link discovery and access reads can all take time.
+    // Validate the contents and the old rules after those waits.
+    if (recheck && !(await recheck())) return false;
+    checkCancel();
     const response = await writeAccess(
       state.target,
       url,
@@ -371,7 +375,8 @@ export async function executeMigration(
         beforeRetry: async () => {
           checkCancel();
           await rediscover(acl);
-          await recheck?.();
+          if (recheck && !(await recheck())) throw new TypeError("Folder changed before sharing");
+          checkCancel();
         },
       },
       mergeDocument,
@@ -382,6 +387,7 @@ export async function executeMigration(
     result.aclWritten.push(acl);
     written.set(url, policy);
     log("info", `Wrote access controls for ${url}`);
+    return true;
   }
   async function lock(entry: (typeof active)[number], etag?: string) {
     const url = entry.state.resource.targetUrl;
@@ -947,17 +953,15 @@ export async function executeMigration(
         }
         return true;
       };
-      if (!(await stillSafe())) return;
       await record(entry, "sharing");
-      await writeAcl(
+      const shared = await writeAcl(
         current,
         policy,
         entry.decision === "merge" ? entry.state.targetDocument : undefined,
         false,
-        async () => {
-          if (!(await stillSafe())) throw new TypeError("Folder changed before sharing");
-        },
+        stillSafe,
       );
+      if (!shared) return;
       waiting.delete(current);
       await record(entry, "shared");
       progress("grant", index + 1, grants.length, current);
@@ -1006,11 +1010,20 @@ export async function executeMigration(
       progress("verify", index + 1, checked.length, current);
     }
     if (stillPrivate.size) {
+      for (const entry of resources) {
+        const { targetUrl, kind } = entry.state.resource;
+        if (
+          kind === "resource"
+            ? !copies.has(targetUrl)
+            : !entry.state.exists && !written.has(targetUrl)
+        )
+          stillPrivate.delete(targetUrl);
+      }
       const docs = await currentDocuments(state.target, [...stillPrivate], state.targetSystem);
       const owner = ownerPolicy(state.target.ownerWebId);
       const confirmed = [];
       for (const url of stillPrivate) {
-        if (!(await state.target.http.head(url, { signal: opts.signal })).ok) continue;
+        requireOk(await state.target.http.head(url, { signal: opts.signal }), url);
         const actual = effectivePolicy(state.targetSystem, url, state.target.root, docs);
         if (policiesEqual(owner, actual)) {
           confirmed.push(url);
