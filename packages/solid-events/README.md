@@ -302,7 +302,10 @@ do not affect either current tally. Historical reply files may
 contain plaintext keys; readers never use those keys to authenticate anyone. Capacity is advisory.
 
 Replies are created by POST to `rsvps/` with a Slug hint and the server's scoped Location is used
-as the receipt URL. The subject is generated independently of the final document name. No guest
+as the receipt URL. The default hint puts the submission time in milliseconds before a random UUID.
+This keeps quick changes from one device in order when a server honours Slug and reports the same
+`Last-Modified` second for both. A server that chooses its own name still breaks ties by URL.
+The subject is generated independently of the final document name. No guest
 child Write or inherited Append is needed. `readReplies` returns `{ replies, invalid, missed, total, nextOffset, listingLimited, members }`: individual
 malformed, unrelated or over-64-KiB resources increment `invalid`, and files that couldn't be fetched (no answer, or a
 server error) increment `missed`, since each may hold somebody's latest answer; container denial

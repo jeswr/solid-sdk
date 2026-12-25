@@ -20,6 +20,8 @@ import {
   RSVP_RESPONSE,
   readInvitation,
   readReplies,
+  repliesOn,
+  summariseRsvps,
   validateEvent,
 } from "../src/index.js";
 import { eventData, harness, OWNER, ownerGrant, ROOT, session } from "./harness.js";
@@ -716,6 +718,50 @@ it("requires exactly one typed reply, ignoring unrelated subjects that end in #i
     expect(parse).not.toHaveBeenCalledWith("urn:unrelated", expect.anything());
   } finally {
     parse.mockRestore();
+  }
+});
+it("keeps the newer date-specific answer when CSS timestamps two POSTs in the same second", async () => {
+  const event = { ...eventData(), url: `${ROOT}events/e/index.ttl`, etag: null };
+  const clock = new Date("2026-11-11T12:00:00.051Z");
+  const day = "2027-02-01";
+  const answer = {
+    agent: OWNER,
+    event: entities.Event.subject(event.url),
+    response: RSVP_RESPONSE.yes,
+    additionalGuests: 0,
+    repliedAt: clock,
+  };
+  const post: typeof fetch = async (_, init) =>
+    new Response(null, {
+      status: 201,
+      headers: {
+        location: new Headers(init?.headers).get("slug") as string,
+        "last-modified": clock.toUTCString(),
+      },
+    });
+  const random = vi
+    .spyOn(crypto, "randomUUID")
+    .mockReturnValueOnce("ffffffff-ffff-4fff-8fff-ffffffffffff")
+    .mockReturnValueOnce("00000000-0000-4000-8000-000000000000");
+  const time = vi.spyOn(Date, "now").mockReturnValue(+clock);
+  try {
+    const all = await appendRsvp(post, event, answer);
+    time.mockReturnValue(+clock + 14);
+    const one = await appendRsvp(post, event, {
+      ...answer,
+      response: RSVP_RESPONSE.no,
+      onDate: dayDate(day),
+      repliedAt: new Date(Date.now()),
+    });
+    expect(one.receivedAt).toEqual(all.receivedAt);
+    for (const replies of [
+      [one, all],
+      [all, one],
+    ])
+      expect(summariseRsvps(repliesOn(replies, day), event, clock).unverified).toEqual([one]);
+  } finally {
+    time.mockRestore();
+    random.mockRestore();
   }
 });
 it("retains valid POST server times and ignores malformed ones", async () => {

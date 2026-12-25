@@ -470,7 +470,9 @@ export async function appendRsvp(
   fetch: typeof globalThis.fetch,
   event: Invitation,
   reply: RsvpData,
-  id: string = crypto.randomUUID(),
+  // Last-Modified has only second precision. Keep the existing URL tiebreak in submission
+  // order on pods that honour Slug, without using the claimed repliedAt as a server time.
+  id: string = `r-${Date.now().toString().padStart(16, "0")}-${crypto.randomUUID()}`,
 ): Promise<Reply> {
   validateRsvp(reply);
   if (reply.event !== entities.Event.subject(event.url))
