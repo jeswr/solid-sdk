@@ -102,7 +102,8 @@ service answers it only from what its description offers to everyone (DA-18).
 
 ## What it does not give
 
-Stated plainly, so that nobody adopts it expecting more.
+Stated plainly, so that nobody adopts it expecting more. The [threat model of the
+baseline](22-baseline-threat-model.md) goes through the threats one by one.
 
 - **No privacy beyond need-to-know.** Data is copied to the receiver. A whole signed
   statement is shown or none of it, unless its source will sign a narrower answer. The

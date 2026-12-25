@@ -133,7 +133,9 @@ Three boundaries matter. An implementation should be able to point to each in it
    or change one. A copy or a commitment leaves the agent on each receipt.
 
 What is inside the trusted base is deliberately small: the two gates, the rule evaluator,
-the signature code and the stores. It contains no model.
+the signature code and the stores. It contains no model. The [threat model](07-threat-model.md)
+lists what each part is trusted for, what else has to hold, such as the principal's device and the
+machine the agent runs on, and what fails when one of them does not.
 
 ## 4. Variants
 
