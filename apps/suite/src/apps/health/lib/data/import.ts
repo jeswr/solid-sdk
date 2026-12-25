@@ -460,8 +460,20 @@ export async function importHealth(
       count.unreadable++;
       return;
     }
-    // A file that says the same thing twice has one workout.
-    workouts.set(workout.identity, workout);
+    // Copies share one address. A later copy can omit the earlier one's statistics
+    // or track. Keep the first set of route references, as for a paused workout.
+    const previous = workouts.get(workout.identity);
+    workouts.set(
+      workout.identity,
+      previous
+        ? {
+            ...workout,
+            calories: workout.calories ?? previous.calories,
+            distance: workout.distance ?? previous.distance,
+            routes: previous.routes.length ? previous.routes : workout.routes,
+          }
+        : workout,
+    );
     count.read = workouts.size;
     const at = workout.start.toISOString();
     if (count.start === null || at < count.start) count.start = at;

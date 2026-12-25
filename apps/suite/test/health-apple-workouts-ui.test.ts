@@ -92,6 +92,13 @@ it("asks separately on every ZIP, names the location risk and amount, and can un
   await says(host, "1 route attached.");
   const route = (await store.loadWorkouts()).find((workout) => !!workout.gpx)?.gpx as string;
   expect(pod.has(route)).toBe(true);
+  const withTrack = (await store.loadWorkouts()).find((item) => item.gpx) as WorkoutSummary;
+  const map = await show(h(WorkoutView, { reference: encodeRef(withTrack.iri) }));
+  await says(map.host, "Deleting this workout also removes its route file.");
+  expect(map.host.querySelector("svg.hlt-route")?.getAttribute("aria-label")).toBe(
+    "Workout route with 2 points in 1 segment. North is up.",
+  );
+  await map.unmount();
   await press("Undo the workouts");
   await says(host, "Undid the workout changes from this import.");
   expect(await store.loadWorkouts()).toEqual(before);
@@ -100,6 +107,51 @@ it("asks separately on every ZIP, names the location risk and amount, and can un
   await ready(BOTH);
   expect(box("Import the routes").checked).toBe(false);
   await unmount();
+});
+
+it("stops before the next batch of location files when the import page is closed", async () => {
+  let start = () => {};
+  const paused = new Promise<void>((resolve) => {
+    start = resolve;
+  });
+  let release = () => {};
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let sent = 0;
+  const { show, store } = await healthUi(
+    "https://apple-leave.test/",
+    (inner) => async (input, init) => {
+      if (init?.method === "PUT" && String(input).endsWith(".gpx")) {
+        sent++;
+        start();
+        await wait;
+      }
+      return inner(input, init);
+    },
+  );
+  const { unmount } = await show(h(ImportView));
+  const names = Array.from({ length: 6 }, (_, n) => `/workout-routes/event-${n}.gpx`);
+  const workouts = names.map(
+    (name, index) =>
+      `<Workout workoutActivityType="HKWorkoutActivityTypeWalking" duration="30" durationUnit="min" startDate="2026-10-1${index} 08:00:00 +0000"><WorkoutRoute><FileReference path="${name}"/></WorkoutRoute></Workout>`,
+  );
+  const bytes = zipSync(
+    Object.fromEntries([
+      ["export.xml", new TextEncoder().encode(`<HealthData>${workouts.join("")}</HealthData>`)],
+      ...names.map((name) => [name.slice(1), new TextEncoder().encode(track)]),
+    ]),
+  );
+  await choose(new File([bytes as Uint8Array<ArrayBuffer>], "export.zip"));
+  await ready("Import 6 workouts");
+  await click(box("Import the routes"));
+  await click(control("Import 6 workouts and 6 routes"));
+  await paused;
+  await unmount();
+  release();
+  await eventually(async () => expect((await store.loadWorkouts()).length).toBeGreaterThan(0));
+  expect(sent).toBeLessThanOrEqual(3);
+  expect((await store.loadWorkouts()).filter((item) => item.gpx)).toHaveLength(sent);
 });
 
 it("counts a broken route without dropping the workout", async () => {

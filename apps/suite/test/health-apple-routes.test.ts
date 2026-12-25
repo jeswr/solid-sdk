@@ -93,6 +93,14 @@ function interrupted(value: unknown) {
 }
 
 describe("linking Apple routes to their original workouts", () => {
+  it("keeps a route and calories when a later copy of the same workout omits them", async () => {
+    const { run, first, putFiles } = setup();
+    const base = { ...hike(), distance: undefined, calories: undefined, routes: [] };
+    const result = await run(files(), [base, hike(), base]);
+    expect(result.workouts.written).toBe(1);
+    expect(putFiles()).toHaveLength(1);
+    expect(await first()).toMatchObject({ distance: 4500, calories: 234.5, gpx: await expected() });
+  });
   it("never leaves a receipt permitting Undo to remove a file after a privacy refusal before upload", async () => {
     let block = false;
     const { run, store, putFiles, pod, calls } = setup(

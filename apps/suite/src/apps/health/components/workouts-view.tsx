@@ -668,7 +668,7 @@ export function RouteDrawing({ segments, thumbnail }: { segments: Track; thumbna
       aria-label={
         thumbnail
           ? undefined
-          : `Workout route with ${count} points in ${segments.length} segments. North is up.`
+          : `Workout route with ${count} ${count === 1 ? "point" : "points"} in ${segments.length} ${segments.length === 1 ? "segment" : "segments"}. North is up.`
       }
     >
       {!thumbnail && (

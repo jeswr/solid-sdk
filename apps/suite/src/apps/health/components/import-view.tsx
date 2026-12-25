@@ -5,7 +5,7 @@
 import { Button, EmptyState, LoadingSkeleton, toast } from "@jeswr/suite-ui";
 import { FileCode2, Footprints, LockKeyhole } from "lucide-react";
 import Link from "next/link";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { encodeRef } from "@/lib/refs";
 import { type AppleExport, ExportFileError, openAppleExport } from "../lib/browser/apple-export";
 import { fingerprint } from "../lib/browser/chunks";
@@ -153,6 +153,15 @@ function AppleImport() {
   const [unsure, setUnsure] = useState(false);
   const [undo, setUndo] = useState<"no" | "undoing" | "failed" | Undone>("no");
   const generation = useRef(0);
+  useEffect(
+    () => () => {
+      // Let a route already sent finish linking, but don't start another batch
+      // after the person has left Import or changed accounts.
+      generation.current++;
+      stop.current?.abort();
+    },
+    [],
+  );
   const busy = phase === "previewing" || phase === "importing" || undo === "undoing";
   /** The file's text, and what cancels reading it. */
   const open = (total?: number, routeCount?: number) => {
@@ -230,6 +239,7 @@ function AppleImport() {
   ]);
   const save = async () => {
     if (!file || !preview || !archive) return;
+    const request = generation.current;
     setPhase("importing");
     setProgress(null);
     setUndo("no");
@@ -258,6 +268,7 @@ function AppleImport() {
         undefined,
         true,
       );
+      if (request !== generation.current) return;
       setProgress(result);
       setSaved((before) => together(before, result.workouts.saved));
       setFilled((before) => together(before, result.workouts.filled));
@@ -269,6 +280,7 @@ function AppleImport() {
         setPhase("done");
       }
     } catch (cause) {
+      if (request !== generation.current) return;
       if (cause instanceof PartialImportError) {
         const stopped = cause.progress;
         setProgress(stopped);
