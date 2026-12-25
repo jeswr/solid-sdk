@@ -13,56 +13,98 @@ import { noteImages, notesMediaContainer } from "./images";
 /** A note as far as its pictures go. Earlier versions show theirs to everyone with the note. */
 export interface PicturedNote {
   readonly url: string;
+  readonly title?: string;
   readonly body: string;
   readonly revisions?: readonly { readonly body: string }[];
 }
 const sources = (body: string, storageUrl: string) =>
   noteImages(body, storageUrl).map(({ src }) => src);
+const bodies = ({ body, revisions = [] }: PicturedNote) => [
+  body,
+  ...revisions.map((revision) => revision.body),
+];
+const shows = (note: PicturedNote, picture: string, storageUrl: string) =>
+  bodies(note).some((body) => sources(body, storageUrl).includes(picture));
 
-/** Who may see a picture for a reason of its own: another note of this person's that shows it. */
-interface OtherAccess {
-  people: ReadonlySet<string>;
-  link: boolean;
-}
+/** Everyone with the link, among the people that access is kept by. */
+const ANYONE = "";
+/**
+ * Who may see a picture for a reason of its own, with the other notes of this person's that show
+ * it to them.
+ */
+type OtherAccess = ReadonlyMap<string, readonly PicturedNote[]>;
+
+/** The people who can see a file, and {@link ANYONE} when its link is enough. */
+const readers = ({ people, general }: SharingState) => [
+  ...people.map((person) => person.webId),
+  ...(general.mode === "restricted" ? [] : [ANYONE]),
+];
+
+/** Whether somebody who has the note can't see a picture of it. */
+const unseen = (note: SharingState, picture: SharingState) => {
+  if (picture.general.mode !== "restricted") return false;
+  const sees = new Set(picture.people.map((person) => person.webId));
+  return note.general.mode !== "restricted" || note.people.some(({ webId }) => !sees.has(webId));
+};
 
 /**
  * The per-file access under {@link NoteSharingAdapter}. While access is being taken away, a
  * picture's people who also have it from another note are left out of what it reports, so that
- * they keep it.
+ * they keep it. While access is being given, a picture that somebody with the note can't see yet
+ * is given to nobody: anyone who may edit the note can have written its address into it.
  */
 class PictureAccess implements SharingAdapter {
   /** What each picture's readers were when last read; undefined when that failed. */
   readonly seen = new Map<string, SharingState | undefined>();
-  private taking = false;
+  /** Whom the last change took access from, and the notes through which they keep a picture. */
+  taken: string | undefined;
+  readonly kept = new Set<PicturedNote>();
+  private doing: "taking" | "giving" | undefined;
+  /** The note's access before the giving under way, and the pictures it leaves alone. */
+  private before: SharingState | undefined;
+  private readonly held = new Set<string>();
   constructor(
     readonly target: string,
     private readonly inner: SharingAdapter,
     private readonly others: (picture: string) => Promise<OtherAccess>,
   ) {}
-  async whileTaking(work: () => Promise<void>) {
-    this.taking = true;
+  /** `from` is whom a removal takes access from; without it access is being given. */
+  async during(from: string | undefined, work: () => Promise<void>) {
+    this.doing = from === undefined ? "giving" : "taking";
+    this.taken = from;
+    this.before = undefined;
+    this.kept.clear();
     await work().finally(() => {
-      this.taking = false;
+      this.doing = undefined;
+      this.held.clear();
     });
   }
   async load(url: string, signal: AbortSignal): Promise<SharingState> {
-    if (url === this.target) return this.inner.load(url, signal);
+    if (url === this.target) {
+      const state = await this.inner.load(url, signal);
+      this.before ??= state;
+      return state;
+    }
     this.seen.set(url, undefined);
     const state = await this.inner.load(url, signal);
     this.seen.set(url, state);
-    if (!this.taking) return state;
-    const { people, link } = await this.others(url);
+    if (this.doing === "giving" && this.before && unseen(this.before, state)) this.held.add(url);
+    if (this.doing !== "taking") return state;
+    const others = await this.others(url);
+    const { taken } = this;
+    if (readers(state).includes(taken as string))
+      for (const note of others.get(taken as string) ?? []) this.kept.add(note);
     return {
       ...state,
-      people: state.people.filter((person) => !people.has(person.webId)),
-      general: link ? { mode: "restricted" } : state.general,
+      people: state.people.filter((person) => !others.has(person.webId)),
+      general: others.has(ANYONE) ? { mode: "restricted" } : state.general,
     };
   }
-  setPerson(...args: Parameters<SharingAdapter["setPerson"]>) {
-    return this.inner.setPerson(...args);
+  async setPerson(...args: Parameters<SharingAdapter["setPerson"]>) {
+    if (args[3]?.narrowOnly || !this.held.has(args[0])) await this.inner.setPerson(...args);
   }
-  setGeneral(...args: Parameters<SharingAdapter["setGeneral"]>) {
-    return this.inner.setGeneral(...args);
+  async setGeneral(...args: Parameters<SharingAdapter["setGeneral"]>) {
+    if (args[2]?.narrowOnly || !this.held.has(args[0])) await this.inner.setGeneral(...args);
   }
 }
 
@@ -81,12 +123,35 @@ async function hasOwnRules(url: string, session: SharingSession) {
   return status !== 404 && status !== 410;
 }
 
+/** Who has a picture from the notes of `notes` that show it, apart from the note `except`. */
+async function accessElsewhere(
+  picture: string,
+  except: string,
+  notes: readonly PicturedNote[],
+  session: SharingSession,
+  adapter: SharingAdapter,
+): Promise<OtherAccess> {
+  const found = new Map<string, PicturedNote[]>();
+  for (const note of notes) {
+    if (
+      note.url === except ||
+      !shows(note, picture, session.storageUrl) ||
+      !(await hasOwnRules(note.url, session))
+    )
+      continue;
+    for (const who of readers(await adapter.load(note.url, new AbortController().signal)))
+      found.set(who, [...(found.get(who) ?? []), note]);
+  }
+  return found;
+}
+
 /**
  * Shares a note with the Notes images it embeds, through the shell's
  * {@link DependentSharingAdapter} (sst-af5c): a grant first gives every reader view access to each
  * image, then widens the note; a revocation narrows the note first, then each image, those of
  * earlier versions included. Someone who also has an image from another shared note of `notes`
- * keeps it. Only a direct child of `notes/`, `notes/archive/` or `notes/.trash/` may be shared,
+ * keeps it, and `kept` names those notes. An image that some of the note's people can't see yet is
+ * left out of a grant until `shareImages`. Only a direct child of `notes/`, `notes/archive/` or `notes/.trash/` may be shared,
  * and only images that are direct children of this pod's `notes/media/`.
  */
 export class NoteSharingAdapter extends DependentSharingAdapter {
@@ -107,23 +172,9 @@ export class NoteSharingAdapter extends DependentSharingAdapter {
     const containers = ["notes/", "notes/archive/", "notes/.trash/"].map(
       (path) => new URL(path, session.storageUrl).href,
     );
-    const pictures = new PictureAccess(note.url, access, async (picture) => {
-      const people = new Set<string>();
-      let link = false;
-      for (const other of notes()) {
-        const bodies = [other.body, ...(other.revisions ?? []).map(({ body }) => body)];
-        if (
-          other.url === note.url ||
-          !bodies.some((body) => sources(body, session.storageUrl).includes(picture)) ||
-          !(await hasOwnRules(other.url, session))
-        )
-          continue;
-        const state = await others.load(other.url, new AbortController().signal);
-        for (const person of state.people) people.add(person.webId);
-        link ||= state.general.mode !== "restricted";
-      }
-      return { people, link };
-    });
+    const pictures = new PictureAccess(note.url, access, (picture) =>
+      accessElsewhere(picture, note.url, notes(), session, others),
+    );
     const options = (dependents: readonly string[]) => ({
       target: note.url,
       dependents,
@@ -157,19 +208,23 @@ export class NoteSharingAdapter extends DependentSharingAdapter {
    * How many images some of the people in `state` can't see, as of the last `load`; undefined
    * when that could not be told for every image.
    */
-  unseenBy({ people, general }: SharingState): number | undefined {
-    let unseen = 0;
+  unseenBy(note: SharingState): number | undefined {
+    let count = 0;
     for (const [url, state] of this.pictures.seen) {
       if (!this.images.includes(url)) continue;
       if (!state) return undefined;
-      const sees = new Set(state.people.map((person) => person.webId));
-      if (
-        people.some((person) => !sees.has(person.webId)) ||
-        (general.mode !== "restricted" && state.general.mode === "restricted")
-      )
-        unseen += 1;
+      if (unseen(note, state)) count += 1;
     }
-    return unseen;
+    return count;
+  }
+
+  /**
+   * The other notes through which whoever was removed last (`webId`, or everyone with the link)
+   * still has an image of this one.
+   */
+  get kept(): { webId: string | undefined; notes: PicturedNote[] } | undefined {
+    const { kept, taken } = this.pictures;
+    return kept.size ? { webId: taken || undefined, notes: [...kept] } : undefined;
   }
 
   /** Take the same access away from the images of earlier versions. */
@@ -183,16 +238,17 @@ export class NoteSharingAdapter extends DependentSharingAdapter {
   }
 
   override async setPerson(...args: Parameters<DependentSharingAdapter["setPerson"]>) {
-    if (args[2] !== null) return super.setPerson(...args);
-    await this.pictures.whileTaking(async () => {
+    if (args[2] !== null) return this.pictures.during(undefined, () => super.setPerson(...args));
+    await this.pictures.during(args[1], async () => {
       await super.setPerson(...args);
       await this.narrowEarlier(() => this.earlier.setPerson(...args));
     });
   }
 
   override async setGeneral(...args: Parameters<DependentSharingAdapter["setGeneral"]>) {
-    if (args[1].mode !== "restricted") return super.setGeneral(...args);
-    await this.pictures.whileTaking(async () => {
+    if (args[1].mode !== "restricted")
+      return this.pictures.during(undefined, () => super.setGeneral(...args));
+    await this.pictures.during(ANYONE, async () => {
       await super.setGeneral(...args);
       await this.narrowEarlier(() => this.earlier.setGeneral(...args));
     });

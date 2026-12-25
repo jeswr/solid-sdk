@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { useMemo, useRef, useState } from "react";
+import { useDisplayNames } from "@/lib/profile/use-display-names";
 import type { PodSession } from "@/lib/session/pod-session";
 import { ShareDialog, type SharingAdapter, wacShareCapabilities } from "../../../shell/share";
 import { noteImages } from "../lib/images";
@@ -27,7 +28,11 @@ export function ShareNote({
   const all = useRef(notes);
   all.current = notes;
   /** What the last look at the pictures said about who can't see them, once there was one. */
-  const [looked, setLooked] = useState<{ unseen: number | undefined }>();
+  const [looked, setLooked] = useState<{
+    unseen: number | undefined;
+    kept: NoteSharingAdapter["kept"];
+  }>();
+  const nameOf = useDisplayNames([looked?.kept?.webId], session);
   const adapter = useMemo(() => {
     const sharing = new NoteSharingAdapter(
       { url, body, revisions },
@@ -40,7 +45,7 @@ export function ShareNote({
       // A picture just added is being shared: what is shown and changed here comes after that.
       await picturesShared(url);
       const state = await load(...args);
-      setLooked({ unseen: sharing.unseenBy(state) });
+      setLooked({ unseen: sharing.unseenBy(state), kept: sharing.kept });
       return state;
     };
     return sharing;
@@ -70,6 +75,16 @@ export function ShareNote({
               with them shows the same picture.
             </p>
           )}
+          {looked?.kept && (
+            <p role="status">
+              {looked.kept.webId ? nameOf(looked.kept.webId) : "Anyone with a link"} can still open
+              a picture of this note, because{" "}
+              {looked.kept.notes.map(({ title }) => `“${title || "Untitled note"}”`).join(", ")}{" "}
+              {looked.kept.notes.length === 1 ? "shows" : "show"} it too. Take that access away
+              there as well, or take the picture out of{" "}
+              {looked.kept.notes.length === 1 ? "that note" : "those notes"}.
+            </p>
+          )}
           {!!looked?.unseen && (
             <p>
               {looked.unseen === 1 ? "1 picture" : `${looked.unseen} pictures`} can't be seen by
@@ -84,7 +99,8 @@ export function ShareNote({
           )}
           <p>
             A picture you add to this note later is shared with the same people, and with nobody
-            else. One pasted from another note waits until you choose Share pictures here.
+            else. While people have this note, any other picture put in it waits until you choose
+            Share pictures here.
           </p>
           <p>
             Everyone with access sees the labels, reminder and earlier versions, including words

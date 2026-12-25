@@ -7,6 +7,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { serializeTurtle } from "../src/apps/docs/lib/model/rdf-io";
 import { buildNote } from "../src/apps/notes/lib/model/note";
 import { createNotesStore, type StoredNote } from "../src/apps/notes/lib/model/store";
+import { NoteSharingAdapter } from "../src/apps/notes/lib/sharing";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { encodeRef } from "../src/lib/refs";
 import type { PodSession } from "../src/lib/session/pod-session";
@@ -942,6 +943,25 @@ it("counts the pictures that wait for Share pictures", async () => {
   );
   await loaded();
   expect(document.body.textContent).toContain("2 pictures can't be seen by everyone here yet");
+});
+
+it("names the notes through which someone removed can still open a picture", async () => {
+  const kept = vi.spyOn(NoteSharingAdapter.prototype, "kept", "get");
+  const show = async (webId: string | undefined, ...titles: string[]) => {
+    kept.mockReturnValue({ webId, notes: titles.map((title) => ({ ...note, title })) });
+    await mount(h(ShareNote, { note, session, adapter: memory(), onClose: vi.fn() }));
+    await loaded();
+    const said = [...document.querySelectorAll('p[role="status"]')].map((p) => p.textContent);
+    document.body.replaceChildren();
+    return said.join();
+  };
+  expect(await show("https://bob.example/#me", "Shopping")).toMatch(
+    /bob.* can still open a picture of this note, because “Shopping” shows it too/i,
+  );
+  expect(await show(undefined, "A", "")).toContain(
+    "Anyone with a link can still open a picture of this note, because “A”, “Untitled note” show it",
+  );
+  kept.mockRestore();
 });
 
 it("asks the other notes with the same picture before taking it away from someone", async () => {
