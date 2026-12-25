@@ -121,9 +121,11 @@ export function repeatOf(event: Timing): Repeat | undefined {
   const known = ["FREQ", "INTERVAL", "BYDAY", "COUNT", "UNTIL"];
   if (parts.size !== event.repeats.split(";").length) return undefined;
   if ([...parts.keys()].some((key) => !known.includes(key))) return undefined;
-  const every = ({ DAILY: "day", WEEKLY: "week", MONTHLY: "month" } as const)[
-    parts.get("FREQ") as "DAILY"
-  ];
+  const every = new Map<string | undefined, Repeat["every"]>([
+    ["DAILY", "day"],
+    ["WEEKLY", "week"],
+    ["MONTHLY", "month"],
+  ]).get(parts.get("FREQ"));
   const number = (key: string, most: number) => {
     const value = parts.get(key) ?? "";
     return /^[1-9]\d{0,3}$/.test(value) && Number(value) <= most ? Number(value) : undefined;
