@@ -2,7 +2,8 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
-import { type MediaRecord, serializeMediaCsv } from "@jeswr/solid-media-log";
+import { MAX_IMPORT_CHARS, type MediaRecord, serializeMediaCsv } from "@jeswr/solid-media-log";
+import { strToU8, zipSync } from "fflate";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -494,6 +495,20 @@ describe("importing and exporting", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Import 1 item" }));
     expect(onImport.mock.calls[0]?.[0]).toHaveLength(1);
+  });
+  it("names a list in a ZIP that is too large, beside the one that is read", async () => {
+    show();
+    const large = strToU8("Name,Year\n".padEnd(MAX_IMPORT_CHARS + 1, "A,2020\n"));
+    const choose = (files: Record<string, Uint8Array>) =>
+      fireEvent.change(screen.getByLabelText("Export files"), {
+        target: { files: [new File([zipSync(files).slice()], "export.zip")] },
+      });
+    choose({ "diary.csv": large, "watched.csv": strToU8("Name,Year\nThe Copper Shore,2025") });
+    expect((await screen.findByText(/^Left out/)).textContent).toContain(
+      "diary.csv (Choose a CSV smaller than 4 MiB)",
+    );
+    choose({ "diary.csv": large });
+    expect((await screen.findByRole("alert")).textContent).toBe("Choose a CSV smaller than 4 MiB");
   });
   it("says what is wrong when none of the files is known", async () => {
     show();

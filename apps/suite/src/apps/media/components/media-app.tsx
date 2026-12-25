@@ -10,8 +10,6 @@ import {
   type MediaRecord,
   type MediaRepository,
 } from "@jeswr/solid-media-log";
-import { createMemoryCache } from "@jeswr/storage-capabilities/cache";
-import { createPodClient } from "@jeswr/storage-client";
 import { Button, EmptyState, ErrorState, LoadingSkeleton, toast } from "@jeswr/suite-ui";
 import { BarChart3, CalendarDays, FileUp, Library, List, ListPlus, Plus } from "lucide-react";
 import Link from "next/link";
@@ -30,6 +28,7 @@ import {
 import { lendFirstLoad } from "@/lib/lend-first-load";
 import { changeTouches, foldersOf, groupReloads } from "@/lib/pod-reloads";
 import { privateContainerCheck } from "@/lib/private-container";
+import { openPodClient } from "@/lib/session/pod-client";
 import { type PodSession, PodSessionProvider } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading, AppSessionGuard, PodSessionGate } from "@/shell/app-frame";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
@@ -94,22 +93,19 @@ async function openRepository(session: PodSession): Promise<MediaRepository> {
   };
 }
 async function openFiles(session: PodSession): Promise<MediaFiles> {
-  const { storage } = await createPodClient({
-    fetch: session.fetch,
-    storage: session.storageUrl,
-    capabilities: createMemoryCache(),
-  });
+  const { storage } = await openPodClient(session);
   return mediaFiles(storage, privateContainerCheck(session, "Media"));
 }
-const phoneQuery = "(max-width: 767px)";
-function usePhone() {
+/** Where the sidebar, with its "Add item", is a closed drawer. */
+const compactQuery = "(max-width: 1023px)";
+function useCompact() {
   return useSyncExternalStore(
     (listener) => {
-      const media = window.matchMedia?.(phoneQuery);
+      const media = window.matchMedia?.(compactQuery);
       media?.addEventListener("change", listener);
       return () => media?.removeEventListener("change", listener);
     },
-    () => window.matchMedia?.(phoneQuery).matches ?? false,
+    () => window.matchMedia?.(compactQuery).matches ?? false,
     () => false,
   );
 }
@@ -246,7 +242,7 @@ function Tracker({ session }: { session: PodSession }) {
   const params = useSearchParams();
   const router = useRouter();
   const undo = useOptionalUndo();
-  const phone = usePhone();
+  const compact = useCompact();
   const [dialog, setDialog] = useState<OpenDialog>(null);
   const [allowed, setAllowed] = useState<ReadonlySet<string>>(new Set());
   const page = PAGES.find((name) => pathname.endsWith(`/${name}`)) ?? "shelf";
@@ -368,15 +364,19 @@ function Tracker({ session }: { session: PodSession }) {
       toast.error(plainError(error, `Couldn't save ${record.data.title}. Try again.`)),
     );
   };
+  /** Returns how to take the offer back, when nothing was changed after all. */
   const offerUndo = (label: string, restore: () => Promise<void>) => {
-    if (undo) undo.push({ label, undo: restore });
-    else
-      toast(label, {
-        action: {
-          label: "Undo",
-          onClick: () => void restore().catch(() => toast.error("Couldn't undo this change.")),
-        },
-      });
+    if (undo) {
+      const id = undo.push({ label, undo: restore });
+      return () => undo.amend(id, undefined);
+    }
+    const id = toast(label, {
+      action: {
+        label: "Undo",
+        onClick: () => void restore().catch(() => toast.error("Couldn't undo this change.")),
+      },
+    });
+    return () => void toast.dismiss(id);
   };
   const offer = useRef(offerUndo);
   offer.current = offerUndo;
@@ -411,9 +411,9 @@ function Tracker({ session }: { session: PodSession }) {
     );
   };
   /** Says what was added, with a way to it: it may stand anywhere on the shelf. */
-  const added = ({ title, kind: of }: MediaEntry, updated: boolean) => {
+  const added = ({ title, kind: of }: MediaEntry) => {
     const id = `media-added-${crypto.randomUUID()}`;
-    toast.success(`${updated ? "Updated" : "Added"} ${title}`, {
+    toast.success(`Added ${title}`, {
       id,
       action: {
         label: "Open",
@@ -445,13 +445,20 @@ function Tracker({ session }: { session: PodSession }) {
         if (draft) void kept.putBack({ ...draft, focused: false });
     };
     router.replace(shelfAddress.current);
+    const removing = store.remove(record);
+    // Offered as soon as the item is gone from the shelf, so that Ctrl+Z means this deletion and
+    // not the change before it. The undo waits for the pod's answer.
+    const takeBack = offerUndo(`Deleted '${record.data.title}'`, async () => {
+      const deleted = await removing.catch(() => undefined);
+      // It couldn't be deleted, so it is on the shelf still.
+      if (!deleted) return;
+      await store.restore(deleted);
+      putBack();
+    });
     try {
-      const deleted = await store.remove(record);
-      offerUndo(`Deleted '${record.data.title}'`, async () => {
-        await store.restore(deleted);
-        putBack();
-      });
+      await removing;
     } catch (error) {
+      takeBack();
       putBack();
       toast.error(plainError(error, `Couldn't delete ${record.data.title}. Try again.`));
     }
@@ -519,8 +526,8 @@ function Tracker({ session }: { session: PodSession }) {
   };
   const job = state.importJob;
   const addButton = (className?: string) =>
-    // Phones have a button within thumb's reach instead.
-    phone ? undefined : (
+    // Small screens have a round button within thumb's reach instead.
+    compact ? undefined : (
       <Button className={className} onClick={add} disabled={!canAdd}>
         <Plus size={16} aria-hidden="true" />
         Add item
@@ -710,7 +717,7 @@ function Tracker({ session }: { session: PodSession }) {
             {state.saving ? "" : said}
           </p>
         </div>
-        {phone && page === "lists" && (
+        {compact && page === "lists" && (
           <button
             type="button"
             className="media-add"
@@ -721,7 +728,7 @@ function Tracker({ session }: { session: PodSession }) {
             <span className="sr-only">New list</span>
           </button>
         )}
-        {phone && !["item", "lists", "list"].includes(page) && (
+        {compact && !["item", "lists", "list"].includes(page) && (
           <button type="button" className="media-add" onClick={add} disabled={!canAdd}>
             <Plus size={24} aria-hidden="true" />
             <span className="sr-only">Add item</span>
@@ -738,9 +745,13 @@ function Tracker({ session }: { session: PodSession }) {
           initialTitle={dialog.title ?? ""}
           onClose={() => setDialog(null)}
           onSave={(entry, token) => store.save(entry, undefined, token)}
-          onAdded={(entry, updated) => {
+          onAdded={(entry) => {
             if (dialog.list) addedTo(dialog.list, entry);
-            else added(entry, updated);
+            else added(entry);
+          }}
+          // What was on the shelf already goes on the list as well.
+          onUpdated={(entry) => {
+            if (dialog.list) addedTo(dialog.list, entry);
           }}
         />
       )}

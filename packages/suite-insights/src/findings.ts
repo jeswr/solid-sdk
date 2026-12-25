@@ -8,7 +8,6 @@ import {
   type DailyPoint,
   dailySeries,
   type Series,
-  shiftDay,
 } from "./series.js";
 import { type Correlation, mean, pearson, robustSummary, spearman } from "./statistics.js";
 export type Confidence = "low" | "moderate" | "high";
@@ -95,6 +94,34 @@ export function separateDays(
     for (let j = 0; j < i; j++) shared += both ** (a - (at[j] as number));
   return days.length ** 2 / (days.length + 2 * shared);
 }
+/** How much each value differs from the one before it. */
+const steps = (values: readonly number[]): number[] =>
+  values.slice(1).map((value, i) => value - (values[i] as number));
+/**
+ * Whether a link holds without the two series' drift over time, and is stronger than chance would
+ * plausibly produce among `comparisons` looks like this one. `coefficient` is the link as measured.
+ * Two things that each changed once at about the same time, such as a new job and a new gym, are not
+ * linked by that: at least half of the link has to be there from one day to the next too. That is
+ * told by rank, so one large step, or the two of a week away, count for no more than any other.
+ */
+export function beyondChance(
+  pairs: readonly AlignedPoint[],
+  coefficient: number,
+  comparisons: number,
+): boolean {
+  if (pairs.length < 14) return false;
+  const [restX, restY] = [withoutDrift(pairs, "x"), withoutDrift(pairs, "y")];
+  const steady = pearson(restX, restY).coefficient;
+  if (steady === null || Math.sign(steady) !== Math.sign(coefficient)) return false;
+  const daily = spearman(steps(restX), steps(restY)).coefficient as number;
+  if (daily * Math.sign(steady) < Math.abs(steady) / 2) return false;
+  const days = separateDays(
+    pairs.map((p) => p.day),
+    restX,
+    restY,
+  );
+  return chanceBound(Math.min(Math.abs(steady), Math.abs(coefficient)), days, comparisons) <= 0.05;
+}
 /**
  * Exploratory ranking: strongest lag per unordered pair, with at least 14 paired days. A pair is
  * reported only if it holds without the two series' drift over time, and is stronger than chance
@@ -135,22 +162,7 @@ export function insights(
           .filter((p) => (p.x as number) <= threshold)
           .map((p) => p.y as number);
         if (high.length < 7 || low.length < 7) continue;
-        const [restX, restY] = [withoutDrift(result.pairs, "x"), withoutDrift(result.pairs, "y")];
-        const steady = pearson(restX, restY);
-        if (
-          steady.coefficient === null ||
-          Math.sign(steady.coefficient) !== Math.sign(r.coefficient) ||
-          chanceBound(
-            Math.min(Math.abs(steady.coefficient), Math.abs(r.coefficient)),
-            separateDays(
-              result.pairs.map((p) => p.day),
-              restX,
-              restY,
-            ),
-            comparisons,
-          ) > 0.05
-        )
-          continue;
+        if (!beyondChance(result.pairs, r.coefficient, comparisons)) continue;
         const diff = (mean(high) as number) - (mean(low) as number);
         const format = (v: number) =>
           new Intl.NumberFormat("en-GB", { maximumFractionDigits: 1 }).format(v);

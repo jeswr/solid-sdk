@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
 "use client";
+import { classifyError, type ErrorCategory } from "@jeswr/suite-sdk/errors";
 import { toast } from "@jeswr/suite-ui";
 import {
   createContext,
@@ -17,10 +18,11 @@ import {
 import { registerOpenCopy } from "@/lib/session/open-copies";
 import type { PodSession } from "@/lib/session/pod-session";
 import { useDateRefresh } from "@/lib/use-date-format";
+import { refusalMessage } from "@/lib/wac-view";
 import { signedOutAccounts } from "@/shell/session/signed-out";
 import { browserEncoder, LocationStripError } from "../lib/browser/encoder";
 import { clearMediaCaches, mediaCache } from "../lib/browser/media-cache";
-import { sharedWith } from "../lib/data/access";
+import { sharedFromHere } from "../lib/data/access";
 import {
   changeMembers,
   createAlbum,
@@ -163,6 +165,7 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
   const [reading, setReading] = useState<{ read: number; total: number }>();
   const [saving, setSaving] = useState(false);
   const [announcement, announce] = useState("");
+  const [failure, setFailure] = useState<ErrorCategory>("unreachable");
   /** "Deleting 12 of 80", while many photos are changed one by one. */
   const [counted, setCounted] = useState("");
   const counting = useCallback((verb: string, total: number) => {
@@ -278,7 +281,7 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
       setReading(undefined);
       setStatus(baseline.current.photos.length ? "ready" : "empty");
       keepCopy();
-    } catch {
+    } catch (error) {
       if (!alive.current || request !== generation.current) return;
       // What was read before is still worth showing, and a photo may be open.
       if (loaded.current)
@@ -290,6 +293,7 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
         baseline.current = empty;
         redraw();
         setReading(undefined);
+        setFailure(classifyError(error));
         setStatus("error");
       }
     } finally {
@@ -390,7 +394,7 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
               ? "This item changed elsewhere. Your photos have been refreshed."
               : error instanceof PrivateDestinationError
                 ? "Photos couldn't confirm that your photo folders are private to you, so this change wasn't saved."
-                : "Couldn't save this change. Please try again.",
+                : `Couldn't save this change. ${refusalMessage(error) ?? "Please try again."}`,
           );
         } finally {
           pending.current = pending.current.filter((item) => item.id !== id);
@@ -422,7 +426,7 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
         const shown = baseline.current.albums.find((album) => album.url === url);
         const kept = new Set(shown && transform(shown).members);
         const leaving = shown?.members.filter((member) => !kept.has(member)) ?? [];
-        const who = leaving.length ? await sharedWith(session, url) : [];
+        const who = leaving.length ? await sharedFromHere(session, url) : [];
         const closing = who.length
           ? access.prepare({ op: "close", target: url, refs: leaving, who })
           : undefined;
@@ -462,7 +466,6 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
         async () => {
           const created = await createAlbum(io, name, new Date().toISOString(), refs);
           url = created.url;
-          announce(`${name} created`);
           return (s) => ({ ...s, albums: [...s.albums, { ...created, members: refs }] });
         },
       );
@@ -477,7 +480,7 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
         albums: s.albums.filter((value) => value.url !== album.url),
       });
       return run(patch, async () => {
-        const who = await sharedWith(session, album.url);
+        const who = await sharedFromHere(session, album.url);
         const closing = who.length
           ? access.prepare({ op: "close", target: album.url, refs: album.members, who })
           : undefined;
@@ -604,24 +607,25 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
     },
     [io, run, access, markUnrestored, counting],
   );
+  /** `left` settles once nothing shows the photos any more, and they stay in the library until then. */
   const moveToTrash = useCallback(
-    (photos: LibraryPhoto[]) => {
+    (photos: LibraryPhoto[], left?: Promise<void>) => {
       let complete = true;
+      const urls: string[] = [];
+      const moved = new Set<string>();
       const refs = new Set(photos.map((photo) => photo.ref));
       const patch: Patch = (s) => ({
         ...s,
         photos: s.photos.filter((photo) => !refs.has(photo.ref)),
       });
-      return run(patch, async () => {
-        const urls: string[] = [];
-        const moved = new Set<string>();
+      const move = async (): Promise<Patch> => {
         const failures: unknown[] = [];
         const sealing = access.prepare({
           op: "seal",
           refs: photos.filter(({ readOnly }) => !readOnly).map(({ ref }) => ref),
         });
         const tick = counting("Deleting", photos.length);
-        const move = async (photo: LibraryPhoto) => {
+        const moveOne = async (photo: LibraryPhoto) => {
           if (photo.readOnly) {
             failures.push(new Error("Imported photos are read-only"));
             return;
@@ -660,7 +664,7 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
         await collect(
           [...byRef.keys()],
           async (ref) => {
-            await move(byRef.get(ref) as LibraryPhoto);
+            await moveOne(byRef.get(ref) as LibraryPhoto);
             tick();
             return [];
           },
@@ -679,17 +683,32 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
                 : "Please try again."
             }`,
           );
-        if (urls.length)
-          offerUndo(
-            complete ? deletedMessage(photos) : `Deleted ${urls.length} of ${photos.length} photos`,
-            () =>
-              restore(
-                urls,
-                photos.filter(({ ref }) => moved.has(ref)),
-              ),
-          );
         return (s) => ({ ...s, photos: s.photos.filter((photo) => !moved.has(photo.ref)) });
-      }).then((ok) => ok && complete);
+      };
+      const start = () => run(patch, move);
+      const moving = left ? left.then(start) : start();
+      // Offered as soon as the photos are gone from the screen, so that Ctrl+Z means this deletion
+      // and not the change before it. The undo waits until they were moved.
+      const own = photos.filter(({ readOnly }) => !readOnly);
+      if (own.length) {
+        const correct = offerUndo(deletedMessage(own), async () => {
+          await moving;
+          // Whatever couldn't be deleted is in the library still.
+          if (!urls.length) return true;
+          return restore(
+            urls,
+            photos.filter(({ ref }) => moved.has(ref)),
+          );
+        });
+        // What couldn't be deleted is said on its own; this counts only what was.
+        void moving.then(() => {
+          const gone = own.filter(({ ref }) => moved.has(ref));
+          if (gone.length === own.length) return;
+          if (!gone.length) return correct(undefined);
+          correct(`Deleted ${gone.length} of ${own.length} photos`);
+        });
+      }
+      return moving.then((ok) => ok && complete);
     },
     [io, run, access, session.webId, restore, counting, offerUndo],
   );
@@ -959,9 +978,17 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
     },
     [io, run, editAlbum, newAlbum, refresh, verifyDestination, confirmWrite],
   );
+  // Progress is shown in the same place, so the message's time starts once that has ended.
+  const said = !saving && !accessProgress && announcement;
+  useEffect(() => {
+    if (!said) return;
+    const timer = setTimeout(announce, 6_000, "");
+    return () => clearTimeout(timer);
+  }, [said]);
   return {
     ...snapshot,
     status,
+    failure,
     reading,
     saving,
     counted,

@@ -35,6 +35,7 @@ import { AppFrame } from "@/shell/app-frame";
 import { setDocumentTitle } from "../../../shell/lib/document-title";
 import { RequestAccess } from "../../../shell/share/request-access";
 import { accessRequestProps } from "../../../shell/share/request-props";
+import { plainFileHref } from "../../drive/lib/files/urls";
 import { editorActions } from "../editor/actions";
 import { copyDocument } from "../editor/copy";
 import { documentImageConsent, documentScopedFetch } from "../editor/document-fetch";
@@ -158,6 +159,12 @@ export function DocumentEditor({
           )}
           {!missing && !forbidden && !grant && (
             <Button onClick={recover}>Open last saved copy</Button>
+          )}
+          {resource && !missing && !forbidden && !grant && (
+            // Something else may have the address of a document.
+            <Button asChild variant="outline">
+              <Link href={plainFileHref(resource)}>Open in Drive</Link>
+            </Button>
           )}
           {forbidden && request?.caps.accessRequests && <RequestAccess {...request} />}
           <Button asChild variant="outline">

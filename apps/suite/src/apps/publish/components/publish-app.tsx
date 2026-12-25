@@ -306,7 +306,7 @@ export function PublishApp() {
     <AppSessionGuard>
       <PodSessionProvider>
         <Session />
-        <Toaster position="bottom-center" />
+        <Toaster />
       </PodSessionProvider>
     </AppSessionGuard>
   );

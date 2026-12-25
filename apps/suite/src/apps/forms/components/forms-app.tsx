@@ -72,7 +72,7 @@ function OwnForms({ children }: { children: ReactNode }) {
           {children}
         </div>
       </AppFrame>
-      <Toaster fallback position="bottom-center" />
+      <Toaster fallback />
     </FormsProvider>
   );
 }

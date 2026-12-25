@@ -29,10 +29,18 @@ export interface SearchResponse {
 }
 export type SearchCoverage = Pick<SearchResponse, "indexing" | "partial">;
 
-/** What to say when nothing matched, without claiming more than was searched. */
-export function emptySearchMessage(query: string, { indexing, partial }: SearchCoverage): string {
+/**
+ * What to say when nothing matched, without claiming more than was searched. `places` are apps and
+ * settings listed beside it, which are results too.
+ */
+export function emptySearchMessage(
+  query: string,
+  { indexing, partial }: SearchCoverage,
+  places = false,
+): string {
   if (indexing) return `No results for “${query}” yet. Your storage is still being indexed.`;
   if (partial) return `No results for “${query}” in the part of your storage that was searched.`;
+  if (places) return `Nothing in your storage matches “${query}”`;
   return `No results for “${query}”`;
 }
 /** A note beside results that may not be all of them. */

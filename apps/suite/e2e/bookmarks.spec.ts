@@ -196,7 +196,7 @@ test("works from the keyboard and with a link pasted on the page", async ({ page
   // Phones have no such key, and keep the box behind a button.
   if ((page.viewportSize()?.width ?? 1280) >= 768) {
     await page.keyboard.press("/");
-    const search = page.getByRole("searchbox", { name: "Search bookmarks", exact: true });
+    const search = page.getByRole("combobox", { name: "Search bookmarks", exact: true });
     await expect(search).toBeFocused();
     await search.blur();
   }

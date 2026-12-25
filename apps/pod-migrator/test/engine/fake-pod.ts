@@ -79,18 +79,19 @@ export function allowedEssTarget(dataset: Store, resource: string): boolean {
           const p = node(entryPolicy, "Policy", ["allow", "deny", "allOf", "noneOf"]);
           const allows = p.iris(`${ACP}allow`);
           const denies = p.iris(`${ACP}deny`);
-          const modes = [...allows, ...denies];
+          // An old acp:* grant may still count for something; a denial like that may not.
+          const modes = [...allows.map((mode) => mode.replace(ACP, ACL)), ...denies];
           if (allows.length && denies.length) return false;
-          if (!acrAccess && denies.includes(`${ACP}Write`) !== denies.includes(`${ACP}Append`))
+          if (!acrAccess && denies.includes(`${ACL}Write`) !== denies.includes(`${ACL}Append`))
             return false;
           if (
             acrAccess
               ? modes.length !== 2 ||
-                !modes.includes(`${ACP}Read`) ||
-                !modes.includes(`${ACP}Write`)
+                !modes.includes(`${ACL}Read`) ||
+                !modes.includes(`${ACL}Write`)
               : modes.some(
                   (mode) =>
-                    !["Read", "Write", "Append", "Control"].some((name) => mode === ACP + name),
+                    !["Read", "Write", "Append", "Control"].some((name) => mode === ACL + name),
                 )
           )
             return false;
@@ -152,7 +153,11 @@ export class FakePod {
     this.implementation = implementation;
   }
   acl(url: string): string {
-    return this.aclOverrides.get(url) ?? url + (this.system === "wac" ? ".acl" : ".acr");
+    return this.aclOverrides.get(url) ?? url + this.suffix;
+  }
+  /** Where the server keeps a resource's rules, relative to it. */
+  private get suffix(): string {
+    return this.system === "wac" ? ".acl" : this.implementation === "ess" ? "?ext=acr" : ".acr";
   }
   store(url: string, body: string | Uint8Array, type = "text/plain"): void {
     if (!this.data.has(url)) this.creators.set(url, this.owner);
@@ -303,11 +308,7 @@ export class FakePod {
         ) {
           const convert = (values: Iterable<string>) =>
             [...values].map((mode) =>
-              this.implementation === "ess"
-                ? mode.startsWith(ACP)
-                  ? mode.replace(ACP, ACL)
-                  : mode.replace(ACL, "urn:unestablished-mode:")
-                : mode,
+              this.implementation === "ess" ? mode.replace(ACP, "urn:unestablished-mode:") : mode,
             );
           const grants = convert(policy.allow);
           const denials = convert(policy.deny);
@@ -347,6 +348,8 @@ export class FakePod {
             ),
           ].map((q) => q.subject),
         );
+        // Inrupt's client writes neither a type nor what the ACR is for.
+        if (!roots.size) roots.add(DataFactory.namedNode(this.acl(ancestor)) as never);
         for (const term of roots) {
           const node = new RdfNode(term, dataset, DataFactory);
           if (!node.iris(`${ACP}resource`).length) {
@@ -354,7 +357,15 @@ export class FakePod {
             for (const control of url === ancestor ? acr.accessControl : acr.memberAccessControl)
               for (const policy of control.apply) apply(policy);
           }
-          for (const p of node.nodes(ACP + (url === ancestor ? "access" : "memberAccess")))
+          const own = url === ancestor;
+          for (const p of [
+            ...(own ? ["access"] : ["memberAccess", "accessMembers"]).flatMap((name) =>
+              node.nodes(ACP + name),
+            ),
+            ...node
+              .nodes(ACP + (own ? "accessControl" : "memberAccessControl"))
+              .flatMap((control) => control.nodes(`${ACP}access`)),
+          ])
             apply(
               new Policy(p as unknown as import("@rdfjs/types").Term, dataset, DataFactory),
               true,
@@ -381,14 +392,14 @@ export class FakePod {
     if (forced) return forced();
     const status = this.denied.get(`${method} ${url}`);
     if (status) return new Response(null, { status });
-    const canonical =
-      url.endsWith(this.system === "wac" ? ".acl" : ".acr") && this.data.has(url.slice(0, -4));
+    const advertised = url.endsWith(this.suffix);
+    const plain = advertised ? url.slice(0, -this.suffix.length) : url;
+    const canonical = advertised && this.data.has(plain);
     const overridden = canonical
-      ? url.slice(0, -4)
+      ? plain
       : [...this.aclOverrides].find(([, acl]) => acl === url)?.[0];
-    const auxiliary =
-      overridden !== undefined || url.endsWith(this.system === "wac" ? ".acl" : ".acr");
-    const resource = overridden ?? (auxiliary ? url.slice(0, -4) : url);
+    const auxiliary = overridden !== undefined || advertised;
+    const resource = overridden ?? plain;
     const stored = auxiliary ? this.access.get(url) : this.data.get(url);
     const link = `<${this.acl(resource)}>; rel="acl"`;
     const responseHeaders = new Headers({ link, "content-type": stored?.type ?? "text/turtle" });

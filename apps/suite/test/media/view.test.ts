@@ -21,7 +21,6 @@ import {
   type MediaFilters,
   onePerWork,
   readFilters,
-  sameTitle,
   savedMessage,
   shelfHref,
   sortMedia,
@@ -30,6 +29,8 @@ import {
   statusPatch,
   timesFinished,
   timesLabel,
+  titleSuggester,
+  workFinder,
 } from "../../src/apps/media/lib/view";
 import { record as item } from "./kit";
 
@@ -360,10 +361,61 @@ describe("finding and telling", () => {
     const old = item({ title: "Café", status: "finished", finished: "2024-01-01" }, "1");
     const late = item({ title: "Cafe", status: "finished", finished: "2025-01-01" }, "2");
     const open = item({ title: "café", status: "want" }, "3");
-    expect(sameTitle([old, late], " CAFE", "film")).toBe(late);
-    expect(sameTitle([old, late, open], "cafe", "film")).toBe(open);
-    expect(sameTitle([old], "cafe", "book")).toBeUndefined();
-    expect(sameTitle([old], " ", "film")).toBeUndefined();
+    expect(workFinder([old, late])(" CAFE", "film")).toBe(late);
+    expect(workFinder([old, late, open])("cafe", "film")).toBe(open);
+    expect(workFinder([old])("cafe", "book")).toBeUndefined();
+    expect(workFinder([old])(" ", "film")).toBeUndefined();
+  });
+  // Every mark used to be left out, which are the vowels of Hindi and tell consonants in Japanese.
+  it.each([
+    ["दिल", "दाल"],
+    ["ガラス", "カラス"],
+    ["パパ", "ハハ"],
+    ["ม้า", "มา"],
+    ["Мой", "Мои"],
+  ])("tells %s from %s", (one, other) => {
+    const find = workFinder([item({ title: one })]);
+    expect(find(other, "film")).toBeUndefined();
+    expect(find(one.normalize("NFD"), "film")).toBeTruthy();
+  });
+  it("takes accents of Latin, Greek and Cyrillic letters for the same", () => {
+    for (const [one, other] of [
+      ["Inês", "ines"],
+      ["Οδύσσεια", "οδυσσεια"],
+      ["Ёлки", "елки"],
+    ] as const)
+      expect(workFinder([item({ title: one })])(other, "film")).toBeTruthy();
+  });
+  // Another writer's book of the same name used to overwrite the one on the shelf.
+  it("tells works of one name apart by who made them and when", () => {
+    const austen = item({ title: "Emma", kind: "book", creator: "Jane Austen", year: 1815 }, "1");
+    const smith = item(
+      { title: "Emma", kind: "book", creator: "A. McCall Smith", year: 2014 },
+      "2",
+    );
+    const find = workFinder([austen, smith]);
+    expect(find("emma", "book", { creator: "Austen, Jane" })).toBe(austen);
+    expect(find("emma", "book", { creator: "A McCall Smith" })).toBe(smith);
+    expect(find("emma", "book", { year: 2014 })).toBe(smith);
+    expect(find("emma", "book", { creator: "Jane Austen", year: 2014 })).toBeUndefined();
+    expect(find("emma", "book", { creator: "Somebody Else" })).toBeUndefined();
+    const bare = item({ title: "Emma", kind: "book", year: undefined }, "3");
+    expect(workFinder([bare])("Emma", "book", { creator: "Jane Austen", year: 1815 })).toBe(bare);
+  });
+  it("suggests a few titles of the kind, those that begin with what was typed first", () => {
+    const suggest = titleSuggester(
+      [
+        item({ title: "The Tide" }),
+        item({ title: "Tidé Tables" }),
+        item({ title: "Tidé Tables", status: "finished" }),
+        item({ title: "Tide", kind: "book" }),
+        ...Array.from({ length: 30 }, (_, index) => item({ title: `Film ${index}` })),
+      ],
+      "film",
+    );
+    expect(suggest("tide")).toEqual(["Tidé Tables", "The Tide"]);
+    expect(suggest("film")).toHaveLength(20);
+    expect(suggest(" ")).toEqual([]);
   });
   // Saving used to end in silence.
   it("says what a change came to, except for a review", () => {

@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 import {
   decodeMediaCsv,
+  isGuessedEnding,
   joinMediaImports,
   MAX_IMPORT_CHARS,
   MAX_IMPORT_ROWS,
@@ -597,6 +598,51 @@ describe("Netflix's viewing history", () => {
       [10, "Enter a title of up to 500 characters"],
     ]);
     expect(history().entries).toEqual([]);
+  });
+  // Sequels seen over the years used to become one series, and their days were lost.
+  it("keeps films that begin alike as films, unless four were seen close together", () => {
+    const films = [
+      "Night Ferry: Fog,6/1/26",
+      "Night Ferry: Bell,3/1/25",
+      "Night Ferry: Rope,3/1/24",
+      "Night Ferry: Salt,1/1/20",
+    ];
+    expect(history(...films).entries.map(({ kind, finished }) => [kind, finished])).toEqual([
+      ["film", "2026-06-01"],
+      ["film", "2025-03-01"],
+      ["film", "2024-03-01"],
+      ["film", "2020-01-01"],
+    ]);
+    // Monthly is not close together; weekly is, with what was seen of it before.
+    const at = (...days: string[]) =>
+      history(...days.map((day, index) => `Night Ferry: ${index},${day}`)).entries;
+    expect(at("5/1/26", "4/1/26", "3/1/26", "2/1/26", "1/1/26")).toHaveLength(5);
+    expect(at("5/22/26", "5/15/26", "5/8/26", "5/1/26", "1/1/26")).toMatchObject([
+      { title: "Night Ferry", kind: "tv", progress: 5, started: "2026-01-01" },
+    ]);
+    // The day that something was seen first counts, not when it was seen again.
+    expect(
+      history(
+        "Dunes: A,5/4/26",
+        "Dunes: B,5/3/26",
+        "Dunes: C,5/2/26",
+        "Dunes: D,5/1/26",
+        "Dunes: A,1/1/20",
+      ).entries,
+    ).toHaveLength(5);
+  });
+  it("never takes a guessed ending for the end of something under way", () => {
+    const { entries } = history("Tide,12/20/26", "Harbour Days: Season 1: One,3/9/26");
+    const ended = entries[1] as MediaEntry;
+    expect(isGuessedEnding(ended)).toBe(true);
+    expect(isGuessedEnding(entries[0] as MediaEntry)).toBe(false);
+    const mine = { title: "Harbour Days", kind: "tv", status: "in-progress" } as const;
+    const index = mediaImportIndex([mine]);
+    expect(index.has(ended)).toBe(true);
+    expect(index.completionTarget(ended)).toBeUndefined();
+    // One that a person gave a date is an ending like any other.
+    expect(index.completionTarget({ ...ended, source: "Manual" })).toBe(mine);
+    expect(mediaImportIndex([{ ...mine, status: "abandoned" }]).has(ended)).toBe(false);
   });
   it("reads a long history, within limits", () => {
     const rows = Array.from({ length: 5_100 }, (_, index) => `Show: Season 1: ${index},5/1/26`);

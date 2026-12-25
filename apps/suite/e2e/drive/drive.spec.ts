@@ -405,7 +405,7 @@ test("Recent includes notes and the top search box finds Report.pdf", async ({ p
   // A phone keeps the search box behind a button.
   if ((page.viewportSize()?.width ?? 1280) < 768)
     await page.getByRole("button", { name: "Search in Drive", exact: true }).click();
-  const search = page.getByRole("searchbox", { name: "Search in Drive", exact: true });
+  const search = page.getByRole("combobox", { name: "Search in Drive", exact: true });
   await search.fill("report");
   await search.press("Enter");
   await expect(page).toHaveURL("/drive/search?q=report");

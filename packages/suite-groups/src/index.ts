@@ -121,7 +121,7 @@ export interface DeletionReview {
 export const GROUP_PRIVACY =
   "Anyone can read the names of your groups and the account IDs of their members: servers need that to check who is in a group. Labels in Contacts stay private.";
 export const GROUP_UNSUPPORTED =
-  "Group sharing is available on WAC pods only. ACP and other access systems do not support groups here yet.";
+  "This pod can't share with a group. You can still share with people one at a time.";
 export const GROUP_TARGET =
   "Groups can't be given access to your whole pod, your settings or the groups folder. Choose a specific item.";
 /** Delivery receipts kept in the private settings: the newest, oldest dropped first. */
@@ -959,7 +959,7 @@ export class GroupDirectory {
     id: string,
     resource: string | readonly string[],
     role: "viewer" | "editor",
-    { signal }: { signal?: AbortSignal } = {},
+    { signal, notify = true }: { signal?: AbortSignal; notify?: boolean } = {},
   ) {
     this.document(id);
     if (role !== "viewer" && role !== "editor")
@@ -988,6 +988,7 @@ export class GroupDirectory {
       );
     }
     signal?.throwIfAborted();
+    if (!notify) return [];
     return this.notifyOnce(id, target, shareNotification(target, role).summary as string);
   }
   /**

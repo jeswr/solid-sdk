@@ -1,3 +1,4 @@
+// AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { describe, expect, it, vi } from "vitest";
@@ -13,6 +14,7 @@ import {
   NOTES_SNAPSHOT_PREFIX,
 } from "../src/apps/notes/lib/offline/keys";
 import { CACHE_PREFIX as TASKS_PREFIX } from "../src/apps/tasks/state/offline-cache-key";
+import { WALLET_CACHE_PREFIX } from "../src/apps/wallet/state/offline-cache-key";
 import { diagnostics } from "../src/shell/lib/settings-diagnostics";
 import {
   clearSavedCopies,
@@ -41,7 +43,7 @@ describe("clearing saved copies", () => {
     await clearSavedCopies({ storage });
     expect([...entries.keys()]).toEqual(["suite.outbox.v1.one"]);
   });
-  it("clears Tasks, Contacts, Notes and Calendar copies of the signed-in accounts and keeps unsent notes", async () => {
+  it("clears Tasks, Contacts, Notes, Calendar and Wallet copies of the signed-in accounts and keeps unsent notes", async () => {
     const alice = "https://alice.example/profile#me";
     const bob = "https://bob.example/profile#me";
     const kept = [
@@ -49,6 +51,7 @@ describe("clearing saved copies", () => {
       `${CONTACTS_CACHE_PREFIX}${bob}\u0000https://bob.example/`,
       `${NOTES_SNAPSHOT_PREFIX}${bob}\u0000https://bob.example/`,
       `${CALENDAR_CACHE_PREFIX}${bob}\u0000https://bob.example/`,
+      `${WALLET_CACHE_PREFIX}${bob}\u0000https://bob.example/`,
       `${CAPTURE_QUEUE_PREFIX}${alice}\u0000one`,
       `${CHANGE_QUEUE_PREFIX}${alice}\u0000three`,
       `${CAPTURE_QUEUE_PREFIX}${alice}\u0000two`,
@@ -64,6 +67,7 @@ describe("clearing saved copies", () => {
         `${NOTES_SNAPSHOT_PREFIX}${alice}\u0000https://alice.example/`,
         `${CALENDAR_CACHE_PREFIX}${alice}\u0000https://alice.example/`,
         `${CALENDAR_CACHE_PREFIX}${alice}\u0000https://other.example/`,
+        `${WALLET_CACHE_PREFIX}${alice}\u0000https://alice.example/`,
       ].map((key) => [key, key.startsWith(CONTACTS_OUTBOX_PREFIX) ? "[1,2,3]" : "{}"]),
     );
     const storage = {

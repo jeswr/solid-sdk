@@ -174,7 +174,15 @@ export function KindChoices({
   );
 }
 /** The optional facts of a work, read from the form when it is submitted. */
-export function WorkFields({ kind, data }: { kind: MediaKind; data?: MediaEntry | undefined }) {
+export function WorkFields({
+  kind,
+  data,
+  onChange,
+}: {
+  kind: MediaKind;
+  data?: MediaEntry | undefined;
+  onChange?: () => void;
+}) {
   return (
     <div className="media-field-pair">
       <Field
@@ -182,6 +190,7 @@ export function WorkFields({ kind, data }: { kind: MediaKind; data?: MediaEntry 
         name="creator"
         defaultValue={data?.creator}
         maxLength={500}
+        onChange={onChange}
       />
       <Field
         label="Year"
@@ -191,6 +200,7 @@ export function WorkFields({ kind, data }: { kind: MediaKind; data?: MediaEntry 
         min={1000}
         max={9999}
         defaultValue={data?.year}
+        onChange={onChange}
       />
     </div>
   );

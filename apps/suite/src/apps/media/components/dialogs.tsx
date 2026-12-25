@@ -22,7 +22,15 @@ import {
 } from "@jeswr/suite-ui";
 import { Lock } from "lucide-react";
 import Link from "next/link";
-import { type ReactNode, type Ref, useId, useMemo, useRef, useState } from "react";
+import {
+  type ComponentProps,
+  type ReactNode,
+  type Ref,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useBackLayer } from "@/shell/lib/back-layer";
 import { itemHref } from "../lib/links";
 import { progressUnitFor } from "../lib/progress";
@@ -31,10 +39,12 @@ import {
   isOpen,
   knownWork,
   localMediaDate,
-  sameTitle,
   shelfKind,
   statusLabel,
   statusPatch,
+  titleSuggester,
+  type WorkFacts,
+  workFinder,
 } from "../lib/view";
 import { useMediaApp } from "../state/media-context";
 import { BookLookup, useFoundCover } from "./book-lookup";
@@ -160,15 +170,14 @@ export function FormDialog({
   );
 }
 function ReviewField({
-  disabled,
-  defaultValue,
+  hint,
   note = false,
+  ...props
 }: {
-  disabled: boolean;
-  defaultValue?: string | undefined;
+  hint?: string | undefined;
   /** The note that is for the person alone, in place of the review. */
   note?: boolean;
-}) {
+} & Omit<ComponentProps<typeof Textarea>, "id">) {
   const id = useId();
   return (
     <div className="media-field">
@@ -186,9 +195,14 @@ function ReviewField({
         name={note ? "privateNote" : "review"}
         rows={note ? 2 : 3}
         maxLength={20000}
-        disabled={disabled}
-        defaultValue={defaultValue}
+        aria-describedby={hint ? `${id}-hint` : undefined}
+        {...props}
       />
+      {hint && (
+        <p id={`${id}-hint`} className="media-small">
+          {hint}
+        </p>
+      )}
     </div>
   );
 }
@@ -201,22 +215,29 @@ export function AddDialog({
   onClose,
   onSave,
   onAdded,
+  onUpdated,
 }: {
   initialKind: MediaKind;
   initialTitle?: string;
   initialStatus?: MediaStatus;
   onClose: () => void;
-  /** The last one was saved, which closes the form. `updated`: it was on the shelf already. */
-  onAdded?: (entry: MediaEntry, updated: boolean) => void;
+  /** A new item was saved and the form closes. A change to one that was there says so itself. */
+  onAdded?: (entry: MediaEntry) => void;
+  /** It was on the shelf already and got what was typed. */
+  onUpdated?: (entry: MediaEntry) => void;
   /** The same attempt is passed again when a save is retried, so nothing is added twice. */
   onSave: (entry: MediaEntry, attempt: object) => Promise<void>;
 }) {
-  const { records, change } = useMediaApp();
+  const { records, changeWithUndo } = useMediaApp();
   const id = useId();
   const [title, setTitle] = useState(initialTitle);
   const [kind, setKind] = useState<MediaKind>(initialKind);
   const [status, setStatus] = useState<MediaStatus>(initialStatus);
   const [rating, setRating] = useState<number>();
+  /** The creator and year typed so far, which tell works of the same name apart. */
+  const [facts, setFacts] = useState<WorkFacts>({});
+  /** What was typed as a review, and the item whose own review that started from. */
+  const [review, setReview] = useState<{ text: string; from: string | undefined }>();
   const [added, setAdded] = useState("");
   const [more, setMore] = useState(false);
   /** The page of the book that was looked up. */
@@ -229,15 +250,31 @@ export function AddDialog({
   const formElement = useRef<HTMLFormElement>(null);
   const titleField = useRef<HTMLInputElement>(null);
   const [round, setRound] = useState(0);
-  const already = sameTitle(records, title, shelfKind(kind));
-  const carriesOn = already && isOpen(already.data);
-  const titles = useMemo(
-    () => [
-      ...new Set(
-        records.filter(({ data }) => shelfKind(data.kind) === kind).map(({ data }) => data.title),
-      ),
-    ],
-    [records, kind],
+  const find = useMemo(() => workFinder(records), [records]);
+  const already = find(title, shelfKind(kind), facts);
+  const updating = already && isOpen(already.data) ? already : undefined;
+  const suggest = useMemo(() => titleSuggester(records, shelfKind(kind)), [records, kind]);
+  const readFacts = () => {
+    const form = formElement.current;
+    if (!form) return;
+    const { text, number } = formReader(form);
+    const year = number("year");
+    // Not while it is still being typed.
+    setFacts({ creator: text("creator"), year: year && year >= 1000 ? year : undefined });
+  };
+  const notes = updating?.data.review;
+  /** Written before the item was found, so its own notes were never shown here. */
+  const beside = !!notes && !!review?.text.trim() && review.from !== updating?.id;
+  const reviewField = (saving: boolean) => (
+    <ReviewField
+      disabled={saving}
+      value={review?.text ?? notes ?? ""}
+      onChange={(event) => {
+        const text = event.target.value;
+        setReview((typed) => ({ text, from: typed ? typed.from : updating?.id }));
+      }}
+      hint={beside && !saving ? "Added after the notes that are there." : undefined}
+    />
   );
   const length = unit && (
     <LengthField kind={kind} value={total} onChange={(event) => setTotal(event.target.value)} />
@@ -271,17 +308,11 @@ export function AddDialog({
           started: started ?? (status === "in-progress" ? today : undefined),
           finished,
           rating: status === "want" ? undefined : rating,
-          review: text("review"),
           privateNote: text("privateNote"),
           ...counts,
           progressUnit: counted ? unit : undefined,
         };
-        // Another year is another work of the same name, such as a remake.
-        const same =
-          typed.year && already?.data.year && typed.year !== already.data.year
-            ? undefined
-            : already;
-        const updating = same && isOpen(same.data) ? same : undefined;
+        const written = review?.text.trim() || undefined;
         const found = kind === "book" ? await cover.keep(title.trim()) : undefined;
         const given = Object.fromEntries(
           Object.entries({
@@ -290,6 +321,8 @@ export function AddDialog({
             origin: kind === "book" ? origin : undefined,
           }).filter(([, value]) => value !== undefined),
         ) as Partial<MediaEntry>;
+        // The same people, however they were typed.
+        if (already?.data.creator) delete given.creator;
         let entry: MediaEntry;
         if (updating) {
           const { data } = updating;
@@ -297,35 +330,41 @@ export function AddDialog({
           const next = status === "want" ? data.status : status;
           if (data.origin) delete given.origin;
           if (data.started && !started) delete given.started;
-          // What was written before stays, with this after it.
-          for (const field of ["review", "privateNote"] as const)
-            if (given[field] && data[field]) given[field] = `${data[field]}\n\n${given[field]}`;
-          entry = validateEntry({ ...data, ...given, status: next }, data);
-          await change(updating, { ...given, status: next });
+          if (beside) given.review = `${notes}\n\n${written}`;
+          // Notes that were shown can be cleared; those that weren't stay.
+          else if (review && (written || review.from === updating.id)) given.review = written;
+          // What was noted before stays, with this after it.
+          if (given.privateNote && data.privateNote)
+            given.privateNote = `${data.privateNote}\n\n${given.privateNote}`;
+          const patch = { ...given, status: next };
+          entry = validateEntry({ ...data, ...patch }, data);
+          await cover.saveWith(() => changeWithUndo(updating, patch, `Updated ${data.title}`));
         } else {
           entry = validateEntry(
             {
               title,
               kind,
               // The rest of what is known of it, so that both times stand together on the shelf.
-              ...(same ? knownWork(same) : {}),
+              ...(already ? knownWork(already) : {}),
               ...given,
+              review: written,
               status,
               source: "Manual",
             },
             {},
           );
-          await onSave(entry, attempt.current);
+          await cover.saveWith(() => onSave(entry, attempt.current));
         }
-        cover.done();
         attempt.current = {};
         if (submitter !== "another") {
-          onAdded?.(entry, !!updating);
+          (updating ? onUpdated : onAdded)?.(entry);
           return onClose();
         }
-        setAdded(title.trim());
+        setAdded(`${updating ? "Updated" : "Added"} ${title.trim()}.`);
         setTitle("");
         setRating(undefined);
+        setFacts({});
+        setReview(undefined);
         setOrigin(undefined);
         setTotal("");
         setRound((value) => value + 1);
@@ -350,7 +389,7 @@ export function AddDialog({
             list={`${id}-titles`}
           />
           <datalist id={`${id}-titles`}>
-            {titles.map((name) => (
+            {suggest(title).map((name) => (
               <option key={name} value={name} />
             ))}
           </datalist>
@@ -361,14 +400,14 @@ export function AddDialog({
               <Link href={itemHref(already)} onClick={onClose}>
                 {already.data.title}
               </Link>
-              {carriesOn
+              {updating
                 ? `, ${statusLabel(already.data.status, already.data.kind).toLocaleLowerCase()}. This updates it.`
                 : ". Adding it again logs it another time."}
             </p>
           ) : (
             added && (
               <p className="media-small" role="status">
-                Added {added}.
+                {added}
               </p>
             )
           )}
@@ -394,9 +433,11 @@ export function AddDialog({
                 setTitle(book.title);
                 setOrigin(book.address);
                 setMore(true);
-                fillField(formElement.current, "creator", book.creator ?? "");
-                fillField(formElement.current, "year", book.year ?? "");
-                setTotal(book.pages ? String(book.pages) : "");
+                // What a match doesn't know stays as it was typed.
+                if (book.creator) fillField(formElement.current, "creator", book.creator);
+                if (book.year) fillField(formElement.current, "year", book.year);
+                if (book.pages) setTotal(String(book.pages));
+                readFacts();
               }}
             />
           )}
@@ -424,7 +465,7 @@ export function AddDialog({
               </div>
             </div>
           )}
-          {status === "finished" && <ReviewField disabled={saving} />}
+          {status === "finished" && reviewField(saving)}
           {status === "in-progress" && unit && (
             <div className="media-field-pair">
               {kind === "tv" && (
@@ -455,7 +496,7 @@ export function AddDialog({
           >
             <summary>More details</summary>
             <div className="media-form">
-              <WorkFields kind={kind} />
+              <WorkFields kind={kind} onChange={readFacts} />
               {status !== "in-progress" && length}
               {status !== "want" && (
                 <Field
@@ -466,7 +507,7 @@ export function AddDialog({
                   max={localMediaDate()}
                 />
               )}
-              {status !== "finished" && <ReviewField disabled={saving} />}
+              {status !== "finished" && reviewField(saving)}
               <ReviewField note disabled={saving} />
             </div>
           </details>
@@ -590,8 +631,7 @@ export function DetailsDialog({ record, onClose }: { record: MediaRecord; onClos
         }
         // Where it was imported from stays; a book typed in here gets the page it was found on.
         if (kind === "book" && origin && record.url && !data.origin) next.origin = origin;
-        await change(record, next);
-        cover.done();
+        await cover.saveWith(() => change(record, next));
         onClose();
       }}
     >

@@ -35,6 +35,7 @@ import {
   type PointerEvent,
   type ReactNode,
   type RefObject,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -385,12 +386,24 @@ function useRowDialogs() {
 }
 
 /** The songs chosen in a list, by the key of their row. */
-function useSelection(keys: readonly string[]) {
+function useSelection(keys: readonly string[], refocus: () => void) {
   const [chosen, setChosen] = useState<ReadonlySet<string>>();
   const last = useRef<string | undefined>(undefined);
   const selected = chosen && keys.flatMap((key, index) => (chosen.has(key) ? [index] : []));
   const choosing = chosen !== undefined;
-  const clear = () => setChosen(undefined);
+  /** Whether the keyboard was somewhere when the selection ended. */
+  const placed = useRef(false);
+  const clear = useCallback(() => {
+    placed.current = document.activeElement !== document.body;
+    setChosen(undefined);
+  }, []);
+  // The checkboxes and the toolbar go with the selection, and would take the focus with them.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only when the selection has ended
+  useLayoutEffect(() => {
+    if (choosing || !placed.current) return;
+    placed.current = false;
+    if (document.activeElement === document.body) refocus();
+  }, [choosing]);
   useEffect(() => {
     if (!choosing) return;
     const leave = (event: KeyboardEvent) => {
@@ -399,11 +412,11 @@ function useSelection(keys: readonly string[]) {
         !event.defaultPrevented &&
         !(event.target as Element | null)?.closest?.('[role="dialog"], [role="menu"]')
       )
-        setChosen(undefined);
+        clear();
     };
     window.addEventListener("keydown", leave);
     return () => window.removeEventListener("keydown", leave);
-  }, [choosing]);
+  }, [choosing, clear]);
   return {
     /** Undefined while nothing is being chosen. */
     selected,
@@ -559,7 +572,16 @@ function Rows({
   // A song can appear twice in a playlist, where its place is its identity.
   const keyOf = (track: MusicTrack, index: number) =>
     positions ? `${positions[index]}-${track.id}` : track.id;
-  const selection = useSelection(tracks.map(keyOf));
+  const active = Math.min(focused, Math.max(0, tracks.length - 1));
+  const selection = useSelection(tracks.map(keyOf), () => {
+    // A song without a file has no Play button.
+    const row = list.current?.querySelector(`[data-row="${active}"]`);
+    for (const button of row?.querySelectorAll<HTMLElement>('[data-cell="play"], .mus-more') ??
+      []) {
+      button.focus({ preventScroll: true });
+      if (document.activeElement === button) break;
+    }
+  });
   const { selected } = selection;
   const [drawn, end] = useDrawn(tracks.length);
   const actions = useStable<RowActions>({
@@ -583,7 +605,6 @@ function Rows({
   });
   const discs = numbered && new Set(tracks.map((track) => track.discNumber ?? 1)).size > 1;
   const credited = variant !== "album" || new Set(tracks.map((track) => track.artistId)).size > 1;
-  const active = Math.min(focused, Math.max(0, tracks.length - 1));
   const rowOf = (target: EventTarget) => {
     const row = (target as Element).closest<HTMLElement>("[data-row]");
     return row ? Number(row.dataset.row) : undefined;

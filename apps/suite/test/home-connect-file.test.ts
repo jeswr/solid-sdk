@@ -16,6 +16,7 @@ import { saveCategories } from "../src/apps/money/lib/data/categories";
 import { allTransactions } from "../src/apps/money/lib/data/ledger";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
+import { useHandedFile } from "../src/lib/handed-file";
 import { act, click, h, mount } from "./drive-ui-dom";
 
 let session: { webId: string; storageUrl: string; fetch: typeof fetch; mode: "demo" | "solid" };
@@ -187,6 +188,45 @@ describe("dropping a file on Connect", () => {
     expect(host.querySelector(".hm-connect-actions a")?.getAttribute("href")).toBe(
       "/contacts/import",
     );
+    expect(host.textContent).toContain("It shows you what's inside first");
+  });
+
+  it("opens Contacts with the file, but not from a link opened in another tab", async () => {
+    const received = vi.fn();
+    function Contacts() {
+      useHandedFile("contacts", true, received);
+      return null;
+    }
+    const vcf = file("contacts.vcf", TAKEOUT_VCF);
+    const { host } = await mount(h(ConnectCatalogue));
+    await drop(host, vcf);
+    await headingBecomes(host, "This looks like contacts");
+    const link = host.querySelector(".hm-connect-actions a") as HTMLElement;
+    link.addEventListener("click", (event) => event.preventDefault());
+    const press = (ctrlKey: boolean) =>
+      act(() =>
+        link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey })),
+      );
+    await press(true);
+    await (await mount(h(Contacts))).unmount();
+    expect(received).not.toHaveBeenCalled();
+    await press(false);
+    await (await mount(h(Contacts))).unmount();
+    expect(received.mock.calls).toEqual([[vcf]]);
+  });
+
+  it("says what to do with a file Contacts can't open as it is", async () => {
+    const { host } = await mount(h(ConnectCatalogue));
+    await drop(host, file("contacts.zip", await zipOf({ "contacts.vcf": TAKEOUT_VCF })));
+    await headingBecomes(host, "This looks like contacts");
+    expect(host.textContent).toContain("Unzip this file on your device first.");
+    await click(button(host, "Cancel"));
+    await drop(
+      host,
+      file("contacts.csv", "First Name,Last Name,E-mail 1 - Value\nA,B,a@b.example\n"),
+    );
+    await headingBecomes(host, "This looks like contacts");
+    expect(host.textContent).toContain("Contacts reads vCard files, not CSV.");
   });
 
   it("moves a file added on the wrong service's page to the right one", async () => {

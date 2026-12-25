@@ -17,7 +17,10 @@ const file = (name: string, size = 10) =>
 const queues: UploadQueue[] = [];
 
 beforeEach(() => {
-  Object.defineProperty(navigator, "locks", { configurable: true, value: exclusiveLocks(20_000) });
+  Object.defineProperty(navigator, "locks", {
+    configurable: true,
+    value: exclusiveLocks(20_000, { query: true }),
+  });
 });
 afterEach(() => {
   for (const queue of queues.splice(0)) queue.close();

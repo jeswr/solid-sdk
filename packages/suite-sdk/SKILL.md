@@ -465,6 +465,7 @@ URL-list helpers. Only `shareNotificationUrls` performs I/O.
 is framework-independent. Push `UndoEntry` (`label`, `scope`, async `undo(signal)`, optional
 `redo(signal)` and epoch-ms `expiresAt`) and retain its ID for the toast. `undo(scope)` and
 `redo(scope)` select latest live history; `undoById(id)` addresses one pending undo.
+`amend(id, label)` relabels one pushed before its change ended; `undefined` takes it back.
 Results: `done` (with the entry's `id` and `label`), `nothing`, `busy`, `expired`, or `failed` with `error`.
 `canUndo(scope)`/`canRedo(scope)` report live entries; subscribers are notified on expiry. One operation runs
 at a time across scopes. Failed entries are dropped unless explicitly retryable; retries

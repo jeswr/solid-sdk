@@ -660,6 +660,9 @@ export function FileBrowser(props: FileBrowserProps) {
     };
     const targets = focused ? targetsFor(focused) : selected;
     switch (true) {
+      case event.repeat && (event.key === "Delete" || event.key === "Backspace"):
+        // The focus is on the next item by now, and one press deletes once.
+        return event.preventDefault();
       case event.key === "ArrowDown":
         return rowStep(1);
       case event.key === "ArrowUp" && !event.altKey:
@@ -728,9 +731,10 @@ export function FileBrowser(props: FileBrowserProps) {
         event.preventDefault();
         return actions.share(targets[0] as DriveItem);
       case event.key === "Delete" && targets.length > 0:
-        // The focused row, like every other key; Backspace also goes up, so it needs a selection.
+        // What the toolbar says is selected, or else the focused row. Backspace also goes up, so
+        // it needs a selection.
         event.preventDefault();
-        return void actions.trash(targets);
+        return void actions.trash(selected.length > 0 ? selected : targets);
       case event.key === "Backspace" && selected.length > 0:
         event.preventDefault();
         return void actions.trash(selected);

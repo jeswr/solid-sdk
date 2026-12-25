@@ -27,6 +27,7 @@ export interface ProfileEditor {
 export const READ_ONLY_PROFILE: ProfileEditor = { writable: false };
 /** Largest photo accepted, in bytes. */
 export const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
+const SAVE_ATTEMPTS = 3;
 const PHOTO_TYPES: Readonly<Record<string, string>> = {
   "image/jpeg": "jpg",
   "image/png": "png",
@@ -69,7 +70,7 @@ export function photoUrlFor(profileDocument: string, type: string, now: number):
 }
 
 /**
- * Read the profile document once and decide whether it can be edited. Any
+ * Read the profile document and decide whether it can be edited. Any
  * failure (unreadable, no write access, no ETag, unparsable) means read-only.
  */
 export async function loadProfileEditor(
@@ -88,49 +89,66 @@ export async function loadProfileEditor(
   } catch {
     return READ_ONLY_PROFILE;
   }
-  let dataset: DatasetCore;
-  let etag: string | null;
-  try {
-    const response = await fetchImpl(document, {
-      headers: { accept: "text/turtle" },
-      redirect: "error",
-      ...(options.signal ? { signal: options.signal } : {}),
-    });
-    if (!response.ok) {
-      void response.body?.cancel().catch(() => {});
-      return READ_ONLY_PROFILE;
+  /** The document as it is now, or undefined when it can't be read or this account can't edit it. */
+  const read = async (
+    signal?: AbortSignal,
+  ): Promise<{ dataset: DatasetCore; etag: string } | undefined> => {
+    try {
+      const response = await fetchImpl(document, {
+        headers: { accept: "text/turtle" },
+        redirect: "error",
+        cache: "no-store",
+        ...(signal ? { signal } : {}),
+      });
+      const allow = response.headers.get("wac-allow");
+      const writable =
+        allow === null
+          ? document.startsWith(account.storageUrl)
+          : parseWacAllow(allow)?.user.includes("write");
+      const etag = response.headers.get("etag");
+      if (!response.ok || !writable || !etag) {
+        void response.body?.cancel().catch(() => {});
+        return undefined;
+      }
+      const dataset = await parseRdf(await response.text(), response.headers.get("content-type"), {
+        baseIRI: document,
+      });
+      return { dataset, etag };
+    } catch {
+      return undefined;
     }
-    const allow = response.headers.get("wac-allow");
-    const writable =
-      allow === null
-        ? document.startsWith(account.storageUrl)
-        : parseWacAllow(allow)?.user.includes("write");
-    etag = response.headers.get("etag");
-    if (!writable || !etag) {
-      void response.body?.cancel().catch(() => {});
-      return READ_ONLY_PROFILE;
-    }
-    dataset = await parseRdf(await response.text(), response.headers.get("content-type"), {
-      baseIRI: document,
-    });
-  } catch {
-    return READ_ONLY_PROFILE;
-  }
+  };
+  let current = await read(options.signal);
+  if (!current) return READ_ONLY_PROFILE;
 
-  // Writes run one at a time, each from the document the previous one left.
+  // Writes run one at a time. Each starts from the document the previous one left, read again when
+  // the server didn't say which version that is (Community Solid Server doesn't) or when it has
+  // changed since: the suite links its own settings to a new profile while this step is open.
   const save = async (fields: readonly FieldSpec[], values: Record<string, string>) => {
-    const result = await saveFormEdits(document, dataset, account.webId, fields, values, {
-      etag,
-      fetchImpl,
-    });
-    if (!result.ok)
-      throw new ProfileWriteError(
-        result.reason === "stale"
-          ? "Your profile changed somewhere else. Reload the page and try again."
-          : "We couldn't save that. Please try again.",
-      );
-    dataset = applyFieldEdits(dataset, account.webId, fields, values);
-    etag = result.etag;
+    for (let attempt = 1; ; attempt++) {
+      current ??= await read();
+      if (!current) throw new ProfileWriteError("We couldn't save that. Please try again.");
+      const { dataset, etag } = current;
+      const result = await saveFormEdits(document, dataset, account.webId, fields, values, {
+        etag,
+        fetchImpl,
+      });
+      current = undefined;
+      if (result.ok) {
+        if (result.etag)
+          current = {
+            dataset: applyFieldEdits(dataset, account.webId, fields, values),
+            etag: result.etag,
+          };
+        return;
+      }
+      if (result.reason !== "stale")
+        throw new ProfileWriteError("We couldn't save that. Please try again.");
+      if (attempt === SAVE_ATTEMPTS)
+        throw new ProfileWriteError(
+          "Your profile changed somewhere else at the same time. Please try again.",
+        );
+    }
   };
   let queue: Promise<unknown> = Promise.resolve();
   const serial = <T>(task: () => Promise<T>) => {

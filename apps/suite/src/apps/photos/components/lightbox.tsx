@@ -80,24 +80,26 @@ export function LightboxScreen() {
     }
   }, [pathname]);
   // A photo is deleted once the viewer has left it, so that it never shows as missing.
-  const leaving = useRef<LibraryPhoto>(undefined);
+  const leaving = useRef<{ photo: LibraryPhoto; left: () => void }>(undefined);
   /** Deleted here just now: the page is on its way to what comes next. */
   const deleted = useRef<string>(undefined);
   const trash = useRef(state.moveToTrash);
   trash.current = state.moveToTrash;
   const removeLeft = useCallback(() => {
-    const photo = leaving.current;
+    leaving.current?.left();
     leaving.current = undefined;
-    if (photo) void trash.current([photo]);
   }, []);
   useEffect(() => {
-    if (leaving.current && leaving.current.ref !== ref) removeLeft();
+    if (leaving.current && leaving.current.photo.ref !== ref) removeLeft();
   }, [ref, removeLeft]);
   useEffect(() => removeLeft, [removeLeft]);
   const remove = useCallback(
     (photo: LibraryPhoto) => {
       removeLeft();
-      leaving.current = photo;
+      const { promise, resolve } = Promise.withResolvers<void>();
+      leaving.current = { photo, left: resolve };
+      // Known to the undo history at once, so that Ctrl+Z means this photo.
+      void trash.current([photo], promise);
       deleted.current = photo.ref;
       // Never kept waiting for long by a page that is slow to open.
       setTimeout(removeLeft, 500);

@@ -358,6 +358,22 @@ describe("a queue whose songs go", () => {
     expect(player.getState().current).toBeUndefined();
     expect(localStorage.length).toBe(0);
   });
+  // Undo used to put a deleted song back into the queue, where it can't play.
+  it("puts a cleared queue back without the songs that were deleted meanwhile", () => {
+    const player = open();
+    player.playTracks(list, { from: 1 });
+    player.dispatch({ type: "shuffle", enabled: true, seed: 3 });
+    const undo = player.keepCurrent();
+    const renamed = { ...(list[3] as MusicTrack), title: "D, renamed" };
+    player.follow(library([list[0], list[1], renamed] as MusicTrack[]));
+    expect(titles(player)).toEqual(["b"]);
+    undo();
+    player.dispatch({ type: "shuffle", enabled: false, seed: 0 });
+    expect(titles(player)).toEqual(["a", "b", "D, renamed"]);
+    // Undone already: the next change of the library is about the queue alone.
+    player.follow(library([list[1]] as MusicTrack[]));
+    expect(titles(player)).toEqual(["b"]);
+  });
   it("takes new details without touching the music, and keeps each song's album", () => {
     const player = open();
     const other = { ...song("b"), albumId: "https://a.test/music/albums/b.ttl#it" };

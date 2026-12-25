@@ -146,6 +146,7 @@ describe("page-lifetime pod-auth core", () => {
       dev: false,
       chooseIssuer,
       boundary,
+      preemptive: true,
       maxReplayBodyBytes: 1024,
     });
     await expect(get()).rejects.toThrow("initialization failed");
@@ -154,6 +155,7 @@ describe("page-lifetime pod-auth core", () => {
     expect(factory.create).toHaveBeenLastCalledWith(
       expect.objectContaining({
         boundary,
+        preemptive: true,
         maxReplayBodyBytes: 1024,
         ui: expect.objectContaining({ chooseIssuer }),
       }),

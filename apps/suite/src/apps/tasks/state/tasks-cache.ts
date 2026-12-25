@@ -812,6 +812,7 @@ export class TasksCache {
   }
   /** Projects this tab has started to create, by the address each has until it is saved. */
   private readonly creating = new Map<string, Promise<StoredProject | undefined>>();
+  private readonly createdAs = new Map<string, string>();
   /**
    * The project as the pod has it. A new project is on screen before it is saved, under an
    * address of its own that never exists in the pod, so writes into it wait for the real one.
@@ -821,6 +822,10 @@ export class TasksCache {
     if (!creating) return project;
     const saved = await creating;
     return saved && this.project(saved.url);
+  }
+  /** Where a project is now: one still being created has a temporary address until the pod answers. */
+  projectUrl(url: string): string {
+    return this.createdAs.get(url) ?? url;
   }
   createTask(project: StoredProject, data: NewTask): Promise<StoredTask | undefined> {
     if (this.creating.has(project.url))
@@ -2133,6 +2138,7 @@ export class TasksCache {
             if (!onPositionFailure) throw error;
             onPositionFailure();
           }
+          this.createdAs.set(url, project.url);
           return { result: project, commit: (state) => replaceProject(state, project) };
         },
         onRetry ?? (() => void run()),

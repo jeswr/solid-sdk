@@ -33,6 +33,8 @@ export class DriveAccessError extends Error {
     );
   }
 }
+/** The content's own address is where the server keeps access rules: writing it would replace them. */
+export class DriveAccessDestinationError extends DriveAccessError {}
 class WritableAuthorization extends Authorization {
   values(predicate: string) {
     return SetFrom.subjectPredicate(this, predicate, NamedNodeAs.string, NamedNodeFrom.string);
@@ -271,7 +273,7 @@ export function accessControl(
         (endpoint) => decoded === endpoint || decoded.startsWith(`${endpoint}/`),
       )
     )
-      throw new DriveAccessError(
+      throw new DriveAccessDestinationError(
         "Access-control destination",
         "This destination identifies an access-control resource. Choose a different file or folder name.",
       );

@@ -391,3 +391,18 @@ it("follows what the apps write, create and delete through their own requests", 
   expect(await titles("daffodils")).toEqual([]);
   expect(vi.mocked(pod.list)).toHaveBeenCalledTimes(1);
 });
+
+it("reads through the phone's saved copies", async () => {
+  vi.stubEnv("NEXT_PUBLIC_SUITE_TARGET", "native");
+  try {
+    documents = { [`${alice.storageUrl}plan.ttl`]: "Plan" };
+    accounts.current = { ...accounts.current, isActiveAccount: () => true };
+    render(tree());
+    await source.search("plan", { signal: signal() });
+    const send = vi.mocked(createPodClient).mock.calls[0]?.[0].fetch as typeof fetch;
+    const response = await send(`${alice.storageUrl}plan.ttl`);
+    expect(response.headers.get("x-solid-offline-cache")).toBe("miss");
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});

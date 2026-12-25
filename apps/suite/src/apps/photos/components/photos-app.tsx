@@ -37,6 +37,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { AppShortcuts } from "@/apps/bookmarks/components/app-shortcuts";
 import { decodeRef } from "@/lib/refs";
 import { normalizePathname } from "@/lib/route-params";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
@@ -216,6 +217,7 @@ function Chrome({ children }: { children: ReactNode }) {
         }}
         actions={uploadMenu("pho-upload-mobile", true)}
       >
+        <AppShortcuts group="Photos" shortcuts={[["c", "Upload photos", request]]} />
         <input
           ref={picker}
           type="file"
@@ -340,7 +342,7 @@ export function PhotosApp({ children }: { children: ReactNode }) {
     <AppSessionGuard>
       <PodSessionProvider>
         <SessionGate>{children}</SessionGate>
-        <Toaster position="bottom-center" />
+        <Toaster />
       </PodSessionProvider>
     </AppSessionGuard>
   );

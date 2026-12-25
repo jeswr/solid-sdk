@@ -25,7 +25,9 @@ test("scenario 3: signup creates a real account and reaches onboarding", async (
     timeout: 30_000,
   });
   await accessible(page);
+  await page.getByRole("textbox", { name: "Your name", exact: true }).fill("Robin Ash");
   await page.getByRole("textbox", { name: "Username", exact: true }).fill(username);
+  await page.getByRole("textbox", { name: "Email", exact: true }).fill(`${username}@example.com`);
   await expect(page.getByText(`Your pod will be at ${issuer}${username}/`)).toBeVisible();
   await expect(page.getByText(`${username} is available.`)).toBeVisible();
   await page.getByLabel("Password", { exact: true }).fill(password);
@@ -34,11 +36,11 @@ test("scenario 3: signup creates a real account and reaches onboarding", async (
 
   const signIn = page.getByRole("button", { name: "Sign in", exact: true });
   await expect(signIn).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByText(`${username}@registration.invalid`)).toBeVisible();
+  await expect(page.getByText(`${username}@example.com`)).toBeVisible();
   await accessible(page);
   const [popup] = await Promise.all([page.context().waitForEvent("page"), signIn.click()]);
   await popup.locator("#email").waitFor({ state: "visible" });
-  await popup.locator("#email").fill(`${username}@registration.invalid`);
+  await popup.locator("#email").fill(`${username}@example.com`);
   await popup.locator("#password").fill(password);
   await popup.getByRole("button", { name: "Log in", exact: true }).click();
   const authorize = popup.getByRole("button", { name: "Authorize", exact: true });
@@ -50,6 +52,7 @@ test("scenario 3: signup creates a real account and reaches onboarding", async (
 
   await page.waitForURL(/\/onboarding\/?$/, { timeout: 60_000 });
   await expect(page.getByRole("heading", { level: 1, name: "This is your pod" })).toBeVisible();
+  await expect(page.getByRole("figure")).toContainText("Robin Ash");
   await accessible(page);
   await page.getByRole("button", { name: "Skip setup" }).click();
   await page.waitForURL(/\/home\/?$/);
@@ -62,5 +65,8 @@ test("scenario 3: a production-only provider address is not taken from the link"
 }) => {
   await page.goto("/signup?provider=https%3A%2F%2Fattacker.example%2F");
   // No configured HTTPS provider in this harness, so signup is unavailable.
-  await page.waitForURL(/\/signin\?signup=unavailable$/, { timeout: 30_000 });
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Get your pod", {
+    timeout: 30_000,
+  });
+  await expect(page.locator('a[href*="attacker.example"]')).toHaveCount(0);
 });

@@ -408,7 +408,7 @@ test("search, selection, direct lightbox reload and album deletion keep original
 }, info) => {
   await page.goto("/photos");
   await holds(page, 30);
-  const search = page.getByRole("searchbox", { name: "Search in Photos", exact: true });
+  const search = page.getByRole("combobox", { name: "Search in Photos", exact: true });
   const opener = page.getByRole("button", { name: "Search in Photos", exact: true });
   // Search is behind a button on phones.
   if (await opener.isVisible()) await opener.click();

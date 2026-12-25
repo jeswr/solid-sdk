@@ -23,6 +23,8 @@ import {
   searchCoverageNote,
   searchGroups,
 } from "../lib/search-results";
+import { ShellLink } from "../shell-link";
+import { PLACES_LABEL, PlaceRow, useMatchingPlaces } from "./places";
 import { SearchResultRow } from "./result-row";
 import styles from "./search.module.css";
 
@@ -61,6 +63,7 @@ export function SearchResultsView({
   const [scrollTop, setScrollTop] = useState(0);
   const viewport = useRef<HTMLElement>(null);
   const id = useId();
+  const places = useMatchingPlaces(query);
   const filtered = filterSearchResults(results, filters, accountId ? { accountId } : {});
   const start = Math.max(0, Math.min(Math.floor(scrollTop / ROW_HEIGHT) - 3, filtered.length - 1));
   const visible = filtered.slice(start, start + 22);
@@ -175,6 +178,22 @@ export function SearchResultsView({
         </Button>
       </aside>
       <section aria-label="Search results">
+        {places.length > 0 && (
+          <section aria-labelledby={`${id}-places`} className="pb-4">
+            <h2 id={`${id}-places`} className="font-semibold">
+              {PLACES_LABEL}
+            </h2>
+            <ul>
+              {places.map((place) => (
+                <li key={place.id} className={styles.row}>
+                  <ShellLink className={styles.rowLink} href={place.href}>
+                    <PlaceRow place={place} />
+                  </ShellLink>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
         <h2 className="font-semibold">Results for “{query}”</h2>
         {error ? (
           <ErrorState error={error} actions={onRetry ? { retry: onRetry } : {}} />
@@ -182,7 +201,7 @@ export function SearchResultsView({
           <LoadingSkeleton preset="list" />
         ) : !results.length ? (
           <p role="status" className="py-4">
-            {emptySearchMessage(query, coverage)}
+            {emptySearchMessage(query, coverage, places.length > 0)}
           </p>
         ) : !filtered.length ? (
           <EmptyState variant="filtered-empty" query={query} onClearFilters={clear} />

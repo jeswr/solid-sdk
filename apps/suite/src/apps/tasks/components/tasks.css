@@ -157,7 +157,6 @@
 }
 .tsk-primary-add {
   width: 100%;
-  justify-content: flex-start;
   margin-bottom: 20px;
 }
 .tsk-nav-heading {
@@ -190,13 +189,8 @@
 .tsk-project-node > .tsk-project-row > a {
   display: flex;
   align-items: center;
-  gap: 10px;
-  min-height: 40px;
-  padding: 8px;
-  border-radius: var(--radius-md);
   text-decoration: none;
   color: var(--foreground);
-  font-size: var(--text-sm);
 }
 .tsk-nav-list > li {
   border-radius: var(--radius-md);
@@ -323,8 +317,8 @@
   margin: 4px 0;
 }
 .tsk-sidebar-footer .tsk-ghost {
-  gap: 10px;
-  padding-inline: 8px;
+  gap: var(--space-3);
+  padding-inline: var(--space-3);
 }
 .tsk-add-section {
   border: 1px dashed var(--border-strong);
@@ -1047,26 +1041,16 @@ button.tsk-due:hover {
   }
 }
 
-/* AUTHORED-BY Claude Opus 5.6: the phone's add button, above the tab bar. */
+/* AUTHORED-BY Claude Opus 5.6: the round create button. */
 .tsk-fab {
-  display: none;
+  display: grid;
+  place-items: center;
+  border: 0;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  cursor: pointer;
 }
 @media (max-width: 767px) {
-  .tsk-fab {
-    position: fixed;
-    z-index: 12;
-    inset: auto 16px calc(var(--tsk-tabbar-h, 56px) + env(safe-area-inset-bottom, 0px) + 16px) auto;
-    display: grid;
-    place-items: center;
-    width: 56px;
-    height: 56px;
-    border: 0;
-    border-radius: var(--radius-full);
-    background: var(--primary);
-    box-shadow: var(--shadow-2);
-    color: var(--primary-foreground);
-    cursor: pointer;
-  }
   .tsk-fab:focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: 3px;

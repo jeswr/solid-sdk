@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import { useState } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { loadMetric, type MetricId } from "../src/apps/health/lib/data/metrics";
@@ -12,6 +13,10 @@ import { withoutHealthSample } from "./health-no-sample";
 vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<typeof import("@jeswr/suite-ui")>()),
   toast: { error: vi.fn(), success: vi.fn() },
+}));
+vi.mock("next/navigation", () => ({
+  useSearchParams: () => new URLSearchParams(),
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
 }));
 // Install the DOM before loading Radix's browser-dependent portal hooks.
 const { MeasurementSheet } = await import("../src/apps/health/components/measurement-sheet");

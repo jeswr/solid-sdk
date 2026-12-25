@@ -803,7 +803,7 @@ describe("untrusted access graphs", () => {
       const { storage, target, memory, accessUrl } = await setup(
         "acp",
         `<> a acp:AccessControlResource; acp:${predicate} <#policy>.
-        <#policy> acp:allow acp:Read, acp:Write; acp:allOf <#matcher>.
+        <#policy> acp:allow acl:Read, acl:Write; acp:allOf <#matcher>.
         <#matcher> acp:agent <${BOB}>.`,
       );
       const before = await (await memory.read(accessUrl)).text();
@@ -830,7 +830,7 @@ describe("untrusted access graphs", () => {
       const { target, storage, memory, accessUrl } = await setup(
         "acp",
         `${root} a acp:AccessControlResource; acp:accessControl <#control>.
-        <#control> acp:apply <#policy>. <#policy> acp:allow acp:Read; acp:allOf [acp:agent <${BOB}>].`,
+        <#control> acp:apply <#policy>. <#policy> acp:allow acl:Read; acp:allOf [acp:agent <${BOB}>].`,
       );
       const client = createAccessClient({ storage, acpDialect: "ess" });
       expect(
@@ -969,7 +969,7 @@ describe("untrusted access graphs", () => {
               : "public" in key
                 ? "acp:PublicAgent"
                 : "acp:AuthenticatedAgent";
-          const mode = acpDialect === "css" ? "acl:Read" : "acp:Read";
+          const mode = "acl:Read";
           const initial = `
             ${placement === "foreign-only" ? "" : `<> acp:resource <https://pod.example/note.txt>; acp:accessControl <#local-control>.`}
             <#foreign> acp:resource <https://pod.example/other>; acp:${predicate} <#${placement === "shared-control" ? "local" : "foreign"}-control>.
@@ -1013,7 +1013,7 @@ describe("trusted ACP dialect selection", () => {
     const { storage, target } = await setup(
       "acp",
       `<> a acp:AccessControlResource; acp:accessControl <#control>.
-      <#control> acp:apply <#policy>. <#policy> acp:allow acp:Read; acp:allOf [acp:agent <${BOB}>].`,
+      <#control> acp:apply <#policy>. <#policy> acp:allow acl:Read; acp:allOf [acp:agent <${BOB}>].`,
     );
     const client = createAccessClient({ storage, acpDialect: "ess" });
     expect(await client.grants(target)).toHaveLength(1);
@@ -1035,7 +1035,7 @@ describe("trusted ACP dialect selection", () => {
       "acp",
       `<> acp:resource <https://pod.example/note.txt>.
       <#self> acp:resource <>; acp:accessControl <#control>.
-      <#control> acp:apply <#policy>. <#policy> acp:allow acp:Read, acp:Write; acp:allOf [acp:agent <${BOB}>].`,
+      <#control> acp:apply <#policy>. <#policy> acp:allow acl:Read, acl:Write; acp:allOf [acp:agent <${BOB}>].`,
     );
     await expect(
       createAccessClient({ storage, acpDialect: "ess" }).revoke(target, BOB),
@@ -1087,7 +1087,11 @@ describe("trusted ACP dialect selection", () => {
     ).rejects.toMatchObject({ code: "unsupported" });
     expect(head).not.toHaveBeenCalled();
   });
-  test.each(["acl:Read", "acp:Control"])("refuses inactive ESS resource modes %s", async (mode) => {
+  test.each([
+    "acp:Read",
+    "acp:Control",
+    "acl:Control",
+  ])("refuses inactive ESS resource modes %s", async (mode) => {
     const { storage, target } = await setup(
       "acp",
       `<> acp:resource <https://pod.example/note.txt>; acp:accessControl <#control>.

@@ -11,10 +11,13 @@ import {
   logIn,
   newContext,
   type Person,
+  PHONE,
   pageErrors,
   type SignedIn,
+  sendMessage,
   settled,
   sheetCsv,
+  sidebar,
   signedIn,
   signIn,
 } from "./people";
@@ -29,14 +32,20 @@ test("sign up, first run, make something, sign out and come back to it", async (
   const username = `fern-${randomUUID().slice(0, 8)}`;
   const person: Person = {
     name: "Fern Hollis",
-    email: `${username}@registration.invalid`,
+    email: `${username}@example.com`,
     password: `live-${randomUUID()}`,
     storage: podUrl(username),
     webId: `${podUrl(username)}profile/card#me`,
   };
   await test.step("sign up", async () => {
     await page.goto(`/signup?provider=${encodeURIComponent(`${POD_ORIGIN}/`)}`);
-    await page.getByRole("textbox", { name: "Username", exact: true }).fill(username);
+    const name = page.getByRole("textbox", { name: "Your name", exact: true });
+    await name.fill(person.name);
+    // A username is made from the name; this one has to be unique on the server.
+    const suggested = page.getByRole("textbox", { name: "Username", exact: true });
+    await expect(suggested).toHaveValue(/^fern-hollis(-\d)?$/);
+    await suggested.fill(username);
+    await page.getByRole("textbox", { name: "Email", exact: true }).fill(person.email);
     // A server that hides what a stranger may not read cannot say whether a name is free.
     await expect(
       page
@@ -53,8 +62,14 @@ test("sign up, first run, make something, sign out and come back to it", async (
   });
   await test.step("first run", async () => {
     await expect(page.getByRole("heading", { level: 1, name: "This is your pod" })).toBeVisible();
+    await expect(page.getByRole("figure")).toContainText(person.name);
     await page.getByRole("button", { name: "Next", exact: true }).click();
-    const name = page.getByRole("textbox", { name: "Display name", exact: true });
+    // The name given at sign-up is there already: a new account was once called "card".
+    const name = page.getByRole("textbox", { name: "Your name", exact: true });
+    await expect(name).toHaveValue(person.name);
+    await name.fill("Fern H");
+    await name.press("Tab");
+    await expect(page.getByRole("status").filter({ hasText: "Name saved" })).toBeVisible();
     await name.fill(person.name);
     await name.press("Tab");
     await expect(page.getByRole("status").filter({ hasText: "Name saved" })).toBeVisible();
@@ -94,7 +109,7 @@ test("sign up, first run, make something, sign out and come back to it", async (
     await expect(note).toBeVisible();
     await expect(page.locator("html")).toHaveClass(/dark/);
     await page.goto("/settings/account");
-    await expect(page.getByText(person.name).first()).toBeVisible();
+    await expect(page.getByText(person.name).filter({ visible: true }).first()).toBeVisible();
   });
   await context.close();
 });
@@ -248,6 +263,12 @@ test.describe("two people", () => {
     await page.close();
   });
 
+  /** Enter starts a new line on a phone, as people expect there; the button sends. */
+  const send = (on: Page) =>
+    PHONE
+      ? on.getByRole("button", { name: "Send message", exact: true }).click()
+      : on.keyboard.press("Enter");
+
   test("a room in Alice's pod takes messages from both, once Bob agrees to open it", async () => {
     const page = await alice.context.newPage();
     await page.goto("/chat/new");
@@ -264,7 +285,7 @@ test.describe("two people", () => {
     const link = page.url();
     const message = page.getByRole("textbox", { name: "Message", exact: true });
     await message.fill("Alice: the shed key is under the pot");
-    await message.press("Enter");
+    await sendMessage(page, message);
     const log = page.getByRole("log", { name: "Messages" });
     await expect(log).toContainText("the shed key is under the pot");
     await settled(page);
@@ -286,7 +307,7 @@ test.describe("two people", () => {
     await theirs.getByRole("button", { name: "Join room" }).click();
     const reply = theirs.getByRole("textbox", { name: "Message", exact: true });
     await reply.fill("Bob: thanks, watering tonight");
-    await reply.press("Enter");
+    await sendMessage(theirs, reply);
     await expect(theirLog).toContainText("watering tonight");
     await theirs
       .getByRole("article")
@@ -298,7 +319,7 @@ test.describe("two people", () => {
     // Alice's open page finds the reply by itself.
     await expect(log).toContainText("watering tonight", { timeout: 25_000 });
     await message.fill("Alice: lovely");
-    await message.press("Enter");
+    await sendMessage(page, message);
     await expect(theirLog).toContainText("lovely", { timeout: 25_000 });
     await theirs.locator('.chat-composer input[type="file"]').setInputFiles({
       name: "rota.txt",
@@ -306,7 +327,8 @@ test.describe("two people", () => {
       buffer: Buffer.from("Bob: Tuesdays"),
     });
     await expect(theirs.locator(".chat-draft-files")).toContainText("rota.txt");
-    await reply.press("Enter");
+    await reply.focus();
+    await sendMessage(theirs, reply);
     await expect(theirLog.getByRole("button", { name: "Download rota.txt" })).toBeVisible();
     await settled(theirs);
     await settled(page);
@@ -366,6 +388,7 @@ test.describe("two people", () => {
     const page = await alice.context.newPage();
     await page.goto("/tasks/inbox");
     await expect(page.getByText("Your Inbox is empty")).toBeVisible({ timeout: 20_000 });
+    await sidebar(page);
     await page.getByRole("button", { name: "New project", exact: true }).click();
     await page.getByLabel("New project name", { exact: true }).fill("Plot 12");
     await page.getByLabel("New project name", { exact: true }).press("Enter");
@@ -375,15 +398,28 @@ test.describe("two people", () => {
       .click();
     await expect(page.getByRole("heading", { level: 1, name: "Plot 12" })).toBeVisible();
     const add = async (on: Page, title: string) => {
-      await on.keyboard.press("q");
+      if (PHONE)
+        await on
+          .getByRole("button", { name: "Add task", exact: true })
+          .filter({ visible: true })
+          .last()
+          .click();
+      else await on.keyboard.press("q");
       const input = on.getByPlaceholder(/^Add a task…/);
       await input.fill(title);
       await input.press("Enter");
+      await expect(input).toHaveValue("");
       await input.press("Escape");
       await expect(on.getByRole("main").getByText(title).first()).toBeVisible();
     };
     await add(page, "Mend the fence");
-    await page.getByRole("button", { name: "Share", exact: true }).click();
+    if (PHONE) {
+      await page
+        .getByRole("main")
+        .getByRole("button", { name: "More options", exact: true })
+        .click();
+      await page.getByRole("menuitem", { name: "Share…", exact: true }).click();
+    } else await page.getByRole("button", { name: "Share", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Share Plot 12", exact: true });
     await shareWithBob(page, dialog, "Editor");
     const theirs = await openShared(await copiedLink(page, dialog));

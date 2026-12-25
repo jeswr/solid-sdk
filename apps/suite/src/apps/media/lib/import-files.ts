@@ -7,8 +7,16 @@ const MAX_FILES = 40;
 const isZip = ({ name, type }: File) =>
   /\.zip$/i.test(name) || /^application\/(?:x-)?zip/.test(type);
 
+export interface UnpackedImports {
+  files: File[];
+  /** The names of lists inside a ZIP that are too large to be read. */
+  tooLarge: string[];
+}
+const nameOf = (path: string) => path.split("/").at(-1) as string;
+
 /** The chosen files, with the lists inside a ZIP in its place: exports come as one. */
-export async function unpackImports(files: readonly File[]): Promise<File[]> {
+export async function unpackImports(files: readonly File[]): Promise<UnpackedImports> {
+  const tooLarge: string[] = [];
   const unpacked = await Promise.all(
     files.map(async (file) => {
       if (!isZip(file)) return [file];
@@ -20,12 +28,14 @@ export async function unpackImports(files: readonly File[]): Promise<File[]> {
       if (file.size > ZIP_LIMIT) throw new TypeError("Choose a ZIP file smaller than 50 MB");
       const bytes = new Uint8Array(await file.arrayBuffer());
       try {
+        const lists = zipEntries(bytes).entries.filter(
+          ({ path }) => /\.csv$/i.test(path) && !OTHER_FOLDER.test(path),
+        );
+        const fits = ({ size }: { size: number }) => size <= MAX_IMPORT_CHARS;
+        tooLarge.push(...lists.filter((list) => !fits(list)).map(({ path }) => nameOf(path)));
         const wanted = new Set(
-          zipEntries(bytes)
-            .entries.filter(
-              ({ path, size }) =>
-                /\.csv$/i.test(path) && !OTHER_FOLDER.test(path) && size <= MAX_IMPORT_CHARS,
-            )
+          lists
+            .filter(fits)
             .slice(0, MAX_FILES)
             .map(({ path }) => path),
         );
@@ -33,8 +43,7 @@ export async function unpackImports(files: readonly File[]): Promise<File[]> {
           filter: ({ name, originalSize }) => wanted.has(name) && originalSize <= MAX_IMPORT_CHARS,
         });
         return Object.entries(contents).map(
-          ([path, content]) =>
-            new File([content.slice()], path.split("/").at(-1) as string, { type: "text/csv" }),
+          ([path, content]) => new File([content.slice()], nameOf(path), { type: "text/csv" }),
         );
       } catch {
         throw new TypeError("Couldn't open this ZIP file. Download it again.");
@@ -42,9 +51,9 @@ export async function unpackImports(files: readonly File[]): Promise<File[]> {
     }),
   );
   const lists = unpacked.flat();
-  if (files.length && !lists.length)
+  if (files.length && !lists.length && !tooLarge.length)
     throw new TypeError(
       "This ZIP file has no list to import. Choose the one the service gave you.",
     );
-  return lists;
+  return { files: lists, tooLarge };
 }

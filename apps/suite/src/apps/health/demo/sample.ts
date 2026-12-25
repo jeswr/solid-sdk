@@ -47,9 +47,15 @@ async function alreadyDone(write: () => Promise<unknown>) {
     if (!(cause instanceof HealthIoError && cause.status === 412)) throw error;
   }
 }
+/** Waits for all of them, so that nothing is still being written when one has failed. */
+async function everyOne(writes: readonly Promise<unknown>[]) {
+  for (const result of await Promise.allSettled(writes))
+    if (result.status === "rejected") throw result.reason;
+}
 async function seed(session: PodSession, current: Date) {
   if (session.mode !== "demo") return;
-  const store = createHealthDataStore(session.fetch, session.storageUrl, session.webId);
+  const sample = { demoSample: true };
+  const store = createHealthDataStore(session.fetch, session.storageUrl, session.webId, sample);
   const exists = async (path: string) => {
     const response = await session.fetch(`${store.base}${path}`, {
       method: "HEAD",
@@ -96,30 +102,30 @@ async function seed(session: PodSession, current: Date) {
   };
   const now = await reserve();
   if (!now) return;
-  await writeSamples(store, sampleMeasurements(store.base, now), session.webId, () => {});
-  for (const { id, kind, draft } of sampleRecords(now))
-    await alreadyDone(() =>
-      saveRecord(store, session.webId, kind, id, draft, { create: true }, now),
-    );
-  await logDoses(store, session.webId, sampleDoses(store.base, now));
+  await store.initialize();
   const goals = createGoalStore(store);
-  await alreadyDone(async () => {
-    if (!(await exists("goals.ttl")))
-      await goals.save({ steps: 8000, sleep: 7.5 * 3600 }, { create: true });
-  });
-  for (const run of sampleRuns(now)) await alreadyDone(() => importGpx(store, run.id, runGpx(run)));
-  const diary = createDiaryStore(session.fetch, session.storageUrl, session.webId);
-  for (const { id, entry } of sampleDiary(now)) await diary.save(entry, id);
+  const diary = createDiaryStore(session.fetch, session.storageUrl, session.webId, sample);
+  // Side by side: the demo pod saves what is asked of it at once in one go. A new entry each time
+  // means the whole pod is saved again.
+  await everyOne([
+    writeSamples(store, sampleMeasurements(store.base, now), session.webId, () => {}),
+    ...sampleRecords(now).map(({ id, kind, draft }) =>
+      alreadyDone(() => saveRecord(store, session.webId, kind, id, draft, { create: true }, now)),
+    ),
+    logDoses(store, session.webId, sampleDoses(store.base, now)),
+    alreadyDone(async () => {
+      if (!(await exists("goals.ttl")))
+        await goals.save({ steps: 8000, sleep: 7.5 * 3600 }, { create: true });
+    }),
+    ...sampleRuns(now).map((run) => alreadyDone(() => importGpx(store, run.id, runGpx(run)))),
+    ...sampleDiary(now).map(({ id, entry }) => diary.save(entry, id)),
+  ]);
   await alreadyDone(() => store.write(COMPLETE, emptyHealthDocument(), { create: true }));
 }
 /** One short run by the river, for tests that need any valid GPX file. */
 export function sampleGpx(date: Date): string {
-  return runGpx({
-    id: "run",
-    name: "Riverside run",
-    start: date,
-    km: 3,
-    place: PLACES[0],
-    pace: 6,
-  });
+  return runGpx(
+    { id: "run", name: "Riverside run", start: date, km: 3, place: PLACES[0], pace: 6 },
+    30,
+  );
 }

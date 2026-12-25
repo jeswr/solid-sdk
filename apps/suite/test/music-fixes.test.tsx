@@ -219,6 +219,45 @@ it("keeps the library and downloaded songs without a connection, and only those 
   expect(music.snapshot?.downloaded).toBeUndefined();
 });
 
+// One dropped request made every song that isn't downloaded unplayable, as if there were no connection.
+it("a history that can't be read leaves the other songs playable, and nothing is removed for a copy", async () => {
+  let broken = "";
+  const available = withDevice(() => true, sound);
+  const { pod } = await open(h(DeviceProbe), {
+    downloads: true,
+    wrap: (fetch) => (input, init) =>
+      broken && String(input).includes(broken) && !init?.method
+        ? Promise.reject(new TypeError("Failed to fetch"))
+        : available.wrap(fetch)(input, init),
+  });
+  const urls = tracks().map(({ contentUrl }) => contentUrl as string);
+  await act(async () => device.download(urls.slice(0, 1)));
+  await until(() => expect(device.kept.size).toBe(1));
+  await act(async () => music.refresh());
+  broken = "history";
+  await act(async () => music.refresh());
+  expect(music.snapshot?.offline).toBe(false);
+  expect(tracks().map(({ contentUrl }) => contentUrl)).toEqual(urls);
+
+  // A song that is newer than the copy of the library leaves neither the queue nor this device.
+  const url = `${musicRoot(root)}tracks/new.ttl`;
+  const added = new Track(`${url}#it`, new Store()).stampType();
+  added.title = "Song 9999";
+  added.contentUrl = `${musicRoot(root)}files/new.wav`;
+  await createDocument(pod.fetch, root, url, added.dataset as Store);
+  await act(async () => music.refresh());
+  expect(tracks()).toHaveLength(4);
+  await act(async () => player.playTracks(tracks()));
+  await act(async () => device.download([added.contentUrl as string]));
+  await until(() => expect(device.kept.size).toBe(2));
+  broken = musicRoot(root);
+  await act(async () => music.refresh());
+  expect(tracks()).toHaveLength(3);
+  expect(music.snapshot?.offline).toBe(false);
+  expect(player.queue.entries).toHaveLength(4);
+  expect(device.kept.size).toBe(2);
+});
+
 /** Music with a device to keep songs on, and three songs that are not on it yet. */
 async function openDevice(files: Fetch = sound) {
   const pod = { online: true, files, asked: [] as string[] };
@@ -632,6 +671,79 @@ it("takes a deleted song out of the queue and a new title into it", async () => 
   await settled();
   expect(player.queue.entries.map(({ track }) => track.title)).toEqual(["Renamed", "Song 0002"]);
   expect(player.current?.title).toBe("Renamed");
+});
+
+it("puts songs back into a playlist except those that were deleted meanwhile", async () => {
+  await open();
+  const ids = tracks().map(({ id }) => id);
+  const mix = () => (music.snapshot as NonNullable<typeof music.snapshot>).playlists[0] as never;
+  await act(async () =>
+    music.edit(mix(), { kind: "add", tracks: [...ids, "https://gone.test/#x"] }),
+  );
+  const takeOut = async (positions: number[]) => {
+    let undo: Awaited<ReturnType<typeof music.takeOut>>;
+    await act(async () => {
+      undo = await music.takeOut(mix(), positions);
+    });
+    return () => act(async () => undo?.());
+  };
+  // One that was unavailable already comes back as it was.
+  const both = await takeOut([0, 1, 3]);
+  await act(async () => music.removeTracks([ids[1] as string]));
+  await both();
+  await settled();
+  const now = () => music.snapshot?.playlists[0]?.tracks;
+  expect(now()).toEqual([ids[0], ids[2], "https://gone.test/#x"]);
+  const last = await takeOut([1]);
+  await act(async () => music.removeTracks([ids[2] as string]));
+  await expect(last()).rejects.toThrow("no longer in your library");
+  expect(now()).toEqual([ids[0], "https://gone.test/#x"]);
+});
+
+it.each([
+  "Escape",
+  "Clear selection",
+  "Add to queue",
+  "Add to playlist",
+])("keeps the keyboard's place in the list when %s ends the selection", async (end) => {
+  const { view } = await open(h(MusicScreen, { view: "tracks" }));
+  await act(async () => player.playTracks(tracks()));
+  const row = () => view.host.querySelector('[data-row="1"]') as HTMLElement;
+  const more = named(`More actions for ${tracks()[1]?.title}`, row());
+  await act(async () => more.focus());
+  await key(more, "ArrowDown");
+  await key(named("Select"), "Enter");
+  await vi.waitFor(() => expect(document.activeElement?.getAttribute("role")).toBe("checkbox"));
+  if (end === "Escape") await key(document.activeElement as HTMLElement, end);
+  else {
+    await act(async () => named(end).focus());
+    await click(named(end));
+  }
+  if (end === "Add to playlist") {
+    const mix = [...document.querySelectorAll<HTMLElement>("[role=dialog] button")].find((button) =>
+      button.textContent?.startsWith("Mix"),
+    );
+    await click(mix as HTMLElement);
+    await settled();
+  }
+  expect(view.host.querySelector(".mus-selection")).toBeNull();
+  // It was on the page's body, so that Tab began at the top again.
+  expect(row().contains(document.activeElement)).toBe(true);
+  expect((document.activeElement as HTMLElement).tabIndex).toBe(0);
+});
+
+it("leaves the focus alone when a selection ends that the keyboard was not in", async () => {
+  const { view } = await open(h(MusicScreen, { view: "tracks" }));
+  await act(async () =>
+    view.host
+      .querySelector('[data-row="1"]')
+      ?.dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true })),
+  );
+  expect(view.host.querySelector(".mus-selection")).not.toBeNull();
+  await act(async () => (document.activeElement as HTMLElement | null)?.blur());
+  await key(document.body, "Escape");
+  expect(view.host.querySelector(".mus-selection")).toBeNull();
+  expect(document.activeElement).toBe(document.body);
 });
 
 it("keeps the queue when a song could not be read", async () => {

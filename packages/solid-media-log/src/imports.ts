@@ -55,6 +55,12 @@ export function mediaImportKey(entry: MediaEntry): string {
 export function mediaImportOccurrence(entry: MediaEntry): string {
   return JSON.stringify([mediaImportKey(entry), entry.status === "finished", entry.finished ?? ""]);
 }
+/**
+ * A series that Netflix's history last mentions a while before its end. That it was finished is a
+ * guess: the file doesn't say, so it never changes an item that is waiting or under way.
+ */
+export const isGuessedEnding = ({ source, kind, status }: MediaEntry): boolean =>
+  source === "Netflix" && kind === "tv" && status === "finished";
 /** Everything an entry holds, for telling whether two are the same in every field. */
 function mediaContents(entry: MediaEntry): string {
   return JSON.stringify(
@@ -89,6 +95,7 @@ export function mediaImportIndex(entries: Iterable<MediaEntry> = []): MediaImpor
       const key = mediaImportKey(entry);
       const known = dates.get(key);
       if (entry.status !== "finished") return !!known || unfinished.has(key) || abandoned.has(key);
+      if (isGuessedEnding(entry) && unfinished.has(key)) return true;
       return !!known && (!entry.finished || known.has("") || known.has(entry.finished));
     },
     completionTarget(entry, own = false) {
@@ -476,6 +483,29 @@ function splitTitle(raw: string): Pick<Viewing, "title" | "season" | "episode"> 
 const daysBetween = (from: string, to: string) => (Date.parse(to) - Date.parse(from)) / 86_400_000;
 /** How recently a series was watched for it to be taken as still going on. */
 export const WATCHING_DAYS = 30;
+/** This many titles that begin alike are episodes when they were first seen within these days. */
+const EPISODES = 4;
+const EPISODES_DAYS = 30;
+/** The beginnings that several titles share as episodes of a series do, and not as sequels do. */
+function seriesNames(viewings: readonly Viewing[]): Set<string> {
+  const begun = new Map<string, Map<string, string>>();
+  for (const { title, season, day } of viewings) {
+    const name = season ? undefined : beginning(title);
+    if (!name) continue;
+    const days = begun.get(name) ?? new Map<string, string>();
+    const first = days.get(title);
+    begun.set(name, days.set(title, first && first < day ? first : day));
+  }
+  const names = [...begun].filter(([, titles]) => {
+    const days = [...titles.values()].sort();
+    return days.some((day, at) => {
+      const last = days[at + EPISODES - 1];
+      return last !== undefined && daysBetween(day, last) <= EPISODES_DAYS;
+    });
+  });
+  return new Set(names.map(([name]) => name));
+}
+const beginning = (title: string) => /^(.+?):\s+\S/.exec(title)?.[1];
 /**
  * Netflix's viewing history: a title and a day for everything that was watched. A film is logged on
  * the day it was seen. A series is one item, however many episodes: under way when one was watched
@@ -504,19 +534,14 @@ export function parseNetflixCsv(text: string): MediaImport {
     if (title && day) viewings.push({ row, day, ...splitTitle(title) });
     else issues.push({ row, message: title ? "Invalid date" : "No title" });
   }
-  // "Series: Episode", without a season, is told by several of them beginning alike.
-  const begun = new Map<string, Set<string>>();
-  const start = (title: string) => /^(.+?):\s+\S/.exec(title)?.[1];
-  for (const { title, season } of viewings) {
-    const name = season ? undefined : start(title);
-    if (name) begun.set(name, (begun.get(name) ?? new Set<string>()).add(title));
-  }
+  // "Series: Episode", without a season.
+  const named = seriesNames(viewings);
   const series = new Map<string, Viewing[]>();
   const films = new Map<string, Viewing[]>();
   for (const viewing of viewings) {
-    const name = start(viewing.title);
+    const name = beginning(viewing.title);
     const episode =
-      viewing.season === undefined && name && (begun.get(name)?.size ?? 0) >= 4
+      viewing.season === undefined && name && named.has(name)
         ? { ...viewing, title: name, season: "", episode: viewing.title }
         : viewing;
     const group = episode.episode === undefined ? films : series;

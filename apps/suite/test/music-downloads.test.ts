@@ -301,6 +301,38 @@ it("reads the library from the copy when the pod can't be reached", async () => 
   expect(save).not.toHaveBeenCalled();
 });
 
+it("is not offline for one document that can't be read, though it then knows that it used a copy", async () => {
+  const store = downloadStore(ME, POD);
+  await store.save(A, song("kept"));
+  const [root, history] = [`${POD}music/`, `${POD}music/history/`];
+  let broken = "";
+  const pod: typeof fetch = async (input) => {
+    if (broken && String(input).startsWith(broken)) throw new TypeError("Failed to fetch");
+    return new Response("from the pod", { status: 200 });
+  };
+  const read = async () => {
+    const reading = readLibraryWith(store, pod, true, {});
+    for (const url of [root, history]) await reading.fetch(url);
+    return reading;
+  };
+  const whole = await read();
+  await whole.keep();
+  expect([whole.offline(), whole.copied()]).toEqual([false, false]);
+  broken = history;
+  const part = await read();
+  expect([part.offline(), part.copied()]).toEqual([false, true]);
+  const save = vi.spyOn(store, "savePages");
+  await part.keep();
+  expect(save).not.toHaveBeenCalled();
+  // The device knows better than an answer that came just before the connection went.
+  vi.stubGlobal("navigator", { onLine: false });
+  expect(part.offline()).toBe(true);
+  expect(whole.offline()).toBe(false);
+  vi.stubGlobal("navigator", { onLine: true });
+  broken = POD;
+  expect((await read()).offline()).toBe(true);
+});
+
 it("copies nothing without downloads, and leaves other failures alone", async () => {
   const store = downloadStore(ME, POD);
   const save = vi.spyOn(store, "savePages");

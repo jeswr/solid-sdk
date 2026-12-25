@@ -12,7 +12,13 @@ const server = {
   browser: LIVE_BROWSER,
 };
 
-const GAPS: { on: (at: typeof server) => boolean; reason: string; titles: string[] }[] = [];
+const GAPS: { on: (at: typeof server) => boolean; reason: string; titles: string[] }[] = [
+  {
+    on: () => true,
+    reason: "Drive needs an ETag from the save that makes Trash, which this server doesn't send",
+    titles: ["Slides brings a deleted presentation back from Trash"],
+  },
+];
 
 /** Marks the running test as expected to fail when it is a known gap on this server or browser. */
 export function markKnownGap(info: TestInfo) {

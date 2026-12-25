@@ -112,19 +112,15 @@ describe("Publish second review regressions", () => {
       openPublishRepository(pod.fetch, root, owner, { protocol: "solid" }),
     ).rejects.toThrow(/permissions.*connection/);
   });
-  it("uses revalidated ACL HEADs and refuses changed read validators", async () => {
+  it("reads ACLs past the HTTP cache and refuses one without a validator", async () => {
     const pod = await prepared();
     const observed: boolean[] = [];
     const repo = publishRepository(
       pod.wrap({
-        head: async (url, options) => {
+        read: async (url, options) => {
           if (url.endsWith(".acl")) observed.push(options?.revalidate === true);
-          return pod.storage.head(url, options);
+          return { ...(await pod.storage.read(url, options)), etag: null };
         },
-        read: async (url, options) => ({
-          ...(await pod.storage.read(url, options)),
-          etag: '"stale"',
-        }),
       }),
       pod.fetch,
       owner,
@@ -143,12 +139,12 @@ describe("Publish second review regressions", () => {
       "unrepresentable",
     );
   });
-  it("reports a missing source ACL as a PublicationError with the resource", async () => {
+  it("reports an unreadable source ACL as a PublicationError with the resource", async () => {
     const pod = await prepared();
-    // A GET 404 after a successful HEAD cannot be treated as inherited access.
+    // Only a 404 means that access is inherited.
     pod.intercept((url, init) =>
       url === `${pod.page.url}.acl` && init.method === "GET"
-        ? new Response(null, { status: 404 })
+        ? new Response(null, { status: 403 })
         : undefined,
     );
     await expect(pod.repo.publish(pod.site, pod.page, pageData, true)).rejects.toBeInstanceOf(

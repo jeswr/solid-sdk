@@ -122,9 +122,11 @@ test("a visitor can read a post and its picture only while it is published", asy
   await button(page, "More").click();
   await page.getByRole("menuitem", { name: "Unpublish", exact: true }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Unpublish" }).click();
-  // The page says it is a draft before the public copy is gone.
-  await expect(button(page, "Publish")).toBeEnabled({ timeout: 30_000 });
-  await expect.poll(() => status(visitor, address), { timeout: 30_000 }).not.toBe(200);
+  // The editor says "Draft" at once; only this message means that the public copy is gone.
+  await expect(page.getByText("Unpublished. It is a private draft again.")).toBeVisible({
+    timeout: 45_000,
+  });
+  await expect(button(page, "Publish")).toBeEnabled();
   await settled(page);
   for (const url of [address, copy, `${root}index.html`, `${root}feed.xml`, source, original])
     expect(GONE, url).toContain(await status(visitor, url));

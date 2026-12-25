@@ -120,7 +120,7 @@ beforeEach(() => {
 afterEach(() => {
   drive.prefs.view = "list";
   mocks.params = new URLSearchParams();
-  clearCopiedDriveItems();
+  clearCopiedDriveItems(drive.client);
   vi.clearAllMocks();
   vi.mocked(Date.now).mockRestore?.();
 });
@@ -332,7 +332,7 @@ describe.each([
   it("offers to try again when reading failed", async () => {
     const failures: Record<string, unknown> = {
       [Private]: new DriveError("forbidden", 403, Private),
-      [Broken]: new DriveError("server", 503, Broken),
+      [Broken]: new DriveError("failed", 503, Broken),
     };
     serve(failures);
     await open();

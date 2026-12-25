@@ -15,7 +15,14 @@ import {
   readPlainCsv,
 } from "@jeswr/pod-connectors/bank-statements/plain-csv";
 import { minorUnits, parseMoney } from "@/apps/money/lib/budget/money";
-import { type AccountSummary, createAccount, listAccounts } from "@/apps/money/lib/data/accounts";
+import {
+  type AccountSummary,
+  createAccount,
+  isOpen,
+  listAccounts,
+  nameOf,
+  unfinishedImportAccounts,
+} from "@/apps/money/lib/data/accounts";
 import { loadCategories } from "@/apps/money/lib/data/categories";
 import { type MoneyClient, storeOf } from "@/apps/money/lib/data/container";
 import {
@@ -304,16 +311,19 @@ function readOther(text: string, answers: StatementAnswers | undefined, add: Add
 }
 
 export type StatementAccount = Pick<AccountSummary, "id" | "label" | "currency">;
-/** Money's accounts, to choose where a statement goes. */
+/**
+ * Money's accounts, to choose where a statement goes. A closed one takes nothing new, but an
+ * import that stopped part-way can only be finished in the account it was started in.
+ */
 export async function statementAccounts(
   client: MoneyClient,
   today: string,
 ): Promise<StatementAccount[]> {
-  return (await listAccounts(client, today)).map(({ id, label, currency }) => ({
-    id,
-    label,
-    currency,
-  }));
+  const accounts = await listAccounts(client, today);
+  const unfinished = accounts.every(isOpen) ? undefined : await unfinishedImportAccounts(client);
+  return accounts
+    .filter((account) => isOpen(account) || unfinished?.has(account.id))
+    .map((account) => ({ id: account.id, label: nameOf(account), currency: account.currency }));
 }
 
 /** The account that a statement was already added to, whole or in part. */

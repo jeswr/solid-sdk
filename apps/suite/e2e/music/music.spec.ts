@@ -115,7 +115,7 @@ test("home periods, library, likes, search, albums, artists and history", async 
   await ready(page, "/music/liked", "Liked songs");
   await expect(visibleLike(page, "Like Amber Sky")).toBeVisible();
   await capture(page, info, "liked");
-  const search = page.getByRole("searchbox", { name: "Search in Music" });
+  const search = page.getByRole("combobox", { name: "Search in Music" });
   // Phones keep the search box behind a button.
   if (!(await search.isVisible()))
     await page.getByRole("button", { name: "Search in Music", exact: true }).click();

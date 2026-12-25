@@ -15,6 +15,7 @@ import {
 } from "react";
 import { revalidated } from "@/lib/session/revalidate";
 import { onBlockedListChange } from "../../lib/chat-blocked";
+import { shellPodFetch } from "../../lib/session/use-shell-pod-cache";
 import type { AccessDecider, NotificationSource } from "../lib/notifications-model";
 import { startNotificationUpdates } from "../lib/notifications-scheduler";
 import type { Preferences } from "../lib/settings-preferences";
@@ -82,7 +83,8 @@ function PodNotificationSource({
         latest.current.status === "ready" &&
         latest.current.isActiveAccount(account.id);
       if (!usable()) throw new Error("Sign in to read notifications");
-      const response = await latest.current.fetch(input, init);
+      const send = (account && shellPodFetch(account)) || latest.current.fetch;
+      const response = await send(input, init);
       if (!usable()) throw new Error("Sign in to read notifications");
       return response;
     };

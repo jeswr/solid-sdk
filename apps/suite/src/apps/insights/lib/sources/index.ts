@@ -2,7 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 import { calendarDay, type Series, shiftDay } from "@jeswr/suite-insights";
-import { sleepDays } from "@/apps/health/lib/data/metrics";
+import { oneSourceADay } from "@/apps/health/lib/data/metrics";
 import { boundedRead } from "@/lib/session/bounded-read";
 import type { PodSession } from "@/lib/session/pod-session";
 import { readCalendarEvents } from "../../sources/adapters/calendar";
@@ -15,7 +15,8 @@ import { readCompletedTasks } from "../../sources/adapters/tasks";
 export interface Source {
   id: string;
   label: string;
-  status: "found" | "empty" | "error";
+  /** `off` is a person's choice; `unread` was off when the rest was read, and is wanted again. */
+  status: "found" | "empty" | "error" | "off" | "unread";
   days: number;
   series: Series[];
   message?: string;
@@ -26,6 +27,8 @@ export interface SourceContext {
   now: Date;
   timeZone: string;
   signal?: AbortSignal;
+  /** Sources the person has turned off: nothing of theirs is requested. */
+  off?: readonly string[];
 }
 export interface SourceAdapter {
   id: string;
@@ -44,11 +47,14 @@ export const healthSource: SourceAdapter = {
   label: "Health",
   async read({ session, now, timeZone, signal }) {
     const rows = await readHealthMeasurements(session, bounds(now), signal);
-    // A night belongs to the morning it ends, as it does in Health.
-    const nights = sleepDays(
-      rows.filter((p) => p.kind === "sleep"),
-      timeZone,
-    );
+    // As in Health: a night belongs to the morning it ends, and a day's total has one source.
+    const counted = (kind: "steps" | "sleep") =>
+      oneSourceADay(
+        rows.filter((p) => p.kind === kind),
+        kind,
+        timeZone,
+      ).counted;
+    const days = new Map([...counted("steps"), ...counted("sleep")]);
     return (
       [
         ["steps", "Steps", "steps", "sum", 1],
@@ -62,8 +68,8 @@ export const healthSource: SourceAdapter = {
       unit,
       aggregation,
       points: rows
-        .filter((p) => p.kind === kind)
-        .map((p) => ({ at: nights.get(p) ?? p.at, value: p.value * factor })),
+        .filter((p) => p.kind === kind && (aggregation !== "sum" || days.has(p)))
+        .map((p) => ({ at: days.get(p) ?? p.at, value: p.value * factor })),
     }));
   },
 };
@@ -210,6 +216,8 @@ export async function loadSources(
   const start = shiftDay(end, -149);
   return Promise.all(
     readers.map(async (reader): Promise<Source> => {
+      if (context.off?.includes(reader.id))
+        return { id: reader.id, label: reader.label, status: "off", days: 0, series: [] };
       try {
         let droppedPoints = 0;
         const days = new Set<string>();

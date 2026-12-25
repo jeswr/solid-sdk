@@ -1,43 +1,28 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 "use client";
-import { AppIcon, Button } from "@jeswr/suite-ui";
+import { AppIcon, Button, IconButton } from "@jeswr/suite-ui";
+import { ChevronDown, ChevronUp, X } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useEffect } from "react";
-import { useSuiteEnvironment } from "@/shell/environment";
-import { useDemoStart } from "@/shell/public/use-demo-start";
-import { useAccounts } from "@/shell/session/accounts-context";
-import { type WalkthroughStep, walkthroughSteps } from "./steps";
-import { useOptionalWalkthrough, useWalkthrough } from "./walkthrough-provider";
+import { useRoutePathname } from "@/lib/route-params";
+import { useDemoLinks } from "./demo-link";
+import { stepsFor, type WalkthroughStep, walkthroughSteps } from "./steps";
+import { onPhone, useOptionalWalkthrough, useWalkthrough } from "./walkthrough-provider";
 
-function StepLinks({ step }: { step: WalkthroughStep }) {
-  const { active, status } = useAccounts();
-  const env = useSuiteEnvironment();
-  const demo = useDemoStart();
-  const router = useRouter();
+function StepLinks({ step, onFollow }: { step: WalkthroughStep; onFollow?: () => void }) {
+  const { link, error } = useDemoLinks();
   return (
     <>
       <div className="welcome-actions">
         {step.destinations.map((destination) => {
-          const needsSession = destination.app && !active;
-          const href =
-            needsSession && !env.NEXT_PUBLIC_SUITE_DEMO
-              ? `/signin?next=${encodeURIComponent(destination.href)}`
-              : destination.href;
+          const go = link(destination.href, Boolean(destination.app));
           return (
             <Button key={destination.href} variant="outline" size="sm" asChild>
               <Link
-                href={href}
-                aria-disabled={demo.busy || status === "loading" || undefined}
-                onClick={async (event) => {
-                  if (demo.busy || status === "loading") {
-                    event.preventDefault();
-                    return;
-                  }
-                  if (!needsSession || !env.NEXT_PUBLIC_SUITE_DEMO) return;
-                  // Establish the demo account before the destination's session guard runs.
-                  event.preventDefault();
-                  if (await demo.start()) router.push(destination.href);
+                {...go}
+                onClick={(event) => {
+                  onFollow?.();
+                  void go.onClick(event);
                 }}
               >
                 {step.destinations.length === 1 ? "Go" : `Go to ${destination.label}`}
@@ -46,7 +31,7 @@ function StepLinks({ step }: { step: WalkthroughStep }) {
           );
         })}
       </div>
-      {demo.error && <p role="alert">{demo.error}</p>}
+      {error && <p role="alert">{error}</p>}
     </>
   );
 }
@@ -118,34 +103,47 @@ export function WalkthroughPage() {
 
 export function WalkthroughDock() {
   const walkthrough = useOptionalWalkthrough();
+  const pathname = useRoutePathname();
   if (!walkthrough) return null;
-  const remaining = walkthroughSteps.filter((step) => !walkthrough.progress.done.includes(step.id));
-  const [current, next] = remaining;
+  const { current, next } = stepsFor(pathname, walkthrough.progress.done);
   if (!walkthrough.ready || !walkthrough.ui.started || walkthrough.ui.dismissed || !current)
     return null;
+  const { collapsed } = walkthrough.ui;
+  const Chevron = collapsed ? ChevronUp : ChevronDown;
   return (
-    <aside className="walkthrough-dock" aria-label="Walkthrough guide">
+    <aside
+      className="walkthrough-dock"
+      aria-label="Walkthrough guide"
+      data-collapsed={collapsed || undefined}
+    >
       <div className="walkthrough-dock-heading">
         <Button
           variant="ghost"
           size="sm"
-          aria-expanded={!walkthrough.ui.collapsed}
+          aria-expanded={!collapsed}
           aria-controls="walkthrough-guide-body"
           onClick={walkthrough.collapse}
         >
-          {walkthrough.ui.collapsed ? "Open guide" : "Collapse guide"}
+          <Chevron size={16} aria-hidden="true" />
+          <span>{collapsed ? `Open guide: ${current.title}` : "Collapse guide"}</span>
         </Button>
-        <Button variant="ghost" size="sm" onClick={walkthrough.dismiss}>
-          Dismiss guide
-        </Button>
+        <IconButton variant="ghost" label="Dismiss guide" onClick={walkthrough.dismiss}>
+          <X size={16} aria-hidden="true" />
+        </IconButton>
       </div>
-      <div id="walkthrough-guide-body" hidden={walkthrough.ui.collapsed}>
+      <div id="walkthrough-guide-body" hidden={collapsed}>
         <p className="welcome-eyebrow">
           Guided walkthrough · {walkthrough.progress.done.length}/{walkthroughSteps.length}
         </p>
         <h2>Try now: {current.title}</h2>
         <StepTasks step={current} />
-        <StepLinks step={current} />
+        {/* On a phone the open guide would cover the page it leads to. */}
+        <StepLinks
+          step={current}
+          onFollow={() => {
+            if (onPhone()) walkthrough.collapse();
+          }}
+        />
         <label className="walkthrough-check">
           <input type="checkbox" checked={false} onChange={() => walkthrough.toggle(current.id)} />I
           have tried {current.title}

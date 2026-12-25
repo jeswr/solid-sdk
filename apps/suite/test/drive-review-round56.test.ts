@@ -264,8 +264,12 @@ it.each(
         : client.remove(source, { recursive: true });
   f.calls.length = 0;
   if (folder !== "untouched") intruder = `${target}intruder`;
-  const result = await run().catch((error) => error);
-  const failed = result instanceof Error || (result?.failed?.length ?? 0) > 0;
+  const result = (await run().catch((error: unknown) => error)) as
+    | { failed?: readonly unknown[] }
+    | Error
+    | undefined;
+  const failed =
+    result instanceof Error || ((result && "failed" in result && result.failed?.length) || 0) > 0;
   expect(failed).toBe(folder !== "untouched");
   if (folder === "untouched") {
     expect(f.pod.has(target)).toBe(false);

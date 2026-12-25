@@ -173,14 +173,17 @@ describe("destinationGuard against a stubbed pod", () => {
 
 describe("an ACP pod whose dialect the app does not know beforehand", () => {
   const Acp = "http://www.w3.org/ns/solid/acp#";
-  const wildcard = { css: "acl:Read, acl:Write, acl:Control", ess: "acp:Read, acp:Write" };
+  // Both name modes acl:*. Who may change the rules is the mode Control on one server, and
+  // policies for the access document itself on the other.
+  const wildcard = { css: "acl:Read, acl:Write, acl:Control", ess: "acl:Read, acl:Write" };
   const acr = (dialect: "css" | "ess", target: string, reader?: string) =>
     `@prefix acp: <${Acp}>. ${PREFIX}
     <> a acp:AccessControlResource; acp:resource <${target}>;
-      acp:accessControl <#c>; acp:memberAccessControl <#c>.
+      acp:accessControl <#c>; acp:memberAccessControl <#c>
+      ${dialect === "ess" ? "; acp:access <#o>. <#o> acp:allow acl:Read, acl:Write; acp:allOf <#m>" : ""}.
     <#c> acp:apply <#p>${reader ? ", <#r>" : ""}.
     <#p> acp:allow ${wildcard[dialect]}; acp:allOf <#m>. <#m> acp:agent <${owner}>.
-    ${reader ? `<#r> acp:allow ${dialect === "ess" ? "acp" : "acl"}:Read; acp:allOf <#n>. <#n> acp:agent <${reader}>.` : ""}`;
+    ${reader ? `<#r> acp:allow acl:Read; acp:allOf <#n>. <#n> acp:agent <${reader}>.` : ""}`;
   /** Containers advertise their own `.acr`, which can be written. */
   function acpPod(docs: Record<string, string>) {
     const written: string[] = [];

@@ -322,8 +322,8 @@ const identity = await registration.register(
 The hook delegates [pod-auth's CSS v7 registration API](../pod-auth/README.md#self-registration-registration-sdk-app-05).
 No options defaults to accountApi:null; `available()` is asynchronous. Optional `podHost`, pristine
 `fetch`, and `allowInsecureLoopback` have the same meaning as the core client. `methods` contains
-only password. CSS's username-only login identifier is `<username>@registration.invalid`, not a
-recovery email; show `created.loginId` when manual password sign-in is needed. The existing
+only password. The login identifier is the request's `email`, else `<username>@registration.invalid`, which is
+not a recovery email; show `created.loginId` when manual password sign-in is needed. The existing
 provider owns OIDC UI and the resulting session. RegistrationError and the public registration
 types are re-exported; errors retain their step and confirmed public progress, never credentials.
 
@@ -565,6 +565,9 @@ framework-independent, in-memory history. Import `UndoEntry`, `UndoStack`, `Undo
 - `push({ label, scope, undo, redo?, expiresAt? })` returns a unique ID and clears only
   that scope's redo history. `undo(scope)` selects the latest live entry;
   `undoById(id)` selects the exact entry offered by a toast; `redo(scope)` reapplies it.
+- `amend(id, label)` corrects the label of an entry pushed before its change was finished;
+  `amend(id, undefined)` takes back an entry whose change failed. It returns `false` once the
+  entry is no longer pending.
 - All callbacks receive an `AbortSignal`. One callback runs at a time across the stack;
   concurrent requests resolve `{ status: 'busy' }`. Results are `{ status: 'done', id,
   label }` (the entry that ran), `nothing`, `busy`, `expired`, or `{ status: 'failed', error }`. Expiry uses milliseconds since

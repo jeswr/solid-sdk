@@ -144,8 +144,11 @@ kept on the log of the same date, or else on the latest. An unknown file throws
 `UnknownMediaExportError`. `parseNetflixCsv` reads the viewing history that Netflix's account page downloads (Title and
 Date). It works out the order of day and month from the whole file, logs a film once for evenings
 less than a week apart, and makes one item of a series, whose progress counts the episodes seen of its
-last season. The file doesn't say whether a series was seen to its end: one without an episode in the
-file's last 30 days comes out as finished on its last day, which a host should let people change. `serializeMediaCsv` writes every field; cells that begin like a formula get a leading
+last season. Titles without a season are episodes when four or more that begin alike were first seen
+within 30 days, and films otherwise. The file doesn't say whether a series was seen to its end: one
+without an episode in the file's last 30 days comes out as finished on its last day, which a host should
+let people change. `isGuessedEnding` tells such an entry, and `mediaImportIndex` counts it as a duplicate
+of an item that is waiting or under way, so a guess never finishes one. `serializeMediaCsv` writes every field; cells that begin like a formula get a leading
 apostrophe, which reading back removes.
 Entries read back from this export are listed in `own`: only one that is the same in every field is
 a duplicate (`mediaImportIndex().has(entry, true)`), so rereads and undated logs survive the trip.

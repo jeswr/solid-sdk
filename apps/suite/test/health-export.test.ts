@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it } from "vitest";
 import {
   civilToday,
@@ -58,7 +59,7 @@ describe("toFhirRecords", () => {
         reading("steps", 4000, "2026-10-02T10:00:00Z", "  "),
         reading("heartRate", 61, "2026-10-01T08:00:00Z"),
         reading("weight", 70.5, "2026-10-03T07:00:00Z"),
-        reading("sleep", 25200, "2026-10-03T07:00:00Z"),
+        reading("sleep", 25200, "2026-10-03T07:30:00Z"),
         reading("systolic", 120, "2026-10-04T09:00:00Z"),
         reading("diastolic", 80, "2026-10-04T09:00:00Z"),
         // Different sources at the same time are never paired.
@@ -107,6 +108,15 @@ describe("toFhirRecords", () => {
       },
       {
         id: "obs-4",
+        metric: "sleepDuration",
+        unit: "h",
+        value: 7,
+        detail: "The time is when this sleep was noted.",
+        effective: "2026-10-03T07:30:00.000Z",
+        source: "Watch",
+      },
+      {
+        id: "obs-5",
         metric: "bloodPressure",
         unit: "mm[Hg]",
         value: { systolic: 120, diastolic: 80 },
@@ -123,12 +133,81 @@ describe("toFhirRecords", () => {
       { id: "cond-1", name: "Asthma", onset: "2020-05-01" },
     ]);
     expect(result.skipped).toEqual({
-      sleep: 1,
       unpairedBloodPressure: 5,
       undatedRecords: 2,
       unnamedDoses: 0,
+      untimedWorkouts: 0,
     });
-    expect(result.counts).toEqual({ observations: 4, medications: 3, doses: 0, conditions: 1 });
+    expect(result.counts).toEqual({
+      observations: 5,
+      medications: 3,
+      doses: 0,
+      conditions: 1,
+      immunisations: 0,
+    });
+  });
+  it("says a night from a spreadsheet was noted, not begun, when somebody woke", () => {
+    const night = { ...reading("sleep", 28_800, "2026-10-03T07:00:00Z"), iri: "x#csv-1" };
+    expect(toFhirRecords([night], [], []).records.observations).toEqual([
+      expect.objectContaining({ detail: "The time is when this sleep was noted." }),
+    ]);
+  });
+  it("carries sleep stretches, workouts and immunisations, and counts what has no date", () => {
+    const workout = {
+      iri: "w",
+      name: "Morning run",
+      activity: "Run",
+      start: at("2026-10-05T07:00:00Z"),
+      end: at("2026-10-05T07:31:30Z"),
+      distance: 5204.6 as number | string | undefined,
+      gpx: undefined,
+      source: "GPX file" as string | undefined,
+    };
+    const result = toFhirRecords(
+      [{ ...reading("sleep", 5000, "2026-10-03T23:10:00Z"), iri: "x#apple-1" }],
+      [],
+      [],
+      [],
+      [
+        record({ kind: "immunisations", name: "Influenza vaccine", date: "2026-10-01" }),
+        record({ kind: "immunisations", name: "Undated vaccine", date: "" }),
+      ],
+      [
+        workout,
+        { ...workout, name: undefined, distance: "3 mi", source: undefined },
+        { ...workout, name: undefined, activity: undefined, distance: undefined, source: " " },
+        { ...workout, end: undefined },
+        { ...workout, start: undefined },
+      ],
+    );
+    expect(result.records.observations).toEqual([
+      expect.objectContaining({
+        value: 1.3889,
+        detail: "The time is when this sleep began.",
+      }),
+      {
+        id: "obs-2",
+        metric: "exerciseDuration",
+        unit: "min",
+        value: 31.5,
+        detail: "Workout: Morning run, Run\nDistance: 5.205 km",
+        effective: "2026-10-05T07:00:00.000Z",
+        source: "GPX file",
+      },
+      expect.objectContaining({
+        detail: "Workout: Run\nDistance: 3 mi",
+        source: "Entered in Health",
+      }),
+      expect.objectContaining({
+        detail: "Workout: kind not recorded",
+        source: "Entered in Health",
+      }),
+    ]);
+    expect(result.records.immunizations).toEqual([
+      { id: "imm-1", name: "Influenza vaccine", occurrence: "2026-10-01" },
+    ]);
+    expect(result.skipped).toMatchObject({ undatedRecords: 1, untimedWorkouts: 2 });
+    expect(result.counts).toMatchObject({ observations: 4, immunisations: 1 });
   });
 });
 
@@ -228,6 +307,23 @@ describe("exportHealth", () => {
       { create: true },
       at("2026-10-01T12:00:00Z"),
     );
+    await saveRecord(
+      store,
+      OWNER,
+      "immunisations",
+      "flu",
+      { ...draft, name: "Influenza vaccine", dose: "" },
+      { create: true },
+      at("2026-10-01T12:00:00Z"),
+    );
+    const run = (day: string) =>
+      store.importGpx(
+        `run-${day}`,
+        `<gpx version="1.1"><trk><trkseg><trkpt lat="51.5" lon="-0.1"><time>${day}T07:00:00Z</time></trkpt><trkpt lat="51.51" lon="-0.1"><time>${day}T07:10:00Z</time></trkpt></trkseg></trk></gpx>`,
+      );
+    await run("2026-10-20");
+    // Outside the dates.
+    await run("2026-12-20");
     let n = 0;
     const exported = await exportHealth(store, exportRange("2026-10-01", "2026-11-30", "UTC"), {
       clock: () => at("2026-11-30T12:00:00Z"),
@@ -238,14 +334,29 @@ describe("exportHealth", () => {
         reading("steps", 700, "2026-09-20T08:00:00Z"),
       ],
     });
-    expect(exported.counts).toEqual({ observations: 2, medications: 1, doses: 0, conditions: 0 });
+    expect(exported.counts).toEqual({
+      observations: 3,
+      medications: 1,
+      doses: 0,
+      conditions: 0,
+      immunisations: 1,
+    });
     const bundle = JSON.parse(exported.json);
     expect(bundle.resourceType).toBe("Bundle");
     expect(
       bundle.entry.map(
         (entry: { resource: { resourceType: string } }) => entry.resource.resourceType,
       ),
-    ).toEqual(["MedicationStatement", "Observation", "Observation"]);
-    expect(bundle.entry[1].resource.valueQuantity.value).toBe(70);
+    ).toEqual(["Immunization", "MedicationStatement", "Observation", "Observation", "Observation"]);
+    expect(bundle.entry[0].resource).toMatchObject({
+      vaccineCode: { text: "Influenza vaccine" },
+      occurrenceDateTime: "2026-10-01",
+    });
+    expect(bundle.entry[3].resource).toMatchObject({
+      code: { coding: [{ system: "http://loinc.org", code: "55411-3" }] },
+      effectiveDateTime: "2026-10-20T07:00:00.000Z",
+      valueQuantity: { value: 10, code: "min" },
+    });
+    expect(bundle.entry[2].resource.valueQuantity.value).toBe(70);
   });
 });

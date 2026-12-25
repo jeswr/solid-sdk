@@ -430,3 +430,40 @@ it("keeps an existing unsupported general grant visible while preventing role wi
     (screen.getByRole("combobox", { name: "General access" }) as HTMLButtonElement).disabled,
   ).toBe(false);
 });
+
+// AUTHORED-BY Claude Opus 5.6
+it("starts on the dialog's name, then in the box for people once access has loaded", async () => {
+  const adapter = new MemorySharingAdapter(initial, 0);
+  const answer = deferred<SharingState>();
+  adapter.load = () => answer.promise;
+  render(h(ShareDialog, defaults(adapter)));
+  const title = screen.getByRole("heading", { name: "Share Project notes" });
+  await waitFor(() => expect(document.activeElement).toBe(title));
+  await act(async () => answer.resolve(initial));
+  const box = screen.getByRole("combobox", { name: "Add people" });
+  await waitFor(() => expect(document.activeElement).toBe(box));
+  // Its list waits, so that it doesn't cover who has access.
+  expect(box.getAttribute("aria-expanded")).toBe("false");
+});
+
+it("leaves focus where the person has put it while access loads", async () => {
+  const adapter = new MemorySharingAdapter(initial, 0);
+  const answer = deferred<SharingState>();
+  adapter.load = () => answer.promise;
+  render(h(ShareDialog, defaults(adapter)));
+  const copy = screen.getByRole("button", { name: "Copy link" });
+  await act(() => copy.focus());
+  await act(async () => answer.resolve(initial));
+  await loaded();
+  expect(document.activeElement).toBe(copy);
+});
+
+it("stays on the name on a phone, where the box would bring up the keyboard", async () => {
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn(() => ({ matches: true, addEventListener() {}, removeEventListener() {} })),
+  );
+  render(h(ShareDialog, defaults()));
+  await loaded();
+  expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Share Project notes" }));
+});

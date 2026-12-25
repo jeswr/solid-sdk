@@ -5,6 +5,7 @@
     <string name="package_name">org.jeswr.suite</string>
     <string name="custom_url_scheme">org.jeswr.suite</string>
     <string name="webview_too_old">Solid Suite needs a newer Android System WebView. Update it from Google Play, then open the app again.</string>
+    <string name="sign_ins_not_cleared">Solid Suite couldn\'t start because sign-ins saved by an earlier version couldn\'t be cleared. Unlock your phone, then close the app and open it again. If it keeps happening, clear the app\'s storage in Android settings and sign in again. Nothing in your pods changes.</string>
     <string name="share_target_label">Solid Suite</string>
     <string name="share_rejected">Could not share with Solid Suite: unsupported or too large.</string>
     <!-- AUTHORED-BY GPT-5.6 Codex -->

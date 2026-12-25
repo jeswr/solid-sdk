@@ -91,7 +91,8 @@ test("Music adds songs, chooses them into a playlist, and plays a download witho
   });
   await settled(page);
 
-  await context.setOffline(true);
+  // The person's own browser: the `context` fixture is another, empty one.
+  await page.context().setOffline(true);
   try {
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await expect(page.getByText("No connection. Your downloaded songs still play.")).toBeVisible({
@@ -102,7 +103,7 @@ test("Music adds songs, chooses them into a playlist, and plays a download witho
       .poll(() => page.evaluate(() => document.querySelector("audio")?.currentTime ?? 0))
       .toBeGreaterThan(0.2);
   } finally {
-    await context.setOffline(false);
+    await page.context().setOffline(false);
   }
 });
 

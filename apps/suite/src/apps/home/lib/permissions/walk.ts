@@ -141,6 +141,8 @@ export async function loadPermissions(
   let truncated = false;
   let exhausted = false;
   const failures: PermissionsSnapshot["failures"] = [];
+  /** The places those failures left in doubt: a failure can name a place's rules instead. */
+  const unread = new Set<string>();
   const warnings: NonNullable<PermissionsSnapshot["warnings"]> = [];
   const memo = new Map<string, Promise<Response>>();
   const scoped: typeof globalThis.fetch = async (input, init) => {
@@ -236,6 +238,7 @@ export async function loadPermissions(
     }
     if (seen.has(visit.url)) continue;
     seen.add(visit.url);
+    const failed = failures.length;
     const inspection = await inspect(visit.url);
     let headers = inspection.headers;
     // Content is only needed for classification and discovering children. Its
@@ -379,6 +382,7 @@ export async function loadPermissions(
     } catch (error) {
       fail(endpoint, error);
     }
+    if (failures.length > failed) unread.add(visit.url);
   }
   if (exhausted) {
     const reached = new Set(nodes.map((node) => node.url));
@@ -420,6 +424,9 @@ export async function loadPermissions(
   return {
     ...aggregateHoldings(nodes, {
       webId: options.webId,
+      storage,
+      truncated,
+      unread,
       classify: (url) => classes.get(url),
       // A document's parts are kept beside it, and a workbook is the folder around its index.
       nameOf: (url) =>

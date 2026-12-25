@@ -249,6 +249,8 @@ const CODEC_BOXES = new Set(
     " ",
   ),
 );
+/** The configuration and channel layout of spatial audio, which are read only there. */
+const SPATIAL_ONLY = new Set(["dapa", "chnl"]);
 const DATA_REFERENCES = new Set(["alis", "url ", "urn "]);
 /** Kept sample groups and the size of each `sgpd` entry; `alst` entries vary (sst-vp5y). */
 const SAMPLE_GROUPS = new Map<string, number | undefined>([
@@ -285,6 +287,8 @@ const FIXED_FIELDS: Record<string, number> = {
   // AMR: vendor, decoder version, mode set, mode change period and frames per sample.
   damr: 9,
   sthd: 4,
+  // The end of a QuickTime list holds nothing.
+  "\0\0\0\0": 0,
 };
 /** H.264 parameter sets (SPS, PPS, SPS extension) and HEVC ones (VPS, SPS, PPS, SEI). */
 const HEVC_CONFIG_NALS = new Set([32, 33, 34, 39, 40]);
@@ -803,7 +807,10 @@ function layout(bytes: Uint8Array): { roots: Atom[]; atoms: Atom[] } {
         end,
         type,
         children: [],
-        keep: range.keep && !!allowed?.has(type),
+        keep:
+          range.keep &&
+          !!allowed?.has(type) &&
+          (range.parent === "apac" || !SPATIAL_ONLY.has(type)),
         origin: range.origin,
         meta: range.meta,
       };
@@ -1151,7 +1158,8 @@ function wordsIn(bytes: Uint8Array): string {
 const SPATIAL_BOXES = new Set(["dapa", "chan", "chnl", "btrt", "wave", "frma", "\0\0\0\0"]);
 /**
  * Apple's spatial audio (APAC) is kept as it is. Its configuration has no public layout, so a box
- * that isn't known, one too large to be a configuration or one with a position in it refuses.
+ * that isn't known, one too large to be a configuration or one with a position in it refuses. The
+ * boxes with fields of their own keep only those.
  */
 function checkSpatial(bytes: Uint8Array, entry: Atom) {
   const boxes = [...entry.children, ...entry.children.flatMap((child) => child.children)];
@@ -1160,12 +1168,14 @@ function checkSpatial(bytes: Uint8Array, entry: Atom) {
     if (!SPATIAL_BOXES.has(box.type)) refuse(refusal("a spatial audio track with extra details"));
     const body = bytes.subarray(box.payload, box.end);
     if (
-      (box.type === "dapa" || box.type === "chnl") &&
+      box.type !== "wave" &&
+      box.type !== "\0\0\0\0" &&
       (body.length > 65_536 || tellsPosition(wordsIn(body)))
     )
       refuse(refusal("a spatial audio track with extra details"));
     // Nothing in here was dropped, so nothing is missing for the decoder.
     box.keep = true;
+    box.defined ??= definedLength(bytes, box, "wave");
   }
 }
 /**

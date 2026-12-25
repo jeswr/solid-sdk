@@ -211,6 +211,51 @@ describe("deleting", () => {
     await vi.waitFor(() => expect(mocks.toast).toHaveBeenCalled());
   });
 
+  const ctrlClick = (item: BrowserItem) =>
+    act(async () => {
+      at(item).focus();
+      at(item).dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true }));
+    });
+  const deleted = () => trash.mock.calls.map(([, , items]) => items.map(({ name }) => name));
+
+  // The file that had just been left out of the selection went, and the selected one stayed.
+  it.each([
+    "Delete",
+    "Backspace",
+  ])("%s takes the selected files when the focused one is not selected", async (name) => {
+    await mount(tree([A, B, C]));
+    for (const item of [A, B, B]) await ctrlClick(item);
+    expect(document.activeElement).toBe(at(B));
+    await key(at(B), name);
+    await vi.waitFor(() => expect(trash).toHaveBeenCalled());
+    expect(deleted()).toEqual([["A.bin"]]);
+    await vi.waitFor(() => expect(mocks.toast).toHaveBeenCalled());
+  });
+
+  // The next file has the focus once the first is gone, so a key held down took that one too.
+  it.each(["Delete", "Backspace"])("happens once while %s is held down", async (name) => {
+    const page = await mount(tree([A, B, C]));
+    await click(at(A));
+    at(A).focus();
+    await key(at(A), name);
+    await vi.waitFor(() => expect(mocks.toast).toHaveBeenCalled());
+    await page.render(tree([B, C]));
+    at(B).focus();
+    const held = new KeyboardEvent("keydown", {
+      key: name,
+      repeat: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    await act(async () => {
+      at(B).dispatchEvent(held);
+    });
+    expect(deleted()).toEqual([["A.bin"]]);
+    // Nor does it go up to the folder above.
+    expect(held.defaultPrevented).toBe(true);
+    expect(mocks.push).not.toHaveBeenCalled();
+  });
+
   // Ctrl+Z did nothing: the change never reached the shell's list of what can be undone.
   it("can be undone from the shell's history, which fails when something didn't come back", async () => {
     const push = vi.fn((_entry: object) => "1");
