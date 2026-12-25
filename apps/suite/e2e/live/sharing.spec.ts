@@ -48,7 +48,6 @@ test("someone hears that a document was shared with them, and opens it without a
   });
   await test.step("Alice shares with him by name, from her contacts", async () => {
     await page.goto("/contacts");
-    await page.getByRole("button", { name: "Create address book", exact: true }).click();
     await page.getByRole("link", { name: "New contact", exact: true }).first().click();
     await page.getByRole("textbox", { name: "Full name", exact: true }).fill("Robert Fenn");
     await page.getByLabel("Solid account", { exact: false }).fill(people.bob.person.webId);

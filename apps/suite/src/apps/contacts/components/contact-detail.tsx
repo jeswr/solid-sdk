@@ -31,12 +31,14 @@ import {
   Phone,
   Printer,
   Share2,
+  ShieldCheck,
   Star,
   Trash2,
 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { hasApp } from "@/lib/left-out-apps";
+import { encodeRef } from "@/lib/refs";
 import { usePodSessionState } from "@/lib/session/pod-session";
 import { kindName, type PointField, pointKind, pointTypes } from "../lib/points";
 import { useContact, useContactMutations, useStarred } from "../state/contacts-context";
@@ -391,6 +393,19 @@ export function ContactDetail({
                 })}
                 {webId && (
                   <ContactProfile webId={webId} contactName={person.data.name} onOpen={used} />
+                )}
+                {webId && !own && (
+                  <Link
+                    className="con-sharing"
+                    href={`/permissions/a/${encodeRef(webId)}`}
+                    prefetch={false}
+                  >
+                    <ShieldCheck size={18} aria-hidden="true" />
+                    <span>
+                      <span className="con-point-text">What you share with {person.data.name}</span>
+                      <span className="con-point-meta">See it or stop sharing in Permissions</span>
+                    </span>
+                  </Link>
                 )}
               </div>
               {person.data.note && (

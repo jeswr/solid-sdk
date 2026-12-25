@@ -1070,7 +1070,7 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
   });
   it("migrates the PM banner candidates sequentially and never fetches external WebIDs", async () => {
     const view = await setup();
-    await click(button(view.host.querySelector(".con-migration") as Element, "Move them"));
+    await click(button(view.host.querySelector(".con-migration") as Element, "Move them here"));
     await settle(() => {
       expect(view.host.querySelector(".con-migration")).toBeNull();
       expect(view.host.querySelector(".con-list-heading")?.textContent).toContain("42 contacts");
@@ -1204,7 +1204,7 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
           : file,
       ),
     );
-    await click(button(view.host.querySelector(".con-migration") as Element, "Move them"));
+    await click(button(view.host.querySelector(".con-migration") as Element, "Move them here"));
     await settle(() => expect(view.host.querySelector(".con-migration")).toBeNull());
     const remote = vi.fn(
       async (_input: RequestInfo | URL, _init?: RequestInit) =>

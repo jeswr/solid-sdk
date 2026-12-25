@@ -34,11 +34,11 @@ function MigrationBanner() {
   const [moving, setMoving] = useState(false);
   if (dismissed || !data.flat.length) return null;
   return (
-    <section className="con-migration" aria-label="Pod Manager contacts">
+    <section className="con-migration" aria-label="Contacts saved by another app">
       <p>
         {data.flat.length === 1
-          ? "1 contact is still in Pod Manager"
-          : `${data.flat.length} contacts are still in Pod Manager`}
+          ? "Another app saved 1 contact outside your address book"
+          : `Another app saved ${data.flat.length} contacts outside your address book`}
       </p>
       <Button
         variant="outline"
@@ -62,7 +62,7 @@ function MigrationBanner() {
             .finally(() => setMoving(false));
         }}
       >
-        {moving ? "Moving…" : "Move them"}
+        {moving ? "Moving…" : data.flat.length === 1 ? "Move it here" : "Move them here"}
       </Button>
       <button
         type="button"

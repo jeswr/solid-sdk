@@ -202,9 +202,9 @@ test("PM contacts move into the address book and the dismissible banner disappea
   page,
 }) => {
   await open(page);
-  const banner = page.getByRole("region", { name: "Pod Manager contacts", exact: true });
-  await expect(banner).toContainText("2 contacts are still in Pod Manager");
-  await banner.getByRole("button", { name: "Move them", exact: true }).click();
+  const banner = page.getByRole("region", { name: "Contacts saved by another app", exact: true });
+  await expect(banner).toContainText("Another app saved 2 contacts outside your address book");
+  await banner.getByRole("button", { name: "Move them here", exact: true }).click();
   await expect(banner).toBeHidden({ timeout: 30000 });
   await expect(page.locator(".con-list-heading").getByRole("status")).toHaveText("42 contacts");
   await search(page, "Pax Orchard");

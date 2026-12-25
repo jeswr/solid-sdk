@@ -188,7 +188,7 @@ export async function seedContacts(
     ).mark();
     person.name = name;
     person.organization = "Fictional Bookshop";
-    person.note = "A friend from Pod Manager.";
+    person.note = "A friend from the choir.";
     // Typed direct-IRI accessors retain PM's flat shape (the normal setters build value nodes).
     SetFrom.subjectPredicate(
       person,

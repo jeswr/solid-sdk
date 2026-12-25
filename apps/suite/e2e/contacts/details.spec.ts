@@ -243,3 +243,21 @@ test("sharing hands over the person's details, not your notes about them", async
   expect(text).not.toContain("community garden");
   expect(text).not.toContain("CATEGORIES");
 });
+
+// Only Permissions could answer "what do I share with Bob?", and his contact page didn't say so.
+test("a contact's page leads to what is shared with them", async ({ page }) => {
+  await openContacts(page);
+  await contactRow(page, "Bob Meadow").click();
+  await card(page)
+    .getByRole("link", { name: /^What you share with Bob Meadow/ })
+    .click();
+  await expect(page).toHaveURL(/\/permissions\/a\//);
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Bob Meadow", exact: true }),
+  ).toBeVisible();
+  // Someone without a Solid account can't be given access.
+  await openContacts(page);
+  await contactRow(page, "Ada Fern").click();
+  await expect(card(page).getByRole("heading", { name: "Ada Fern", exact: true })).toBeVisible();
+  await expect(card(page).getByRole("link", { name: /^What you share/ })).toHaveCount(0);
+});
