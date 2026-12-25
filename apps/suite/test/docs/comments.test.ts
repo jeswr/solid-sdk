@@ -445,3 +445,30 @@ it.each([
   await expect(store.create("No", actor, anchor)).rejects.toMatchObject({ status: 403 });
   expect(http.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
 });
+
+it("addresses a reply only to the conversation that was open when it was written", async () => {
+  const { http, store } = setup();
+  const root = await store.create("Original", actor, anchor);
+  http.mockClear();
+  await expect(store.reply({ ...root, creator: other }, "Reply", actor)).rejects.toThrow(
+    "This comment changed",
+  );
+  await expect(
+    store.reply({ ...root, created: "2025-01-01T12:00:00.000Z" }, "Reply", actor),
+  ).rejects.toThrow("This comment changed");
+  expect(http.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+});
+
+it("keeps a cancelled post cancelled and a missing answer unconfirmed", async () => {
+  const { http, pod, store } = setup();
+  const abort = new DOMException("Closed", "AbortError");
+  for (const failure of [abort, new TypeError("Offline"), "No connection"]) {
+    http.mockClear();
+    http.mockImplementation((url, init) =>
+      init?.method === "POST" ? Promise.reject(failure) : pod.fetch(url, init),
+    );
+    await expect(store.create("Waiting", actor, anchor)).rejects.toBe(failure);
+    expect(http.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+    expect(http.mock.calls.some(([url]) => String(url).endsWith(".ttl"))).toBe(failure !== abort);
+  }
+});

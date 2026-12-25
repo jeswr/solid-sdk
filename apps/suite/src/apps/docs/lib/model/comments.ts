@@ -111,6 +111,7 @@ export class DocumentCommentStore {
     const current = (await this.read(root.url)).comment;
     if (current.kind !== "root" || current.target !== this.document)
       throw new Error("Invalid reply target");
+    if (root.creator !== current.creator || root.created !== current.created) throw changed();
     return this.publish(text, creator, root.url, undefined, now, mentions);
   }
   private async publish(
