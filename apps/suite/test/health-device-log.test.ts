@@ -116,7 +116,11 @@ it("does not split a paired reading when there is one space in the month", async
   const { emptyHealthDocument } = await import("../src/apps/health/lib/model");
   const document = emptyHealthDocument();
   vi.spyOn(document, "observations", "get").mockReturnValue(new Array(9999));
-  vi.spyOn(store, "read").mockResolvedValue({ document, etag: '"full"' });
+  vi.spyOn(store, "read").mockImplementation(async (path) => ({
+    document,
+    etag: '"full"',
+    url: store.base + path,
+  }));
   const write = vi.spyOn(store, "write");
   await expect(writeManual(store, owner, manualReadings(store, reading))).rejects.toThrow("10,000");
   expect(write).not.toHaveBeenCalled();
