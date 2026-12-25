@@ -108,9 +108,9 @@
     }
   ],
   "generated": {
-    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
+    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
     "core": "scripted",
-    "statement": "sha-256:856c28033fa6444a9c46851f80396a6945d07e8910d55dd14ea86c49f2cb9524"
+    "statement": "sha-256:923ee050178daaaa944b93520d05888bdbff6098849320828fe3a531813b9b14"
   },
   "standIns": [
     {
@@ -292,7 +292,7 @@
       "caption": "The hotel's unstructured content statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:cc44a124384b92da32f3799e67adcb19d5069dd6e273f4578d0f8c1e58da4264"
+        "sha-256:ef04f6375b683c0f02426a9688841c300d760ab421c39ccb704fafeac05ee228"
       ]
     },
     {
@@ -588,7 +588,7 @@
       "caption": "The invoke message goes to The hotel’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:3b828aa8193c82aa6f7926272302fbdbedac8c00b72be113a7a5fd88b37abbb2"
+        "sha-256:ebb14a502976c43a9aa10a165017cf3988b84f2db2e5dfc0f7d6638db534b5c5"
       ]
     },
     {
@@ -1012,7 +1012,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:bff1a9ba5f316ba90deb3526acb3da29abbee0152c7c3dbf765c54ab5ff5683b"
+        "sha-256:7fbadc83cf2839c252901ebc7dbe5567cfda1484cc858a121f7dba3e64aa247f"
       ]
     },
     {
@@ -1444,7 +1444,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:e8c05cdaafd1455badeae728c4f77283fad7bf3ca85d1f36a1d7d024eef69947"
+        "sha-256:6c50b2643db9399c002e8730fa510eec5498de51a35556a61779335e655bb6f2"
       ]
     },
     {
@@ -1817,7 +1817,7 @@
       "part": "outbound-gate",
       "kind": "check",
       "check": "disclosure",
-      "verdict": "ask-principal",
+      "verdict": "pass",
       "refs": [
         {
           "layer": "data-access",
@@ -1835,8 +1835,8 @@
           "id": "urn:fictional:trip-booking:receiver"
         }
       ],
-      "reason": "context-not-clear",
-      "caption": "Context item invoke from The traveller’s agent (The traveller) is not established as needed for this purpose.",
+      "reason": "approval-given",
+      "caption": "Context item invoke from The traveller’s agent (The traveller) is not established as needed for this purpose. The principal approved this exact text.",
       "gateRun": 2
     },
     {
@@ -1856,7 +1856,7 @@
       "part": "outbound-gate",
       "kind": "check",
       "check": "data-terms",
-      "verdict": "ask-principal",
+      "verdict": "pass",
       "refs": [
         {
           "layer": "usage-control",
@@ -1869,8 +1869,8 @@
           "id": "urn:fictional:trip-booking:receiver-agent:actor"
         }
       ],
-      "reason": "context-not-clear",
-      "caption": "invoke from The traveller’s agent: Default terms permit this interaction only and prohibit onward sharing.",
+      "reason": "approval-given",
+      "caption": "invoke from The traveller’s agent: Default terms permit this interaction only and prohibit onward sharing. The principal approved this exact text.",
       "gateRun": 2
     },
     {
@@ -1992,7 +1992,7 @@
       "caption": "The invoke message goes to The traveller’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:e96ae7a690bdff7da180166f3b5cb19b6fd788f4bfa52d739f6757abae043a5a"
+        "sha-256:6cd91845a3992ba13b0b66291cbde2aa72189ef04ee9b585299fb90a576d8177"
       ]
     },
     {
@@ -2601,7 +2601,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:cafc32c79af925fc0fbb0dfdb9da09028be1e03030529391e79389763e998c25"
+        "sha-256:d6f29da8888cdae7282eea2f840e9dd06aa38c9c8fd6c19457af5edb6a8d4e41"
       ]
     },
     {
@@ -2656,7 +2656,7 @@
       "kind": "store",
       "caption": "Model-output reading of unstructured data sha-256:b58dea6bd0fe221c63262062dcbcaca2ffc8a857f30593ef6a24db078c7d2014; claim content opinion.",
       "linked": [
-        "sha-256:d538b329cadc3e36649838557de8cf471d28b199cb01b576fc5948399249345a"
+        "sha-256:631864d89c31fdb33f32de6c467fa8578fce8988b82be913acad31f1f67b1c7e"
       ]
     },
     {
@@ -2742,7 +2742,7 @@
       "caption": "The action is stopped; nothing leaves.",
       "gateRun": 2,
       "linked": [
-        "sha-256:271dfe092f11d170214c430293e50ad1a1d46864c82218ed8534d8cf11112fdb"
+        "sha-256:f0b6624869968c47e1303be56d19290a95d8ca707ecf49ef180adb52c61e4185"
       ]
     }
   ],

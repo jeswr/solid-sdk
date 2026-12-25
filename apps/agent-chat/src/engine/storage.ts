@@ -66,6 +66,7 @@ interface TestRealRecords {
   list<T>(prefix: string): Promise<T[]>;
   put(key: string, value: unknown): Promise<unknown>;
   delete(key: string): Promise<unknown>;
+  deleteAll(prefix: string): Promise<unknown>;
 }
 
 export type TestRealTransaction = <T>(
@@ -96,6 +97,7 @@ export function testRealTransaction(factory?: Pick<IDBFactory, "open">): TestRea
         list: (prefix) => request(store.getAll(IDBKeyRange.bound(prefix, `${prefix}\uffff`))),
         put: (key, value) => request(store.put(value, key)),
         delete: (key) => request(store.delete(key)),
+        deleteAll: (prefix) => request(store.delete(IDBKeyRange.bound(prefix, `${prefix}\uffff`))),
       });
       await done;
       return result;

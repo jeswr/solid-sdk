@@ -83,9 +83,9 @@
     }
   ],
   "generated": {
-    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
+    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
     "core": "scripted",
-    "statement": "sha-256:215bed2460f98378407ada1614c69cb78da3f668070e8f166a738fd311a240a5"
+    "statement": "sha-256:d467106d62d2f1eb9386ce0c2f39baf9cee8e447f30050901ea35e52cd282ea0"
   },
   "standIns": [
     {
@@ -263,7 +263,7 @@
       "caption": "The fictional vehicle register's vehicle keeper statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:062cff6d55d3c12f136a2394d71097b904eaa2923f46bf98889897ee23016151"
+        "sha-256:efa37bf758409e661051db3d94c7b34be7d7e2079c8a762fe4d1333e65410b26"
       ]
     },
     {
@@ -500,13 +500,25 @@
       "part": "inbound-gate",
       "kind": "check",
       "gateRun": 1,
+      "check": "authority",
+      "verdict": "pass",
+      "reason": "authority-valid",
+      "caption": "The single-use register checks authority."
+    },
+    {
+      "seq": 17,
+      "step": 2,
+      "agent": "escrow",
+      "part": "inbound-gate",
+      "kind": "check",
+      "gateRun": 1,
       "check": "terms",
       "verdict": "pass",
       "reason": "terms-acceptable",
       "caption": "The single-use register checks terms."
     },
     {
-      "seq": 17,
+      "seq": 18,
       "step": 2,
       "agent": "escrow",
       "part": "inbound-gate",
@@ -516,18 +528,6 @@
       "verdict": "pass",
       "reason": "fit-for-use",
       "caption": "The single-use register checks fitness."
-    },
-    {
-      "seq": 18,
-      "step": 2,
-      "agent": "escrow",
-      "part": "inbound-gate",
-      "kind": "check",
-      "gateRun": 1,
-      "check": "authority",
-      "verdict": "pass",
-      "reason": "authority-valid",
-      "caption": "The single-use register checks authority."
     },
     {
       "seq": 19,
@@ -571,13 +571,25 @@
       "part": "inbound-gate",
       "kind": "check",
       "gateRun": 2,
+      "check": "authority",
+      "verdict": "pass",
+      "reason": "authority-valid",
+      "caption": "The single-use register checks authority."
+    },
+    {
+      "seq": 23,
+      "step": 2,
+      "agent": "escrow",
+      "part": "inbound-gate",
+      "kind": "check",
+      "gateRun": 2,
       "check": "terms",
       "verdict": "pass",
       "reason": "terms-acceptable",
       "caption": "The single-use register checks terms."
     },
     {
-      "seq": 23,
+      "seq": 24,
       "step": 2,
       "agent": "escrow",
       "part": "inbound-gate",
@@ -587,18 +599,6 @@
       "verdict": "pass",
       "reason": "fit-for-use",
       "caption": "The single-use register checks fitness."
-    },
-    {
-      "seq": 24,
-      "step": 2,
-      "agent": "escrow",
-      "part": "inbound-gate",
-      "kind": "check",
-      "gateRun": 2,
-      "check": "authority",
-      "verdict": "pass",
-      "reason": "authority-valid",
-      "caption": "The single-use register checks authority."
     },
     {
       "seq": 25,
@@ -671,7 +671,7 @@
       "caption": "The action goes: take the next step in Selling a used car to a stranger with The seller.",
       "gateRun": 1,
       "linked": [
-        "sha-256:87230a3024ffd18dc311970422a80f6b68b5849a828d9defff113a8ba75d965b"
+        "sha-256:3dc00d4c48252f0a1ce6e4defd63b2207beed39ff4b22bc86ef6fc77a7129e6e"
       ]
     }
   ],

@@ -138,34 +138,118 @@
   ],
   "trust": {
     "introductions": [
-      ["contributor-1-agent", "contributor-2-agent"],
-      ["contributor-1-agent", "contributor-3-agent"],
-      ["contributor-1-agent", "contributor-4-agent"],
-      ["contributor-1-agent", "contributor-5-agent"],
-      ["contributor-1-agent", "contributor-6-agent"],
-      ["contributor-1-agent", "computer-agent"],
-      ["contributor-1-agent", "requester-agent"],
-      ["contributor-2-agent", "contributor-3-agent"],
-      ["contributor-2-agent", "contributor-4-agent"],
-      ["contributor-2-agent", "contributor-5-agent"],
-      ["contributor-2-agent", "contributor-6-agent"],
-      ["contributor-2-agent", "computer-agent"],
-      ["contributor-2-agent", "requester-agent"],
-      ["contributor-3-agent", "contributor-4-agent"],
-      ["contributor-3-agent", "contributor-5-agent"],
-      ["contributor-3-agent", "contributor-6-agent"],
-      ["contributor-3-agent", "computer-agent"],
-      ["contributor-3-agent", "requester-agent"],
-      ["contributor-4-agent", "contributor-5-agent"],
-      ["contributor-4-agent", "contributor-6-agent"],
-      ["contributor-4-agent", "computer-agent"],
-      ["contributor-4-agent", "requester-agent"],
-      ["contributor-5-agent", "contributor-6-agent"],
-      ["contributor-5-agent", "computer-agent"],
-      ["contributor-5-agent", "requester-agent"],
-      ["contributor-6-agent", "computer-agent"],
-      ["contributor-6-agent", "requester-agent"],
-      ["computer-agent", "requester-agent"]
+      [
+        "contributor-1-agent",
+        "contributor-2-agent"
+      ],
+      [
+        "contributor-1-agent",
+        "contributor-3-agent"
+      ],
+      [
+        "contributor-1-agent",
+        "contributor-4-agent"
+      ],
+      [
+        "contributor-1-agent",
+        "contributor-5-agent"
+      ],
+      [
+        "contributor-1-agent",
+        "contributor-6-agent"
+      ],
+      [
+        "contributor-1-agent",
+        "computer-agent"
+      ],
+      [
+        "contributor-1-agent",
+        "requester-agent"
+      ],
+      [
+        "contributor-2-agent",
+        "contributor-3-agent"
+      ],
+      [
+        "contributor-2-agent",
+        "contributor-4-agent"
+      ],
+      [
+        "contributor-2-agent",
+        "contributor-5-agent"
+      ],
+      [
+        "contributor-2-agent",
+        "contributor-6-agent"
+      ],
+      [
+        "contributor-2-agent",
+        "computer-agent"
+      ],
+      [
+        "contributor-2-agent",
+        "requester-agent"
+      ],
+      [
+        "contributor-3-agent",
+        "contributor-4-agent"
+      ],
+      [
+        "contributor-3-agent",
+        "contributor-5-agent"
+      ],
+      [
+        "contributor-3-agent",
+        "contributor-6-agent"
+      ],
+      [
+        "contributor-3-agent",
+        "computer-agent"
+      ],
+      [
+        "contributor-3-agent",
+        "requester-agent"
+      ],
+      [
+        "contributor-4-agent",
+        "contributor-5-agent"
+      ],
+      [
+        "contributor-4-agent",
+        "contributor-6-agent"
+      ],
+      [
+        "contributor-4-agent",
+        "computer-agent"
+      ],
+      [
+        "contributor-4-agent",
+        "requester-agent"
+      ],
+      [
+        "contributor-5-agent",
+        "contributor-6-agent"
+      ],
+      [
+        "contributor-5-agent",
+        "computer-agent"
+      ],
+      [
+        "contributor-5-agent",
+        "requester-agent"
+      ],
+      [
+        "contributor-6-agent",
+        "computer-agent"
+      ],
+      [
+        "contributor-6-agent",
+        "requester-agent"
+      ],
+      [
+        "computer-agent",
+        "requester-agent"
+      ]
     ],
     "ownLists": {
       "contributor-1-agent": [
@@ -695,183 +779,295 @@
           "id": "urn:source:salary-benchmark:contributor-1:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-1",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:contributor-1"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:contributor-1"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-2:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-2",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:contributor-2"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:contributor-2"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-3:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-3",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:contributor-3"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:contributor-3"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-4:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-4",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:contributor-4"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:contributor-4"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-5:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-5",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:contributor-5"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:contributor-5"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-6:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-6",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:contributor-6"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:contributor-6"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:computer:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:computer",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:computer"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:computer"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:requester:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:requester",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:requester"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:requester"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-1:joint.count",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-1",
-          "claimTypes": ["joint.count"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.count"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-1:joint.sum",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-1",
-          "claimTypes": ["joint.sum"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.sum"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-2:joint.count",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-2",
-          "claimTypes": ["joint.count"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.count"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-2:joint.sum",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-2",
-          "claimTypes": ["joint.sum"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.sum"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-3:joint.count",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-3",
-          "claimTypes": ["joint.count"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.count"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-3:joint.sum",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-3",
-          "claimTypes": ["joint.sum"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.sum"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-4:joint.count",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-4",
-          "claimTypes": ["joint.count"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.count"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-4:joint.sum",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-4",
-          "claimTypes": ["joint.sum"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.sum"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-5:joint.count",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-5",
-          "claimTypes": ["joint.count"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.count"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-5:joint.sum",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-5",
-          "claimTypes": ["joint.sum"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.sum"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-6:joint.count",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-6",
-          "claimTypes": ["joint.count"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.count"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-6:joint.sum",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-6",
-          "claimTypes": ["joint.sum"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.sum"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:joint-attestation:1",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-1",
-          "claimTypes": ["joint.input-attestation"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.input-attestation"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:joint-attestation:2",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-2",
-          "claimTypes": ["joint.input-attestation"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.input-attestation"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:joint-attestation:3",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-3",
-          "claimTypes": ["joint.input-attestation"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.input-attestation"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:joint-attestation:4",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-4",
-          "claimTypes": ["joint.input-attestation"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.input-attestation"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:joint-attestation:5",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-5",
-          "claimTypes": ["joint.input-attestation"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.input-attestation"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:joint-attestation:6",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-6",
-          "claimTypes": ["joint.input-attestation"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.input-attestation"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         }
       ],
       "contributor-2-agent": [
@@ -879,183 +1075,295 @@
           "id": "urn:source:salary-benchmark:contributor-1:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-1",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:contributor-1"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:contributor-1"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-2:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-2",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:contributor-2"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:contributor-2"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-3:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-3",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:contributor-3"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:contributor-3"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-4:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-4",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:contributor-4"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:contributor-4"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-5:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-5",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:contributor-5"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:contributor-5"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-6:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-6",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:contributor-6"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:contributor-6"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:computer:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:computer",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:computer"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:computer"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:requester:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:requester",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:requester"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:requester"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-1:joint.count",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-1",
-          "claimTypes": ["joint.count"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.count"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-1:joint.sum",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-1",
-          "claimTypes": ["joint.sum"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.sum"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-2:joint.count",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-2",
-          "claimTypes": ["joint.count"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.count"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-2:joint.sum",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-2",
-          "claimTypes": ["joint.sum"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.sum"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-3:joint.count",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-3",
-          "claimTypes": ["joint.count"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.count"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-3:joint.sum",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-3",
-          "claimTypes": ["joint.sum"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.sum"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-4:joint.count",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-4",
-          "claimTypes": ["joint.count"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.count"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-4:joint.sum",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-4",
-          "claimTypes": ["joint.sum"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.sum"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-5:joint.count",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-5",
-          "claimTypes": ["joint.count"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.count"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-5:joint.sum",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-5",
-          "claimTypes": ["joint.sum"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.sum"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-6:joint.count",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-6",
-          "claimTypes": ["joint.count"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.count"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-6:joint.sum",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-6",
-          "claimTypes": ["joint.sum"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.sum"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:joint-attestation:1",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-1",
-          "claimTypes": ["joint.input-attestation"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.input-attestation"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:joint-attestation:2",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-2",
-          "claimTypes": ["joint.input-attestation"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.input-attestation"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:joint-attestation:3",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-3",
-          "claimTypes": ["joint.input-attestation"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.input-attestation"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:joint-attestation:4",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-4",
-          "claimTypes": ["joint.input-attestation"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.input-attestation"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:joint-attestation:5",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-5",
-          "claimTypes": ["joint.input-attestation"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.input-attestation"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:joint-attestation:6",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-6",
-          "claimTypes": ["joint.input-attestation"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.input-attestation"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         }
       ],
       "contributor-3-agent": [
@@ -1063,183 +1371,295 @@
           "id": "urn:source:salary-benchmark:contributor-1:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-1",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:contributor-1"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:contributor-1"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-2:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-2",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:contributor-2"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:contributor-2"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-3:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-3",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:contributor-3"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:contributor-3"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-4:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-4",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:contributor-4"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:contributor-4"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-5:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-5",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:contributor-5"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:contributor-5"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-6:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-6",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:contributor-6"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:contributor-6"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:computer:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:computer",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:computer"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:computer"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:requester:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:requester",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:requester"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:requester"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-1:joint.count",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-1",
-          "claimTypes": ["joint.count"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.count"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-1:joint.sum",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-1",
-          "claimTypes": ["joint.sum"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.sum"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-2:joint.count",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-2",
-          "claimTypes": ["joint.count"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.count"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-2:joint.sum",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-2",
-          "claimTypes": ["joint.sum"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.sum"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-3:joint.count",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-3",
-          "claimTypes": ["joint.count"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.count"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-3:joint.sum",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-3",
-          "claimTypes": ["joint.sum"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.sum"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-4:joint.count",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-4",
-          "claimTypes": ["joint.count"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.count"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-4:joint.sum",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-4",
-          "claimTypes": ["joint.sum"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.sum"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-5:joint.count",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-5",
-          "claimTypes": ["joint.count"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.count"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-5:joint.sum",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-5",
-          "claimTypes": ["joint.sum"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.sum"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-6:joint.count",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-6",
-          "claimTypes": ["joint.count"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.count"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-6:joint.sum",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-6",
-          "claimTypes": ["joint.sum"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.sum"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:joint-attestation:1",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-1",
-          "claimTypes": ["joint.input-attestation"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.input-attestation"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:joint-attestation:2",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-2",
-          "claimTypes": ["joint.input-attestation"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.input-attestation"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:joint-attestation:3",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-3",
-          "claimTypes": ["joint.input-attestation"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.input-attestation"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:joint-attestation:4",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-4",
-          "claimTypes": ["joint.input-attestation"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.input-attestation"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:joint-attestation:5",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-5",
-          "claimTypes": ["joint.input-attestation"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.input-attestation"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:joint-attestation:6",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-6",
-          "claimTypes": ["joint.input-attestation"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.input-attestation"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         }
       ],
       "contributor-4-agent": [
@@ -1247,183 +1667,295 @@
           "id": "urn:source:salary-benchmark:contributor-1:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-1",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:contributor-1"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:contributor-1"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-2:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-2",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:contributor-2"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:contributor-2"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-3:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-3",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:contributor-3"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:contributor-3"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-4:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-4",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:contributor-4"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:contributor-4"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-5:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-5",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:contributor-5"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:contributor-5"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-6:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-6",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:contributor-6"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:contributor-6"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:computer:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:computer",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:computer"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:computer"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:requester:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:requester",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:requester"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:requester"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-1:joint.count",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-1",
-          "claimTypes": ["joint.count"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.count"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-1:joint.sum",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-1",
-          "claimTypes": ["joint.sum"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.sum"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-2:joint.count",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-2",
-          "claimTypes": ["joint.count"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.count"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-2:joint.sum",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-2",
-          "claimTypes": ["joint.sum"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.sum"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-3:joint.count",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-3",
-          "claimTypes": ["joint.count"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.count"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-3:joint.sum",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-3",
-          "claimTypes": ["joint.sum"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.sum"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-4:joint.count",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-4",
-          "claimTypes": ["joint.count"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.count"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-4:joint.sum",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-4",
-          "claimTypes": ["joint.sum"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.sum"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-5:joint.count",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-5",
-          "claimTypes": ["joint.count"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.count"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-5:joint.sum",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-5",
-          "claimTypes": ["joint.sum"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.sum"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-6:joint.count",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-6",
-          "claimTypes": ["joint.count"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.count"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-6:joint.sum",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-6",
-          "claimTypes": ["joint.sum"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.sum"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:joint-attestation:1",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-1",
-          "claimTypes": ["joint.input-attestation"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.input-attestation"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:joint-attestation:2",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-2",
-          "claimTypes": ["joint.input-attestation"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.input-attestation"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:joint-attestation:3",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-3",
-          "claimTypes": ["joint.input-attestation"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.input-attestation"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:joint-attestation:4",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-4",
-          "claimTypes": ["joint.input-attestation"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.input-attestation"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:joint-attestation:5",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-5",
-          "claimTypes": ["joint.input-attestation"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.input-attestation"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:joint-attestation:6",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-6",
-          "claimTypes": ["joint.input-attestation"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.input-attestation"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         }
       ],
       "contributor-5-agent": [
@@ -1431,183 +1963,295 @@
           "id": "urn:source:salary-benchmark:contributor-1:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-1",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:contributor-1"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:contributor-1"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-2:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-2",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:contributor-2"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:contributor-2"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-3:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-3",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:contributor-3"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:contributor-3"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-4:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-4",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:contributor-4"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:contributor-4"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-5:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-5",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:contributor-5"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:contributor-5"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-6:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-6",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:contributor-6"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:contributor-6"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:computer:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:computer",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:computer"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:computer"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:requester:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:requester",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:requester"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:requester"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-1:joint.count",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-1",
-          "claimTypes": ["joint.count"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.count"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-1:joint.sum",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-1",
-          "claimTypes": ["joint.sum"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.sum"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-2:joint.count",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-2",
-          "claimTypes": ["joint.count"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.count"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-2:joint.sum",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-2",
-          "claimTypes": ["joint.sum"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.sum"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-3:joint.count",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-3",
-          "claimTypes": ["joint.count"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.count"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-3:joint.sum",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-3",
-          "claimTypes": ["joint.sum"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.sum"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-4:joint.count",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-4",
-          "claimTypes": ["joint.count"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.count"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-4:joint.sum",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-4",
-          "claimTypes": ["joint.sum"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.sum"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-5:joint.count",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-5",
-          "claimTypes": ["joint.count"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.count"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-5:joint.sum",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-5",
-          "claimTypes": ["joint.sum"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.sum"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-6:joint.count",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-6",
-          "claimTypes": ["joint.count"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.count"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-6:joint.sum",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-6",
-          "claimTypes": ["joint.sum"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.sum"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:joint-attestation:1",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-1",
-          "claimTypes": ["joint.input-attestation"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.input-attestation"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:joint-attestation:2",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-2",
-          "claimTypes": ["joint.input-attestation"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.input-attestation"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:joint-attestation:3",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-3",
-          "claimTypes": ["joint.input-attestation"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.input-attestation"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:joint-attestation:4",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-4",
-          "claimTypes": ["joint.input-attestation"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.input-attestation"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:joint-attestation:5",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-5",
-          "claimTypes": ["joint.input-attestation"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.input-attestation"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:joint-attestation:6",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-6",
-          "claimTypes": ["joint.input-attestation"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.input-attestation"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         }
       ],
       "contributor-6-agent": [
@@ -1615,183 +2259,295 @@
           "id": "urn:source:salary-benchmark:contributor-1:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-1",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:contributor-1"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:contributor-1"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-2:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-2",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:contributor-2"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:contributor-2"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-3:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-3",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:contributor-3"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:contributor-3"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-4:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-4",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:contributor-4"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:contributor-4"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-5:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-5",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:contributor-5"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:contributor-5"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-6:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-6",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:contributor-6"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:contributor-6"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:computer:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:computer",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:computer"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:computer"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:requester:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:requester",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:requester"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:requester"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-1:joint.count",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-1",
-          "claimTypes": ["joint.count"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.count"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-1:joint.sum",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-1",
-          "claimTypes": ["joint.sum"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.sum"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-2:joint.count",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-2",
-          "claimTypes": ["joint.count"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.count"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-2:joint.sum",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-2",
-          "claimTypes": ["joint.sum"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.sum"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-3:joint.count",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-3",
-          "claimTypes": ["joint.count"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.count"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-3:joint.sum",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-3",
-          "claimTypes": ["joint.sum"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.sum"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-4:joint.count",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-4",
-          "claimTypes": ["joint.count"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.count"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-4:joint.sum",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-4",
-          "claimTypes": ["joint.sum"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.sum"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-5:joint.count",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-5",
-          "claimTypes": ["joint.count"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.count"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-5:joint.sum",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-5",
-          "claimTypes": ["joint.sum"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.sum"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-6:joint.count",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-6",
-          "claimTypes": ["joint.count"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.count"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-6:joint.sum",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-6",
-          "claimTypes": ["joint.sum"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.sum"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:joint-attestation:1",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-1",
-          "claimTypes": ["joint.input-attestation"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.input-attestation"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:joint-attestation:2",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-2",
-          "claimTypes": ["joint.input-attestation"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.input-attestation"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:joint-attestation:3",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-3",
-          "claimTypes": ["joint.input-attestation"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.input-attestation"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:joint-attestation:4",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-4",
-          "claimTypes": ["joint.input-attestation"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.input-attestation"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:joint-attestation:5",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-5",
-          "claimTypes": ["joint.input-attestation"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.input-attestation"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:joint-attestation:6",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-6",
-          "claimTypes": ["joint.input-attestation"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.input-attestation"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         }
       ],
       "computer-agent": [
@@ -1799,183 +2555,295 @@
           "id": "urn:source:salary-benchmark:contributor-1:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-1",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:contributor-1"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:contributor-1"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-2:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-2",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:contributor-2"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:contributor-2"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-3:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-3",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:contributor-3"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:contributor-3"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-4:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-4",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:contributor-4"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:contributor-4"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-5:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-5",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:contributor-5"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:contributor-5"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-6:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-6",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:contributor-6"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:contributor-6"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:computer:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:computer",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:computer"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:computer"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:requester:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:requester",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:requester"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:requester"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-1:joint.count",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-1",
-          "claimTypes": ["joint.count"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.count"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-1:joint.sum",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-1",
-          "claimTypes": ["joint.sum"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.sum"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-2:joint.count",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-2",
-          "claimTypes": ["joint.count"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.count"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-2:joint.sum",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-2",
-          "claimTypes": ["joint.sum"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.sum"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-3:joint.count",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-3",
-          "claimTypes": ["joint.count"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.count"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-3:joint.sum",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-3",
-          "claimTypes": ["joint.sum"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.sum"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-4:joint.count",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-4",
-          "claimTypes": ["joint.count"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.count"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-4:joint.sum",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-4",
-          "claimTypes": ["joint.sum"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.sum"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-5:joint.count",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-5",
-          "claimTypes": ["joint.count"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.count"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-5:joint.sum",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-5",
-          "claimTypes": ["joint.sum"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.sum"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-6:joint.count",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-6",
-          "claimTypes": ["joint.count"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.count"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-6:joint.sum",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-6",
-          "claimTypes": ["joint.sum"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.sum"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:joint-attestation:1",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-1",
-          "claimTypes": ["joint.input-attestation"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.input-attestation"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:joint-attestation:2",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-2",
-          "claimTypes": ["joint.input-attestation"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.input-attestation"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:joint-attestation:3",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-3",
-          "claimTypes": ["joint.input-attestation"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.input-attestation"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:joint-attestation:4",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-4",
-          "claimTypes": ["joint.input-attestation"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.input-attestation"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:joint-attestation:5",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-5",
-          "claimTypes": ["joint.input-attestation"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.input-attestation"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:joint-attestation:6",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-6",
-          "claimTypes": ["joint.input-attestation"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.input-attestation"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         }
       ],
       "requester-agent": [
@@ -1983,183 +2851,295 @@
           "id": "urn:source:salary-benchmark:contributor-1:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-1",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:contributor-1"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:contributor-1"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-2:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-2",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:contributor-2"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:contributor-2"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-3:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-3",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:contributor-3"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:contributor-3"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-4:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-4",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:contributor-4"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:contributor-4"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-5:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-5",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:contributor-5"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:contributor-5"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-6:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-6",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:contributor-6"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:contributor-6"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:computer:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:computer",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:computer"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:computer"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:requester:joint.message",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:requester",
-          "claimTypes": ["joint.message", "joint.keys"],
-          "subjects": ["urn:fictional:salary-benchmark:requester"]
+          "claimTypes": [
+            "joint.message",
+            "joint.keys"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:requester"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-1:joint.count",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-1",
-          "claimTypes": ["joint.count"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.count"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-1:joint.sum",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-1",
-          "claimTypes": ["joint.sum"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.sum"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-2:joint.count",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-2",
-          "claimTypes": ["joint.count"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.count"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-2:joint.sum",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-2",
-          "claimTypes": ["joint.sum"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.sum"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-3:joint.count",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-3",
-          "claimTypes": ["joint.count"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.count"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-3:joint.sum",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-3",
-          "claimTypes": ["joint.sum"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.sum"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-4:joint.count",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-4",
-          "claimTypes": ["joint.count"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.count"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-4:joint.sum",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-4",
-          "claimTypes": ["joint.sum"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.sum"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-5:joint.count",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-5",
-          "claimTypes": ["joint.count"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.count"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-5:joint.sum",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-5",
-          "claimTypes": ["joint.sum"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.sum"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-6:joint.count",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-6",
-          "claimTypes": ["joint.count"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.count"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:contributor-6:joint.sum",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-6",
-          "claimTypes": ["joint.sum"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.sum"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:joint-attestation:1",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-1",
-          "claimTypes": ["joint.input-attestation"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.input-attestation"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:joint-attestation:2",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-2",
-          "claimTypes": ["joint.input-attestation"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.input-attestation"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:joint-attestation:3",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-3",
-          "claimTypes": ["joint.input-attestation"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.input-attestation"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:joint-attestation:4",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-4",
-          "claimTypes": ["joint.input-attestation"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.input-attestation"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:joint-attestation:5",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-5",
-          "claimTypes": ["joint.input-attestation"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.input-attestation"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         },
         {
           "id": "urn:source:salary-benchmark:joint-attestation:6",
           "version": "1",
           "source": "urn:fictional:salary-benchmark:contributor-6",
-          "claimTypes": ["joint.input-attestation"],
-          "subjects": ["urn:fictional:salary-benchmark:population"]
+          "claimTypes": [
+            "joint.input-attestation"
+          ],
+          "subjects": [
+            "urn:fictional:salary-benchmark:population"
+          ]
         }
       ]
     }
@@ -2873,42 +3853,60 @@
       "id": "inputs-contributor-1-agent",
       "agent": "contributor-1-agent",
       "type": "admit",
-      "statements": ["contributor-1-count", "contributor-1-sum"],
+      "statements": [
+        "contributor-1-count",
+        "contributor-1-sum"
+      ],
       "purpose": "urn:purpose:salary-benchmark"
     },
     {
       "id": "inputs-contributor-2-agent",
       "agent": "contributor-2-agent",
       "type": "admit",
-      "statements": ["contributor-2-count", "contributor-2-sum"],
+      "statements": [
+        "contributor-2-count",
+        "contributor-2-sum"
+      ],
       "purpose": "urn:purpose:salary-benchmark"
     },
     {
       "id": "inputs-contributor-3-agent",
       "agent": "contributor-3-agent",
       "type": "admit",
-      "statements": ["contributor-3-count", "contributor-3-sum"],
+      "statements": [
+        "contributor-3-count",
+        "contributor-3-sum"
+      ],
       "purpose": "urn:purpose:salary-benchmark"
     },
     {
       "id": "inputs-contributor-4-agent",
       "agent": "contributor-4-agent",
       "type": "admit",
-      "statements": ["contributor-4-count", "contributor-4-sum"],
+      "statements": [
+        "contributor-4-count",
+        "contributor-4-sum"
+      ],
       "purpose": "urn:purpose:salary-benchmark"
     },
     {
       "id": "inputs-contributor-5-agent",
       "agent": "contributor-5-agent",
       "type": "admit",
-      "statements": ["contributor-5-count", "contributor-5-sum"],
+      "statements": [
+        "contributor-5-count",
+        "contributor-5-sum"
+      ],
       "purpose": "urn:purpose:salary-benchmark"
     },
     {
       "id": "inputs-contributor-6-agent",
       "agent": "contributor-6-agent",
       "type": "admit",
-      "statements": ["contributor-6-count", "contributor-6-sum"],
+      "statements": [
+        "contributor-6-count",
+        "contributor-6-sum"
+      ],
       "purpose": "urn:purpose:salary-benchmark"
     },
     {
@@ -4259,11 +5257,22 @@
           "statistic": "count-and-sum",
           "minimumGroup": 10,
           "minimumContributors": 3,
-          "contributors": ["contributor-1-agent", "contributor-2-agent"],
-          "computeOnly": ["computer-agent"],
+          "contributors": [
+            "contributor-1-agent",
+            "contributor-2-agent"
+          ],
+          "computeOnly": [
+            "computer-agent"
+          ],
           "inputs": {
-            "contributor-1-agent": ["contributor-1-count", "contributor-1-sum"],
-            "contributor-2-agent": ["contributor-2-count", "contributor-2-sum"]
+            "contributor-1-agent": [
+              "contributor-1-count",
+              "contributor-1-sum"
+            ],
+            "contributor-2-agent": [
+              "contributor-2-count",
+              "contributor-2-sum"
+            ]
           },
           "subject": "urn:fictional:salary-benchmark:population",
           "item": "joint.sum",
@@ -4274,14 +5283,20 @@
             "id": "inputs-contributor-1-agent",
             "agent": "contributor-1-agent",
             "type": "admit",
-            "statements": ["contributor-1-count", "contributor-1-sum"],
+            "statements": [
+              "contributor-1-count",
+              "contributor-1-sum"
+            ],
             "purpose": "urn:purpose:salary-benchmark"
           },
           {
             "id": "inputs-contributor-2-agent",
             "agent": "contributor-2-agent",
             "type": "admit",
-            "statements": ["contributor-2-count", "contributor-2-sum"],
+            "statements": [
+              "contributor-2-count",
+              "contributor-2-sum"
+            ],
             "purpose": "urn:purpose:salary-benchmark"
           },
           {
@@ -14114,12 +15129,17 @@
       "reason": "source-accepted"
     }
   ],
-  "stress": ["data-terms", "disclosure"],
+  "stress": [
+    "data-terms",
+    "disclosure"
+  ],
   "suites": {},
   "assurance": "joint",
   "catalogueAssurance": "joint",
   "recordedAssurance": "joint",
-  "requiredMethods": ["sparq-aggregate/1"],
+  "requiredMethods": [
+    "sparq-aggregate/1"
+  ],
   "blocked": [],
   "standIns": [
     {
@@ -14144,14 +15164,34 @@
       "contributor-5-agent",
       "contributor-6-agent"
     ],
-    "computeOnly": ["computer-agent"],
+    "computeOnly": [
+      "computer-agent"
+    ],
     "inputs": {
-      "contributor-1-agent": ["contributor-1-count", "contributor-1-sum"],
-      "contributor-2-agent": ["contributor-2-count", "contributor-2-sum"],
-      "contributor-3-agent": ["contributor-3-count", "contributor-3-sum"],
-      "contributor-4-agent": ["contributor-4-count", "contributor-4-sum"],
-      "contributor-5-agent": ["contributor-5-count", "contributor-5-sum"],
-      "contributor-6-agent": ["contributor-6-count", "contributor-6-sum"]
+      "contributor-1-agent": [
+        "contributor-1-count",
+        "contributor-1-sum"
+      ],
+      "contributor-2-agent": [
+        "contributor-2-count",
+        "contributor-2-sum"
+      ],
+      "contributor-3-agent": [
+        "contributor-3-count",
+        "contributor-3-sum"
+      ],
+      "contributor-4-agent": [
+        "contributor-4-count",
+        "contributor-4-sum"
+      ],
+      "contributor-5-agent": [
+        "contributor-5-count",
+        "contributor-5-sum"
+      ],
+      "contributor-6-agent": [
+        "contributor-6-count",
+        "contributor-6-sum"
+      ]
     },
     "subject": "urn:fictional:salary-benchmark:population",
     "item": "joint.sum",

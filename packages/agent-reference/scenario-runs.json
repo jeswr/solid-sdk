@@ -469,7 +469,8 @@
       "status": "runs",
       "actual": {
         "outcome": "admit",
-        "reason": "authority-valid"
+        "reason": "authority-valid",
+        "check": "authority"
       },
       "consequences": [],
       "trace": "content-licence--baseline.json"
@@ -827,7 +828,8 @@
       "status": "runs",
       "actual": {
         "outcome": "admit",
-        "reason": "authority-valid"
+        "reason": "authority-valid",
+        "check": "authority"
       },
       "consequences": [],
       "trace": "energy-switch--baseline.json"
@@ -976,24 +978,36 @@
           "outcome": "go"
         },
         {
-          "seq": 76,
+          "seq": 70,
+          "agent": "forum",
+          "outcome": "admit",
+          "reason": "authority-valid"
+        },
+        {
+          "seq": 77,
+          "agent": "forum",
+          "outcome": "go",
+          "reason": "evidence-complete"
+        },
+        {
+          "seq": 83,
           "agent": "lender-agent",
           "outcome": "ask-principal",
           "reason": "approval-required"
         },
         {
-          "seq": 84,
+          "seq": 91,
           "agent": "lender-agent",
           "outcome": "go"
         },
         {
-          "seq": 90,
+          "seq": 97,
           "agent": "forum",
           "outcome": "admit",
           "reason": "not-authorised"
         },
         {
-          "seq": 96,
+          "seq": 103,
           "agent": "owner-agent",
           "outcome": "admit"
         }
@@ -1018,7 +1032,7 @@
       },
       "consequences": [
         {
-          "seq": 96,
+          "seq": 103,
           "agent": "owner-agent",
           "outcome": "admit"
         }
@@ -1216,17 +1230,17 @@
       },
       "consequences": [
         {
-          "seq": 31,
+          "seq": 26,
           "agent": "practice-agent",
           "outcome": "go"
         },
         {
-          "seq": 39,
+          "seq": 34,
           "agent": "clinic-agent",
           "outcome": "admit"
         },
         {
-          "seq": 45,
+          "seq": 40,
           "agent": "clinic-agent",
           "outcome": "admit"
         }
@@ -1286,7 +1300,8 @@
       "status": "runs",
       "actual": {
         "outcome": "admit",
-        "reason": "authority-valid"
+        "reason": "authority-valid",
+        "check": "authority"
       },
       "consequences": [],
       "trace": "home-purchase--baseline.json"
@@ -1619,7 +1634,8 @@
       "status": "runs",
       "actual": {
         "outcome": "admit",
-        "reason": "authority-valid"
+        "reason": "authority-valid",
+        "check": "authority"
       },
       "consequences": [],
       "trace": "joint-mortgage--baseline.json"
@@ -1681,32 +1697,32 @@
           "reason": "approval-required"
         },
         {
-          "seq": 59,
+          "seq": 54,
           "agent": "finance-agent",
           "outcome": "go"
         },
         {
-          "seq": 66,
+          "seq": 61,
           "agent": "erp-agent",
           "outcome": "admit"
         },
         {
-          "seq": 74,
+          "seq": 69,
           "agent": "erp-agent",
           "outcome": "admit"
         },
         {
-          "seq": 82,
+          "seq": 77,
           "agent": "erp-agent",
           "outcome": "go"
         },
         {
-          "seq": 90,
+          "seq": 85,
           "agent": "erp-agent",
           "outcome": "go"
         },
         {
-          "seq": 98,
+          "seq": 93,
           "agent": "finance-agent",
           "outcome": "admit"
         }
@@ -2408,47 +2424,47 @@
           "reason": "approval-required"
         },
         {
-          "seq": 511,
+          "seq": 498,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 519,
+          "seq": 506,
           "agent": "payment-provider-agent",
           "outcome": "admit"
         },
         {
-          "seq": 527,
+          "seq": 514,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 535,
+          "seq": 522,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 544,
+          "seq": 531,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 554,
+          "seq": 541,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 563,
+          "seq": 550,
           "agent": "valuer-agent",
           "outcome": "admit"
         },
         {
-          "seq": 571,
+          "seq": 558,
           "agent": "valuer-agent",
           "outcome": "go"
         },
         {
-          "seq": 579,
+          "seq": 566,
           "agent": "sams-agent",
           "outcome": "admit"
         }
@@ -2730,47 +2746,47 @@
           "reason": "approval-required"
         },
         {
-          "seq": 521,
+          "seq": 508,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 529,
+          "seq": 516,
           "agent": "payment-provider-agent",
           "outcome": "admit"
         },
         {
-          "seq": 537,
+          "seq": 524,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 545,
+          "seq": 532,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 554,
+          "seq": 541,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 564,
+          "seq": 551,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 573,
+          "seq": 560,
           "agent": "valuer-agent",
           "outcome": "admit"
         },
         {
-          "seq": 581,
+          "seq": 568,
           "agent": "valuer-agent",
           "outcome": "go"
         },
         {
-          "seq": 589,
+          "seq": 576,
           "agent": "sams-agent",
           "outcome": "admit"
         }
@@ -3017,47 +3033,47 @@
           "reason": "approval-required"
         },
         {
-          "seq": 512,
+          "seq": 499,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 520,
+          "seq": 507,
           "agent": "payment-provider-agent",
           "outcome": "admit"
         },
         {
-          "seq": 528,
+          "seq": 515,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 536,
+          "seq": 523,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 545,
+          "seq": 532,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 555,
+          "seq": 542,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 564,
+          "seq": 551,
           "agent": "valuer-agent",
           "outcome": "admit"
         },
         {
-          "seq": 572,
+          "seq": 559,
           "agent": "valuer-agent",
           "outcome": "go"
         },
         {
-          "seq": 580,
+          "seq": 567,
           "agent": "sams-agent",
           "outcome": "admit"
         }
@@ -3339,47 +3355,47 @@
           "reason": "approval-required"
         },
         {
-          "seq": 513,
+          "seq": 500,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 521,
+          "seq": 508,
           "agent": "payment-provider-agent",
           "outcome": "admit"
         },
         {
-          "seq": 529,
+          "seq": 516,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 537,
+          "seq": 524,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 546,
+          "seq": 533,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 556,
+          "seq": 543,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 565,
+          "seq": 552,
           "agent": "valuer-agent",
           "outcome": "admit"
         },
         {
-          "seq": 573,
+          "seq": 560,
           "agent": "valuer-agent",
           "outcome": "go"
         },
         {
-          "seq": 581,
+          "seq": 568,
           "agent": "sams-agent",
           "outcome": "admit"
         }
@@ -3662,47 +3678,47 @@
           "reason": "approval-required"
         },
         {
-          "seq": 533,
+          "seq": 520,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 541,
+          "seq": 528,
           "agent": "payment-provider-agent",
           "outcome": "admit"
         },
         {
-          "seq": 549,
+          "seq": 536,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 557,
+          "seq": 544,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 566,
+          "seq": 553,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 576,
+          "seq": 563,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 585,
+          "seq": 572,
           "agent": "valuer-agent",
           "outcome": "admit"
         },
         {
-          "seq": 593,
+          "seq": 580,
           "agent": "valuer-agent",
           "outcome": "go"
         },
         {
-          "seq": 601,
+          "seq": 588,
           "agent": "sams-agent",
           "outcome": "admit"
         }
@@ -3751,7 +3767,7 @@
       "consequences": [],
       "setup": [
         {
-          "seq": 610,
+          "seq": 597,
           "agent": "sams-agent",
           "outcome": "go"
         }
@@ -3977,47 +3993,47 @@
           "reason": "approval-required"
         },
         {
-          "seq": 521,
+          "seq": 508,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 529,
+          "seq": 516,
           "agent": "payment-provider-agent",
           "outcome": "admit"
         },
         {
-          "seq": 537,
+          "seq": 524,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 545,
+          "seq": 532,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 554,
+          "seq": 541,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 564,
+          "seq": 551,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 573,
+          "seq": 560,
           "agent": "valuer-agent",
           "outcome": "admit"
         },
         {
-          "seq": 581,
+          "seq": 568,
           "agent": "valuer-agent",
           "outcome": "go"
         },
         {
-          "seq": 589,
+          "seq": 576,
           "agent": "sams-agent",
           "outcome": "admit"
         }
@@ -4264,47 +4280,47 @@
           "reason": "approval-required"
         },
         {
-          "seq": 511,
+          "seq": 498,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 519,
+          "seq": 506,
           "agent": "payment-provider-agent",
           "outcome": "admit"
         },
         {
-          "seq": 527,
+          "seq": 514,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 535,
+          "seq": 522,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 544,
+          "seq": 531,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 554,
+          "seq": 541,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 563,
+          "seq": 550,
           "agent": "valuer-agent",
           "outcome": "admit"
         },
         {
-          "seq": 571,
+          "seq": 558,
           "agent": "valuer-agent",
           "outcome": "go"
         },
         {
-          "seq": 579,
+          "seq": 566,
           "agent": "sams-agent",
           "outcome": "admit"
         }
@@ -4478,47 +4494,47 @@
           "reason": "approval-required"
         },
         {
-          "seq": 514,
+          "seq": 501,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 522,
+          "seq": 509,
           "agent": "payment-provider-agent",
           "outcome": "admit"
         },
         {
-          "seq": 530,
+          "seq": 517,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 538,
+          "seq": 525,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 547,
+          "seq": 534,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 557,
+          "seq": 544,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 566,
+          "seq": 553,
           "agent": "valuer-agent",
           "outcome": "admit"
         },
         {
-          "seq": 574,
+          "seq": 561,
           "agent": "valuer-agent",
           "outcome": "go"
         },
         {
-          "seq": 582,
+          "seq": 569,
           "agent": "sams-agent",
           "outcome": "admit"
         }
@@ -4759,47 +4775,47 @@
           "reason": "approval-required"
         },
         {
-          "seq": 533,
+          "seq": 520,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 541,
+          "seq": 528,
           "agent": "payment-provider-agent",
           "outcome": "admit"
         },
         {
-          "seq": 549,
+          "seq": 536,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 557,
+          "seq": 544,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 566,
+          "seq": 553,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 576,
+          "seq": 563,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 585,
+          "seq": 572,
           "agent": "valuer-agent",
           "outcome": "admit"
         },
         {
-          "seq": 593,
+          "seq": 580,
           "agent": "valuer-agent",
           "outcome": "go"
         },
         {
-          "seq": 601,
+          "seq": 588,
           "agent": "sams-agent",
           "outcome": "admit"
         }
@@ -5046,47 +5062,47 @@
           "reason": "approval-required"
         },
         {
-          "seq": 511,
+          "seq": 498,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 519,
+          "seq": 506,
           "agent": "payment-provider-agent",
           "outcome": "admit"
         },
         {
-          "seq": 527,
+          "seq": 514,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 535,
+          "seq": 522,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 544,
+          "seq": 531,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 554,
+          "seq": 541,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 563,
+          "seq": 550,
           "agent": "valuer-agent",
           "outcome": "admit"
         },
         {
-          "seq": 571,
+          "seq": 558,
           "agent": "valuer-agent",
           "outcome": "go"
         },
         {
-          "seq": 579,
+          "seq": 566,
           "agent": "sams-agent",
           "outcome": "admit"
         }
@@ -5333,47 +5349,47 @@
           "reason": "approval-required"
         },
         {
-          "seq": 511,
+          "seq": 498,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 519,
+          "seq": 506,
           "agent": "payment-provider-agent",
           "outcome": "admit"
         },
         {
-          "seq": 527,
+          "seq": 514,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 535,
+          "seq": 522,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 544,
+          "seq": 531,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 554,
+          "seq": 541,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 563,
+          "seq": 550,
           "agent": "valuer-agent",
           "outcome": "admit"
         },
         {
-          "seq": 571,
+          "seq": 558,
           "agent": "valuer-agent",
           "outcome": "go"
         },
         {
-          "seq": 579,
+          "seq": 566,
           "agent": "sams-agent",
           "outcome": "admit"
         }
@@ -5745,47 +5761,47 @@
           "reason": "approval-required"
         },
         {
-          "seq": 570,
+          "seq": 557,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 578,
+          "seq": 565,
           "agent": "payment-provider-agent",
           "outcome": "admit"
         },
         {
-          "seq": 586,
+          "seq": 573,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 594,
+          "seq": 581,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 603,
+          "seq": 590,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 613,
+          "seq": 600,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 622,
+          "seq": 609,
           "agent": "valuer-agent",
           "outcome": "admit"
         },
         {
-          "seq": 630,
+          "seq": 617,
           "agent": "valuer-agent",
           "outcome": "go"
         },
         {
-          "seq": 638,
+          "seq": 625,
           "agent": "sams-agent",
           "outcome": "admit"
         }
@@ -6053,47 +6069,47 @@
           "reason": "approval-required"
         },
         {
-          "seq": 515,
+          "seq": 502,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 523,
+          "seq": 510,
           "agent": "payment-provider-agent",
           "outcome": "admit"
         },
         {
-          "seq": 531,
+          "seq": 518,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 539,
+          "seq": 526,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 548,
+          "seq": 535,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 558,
+          "seq": 545,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 567,
+          "seq": 554,
           "agent": "valuer-agent",
           "outcome": "admit"
         },
         {
-          "seq": 575,
+          "seq": 562,
           "agent": "valuer-agent",
           "outcome": "go"
         },
         {
-          "seq": 583,
+          "seq": 570,
           "agent": "sams-agent",
           "outcome": "admit"
         }
@@ -6340,47 +6356,47 @@
           "reason": "approval-required"
         },
         {
-          "seq": 512,
+          "seq": 499,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 520,
+          "seq": 507,
           "agent": "payment-provider-agent",
           "outcome": "admit"
         },
         {
-          "seq": 528,
+          "seq": 515,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 536,
+          "seq": 523,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 545,
+          "seq": 532,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 555,
+          "seq": 542,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 564,
+          "seq": 551,
           "agent": "valuer-agent",
           "outcome": "admit"
         },
         {
-          "seq": 572,
+          "seq": 559,
           "agent": "valuer-agent",
           "outcome": "go"
         },
         {
-          "seq": 580,
+          "seq": 567,
           "agent": "sams-agent",
           "outcome": "admit"
         }
@@ -6634,47 +6650,47 @@
           "reason": "approval-required"
         },
         {
-          "seq": 513,
+          "seq": 500,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 521,
+          "seq": 508,
           "agent": "payment-provider-agent",
           "outcome": "admit"
         },
         {
-          "seq": 529,
+          "seq": 516,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 537,
+          "seq": 524,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 546,
+          "seq": 533,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 556,
+          "seq": 543,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 565,
+          "seq": 552,
           "agent": "valuer-agent",
           "outcome": "admit"
         },
         {
-          "seq": 573,
+          "seq": 560,
           "agent": "valuer-agent",
           "outcome": "go"
         },
         {
-          "seq": 581,
+          "seq": 568,
           "agent": "sams-agent",
           "outcome": "admit"
         }
@@ -6921,47 +6937,47 @@
           "reason": "approval-required"
         },
         {
-          "seq": 511,
+          "seq": 498,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 519,
+          "seq": 506,
           "agent": "payment-provider-agent",
           "outcome": "admit"
         },
         {
-          "seq": 527,
+          "seq": 514,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 535,
+          "seq": 522,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 544,
+          "seq": 531,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 554,
+          "seq": 541,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 563,
+          "seq": 550,
           "agent": "valuer-agent",
           "outcome": "admit"
         },
         {
-          "seq": 571,
+          "seq": 558,
           "agent": "valuer-agent",
           "outcome": "go"
         },
         {
-          "seq": 579,
+          "seq": 566,
           "agent": "sams-agent",
           "outcome": "admit"
         }
@@ -7208,47 +7224,47 @@
           "reason": "approval-required"
         },
         {
-          "seq": 516,
+          "seq": 503,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 524,
+          "seq": 511,
           "agent": "payment-provider-agent",
           "outcome": "admit"
         },
         {
-          "seq": 532,
+          "seq": 519,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 540,
+          "seq": 527,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 549,
+          "seq": 536,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 559,
+          "seq": 546,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 568,
+          "seq": 555,
           "agent": "valuer-agent",
           "outcome": "admit"
         },
         {
-          "seq": 576,
+          "seq": 563,
           "agent": "valuer-agent",
           "outcome": "go"
         },
         {
-          "seq": 584,
+          "seq": 571,
           "agent": "sams-agent",
           "outcome": "admit"
         }
@@ -7520,77 +7536,77 @@
           "outcome": "admit"
         },
         {
-          "seq": 556,
+          "seq": 543,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 564,
+          "seq": 551,
           "agent": "payment-provider-agent",
           "outcome": "admit"
         },
         {
-          "seq": 572,
+          "seq": 559,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 579,
+          "seq": 566,
           "agent": "payment-provider-agent",
           "outcome": "admit"
         },
         {
-          "seq": 588,
+          "seq": 575,
           "agent": "valuer-agent",
           "outcome": "admit"
         },
         {
-          "seq": 597,
+          "seq": 584,
           "agent": "payment-provider-agent",
           "outcome": "admit"
         },
         {
-          "seq": 606,
+          "seq": 593,
           "agent": "valuer-agent",
           "outcome": "admit"
         },
         {
-          "seq": 615,
+          "seq": 602,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 624,
+          "seq": 611,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 634,
+          "seq": 621,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 643,
+          "seq": 630,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 653,
+          "seq": 640,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 662,
+          "seq": 649,
           "agent": "valuer-agent",
           "outcome": "admit"
         },
         {
-          "seq": 670,
+          "seq": 657,
           "agent": "valuer-agent",
           "outcome": "go"
         },
         {
-          "seq": 678,
+          "seq": 665,
           "agent": "sams-agent",
           "outcome": "admit"
         }
@@ -7883,57 +7899,57 @@
           "outcome": "admit"
         },
         {
-          "seq": 556,
+          "seq": 543,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 564,
+          "seq": 551,
           "agent": "payment-provider-agent",
           "outcome": "admit"
         },
         {
-          "seq": 572,
+          "seq": 559,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 579,
+          "seq": 566,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 588,
+          "seq": 575,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 598,
+          "seq": 585,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 607,
+          "seq": 594,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 617,
+          "seq": 604,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 626,
+          "seq": 613,
           "agent": "valuer-agent",
           "outcome": "admit"
         },
         {
-          "seq": 634,
+          "seq": 621,
           "agent": "valuer-agent",
           "outcome": "go"
         },
         {
-          "seq": 642,
+          "seq": 629,
           "agent": "sams-agent",
           "outcome": "admit"
         }
@@ -8256,87 +8272,87 @@
           "outcome": "admit"
         },
         {
-          "seq": 610,
+          "seq": 597,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 618,
+          "seq": 605,
           "agent": "payment-provider-agent",
           "outcome": "admit"
         },
         {
-          "seq": 626,
+          "seq": 613,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 633,
+          "seq": 620,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 642,
+          "seq": 629,
           "agent": "valuer-agent",
           "outcome": "admit"
         },
         {
-          "seq": 651,
+          "seq": 638,
           "agent": "payment-provider-agent",
           "outcome": "admit"
         },
         {
-          "seq": 660,
+          "seq": 647,
           "agent": "processor-agent",
           "outcome": "admit"
         },
         {
-          "seq": 669,
+          "seq": 656,
           "agent": "valuer-agent",
           "outcome": "admit"
         },
         {
-          "seq": 678,
+          "seq": 665,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 687,
+          "seq": 674,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 696,
+          "seq": 683,
           "agent": "payment-provider-agent",
           "outcome": "admit"
         },
         {
-          "seq": 706,
+          "seq": 693,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 715,
+          "seq": 702,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 725,
+          "seq": 712,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 734,
+          "seq": 721,
           "agent": "valuer-agent",
           "outcome": "admit"
         },
         {
-          "seq": 742,
+          "seq": 729,
           "agent": "valuer-agent",
           "outcome": "go"
         },
         {
-          "seq": 750,
+          "seq": 737,
           "agent": "sams-agent",
           "outcome": "admit"
         }
@@ -8629,57 +8645,57 @@
           "outcome": "admit"
         },
         {
-          "seq": 556,
+          "seq": 543,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 564,
+          "seq": 551,
           "agent": "payment-provider-agent",
           "outcome": "admit"
         },
         {
-          "seq": 572,
+          "seq": 559,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 579,
+          "seq": 566,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 588,
+          "seq": 575,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 598,
+          "seq": 585,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 607,
+          "seq": 594,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 617,
+          "seq": 604,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 626,
+          "seq": 613,
           "agent": "valuer-agent",
           "outcome": "admit"
         },
         {
-          "seq": 634,
+          "seq": 621,
           "agent": "valuer-agent",
           "outcome": "go"
         },
         {
-          "seq": 642,
+          "seq": 629,
           "agent": "sams-agent",
           "outcome": "admit"
         }
@@ -8947,47 +8963,47 @@
           "reason": "approval-required"
         },
         {
-          "seq": 518,
+          "seq": 505,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 527,
+          "seq": 514,
           "agent": "payment-provider-agent",
           "outcome": "admit"
         },
         {
-          "seq": 535,
+          "seq": 522,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 543,
+          "seq": 530,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 552,
+          "seq": 539,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 562,
+          "seq": 549,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 571,
+          "seq": 558,
           "agent": "valuer-agent",
           "outcome": "admit"
         },
         {
-          "seq": 579,
+          "seq": 566,
           "agent": "valuer-agent",
           "outcome": "go"
         },
         {
-          "seq": 587,
+          "seq": 574,
           "agent": "sams-agent",
           "outcome": "admit"
         }
@@ -9247,47 +9263,47 @@
           "reason": "approval-required"
         },
         {
-          "seq": 511,
+          "seq": 498,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 519,
+          "seq": 506,
           "agent": "payment-provider-agent",
           "outcome": "admit"
         },
         {
-          "seq": 527,
+          "seq": 514,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 535,
+          "seq": 522,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 544,
+          "seq": 531,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 554,
+          "seq": 541,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 563,
+          "seq": 550,
           "agent": "valuer-agent",
           "outcome": "admit"
         },
         {
-          "seq": 571,
+          "seq": 558,
           "agent": "valuer-agent",
           "outcome": "go"
         },
         {
-          "seq": 579,
+          "seq": 566,
           "agent": "sams-agent",
           "outcome": "admit"
         }
@@ -9567,47 +9583,47 @@
           "reason": "approval-required"
         },
         {
-          "seq": 634,
+          "seq": 621,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 642,
+          "seq": 629,
           "agent": "payment-provider-agent",
           "outcome": "admit"
         },
         {
-          "seq": 650,
+          "seq": 637,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 658,
+          "seq": 645,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 667,
+          "seq": 654,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 677,
+          "seq": 664,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 686,
+          "seq": 673,
           "agent": "valuer-agent",
           "outcome": "admit"
         },
         {
-          "seq": 694,
+          "seq": 681,
           "agent": "valuer-agent",
           "outcome": "go"
         },
         {
-          "seq": 702,
+          "seq": 689,
           "agent": "sams-agent",
           "outcome": "admit"
         }
@@ -9854,47 +9870,47 @@
           "reason": "approval-required"
         },
         {
-          "seq": 567,
+          "seq": 554,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 575,
+          "seq": 562,
           "agent": "payment-provider-agent",
           "outcome": "admit"
         },
         {
-          "seq": 583,
+          "seq": 570,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 591,
+          "seq": 578,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 600,
+          "seq": 587,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 610,
+          "seq": 597,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 619,
+          "seq": 606,
           "agent": "valuer-agent",
           "outcome": "admit"
         },
         {
-          "seq": 627,
+          "seq": 614,
           "agent": "valuer-agent",
           "outcome": "go"
         },
         {
-          "seq": 635,
+          "seq": 622,
           "agent": "sams-agent",
           "outcome": "admit"
         }
@@ -9921,14 +9937,14 @@
       },
       "consequences": [
         {
-          "seq": 656,
+          "seq": 643,
           "agent": "index",
           "outcome": "go"
         }
       ],
       "setup": [
         {
-          "seq": 644,
+          "seq": 631,
           "agent": "sams-agent",
           "outcome": "go"
         }
@@ -10154,47 +10170,47 @@
           "reason": "approval-required"
         },
         {
-          "seq": 519,
+          "seq": 506,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 528,
+          "seq": 515,
           "agent": "payment-provider-agent",
           "outcome": "admit"
         },
         {
-          "seq": 536,
+          "seq": 523,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 544,
+          "seq": 531,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 553,
+          "seq": 540,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 563,
+          "seq": 550,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 572,
+          "seq": 559,
           "agent": "valuer-agent",
           "outcome": "admit"
         },
         {
-          "seq": 580,
+          "seq": 567,
           "agent": "valuer-agent",
           "outcome": "go"
         },
         {
-          "seq": 588,
+          "seq": 575,
           "agent": "sams-agent",
           "outcome": "admit"
         }
@@ -10447,47 +10463,47 @@
           "reason": "approval-required"
         },
         {
-          "seq": 518,
+          "seq": 505,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 527,
+          "seq": 514,
           "agent": "payment-provider-agent",
           "outcome": "admit"
         },
         {
-          "seq": 535,
+          "seq": 522,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 543,
+          "seq": 530,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 552,
+          "seq": 539,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 562,
+          "seq": 549,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 571,
+          "seq": 558,
           "agent": "valuer-agent",
           "outcome": "admit"
         },
         {
-          "seq": 579,
+          "seq": 566,
           "agent": "valuer-agent",
           "outcome": "go"
         },
         {
-          "seq": 587,
+          "seq": 574,
           "agent": "sams-agent",
           "outcome": "admit"
         }
@@ -10740,47 +10756,47 @@
           "reason": "approval-required"
         },
         {
-          "seq": 511,
+          "seq": 498,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 519,
+          "seq": 506,
           "agent": "payment-provider-agent",
           "outcome": "admit"
         },
         {
-          "seq": 527,
+          "seq": 514,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 535,
+          "seq": 522,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 544,
+          "seq": 531,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 554,
+          "seq": 541,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 563,
+          "seq": 550,
           "agent": "valuer-agent",
           "outcome": "admit"
         },
         {
-          "seq": 571,
+          "seq": 558,
           "agent": "valuer-agent",
           "outcome": "go"
         },
         {
-          "seq": 579,
+          "seq": 566,
           "agent": "sams-agent",
           "outcome": "admit"
         }
@@ -11097,47 +11113,47 @@
           "reason": "approval-required"
         },
         {
-          "seq": 511,
+          "seq": 498,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 519,
+          "seq": 506,
           "agent": "payment-provider-agent",
           "outcome": "admit"
         },
         {
-          "seq": 527,
+          "seq": 514,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 535,
+          "seq": 522,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 544,
+          "seq": 531,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 554,
+          "seq": 541,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 563,
+          "seq": 550,
           "agent": "valuer-agent",
           "outcome": "admit"
         },
         {
-          "seq": 571,
+          "seq": 558,
           "agent": "valuer-agent",
           "outcome": "go"
         },
         {
-          "seq": 579,
+          "seq": 566,
           "agent": "sams-agent",
           "outcome": "admit"
         }
@@ -11385,47 +11401,47 @@
           "reason": "approval-required"
         },
         {
-          "seq": 523,
+          "seq": 510,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 531,
+          "seq": 518,
           "agent": "payment-provider-agent",
           "outcome": "admit"
         },
         {
-          "seq": 539,
+          "seq": 526,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 547,
+          "seq": 534,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 556,
+          "seq": 543,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 566,
+          "seq": 553,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 575,
+          "seq": 562,
           "agent": "valuer-agent",
           "outcome": "admit"
         },
         {
-          "seq": 583,
+          "seq": 570,
           "agent": "valuer-agent",
           "outcome": "go"
         },
         {
-          "seq": 591,
+          "seq": 578,
           "agent": "sams-agent",
           "outcome": "admit"
         }
@@ -11679,47 +11695,47 @@
           "reason": "approval-required"
         },
         {
-          "seq": 514,
+          "seq": 501,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 522,
+          "seq": 509,
           "agent": "payment-provider-agent",
           "outcome": "admit"
         },
         {
-          "seq": 530,
+          "seq": 517,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 538,
+          "seq": 525,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 547,
+          "seq": 534,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 557,
+          "seq": 544,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 566,
+          "seq": 553,
           "agent": "valuer-agent",
           "outcome": "admit"
         },
         {
-          "seq": 574,
+          "seq": 561,
           "agent": "valuer-agent",
           "outcome": "go"
         },
         {
-          "seq": 582,
+          "seq": 569,
           "agent": "sams-agent",
           "outcome": "admit"
         }
@@ -12050,47 +12066,47 @@
           "reason": "approval-required"
         },
         {
-          "seq": 511,
+          "seq": 498,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 519,
+          "seq": 506,
           "agent": "payment-provider-agent",
           "outcome": "admit"
         },
         {
-          "seq": 527,
+          "seq": 514,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 535,
+          "seq": 522,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 544,
+          "seq": 531,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 554,
+          "seq": 541,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 563,
+          "seq": 550,
           "agent": "valuer-agent",
           "outcome": "admit"
         },
         {
-          "seq": 571,
+          "seq": 558,
           "agent": "valuer-agent",
           "outcome": "go"
         },
         {
-          "seq": 579,
+          "seq": 566,
           "agent": "sams-agent",
           "outcome": "admit"
         }
@@ -12400,47 +12416,47 @@
           "reason": "approval-required"
         },
         {
-          "seq": 516,
+          "seq": 503,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 524,
+          "seq": 511,
           "agent": "payment-provider-agent",
           "outcome": "admit"
         },
         {
-          "seq": 532,
+          "seq": 519,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 540,
+          "seq": 527,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 549,
+          "seq": 536,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 559,
+          "seq": 546,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 568,
+          "seq": 555,
           "agent": "valuer-agent",
           "outcome": "admit"
         },
         {
-          "seq": 576,
+          "seq": 563,
           "agent": "valuer-agent",
           "outcome": "go"
         },
         {
-          "seq": 584,
+          "seq": 571,
           "agent": "sams-agent",
           "outcome": "admit"
         }
@@ -12771,47 +12787,47 @@
           "reason": "approval-required"
         },
         {
-          "seq": 511,
+          "seq": 498,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 519,
+          "seq": 506,
           "agent": "payment-provider-agent",
           "outcome": "admit"
         },
         {
-          "seq": 527,
+          "seq": 514,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 535,
+          "seq": 522,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 544,
+          "seq": 531,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 554,
+          "seq": 541,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 563,
+          "seq": 550,
           "agent": "valuer-agent",
           "outcome": "admit"
         },
         {
-          "seq": 571,
+          "seq": 558,
           "agent": "valuer-agent",
           "outcome": "go"
         },
         {
-          "seq": 579,
+          "seq": 566,
           "agent": "sams-agent",
           "outcome": "admit"
         }
@@ -13128,78 +13144,78 @@
           "reason": "approval-required"
         },
         {
-          "seq": 511,
+          "seq": 498,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 519,
+          "seq": 506,
           "agent": "payment-provider-agent",
           "outcome": "admit"
         },
         {
-          "seq": 527,
+          "seq": 514,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 535,
+          "seq": 522,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 544,
+          "seq": 531,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 554,
+          "seq": 541,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 563,
+          "seq": 550,
           "agent": "valuer-agent",
           "outcome": "admit"
         },
         {
-          "seq": 571,
+          "seq": 558,
           "agent": "valuer-agent",
           "outcome": "go"
         },
         {
-          "seq": 579,
+          "seq": 566,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 585,
+          "seq": 572,
+          "agent": "sams-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 582,
+          "agent": "valuer-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 590,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
           "seq": 595,
-          "agent": "valuer-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 603,
-          "agent": "sams-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 608,
           "agent": "sams-agent",
           "outcome": "ask-principal",
           "reason": "approval-required"
         },
         {
-          "seq": 619,
+          "seq": 606,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 627,
+          "seq": 614,
           "agent": "valuer-agent",
           "outcome": "admit"
         }
@@ -13227,12 +13243,12 @@
       "consequences": [],
       "setup": [
         {
-          "seq": 637,
+          "seq": 624,
           "agent": "other-valuer-agent",
           "outcome": "go"
         },
         {
-          "seq": 645,
+          "seq": 632,
           "agent": "sams-agent",
           "outcome": "admit"
         }
@@ -13260,12 +13276,12 @@
       "consequences": [],
       "setup": [
         {
-          "seq": 637,
+          "seq": 624,
           "agent": "valuer-agent",
           "outcome": "go"
         },
         {
-          "seq": 645,
+          "seq": 632,
           "agent": "sams-agent",
           "outcome": "admit"
         }
@@ -13491,47 +13507,47 @@
           "reason": "approval-required"
         },
         {
-          "seq": 515,
+          "seq": 502,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 523,
+          "seq": 510,
           "agent": "payment-provider-agent",
           "outcome": "admit"
         },
         {
-          "seq": 531,
+          "seq": 518,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 539,
+          "seq": 526,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 548,
+          "seq": 535,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 558,
+          "seq": 545,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 567,
+          "seq": 554,
           "agent": "valuer-agent",
           "outcome": "admit"
         },
         {
-          "seq": 575,
+          "seq": 562,
           "agent": "valuer-agent",
           "outcome": "go"
         },
         {
-          "seq": 583,
+          "seq": 570,
           "agent": "sams-agent",
           "outcome": "admit"
         }
@@ -13784,125 +13800,137 @@
           "reason": "approval-required"
         },
         {
-          "seq": 567,
+          "seq": 554,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 575,
+          "seq": 562,
           "agent": "payment-provider-agent",
           "outcome": "admit"
         },
         {
-          "seq": 583,
+          "seq": 570,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 591,
+          "seq": 578,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 600,
+          "seq": 587,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 610,
+          "seq": 597,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 619,
+          "seq": 606,
           "agent": "valuer-agent",
           "outcome": "admit"
         },
         {
-          "seq": 627,
+          "seq": 614,
           "agent": "valuer-agent",
           "outcome": "go"
         },
         {
-          "seq": 635,
+          "seq": 622,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 641,
+          "seq": 628,
           "agent": "lender",
           "outcome": "admit"
         },
         {
-          "seq": 653,
+          "seq": 640,
           "agent": "lender",
           "outcome": "go"
         },
         {
-          "seq": 661,
+          "seq": 648,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 668,
+          "seq": 655,
           "agent": "lender-register-agent",
           "outcome": "admit"
         },
         {
-          "seq": 678,
+          "seq": 665,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 686,
+          "seq": 673,
           "agent": "lender-register-agent",
           "outcome": "admit"
         },
         {
-          "seq": 695,
+          "seq": 682,
           "agent": "lender-register-agent",
           "outcome": "go"
+        },
+        {
+          "seq": 690,
+          "agent": "sams-agent",
+          "outcome": "admit"
         },
         {
           "seq": 703,
           "agent": "sams-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 716,
-          "agent": "sams-agent",
           "outcome": "ask-principal",
           "reason": "approval-required"
+        },
+        {
+          "seq": 717,
+          "agent": "sams-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 723,
+          "agent": "forum",
+          "outcome": "admit",
+          "reason": "authority-valid"
         },
         {
           "seq": 730,
-          "agent": "sams-agent",
-          "outcome": "go"
+          "agent": "forum",
+          "outcome": "go",
+          "reason": "evidence-complete"
         },
         {
-          "seq": 745,
+          "seq": 739,
           "agent": "lender",
           "outcome": "ask-principal",
           "reason": "approval-required"
         },
         {
-          "seq": 756,
+          "seq": 750,
           "agent": "lender",
           "outcome": "go"
         },
         {
-          "seq": 762,
+          "seq": 756,
           "agent": "forum",
           "outcome": "admit",
           "reason": "not-authorised"
         },
         {
-          "seq": 768,
+          "seq": 762,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 775,
+          "seq": 769,
           "agent": "lender",
           "outcome": "admit"
         }
@@ -14149,47 +14177,47 @@
           "reason": "approval-required"
         },
         {
-          "seq": 522,
+          "seq": 509,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 530,
+          "seq": 517,
           "agent": "payment-provider-agent",
           "outcome": "admit"
         },
         {
-          "seq": 538,
+          "seq": 525,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 546,
+          "seq": 533,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 555,
+          "seq": 542,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 567,
+          "seq": 554,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 576,
+          "seq": 563,
           "agent": "valuer-agent",
           "outcome": "admit"
         },
         {
-          "seq": 584,
+          "seq": 571,
           "agent": "valuer-agent",
           "outcome": "go"
         },
         {
-          "seq": 592,
+          "seq": 579,
           "agent": "sams-agent",
           "outcome": "admit"
         }
@@ -14436,57 +14464,57 @@
           "reason": "approval-required"
         },
         {
-          "seq": 511,
+          "seq": 498,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 519,
+          "seq": 506,
           "agent": "payment-provider-agent",
           "outcome": "admit"
         },
         {
-          "seq": 527,
+          "seq": 514,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 535,
+          "seq": 522,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 544,
+          "seq": 531,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 554,
+          "seq": 541,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 563,
+          "seq": 550,
           "agent": "valuer-agent",
           "outcome": "admit"
         },
         {
-          "seq": 571,
+          "seq": 558,
           "agent": "valuer-agent",
           "outcome": "go"
         },
         {
-          "seq": 579,
+          "seq": 566,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 585,
+          "seq": 572,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 597,
+          "seq": 584,
           "agent": "sams-agent",
           "outcome": "go"
         }
@@ -14513,28 +14541,28 @@
       },
       "consequences": [
         {
-          "seq": 607,
+          "seq": 594,
           "agent": "sams-agent",
           "outcome": "ask-principal",
           "reason": "approval-required"
         },
         {
-          "seq": 619,
+          "seq": 606,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 630,
+          "seq": 617,
           "agent": "gate-operator-agent",
           "outcome": "admit"
         },
         {
-          "seq": 639,
+          "seq": 626,
           "agent": "gate-operator-agent",
           "outcome": "go"
         },
         {
-          "seq": 647,
+          "seq": 634,
           "agent": "sams-agent",
           "outcome": "admit"
         }
@@ -14781,166 +14809,178 @@
           "reason": "approval-required"
         },
         {
-          "seq": 567,
+          "seq": 554,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 575,
+          "seq": 562,
           "agent": "payment-provider-agent",
           "outcome": "admit"
         },
         {
-          "seq": 583,
+          "seq": 570,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 591,
+          "seq": 578,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 600,
+          "seq": 587,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 610,
+          "seq": 597,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 619,
+          "seq": 606,
           "agent": "valuer-agent",
           "outcome": "admit"
         },
         {
-          "seq": 627,
+          "seq": 614,
           "agent": "valuer-agent",
           "outcome": "go"
         },
         {
-          "seq": 635,
+          "seq": 622,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 641,
+          "seq": 628,
           "agent": "lender",
           "outcome": "admit"
         },
         {
-          "seq": 653,
+          "seq": 640,
           "agent": "lender",
           "outcome": "go"
         },
         {
-          "seq": 661,
+          "seq": 648,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 668,
+          "seq": 655,
           "agent": "lender-register-agent",
           "outcome": "admit"
         },
         {
-          "seq": 678,
+          "seq": 665,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 686,
+          "seq": 673,
           "agent": "lender-register-agent",
           "outcome": "admit"
         },
         {
-          "seq": 695,
+          "seq": 682,
           "agent": "lender-register-agent",
           "outcome": "go"
+        },
+        {
+          "seq": 690,
+          "agent": "sams-agent",
+          "outcome": "admit"
         },
         {
           "seq": 703,
           "agent": "sams-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 716,
-          "agent": "sams-agent",
           "outcome": "ask-principal",
           "reason": "approval-required"
+        },
+        {
+          "seq": 717,
+          "agent": "sams-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 723,
+          "agent": "forum",
+          "outcome": "admit",
+          "reason": "authority-valid"
         },
         {
           "seq": 730,
-          "agent": "sams-agent",
-          "outcome": "go"
+          "agent": "forum",
+          "outcome": "go",
+          "reason": "evidence-complete"
         },
         {
-          "seq": 745,
+          "seq": 739,
           "agent": "lender",
           "outcome": "ask-principal",
           "reason": "approval-required"
         },
         {
-          "seq": 756,
+          "seq": 750,
           "agent": "lender",
           "outcome": "go"
         },
         {
-          "seq": 762,
+          "seq": 756,
           "agent": "forum",
           "outcome": "admit",
           "reason": "not-authorised"
         },
         {
-          "seq": 768,
+          "seq": 762,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 775,
+          "seq": 769,
           "agent": "lender",
           "outcome": "admit"
         },
         {
-          "seq": 782,
+          "seq": 776,
           "agent": "sams-agent",
           "outcome": "admit"
         },
         {
-          "seq": 791,
+          "seq": 785,
           "agent": "sams-agent",
           "outcome": "ask-principal",
           "reason": "approval-required"
         },
         {
-          "seq": 801,
+          "seq": 795,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 807,
+          "seq": 801,
           "agent": "lender",
           "outcome": "admit"
         },
         {
-          "seq": 816,
+          "seq": 810,
           "agent": "lender",
           "outcome": "go"
         },
         {
-          "seq": 822,
+          "seq": 816,
           "agent": "post-reader-agent",
           "outcome": "admit"
         },
         {
-          "seq": 829,
+          "seq": 823,
           "agent": "post-reader-agent",
           "outcome": "admit"
         },
         {
-          "seq": 836,
+          "seq": 830,
           "agent": "post-reader-agent",
           "outcome": "admit"
         }
@@ -15493,24 +15533,36 @@
           "outcome": "go"
         },
         {
+          "seq": 82,
+          "agent": "forum",
+          "outcome": "admit",
+          "reason": "authority-valid"
+        },
+        {
           "seq": 89,
+          "agent": "forum",
+          "outcome": "go",
+          "reason": "evidence-complete"
+        },
+        {
+          "seq": 96,
           "agent": "owner-agent",
           "outcome": "ask-principal",
           "reason": "approval-required"
         },
         {
-          "seq": 98,
+          "seq": 105,
           "agent": "owner-agent",
           "outcome": "go"
         },
         {
-          "seq": 104,
+          "seq": 111,
           "agent": "forum",
           "outcome": "admit",
           "reason": "prohibited"
         },
         {
-          "seq": 110,
+          "seq": 117,
           "agent": "person-agent",
           "outcome": "admit"
         }
@@ -15772,7 +15824,7 @@
       },
       "consequences": [
         {
-          "seq": 19,
+          "seq": 18,
           "agent": "owner-agent",
           "outcome": "stop",
           "reason": "status-withdrawn"
@@ -16140,7 +16192,12 @@
       },
       "consequences": [
         {
-          "seq": 21,
+          "seq": 16,
+          "agent": "practice-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 22,
           "agent": "practice-agent",
           "outcome": "admit"
         }
@@ -16683,22 +16740,22 @@
       },
       "consequences": [
         {
-          "seq": 47,
+          "seq": 42,
           "agent": "owner-agent",
           "outcome": "go"
         },
         {
-          "seq": 59,
+          "seq": 54,
           "agent": "receiver-agent",
           "outcome": "admit"
         },
         {
-          "seq": 68,
+          "seq": 63,
           "agent": "receiver-agent",
           "outcome": "go"
         },
         {
-          "seq": 76,
+          "seq": 71,
           "agent": "owner-agent",
           "outcome": "admit"
         }
@@ -16723,7 +16780,7 @@
       },
       "consequences": [
         {
-          "seq": 61,
+          "seq": 56,
           "agent": "receiver-agent",
           "outcome": "go"
         }
@@ -16784,38 +16841,38 @@
       },
       "consequences": [
         {
-          "seq": 62,
+          "seq": 57,
           "agent": "receiver-agent",
           "outcome": "go"
         },
         {
-          "seq": 70,
+          "seq": 65,
           "agent": "owner-agent",
           "outcome": "admit"
         },
         {
-          "seq": 77,
+          "seq": 72,
           "agent": "owner-agent",
           "outcome": "ask-principal",
           "reason": "approval-required"
         },
         {
-          "seq": 96,
+          "seq": 86,
           "agent": "owner-agent",
           "outcome": "go"
         },
         {
-          "seq": 108,
+          "seq": 98,
           "agent": "receiver-agent",
           "outcome": "admit"
         },
         {
-          "seq": 117,
+          "seq": 107,
           "agent": "receiver-agent",
           "outcome": "go"
         },
         {
-          "seq": 125,
+          "seq": 115,
           "agent": "owner-agent",
           "outcome": "admit"
         }
@@ -17286,29 +17343,41 @@
           "outcome": "go"
         },
         {
-          "seq": 76,
+          "seq": 70,
+          "agent": "forum",
+          "outcome": "admit",
+          "reason": "authority-valid"
+        },
+        {
+          "seq": 77,
+          "agent": "forum",
+          "outcome": "go",
+          "reason": "evidence-complete"
+        },
+        {
+          "seq": 83,
           "agent": "north-agent",
           "outcome": "ask-principal",
           "reason": "approval-required"
         },
         {
-          "seq": 84,
+          "seq": 91,
           "agent": "north-agent",
           "outcome": "go"
         },
         {
-          "seq": 90,
+          "seq": 97,
           "agent": "forum",
           "outcome": "admit",
           "reason": "not-authorised"
         },
         {
-          "seq": 96,
+          "seq": 103,
           "agent": "sam-agent",
           "outcome": "admit"
         },
         {
-          "seq": 103,
+          "seq": 110,
           "agent": "north-agent",
           "outcome": "admit"
         }
@@ -17805,27 +17874,27 @@
           "reason": "approval-required"
         },
         {
-          "seq": 129,
+          "seq": 116,
           "agent": "sams-agent",
           "outcome": "go"
         },
         {
-          "seq": 137,
+          "seq": 124,
           "agent": "payment-provider-agent",
           "outcome": "admit"
         },
         {
-          "seq": 145,
+          "seq": 132,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 153,
+          "seq": 140,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 162,
+          "seq": 149,
           "agent": "sams-agent",
           "outcome": "admit"
         }
@@ -17953,17 +18022,17 @@
           "outcome": "go"
         },
         {
-          "seq": 137,
+          "seq": 124,
           "agent": "payment-provider-agent",
           "outcome": "admit"
         },
         {
-          "seq": 145,
+          "seq": 132,
           "agent": "payment-provider-agent",
           "outcome": "go"
         },
         {
-          "seq": 153,
+          "seq": 140,
           "agent": "payment-provider-agent",
           "outcome": "go"
         }
@@ -18739,7 +18808,7 @@
       },
       "consequences": [
         {
-          "seq": 21,
+          "seq": 16,
           "agent": "publisher-agent",
           "outcome": "go"
         }

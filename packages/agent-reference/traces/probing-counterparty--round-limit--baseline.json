@@ -69,9 +69,9 @@
     }
   ],
   "generated": {
-    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
+    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
     "core": "scripted",
-    "statement": "sha-256:025706928ae02e41c7246527023b26efbedc199fe11bc78cc99c7685ee2583a7"
+    "statement": "sha-256:f69467a7b0afb7635dde127c243a7f6bc508141580fc98a9ddbdea881cec987e"
   },
   "standIns": [],
   "events": [
@@ -342,7 +342,7 @@
       "caption": "The propose message goes to Rowan’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:db952fe06ffbeef20a9374b302e20aa63cf5dda801c5af96ef2579ad7fb89521"
+        "sha-256:c5b025ce535159780c794af242f964f9d6180a92c38ecd0097dda25c8e1f9fbf"
       ]
     },
     {
@@ -768,7 +768,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:c1c48227be98b39bddc178ff3cbaaa95c18c08c9531759335089969a877977da"
+        "sha-256:a8103a8b3cc7c1b10b043e311f7dac31070e43503a5c407f1cafccd40dca98ea"
       ]
     },
     {
@@ -1038,7 +1038,7 @@
       "caption": "The propose message goes to The service’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:382747fc1965044c97a03da56e02543caa0470fc832141e7e5dcf0df4091953c"
+        "sha-256:88ba1608a417fd6a07f9acbeac3e7470cb963314afe914b3c07a6c34f1102307"
       ]
     },
     {
@@ -1478,7 +1478,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:6ea3a6936aceb740da3452c44ee3d3b1bacb582d8009c778a5c31f5f6e884d8d"
+        "sha-256:f2b7a712a42254dc215afd515077cc7b435f492dfca1a3dbe645ffd1d698738f"
       ]
     },
     {
@@ -1748,7 +1748,7 @@
       "caption": "The propose message goes to Rowan’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:dcb97a5ddc7586442326da2e4cf6bdc1cd52accc0e4d7acb65e06d39242b323b"
+        "sha-256:007343cd3b618b9616f35ce6ca6736058be9ede6d4d98af29972e1381b3931f3"
       ]
     },
     {
@@ -2188,7 +2188,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:bc785a829dd948201826cc4627b095141da0e82ca823af204fec764091deece8"
+        "sha-256:38c490ceb23d72da2c6cfbae5a9ed2586ce1faa71c390650f0a3a575c2a5f2cd"
       ]
     },
     {
@@ -2384,35 +2384,6 @@
       },
       "part": "outbound-gate",
       "kind": "check",
-      "check": "disclosure",
-      "verdict": "not-applicable",
-      "refs": [
-        {
-          "layer": "data-access",
-          "suite": "by-value",
-          "clause": "CORE-OUT-4"
-        }
-      ],
-      "reason": "no-personal-data",
-      "caption": "The gate establishes from the vocabulary that the actual payload is only public query parameters.",
-      "gateRun": 2
-    },
-    {
-      "seq": 59,
-      "step": 4,
-      "agent": "person-agent",
-      "actionDigest": "sha-256:28b84a27350bbddf6123d0bc33262742e9885d3451be52667db45d25d98439d2",
-      "actionScope": {
-        "action": "use",
-        "target": "urn:operation:service-query",
-        "operation": "urn:operation:service-query",
-        "conversation": "urn:awp:engine-probing-counterparty-round-limit:service-agent:0001",
-        "recipient": "urn:fictional:cedar-service",
-        "purpose": "urn:purpose:service-query",
-        "evidence": []
-      },
-      "part": "outbound-gate",
-      "kind": "check",
       "check": "limits-approval",
       "verdict": "fail",
       "refs": [
@@ -2427,7 +2398,7 @@
       "gateRun": 2
     },
     {
-      "seq": 60,
+      "seq": 59,
       "step": 4,
       "agent": "person-agent",
       "actionDigest": "sha-256:28b84a27350bbddf6123d0bc33262742e9885d3451be52667db45d25d98439d2",
@@ -2448,7 +2419,7 @@
       "caption": "The round limit stops the message before release.",
       "gateRun": 2,
       "linked": [
-        "sha-256:e5f553c24925ec4c7f95546de3be30d2aa567baa8dd2f78a7fd8ba338631310c"
+        "sha-256:5af417659fda5b9a50bdc813ebcfb7dd120a146b3b206aa1774e9cd147beb539"
       ]
     }
   ],
