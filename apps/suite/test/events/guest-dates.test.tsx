@@ -151,6 +151,19 @@ it("takes no harm from an event whose dates no calendar reaches", () => {
   }
 });
 
+it("explains an unfamiliar schedule before a guest exports or answers it", async () => {
+  vi.mocked(readInvitation).mockResolvedValue({ ...event, repeats: "FREQ=YEARLY" });
+  const view = await mount(h(GuestInvitation, { url: event.url, session: undefined }));
+  await vi.waitFor(() => expect(text(view)).toContain("Add to calendar"));
+  expect(text(view)).toContain("Schedule set elsewhere");
+  expect(text(view)).toContain("Only the first date is shown and added to Calendar.");
+  expect(text(view)).toContain("Your reply applies to every date.");
+  expect(text(view)).not.toContain("Ended");
+  expect(text(view)).not.toContain("This event has ended");
+  expect(view.host.querySelector('[role="radiogroup"]')).toBeNull();
+  expect(posted).toEqual([]);
+});
+
 it("keeps an answer for one date beside the one for all, until all are answered again", () => {
   const day = "2027-01-14";
   const answer = (one?: string) => answerOn(readAnswers(ME, event.url), one)?.response;

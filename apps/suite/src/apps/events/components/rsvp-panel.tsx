@@ -153,7 +153,8 @@ export function RsvpPanel({
   };
   const closed = event.eventStatus !== EVENT_STATUS.scheduled || event.publication !== "published";
   const { endDate, startDate, rsvpDeadline } = date ? onDate(event, date) : event;
-  const over = (endDate ?? startDate) < new Date();
+  const elsewhere = event.repeats && !date;
+  const over = !elsewhere && (endDate ?? startDate) < new Date();
   const deadlinePassed = rsvpDeadline && rsvpDeadline < new Date();
   const dayName = date && dayText(date.start);
   return (
@@ -249,6 +250,7 @@ export function RsvpPanel({
             );
           }}
         >
+          {elsewhere && <p className="ev-muted">Your reply applies to every date.</p>}
           {date && sent && !sending && (
             <p className="ev-muted">
               {answered === "one"

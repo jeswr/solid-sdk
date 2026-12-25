@@ -8,6 +8,7 @@ import {
   type Invitation,
   isEventPicture,
   onDate,
+  repeatOf,
   validateHttpUrl,
 } from "@jeswr/solid-events";
 import { Badge, Button } from "@jeswr/suite-ui";
@@ -24,6 +25,7 @@ export function statusOf(event: Invitation, now = new Date()): string | undefine
   if (event.eventStatus === EVENT_STATUS.cancelled) return "Cancelled";
   if (event.eventStatus === EVENT_STATUS.postponed) return "Postponed";
   if (event.publication === "draft") return "Draft";
+  if (event.repeats && !repeatOf(event)) return "Schedule set elsewhere";
   const { startDate, endDate } = currentDate(event, now);
   return (endDate ?? startDate) < now ? "Ended" : undefined;
 }
@@ -89,13 +91,13 @@ export function EventHeader({
         <ul className="ev-facts">
           <li>
             <CalendarDays size={18} aria-hidden="true" />
-            {repeats ? (
+            {event.repeats ? (
               <span>
                 <time dateTime={date.startDate.toISOString()}>{period(date)}</time>
                 {picked?.skipped && " · Called off"}
                 <span className="ev-repeats">
-                  {repeats}
-                  {!own && ". Pick a date to see it and reply."}
+                  {repeats ?? "Only the first date is shown and added to Calendar."}
+                  {repeats && !own && ". Pick a date to see it and reply."}
                 </span>
               </span>
             ) : (

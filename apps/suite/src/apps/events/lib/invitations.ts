@@ -9,7 +9,6 @@
 import { isWithinPodScope } from "@jeswr/guarded-fetch";
 import type { InboxNotification } from "@jeswr/pod-access/notify";
 import {
-  dayDate,
   dayKey,
   EVENT_STATUS,
   type EventDate,
@@ -133,16 +132,10 @@ export function dateOn(
   { rsvpDeadline, ...event }: Times & { rsvpDeadline?: Date | undefined },
   day: string,
 ): EventDate | undefined {
-  const { endDate, ...times } = timesOf(event);
-  // The day is by the event's clock, at most a day away from UTC.
-  const from = new Date(+dayDate(day) - 2 * 86_400_000);
-  const found = eventDates(
-    { ...times, ...(rsvpDeadline && { rsvpDeadline }) },
-    { from, most: 5, skipped: true },
-  ).find((date) => date.day === day);
-  return found && endDate
-    ? { ...found, end: new Date(+found.start + +endDate - +times.startDate) }
-    : found;
+  return eventDates(
+    { ...timesOf(event), ...(rsvpDeadline && { rsvpDeadline }) },
+    { only: new Set([day]), skipped: true },
+  )[0];
 }
 /** The date a host or guest sees first. If all were called off, show the last one crossed out. */
 export function firstDate(
