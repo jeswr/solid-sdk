@@ -10,6 +10,7 @@ export const SCHEMA = "http://schema.org/";
 export { entities } from "./generated/model.js";
 export function parseTrip(id: string, dataset: DatasetCore): Trip | undefined {
   const data = entities.Trip.parse(id, dataset);
+  const inline = data ? inlineBookings(id, dataset, data.reservations ?? []) : [];
   return data
     ? {
         ...data,
@@ -19,9 +20,31 @@ export function parseTrip(id: string, dataset: DatasetCore): Trip | undefined {
         created: data.created?.toISOString(),
         modified: data.modified?.toISOString(),
         reservations: [...(data.reservations ?? [])],
+        ...(inline.length && { inline }),
       }
     : undefined;
 }
+/** Whether `id` is a part of the trip's own document other than the trip itself. */
+export const isInline = (trip: string, id: string): boolean =>
+  id !== trip && id.split("#")[0] === trip.split("#")[0];
+/**
+ * The bookings that a trip names inside its own document. Anyone who may edit the trip can have
+ * written them, so they are read as untrusted: never verified and never the owner's own.
+ */
+function inlineBookings(trip: string, dataset: DatasetCore, named: Iterable<string>) {
+  const wanted = new Set([...named].filter((id) => isInline(trip, id)));
+  const found = new Map<string, Reservation>();
+  if (wanted.size)
+    for (const item of parseReservations(dataset, trip, { untrusted: true }))
+      if (wanted.has(item.id) && !found.has(item.id)) found.set(item.id, item);
+  return [...found.values()].sort((a, b) => a.id.localeCompare(b.id));
+}
+/** A new address inside a trip's document for a booking. */
+export const newInlineId = (trip: string): string =>
+  `${trip.split("#")[0]}#booking-${globalThis.crypto.randomUUID()}`;
+/** xsd:dateTime needs seconds, which another app may have left out. */
+const withSeconds = (time: string | undefined) =>
+  time?.replace(/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})(?=Z|[+-]|$)/, "$1:00");
 export function serializeTrip(trip: Trip): Promise<string> {
   return entities.Trip.storeToTurtle(prepareTrip(trip).graph);
 }
@@ -43,7 +66,21 @@ export function prepareTrip(trip: Trip) {
     created: trip.created ? new Date(trip.created) : undefined,
     modified: trip.modified ? new Date(trip.modified) : undefined,
   };
-  const graph = entities.Trip.build(trip.id, data);
+  const graph = new Store(entities.Trip.build(trip.id, data));
+  // A save replaces the whole document, so the bookings inside it are written with it.
+  for (const item of trip.inline ?? [])
+    if (trip.reservations.includes(item.id)) {
+      if (!isInline(trip.id, item.id)) throw new TypeError("A booking is kept in another document");
+      const { id, etag: _etag, origin: _origin, ...input } = item;
+      graph.addQuads([
+        ...prepareNode(id, `${id}-`, {
+          ...input,
+          start: withSeconds(input.start),
+          end: withSeconds(input.end),
+          trust: "unverified",
+        }).graph,
+      ]);
+    }
   const parsed = parseTrip(trip.id, graph);
   if (!parsed || parsed.startDate !== trip.startDate || parsed.endDate !== trip.endDate)
     throw new TypeError("Invalid trip dates");
@@ -258,19 +295,22 @@ export function buildReservation(url: string, input: ReservationInput) {
   return prepareReservation(url, input).graph;
 }
 export function prepareReservation(url: string, input: ReservationInput) {
+  return prepareNode(`${url}#it`, `${url}#`, input);
+}
+/** The booking `id`, whose parts have addresses that begin with `parts`. */
+function prepareNode(id: string, parts: string, input: ReservationInput) {
   if (!reservationKinds.includes(input.kind)) throw new TypeError("Unknown reservation type");
   if (
     (input.price !== undefined || input.currency !== undefined) &&
     !isPrice(input.price, input.currency)
   )
     throw new TypeError("A price needs an amount and a three-letter currency");
-  const id = `${url}#it`,
-    booking = `${url}#booking`,
-    provider = `${url}#provider`,
-    underName = `${url}#person`;
-  const from = `${url}#from`,
-    to = `${url}#to`,
-    location = `${url}#location`;
+  const booking = `${parts}booking`,
+    provider = `${parts}provider`,
+    underName = `${parts}person`;
+  const from = `${parts}from`,
+    to = `${parts}to`,
+    location = `${parts}location`;
   const data = {
     ...input,
     start: input.start,
@@ -320,7 +360,7 @@ export function prepareReservation(url: string, input: ReservationInput) {
         factory.literal(text, factory.namedNode(`${XSD}${allDay ? "date" : "dateTime"}`)),
     );
   }
-  const parsed = parseReservations(graph, url, { manual: true })[0];
+  const parsed = parseReservations(graph, id, { manual: true })[0];
   if (
     !parsed ||
     (input.start && parsed.start !== input.start) ||

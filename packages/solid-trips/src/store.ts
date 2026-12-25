@@ -12,6 +12,7 @@ import { createPodClient, type StorageClient, StorageError } from "@jeswr/storag
 import { createSolidBackend } from "@jeswr/storage-client/solid";
 import {
   entities,
+  isInline,
   parseReservations,
   parseTrip,
   prepareReservation,
@@ -45,8 +46,8 @@ export interface StorePorts {
   protect(url: string, folder: boolean, created: boolean, sweep?: OwnerOnlySweep): Promise<void>;
   /**
    * Who besides the owner can read a document. It must reject with a {@link TripsPrivacyError}
-   * when anyone else may do more than read it, or when its access can't be read in full. It never
-   * changes access. Without this port every document must be owner-only.
+   * when anyone else may do more than read it, or when its access can't be read in full. Only a
+   * trip's own document may have `editors`, who are named people. It never changes access. Without this port every document must be owner-only.
    */
   readers?(url: string, sweep?: OwnerOnlySweep): Promise<Readers>;
   verifyPrivateIndex?(): Promise<void>;
@@ -87,6 +88,11 @@ export class TripsPrivacyError extends Error {
     this.name = "TripsPrivacyError";
   }
 }
+const sharedDocument = () =>
+  new TripsPrivacyError(
+    "Someone else may be able to change this document, or its access could not be read. Trips has not changed its sharing.",
+    "shared",
+  );
 /** Type Index registration is discovery metadata: it is retried later and never blocks Trips. */
 export type TripsRegistration =
   | { status: "pending" }
@@ -194,13 +200,19 @@ export function createTripsStore(ports: StorePorts) {
   /** Who could read each document when it was last looked at, which is what its owner is shown. */
   const seen = new Map<string, Readers>();
   const readersOf = async (url: string, sweep?: OwnerOnlySweep): Promise<Readers> => {
-    if (ports.readers) return ports.readers(url, sweep);
+    if (ports.readers) {
+      const readers = await ports.readers(url, sweep);
+      // A trip may have editors. Nobody but the owner may ever write anywhere else in Trips.
+      if (readers.editors.length && !childOf(base, url)) throw sharedDocument();
+      return readers;
+    }
     await protect(url, false, false, sweep);
     return NOBODY;
   };
   /**
-   * Before a change to a document that exists: nobody but the owner may write to it, and nobody
-   * may read it whom the owner has not been shown as a reader. Read afresh each time.
+   * Before a change to a document that exists: nobody may read it whom the owner has not been
+   * shown as a reader, and nobody may change it whom they have not been shown as an editor of
+   * the trip. Read afresh each time.
    */
   async function requireAsSeen(url: string) {
     const now = await readersOf(url);
@@ -518,10 +530,14 @@ export function createTripsStore(ports: StorePorts) {
       }
       return undefined;
     });
+    const own = new Set(found.flatMap((trip) => (trip ? [documentOf(trip.id)] : [])));
     for (const trip of found) {
       if (!trip) continue;
       trips.push(trip);
+      reservations.push(...(trip.inline ?? []));
       for (const id of trip.reservations) {
+        // Trips' own documents have been read, with the bookings inside them.
+        if (own.has(documentOf(id))) continue;
         docs.add(documentOf(id));
         listedDocs.add(documentOf(id));
       }
@@ -584,9 +600,13 @@ export function createTripsStore(ports: StorePorts) {
         etag = original.etag;
       }
       if (!etag) throw new Error("A version is required to save safely");
+      // What is inside the document moves with it when it gets another address.
+      const inside = (id: string) => (isInline(trip.id, id) ? `${url}#${id.split("#")[1]}` : id);
       const saved = {
         ...trip,
         id: `${url}#it`,
+        reservations: trip.reservations.map(inside),
+        inline: trip.inline?.map((item) => ({ ...item, id: inside(item.id) })),
         modified: new Date().toISOString(),
         created: trip.created ?? new Date().toISOString(),
       };
@@ -966,6 +986,7 @@ export async function openTripsStore(
   const readers = verifiedReaders(storage, owner, fetch, {
     ...(acpDialect && { acpDialect }),
     ...(demo && { accessModel: "wac" }),
+    editable: (url) => childOf(new URL("trips/", root).href, url),
   });
   return createTripsStore({
     storage,
@@ -1021,7 +1042,7 @@ export function verifiedOwnerOnly(
 }
 /**
  * Who besides the owner can read a document, from its raw access rules. It rejects when anyone
- * else may write to it, and for every rule that isn't a plain grant to one person or to everyone:
+ * else may write to it, unless it is one that `editable` names and they are named people, and for every rule that isn't a plain grant to one person or to everyone:
  * a group, an app, or any signed-in person. Two reads have to agree: `checkOwnerOnly`, which
  * refuses whatever it can't represent, and the list of people, which it doesn't give.
  */
@@ -1029,31 +1050,40 @@ export function verifiedReaders(
   storage: StorageClient,
   owner: string,
   fetch: typeof globalThis.fetch,
-  options: { acpDialect?: TripsAcpDialect; accessModel?: "wac" } = {},
+  options: {
+    acpDialect?: TripsAcpDialect;
+    accessModel?: "wac";
+    /** Which documents named people may have write access to. None, unless this says so. */
+    editable?: (url: string) => boolean;
+  } = {},
 ): NonNullable<StorePorts["readers"]> {
+  const { editable, ...checks } = options;
   return async (url, sweep) => {
     const checked = await checkOwnerOnly({
       storage,
       url,
       ownerWebId: owner,
       sweep,
-      ...options,
+      ...checks,
     });
     if (checked.private) return NOBODY;
     const readOnly = (modes: readonly string[]) => modes.every((mode) => mode === "read");
+    /** An editor's access: reading and writing, and never deciding who has access. */
+    const edits = (modes: readonly string[]) =>
+      editable?.(url) === true &&
+      modes.includes("read") &&
+      modes.includes("write") &&
+      modes.every((mode) => mode === "read" || mode === "write" || mode === "append");
     const refuse = (): never => {
-      throw new TripsPrivacyError(
-        "Someone else may be able to change this document, or its access could not be read. Trips has not changed its sharing.",
-        "shared",
-      );
+      throw sharedDocument();
     };
     if (
       !checked.reasons.length ||
       !checked.reasons.every(
         ({ reason, subject, modes }) =>
           reason === "non-owner" &&
-          (subject === "agent" || subject === "public") &&
-          readOnly(modes),
+          ((subject === "agent" && (readOnly(modes) || edits(modes))) ||
+            (subject === "public" && readOnly(modes))),
       )
     )
       return refuse();
@@ -1063,17 +1093,22 @@ export function verifiedReaders(
       ...(options.acpDialect && { implementation: options.acpDialect }),
     });
     const people: string[] = [];
+    const editors: string[] = [];
     let link = false;
     for (const { agent, modes } of resource) {
       if (agent.type === "webid" && agent.id === owner) continue;
-      if (!readOnly(modes)) return refuse();
+      if (agent.type === "webid" && edits(modes)) editors.push(agent.id);
+      else if (!readOnly(modes)) return refuse();
       if (agent.type === "webid") people.push(agent.id);
       else if (agent.type === "public") link = true;
       else return refuse();
     }
     const found = (subject: string) => checked.reasons.some((entry) => entry.subject === subject);
     if (found("agent") !== people.length > 0 || found("public") !== link) return refuse();
-    return { people: people.sort(), link };
+    // Both reads have to agree on whether anyone may write.
+    if (checked.reasons.some(({ modes }) => !readOnly(modes)) !== editors.length > 0)
+      return refuse();
+    return { people: people.sort(), editors: editors.sort(), link };
   };
 }
 /** Bookings from one email. Whoever sent it, an import is never trusted: it starts unverified. */

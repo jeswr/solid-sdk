@@ -22,6 +22,11 @@ export interface Trip {
   checklist?: string | undefined;
   cover?: string | undefined;
   reservations: string[];
+  /**
+   * Bookings kept inside the trip's own document, where people who may edit the trip add them.
+   * Only those that `reservations` names. They are never trusted, whatever they state.
+   */
+  inline?: Reservation[] | undefined;
   created?: string | undefined;
   modified?: string | undefined;
   archived?: boolean | undefined;
@@ -80,10 +85,12 @@ export interface TripSnapshot {
   trips: Trip[];
   reservations: Reservation[];
 }
-/** Who can read a document besides its owner. Nobody else can change it. */
+/** Who can read a document besides its owner. */
 export interface Readers {
-  /** WebIDs. */
+  /** WebIDs, with those of `editors`. */
   people: readonly string[];
+  /** WebIDs of those who may change it too, which only a trip's own document allows. */
+  editors: readonly string[];
   /** Anyone who has its address. */
   link: boolean;
 }
