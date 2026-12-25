@@ -202,7 +202,11 @@ function deferred<T>() {
   });
   return { promise, resolve, reject };
 }
-const session = { webId: "https://pod.test/profile#me" } as PodSession;
+const session = {
+  webId: "https://pod.test/profile#me",
+  storageUrl: "https://pod.test/",
+  fetch: async () => new Response(null, { status: 404 }),
+} as unknown as PodSession;
 async function mount() {
   const host = document.createElement("div");
   document.body.append(host);

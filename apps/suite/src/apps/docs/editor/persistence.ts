@@ -78,6 +78,8 @@ interface PendingRecovery {
 
 /** How often a document that refuses its writer is asked again whether it takes the changes. */
 export const REFUSED_RETRY_MS = 30_000;
+/** Someone who types without a pause for this long has a file made meanwhile. */
+const LONGEST_DRAFT_MS = 15_000;
 /** The pod answered, and said no: unlike a lost connection, asking again soon changes nothing. */
 const isRefusal = (error: unknown): boolean =>
   error instanceof Error && (("status" in error && error.status === 403) || isRefusal(error.cause));
@@ -198,6 +200,7 @@ export class DocumentPersistence {
   get hasUnsentChanges(): boolean {
     return this.version !== this.savedVersion;
   }
+  private draftedAt: number | undefined;
   private invalidVersion: number | undefined;
   private tail: Promise<void> | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -1499,7 +1502,6 @@ export class DocumentPersistence {
       return;
     }
     this.markDirty();
-    if (this.creation !== "created") void this.flush();
   }
   /** Whether nothing waits to be saved and the words are the ones in the pod: reading is no edit. */
   private matchesStored(): boolean {
@@ -1533,7 +1535,6 @@ export class DocumentPersistence {
     this.title = mergeTitle(this.titleState).title;
     // Typing creates this tab's intent even if it adopted another tab's pending title.
     this.markDirty(this.editOwner);
-    if (this.creation !== "created") void this.flush();
   }
   rename(title: string) {
     this.stageTitle(title);
@@ -1578,7 +1579,15 @@ export class DocumentPersistence {
     // The device has it; a document that refuses it is asked again in its own time.
     if (this.refused) return;
     if (this.timer) clearTimeout(this.timer);
-    if (!this.stopped) this.timer = setTimeout(() => void this.flush(), 2000);
+    if (this.stopped) return;
+    // A new document's file is named after its title once, so it waits for a pause in the typing.
+    // Until then the words are a draft on this device; someone who never pauses still gets a file.
+    if (this.creation === "draft") this.draftedAt ??= Date.now();
+    const wait =
+      this.creation === "draft" && this.draftedAt !== undefined
+        ? Math.min(2000, Math.max(0, this.draftedAt + LONGEST_DRAFT_MS - Date.now()))
+        : 2000;
+    this.timer = setTimeout(() => void this.flush(), wait);
   }
   async forceSave() {
     if (this.readOnly || (!this.stored && this.version === 0)) return;
@@ -1609,6 +1618,15 @@ export class DocumentPersistence {
       this.tail = undefined;
     });
     return this.tail;
+  }
+  /** The title may still be behind its line; the file is named after what the line says now. */
+  private fileName(title: string): string {
+    try {
+      const line = deriveTitle(this.json);
+      return line.startsWith(title) ? line : title;
+    } catch {
+      return title;
+    }
   }
   private hasContent(json = this.json) {
     return (
@@ -1685,7 +1703,7 @@ export class DocumentPersistence {
               );
             }
             const creating = await this.metadata<StoredDocument>("creating");
-            this.stored = creating ?? (await this.store.create(allocation));
+            this.stored = creating ?? (await this.store.create(allocation, this.fileName(title)));
             if (!creating) await this.recordTitleSave(this.stored, writtenTitle, titleSequence);
             this.creation = "creating";
             if (creating) {

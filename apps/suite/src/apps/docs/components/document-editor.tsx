@@ -52,6 +52,7 @@ import { useDocument } from "../hooks/use-document";
 import { useDocumentComments } from "../hooks/use-document-comments";
 import { useDocumentSharing } from "../hooks/use-document-sharing";
 import { formattingState, useStableHandlers } from "../hooks/use-editor-changes";
+import { returnToList } from "../hooks/use-list-place";
 import { useNow } from "../hooks/use-now";
 import { useStarred } from "../hooks/use-starred";
 import { commentNavigationKey } from "../lib/editor/comment-navigation";
@@ -843,7 +844,13 @@ function HydratedEditor({
         sidebar={null}
         context={
           <div className="docs-title-context">
-            <Link ref={topRef} href="/docs" className="docs-back" aria-label="Back to documents">
+            <Link
+              ref={topRef}
+              href="/docs"
+              className="docs-back"
+              aria-label="Back to documents"
+              onClick={returnToList}
+            >
               <ArrowLeft aria-hidden="true" size={20} />
             </Link>
             <span className="docs-title-icon">

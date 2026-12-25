@@ -105,7 +105,8 @@ it("reopens a document whose title was finished while it was being created", asy
     created = true;
   };
   append(writer, "Hello");
-  await vi.waitFor(() => expect(asked).toBe(true));
+  // The file is made once the typing pauses.
+  await vi.waitFor(() => expect(asked).toBe(true), { timeout: 5_000 });
   writer.stageTitle("Trip");
   await vi.waitFor(() => expect(writer.localState).toBe("saved"));
   release();
@@ -128,4 +129,33 @@ it("reopens a document whose title was finished while it was being created", asy
   expect(reader.conflict).toBeUndefined();
   expect(reader.title).toBe("Trip plan for March");
   expect(reader.body).toContain("Hello");
+});
+
+// The file's name is part of its address and never changes, so it is chosen once the title is there.
+it("names a new document's file after its whole title, and not after its first letters", async () => {
+  const writer = (await client())();
+  await writer.open();
+  for (const title of ["B", "Bo", "Boat", "Boat club"]) {
+    writer.stageTitle(title);
+    append(writer, title);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(writer.stored).toBeUndefined();
+  }
+  await vi.waitFor(() => expect(writer.stored).toBeDefined(), { timeout: 5_000 });
+  expect(writer.stored?.url).toMatch(/\/boat-club[^/]*\.ttl$/);
+});
+
+it("makes a file for someone who writes without a pause, within a quarter of a minute", async () => {
+  const writer = (await client())();
+  await writer.open();
+  const flush = vi.spyOn(writer, "flush").mockResolvedValue(undefined);
+  vi.useFakeTimers();
+  writer.stageTitle("Boat club");
+  for (let second = 0; second < 14; second++) {
+    await vi.advanceTimersByTimeAsync(1_000);
+    append(writer, `word ${second}`);
+  }
+  expect(flush).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(flush).toHaveBeenCalled();
 });
