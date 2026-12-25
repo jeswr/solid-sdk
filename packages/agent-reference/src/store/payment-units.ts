@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 /**
  * Spend totals were once kept as the amount times 100 in every currency. They are now kept in
  * the currency's own minor unit, so for a currency without two digits an old total has to be
@@ -32,30 +33,42 @@ function conversionOf(period: string): Conversion | undefined {
   return {
     period: period + OWN_UNIT,
     // Part of a unit that the currency does not have is rounded up: never to less than was spent.
-    amount: (hundredths) => Math.ceil((hundredths * 10 ** digits) / 10 ** OLD_DIGITS),
+    amount: (hundredths) =>
+      digits < OLD_DIGITS
+        ? Math.ceil(hundredths / 10 ** (OLD_DIGITS - digits))
+        : hundredths * 10 ** (digits - OLD_DIGITS),
   };
+}
+
+function checked(amount: number): number {
+  if (!Number.isSafeInteger(amount) || amount < 0)
+    throw new Error("Invalid payment total or reservation");
+  return amount;
 }
 
 /** Convert the totals and reservations a snapshot kept in hundredths. A second call does nothing. */
 export function convertSavedPaymentTotals(state: RuntimeState): void {
-  const reserved: Record<string, number> = {};
-  for (const [id, reservation] of Object.entries(state.paymentReservations)) {
-    const conversion = conversionOf(reservation.period);
-    if (!conversion) continue;
-    const { period } = conversion;
-    const amountMinor = conversion.amount(reservation.amountMinor);
-    reserved[period] = (reserved[period] ?? 0) + amountMinor;
-    state.paymentReservations[id] = { ...reservation, period, amountMinor };
-  }
+  const remaining = new Map(Object.entries(state.paymentTotals));
+  const reservations = { ...state.paymentReservations };
   const totals: Record<string, number> = {};
-  for (const [key, total] of Object.entries(state.paymentTotals)) {
+  for (const [id, reservation] of Object.entries(state.paymentReservations)) {
+    const held = checked(reservation.amountMinor);
+    const balance = remaining.get(reservation.period);
+    if (balance === undefined) throw new Error("Missing payment total for reservation");
+    remaining.set(reservation.period, checked(checked(balance) - held));
+    const conversion = conversionOf(reservation.period);
+    const period = conversion?.period ?? reservation.period;
+    const amountMinor = conversion?.amount(held) ?? held;
+    totals[period] = checked((totals[period] ?? 0) + amountMinor);
+    if (conversion) reservations[id] = { ...reservation, period, amountMinor };
+  }
+  // Round the rest separately. Releasing a rounded-up reservation must never refund prior spend.
+  for (const [key, total] of remaining) {
     const conversion = conversionOf(key);
     const period = conversion?.period ?? key;
-    // Each reservation was rounded up alone, and any of them may be taken back later.
-    const converted = conversion
-      ? Math.max(conversion.amount(total), reserved[period] ?? 0)
-      : total;
-    totals[period] = (totals[period] ?? 0) + converted;
+    const converted = conversion?.amount(checked(total)) ?? checked(total);
+    totals[period] = checked((totals[period] ?? 0) + converted);
   }
+  state.paymentReservations = reservations;
   state.paymentTotals = totals;
 }

@@ -1,9 +1,10 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 /** Durable multi-principal completion. Local holds and confirmation share one atomic snapshot. */
 
 import { z } from "zod";
 import { digestOf } from "../core/canonical.js";
-import { majorUnits, minorUnits } from "../core/money.js";
+import { MINOR_UNIT_DIGITS, majorUnits, minorUnits } from "../core/money.js";
 import { id, iso } from "../core/schema.js";
 import type { Json, ReasonCode } from "../core/types.js";
 import type { ItemTerms } from "../gates/common.js";
@@ -13,6 +14,25 @@ import type { StateStore } from "../store/state.js";
 import type { SigningKey } from "./jws.js";
 import { type ServiceContext, ServiceGate } from "./service-gate.js";
 import { signStatement, TYP } from "./statements.js";
+
+// JSON Schema cannot see the runtime refinement. Give scenario authors the same scale table.
+const scales = {
+  oneOf: Object.entries(MINOR_UNIT_DIGITS).map(([digits, codes]) => ({
+    properties: {
+      currency: { enum: codes.split(" ") },
+      amount: { multipleOf: 1 / 10 ** Number(digits) },
+    },
+  })),
+};
+const money = z
+  .strictObject({
+    amount: z.number().nonnegative(),
+    currency: z.string().regex(/^[A-Z]{3}$/),
+  })
+  .refine((value) => minorUnits(value.amount, value.currency) !== undefined, {
+    message: "Expected whole minor units of the stated currency",
+    path: ["amount"],
+  });
 
 export const agreementDefinitionSchema = z.strictObject({
   id,
@@ -37,22 +57,8 @@ export const agreementDefinitionSchema = z.strictObject({
       }),
     )
     .default([]),
-  reservations: z
-    .array(
-      z.strictObject({
-        id,
-        provider: id,
-        amount: z.number().nonnegative().multipleOf(0.01),
-        currency: z.string().regex(/^[A-Z]{3}$/),
-      }),
-    )
-    .default([]),
-  budget: z
-    .strictObject({
-      amount: z.number().nonnegative().multipleOf(0.01),
-      currency: z.string().regex(/^[A-Z]{3}$/),
-    })
-    .optional(),
+  reservations: z.array(money.safeExtend({ id, provider: id }).meta(scales)).default([]),
+  budget: money.meta(scales).optional(),
 });
 export type AgreementDefinition = z.infer<typeof agreementDefinitionSchema>;
 function validDefinition(d: AgreementDefinition): boolean {
@@ -63,10 +69,7 @@ function validDefinition(d: AgreementDefinition): boolean {
     d.required.every((p) => d.parties.includes(p)) &&
     (!d.terms.useBy || d.terms.useBy.every((p) => d.parties.includes(p))) &&
     new Set(d.reservations.map((r) => r.id)).size === d.reservations.length &&
-    d.reservations.every(
-      (r) => d.parties.includes(r.provider) && minorUnits(r.amount, r.currency) !== undefined,
-    ) &&
-    (!d.budget || minorUnits(d.budget.amount, d.budget.currency) !== undefined) &&
+    d.reservations.every((r) => d.parties.includes(r.provider)) &&
     Date.parse(d.terms.validUntil) > Date.parse(d.terms.validFrom)
   );
 }

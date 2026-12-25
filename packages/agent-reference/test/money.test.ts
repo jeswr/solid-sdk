@@ -1,13 +1,35 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 // By path: this package does not depend on agent-consent.
 import { minorUnitDigits as consentDigits } from "../../agent-consent/src/money.js";
 import { majorUnits, minorUnitDigits, minorUnits } from "../src/core/money.js";
 import { paymentSchema } from "../src/gates/payment.js";
+import { agreementDefinitionSchema } from "../src/mechanisms/agreements.js";
 
 const letters = [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"];
 
 describe("minor units by currency", () => {
+  it("exports each currency's precision for both reservations and budgets", () => {
+    const { budget, reservations } = agreementDefinitionSchema.shape;
+    for (const schema of [budget.unwrap(), reservations.unwrap().element]) {
+      const { oneOf } = z.toJSONSchema(schema);
+      for (const [code, unit] of [
+        ["JPY", 1],
+        ["USD", 0.01],
+        ["KWD", 0.001],
+        ["CLF", 0.0001],
+      ] as const) {
+        expect(oneOf).toContainEqual({
+          properties: {
+            currency: { enum: expect.arrayContaining([code]) },
+            amount: { multipleOf: unit },
+          },
+        });
+      }
+    }
+  });
   it("has the same table as agent-consent, for every three-letter code", () => {
     let known = 0;
     for (const a of letters)
@@ -32,6 +54,8 @@ describe("minor units by currency", () => {
     [0.29, "EUR", 29],
     [0, "GBP", 0],
     [1.2345, "CLF", 12345],
+    ["90071992547409.91", "USD", Number.MAX_SAFE_INTEGER],
+    [12345678.12, "GBP", 1234567812],
   ])("reads %s %s as %i minor units", (amount, currency, minor) => {
     expect(minorUnits(amount, currency)).toBe(minor);
     expect(majorUnits(minor, currency)).toBe(Number(amount));
@@ -40,6 +64,12 @@ describe("minor units by currency", () => {
     [12.345, "GBP"],
     [500.5, "JPY"],
     ["1.2345", "KWD"],
+    ["0.00000000001", "GBP"],
+    ["12.3400000000000000001", "GBP"],
+    [0.000000001, "JPY"],
+    ["90071992547409.92", "USD"],
+    ["1e2", "USD"],
+    ["0x10", "USD"],
     [1, "XXX"],
     [1, "XAU"],
     [1, undefined],
@@ -64,6 +94,8 @@ describe("minor units by currency", () => {
     ["1.2345", "KWD", false],
     ["12.34", "GBP", true],
     ["12.345", "GBP", false],
+    ["12.3400000000000000001", "GBP", false],
+    ["0.00000000001", "GBP", false],
     ["0", "GBP", false],
     [1, "XTS", false],
   ])("a payment of %s %s is well formed: %s", (amount, currency, valid) => {

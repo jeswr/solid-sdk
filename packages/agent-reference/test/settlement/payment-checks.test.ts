@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
 import { describe, expect, it } from "vitest";
 import {
@@ -119,6 +120,7 @@ describe("one payment check over live RDF", () => {
       fixture({ validUntil: now }),
       fixture({ payer: "urn:other" }),
       fixture({ amount: "0.00" }, "0.00"),
+      fixture({ amount: "0.001" }, "0.001"),
     ]) {
       const result = checkPayment(invalid.facts, { ...invalid.record, ...record });
       expect(result).toMatchObject({ ok: false, reason: "protocol-violation" });

@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
 // AUTHORED-BY Claude Opus 5.5
@@ -325,9 +326,7 @@ export function checkPayment(facts: PaymentFacts, record: PaymentRecord): Paymen
         !!facts.account &&
         !!facts.invoice &&
         facts.payer === record.payer &&
-        !!facts.amount &&
-        decimalParts(facts.amount).value > 0n &&
-        /^[A-Z]{3}$/.test(facts.currency ?? "") &&
+        (minorUnits(facts.amount, facts.currency) ?? 0) > 0 &&
         instantBefore(record.now, facts.validUntil) &&
         instantAtOrBefore(facts.validUntil, a?.validUntil),
       "Only this payee, account, amount and currency may be paid, before the stated expiry.",

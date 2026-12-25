@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-38)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { mkdtempSync, rmSync } from "fs";
@@ -281,6 +282,36 @@ it("verifies every credential signature, presenter, fresh status, asset, period 
   f.advance("2026-12-01T00:00:00.000Z");
   expect(await f.verify(c)).toMatchObject({ reason: "expired" });
 });
+it.each([
+  ["KWD", 1.234, 0.001, 1.235],
+  ["CLF", 1.2345, 0.0001, 1.2346],
+] as const)("holds exactly the budget in %s and refuses one more minor unit", async (currency, first, second, sum) => {
+  for (const budget of [sum, first]) {
+    const f = await fixture();
+    f.definition.reservations.forEach((r, index) => {
+      r.currency = currency;
+      r.amount = index ? second : first;
+    });
+    f.definition.budget = { amount: budget, currency };
+    const service = new LocalAgreementCoordinator(f.options);
+    const response = await service.request(await f.request(2, "hold"));
+    expect(response).toMatchObject(
+      budget === sum ? { ok: true } : { ok: false, reason: "limit-exceeded" },
+    );
+    expect(Object.values(service.state().holds)).toEqual(budget === sum ? ["held", "held"] : []);
+  }
+});
+
+it("refuses fractions of a yen in a hold or a budget", async () => {
+  for (const field of ["budget", "reservation"]) {
+    const f = await fixture();
+    const part =
+      field === "budget" ? required(f.definition.budget) : required(f.definition.reservations[0]);
+    Object.assign(part, { currency: "JPY", amount: 1.01 });
+    expect(() => new LocalAgreementCoordinator(f.options)).toThrow();
+  }
+});
+
 it("releases every hold on a failed condition and reserves the cumulative budget", async () => {
   const f = await fixture(undefined, true);
   await f.prepare();

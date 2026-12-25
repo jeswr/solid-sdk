@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { expect, it } from "vitest";
 import { convertSavedPaymentTotals, periodKey } from "../src/store/payment-units.js";
 import { emptyState, MemoryStateStore, type RuntimeState } from "../src/store/state.js";
@@ -79,6 +80,29 @@ it("keeps a rule whose name holds the separator, and a key it does not know", ()
     other: 7,
     [old("XXX")]: 9,
   });
+});
+
+it("keeps prior spend when a rounded reservation is taken back", () => {
+  const state = saved([["JPY", [0.5, 0.5]]]);
+  // Earlier spend of 10 yen no longer has an individual reservation.
+  state.paymentTotals[old("JPY")] = 1100;
+  convertSavedPaymentTotals(state);
+  const reserved = Object.values(state.paymentReservations).reduce(
+    (sum, r) => sum + r.amountMinor,
+    0,
+  );
+  expect(state.paymentTotals[periodKey(rule, "JPY", at)]).toBe(10 + reserved);
+});
+
+it("fails closed if a saved total cannot cover its reservations or cannot be converted exactly", () => {
+  for (const total of [undefined, -1, 0, 99, 100.5, Number.MAX_SAFE_INTEGER]) {
+    const state = saved([["KWD", [1]]]);
+    if (total === undefined) delete state.paymentTotals[old("KWD")];
+    else state.paymentTotals[old("KWD")] = total;
+    const before = structuredClone(state);
+    expect(() => convertSavedPaymentTotals(state)).toThrow(/payment/i);
+    expect(state).toEqual(before);
+  }
 });
 
 it("adds an old total to one already kept in the new unit", () => {
