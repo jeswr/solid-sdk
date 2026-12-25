@@ -286,3 +286,19 @@ it("asks when what was typed meanwhile changes the same words as a merged save",
   });
   expect(save).toHaveBeenCalledOnce();
 });
+
+it("discards one draft and what it was recovered from, and leaves the others", () => {
+  const other = { ...note, url: "https://pod.example/notes/b.ttl" };
+  const persist = vi.fn();
+  const saved = vi.fn();
+  const entry = { note, draft, status: "read-only" as const };
+  const pending = createPendingDrafts({
+    initial: [entry, { ...entry, note: other }],
+    persist,
+    saved,
+  });
+  pending.discard(note.url);
+  expect(pending.all().map((left) => left.note.url)).toEqual([other.url]);
+  expect(saved).toHaveBeenCalledExactlyOnceWith(note.url);
+  expect(persist).toHaveBeenLastCalledWith([{ ...entry, note: other }]);
+});

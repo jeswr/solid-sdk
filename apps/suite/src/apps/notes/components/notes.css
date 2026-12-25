@@ -837,8 +837,18 @@ body:has(.notes-workspace) [data-slot="tooltip-content"] {
   padding-inline-start: 4px;
   font-size: 13px;
 }
-.notes-dialog-edited {
+.notes-dialog-edited,
+.notes-dialog-people {
   opacity: 0.8;
+}
+.notes-dialog-people {
+  overflow-wrap: anywhere;
+}
+.notes-news:not(:empty) {
+  padding-inline: 8px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  overflow-wrap: anywhere;
 }
 .notes-toolbar {
   display: flex;

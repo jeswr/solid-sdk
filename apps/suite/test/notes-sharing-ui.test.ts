@@ -218,7 +218,7 @@ it("lists only the owner's Notes images and shares them only after the owner's e
   await loaded();
   expect(document.body.textContent).toContain("The picture in this note is shared along with it");
   expect(document.body.textContent).toContain("1 picture belongs to a document in Docs and isn't");
-  expect(document.body.textContent).toContain("A picture you add later isn't shared");
+  expect(document.body.textContent).toContain("A picture you add to this note later is shared with");
   expect(change).not.toHaveBeenCalled();
   await click(button("Share pictures"));
   await vi.waitFor(async () =>

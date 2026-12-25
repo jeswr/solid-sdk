@@ -19,6 +19,8 @@ export interface PendingDraft {
   note: StoredNote;
   draft: NoteDraft;
   status: "saving" | "failed" | "conflict" | "read-only";
+  /** What a clashing draft was typed over, when `note` already holds the other person's words. */
+  base?: Pick<StoredNote, "title" | "body" | "labels"> | undefined;
 }
 type Save = NotesStore["save"];
 type Listener = (url: string, saved?: StoredNote) => void;
@@ -90,6 +92,7 @@ export function createPendingDrafts(seams: {
               ...latest,
               draft: merged ? { ...typed, ...merged } : typed,
               note: saved,
+              ...(merged ? {} : { base: snapshot.draft }),
             });
             if (!merged) {
               changed(note.url, saved);
@@ -154,17 +157,36 @@ export function createPendingDrafts(seams: {
         note: existing?.note ?? note,
         draft: { ...draft, labels: [...draft.labels] },
         status: existing?.status === "conflict" ? "conflict" : "saving",
+        ...(existing?.base ? { base: existing.base } : {}),
       });
       changed(note.url);
     },
     flush,
+    /**
+     * Keeping mine takes my words where both changed the same ones, and everything else from both.
+     * Texts too different to compare are replaced whole, and theirs stays in the note's history.
+     */
     resolve(latest: StoredNote, keepMine: boolean) {
       if (blocked.has(latest.url) || entries.get(latest.url)?.status === "read-only") return;
       const pending = entries.get(latest.url);
       if (!pending) return;
-      if (keepMine) entries.set(latest.url, { ...pending, note: latest, status: "saving" });
-      else entries.delete(latest.url);
+      if (keepMine) {
+        const { draft, note, base = note } = pending;
+        const merged = draft.preserveCurrent ? undefined : mergeNotes(base, draft, latest, true);
+        const whole = typeof window === "undefined" ? draft : { ...draft, preserveCurrent: true };
+        entries.set(latest.url, {
+          note: latest,
+          draft: merged ? { ...draft, ...merged } : whole,
+          status: "saving",
+        });
+      } else entries.delete(latest.url);
       changed(latest.url, latest);
+    },
+    /** Drop one draft, because the person discarded it or put it somewhere else. */
+    discard(url: string) {
+      entries.delete(url);
+      seams.saved?.(url);
+      changed(url);
     },
     /** Drop every draft, because the person discarded them. A save still running keeps none. */
     forget() {

@@ -2,31 +2,54 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { EditorContent, useEditor } from "@tiptap/react";
+import { type Editor, EditorContent, useEditor } from "@tiptap/react";
 import Link from "next/link";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { OpenWithAccount } from "@/components/open-with-account";
 import type { PodSession } from "@/lib/session/pod-session";
 import type { SessionResourceGrant } from "@/shell/session/types";
 import { notesExtensions } from "../editor/extensions";
+import { syncBody } from "../editor/sync-body";
 import { notesMediaContainer, sharedImageFetch } from "../lib/images";
+import { noteVersion, noticesFetch } from "../lib/live-note";
 import type { StoredNote } from "../lib/model/store";
 import { rememberNote } from "../lib/opened-notes";
-import { noteLink, PrivateNoteError, readSharedNote } from "../lib/shared-note";
+import { NoteLinkError, noteLink, PrivateNoteError, readSharedNote } from "../lib/shared-note";
+import { goneFrom, type NoteGone, useLiveNote } from "../state/use-live-note";
+import type { NoteArrival } from "../state/use-note-draft";
+import { NoteNews } from "./note-news";
 import { SharedNoteEditor } from "./shared-note-editor";
 
+/** What a note opened only to read shows when somebody changes it. */
+function useBodyNews(note: StoredNote, editor: Editor | null) {
+  const shown = useRef(note);
+  const [arrival, setArrival] = useState<NoteArrival>({ count: 0 });
+  useEffect(() => {
+    if (!editor || shown.current === note) return;
+    const before = shown.current;
+    shown.current = note;
+    if (before.title === note.title && before.body === note.body) return;
+    syncBody(editor, note.body);
+    const newest = note.revisions[0];
+    const known = before.revisions.some((revision) => revision.id === newest?.id);
+    setArrival(({ count }) => ({ count: count + 1, by: known ? undefined : newest?.attributedTo }));
+  }, [note, editor]);
+  return arrival;
+}
 const anonymous: typeof fetch = (input, init) =>
   fetch(input, { ...init, credentials: "omit", redirect: "error" });
 function SharedBody({
   note,
   ownerRoot,
   images = anonymous,
+  session,
   children,
 }: {
   note: StoredNote;
   ownerRoot: string;
   /** Reads the note's pictures. */
   images?: typeof fetch;
+  session?: PodSession | undefined;
   children?: ReactNode;
 }) {
   const editor = useEditor({
@@ -36,10 +59,12 @@ function SharedBody({
     editable: false,
     editorProps: { attributes: { "aria-label": "Note body", "aria-readonly": "true" } },
   });
+  const arrival = useBodyNews(note, editor);
   return (
     <article className="notes-shared-view">
       <h1>{note.title || "Untitled note"}</h1>
       <p role="status">View only</p>
+      <NoteNews arrival={arrival} session={session} />
       <EditorContent editor={editor} />
       {children}
       <Link href="/notes">Open your Notes</Link>
@@ -87,6 +112,44 @@ function SharedNoteView({ reference, podRoot, account }: SharedNoteProps) {
       alive = false;
     };
   }, [reference, podRoot, grant, webId]);
+  const http = grant?.fetch ?? anonymous;
+  const url = noteLink(reference, podRoot).url;
+  const shown =
+    state && state.grant === grant && !("error" in state.result) ? state.result : undefined;
+  const editing = !!account && !!grant && !!shown && !shown.note.readOnly;
+  /** The note can't be read any more; asking again starts from the link. */
+  const lose = useCallback(
+    (why: NoteGone) => {
+      grant?.handle.revoke();
+      const error =
+        why === "missing"
+          ? new NoteLinkError("Its owner moved or deleted this note.")
+          : new PrivateNoteError(grant ? "denied" : "private");
+      setState({ grant, result: { error } });
+    },
+    [grant],
+  );
+  // A note opened to read follows its writers too. An editor looks for itself.
+  useLiveNote({
+    url,
+    enabled: !!shown && !editing,
+    notices: noticesFetch(url, podRoot, http),
+    look: async () => {
+      const { note } = shown as NonNullable<typeof shown>;
+      const at = await noteVersion(url, http);
+      const why = at.status === 401 && !grant ? "denied" : goneFrom(at);
+      if (why) {
+        lose(why);
+        return false;
+      }
+      const mayWrite = !!grant && at.write === true && note.location !== "trashed";
+      if (at.etag !== null && at.etag === note.etag && !mayWrite) return false;
+      const result = await readSharedNote(reference, podRoot, undefined, grant?.fetch);
+      if (result.note.etag === note.etag && !mayWrite) return false;
+      setState((current) => (current?.grant === grant ? { grant, result } : current));
+      return true;
+    },
+  });
   if (!state || state.grant !== grant) return <p role="status">Opening shared note…</p>;
   const link = noteLink(reference, podRoot);
   // The pictures of a note are files of their own, which its owner shares along with it.
@@ -119,11 +182,18 @@ function SharedNoteView({ reference, podRoot, account }: SharedNoteProps) {
   // With the account the owner's rules decide. A server that doesn't say who may write is asked
   // by the first save, which turns the note view-only when it is refused.
   const images = grant && sharedImageFetch(link.ownerRoot, grant.fetch, anonymous);
-  if (account && grant && !state.result.note.readOnly)
-    return <SharedNoteEditor {...state.result} session={account.session} images={images} />;
+  if (editing)
+    return (
+      <SharedNoteEditor {...state.result} session={account.session} images={images} onGone={lose} />
+    );
   // Anyone may read this note, but its owner may let this account change it.
   return (
-    <SharedBody key={String(!!grant)} {...state.result} {...(images ? { images } : {})}>
+    <SharedBody
+      key={String(!!grant)}
+      {...state.result}
+      session={account?.session}
+      {...(images ? { images } : {})}
+    >
       {!grant && consent && (
         <details>
           <summary>Were you asked to change this note?</summary>

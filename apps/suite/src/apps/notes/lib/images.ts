@@ -51,6 +51,14 @@ export function noteImages(html: string, podRoot: string): { src: string; alt: s
   });
 }
 
+/** The text of someone else's note for a note of one's own, which can't show their pictures. */
+export function withoutPictures(html: string): { html: string; pictures: number } {
+  const { body } = new window.DOMParser().parseFromString(html, "text/html");
+  const images = [...body.querySelectorAll("img")];
+  for (const image of images) image.remove();
+  return { html: images.length ? body.innerHTML : html, pictures: images.length };
+}
+
 export function firstNoteImage(html: string, podRoot: string) {
   return noteImages(html, podRoot)[0];
 }
