@@ -20,14 +20,16 @@ test("lists conversations and messages while someone types", async ({ page }) =>
   if (width(page) < 768) await backToList(page);
   if (width(page) < 768)
     await page.getByRole("button", { name: "Search messages", exact: true }).click();
-  const search = page.getByRole("searchbox", { name: "Search messages", exact: true });
-  const matches = page.getByRole("list", { name: "Matches in Chat", exact: true });
+  const search = page.getByRole("combobox", { name: "Search messages", exact: true });
+  const matches = page.getByRole("group", { name: "Matches in Chat", exact: true });
   await search.fill("allot");
-  await expect(matches.getByRole("link").first()).toContainText("Allotment plans");
+  await expect(matches.getByRole("option").first()).toContainText("Allotment plans");
   await accessible(page);
   await search.fill("beans");
+  const message = matches.getByRole("option", { name: /The beans are ready to pick/ });
+  await expect(message).toBeVisible();
   await search.press("ArrowDown");
-  await expect(matches.getByRole("link").first()).toBeFocused();
+  await expect(message).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("Enter");
   await expect(
     page.getByRole("article").filter({ hasText: "The beans are ready to pick" }),
