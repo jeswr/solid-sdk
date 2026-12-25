@@ -15,6 +15,7 @@ const emptyRepository = (): MediaRepository => ({
   save: vi.fn(async (data) => ({ id: data.title, url: null, etag: null, data })),
   remove: vi.fn(async () => {}),
   ...noLists,
+  createList: vi.fn(),
 });
 
 describe("demo samples", () => {
@@ -71,6 +72,7 @@ describe("demo samples", () => {
     expect(ensureMediaSample(emptyRepository(), "demo", NOW, "me")).toBe(task);
     await task;
     expect(vi.mocked(repo.save).mock.calls).toEqual([[missing]]);
+    expect(repo.createList).toHaveBeenCalledOnce();
   });
   it("seeds the real demo pod, registers Media in its Type Index and survives a reload", async () => {
     const pod = createDemoPod({
@@ -89,6 +91,9 @@ describe("demo samples", () => {
     expect(loaded.records.every((record) => record.url?.startsWith(`${DEMO_ROOT}media/`))).toBe(
       true,
     );
+    expect(loaded.lists?.map(({ data }) => [data.title, data.items.length])).toEqual([
+      ["To watch with Bob", 3],
+    ]);
     const next = await createMediaRepository({
       knownSolid: true,
       fetch: pod.fetch,
@@ -96,6 +101,8 @@ describe("demo samples", () => {
       webId: DEMO_WEBID,
     });
     await ensureMediaSample(next, "demo", NOW, "me");
-    expect((await next.load()).records).toHaveLength(sampleMedia(NOW).length);
+    const again = await next.load();
+    expect(again.records).toHaveLength(sampleMedia(NOW).length);
+    expect(again.lists).toHaveLength(1);
   });
 });
