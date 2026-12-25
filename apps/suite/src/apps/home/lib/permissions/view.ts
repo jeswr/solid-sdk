@@ -616,10 +616,11 @@ export function uncheckedNotice(unchecked: readonly string[] | undefined, storag
   return `${folders.length ? `Not everything in ${shortList(folders)} was checked` : "Your pod is large, so not everything in it was checked"}. More people or apps may have access there.`;
 }
 
+/** Asking for access is on unless the build's `NEXT_PUBLIC_SUITE_CAPS` says `accessRequests: false`. */
 export function accessRequestsEnabled(json?: string): boolean {
   try {
-    return JSON.parse(json || "{}").accessRequests === true;
+    return JSON.parse(json || "{}").accessRequests !== false;
   } catch {
-    return false;
+    return true;
   }
 }

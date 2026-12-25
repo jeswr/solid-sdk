@@ -1,6 +1,7 @@
 {
   "name": "@jeswr/federation-trust",
   "version": "0.1.0",
+  "securityCritical": true,
   "description": "The cryptographic trust layer above the Solid Federation registry's fedreg:assertedBy: issue and verify a SIGNED membership credential — an authority signs 'membership M (app X in federation F, status Active) asserted by authority A' as a W3C Verifiable Credential 2.0 (Data Integrity, EdDSA/ECDSA over RDFC-1.0). Verification is fail-closed (signature, expiry, issuer-binding, status=Active, expected app/federation/authority, optional delegation chain to a trust anchor). Composes @jeswr/solid-vc (the proof-suite seam) with @jeswr/federation-registry (the fedreg: Membership view) — duplicating neither. Client-side only. Experimental, AI-agent-generated.",
   "type": "module",
   "main": "./dist/index.js",

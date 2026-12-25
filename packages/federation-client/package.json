@@ -1,6 +1,7 @@
 {
   "name": "@jeswr/federation-client",
   "version": "0.1.0",
+  "securityCritical": true,
   "description": "Typed TypeScript client for the Solid app-registration / federation vocabulary (fedapp:) at https://w3id.org/jeswr/fed#. Verify, list and self-describe fedapp:App registrations. Experimental, AI-agent-generated.",
   "type": "module",
   "main": "./dist/index.js",

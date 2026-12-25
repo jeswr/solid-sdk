@@ -40,6 +40,7 @@ import type { LookupAddress } from "node:dns";
 import { lookup as dnsLookupCb } from "node:dns";
 import * as undici from "undici";
 import { type Agent, buildConnector } from "undici";
+import { refusedLocalName } from "./addresses.js";
 // Import the guard + SsrfError + classifiers from the package ROOT entry (NOT directly from
 // ./guard.js). The build keeps `./index.js` EXTERNAL for the node bundle, so `dist/node.js`
 // references the SAME runtime `SsrfError` class + guard as `dist/index.js` — an error thrown
@@ -276,6 +277,12 @@ export function createPinningDispatcher(
           ),
           null,
         );
+        return;
+      }
+      // Local NAMES are refused by name, as the shared guard does, whatever a resolver answers.
+      const localName = refusedLocalName(opts.hostname, allowLoopback);
+      if (localName !== undefined) {
+        cb(new SsrfError(`Connection refused — ${localName}.`), null);
         return;
       }
       // IP-LITERAL host: undici dials it directly and SKIPS the validating lookup, so classify it

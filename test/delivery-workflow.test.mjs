@@ -230,7 +230,7 @@ describe("delivery plan", () => {
       rows
         .filter(({ specs }) => specs === "e2e/home/requests.spec.ts")
         .map(({ caps }) => JSON.parse(caps)),
-    ).toEqual([{ accessRequests: true }, { accessRequests: true, grantExpiry: true }]);
+    ).toEqual([{ accessRequests: false }, { accessRequests: true, grantExpiry: true }]);
     expect(rows.map(({ name }) => name)).toEqual(
       expect.arrayContaining(["relay-redis", "relay-e2e", "tasks-css"]),
     );

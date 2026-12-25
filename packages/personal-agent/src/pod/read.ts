@@ -12,6 +12,10 @@ import { fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { containedResources } from "@jeswr/ldp-container";
 import type { DatasetCore } from "@rdfjs/types";
 import type { PodFetch } from "../config.js";
+import { RDF_TYPE } from "../vocab.js";
+
+const { namedNode } = DataFactory;
+const LDP = "http://www.w3.org/ns/ldp#";
 
 /** A fetched-and-parsed RDF resource, with its strong validator for a later CAS write. */
 export interface FetchedGraph {
@@ -54,3 +58,31 @@ export async function listContainer(fetchFn: PodFetch, container: string): Promi
   }
   return children;
 }
+
+/**
+ * List every child of a container, for a caller that must know that it is empty. Unlike
+ * {@link listContainer} it throws when the reply does not say that this is a container, and
+ * when it lists something outside it, instead of leaving either out.
+ */
+export async function listWholeContainer(fetchFn: PodFetch, container: string): Promise<string[]> {
+  let store: DatasetCore;
+  try {
+    ({ store } = await readGraph(fetchFn, container));
+  } catch (err) {
+    if (err instanceof RdfFetchError && err.status === 404) return [];
+    throw err;
+  }
+  const described = ["Container", "BasicContainer"].some(
+    (type) =>
+      store.match(namedNode(container), namedNode(RDF_TYPE), namedNode(`${LDP}${type}`)).size > 0,
+  );
+  const children = containedIn(store);
+  if (!described || !children.every((child) => isWithinBase(child, container)))
+    throw new Error(`cannot read what ${container} holds`);
+  return children;
+}
+
+/** Everything any node in the reply is said to contain. */
+const containedIn = (store: DatasetCore): string[] => [
+  ...new Set([...store.match(null, namedNode(`${LDP}contains`))].map((q) => q.object.value)),
+];

@@ -40,6 +40,11 @@ const credentials = await verifyRequest(
 Construct one verifier per process so discovery, JWKS, and replay state are reused. Failures throw
 `ApiAuthError` with an HTTP status and `WWW-Authenticate` challenge.
 
+The WebID claim must be an `https:` URL. With `allowInsecureLoopback` (development and CI only,
+`PSS_AUTH_ALLOW_INSECURE_LOOPBACK`) an `http:` claim is accepted when its host is `localhost`,
+`127.0.0.1` or `[::1]`, so a local server's own accounts can call the API. The issuer check still
+runs, and every other `http:` claim is refused.
+
 ### The app's public address
 
 A caller's proof is made for one URL, so the verifier has to know the address people reach the app at.

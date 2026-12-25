@@ -13,7 +13,9 @@ import { isHttpIri } from "@jeswr/rdf-serialize";
 
 /** Maximum inbox members visited in one listing. Listings may be incomplete at this cap. */
 export const MAX_MEMBERS = 100;
-/** Applies to every RDF read, including streamed bodies with no Content-Length. */
+/** Largest folder listing, or document looked at only to see whether it controls access. */
+export const MAX_LISTING_BYTES = 4 * 1024 * 1024;
+/** Applies to every other RDF read, including streamed bodies with no Content-Length. */
 export const MAX_NOTIFICATION_BYTES = 256 * 1024;
 
 export class RequestConflictError extends Error {
@@ -124,7 +126,11 @@ export function scoped(storage: string, url: string): string {
 }
 
 /** Bound bytes before the parser sees them; never follow a redirect with credentials. */
-export function transport(fetchFn: typeof fetch, signal?: AbortSignal): typeof fetch {
+export function transport(
+  fetchFn: typeof fetch,
+  signal?: AbortSignal,
+  maxBytes = MAX_NOTIFICATION_BYTES,
+): typeof fetch {
   return async (input, init) => {
     signal?.throwIfAborted();
     const response = await fetchFn(input, {
@@ -143,14 +149,19 @@ export function transport(fetchFn: typeof fetch, signal?: AbortSignal): typeof f
         const { done, value } = await reader.read();
         if (done) break;
         length += value.byteLength;
-        if (length > MAX_NOTIFICATION_BYTES)
-          throw new RangeError("RDF response exceeds byte limit");
+        if (length > maxBytes) throw new RangeError("RDF response exceeds byte limit");
         chunks.push(new Uint8Array(value));
       }
     } finally {
       await reader.cancel();
     }
-    return new Response(new Blob(chunks), { status: response.status, headers: response.headers });
+    // Community Solid Server answers an overwrite with 205, which a browser reports with an empty
+    // body: `Response` refuses any body for that status.
+    const empty = response.status === 204 || response.status === 205;
+    return new Response(empty ? null : new Blob(chunks), {
+      status: response.status,
+      headers: response.headers,
+    });
   };
 }
 
@@ -189,5 +200,22 @@ export async function put(
   });
   if (response.status === 412) return false;
   if (!response.ok) throw new Error(`Conditional write failed (${response.status})`);
+  return true;
+}
+
+/** Delete exactly the version that was read. False when it changed; already gone counts as done. */
+export async function remove(
+  url: string,
+  etag: string | null,
+  fetchFn: typeof fetch,
+): Promise<boolean> {
+  requireStrongEtag(etag);
+  const response = await fetchFn(url, {
+    method: "DELETE",
+    headers: { "if-match": etag as string },
+  });
+  if (response.status === 412) return false;
+  if (!response.ok && response.status !== 404 && response.status !== 410)
+    throw new Error(`Deleting the request failed (${response.status})`);
   return true;
 }

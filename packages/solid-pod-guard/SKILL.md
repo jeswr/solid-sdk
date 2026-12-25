@@ -92,6 +92,23 @@ card of a storage root, the binding's load-bearing control is void.
 Storage-claim objects that are not IRIs (literals, blank nodes) are skipped. Operators MUST confirm this
 property before allowlisting a pod origin.
 
+Confirm it again whenever one of these changes, and take the origin out of
+`allowedPodOrigins` until you have:
+
+- **A pod origin is added**, or a host in the list moves to new software, a new version or
+  new default access rules for `profile/`.
+- **Something other than the owner may write the card**: the host adds profile editing by
+  apps, support staff or groups; owners can share `profile/` for editing; or your own service
+  identity (`createServicePodFetch`) is given write access to it.
+- **The card is no longer served by the storage root itself**, for example the host mirrors
+  it, builds it from other data, or lets owners keep it elsewhere.
+- **The host reuses storage addresses**, so a new owner inherits an old card.
+- **This package reads a different document** as the acknowledgment than `<pod>profile/card`.
+
+To confirm it, as someone who does not own a test pod on that host (signed out, then signed in
+to another account), try to PUT, PATCH and DELETE `<pod>profile/card` and to create a file in
+`<pod>profile/`. Every attempt must be refused.
+
 ## L3 subject binding — a CONSUMER obligation
 
 This package binds the caller to a pod. It does **not** inspect the

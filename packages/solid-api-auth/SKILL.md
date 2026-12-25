@@ -8,6 +8,8 @@ Read [README.md](README.md) for the two verifier profiles and public options. Se
 
 Use `DpopApiVerifier` for trusted-issuer API authentication and optional owner authorization.
 It requires `at+jwt`, `exp`, `iat`, `sub`, `cnf` and the WebID claim, without pinning audience.
+The claim must be `https:`; `allowInsecureLoopback` also admits `http:` for the exact hosts
+`localhost`, `127.0.0.1` and `[::1]`, and nothing else.
 Keep the issuer allowlist check before discovery. Its default resolver uses the same guarded
 transport as its `webidFetch` seam. An injected `resolveIssuer` controls key selection;
 injected results still have bounded, coalesced ten-minute caching and load deadlines.

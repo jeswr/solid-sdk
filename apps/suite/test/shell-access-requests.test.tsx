@@ -2,8 +2,8 @@
 // Real access requests in the shell: the share/403 sender, and the owner's tray source.
 import { createRequire } from "node:module";
 import type { AccessRequestEntry } from "@jeswr/pod-access/requests-solid";
-import { listRequests, request } from "@jeswr/pod-access/requests-solid";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { AccessRequestError, listRequests, request } from "@jeswr/pod-access/requests-solid";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { h } from "./drive-ui-dom";
 
 // The notification links are the shell's, which navigate through the app router.
@@ -29,7 +29,11 @@ import {
   REQUESTS_HREF,
 } from "../src/shell/notifications/request-source";
 import { createAccessRequestSender } from "../src/shell/share/access-request";
+import { AskForAccess } from "../src/shell/share/ask-for-access";
+import { askedBefore, rememberAsked } from "../src/shell/share/asked-before";
 import { MemorySharingAdapter } from "../src/shell/share/memory-adapter";
+import { RequestAccess, type RequestAccessProps } from "../src/shell/share/request-access";
+import type { RequestingSession } from "../src/shell/share/request-props";
 import { ShareDialog } from "../src/shell/share/share-dialog";
 import type { ShareCapabilities, SharingState } from "../src/shell/share/types";
 import { WacSharingAdapter } from "../src/shell/share/wac-adapter";
@@ -249,6 +253,8 @@ it("lists the owner's pending requests for review at /permissions/requests", asy
     webId: owner,
     storage: "https://pod.example/",
     signal,
+    limit: 100,
+    onTruncated: expect.any(Function),
   });
   const publicFetch = vi.fn<typeof globalThis.fetch>();
   await createAccessRequestSource({
@@ -271,6 +277,189 @@ it("lists the owner's pending requests for review at /permissions/requests", asy
     }).list(signal);
   expect(await list((person) => person === webId)).toEqual([]);
   expect(await list(() => false)).toHaveLength(2);
+});
+
+it("says when an inbox holds more than was read, and reads more up to a point", async () => {
+  vi.mocked(listRequests).mockImplementation(async ({ limit = 0, onTruncated }) => {
+    if (limit < 1510) onTruncated?.(1510, limit);
+    return [];
+  });
+  const source = createAccessRequestSource({
+    webId: owner,
+    storageUrl: "https://pod.example/",
+    fetch: vi.fn(),
+  });
+  const { signal } = new AbortController();
+  expect(source.older?.()).toBeUndefined();
+  await source.list(signal);
+  expect(source.older?.()).toEqual({ more: true, overflowing: false });
+  for (let page = 0; page < 4; page += 1) source.showOlder?.();
+  await source.list(signal);
+  expect(vi.mocked(listRequests).mock.lastCall?.[0].limit).toBe(300);
+  expect(source.older?.()).toEqual({ more: false, overflowing: true });
+  vi.mocked(listRequests).mockResolvedValue([]);
+  await source.list(signal);
+  expect(source.older?.()).toBeUndefined();
+});
+
+it("says who would like to do what with which file, by the owner's own name for it", async () => {
+  const files = [
+    "https://pod.example/files/Report.pdf",
+    "https://pod.example/files/",
+    "https://pod.example/files/broken.pdf",
+  ];
+  vi.mocked(listRequests).mockResolvedValue(
+    files.map((file, index) =>
+      entry({
+        id: `https://pod.example/inbox/f${index}.ttl`,
+        requesterName: "Rowan",
+        dataTypes: [file],
+        resources: [file],
+        modesByType: { [file]: index ? ["read"] : ["read", "write"] },
+        // What the request calls the file is never shown as its name.
+        purpose: index ? undefined : "Open Budget 2027",
+      } as Partial<AccessRequestEntry>),
+    ),
+  );
+  const fetch = vi.fn<typeof globalThis.fetch>(async (input) => {
+    if (String(input).includes("broken")) throw new Error("offline");
+    return new Response(null);
+  });
+  const items = await createAccessRequestSource({
+    webId: owner,
+    storageUrl: "https://pod.example/",
+    fetch,
+  }).list(new AbortController().signal);
+  expect(items.map(({ title }) => title)).toEqual([
+    "Rowan would like to edit Report.pdf",
+    "Rowan would like to view files",
+    "Rowan would like to view a file",
+  ]);
+});
+
+// It used to say only "would like to view Report.pdf", leaving out the contacts beside it.
+it("names no single file when a request asks for something else as well", async () => {
+  const file = "https://pod.example/files/Report.pdf";
+  const contacts = "http://www.w3.org/2006/vcard/ns#Individual";
+  vi.mocked(listRequests).mockResolvedValue([
+    entry({
+      requesterName: "Rowan",
+      dataTypes: [file, contacts],
+      resources: [file],
+      modesByType: { [file]: ["read"], [contacts]: ["read"] },
+    } as Partial<AccessRequestEntry>),
+  ]);
+  const [item] = await createAccessRequestSource({
+    webId: owner,
+    storageUrl: "https://pod.example/",
+    fetch: vi.fn(async () => new Response(null)),
+  }).list(new AbortController().signal);
+  expect(item?.title).toBe("Rowan requested access");
+});
+
+describe("asking from a page that can't be opened", () => {
+  const page = "/docs/d/abc";
+  const adapterOf = (send = vi.fn(async () => {})) => ({ requestAccess: send });
+  const show = (props: Partial<RequestAccessProps> = {}) =>
+    render(h(RequestAccess, { url, adapter: adapterOf(), caps, webId, ...props }));
+  const submit = () => fireEvent.submit(screen.getByRole("form", { name: "Request access" }));
+  beforeEach(() => {
+    localStorage.clear();
+    window.history.replaceState(null, "", page);
+  });
+
+  it("says where the answer will arrive, and remembers the page it was asked from", async () => {
+    show({ canBeTold: async () => true });
+    expect(screen.getByText(/will see your name, your Account ID and your message/)).toBeTruthy();
+    submit();
+    await screen.findByText("Request sent to the owner");
+    await screen.findByText("Their answer will appear in your notifications.");
+    expect(askedBefore(webId)).toEqual([{ url, page, at: expect.any(Number) }]);
+  });
+
+  it.each([
+    ["can't be reached", async () => false],
+    ["couldn't be set up", async () => Promise.reject(new Error("offline"))],
+  ])("still sends when an answer %s, and says to look again", async (_case, canBeTold) => {
+    show({ canBeTold });
+    submit();
+    await screen.findByText("Open this link again later to see whether you can open it.");
+  });
+
+  // Asking used to make an inbox anyone can add to, without saying so.
+  it("offers notices when an answer can't arrive, and says so once they are on", async () => {
+    const offerNotices = (onReady: () => void) => h("button", { onClick: onReady }, "Turn on");
+    show({ canBeTold: async () => false, offerNotices });
+    submit();
+    fireEvent.click(await screen.findByRole("button", { name: "Turn on" }));
+    await screen.findByText("Their answer will appear in your notifications.");
+    expect(screen.queryByRole("button", { name: "Turn on" })).toBeNull();
+  });
+
+  it("says that you asked already, and lets you ask again", async () => {
+    rememberAsked(webId, { url, page, at: Date.parse("2026-12-20T12:00:00Z") });
+    show();
+    expect(screen.getByRole("status").textContent).toMatch(
+      /You asked the owner for access on .*20/,
+    );
+    expect(screen.queryByRole("form")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Ask again" }));
+    submit();
+    await screen.findByText("Request sent to the owner");
+    cleanup();
+    // Another account on this device hasn't asked.
+    show({ webId: owner });
+    expect(screen.getByRole("form")).toBeTruthy();
+  });
+
+  it.each([
+    ["no-inbox", "The owner can't receive requests here."],
+    ["forbidden", "The owner isn't accepting requests."],
+  ] as const)("offers another way when no request can reach the owner (%s)", async (code, copy) => {
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal("navigator", Object.assign(navigator, { clipboard: { writeText } }));
+    const failing = vi.fn(async () => Promise.reject(new AccessRequestError(code, "internal")));
+    show({ adapter: adapterOf(failing) });
+    submit();
+    expect((await screen.findByRole("alert")).textContent).toContain(copy);
+    expect(document.body.textContent).not.toContain("internal");
+    fireEvent.click(screen.getByRole("button", { name: "Copy my Account ID" }));
+    await screen.findByText("Account ID copied");
+    expect(writeText).toHaveBeenCalledWith(webId);
+    expect(askedBefore(webId)).toEqual([]);
+  });
+
+  it("keeps the form after any other failure, and asks only to view where that is all there is", async () => {
+    const send = vi.fn(async () => Promise.reject(new Error("offline")));
+    show({ adapter: adapterOf(send), viewOnly: true });
+    expect(screen.queryByText("Access wanted")).toBeNull();
+    submit();
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Couldn't send your request. Try again.",
+    );
+    expect(send).toHaveBeenCalledWith(url, { role: "viewer" });
+    expect(screen.getByRole("button", { name: "Request access" })).toBeTruthy();
+  });
+
+  it("offers nothing in the demo, signed out or switched off", async () => {
+    // Loaded here: at the top it would load the dialogs before there is a window.
+    const { CapabilityProvider } = await import("@jeswr/suite-ui/sync");
+    const session = { mode: "solid", webId, fetch: vi.fn() } as unknown as RequestingSession;
+    const ask = (props: Parameters<typeof AskForAccess>[0], accessRequests?: boolean) => {
+      cleanup();
+      return render(
+        h(
+          CapabilityProvider,
+          { capabilities: accessRequests === undefined ? {} : { accessRequests } } as never,
+          h(AskForAccess, props),
+        ),
+      ).container.innerHTML;
+    };
+    expect(ask({ session, url })).toContain("Request access");
+    expect(ask({ session, url }, false)).toBe("");
+    expect(ask({ session: undefined, url })).toBe("");
+    expect(ask({ session: { ...session, mode: "demo" }, url })).toBe("");
+  });
 });
 
 it("routes a real request to review instead of deciding inline", () => {

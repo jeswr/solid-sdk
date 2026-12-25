@@ -8,6 +8,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { OpenWithAccount } from "@/components/open-with-account";
 import type { PodSession } from "@/lib/session/pod-session";
 import type { SessionResourceGrant } from "@/shell/session/types";
+import { AskForAccess } from "@/shell/share/ask-for-access";
 import { plainFileHref } from "../../drive/lib/files/urls";
 import { notesExtensions } from "../editor/extensions";
 import type { StoredNote } from "../lib/model/store";
@@ -101,6 +102,9 @@ function SharedNoteView({ reference, podRoot, account }: SharedNoteProps) {
       <div role="alert">
         <p>{error.message}</p>
         {error instanceof PrivateNoteError && error.reason === "private" && consent}
+        {error instanceof PrivateNoteError && error.reason === "denied" && (
+          <AskForAccess session={account?.session} url={noteLink(reference, podRoot).url} />
+        )}
         {error instanceof NotANoteError && (
           <Link href={plainFileHref(noteLink(reference, podRoot).url)}>Open in Drive</Link>
         )}

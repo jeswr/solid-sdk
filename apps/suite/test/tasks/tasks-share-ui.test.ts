@@ -270,7 +270,6 @@ it("offers Request access on a 403 when the capability is on", async () => {
   expect(host.textContent).not.toContain("Ask the owner to share this project");
   const form = host.querySelector<HTMLFormElement>('form[aria-label="Request access"]');
   if (!form) throw new Error("Missing request form");
-  expect(requestSender.options.at(-1)).toMatchObject({ webId, publicFetch });
   await act(async () => {
     form.requestSubmit();
   });
@@ -279,6 +278,7 @@ it("offers Request access on a 403 when the capability is on", async () => {
       expect(requestSender.send).toHaveBeenCalledWith(url, { role: "viewer" }),
     );
   });
+  expect(requestSender.options.at(-1)).toMatchObject({ webId, publicFetch });
   expect(host.textContent).toContain("Request sent to the owner");
 });
 it("shows the assignee hint and avatar only for shared assigned tasks", async () => {

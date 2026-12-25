@@ -207,9 +207,12 @@ answers `{ enabled, available }`: `available` is the secure store's `status().us
 preference says, so Settings shows the toggle off and disabled with "Set a screen lock on this
 device to use this." instead of claiming protection the device cannot give.
 
-Signing out of an account whose grant stayed locked asks to unlock it first, because pod-auth
-purges a grant it cannot read without revoking it at the issuer. A refused unlock keeps the
-grant and returns a persistent notice (`lockedSignOut`, sst-htgg). Cancelling a sign-in
+Signing out of an account whose grant stayed locked asks to unlock it first, because revoking it at
+the issuer needs its token. A refused unlock keeps the grant and returns a persistent notice
+(`lockedSignOut`, sst-htgg). When the provider cannot be reached, or an unlock is refused only
+after the account went, the account is signed out here and pod-auth keeps the grant for one use,
+revoking it (`pendingSignOut`, `refusedSignOut`, sst-6c4a): the backend asks it to try again on
+`online`, and each start's restore does too. Cancelling a sign-in
 dismisses its repeated unlock prompt, and a platform lockout fails with `locked-out` (sst-nmgf).
 Token reads pass on pod-auth's signal (and the unlock read the sign-in's), so the native store
 dismisses a prompt whose read was abandoned; an abandoned read is not counted as a refusal, and

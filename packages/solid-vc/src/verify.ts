@@ -117,7 +117,7 @@ export interface VerifyCredentialOptions extends VerifyOptions {
  * Default issuer-binding check: the method is the issuer or a fragment of it. A path below
  * the issuer is another document, which may be somebody else's.
  */
-function defaultControlledBy(verificationMethod: string, issuer: string): boolean {
+export function defaultControlledBy(verificationMethod: string, issuer: string): boolean {
   if (verificationMethod === issuer) return true;
   return verificationMethod.startsWith(`${issuer}#`);
 }
@@ -522,7 +522,7 @@ async function statusGate(
  * "never throws on invalid input / unreachable seam" contract). `resolveKey` is
  * already fail-closed the same way via {@link verifyOneProof}'s try/catch.
  */
-async function controlledByFailClosed(
+export async function controlledByFailClosed(
   controlledBy: NonNullable<VerifyCredentialOptions["isControlledBy"]>,
   verificationMethod: string,
   issuer: string,
@@ -536,7 +536,7 @@ async function controlledByFailClosed(
 }
 
 /** Verify one proof through its suite, mapping any throw to a fail-closed `false`. */
-async function verifyOneProof(
+export async function verifyOneProof(
   suite: ProofSuite,
   documentQuads: ReturnType<typeof credentialToRdf>,
   proof: DataIntegrityProof,

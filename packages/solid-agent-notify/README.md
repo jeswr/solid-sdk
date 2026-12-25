@@ -105,8 +105,13 @@ identities match (omitted clock uses Date.now). Recreate session transports on a
 Discovery failures return null; transient failures are retried. The cache holds at most 256 WebIDs.
 
 `list` returns `InboxNotification[]` (`url`, `type`, optional `actor`, `object`, `target`,
-`summary`, `content`, `name`, `published`), newest first, undated last, with URL tie ordering. It reads
-at most `maxItems` direct children in listing order (default 50, a non-negative safe integer up to exported `MAX_INBOX_ITEMS` = 500),
+`summary`, `content`, `name`, `published`, `received`), newest first, undated last, with URL tie
+ordering. `published` is the sender's claim; `received` is when the inbox's own server recorded the
+child (`dcterms:modified` in the listing, else the child's `Last-Modified`). The order uses
+`inboxNotificationDate(item, now?)`: `received`, else `published`, and never later than now, so a
+sender cannot hold the top of the list with a future date. It reads
+at most `maxItems` direct children in listing order, or with `newestFirst: true` the newest by the
+listing's dates first and undated ones after them (default 50, a non-negative safe integer up to exported `MAX_INBOX_ITEMS` = 500),
 with at most six member requests active. Cross-origin, outside-container, nested, query,
 fragment, credentialed and encoded-delimiter members are skipped. Unreadable members are skipped.
 A notification requires an ActivityStreams property (such as actor, object, summary, content,
@@ -136,15 +141,20 @@ accordingly. Either way the unread remainder can be reported. It belongs to the 
 overlapping `list` calls on one reader cannot be told apart, so run them one at a time when the
 flag matters. A callback that throws fails that `list` or `listPage`.
 
+`select(url)` limits a reader to the children it accepts: the others are not requested, and count as
+neither listed nor unread.
+
 `remember: true` keeps, per inbox and for the reader's lifetime, what each child read: its
 notification, "not a notification" or "unreadable". A later `list`/`listPage` returns remembered
-children without a request and spends `maxItems` on children it has not read yet, in listing
+children without a request and spends `maxItems` on children it has not read yet, in the same
 order, so an inbox with more children than `maxItems` is read one page per listing and a poster
 cannot hide later children permanently by flooding the first ones, up to the listing's byte
 budget: children past a `"bytes"` cut are never listed, so no number of listings reaches them
 (`truncated` and `onTruncated` then count children never read, and unreadable children not yet
 retried). Unreadable children are retried with a tenth of `maxItems` (rounded up) plus any budget
-new children leave over, so neither they nor a flood of new children can starve the other. Children that leave the listing are
+new children leave over, so neither they nor a flood of new children can starve the other. The
+child tried longest ago is retried first, and after `MAX_CHILD_FAILURES` (3) failures the reader
+gives up on it: it is no longer requested or counted as unread. Children that leave the listing are
 forgotten. Children are treated as immutable, as LDN receivers create them once; use a new
 reader (as on every session change) to read everything again.
 

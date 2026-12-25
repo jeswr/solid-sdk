@@ -11,7 +11,12 @@ import {
   ProviderNotIdentifiedError,
   UnboundTokenError,
 } from "@jeswr/pod-auth";
-import { type AccountManager, UnknownAccountError } from "@jeswr/pod-auth/accounts";
+import {
+  type AccountManager,
+  RevocationPendingError,
+  UnknownAccountError,
+  UnlockRefusedError,
+} from "@jeswr/pod-auth/accounts";
 import { NotALoginAddressError, type resolveLoginTarget } from "@jeswr/pod-auth/directory";
 import {
   type AuthSessionPlugin,
@@ -28,11 +33,13 @@ import { ACCOUNTS_KEY } from "../src/shell/lib/storage-keys";
 import {
   lockedSignOut,
   PENDING_DISCARDS_KEY,
+  pendingSignOut,
   RESTORE_TIMEOUT_MS,
   refusedSignOut,
   SolidBackend,
   type SolidBackendOptions,
   signInDiagnostic,
+  unendedSignOut,
   unrevokedSignOut,
 } from "../src/shell/session/solid-backend";
 import { SignInError, type SuiteAccount } from "../src/shell/session/types";
@@ -1979,6 +1986,55 @@ describe("Solid shell over the account manager", () => {
       restore.mockRejectedValueOnce(new Error("offline"));
       await expect(h.backend.signOut(bobAccount)).resolves.toBeUndefined();
       expect(h.remembered.has(bob.webId)).toBe(false);
+    });
+
+    // pod-auth deletes such a sign-in here and resolves, so this used to look like a clean sign-out.
+    it("a provider that refused to end a sign-in is reported, for that sign-out only", async () => {
+      const h = harness();
+      const account = await h.backend.signIn({ issuer: alice.issuer });
+      h.manager.remove.mockImplementationOnce(async () => {
+        h.config().onError?.(new Error("refused"));
+      });
+      expect(await h.backend.signOut(account)).toBe(unendedSignOut);
+      expect(unendedSignOut.persistent).toBeUndefined();
+      const again = await h.backend.signIn({ issuer: alice.issuer });
+      await expect(h.backend.signOut(again)).resolves.toBeUndefined();
+    });
+
+    // sst-6c4a: pod-auth reports what a sign-out could not finish; it used to reject as an error.
+    it("a provider that could not be reached is reported plainly and asked again when online", async () => {
+      const page = new EventTarget();
+      vi.stubGlobal("window", page);
+      const h = harness();
+      const finishSignOuts = vi.fn(async () => {
+        throw new RevocationPendingError();
+      });
+      Object.assign(h.manager, { finishSignOuts });
+      const account = await h.backend.signIn({ issuer: alice.issuer });
+      h.manager.remove.mockRejectedValueOnce(new RevocationPendingError());
+      expect(await h.backend.signOut(account)).toBe(pendingSignOut);
+      expect(pendingSignOut.persistent).toBeUndefined();
+      page.dispatchEvent(new Event("online"));
+      expect(finishSignOuts).toHaveBeenCalledOnce();
+      // A manager that keeps nothing to finish is left alone.
+      Object.assign(h.manager, { finishSignOuts: undefined });
+      page.dispatchEvent(new Event("online"));
+      expect(finishSignOuts).toHaveBeenCalledOnce();
+    });
+
+    it("an unlock pod-auth asked for and was declined keeps the account, and says so", async () => {
+      const h = harness();
+      const account = await h.backend.signIn({ issuer: alice.issuer });
+      h.manager.remove.mockRejectedValueOnce(new UnlockRefusedError(new Error("cancelled")));
+      expect(await h.backend.signOut(account)).toBe(lockedSignOut);
+      expect(h.held.has(alice.webId)).toBe(true);
+    });
+
+    it("any other failure to sign out is still an error", async () => {
+      const h = harness();
+      const account = await h.backend.signIn({ issuer: alice.issuer });
+      h.manager.remove.mockRejectedValueOnce(new Error("storage failed"));
+      await expect(h.backend.signOut(account)).rejects.toThrow("storage failed");
     });
 
     it("signs out of an account nothing remembers without error", async () => {

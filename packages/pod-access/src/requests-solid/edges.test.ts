@@ -79,6 +79,14 @@ describe("protocol and RDF boundaries", () => {
     expect(publicHttpsUrl(url)).toBe(url);
   });
 
+  // Chromium gives CSS's 205 to an overwrite a body stream, and `Response` won't be built with one.
+  it.each([204, 205])("passes on a %i that arrives with an empty body", async (status) => {
+    const arrived = Object.defineProperty(new Response(""), "status", { value: status });
+    const response = await transport(async () => arrived)(POD, { method: "PUT" });
+    expect(response.status).toBe(status);
+    expect(response.body).toBeNull();
+  });
+
   it("refuses userinfo, redirects, transport errors and RDF IRI/datatype injection", async () => {
     expect(() => httpUrl("https://user:secret@pod.example/")).toThrow("credentials");
     await expect(transport(async () => new Response(null, { status: 302 }))(POD)).rejects.toThrow(

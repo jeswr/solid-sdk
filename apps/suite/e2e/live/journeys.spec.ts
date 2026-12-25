@@ -4,9 +4,11 @@ import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { type Locator, type Page, test } from "@playwright/test";
 import { encodeRef } from "../../src/lib/refs";
+import { HOST } from "./hosted";
 import { markKnownGap } from "./known-gaps";
 import { POD_ORIGIN, podUrl } from "./origins";
 import {
+  createPerson,
   expect,
   logIn,
   newContext,
@@ -20,6 +22,7 @@ import {
   sidebar,
   signedIn,
   signIn,
+  withInbox,
 } from "./people";
 
 test.beforeEach(() => markKnownGap(test.info()));
@@ -640,6 +643,52 @@ test.describe("two people", () => {
     await theirs.getByRole("button", { name: "Open with your account", exact: true }).click();
     await expect(theirs.getByText(/^Your account doesn’t have access/)).toBeVisible();
     await theirs.close();
+    await page.close();
+  });
+
+  test("news of a shared Tasks project reaches an open page by itself, and opens it in Tasks", async ({
+    browser,
+  }) => {
+    test.skip(
+      Boolean(HOST) || process.env.SUITE_CSS_ACCESS === "acp",
+      "gives someone an inbox with an .acl file",
+    );
+    test.setTimeout(240_000);
+    const cara = await createPerson(browser, "Cara", withInbox);
+    const context = await newContext(browser);
+    const tray = await context.newPage();
+    await signIn(tray, cara);
+    await tray.goto("/notifications");
+    await expect(tray.getByRole("heading", { level: 1, name: "Notifications" })).toBeVisible();
+    await expect(tray.getByText("You're all caught up", { exact: true })).toBeVisible();
+
+    const page = await alice.context.newPage();
+    await page.goto("/tasks/inbox");
+    await page.getByRole("button", { name: "New project", exact: true }).click();
+    await page.getByLabel("New project name", { exact: true }).fill("Compost");
+    await page.getByLabel("New project name", { exact: true }).press("Enter");
+    await page
+      .getByRole("link", { name: /Compost/ })
+      .first()
+      .click();
+    await expect(page.getByRole("heading", { level: 1, name: "Compost" })).toBeVisible();
+    await settled(page);
+    await page.getByRole("button", { name: "Share", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Share Compost", exact: true });
+    const picker = dialog.getByRole("combobox", { name: "Add people", exact: true });
+    await picker.fill(cara.webId);
+    await picker.press("Enter");
+    await dialog.getByRole("button", { name: "Add", exact: true }).click();
+    const news = tray.getByRole("link", { name: /^Open .*Compost/ });
+    // Within her page's check once a minute. It is not sooner on this server, which keeps its
+    // notification address outside the storage: on the web the session sends no account there, so
+    // the live connection is refused and the page quietly keeps checking (sst-51df).
+    await expect(news).toBeVisible({ timeout: 90_000 });
+    await news.click();
+    await expect(tray).toHaveURL(/\/tasks\/p\//);
+    await tray.getByRole("button", { name: "Open with your account", exact: true }).click();
+    await expect(tray.getByRole("heading", { level: 1, name: "Compost" })).toBeVisible();
+    await context.close();
     await page.close();
   });
 

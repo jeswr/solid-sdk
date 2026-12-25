@@ -150,6 +150,8 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
   { prefix: "solid-suite:chat:v1:emoji:", owns: byJson, shared: true, atSignOut: "delete" },
   { prefix: "suite.recent.v1.", owns: byId, atSignOut: "delete", copy: true },
   { prefix: "suite.recentSearches.v1.", owns: byId, atSignOut: "delete" },
+  // The addresses of other people's files this person asked to open.
+  { prefix: "suite.access-asked:", owns: byJson, shared: true, atSignOut: "delete" },
   { prefix: "suite.docs.starred.v1.", owns: byId, atSignOut: "delete" },
   { prefix: DOCS_LIST_PREFIX, owns: byJsonAccount, atSignOut: "delete", copy: true },
   { prefix: "suite.mail.account.v1.", owns: byId, atSignOut: "delete" },
@@ -452,6 +454,11 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
       ["suite.outbox.v1.", byId, "the demo's sample queue"],
       ["suite:notification-reads:", byId, "notifications already read, so they stay read"],
       ["suite:notification-dismissals:", byId, "notifications cleared, so they stay cleared"],
+      [
+        "suite.requests.hidden.v1:",
+        byWebId,
+        "inbox items hidden from Requests, so they stay hidden",
+      ],
       ["suite.notes.prefs.", byWebId, "Notes view settings"],
       ["suite.notes.reminders.prompted.", byWebId, "whether Notes asked about reminders"],
       ["suite.notes.docs-reservations.", byJson, "unfinished copies to Docs to tidy up later"],

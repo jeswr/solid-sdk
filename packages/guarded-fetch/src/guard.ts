@@ -21,6 +21,8 @@
  *   - refuses a cloud-internal HOSTNAME denylist (`metadata.google.internal`,
  *     `*.svc.cluster.local`, `*.internal`, …) BEFORE any DNS so a split-horizon resolver
  *     cannot map an internal name to a reachable endpoint;
+ *   - refuses `local`, `*.local`, `localhost` and `*.localhost` BY NAME in every branch, also
+ *     before any DNS (`allowLoopback` re-permits the two localhost forms, never `.local`);
  *   - normalises alternate IPv4 encodings (decimal/octal/hex/short-form) to dotted-decimal
  *     before classifying (belt-and-braces over `new URL()`'s own canonicalisation);
  *   - classifies the host via the active BRANCH, selected by CAPABILITY DETECTION (is
@@ -28,8 +30,8 @@
  *       * NODE branch (DNS available): an IP literal is checked directly; a hostname is
  *         DNS-resolved and EVERY resolved A/AAAA record must be public — a DNS-rebinding
  *         mitigation (one record public, one 127.0.0.1 is refused);
- *       * DNS-LESS branch (no `node:dns`): a syntactic guard — reject `localhost`,
- *         `*.localhost`, `*.local`, and any private/loopback/link-local/metadata IP LITERAL,
+ *       * DNS-LESS branch (no `node:dns`): a syntactic guard — reject any
+ *         private/loopback/link-local/metadata IP LITERAL,
  *         and otherwise ALLOW a public-looking https hostname ONLY in a positively-identified
  *         BROWSER (the inherent browser residual); any OTHER DNS-less runtime (edge / Workers
  *         / Deno) FAILS CLOSED unless the caller sets `allowUnresolvedHosts`;
@@ -45,7 +47,13 @@
  * are the security boundary; `GuardError` is the policy boundary. Both are caught the same
  * way (a guarded fetch never silently succeeds on a refused target).
  */
-import { classifyIpLiteral, isLoopbackAddress, isPublicAddress } from "./addresses.js";
+import {
+  classifyIpLiteral,
+  isLocalhostName,
+  isLoopbackAddress,
+  isPublicAddress,
+  refusedLocalName,
+} from "./addresses.js";
 import {
   pinningRuntimeUnavailable,
   preparePinnedTransport,
@@ -111,8 +119,8 @@ export type DnsLookup = (host: string) => Promise<ResolvedAddress[]>;
  * DNS gaps. Override / extend via {@link GuardOptions.hostnameDenylist}.
  *
  * Deliberately does NOT include `localhost` / `*.localhost` / `*.local`: those are handled by
- * the host-classification BRANCHES (refused in production; `localhost` reachable under the dev
- * `allowLoopback` hatch; `.local` always refused as an mDNS LAN name) so the legitimate
+ * a separate name check in every branch (refused in production; `localhost` reachable under the
+ * dev `allowLoopback` hatch; `.local` always refused as an mDNS LAN name) so the legitimate
  * `allowLoopback` dev path is not broken by an unconditional denylist hit. The denylist is for
  * cloud-internal METADATA / CLUSTER names that must never be reached in ANY mode.
  */
@@ -737,6 +745,13 @@ class SsrfGuard {
       return;
     }
 
+    // Local NAMES are refused here, for the resolver and the DNS-less branches alike, before any
+    // lookup: a resolver may answer them with a public address.
+    const localName = refusedLocalName(hostname, this.allowLoopback);
+    if (localName !== undefined) {
+      throw new SsrfError(`URL refused — ${localName}. Use a public https host.`);
+    }
+
     if (this.requireDnsPinning && !this.havePinningFetch && pinningRuntimeUnavailable()) {
       throw new SsrfError(
         "DNS pinning is unavailable in Bun/Deno; explicitly set requireDnsPinning: false or supply pinningFetch.",
@@ -814,8 +829,6 @@ class SsrfGuard {
 
   /** DNS-LESS branch hostname guard (no resolver). The IP-literal cases are handled by the caller. */
   private assertDnslessHostnameAllowed(protocol: string, hostname: string): void {
-    const lower = hostname.toLowerCase().replace(/\.$/, "");
-
     // Forcing dnsLookup:null on a Node server must not silently turn pinning off.
     // A failed capability probe, real browsers and DNS-less edge runtimes retain
     // their existing policy below; an intentionally unpinned Node transport must opt out.
@@ -841,23 +854,10 @@ class SsrfGuard {
       );
     }
 
-    // `.local` / `local` is the mDNS LAN namespace (RFC 6762) — a LINK-LOCAL/private target,
-    // NOT loopback. Refused outright and NOT re-permitted by allowLoopback.
-    if (lower === "local" || lower.endsWith(".local")) {
-      throw new SsrfError(
-        `URL refused — "${hostname}" is an mDNS/link-local (.local) name denoting a private LAN target. Use a public https host.`,
-      );
-    }
-
-    // `localhost` / `*.localhost` is the loopback namespace (RFC 6761). Permit ONLY under
-    // the dev allowLoopback escape hatch; refused otherwise.
-    if (lower === "localhost" || lower.endsWith(".localhost")) {
-      if (this.allowLoopback) {
-        return;
-      }
-      throw new SsrfError(
-        `URL refused — "${hostname}" is a loopback name (localhost/*.localhost), which denotes a private target. Use a public https host.`,
-      );
+    // `localhost` / `*.localhost` gets this far only under allowLoopback: assertAllowed refused it,
+    // and every `.local` name, by name.
+    if (isLocalhostName(hostname)) {
+      return;
     }
 
     // http: reaches here only under allowLoopback. It is dev-loopback-only — a public-looking

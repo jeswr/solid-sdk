@@ -37,6 +37,7 @@ import { SaveTemplateDialog } from "@/components/templates/save-template-dialog"
 import { TemplatePicker } from "@/components/templates/template-picker";
 import { usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame } from "@/shell/app-frame";
+import { AskForAccess } from "@/shell/share/ask-for-access";
 import { setDocumentTitle } from "../../../shell/lib/document-title";
 import { useConnectionState } from "../../../shell/sync/connection-state";
 import { useNeedsConnection } from "../../../shell/sync/requires-online";
@@ -772,6 +773,10 @@ export function SheetEditor({ container }: { container: string }) {
             state.openWithAccount && (
               <OpenWithAccount url={container} kind="spreadsheet" open={state.openWithAccount} />
             )}
+          {((state.error instanceof WorkbookNotFoundError && state.error.reason === "forbidden") ||
+            (state.error instanceof PrivateWorkbookError && state.error.reason === "denied")) && (
+            <AskForAccess session={templateSession} url={container} />
+          )}
         </SheetsLoadError>
       </AppFrame>
     );

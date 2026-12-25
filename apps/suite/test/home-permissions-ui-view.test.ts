@@ -421,7 +421,7 @@ describe("permission copy and navigation", () => {
     expect(visibleRows([bob], "people", "work", root)).toHaveLength(1);
     expect(placesText(shared("Launch plan").lines, root)).toBe("Launch plan");
   });
-  it("hides the Requests tab unless the explicit capability is true", () => {
+  it("shows the Requests tab unless the capability is switched off", () => {
     for (const json of [
       undefined,
       "",
@@ -429,10 +429,10 @@ describe("permission copy and navigation", () => {
       "null",
       "{}",
       '{"accessRequests":"true"}',
-      '{"accessRequests":false}',
+      '{"accessRequests":true}',
     ])
-      expect(accessRequestsEnabled(json)).toBe(false);
-    expect(accessRequestsEnabled('{"accessRequests":true}')).toBe(true);
+      expect(accessRequestsEnabled(json)).toBe(true);
+    expect(accessRequestsEnabled('{"accessRequests":false}')).toBe(false);
   });
 });
 
