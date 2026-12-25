@@ -48,3 +48,27 @@
 .shared-content:focus {
   outline: none;
 }
+.shared-offer {
+  display: grid;
+  gap: 0.5rem;
+  margin-block: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 1rem;
+  background: var(--card);
+  color: var(--card-foreground);
+}
+.shared-offer h2 {
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+.shared-offer p {
+  margin: 0;
+  font-size: 0.8125rem;
+}
+.shared-offer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}

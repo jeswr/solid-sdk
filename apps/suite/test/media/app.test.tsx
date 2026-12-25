@@ -121,6 +121,21 @@ it("shows a quiet unreadable-items notice while keeping the readable library", a
   expect(screen.getByRole("heading", { name: "Everything", level: 2 })).toBeTruthy();
   expect(screen.queryByText(/Some of your library couldn't be read yet/)).toBeNull();
 });
+it.each([
+  [375, 1],
+  [1000, 1],
+  [1280, 0],
+])("has the round Add item button wherever the sidebar is closed (%i px)", async (width, round) => {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: width <= Number(/max-width: (\d+)px/.exec(query)?.[1] ?? 0),
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+  mocks.load.mockResolvedValue({ records: [], incomplete: false, skipped: [] });
+  render(<MediaApp />);
+  await screen.findByRole("button", { name: "Add your first item" });
+  expect(document.querySelectorAll(".media-add")).toHaveLength(round);
+});
 async function importCsv() {
   act(() => address.push("/media?do=import"));
   const file = new File([], "diary.csv", { type: "text/csv" });

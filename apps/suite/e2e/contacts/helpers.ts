@@ -3,6 +3,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import AxeBuilder from "@axe-core/playwright";
 import { test as base, expect, type Page } from "@playwright/test";
+import { fadedIn } from "../axe-results";
 import { seedDemoSession } from "../demo-session";
 
 // Each test gets Playwright's fresh browser storage and a remembered demo account.
@@ -54,7 +55,7 @@ export async function cardAction(page: Page, name: "Export (.vcf)" | "Delete") {
 }
 
 const searchInput = (page: Page) =>
-  page.getByRole("searchbox", { name: "Search Contacts", exact: true });
+  page.getByRole("combobox", { name: "Search Contacts", exact: true });
 /** The search box shows nothing. Phones have no box until it is opened. */
 export async function expectNoSearch(page: Page) {
   if ((page.viewportSize()?.width ?? 1280) >= 768) await expect(searchInput(page)).toHaveValue("");
@@ -74,6 +75,7 @@ export async function searchContacts(page: Page, query: string) {
 export async function accessible(page: Page) {
   await expect(page).toHaveTitle("Contacts · Solid Suite");
   await page.evaluate(() => document.fonts.ready);
+  await fadedIn(page);
   const result = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
     .analyze();

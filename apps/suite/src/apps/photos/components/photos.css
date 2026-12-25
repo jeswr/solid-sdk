@@ -55,10 +55,6 @@
 .pho-sidebar :where(nav) a {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
-  min-height: 44px;
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-md);
   text-decoration: none;
   color: var(--foreground);
 }
@@ -976,8 +972,8 @@ body:has(.pho-lightbox) [data-sonner-toast] {
   inset: 0;
   margin: 0;
   touch-action: none;
-  user-select: none;
   -webkit-user-select: none;
+  user-select: none;
 }
 .pho-stage[data-zoomed="true"] {
   cursor: grab;
@@ -1463,10 +1459,6 @@ form.pho-date {
   }
   .pho-upload-mobile {
     display: block;
-    position: fixed;
-    right: var(--space-4);
-    bottom: calc(72px + env(safe-area-inset-bottom));
-    z-index: 40;
   }
   .pho-dock {
     bottom: calc(72px + env(safe-area-inset-bottom));
@@ -1502,13 +1494,6 @@ form.pho-date {
   :root:has(.pho-uploads-actions) .pho-upload-mobile,
   :root:has(.pho-selection) .pho-upload-mobile {
     display: none;
-  }
-  .pho-upload-mobile > button {
-    width: 56px;
-    height: 56px;
-    padding: 0;
-    border-radius: var(--radius-full);
-    box-shadow: var(--shadow-2);
   }
   .pho-page {
     /* The last photos can be scrolled clear of the upload button. */

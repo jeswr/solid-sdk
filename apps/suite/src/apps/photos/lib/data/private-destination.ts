@@ -7,8 +7,8 @@ import {
   createOwnerOnlyDestinationChecks,
 } from "@jeswr/pod-access";
 import { ensurePrivateContainerAccess, verifyPrivateDemoAccess } from "@jeswr/pod-access/roles";
-import { createMemoryCache } from "@jeswr/storage-capabilities/cache";
-import { createPodClient, type StorageClient } from "@jeswr/storage-client";
+import type { StorageClient } from "@jeswr/storage-client";
+import { openPodClient } from "@/lib/session/pod-client";
 import type { PodSession } from "@/lib/session/pod-session";
 import type { ConfirmPrivateWrite, VerifyDestination, VerifyNewDocument } from "../model";
 
@@ -16,11 +16,7 @@ import type { ConfirmPrivateWrite, VerifyDestination, VerifyNewDocument } from "
 function sessionStorage(session: PodSession): () => Promise<StorageClient> {
   let client: Promise<StorageClient> | undefined;
   return () => {
-    client ??= createPodClient({
-      fetch: session.fetch,
-      storage: session.storageUrl,
-      capabilities: createMemoryCache(),
-    }).then((opened) => opened.storage);
+    client ??= openPodClient(session).then((opened) => opened.storage);
     return client.catch((error: unknown) => {
       client = undefined;
       throw error;

@@ -3,7 +3,7 @@ import { NS } from "@jeswr/suite-vocab";
 import { DataFactory, Parser, Writer } from "n3";
 import { describe, expect, it } from "vitest";
 import { toFhirRecords } from "../src/apps/health/lib/data/export";
-import { writeSamples } from "../src/apps/health/lib/data/import";
+import { saveImported, writeSamples } from "../src/apps/health/lib/data/import";
 import { isImported, loadMetric } from "../src/apps/health/lib/data/metrics";
 import {
   canChange,
@@ -132,7 +132,7 @@ describe("changing a saved reading", () => {
     const again = changeTo(store, { ...to, source: "Watch" }, { ...next, note: "Tired" });
     expect(again.to).toMatchObject({ note: "Tired", source: "Watch" });
   });
-  it("says an imported reading was edited, once, and importing again puts it back", async () => {
+  it("says an imported reading was edited, once, and importing again keeps the correction", async () => {
     const { store, all } = setup();
     const imported = reading({ iri: `${NOVEMBER}#apple-1`, source: "Watch" });
     await writeSamples(store, [imported], OWNER, () => {});
@@ -143,8 +143,8 @@ describe("changing a saved reading", () => {
     expect(edited).toMatchObject({ value: 72.9, source: "Watch (edited in Health)" });
     await editReadings(store, [changeTo(store, edited, { ...next, value: 72 })]);
     expect(await one(all)).toMatchObject({ value: 72, source: "Watch (edited in Health)" });
-    await writeSamples(store, [imported], OWNER, () => {});
-    expect(await one(all)).toMatchObject({ value: 73.2, source: "Watch" });
+    await saveImported(store, [imported], OWNER, () => {});
+    expect(await one(all)).toMatchObject({ value: 72, source: "Watch (edited in Health)" });
   });
   it("refuses when the reading changed or went, and keeps a neighbour saved meanwhile", async () => {
     let race: (() => Promise<void>) | undefined;

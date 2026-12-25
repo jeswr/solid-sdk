@@ -8,6 +8,8 @@ type Trouble = { slow?: number; fail?: string; hold?: string };
 declare global {
   interface Window {
     photosTrouble?: Trouble;
+    /** When the demo's pod last answered a change. */
+    photosSaved?: number;
   }
 }
 test.beforeEach(async ({ page }) => {
@@ -33,7 +35,9 @@ test.beforeEach(async ({ page }) => {
             await new Promise((resolve) => setTimeout(resolve, 50));
           if (slow && method === "PUT" && url.includes("/photos/originals/"))
             await new Promise((resolve) => setTimeout(resolve, slow));
-          return answer(input, init);
+          const response = await answer(input, init);
+          if (method !== "GET" && method !== "HEAD") window.photosSaved = Date.now();
+          return response;
         };
       },
     });
@@ -45,6 +49,11 @@ const trouble = (page: Page, value: Trouble) =>
     sessionStorage.setItem("trouble", JSON.stringify(next));
     window.photosTrouble = next;
   }, value);
+/** A change shows before it is saved: wait until the pod has had no more changes for a while. */
+const saved = (page: Page) =>
+  expect
+    .poll(() => page.evaluate(() => Date.now() - (window.photosSaved ?? Date.now())))
+    .toBeGreaterThan(1_500);
 async function open(page: Page) {
   await page.goto("/photos");
   await holds(page, 30);
@@ -267,10 +276,11 @@ test("a photo that couldn't be restored is left out when the trash is emptied", 
   await page.locator("a[data-photo-ref]").first().focus();
   await page.keyboard.press(" ");
   await act(page, "Delete");
-  // Shown gone at once; the message with Undo comes when it was saved.
+  // Shown gone at once, with Undo.
   const undo = page.getByRole("button", { name: "Undo", exact: true });
   await expect(undo).toBeVisible();
   await holds(page, 29);
+  await saved(page);
   await trouble(page, { fail: "PUT .*/photos/items/" });
   await undo.click();
   await expect(page.getByText("1 photo couldn't be restored.", { exact: false })).toBeVisible();
@@ -280,6 +290,7 @@ test("a photo that couldn't be restored is left out when the trash is emptied", 
   await act(page, "Delete");
   await expect(undo).toBeVisible();
   await holds(page, 28);
+  await saved(page);
   // Not by address: what couldn't be restored is known for as long as Photos is open.
   const menu = page.getByRole("button", { name: "Toggle sidebar", exact: true });
   if ((page.viewportSize()?.width ?? 1280) < 1024) await menu.click();

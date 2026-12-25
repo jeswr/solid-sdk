@@ -72,22 +72,56 @@ function pod(documents: Record<string, string>) {
     },
   };
 }
-const seal = (server: ReturnType<typeof pod>, url = child) =>
+const give = (server: ReturnType<typeof pod>, url = child, ownOnly = false) =>
   setGrants(
     [url],
-    [{ agent: { type: "webid", id: owner }, role: "manager", inherited: false, source: url }],
-    { fetch: server.fetch, root, webId: owner, kind: "folder", ownOnly: true },
+    [
+      { agent: { type: "webid", id: owner }, role: "manager", inherited: false, source: url },
+      ...(ownOnly
+        ? []
+        : [
+            {
+              agent: { type: "webid" as const, id: "https://bob.example/#me" },
+              role: "viewer" as const,
+              inherited: false,
+              source: url,
+            },
+          ]),
+    ],
+    { fetch: server.fetch, root, webId: owner, kind: "folder", ownOnly },
   );
+/** Whatever governs it now, only what is given here applies from then on. */
+const seal = (server: ReturnType<typeof pod>, url = child) => give(server, url, true);
 const own = (url: string) => `GET ${url}.acl`;
 const heads = [`HEAD ${child}`, `HEAD ${folder}`];
 
 describe("sealing a folder that was just created", () => {
-  it("asks for the second reading of everything it judged at once", async () => {
+  it("takes no second reading: nothing above can make a rule that stands alone wrong", async () => {
     const server = pod({ [`${folder}.acl`]: rule(folder) });
     expect((await seal(server)).applied).toEqual([child]);
+    expect(server.rounds).toEqual([heads, [own(child)], [own(folder)], [`PUT ${child}.acl`]]);
+    expect(server.documents[`${child}.acl`]).toContain(owner);
+  });
+
+  it("refuses when someone else sealed it meanwhile", async () => {
+    const server = pod({ [`${folder}.acl`]: rule(folder) });
+    const theirs = rule(child, `${owner}-other`);
+    server.onRound((asked) => {
+      if (asked.includes(`PUT ${child}.acl`)) server.documents[`${child}.acl`] = theirs;
+    });
+    expect((await seal(server)).failed).toHaveLength(1);
+    expect(server.documents[`${child}.acl`]).toBe(theirs);
+  });
+});
+
+describe("giving a folder rules of its own", () => {
+  it("asks for the second reading of everything it judged at once", async () => {
+    const server = pod({ [`${folder}.acl`]: rule(folder) });
+    expect((await give(server)).applied).toEqual([child]);
     expect(server.rounds).toEqual([
-      heads,
+      [`HEAD ${child}`],
       [own(child)],
+      [`HEAD ${folder}`],
       [own(folder)],
       // The whole second reading, before anything is written.
       [`HEAD ${child}`, own(child), `HEAD ${folder}`, own(folder)],
@@ -101,7 +135,7 @@ describe("sealing a folder that was just created", () => {
     server.onRound((asked) => {
       if (asked.length === 4) server.documents[`${folder}.acl`] = rule(folder, `${owner}-other`);
     });
-    const result = await seal(server);
+    const result = await give(server);
     expect(result.failed).toMatchObject([{ url: child, error: { code: "conflict" } }]);
     expect(server.documents[`${child}.acl`]).toBeUndefined();
   });
@@ -112,7 +146,7 @@ describe("sealing a folder that was just created", () => {
     server.onRound((asked) => {
       if (asked.length === 4) server.documents[`${child}.acl`] = theirs;
     });
-    const result = await seal(server);
+    const result = await give(server);
     expect(result.failed).toMatchObject([{ url: child, error: { code: "conflict" } }]);
     expect(server.documents[`${child}.acl`]).toBe(theirs);
     await vi.waitFor(() => expect(server.cancelled).toEqual([`${folder}.acl`]));
@@ -126,7 +160,7 @@ describe("sealing a folder that was just created", () => {
       if (String(input) === `${folder}.acl` && ++reads === 2) throw new TypeError("offline");
       return fetch(input, init);
     });
-    const result = await seal({ ...server, fetch: failing as typeof fetch });
+    const result = await give({ ...server, fetch: failing as typeof fetch });
     expect(result.failed).toMatchObject([{ error: { message: "offline" } }]);
     expect(server.documents[`${child}.acl`]).toBeUndefined();
     // Sealed by someone else meanwhile: that is the answer, whatever the folder above did.
@@ -134,7 +168,7 @@ describe("sealing a folder that was just created", () => {
     server.onRound((asked) => {
       if (asked.length >= 3) server.documents[`${child}.acl`] = rule(child, `${owner}-other`);
     });
-    const taken = await seal({ ...server, fetch: failing as typeof fetch });
+    const taken = await give({ ...server, fetch: failing as typeof fetch });
     expect(taken.failed).toMatchObject([{ error: { code: "conflict" } }]);
   });
 

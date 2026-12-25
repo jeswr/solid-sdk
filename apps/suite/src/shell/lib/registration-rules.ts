@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
 /**
  * Pure self-registration rules (02-suite-shell §8.2): the username rules shown
- * beside the field, the display name prefilled from the username, the
+ * beside the field, the username suggested from the person's name, the
  * username status line, and an advisory password strength. The only password
  * requirement is length; there are no composition rules.
  */
@@ -54,13 +54,37 @@ export function usernameProblem(username: string): string | null {
   return null;
 }
 
-/** "sam-river-2" → "Sam River 2": a starting point the person can edit. */
-export function displayNameFromUsername(username: string): string {
-  return username
-    .split("-")
-    .filter((part) => part.length > 0)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(" ");
+/** How many usernames are tried for one name before the person is asked to choose. */
+export const USERNAME_ATTEMPTS = 5;
+
+/**
+ * "Zoë O'Neil" → "zoe-oneil", then "zoe-oneil-2" when that is taken: a username the person can
+ * keep or change. Empty when their name leaves too little to make one from.
+ */
+export function suggestUsername(name: string, attempt = 1): string {
+  const suffix = attempt > 1 ? `-${attempt}` : "";
+  const base = name
+    .normalize("NFKD")
+    .toLowerCase()
+    .replace(/[\p{M}'’]/gu, "")
+    .replace(/[^a-z0-9]+/gu, "-")
+    .replace(/^-/u, "")
+    .slice(0, USERNAME_MAX - suffix.length)
+    .replace(/-$/u, "");
+  return base.length < USERNAME_MIN ? "" : `${base}${suffix}`;
+}
+
+/** What an email field in a browser accepts, with a full domain. Providers refuse other letters. */
+const EMAIL =
+  /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/iu;
+
+/** The email address problem; null when it can be used. The provider decides whether it exists. */
+export function emailProblem(email: string): string | null {
+  const address = email.trim();
+  if (!address) return "Enter your email address.";
+  return address.length <= 254 && EMAIL.test(address)
+    ? null
+    : "Enter a full email address, such as name@example.com.";
 }
 
 export type UsernameCheck = "idle" | "checking" | "available" | "taken" | "unknown" | "error";
@@ -147,9 +171,9 @@ export function passwordProblem(password: string): string | null {
   return null;
 }
 
-/** The display name problem; null when it can be used. Control characters are refused. */
+/** The name problem; null when it can be used. Control characters are refused. */
 export function displayNameProblem(displayName: string): string | null {
-  if (displayName.trim().length === 0) return "Enter a display name.";
+  if (displayName.trim().length === 0) return "Enter your name.";
   // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what is refused.
   if (/[\u0000-\u001f\u007f-\u009f]/u.test(displayName))
     return "Use only letters, numbers, spaces and punctuation.";

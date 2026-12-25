@@ -10,6 +10,14 @@ vi.mock("@jeswr/pod-access/notify", async (original) => ({
   createInboxReader: vi.fn(),
 }));
 
+const inboxListeners = vi.hoisted(() => new Set<() => void>());
+vi.mock("../src/lib/shared/inbox-setup", () => ({
+  onInboxChange: (listener: () => void) => {
+    inboxListeners.add(listener);
+    return () => inboxListeners.delete(listener);
+  },
+}));
+
 const webId = "https://pod.example/profile/card#me";
 const inboxUrl = "https://pod.example/inbox/";
 const signal = () => new AbortController().signal;
@@ -25,6 +33,7 @@ const source = () => createPodNotificationSource({ webId, fetch });
 
 beforeEach(() => {
   vi.resetAllMocks();
+  inboxListeners.clear();
   inbox.mockResolvedValue(inboxUrl);
   list.mockResolvedValue([]);
   fetch.mockResolvedValue(new Response());
@@ -93,6 +102,35 @@ it.each([
   expect(mapped?.title).toBe(title);
   expect(mapped).not.toHaveProperty("body");
   expect(mapped).not.toHaveProperty("request");
+});
+
+it.each([
+  ["Plan", "“Plan” was shared with you", undefined],
+  ["Plan\nFor Sunday\n\nBring a pen", "“Plan” was shared with you", "For Sunday\n\nBring a pen"],
+  ["Pl\u202Ean\u200B", "“Plan” was shared with you", undefined],
+  [undefined, "“launch.ttl” was shared with you", undefined],
+])("names what was shared, with the sharer's message below: %j", async (content, title, body) => {
+  const object = "https://avery.example/docs/launch.ttl";
+  list.mockResolvedValue([
+    item({
+      type: "Announce",
+      summary: "Shared with you as Editor",
+      object,
+      ...(content ? { content } : {}),
+    }),
+  ]);
+  const [shared] = await source().list(signal());
+  expect(shared).toMatchObject({ kind: "shared", title, target: { id: object, title } });
+  expect(shared?.body).toBe(body);
+});
+
+it("looks for the inbox afresh when it was turned on or off here, until it is disposed", async () => {
+  const pod = source();
+  expect(createInboxReader).toHaveBeenCalledTimes(1);
+  for (const listener of inboxListeners) listener();
+  expect(createInboxReader).toHaveBeenCalledTimes(2);
+  pod.dispose();
+  expect(inboxListeners.size).toBe(0);
 });
 
 it("labels an actor IRI without a host conservatively", async () => {

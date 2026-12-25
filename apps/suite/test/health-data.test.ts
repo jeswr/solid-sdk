@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -204,6 +205,10 @@ describe("Health metric data over an in-memory pod", () => {
     expect(metricRange("7d", NOW).start.toISOString()).toBe("2026-10-26T00:00:00.000Z");
     expect(metricRange("30d", NOW).start.toISOString()).toBe("2026-10-02T23:00:00.000Z");
     expect(metricRange("1y", NOW).start.toISOString()).toBe("2025-11-02T00:00:00.000Z");
+    // The period before ends where this one starts.
+    for (const range of ["7d", "30d", "1y"] as const)
+      expect(metricRange(range, NOW, 1).end).toEqual(metricRange(range, NOW).start);
+    expect(metricRange("7d", NOW, 2).start.toISOString()).toBe("2026-10-11T23:00:00.000Z");
     const empty = await loadDashboard(fixture().store, NOW);
     expect(empty.every((card) => !card.latest)).toBe(true);
   });
@@ -264,10 +269,10 @@ describe("Apple Health preview and streaming writes", () => {
     await importText(
       `<HealthData>${step.replace("Apple Health", "Watch")}${step.replace("/>", ' endDate="2026-11-01 08:05:00 +0000"/>')}${step.replace("/>", ' creationDate="2026-11-01 08:06:00 +0000"/>')}</HealthData>`,
     );
-    expect((await loadMetric(store, "steps", RANGE)).buckets[0]).toMatchObject({
-      value: 4800,
-      count: 4,
-    });
+    const total = await loadMetric(store, "steps", RANGE);
+    expect(total.entries).toHaveLength(4);
+    // The watch's are kept, but not added to what the other device counted that day.
+    expect(total).toMatchObject({ buckets: [{ value: 3600, count: 3 }], overlapping: 1 });
     const shard = await store.read("observations/2026-11.ttl");
     expect(
       [...shard.document.observations].every((entry) => /#apple-[a-f0-9]{64}$/.test(entry.value)),

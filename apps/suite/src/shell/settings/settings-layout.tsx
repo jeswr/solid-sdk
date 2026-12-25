@@ -34,7 +34,7 @@ export function SettingsLayout({ children }: { children: ReactNode }) {
           label: t("settings.sections"),
           brand: (
             <>
-              <Settings size={24} aria-hidden="true" />
+              <Settings size={24} className="settings-brand" aria-hidden="true" />
               {t("settings.title")}
             </>
           ),
@@ -56,7 +56,7 @@ export function SettingsLayout({ children }: { children: ReactNode }) {
           {/* Below 1024px the sidebar is a drawer, so the page itself says there is more. */}
           {index ? null : (
             <ShellLink href="/settings" className="settings-all">
-              <ChevronLeft size={18} aria-hidden="true" />
+              <ChevronLeft size={18} className="suite-rtl-mirror" aria-hidden="true" />
               All settings
             </ShellLink>
           )}

@@ -64,6 +64,12 @@ describe("sharing presentation", () => {
       "Anyone signed in has access",
     );
   });
+  it("never says Only you while part of the item is still shared", () => {
+    expect(shareSubtitle(state, true)).toBe("Some parts are still shared");
+    expect(shareSubtitle(state, false)).toBe("Only you");
+    const people = [...state.people, { webId: "https://example.org/a", role: "viewer" as const }];
+    expect(shareSubtitle({ ...state, people }, true)).toBe("Shared with 1 person");
+  });
   it("gates role options by kind, management and adapter support", () => {
     expect(shareRoleOptions("document", caps, true)).toEqual([
       "viewer",

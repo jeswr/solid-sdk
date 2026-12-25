@@ -155,3 +155,18 @@ no-backup directory. No native test exercises it yet; the source guardrail tests
 The JVM and XCTest migration tests cover partial artifacts, retries, malformed plans, namespace
 isolation, inbox retention and consumption failures. Android Gradle and iOS XCTest remain
 required CI checks, including the real Keychain namespace-deletion test on the simulator.
+
+<!-- AUTHORED-BY Claude Opus 5.6 -->
+## Links into the app
+
+`org.jeswr.suite.link://open/<suite path>` opens that page on Android and iPhone, at launch or in
+the running app. Any app can send one, so `DeepLink` (Java and Swift, same rules, both run
+`test/vectors/deep-links.json`) takes only a path from it. HTTPS links that open the app need the
+production domain.
+
+## When old sign-ins can't be cleared
+
+The first start after an update removes sign-ins kept under an earlier address of the suite, before
+any page loads. If that fails, the app shows a screen instead of the suite. On iPhone it offers to
+try again or to clear every saved sign-in (`StartFailureController.swift`); on Android it says how
+to clear the app's storage.

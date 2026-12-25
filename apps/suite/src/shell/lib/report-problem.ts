@@ -31,25 +31,25 @@ export function routePattern(route: string): string {
   const path = route.split(/[?#]/u, 1).join("");
   return path.replace(/\/(f|p|d|i|a)\/[^/]+/gu, "/$1/[ref]");
 }
-export function reportProblemUrl({
-  app,
-  route,
-  error,
-  errorId,
-}: {
+export interface Problem {
   app: string;
   route: string;
   error?: string | Error;
   errorId?: string;
-}): string {
-  const url = new URL("https://github.com/jeswr/solid-sdk/issues/new");
-  // Allowlisted fields only (no error message, URL, query or account data), then redacted again.
+}
+/** Allowlisted fields only (no error message, URL, query or account data), then redacted again. */
+export function problemDetails({ app, route, error, errorId }: Problem): string {
   const id = errorId && /^[\w-]{1,64}$/u.test(errorId) ? errorId : "Not available";
-  const context = redact(
-    `App: ${app}\nRoute: ${routePattern(route)}\nError ID: ${id}\nError type: ${errorType(error)}\n\nWhat were you doing when this happened?\n`,
+  return redact(
+    `App: ${app}\nRoute: ${routePattern(route)}\nError ID: ${id}\nError type: ${errorType(error)}\n`,
   );
+}
+/** A new GitHub issue. Only people with a GitHub account can send it, so offer it second. */
+export function reportProblemUrl(problem: Problem): string {
+  const url = new URL("https://github.com/jeswr/solid-sdk/issues/new");
+  const context = `${problemDetails(problem)}\nWhat were you doing when this happened?\n`;
   url.searchParams.set("labels", "suite");
-  url.searchParams.set("title", redact(`Solid Suite: problem in ${app}`).slice(0, 160));
+  url.searchParams.set("title", redact(`Solid Suite: problem in ${problem.app}`).slice(0, 160));
   url.searchParams.set("body", context.slice(0, 2000));
   return url.href;
 }

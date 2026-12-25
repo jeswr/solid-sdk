@@ -288,7 +288,9 @@ it("keeps the journal open when registration fails, and stays quiet after unmoun
   vi.mocked(store.register).mockRejectedValueOnce(new Error("conflict"));
   await render();
   expect(host.textContent).toBe("0 entries");
-  expect(toast.warning).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("Type Index"));
+  expect(toast.warning).toHaveBeenCalledExactlyOnceWith(
+    expect.stringContaining("other apps may not find them yet"),
+  );
   await act(async () => root.unmount());
   root = createRoot(host);
   let reject!: (error: Error) => void;

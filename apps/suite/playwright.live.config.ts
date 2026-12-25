@@ -1,9 +1,16 @@
 // AUTHORED-BY Claude Opus 5.6
 // The suite's production build against a real Solid server, over HTTPS (e2e/live/stack.mjs):
 //   pnpm build:live && pnpm test:e2e:live
+// SUITE_LIVE_BROWSER=firefox or webkit runs them in that browser.
 // SUITE_LIVE_REUSE=1 uses a stack already running (node e2e/live/stack.mjs), to iterate on a test.
 import { defineConfig } from "@playwright/test";
-import { BROWSER_ARGS, LIVE_PORT, SUITE_ORIGIN } from "./e2e/live/origins";
+import {
+  BROWSER_ARGS,
+  LIVE_BROWSER,
+  LIVE_PORT,
+  PROXY_PORT,
+  SUITE_ORIGIN,
+} from "./e2e/live/origins";
 import base from "./playwright.config";
 
 export default defineConfig({
@@ -22,7 +29,14 @@ export default defineConfig({
     screenshot: "only-on-failure",
     baseURL: SUITE_ORIGIN,
     ignoreHTTPSErrors: true,
-    launchOptions: { ...base.use?.launchOptions, args: BROWSER_ARGS },
+    ...(LIVE_BROWSER === "chromium"
+      ? { launchOptions: { ...base.use?.launchOptions, args: BROWSER_ARGS } }
+      : {
+          browserName: LIVE_BROWSER,
+          // `chromium` names a build of Chromium only.
+          channel: undefined,
+          launchOptions: { proxy: { server: `http://127.0.0.1:${PROXY_PORT}` } },
+        }),
   },
   webServer: {
     command: "node e2e/live/stack.mjs",

@@ -259,6 +259,23 @@ describe("what is due and safe to spend", () => {
       ["rent", "2027-01-02", false],
     ]);
   });
+  it("uses a new price for what is due and for what is safe to spend", () => {
+    const rows = [
+      ...["09", "10", "11"].map((month) => tx(`2026-${month}-28`, "-20", "Gym")),
+      tx("2026-08-28", "-20", "Gym"),
+      tx("2026-12-01", "-1", "Kiosk"),
+      tx("2026-07-28", "-20", "Gym"),
+    ].map((row) => (row.postingTime.startsWith("2026-11-28") ? { ...row, amount: "-28" } : row));
+    const today = "2026-12-23";
+    const payments = recurringPayments(rows, today);
+    // The change said £28 while the bill, and all that is worked out from it, still said £20.
+    expect(payments[0]).toMatchObject({ amount: "-28.00", change: { to: "-28.00" } });
+    expect(upcomingPayments(payments, today, "2027-01-02").map((due) => due.amount.minor)).toEqual([
+      -2800,
+    ]);
+    const safe = safeToSpend([account(ACCOUNT, "current", "100")], payments, rows, "GBP", today);
+    expect([safe?.bills.minor, safe?.safe.minor]).toEqual([2800, 7200]);
+  });
   it("takes cards and the bills before payday from everyday accounts, never from savings", () => {
     const accounts = [
       account(ACCOUNT, "current", "500"),

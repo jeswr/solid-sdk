@@ -36,10 +36,6 @@
 .bkm-sidebar nav a {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
-  min-height: var(--control-h);
-  padding-inline: var(--space-3);
-  border-radius: var(--radius-md);
   min-width: 0;
 }
 .bkm-sidebar nav a:hover {
@@ -394,11 +390,6 @@
 /* The box it opens is in use, or a selection has its own actions. */
 .bkm-page:has(.bkm-selection, .bkm-quick:focus-within) .bkm-fab {
   display: none;
-}
-@media (max-width: 767px) {
-  .bkm-fab {
-    bottom: calc(56px + env(safe-area-inset-bottom, 0px) + 16px);
-  }
 }
 .bkm-more {
   align-self: center;

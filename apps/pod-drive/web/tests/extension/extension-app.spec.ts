@@ -131,7 +131,7 @@ test.describe("extension ↔ Pod Drive integration", () => {
       .toEqual({ hasSolid: true, marker: "1" });
 
     // The logged-out app shows its login screen (no gesture yet) and NO error output.
-    await expect(page.getByRole("textbox", { name: "WebID", exact: true })).toBeVisible({
+    await expect(page.getByRole("textbox", { name: "Account ID", exact: true })).toBeVisible({
       timeout: 15_000,
     });
     expect(consoleErrors, `unexpected console/page errors: ${consoleErrors.join(" | ")}`).toEqual(
@@ -188,7 +188,7 @@ test.describe("extension ↔ Pod Drive integration", () => {
  * file browser is on screen. Adapted from tests/e2e/sign-in.spec.ts (same known
  * headless-popup flakiness handling). */
 async function login(page: Page, seeded: Seeded): Promise<boolean> {
-  const webIdInput = page.getByRole("textbox", { name: "WebID", exact: true });
+  const webIdInput = page.getByRole("textbox", { name: "Account ID", exact: true });
   await expect(webIdInput).toBeVisible();
   await webIdInput.fill(seeded.webId);
 

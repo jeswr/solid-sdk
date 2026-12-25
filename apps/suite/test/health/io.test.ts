@@ -764,7 +764,9 @@ it.each([
       <${NS.HEALTH}hasUnit> <${NS.UNIT}NUM>; <${NS.HEALTH}unitCode> "1".
     <#time> <http://www.w3.org/2006/time#inXSDDateTimeStamp> "${lexical}"^^<${NS.XSD}${datatype}>.`,
   );
-  expect(await store.metric("steps", range)).toMatchObject([{ at: input.at, value: 100 }]);
+  // A day without a time is kept at noon there, so that it is the same day in every time zone.
+  const at = datatype === "date" ? new Date("2025-01-01T12:00:00") : input.at;
+  expect(await store.metric("steps", range)).toMatchObject([{ at, value: 100 }]);
 });
 
 // sst-3uu8 / sst-kurf H8: every Health writer, not only the diary, confirms the stored

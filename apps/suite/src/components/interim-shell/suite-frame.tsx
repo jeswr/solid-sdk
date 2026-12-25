@@ -47,6 +47,8 @@ export interface SuiteFrameProps {
     scopeLabel: string;
     query?: string;
     onSubmit?: (query: string) => void;
+    /** The page behind filters as someone types, so its matches are not also listed under the box. */
+    onChange?: (text: string) => void;
     /** Show the app's own matches while someone types, where search knows its items. */
     suggest?: boolean;
   };

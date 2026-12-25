@@ -2,28 +2,3 @@
 .create-button-sidebar {
   width: 100%;
 }
-.create-button-phone {
-  display: none;
-}
-@media (max-width: 767px) {
-  .create-button-phone[data-slot] {
-    position: fixed;
-    right: var(--space-4);
-    /* Clear of the shell's tab bar. */
-    bottom: calc(64px + env(safe-area-inset-bottom, 0px) + var(--space-4));
-    z-index: 30;
-    display: grid;
-    place-content: center;
-    width: 56px;
-    height: 56px;
-    min-width: 0;
-    padding: 0;
-    border-radius: var(--radius-lg);
-    box-shadow: var(--shadow-3);
-  }
-}
-@media print {
-  .create-button-phone[data-slot] {
-    display: none;
-  }
-}

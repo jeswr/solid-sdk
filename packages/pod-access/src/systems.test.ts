@@ -213,7 +213,7 @@ describe("ACP expressions and writers", () => {
     });
     node("urn:control", { [`${ACP}apply`]: ["urn:policy"] });
     const p = node("urn:policy", {
-      [`${ACP}allow`]: [`${ACP}Read`],
+      [`${ACP}allow`]: [`${ACL}Read`],
       [`${ACP}allOf`]: ["urn:matcher"],
     });
     expect(() => readAcp(dataset, resource, url)).toThrow("ESS");

@@ -13,9 +13,6 @@ type Head = Awaited<ReturnType<Storage["head"]>>;
 const RDF_ACCEPT = "text/turtle, application/ld+json;q=0.9";
 const STRONG_OR_WEAK_ETAG = /^(?:W\/)?"[\x21\x23-\x7e\x80-\xff]*"$/;
 const MODE_NAMES = ["Read", "Write", "Append", "Control"];
-/** The vocabulary a standard mode IRI belongs to, by exact string comparison. */
-const modeVocabulary = (value: string) =>
-  [ACL, ACP].find((vocabulary) => MODE_NAMES.some((name) => value === vocabulary + name));
 const MAX_ANCESTORS = 64;
 const MAX_QUADS = 10_000;
 
@@ -131,7 +128,7 @@ export async function withSignal<T>(
  * modes are never trusted as permissions. Missing evidence only ever withholds a WAC
  * `private: true` verdict; it never hides a non-owner grant.
  */
-export const hasWacEvidence = (head: Head) => Boolean(head.allow);
+export const hasWacEvidence = (head: Pick<Head, "allow">) => Boolean(head.allow);
 
 /** What the folders above an ACP pod give the public inside it. */
 export type AboveThePod = "closed" | "public" | "unknown";
@@ -144,8 +141,6 @@ export interface OwnerOnlySweep {
   readonly documents: Map<string, Promise<Awaited<ReturnType<typeof loadAccessDocument>>>>;
   /** @internal */
   readonly above: Map<string, Promise<AboveThePod>>;
-  /** Headers asked for ahead of the document, a 404 included. @internal */
-  readonly documentHeads: Map<string, Promise<Head>>;
 }
 
 /** Read `url` once per sweep; after a failure, read it again. */
@@ -167,33 +162,25 @@ export const walkReads = (): OwnerOnlySweep => ({
   heads: new Map(),
   documents: new Map(),
   above: new Map(),
-  documentHeads: new Map(),
 });
 
 /**
- * Ask for the headers of `urls` and of their access documents at once, for a walk that is about
- * to need them one after another. It decides nothing and reads no policy: the walk still takes
- * each answer in its own order, through the same checks, and reads only the document it reaches.
+ * Ask for the headers of `urls` and for their access documents at once, for a walk that is about
+ * to need them one after another. It decides nothing: the walk still takes each answer in its own
+ * order, through the same checks. A failure is not kept, so the walk asks again if it gets there.
  */
 export function readAhead(storage: Storage, urls: Iterable<string>, reads: OwnerOnlySweep): void {
   for (const url of urls)
     void shared(reads.heads, url, () => storage.head(url, { revalidate: true }))
       .then(async (head) => {
         const found = locate(head, storage, storage.root);
-        if ("problem" in found || reads.documents.has(found.endpoint)) return;
-        const { endpoint } = found;
-        const asked =
-          reads.documentHeads.get(endpoint) ?? storage.head(endpoint, { revalidate: true });
-        reads.documentHeads.set(endpoint, asked);
-        // Only an answer is kept, absence included: after any other failure the walk asks again.
-        asked.catch((error: unknown) => {
-          if (!(error instanceof StorageError && error.status === 404))
-            reads.documentHeads.delete(endpoint);
-        });
-        await asked;
+        if ("problem" in found) return;
+        await shared(reads.documents, found.endpoint, () =>
+          loadAccessDocument(storage, found.endpoint),
+        );
       })
       .catch(() => {
-        // An absent access document, or a failure the walk refuses if it gets here.
+        // The walk refuses, or asks again, if it gets here.
       });
 }
 
@@ -235,39 +222,29 @@ export function locate(
 }
 
 /**
- * Revalidate then read one access document through the storage view: a strong or weak validator
- * must bind the body, the body is drained through the 1 MiB cap and parsed with `@jeswr/fetch-rdf`
- * (at most 10,000 quads). `undefined` only when a revalidated HEAD is 404; every other failure
- * throws, and a GET failure after an existing HEAD is never absence.
+ * Read one access document through the storage view, past any HTTP cache: a strong or weak
+ * validator must come with the body, which is drained through the 1 MiB cap and parsed with
+ * `@jeswr/fetch-rdf` (at most 10,000 quads). `undefined` only when this revalidated read answers
+ * 404; every other failure throws and is never absence. One request, so what it says about the
+ * document (`WAC-Allow` included) and the policy itself are the same version.
  */
 export async function loadAccessDocument(
   storage: Storage,
   endpoint: string,
-  ahead?: OwnerOnlySweep["documentHeads"],
-): Promise<{ dataset: DatasetCore; head: Head } | undefined> {
-  let head: Head;
+): Promise<{ dataset: DatasetCore; head: Pick<Head, "allow"> } | undefined> {
+  let read: Awaited<ReturnType<Storage["read"]>>;
   try {
-    // Taken once: a later attempt to load this document asks for its headers again.
-    const asked = ahead?.get(endpoint);
-    ahead?.delete(endpoint);
-    head = await (asked ?? storage.head(endpoint, { revalidate: true }));
+    read = await storage.read(endpoint, { accept: RDF_ACCEPT, revalidate: true });
   } catch (error) {
     if (error instanceof StorageError && error.status === 404) return undefined;
     throw error;
   }
-  if (
-    head.url !== endpoint ||
-    head.status !== 200 ||
-    head.etag === null ||
-    !STRONG_OR_WEAK_ETAG.test(head.etag)
-  )
-    throw new TypeError("Unusable access document");
-  const read = await storage.read(endpoint, { accept: RDF_ACCEPT });
   const text = await boundedBody(read, endpoint);
   if (
     read.url !== endpoint ||
     read.status !== 200 ||
-    read.etag !== head.etag ||
+    read.etag === null ||
+    !STRONG_OR_WEAK_ETAG.test(read.etag) ||
     read.contentType === null
   )
     throw new TypeError("Unusable access document");
@@ -275,7 +252,7 @@ export async function loadAccessDocument(
     baseIRI: endpoint,
     maxQuads: MAX_QUADS,
   });
-  return { dataset, head };
+  return { dataset, head: read };
 }
 
 /**
@@ -304,26 +281,37 @@ export function shownModel(
 }
 
 /**
- * The ACP dialect the document's modes show: CSS grants with acl:* modes, ESS with acp:* modes.
- * No modes, or both vocabularies, show nothing (`undefined`).
+ * The ACP dialects the document shows. Both servers name modes acl:*, so ordinary rules show
+ * neither. They differ in who may change the rules: CSS gives that with the mode acl:Control, ESS
+ * with policies for the access document itself (acp:access and its member forms). The old acp:*
+ * mode names have only ever been used by ESS.
  */
+function dialectSigns(dataset: DatasetCore): { css: boolean; ess: boolean } {
+  const has = (name: string, object?: string) =>
+    dataset.match(
+      null,
+      DataFactory.namedNode(ACP + name),
+      object ? DataFactory.namedNode(object) : null,
+    ).size > 0;
+  return {
+    css: has("allow", `${ACL}Control`),
+    ess:
+      ["access", "memberAccess", "accessMembers"].some((name) => has(name)) ||
+      ["allow", "deny"].some((name) => MODE_NAMES.some((mode) => has(name, ACP + mode))),
+  };
+}
+
+/** The one ACP dialect the document shows; `undefined` when it shows none, or both. */
 export function shownDialect(dataset: DatasetCore): "css" | "ess" | undefined {
-  let css = false;
-  let ess = false;
-  for (const predicate of ["allow", "deny"])
-    for (const q of dataset.match(null, DataFactory.namedNode(`${ACP}${predicate}`))) {
-      const vocabulary = modeVocabulary(q.object.value);
-      if (vocabulary === ACP) ess = true;
-      if (vocabulary === ACL) css = true;
-    }
-  if (css === ess) return undefined;
-  return css ? "css" : "ess";
+  const { css, ess } = dialectSigns(dataset);
+  return css === ess ? undefined : css ? "css" : "ess";
 }
 
 /**
  * Determine the access-control model, and for ACP the dialect, for `url` from the resource's
  * access-control link relation and the access document it names, walking to the nearest
- * ancestor access document when the resource has none. Every read goes through the storage view's
+ * ancestor access document when the resource has none. An ACP document whose rules are the same in
+ * both dialects leaves the dialect to the nearest folder above that shows one. Every read goes through the storage view's
  * bounded, redirect-refusing, scope-checked HEAD/read. It never guesses from host names or URL
  * shapes, and decides WAC only when the resource's HEAD carried a WAC-Allow header. It never
  * throws: anything it cannot establish is `undecided` with a reason, a 401/403 as
@@ -349,6 +337,8 @@ export async function detect(
   walked: string[] = [],
 ): Promise<DetectedAccessControl> {
   let evidence = false;
+  /** The ACP document that decides the model, when only a folder above can show the dialect. */
+  let nearest: string | undefined;
   const undecided = (reason: UndecidedReason): DetectedAccessControl => ({
     model: "undecided",
     reason,
@@ -374,7 +364,7 @@ export async function detect(
       const found = locate(head, storage, root);
       if ("problem" in found) return undecided(found.problem);
       const document = await shared(sweep.documents, found.endpoint, () =>
-        loadAccessDocument(storage, found.endpoint, sweep.documentHeads),
+        loadAccessDocument(storage, found.endpoint),
       );
       if (!document) {
         if (found.acpLink) return undecided("no-access-document");
@@ -385,15 +375,20 @@ export async function detect(
       }
       const shown = shownModel(document.dataset, found.acpLink);
       if (shown === "mixed") return undecided("mixed-models");
+      if (nearest !== undefined && shown === "wac") return undecided("mixed-models");
       if (shown === "none") return undecided("unrecognised-document");
       // A document's vocabulary shows what someone wrote, not what the server enforces: an
       // ACP server advertises its ACRs with rel="acl" too. WAC needs the server's own say-so.
       if (shown === "wac" && !evidence) return undecided("no-wac-evidence");
       if (shown === "wac") return { model: "wac", accessDocument: found.endpoint };
-      const dialect = shownDialect(document.dataset);
-      if (!dialect) return undecided("ambiguous-dialect");
-      return { model: "acp", dialect, accessDocument: found.endpoint };
+      nearest ??= found.endpoint;
+      const { css, ess } = dialectSigns(document.dataset);
+      if (css && ess) return undecided("ambiguous-dialect");
+      if (css || ess)
+        return { model: "acp", dialect: css ? "css" : "ess", accessDocument: nearest };
+      current = parent(current, root);
     }
+    if (nearest !== undefined) return undecided("ambiguous-dialect");
     return undecided("no-access-document");
   } catch (error) {
     if (error instanceof StorageError)

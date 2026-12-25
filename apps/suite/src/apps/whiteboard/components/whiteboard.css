@@ -51,9 +51,14 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* The phone's create button, above the tab bar. */
+/* The round create button. */
 .wb-fab {
-  display: none;
+  display: grid;
+  place-items: center;
+  border: 0;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  cursor: pointer;
 }
 .wb-grid {
   display: grid;
@@ -144,11 +149,7 @@
 .wb-sidebar a {
   display: flex;
   align-items: center;
-  gap: 10px;
   min-width: 0;
-  padding: 7px 10px;
-  border-radius: var(--radius-md);
-  font-size: 14px;
 }
 .wb-sidebar a > svg {
   flex: none;
@@ -254,8 +255,8 @@
   inset: 0;
   overflow: hidden;
   touch-action: none;
-  user-select: none;
   -webkit-user-select: none;
+  user-select: none;
 }
 .wb-canvas[data-grid] {
   background-image: radial-gradient(
@@ -603,26 +604,8 @@
   .wb-page {
     padding: var(--space-4);
   }
-  .wb-desktop-new[data-slot] {
-    display: none;
-  }
   .wb-page {
     padding-bottom: 88px;
-  }
-  .wb-fab {
-    position: fixed;
-    z-index: 12;
-    inset: auto 16px calc(56px + env(safe-area-inset-bottom, 0px) + 16px) auto;
-    display: grid;
-    place-items: center;
-    width: 56px;
-    height: 56px;
-    border: 0;
-    border-radius: var(--radius-full);
-    background: var(--primary);
-    box-shadow: var(--shadow-2);
-    color: var(--primary-foreground);
-    cursor: pointer;
   }
   .wb-fab:focus-visible {
     outline: 2px solid var(--ring);
@@ -728,9 +711,6 @@
   .wb-editor :is(.wb-toolbar, .wb-view, .wb-quick) button {
     min-width: 44px;
     min-height: 44px;
-  }
-  .wb-sidebar a {
-    padding-block: 12px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

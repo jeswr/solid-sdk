@@ -134,7 +134,6 @@ describe("owner-only destination verifier", () => {
       `HEAD ${container}`,
       `HEAD ${parent}`,
       `HEAD ${parent}`,
-      `HEAD ${parent}.acl`,
       `GET ${parent}.acl`,
     ]);
   });
@@ -175,7 +174,7 @@ describe("owner-only destination verifier", () => {
       `HEAD ${parent}`,
       `HEAD ${root}`,
       `HEAD ${root}`,
-      `HEAD ${root}.acl`,
+      `GET ${root}.acl`,
     ]);
   });
 
@@ -187,22 +186,19 @@ describe("owner-only destination verifier", () => {
       `HEAD ${parent}`,
       `HEAD ${root}`,
       `HEAD ${root}`,
-      `HEAD ${root}.acl`,
       `GET ${root}.acl`,
       `PUT ${parent}`,
       `HEAD ${parent}`,
-      `HEAD ${parent}.acl`,
+      `GET ${parent}.acl`,
       `HEAD ${root}`,
-      `HEAD ${root}.acl`,
       `GET ${root}.acl`,
       `PUT ${container}`,
       `HEAD ${container}`,
-      `HEAD ${container}.acl`,
+      `GET ${container}.acl`,
       // Without an access document of its own, every folder above is asked for at once.
       `HEAD ${parent}`,
       `HEAD ${root}`,
-      `HEAD ${parent}.acl`,
-      `HEAD ${root}.acl`,
+      `GET ${parent}.acl`,
       `GET ${root}.acl`,
       `HEAD ${target}`,
     ]);
@@ -264,7 +260,7 @@ describe("owner-only destination verifier", () => {
     expect(await verify(target)).toBe(access === "owner-only");
     const recorded = requests();
     const afterCreate = recorded.slice(recorded.indexOf(`PUT ${container}`) + 1);
-    expect(afterCreate.slice(0, 2)).toEqual([`HEAD ${container}`, `HEAD ${container}.acl`]);
+    expect(afterCreate.slice(0, 2)).toEqual([`HEAD ${container}`, `GET ${container}.acl`]);
     expect(afterCreate.slice(-2)).toEqual(
       access === "public"
         ? // The refusal then lists the parent it created: holding the raced container, it stays.
@@ -288,12 +284,7 @@ describe("owner-only destination verifier", () => {
     await pod.fetch(target, { method: "PUT", body: "" });
     await seedPublicRead(pod.fetch, target, false);
     expect(await verify(target)).toBe(false);
-    expect(requests().slice(-4)).toEqual([
-      `HEAD ${target}`,
-      `HEAD ${target}`,
-      `HEAD ${target}.acl`,
-      `GET ${target}.acl`,
-    ]);
+    expect(requests().slice(-3)).toEqual([`HEAD ${target}`, `HEAD ${target}`, `GET ${target}.acl`]);
     expect(requests()).toContain(`GET ${root}.acl`);
     expect(requests().every((request) => !request.startsWith("PUT "))).toBe(true);
   });
@@ -1046,12 +1037,13 @@ describe("owner-only destination checks: clean-up on refusal and detected dialec
 
     for (const dialect of ["css", "ess"] as const) {
       // ESS manages an ACR through acp:access, so its own policies grant no Control mode.
-      const modes = dialect === "css" ? "acl:Read, acl:Write, acl:Control" : "acp:Read, acp:Write";
+      const modes = dialect === "css" ? "acl:Read, acl:Write, acl:Control" : "acl:Read, acl:Write";
+      const access = dialect === "css" ? "" : "; acp:access <#p>";
       const acr = (resource: string, member: boolean) => `
         @prefix acl: <http://www.w3.org/ns/auth/acl#>.
         @prefix acp: <http://www.w3.org/ns/solid/acp#>.
         <> a acp:AccessControlResource; acp:resource <${resource}>; acp:accessControl <#c>
-          ${member ? "; acp:memberAccessControl <#c>" : ""}.
+          ${member ? "; acp:memberAccessControl <#c>" : ""}${access}.
         <#c> acp:apply <#p>.
         <#p> acp:allow ${modes}; acp:allOf <#m>.
         <#m> acp:agent <${ownerWebId}>.`;

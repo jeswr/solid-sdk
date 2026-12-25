@@ -52,10 +52,16 @@ function permissionScope(rule: Rule, accounts: readonly Account[]): string {
       const values = Array.isArray(constraint.rightOperand)
         ? constraint.rightOperand
         : [constraint.rightOperand];
-      if (constraint.leftOperand === `${AGENT}recipientSet`)
+      if (constraint.leftOperand === `${AGENT}recipientSet`) {
+        const known = values.flatMap(
+          (hash) => accounts.find((account) => account.channelHandleHash === hash)?.label ?? [],
+        );
+        // The rest are kept as codes only, so they are counted as in the agent's own Permissions.
+        const others = values.length - known.length;
         return [
-          `Recipients: ${values.map((hash) => accounts.find((account) => account.channelHandleHash === hash)?.label ?? `Contact ${String(hash).slice(0, 12)}`).join(", ")}`,
+          `Recipients: ${[...known, ...(others ? [`${others} ${others === 1 ? "person" : "people"} you chose`] : [])].join(", ")}`,
         ];
+      }
       if (constraint.leftOperand === `${AGENT}binding`) return [`Channels: ${values.join(", ")}`];
       return [];
     })

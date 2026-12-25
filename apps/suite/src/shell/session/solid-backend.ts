@@ -40,7 +40,9 @@ import {
 } from "@jeswr/suite-native";
 import { Agent } from "@solid/object";
 import { DataFactory } from "n3";
+import { revalidated } from "@/lib/session/revalidate";
 import { CLIENT_ID_URL } from "@/lib/urls";
+import { accountNameFromAddress } from "../lib/account-name";
 import { ACCOUNTS_KEY, parseAccounts } from "../lib/accounts-store";
 import { openSolidLoginPopup, type SolidLoginPopup } from "./solid-popup";
 import {
@@ -167,6 +169,19 @@ function recordSignInDiagnostic(error: unknown): void {
   document.documentElement.dataset.signInFailure = signInDiagnostic(error);
 }
 
+/**
+ * The person pressed Cancel (or refused) on their provider's own page: OAuth's `access_denied`
+ * (RFC 6749 section 4.1.2.1), which the sign-in library throws as is or as another error's cause.
+ */
+function refusedAtProvider(error: unknown): boolean {
+  let current: unknown = error;
+  for (let depth = 0; depth < 4 && current instanceof Error; depth++) {
+    if ("error" in current && current.error === "access_denied") return true;
+    current = current.cause;
+  }
+  return false;
+}
+
 function signInFailure(error: unknown): SignInError {
   if (error instanceof SignInError) return error;
   if (error instanceof IssuerNotAuthorizedError) return new SignInError("issuer-not-authorized");
@@ -185,6 +200,7 @@ function signInFailure(error: unknown): SignInError {
     ["AbortError", "CodeRequestCancelledError", "UserCancelledError"].includes(error.name)
   )
     return new SignInError("cancelled");
+  if (refusedAtProvider(error)) return new SignInError("cancelled");
   recordSignInDiagnostic(error);
   return new SignInError("failed");
 }
@@ -385,7 +401,8 @@ export class SolidBackend implements SessionBackend {
     this.#options = options;
     this.#native = (options.isNativeApp ?? isNativeApp)();
     const transport = options.publicFetch ?? pristineFetch;
-    this.#publicFetch = (input, init) => transport(input, { ...init, credentials: "omit" });
+    this.#publicFetch = (input, init) =>
+      transport(input, { ...revalidated(input, init), credentials: "omit" });
   }
 
   #epoch(webId: string): number {
@@ -437,6 +454,10 @@ export class SolidBackend implements SessionBackend {
     };
     this.#tokens = watched;
     return watched;
+  }
+
+  locked(account: SuiteAccount): boolean {
+    return this.#locked.has(account.webId);
   }
 
   /** A copy of the WebID's read-failure counts. */
@@ -764,7 +785,8 @@ export class SolidBackend implements SessionBackend {
       if (read === null) return;
       const agent = read ?? (await this.#agent(account.webId));
       try {
-        account.name = agent.name?.trim() || account.name;
+        // Not `agent.name`: without a name in the profile it is the end of the WebID ("card").
+        account.name = agent.vcardFn?.trim() || agent.foafName?.trim() || account.name;
       } catch {
         /* Malformed display metadata cannot undo verified authentication. */
       }
@@ -845,7 +867,7 @@ export class SolidBackend implements SessionBackend {
       webId,
       issuer: identity.issuer,
       storageUrl,
-      name: webId,
+      name: accountNameFromAddress(webId, storageUrl),
     };
     await this.#profile(account, early);
     // A sign-out, expiry or replacement while display metadata loaded wins.
@@ -1171,8 +1193,20 @@ export class SolidBackend implements SessionBackend {
       // A provider address could not know its account in advance, so an account that was live
       // when the attempt began was exempt above. If the login landed in an account whose unlock
       // the user refused during this attempt, that refusal still wins: the sign-in reports it
-      // instead of surfacing a session over the grant the user just declined to unlock.
-      if (target.kind === "issuer" && identity.webId) refused(identity.webId);
+      // instead of surfacing a session over the grant the user just declined to unlock. The new
+      // grant is stored by then and took the old one's place, so it is removed too: left behind,
+      // the next start would open the account by itself.
+      if (target.kind === "issuer" && identity.webId) {
+        const { webId, grantId } = identity;
+        try {
+          refused(webId);
+        } catch (refusal) {
+          this.#drop(webId);
+          this.#ended.set(webId, grantId);
+          this.#removeDiscarded({ ...identity, webId });
+          throw refusal;
+        }
+      }
       const epoch = this.#epoch(identity.webId ?? "");
       // Cancelling still reaches the question which storage to use. After it, display metadata
       // is best effort and cannot abandon an already committed session.
@@ -1380,7 +1414,7 @@ export class SolidBackend implements SessionBackend {
       }
       let response: Response;
       try {
-        response = await transport(input, init);
+        response = await transport(input, revalidated(input, init));
       } catch (error) {
         // A scoped handle is bound to its core's session epoch; make a fresh one next time.
         if (transport === scoped) scoped = undefined;
