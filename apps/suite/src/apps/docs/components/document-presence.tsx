@@ -59,10 +59,7 @@ function remoteCursors(awareness: Awareness) {
   awareness.on("change", moved);
   const plugin = yCursorPlugin(awareness, {
     awarenessStateFilter: (_, id, state) =>
-      id !== awareness.clientID &&
-      !!livePerson(state?.user) &&
-      (state.user.color == null || typeof state.user.color === "string") &&
-      !!liveCursor(state?.cursor),
+      id !== awareness.clientID && !!livePerson(state?.user) && !!liveCursor(state?.cursor),
     cursorBuilder: (user, id) => {
       const element = document.createElement("span");
       const label = document.createElement("span");

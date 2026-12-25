@@ -89,12 +89,11 @@ export function tidySigns(node: JSONContent): JSONContent {
 }
 /** The same words for somewhere that shows no notes. */
 export function withoutSigns(node: JSONContent): JSONContent {
-  if (!node.content) return node;
+  const tidied = tidySigns(node);
+  if (!tidied.content) return tidied;
   return {
-    ...node,
-    content: tidySigns(node)
-      .content?.filter((child) => !jsonFootnote(child))
-      .map(withoutSigns),
+    ...tidied,
+    content: tidied.content.filter((child) => !jsonFootnote(child)).map(withoutSigns),
   };
 }
 /** The name of the note whose sign this is, in a document that has been tidied. */

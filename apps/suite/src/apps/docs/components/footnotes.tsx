@@ -78,7 +78,7 @@ function LiveNote({
   latest.current = { keys, active };
   useLayoutEffect(() => {
     const back = () => goToSign(main, id);
-    const made = new Editor({
+    const made: Editor = new Editor({
       element: host.current as HTMLDivElement,
       extensions: [
         ...noteExtensions,
@@ -370,7 +370,8 @@ export function FootnoteToolbar({
       aria-label="Footnote formatting"
       onFocusCapture={(event) => {
         const buttons = [...event.currentTarget.querySelectorAll("button")];
-        setCurrent(Math.max(0, buttons.indexOf(event.target as HTMLButtonElement)));
+        if (event.target instanceof HTMLButtonElement)
+          setCurrent(Math.max(0, buttons.indexOf(event.target)));
       }}
       onKeyDown={(event) => {
         const buttons = [...event.currentTarget.querySelectorAll("button")];

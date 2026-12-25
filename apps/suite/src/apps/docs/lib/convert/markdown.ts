@@ -1534,7 +1534,9 @@ export function exportMarkdown(json: JSONContent, dropHighlights = false): strin
       return {
         ...node,
         text: `${SIGN}${name}${numbers.get(id)}END${SIGN}`,
-        marks: node.marks?.filter(({ type }) => type !== "link"),
+        marks: (node.marks as NonNullable<JSONContent["marks"]>).filter(
+          ({ type }) => type !== "link",
+        ),
       };
     return node.content ? { ...node, content: node.content.map(placed) } : node;
   };

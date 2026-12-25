@@ -164,6 +164,7 @@ it("shows one plain, bounded name and announces only arrivals and departures", (
     { webId: "javascript:void(0)", name: "Who" },
     { webId: "https://user:password@example.org/", name: "Who" },
     { webId: "https://example.org/", name: "  " },
+    { webId: "https://example.org/", name: "Valid", color: { red: true } },
   ])
     expect(livePerson(invalid)).toBeUndefined();
   const webId = "https://example.org/#me";

@@ -254,7 +254,7 @@ export function takeFootnotes(root: Element | DocumentFragment): Map<string, str
       note.innerHTML
         .replace(/^((?:\s*<(?:p|span)\b[^>]*>)*)(?:\s|&nbsp;)+/, "$1")
         .replace(/(?:\s|&nbsp;)+((?:<\/(?:p|span)>\s*)*)$/, "$1")
-        .replace(/(?<=.)<p[^>]*><\/p>$/s, ""),
+        .replace(/(?<=[\s\S])<p[^>]*><\/p>$/, ""),
     );
     let empty = note;
     while (

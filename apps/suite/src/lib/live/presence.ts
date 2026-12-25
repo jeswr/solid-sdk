@@ -41,6 +41,8 @@ export function openPresence(
 /** A self-reported label, never evidence of identity or permission. Never fetch this address. */
 export function livePerson(user: unknown): { id: string; name: string } | undefined {
   if (!user || typeof user !== "object" || !("webId" in user) || !("name" in user)) return;
+  // The cursor plug-in also reads the optional colour before calling the app's builder.
+  if ("color" in user && user.color != null && typeof user.color !== "string") return;
   const { webId, name } = user;
   if (typeof webId !== "string" || webId.length > 2048 || typeof name !== "string") return;
   try {
