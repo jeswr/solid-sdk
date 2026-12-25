@@ -2,6 +2,7 @@
 // What people do most with their photos, on a real server: several are uploaded, found again after
 // a reload in the same order, put in an album, deleted and brought back.
 import type { Page } from "@playwright/test";
+import { tinyVideo } from "../photos/video";
 import { markKnownGap } from "./known-gaps";
 import { expect, settled, test } from "./people";
 
@@ -112,4 +113,45 @@ test("Photos crops a photo and keeps the copy beside the original", async ({ pag
   await photo(page, "birch \\(edited\\).png").click();
   await page.getByRole("button", { name: "Show information", exact: true }).click();
   await expect(page.getByText(/^64 × 64 · /)).toBeVisible();
+});
+
+test("Photos plays a long video before it is read to its end", async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.goto("/photos");
+  await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
+  await page.getByRole("button", { name: "Upload", exact: true }).first().click();
+  await page
+    .getByRole("menuitemcheckbox", { name: "Remove location from uploads", exact: true })
+    .click();
+  await page.keyboard.press("Escape");
+  const size = 24 * 2 ** 20;
+  await page.getByLabel("Upload photos and videos", { exact: true }).setInputFiles({
+    name: "Long walk.webm",
+    mimeType: "video/webm",
+    buffer: tinyVideo(size),
+  });
+  const tile = page.getByRole("link", { name: /^Open Long walk\.webm, video/ });
+  await expect(tile).toBeVisible({ timeout: 90_000 });
+  await settled(page);
+  await page.goto("/photos");
+  const parts: number[] = [];
+  page.on("response", (response) => {
+    if (response.status() === 206 && !new URL(response.url()).pathname.startsWith("/media-part/"))
+      parts.push(Number(response.headers()["content-length"] ?? 0));
+  });
+  await tile.click({ timeout: 45_000 });
+  const video = page.getByRole("dialog", { name: "Long walk.webm", exact: true }).locator("video");
+  await expect(video).toHaveAttribute("src", /^\/media-part\//, { timeout: 30_000 });
+  await expect
+    .poll(() => video.evaluate((node: HTMLVideoElement) => node.readyState), { timeout: 30_000 })
+    .toBeGreaterThanOrEqual(2);
+  expect(parts.length).toBeGreaterThan(0);
+  expect(parts.reduce((sum, part) => sum + part, 0)).toBeLessThan(size / 2);
+  await video.evaluate((node: HTMLVideoElement) => {
+    node.muted = true;
+    return node.play();
+  });
+  await expect
+    .poll(() => video.evaluate((node: HTMLVideoElement) => node.ended), { timeout: 60_000 })
+    .toBe(true);
 });

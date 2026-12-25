@@ -10,12 +10,14 @@
  * SECURITY: it never caches storage. It handles same-origin GETs only, never a request that
  * carries `Authorization` or `DPoP`, never a cross-origin or opaque response, and nothing but
  * the suite's own HTML pages and `/_next/static/` assets. The one POST it answers is a link from a
- * phone's share sheet, which it hands to Bookmarks without the network (see `shared`). Caching signed-in storage reads
+ * phone's share sheet, which it hands to Bookmarks without the network (see `shared`). A part of a
+ * video is asked of the page that plays it, which reads it as the person (see `mediaPart`): the
+ * worker is told neither the video's address nor any credentials, and keeps nothing. Caching signed-in storage reads
  * needs the solid-offline per-account design and is out of scope here.
  *
  * `installServiceWorker` is serialised with `Function.prototype.toString`, so it must stay
  * self-contained: it may use only its parameters and worker globals (`URL`, `URLSearchParams`,
- * `Response`, `Request`, `Promise`, `Set`), never module-level values.
+ * `Response`, `Request`, `Promise`, `Set`, `MessageChannel`, `setTimeout`), never module-level values.
  */
 
 /**
@@ -57,12 +59,16 @@ export const PAGES_LIMIT = 30;
 export const REMEMBER_PAGE = "remember-page";
 /** Sign-out or account change: the worker discards remembered pages and in-flight writes. */
 export const FORGET_PAGES = "forget-pages";
+/** A player asks this address, with an id only its own page knows, for a part of a video. */
+export const MEDIA_PART_PATH = "/media-part/";
+export const MEDIA_PART = "media-part";
 
 interface ExtendableEventLike {
   waitUntil(promise: Promise<unknown>): void;
 }
 interface FetchEventLike extends ExtendableEventLike {
   request: Request;
+  clientId?: string;
   preloadResponse?: Promise<Response | undefined>;
   respondWith(response: Promise<Response>): void;
 }
@@ -83,7 +89,12 @@ export interface WorkerScope {
     keys(): Promise<string[]>;
     delete(name: string): Promise<boolean>;
   };
-  clients: { claim(): Promise<void> };
+  clients: {
+    claim(): Promise<void>;
+    get(
+      id: string,
+    ): Promise<{ postMessage(message: unknown, ports: MessagePort[]): void } | undefined>;
+  };
   registration?: { navigationPreload?: { enable(): Promise<void> } };
   skipWaiting(): Promise<void>;
   fetch(request: Request | string): Promise<Response>;
@@ -235,6 +246,43 @@ export function installServiceWorker(
     const hash = given.toString();
     return Response.redirect(absolute(`/bookmarks${hash ? `#${hash}` : ""}`), 303);
   }
+  /**
+   * A part of a video, from the page that shows it and from no other. Only ever a video, so that
+   * nothing from a pod can be opened as a page of the suite.
+   */
+  async function mediaPart(event: FetchEventLike, id: string): Promise<Response> {
+    const none = (status: number) =>
+      new Response(null, { status, headers: { "cache-control": "no-store" } });
+    const asked = /^bytes=(\d{1,15})-/.exec(event.request.headers.get("range") ?? "");
+    const page = asked && event.clientId ? await sw.clients.get(event.clientId) : undefined;
+    if (!asked || !page) return none(404);
+    const start = Number(asked[1]);
+    const { port1, port2 } = new MessageChannel();
+    const given = await new Promise<unknown>((resolve) => {
+      const late = setTimeout(() => resolve(null), 30_000);
+      port1.onmessage = ({ data }) => {
+        clearTimeout(late);
+        resolve(data);
+      };
+      page.postMessage({ type: "media-part", id, start }, [port2]);
+    });
+    port1.close();
+    const { body, size, type } = (given ?? {}) as Record<string, unknown>;
+    if (!(body instanceof ArrayBuffer) || !body.byteLength || typeof type !== "string")
+      return none(504);
+    if (!/^video\/[\w.+-]+$/.test(type)) return none(504);
+    return new Response(body, {
+      status: 206,
+      headers: {
+        "accept-ranges": "bytes",
+        "cache-control": "no-store",
+        "content-length": String(body.byteLength),
+        "content-range": `bytes ${start}-${start + body.byteLength - 1}/${size}`,
+        "content-type": type,
+        "x-content-type-options": "nosniff",
+      },
+    });
+  }
   async function remember(path: string): Promise<void> {
     const gen = generation;
     if (!(await storePages(pagesName, [path], gen))[0]) return;
@@ -343,6 +391,8 @@ export function installServiceWorker(
     const url = new URL(request.url);
     if (url.origin !== origin) return;
     if (url.pathname.startsWith("/_next/static/")) return event.respondWith(asset(event));
+    if (url.pathname.startsWith("/media-part/") && request.destination === "video")
+      return event.respondWith(mediaPart(event, url.pathname.slice("/media-part/".length)));
     // Network-first even when the browser has not detected a lost connection.
     if (request.mode === "navigate") event.respondWith(navigate(event, url.pathname));
   });

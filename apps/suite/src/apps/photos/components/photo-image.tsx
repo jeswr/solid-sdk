@@ -7,11 +7,12 @@ import { mediaBlobUrl } from "@jeswr/suite-ui/blob-url";
 import { ImageOff } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { mediaCache } from "../lib/browser/media-cache";
+import { canStream, openVideo, type VideoStream } from "../lib/browser/video-stream";
 import { useMediaSource } from "./media-source";
 
 /**
- * Videos larger than this are not buffered for playback unless the person asks (sst-cs81 F5):
- * playback still reads the whole file into memory, so a very large one could exhaust it.
+ * Where a video can't be played while it loads, one larger than this is not read unless the person
+ * asks (sst-cs81 F5): the whole file is then held in memory, so a very large one could exhaust it.
  */
 export const VIDEO_PLAYBACK_LIMIT = 512 * 2 ** 20;
 
@@ -75,7 +76,10 @@ export function usePhotoUrl(url: string | undefined) {
         : {};
   return { ...loaded, retry: () => setAttempt((value) => value + 1) };
 }
-/** A video from the pod. It is read whole, so it is kept only while it is on the screen. */
+/**
+ * A video from the pod, kept only while it is on the screen. A long one plays while it loads,
+ * where the browser and the pod can do that; otherwise it is read whole first.
+ */
 export function useVideoUrl(url: string | undefined) {
   const source = useMediaSource();
   const [state, setState] = useState<{
@@ -83,12 +87,15 @@ export function useVideoUrl(url: string | undefined) {
     url?: string;
     size?: number;
     error?: boolean;
+    /** Set while it plays part by part. */
+    stream?: VideoStream;
     /** The video is over the playback limit and was not loaded; `size` is set when declared. */
     tooLarge?: boolean;
   }>();
   const [attempt, setAttempt] = useState(0);
   const [unlimited, setUnlimited] = useState(false);
-  const key = `${attempt}:${unlimited}:${url}`;
+  const [whole, setWhole] = useState(false);
+  const key = `${attempt}:${unlimited}:${whole}:${url}`;
   useEffect(() => {
     // Model values are already http(s)-only; never fetch anything else for a <video>.
     if (!url || !/^https?:\/\//i.test(url)) return;
@@ -97,8 +104,21 @@ export function useVideoUrl(url: string | undefined) {
     const controller = new AbortController();
     const fetch = createPodScopedFetch(source.storageUrl, { fetch: source.fetch });
     const limit = unlimited ? undefined : VIDEO_PLAYBACK_LIMIT;
-    void fetch(url, { signal: controller.signal })
-      .then(async (response) => {
+    const { signal } = controller;
+    const ready = (blob: Blob) => {
+      objectUrl = mediaBlobUrl(blob);
+      setState({ key, url: objectUrl, size: blob.size });
+    };
+    const opened = canStream() && !whole ? openVideo(fetch, url, signal) : Promise.resolve();
+    void opened
+      .then(async (video) => {
+        if (!live) return;
+        if (video && "broken" in video) {
+          setState({ key, url: video.url, size: video.size, stream: video });
+          return;
+        }
+        if (video instanceof Blob) return ready(video);
+        const response = video ?? (await fetch(url, { signal }));
         if (!response.ok) throw new Error("Media unavailable");
         const declared = Number(response.headers.get("content-length"));
         if (limit !== undefined && declared > limit) {
@@ -113,8 +133,7 @@ export function useVideoUrl(url: string | undefined) {
         }
         if (!blob.type.startsWith("video/")) throw new Error("Unexpected media type");
         if (!live) return;
-        objectUrl = mediaBlobUrl(blob);
-        setState({ key, url: objectUrl, size: blob.size });
+        ready(blob);
       })
       .catch(() => {
         if (live) setState({ key, error: true });
@@ -124,10 +143,12 @@ export function useVideoUrl(url: string | undefined) {
       controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [url, source, key, unlimited]);
+  }, [url, source, key, unlimited, whole]);
   return {
     ...(state?.key === key ? state : {}),
     retry: () => setAttempt((value) => value + 1),
+    /** Read the file whole after all: playing it part by part didn't work. */
+    readWhole: () => setWhole(true),
     /** Load a video over the playback limit anyway, at the person's request. */
     loadAnyway: () => setUnlimited(true),
   };

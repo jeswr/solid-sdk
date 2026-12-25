@@ -1,10 +1,13 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button, ErrorState, formatBytes } from "@jeswr/suite-ui";
 import { useEffect, useRef, useState } from "react";
 import type { LibraryPhoto } from "../lib/data/library";
+import { downloadPhoto } from "./download";
+import { useMediaSource } from "./media-source";
 import { usePhotoUrl, useVideoUrl, VIDEO_PLAYBACK_LIMIT } from "./photo-image";
 
 export function VideoPlayer({
@@ -20,25 +23,33 @@ export function VideoPlayer({
   onUnplayable?: () => void;
 }) {
   const media = useVideoUrl(photo.contentUrl);
+  const source = useMediaSource();
   const poster = usePhotoUrl(photo.thumbnailUrl);
   const video = useRef<HTMLVideoElement>(null);
   const [failed, setFailed] = useState<"decode" | "unreachable">();
   const [metadataTimedOut, setMetadataTimedOut] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  /** Where to go on after a part of a long video couldn't be read. */
+  const resume = useRef(0);
+  const streamed = Boolean(media.stream);
+  useEffect(() => {
+    if (!media.url || failed || loaded) return;
+    const timer = setTimeout(
+      () => {
+        // A file that is here says at once whether it plays; one that is on its way may not.
+        setMetadataTimedOut(!streamed);
+        setFailed(streamed ? "unreachable" : "decode");
+      },
+      streamed ? 45_000 : 15_000,
+    );
+    return () => clearTimeout(timer);
+  }, [media.url, loaded, failed, streamed]);
+  // Only leaving it stops a video: one that was started before its length was known plays on.
   useEffect(() => {
     if (!media.url || failed) return;
     const node = video.current;
-    const timer = loaded
-      ? undefined
-      : setTimeout(() => {
-          setMetadataTimedOut(true);
-          setFailed("decode");
-        }, 15000);
-    return () => {
-      clearTimeout(timer);
-      node?.pause();
-    };
-  }, [media.url, loaded, failed]);
+    return () => node?.pause();
+  }, [media.url, failed]);
   // A slideshow that starts on a video already on the screen starts the video too.
   useEffect(() => {
     if (autoPlay && media.url) void video.current?.play()?.catch(() => {});
@@ -55,9 +66,15 @@ export function VideoPlayer({
         {failed === "decode" ? (
           <div role="alert">
             <p>This browser can't play this video.</p>
-            <a href={media.url} download={photo.name}>
-              Download video
-            </a>
+            {streamed ? (
+              <Button variant="outline" onClick={() => void downloadPhoto(source, photo)}>
+                Download video
+              </Button>
+            ) : (
+              <a href={media.url} download={photo.name}>
+                Download video
+              </a>
+            )}
             {metadataTimedOut && (
               <Button
                 variant="outline"
@@ -89,7 +106,7 @@ export function VideoPlayer({
               retry: () => {
                 setFailed(undefined);
                 setLoaded(false);
-                if (!media.url) media.retry();
+                if (streamed || !media.url) media.retry();
               },
             }}
           />
@@ -105,9 +122,18 @@ export function VideoPlayer({
             autoPlay={autoPlay}
             onEnded={onEnded}
             preload="metadata"
-            onLoadedMetadata={() => setLoaded(true)}
+            onLoadedMetadata={(event) => {
+              setLoaded(true);
+              if (resume.current) event.currentTarget.currentTime = resume.current;
+              resume.current = 0;
+            }}
             onError={(event) => {
               const code = event.currentTarget.error?.code;
+              if (media.stream?.broken()) {
+                if (!loaded) return media.readWhole();
+                resume.current = event.currentTarget.currentTime;
+                return setFailed("unreachable");
+              }
               setFailed(code === 3 || code === 4 ? "decode" : "unreachable");
             }}
           />

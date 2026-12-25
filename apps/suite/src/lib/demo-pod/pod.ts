@@ -443,7 +443,19 @@ export function createDemoPod(options: DemoPodOptions): DemoPod {
       if (known?.includes("*") || known?.includes(resource.etag)) return respond(304, headers);
       const asset = assetOf(resource.body);
       if (asset) return respond(200, headers, head ? undefined : assetStream(asset));
-      return respond(200, headers, head ? undefined : new Uint8Array(resource.body));
+      const body = new Uint8Array(resource.body);
+      const part = head ? null : /^bytes=(\d+)-(\d*)$/.exec(given.get("range") ?? "");
+      if (part && Number(part[1]) < body.length) {
+        const start = Number(part[1]);
+        const some = body.slice(start, part[2] ? Number(part[2]) + 1 : undefined);
+        const range = `bytes ${start}-${start + some.length - 1}/${body.length}`;
+        return respond(
+          206,
+          { ...headers, "content-length": String(some.length), "content-range": range },
+          some,
+        );
+      }
+      return respond(200, headers, head ? undefined : body);
     }
     if (containers.has(url)) {
       const meta = containers.get(url) as { modified: number };
