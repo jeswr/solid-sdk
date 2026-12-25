@@ -1,7 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 //
 // A workout as Apple Health exports it. What it needs besides its own attributes is in the
-// elements directly inside it, so it is only complete once its element ends.
+// elements inside it, so it is only complete once its element ends.
 import { convertUnit, type HealthUnit } from "../units";
 import { parseAppleDate } from "./apple-health.js";
 import type { ActivityType } from "./model.js";
@@ -18,6 +19,8 @@ export interface AppleWorkout {
   distance: number | undefined;
   /** Active energy, in kilocalories. */
   calories: number | undefined;
+  /** File references in export order. Neither these nor the energy affect identity. */
+  routes: string[];
   source: string;
 }
 export type AppleAttributes = Readonly<Record<string, string | undefined>>;
@@ -141,6 +144,7 @@ function caloriesOf(
 export function appleWorkout(
   attributes: AppleAttributes,
   statistics: readonly AppleAttributes[],
+  routes: string[] = [],
 ): AppleWorkout {
   const type = attributes.workoutActivityType ?? "";
   const start = parseAppleDate(attributes.startDate ?? "");
@@ -163,6 +167,7 @@ export function appleWorkout(
     end,
     distance: distanceOf(attributes, statistics, kind.activity),
     calories: caloriesOf(attributes, statistics),
+    routes,
     source,
   };
 }

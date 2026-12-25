@@ -82,6 +82,31 @@ const EXPORT = `<HealthData>${READING}${element(
 async function* chunks(xml: string, size = 40) {
   for (let i = 0; i < xml.length; i += size) yield xml.slice(i, i + size);
 }
+it("keeps only a workout's own direct route references in file order, outside its identity", async () => {
+  const paths = [
+    '<FileReference path="/not-a-route.gpx"/>',
+    '<WorkoutActivity><WorkoutRoute><FileReference path="/part.gpx"/></WorkoutRoute></WorkoutActivity>',
+    '<WorkoutRoute><Other><FileReference path="/nested.gpx"/></Other><FileReference path="/workout-routes/one.gpx"/></WorkoutRoute>',
+    '<Other><FileReference path="/another.gpx"/></Other>',
+    '<WorkoutRoute><FileReference path="workout-routes/two.gpx"/><FileReference/></WorkoutRoute>',
+  ].join("");
+  const xml = `<HealthData>${element("Workout", RUN, paths)}${element("Workout", RUN)}</HealthData>`;
+  const read: AppleWorkout[] = [];
+  await Array.fromAsync(
+    importAppleHealth(
+      chunks(xml, 3),
+      () => "",
+      (workout) => {
+        if (workout) read.push(workout);
+      },
+    ),
+  );
+  expect(read.map((item) => item.routes)).toEqual([
+    ["/workout-routes/one.gpx", "/workout-routes/two.gpx", ""],
+    [],
+  ]);
+  expect(read[0]?.identity).toBe(read[1]?.identity);
+});
 function setup(
   answer: (url: string, method: string) => "refuse" | "lose" | undefined = () => undefined,
 ) {
@@ -470,6 +495,7 @@ it("keeps what it may have saved when the answer is lost, and says what was", as
 const many = (count: number): AppleWorkout[] =>
   Array.from({ length: count }, (_, index) => ({
     identity: `n${index}`,
+    routes: [],
     activity: "Run",
     name: undefined,
     start: new Date(Date.UTC(2026, 0, 1) + index * 60_000),

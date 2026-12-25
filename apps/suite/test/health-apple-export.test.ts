@@ -1,7 +1,13 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { zipSync } from "fflate";
 import { expect, it } from "vitest";
-import { ExportFileError, exportChunks } from "../src/apps/health/lib/browser/apple-export";
+import {
+  ExportFileError,
+  exportChunks,
+  openAppleExport,
+} from "../src/apps/health/lib/browser/apple-export";
+import { MAX_HEALTH_BODY_BYTES } from "../src/apps/health/lib/model";
 
 const text = (value: string) => new TextEncoder().encode(value);
 const XML = `<HealthData>${"<Record/>".repeat(200_000)}é</HealthData>`;
@@ -33,6 +39,85 @@ function altered(find: number, at: number, value: number, size: 2 | 4 = 4) {
 const END = 0x06054b50;
 const ENTRY = 0x02014b50;
 const FILE = 0x04034b50;
+
+const GPX = '<gpx><trk><trkseg><trkpt lat="48" lon="1"/></trkseg></trk></gpx>';
+const routePath = "/workout-routes/run.gpx";
+const archive = (entries: Record<string, Uint8Array>, level: 0 | 6 = 6) =>
+  zipSync(
+    { "apple/export.xml": text("<HealthData/>"), ...entries },
+    { level },
+  ) as Uint8Array<ArrayBuffer>;
+const opened = (bytes: Uint8Array<ArrayBuffer>) => openAppleExport(new File([bytes], "export.zip"));
+const damage = (
+  bytes: Uint8Array<ArrayBuffer>,
+  signature: number,
+  offset: number,
+  value: number,
+  size: 2 | 4 = 4,
+) => {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let at = bytes.length - 4;
+  while (view.getUint32(at, true) !== signature) at--;
+  if (size === 4) view.setUint32(at + offset, value, true);
+  else view.setUint16(at + offset, value, true);
+  return bytes;
+};
+it.each([
+  0, 6,
+] as const)("lists lazy, repeatable route readers for safe, unique suffixes, compression %i", async (level) => {
+  const bytes = archive(
+    {
+      [`parent/apple${routePath}`]: text(GPX),
+      "workout-routes/résumé.GPX": text("accent"),
+      "workout-routes/extra/bad.gpx": text("x"),
+      "apple/../workout-routes/traversal.gpx": text("x"),
+      "apple/workout-routes/../bad.gpx": text("x"),
+      "apple/workout-routes/..\\other.gpx": text("x"),
+      "apple/workout-routes/..%2fbad.gpx": text("x"),
+      "apple/workout-routes/wrong.xml.gpx.txt": text("x"),
+      "apple/workout-routes/duplicate.gpx": text("a"),
+      "other/workout-routes/duplicate.gpx": text("b"),
+      "third/workout-routes/duplicate.gpx": text("c"),
+      "other/routes/missing.gpx": text("x"),
+    },
+    level,
+  );
+  const files = await opened(bytes);
+  expect([...(files.routes?.keys() ?? [])]).toEqual([routePath, "/workout-routes/résumé.GPX"]);
+  const route = files.routes?.get(routePath);
+  expect(route?.size).toBe(text(GPX).length);
+  expect(await route?.read()).toBe(GPX);
+  expect(await route?.read()).toBe(GPX);
+  expect(await files.routes?.get("/workout-routes/résumé.GPX")?.read()).toBe("accent");
+  expect((await Array.fromAsync(files.chunks())).join("")).toBe("<HealthData/>");
+  expect((await openAppleExport(new File(["<HealthData/>"], "export.xml"))).routes).toBeUndefined();
+});
+it.each([
+  [ENTRY, 24, 0xffffffff, 4],
+  [ENTRY, 20, 0xffffffff, 4],
+  [ENTRY, 42, 0xffffffff, 4],
+  [ENTRY, 16, 0, 4],
+  [ENTRY, 24, 3, 4],
+  [ENTRY, 10, 7, 2],
+  [ENTRY, 8, 1, 2],
+  [FILE, 0, 7, 4],
+  [FILE, 8, 7, 2],
+  [FILE, 30, 0, 2],
+  [FILE, 28, 65535, 2],
+] as const)("doesn't open a damaged or ZIP64 route until asked (%i, %i)", async (sig, offset, value, size) => {
+  const bytes = damage(archive({ [`apple${routePath}`]: text(GPX) }), sig, offset, value, size);
+  const files = await opened(bytes);
+  expect((await Array.fromAsync(files.chunks())).join("")).toBe("<HealthData/>");
+  await expect(files.routes?.get(routePath)?.read()).rejects.toThrow();
+});
+it("counts unpacked bytes even when a route claims to fit", async () => {
+  const bytes = archive({ [`apple${routePath}`]: new Uint8Array(MAX_HEALTH_BODY_BYTES + 1) });
+  const files = await opened(damage(bytes, ENTRY, 24, 10));
+  await expect(files.routes?.get(routePath)?.read()).rejects.toThrow("too large");
+});
+it("rejects a ZIP64 directory count", async () => {
+  await expect(opened(damage(archive({}), END, 10, 0xffff, 2))).rejects.toThrow("too large");
+});
 
 it("reads export.xml in bounded chunks", async () => {
   const chunks = await Array.fromAsync(exportChunks(new File([XML], "export.xml")));
