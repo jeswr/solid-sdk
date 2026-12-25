@@ -180,7 +180,7 @@ test("PDF document (.pdf) offers help and the print stylesheet hides the shell",
 
 test("Georgia 14pt red text persists across reload and downloads as native Word formatting", async ({
   page,
-}) => {
+}, info) => {
   await page.goto("/docs/new");
   const title = page.getByRole("textbox", { name: "Document title", exact: true });
   await title.fill("Styled document");
@@ -225,7 +225,9 @@ test("Georgia 14pt red text persists across reload and downloads as native Word 
   const run = body.locator("span").filter({ hasText: "Portable styled words" }).first();
   await expect(run).toHaveCSS("font-family", "Georgia, serif");
   await expect(run).toHaveCSS("font-size", "18.6667px");
-  await expect(run).toHaveCSS("color", `rgb${"("}192, 0, 0)`);
+  // On a dark page the same red is shown lighter; the file below must still hold the one chosen.
+  if (info.project.use.colorScheme !== "dark")
+    await expect(run).toHaveCSS("color", `rgb${"("}192, 0, 0)`);
   const result = await readDownload(page, "Microsoft Word (.docx)");
   const zip = await openArrayBuffer(Uint8Array.from(result.bytes).buffer);
   const xml = await zip.read("word/document.xml", "utf-8");

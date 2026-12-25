@@ -12,6 +12,7 @@ import {
   LanguagePicker,
   SIGNED_OUT_LOCALE_KEY,
   SIGNED_OUT_PICK_MS,
+  SkipLink,
   SuiteI18nProvider,
   useLanguageChoice,
 } from "../src/shell/i18n";
@@ -482,4 +483,25 @@ it("says which languages are only partly translated, in those languages", () => 
   expect(names).toContain("English");
   expect(names).toContain("Français (traduction partielle)");
   expect(names.filter((name) => name.includes("("))).toHaveLength(5);
+});
+
+it("the skip link moves the focus and keeps the address, where the page can take the focus", () => {
+  Element.prototype.scrollIntoView ??= () => {};
+  const page = (tabIndex?: number) => (
+    <PreferencesProvider>
+      <SuiteI18nProvider>
+        <SkipLink />
+        <main id="main-content" tabIndex={tabIndex} />
+      </SuiteI18nProvider>
+    </PreferencesProvider>
+  );
+  const { rerender } = render(page(-1));
+  const link = screen.getByRole("link", { name: "Skip to main content" });
+  expect(fireEvent.click(link)).toBe(false);
+  expect(screen.getByRole("main")).toBe(document.activeElement);
+  link.focus();
+  expect(fireEvent.click(link, { ctrlKey: true })).toBe(true);
+  expect(link).toBe(document.activeElement);
+  rerender(page());
+  expect(fireEvent.click(link)).toBe(true);
 });

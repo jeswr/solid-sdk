@@ -76,6 +76,13 @@ const packageOf = (target) => /^@jeswr\/[^/]+/.exec(target)?.[0];
 /** The demo pod and the drafts sign-out clears take a little from every app; its specs cover it. */
 const GATHERS = /^apps\/suite\/src\/lib\/(demo-pod|session\/app-draft-cleanup)/;
 
+/** Every spec, but for those with a Playwright config of their own, relative to apps/suite. */
+export const everySpec = (root = process.cwd()) =>
+  globSync("e2e/**/*.spec.ts", { cwd: join(root, SUITE) })
+    .map(slashes)
+    .filter((path) => !OTHER_CONFIGS.test(path))
+    .sort();
+
 /**
  * `{ all, specs }` for the changed paths, relative to the repository root. `specs` are paths
  * relative to apps/suite, of the areas the change touches; `all` says it reaches every spec.
@@ -88,10 +95,7 @@ export function browserSpecs(files, root = process.cwd()) {
       .map(({ name }) => name),
     "welcome",
   ];
-  const specs = globSync("e2e/**/*.spec.ts", { cwd: suite })
-    .map(slashes)
-    .filter((path) => !OTHER_CONFIGS.test(path))
-    .sort();
+  const specs = everySpec(root);
   const specImports = new Map(
     specs.map((spec) => {
       const from = `${SUITE}/${spec}`;
