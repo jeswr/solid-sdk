@@ -257,6 +257,12 @@ export function PhotoEditor({
   }
   const { left, top, right, bottom } = edit.crop;
   const percent = (part: number) => `${part * 100}%`;
+  const place = {
+    left: percent(left),
+    top: percent(top),
+    width: percent(right - left),
+    height: percent(bottom - top),
+  };
   const kept = `${Math.round((right - left) * 100)}% of the width and ${Math.round((bottom - top) * 100)}% of the height`;
   return (
     <Dialog open onOpenChange={(open) => !open && leave()}>
@@ -285,6 +291,9 @@ export function PhotoEditor({
                   aria-label={`${photo.name}, as edited`}
                   style={{ filter: lightFilter(edit.light) }}
                 />
+                <div className="pho-edit-dim" aria-hidden="true">
+                  <div style={place} />
+                </div>
                 {/* biome-ignore lint/a11y/useSemanticElements: a part of the picture that is moved about, not a form's group */}
                 <div
                   role="group"
@@ -292,12 +301,7 @@ export function PhotoEditor({
                   tabIndex={0}
                   aria-label={`Crop: ${kept}. Arrow keys move it.`}
                   className="pho-edit-crop"
-                  style={{
-                    left: percent(left),
-                    top: percent(top),
-                    width: percent(right - left),
-                    height: percent(bottom - top),
-                  }}
+                  style={place}
                   onPointerDown={(event) => drag(event)}
                   onKeyDown={(event) => event.target === event.currentTarget && nudge(event)}
                 >

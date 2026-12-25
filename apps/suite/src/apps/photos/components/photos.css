@@ -1038,16 +1038,19 @@
       transparent calc(66.66% + 1px)
     );
 }
-/* What is left out is dimmed; the frame around it clips that. */
-.pho-edit-frame {
-  clip-path: inset(-22px);
-}
-.pho-edit-crop::before {
-  content: "";
+/* What is left out is dimmed. */
+.pho-edit-dim {
   position: absolute;
   inset: 0;
+  overflow: hidden;
+}
+.pho-edit-dim > div {
+  position: absolute;
   box-shadow: 0 0 0 200vmax rgb(0 0 0 / 0.6);
-  pointer-events: none;
+}
+.pho-editor > header h2 {
+  margin: 0;
+  font-size: var(--text-base);
 }
 .pho-edit-crop > button {
   position: absolute;
@@ -1141,6 +1144,11 @@
 .pho-edit-shapes input:focus-visible + span {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
+}
+.pho-shared {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
 }
 .pho-edit-slide {
   display: grid;
