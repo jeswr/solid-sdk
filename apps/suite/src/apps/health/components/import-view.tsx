@@ -318,6 +318,8 @@ function AppleImport() {
   // Once it is done, what was left unticked is no part of it.
   const shown = (chosen: boolean) => chosen || phase !== "done";
   const ready = !!preview && (phase === "preview" || phase === "cancelled");
+  const sentRoutes =
+    saved.some((item) => item.routeDigest) || filled.some((item) => item.routeDigest);
   return (
     <section className="hlt-panel hlt-import-card">
       <div className="hlt-import-icon">
@@ -515,14 +517,25 @@ function AppleImport() {
             Retry preview
           </Button>
         )}
-      {saved.length + filled.length > 0 && ["done", "error", "cancelled"].includes(phase) && (
-        <Button variant="outline" disabled={undo === "undoing"} onClick={() => void undoWorkouts()}>
-          {undo === "undoing" ? "Undoing…" : "Undo the workouts"}
-        </Button>
+      {sentRoutes && !withRoutes && (ready || phase === "done") && (
+        <p>
+          An earlier attempt may have saved route files. Choose “Undo the workouts” to remove its
+          changes too.
+        </p>
       )}
+      {saved.length + filled.length > 0 &&
+        (ready || phase === "done" || phase === "error" || phase === "cancelled") && (
+          <Button
+            variant="outline"
+            disabled={undo === "undoing"}
+            onClick={() => void undoWorkouts()}
+          >
+            {undo === "undoing" ? "Undoing…" : "Undo the workouts"}
+          </Button>
+        )}
       {undo === "failed" && (
         <p role="alert">
-          Undo didn't finish. {withRoutes && "Some route files or links may remain. "}Check your
+          Undo didn't finish. {sentRoutes && "Some route files or links may remain. "}Check your
           connection and try again.
         </p>
       )}

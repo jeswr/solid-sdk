@@ -173,6 +173,40 @@ describe("linking Apple routes to their original workouts", () => {
       undoAppleWorkouts(store, [], [{ iri: "https://another.test/file#it", calories: 10 }]),
     ).rejects.toThrow("Not an Apple workout");
   });
+  it("undoes a new workout and the route a resumed import filled in on it together", async () => {
+    const { run, store, all, pod } = setup();
+    const added = (await run()).workouts.saved;
+    const filled = (await run(files())).workouts.filled;
+    expect(filled).toHaveLength(1);
+    expect(await undoAppleWorkouts(store, added, filled)).toBe(0);
+    expect(await all()).toEqual([]);
+    expect(pod.has(await expected())).toBe(false);
+  });
+  it("keeps a later attachment if the import being undone never supplied its route", async () => {
+    const { run, store, first, pod } = setup();
+    const added = (await run()).workouts.saved;
+    await run(files());
+    expect(await undoAppleWorkouts(store, added)).toBe(1);
+    expect((await first()).gpx).toBe(await expected());
+    expect(pod.has(await expected())).toBe(true);
+  });
+  it("retains the receipt of an already uploaded route if consent is withdrawn on a retry", async () => {
+    let refused = true;
+    const { run, store, all, pod } = setup(
+      (inner) => async (input, init) =>
+        refused && init?.method === "PUT" && String(input) === year
+          ? new Response(null, { status: 503 })
+          : inner(input, init),
+    );
+    const attempted = interrupted(await run(files()).catch((error) => error));
+    refused = false;
+    const added = (await run()).workouts.saved;
+    expect(added[0]?.gpx).toBeUndefined();
+    expect(pod.has(await expected())).toBe(true);
+    expect(await undoAppleWorkouts(store, added, attempted.saved)).toBe(0);
+    expect(pod.has(await expected())).toBe(false);
+    expect(await all()).toEqual([]);
+  });
   it("does not touch files without consent, then fills just the route and calories, once, and undoes both", async () => {
     const { run, store, first, putFiles, pod, fetch, calls } = setup();
     await run(undefined, [{ ...hike(), calories: undefined }]);

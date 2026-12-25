@@ -140,6 +140,40 @@ it("explains recovery and offers Undo if a route landed but the year's entry fai
   await unmount();
 });
 
+it("can take back a route file after retrying without routes", async () => {
+  let refuse = true;
+  let path = "";
+  const { show, pod, store } = await healthUi(
+    "https://apple-uncheck.test/",
+    (inner) => async (input, init) => {
+      if (init?.method === "PUT" && String(input).endsWith("route.gpx")) path = String(input);
+      if (refuse && init?.method === "PUT" && String(input).endsWith("apple-2026.ttl"))
+        return new Response(null, { status: 503 });
+      return inner(input, init);
+    },
+  );
+  const { host, unmount } = await show(h(ImportView));
+  await choose(await zipped());
+  await ready(BOTH);
+  await click(box("Import the routes"));
+  await click(control("Import 1 measurement, 3 workouts and 1 route"));
+  await says(host, "Route files may already be in your pod.");
+  expect(pod.has(path)).toBe(true);
+  refuse = false;
+  await click(control("Retry preview"));
+  await ready(BOTH);
+  expect(box("Import the routes").checked).toBe(false);
+  expect(host.textContent).toContain("An earlier attempt may have saved route files.");
+  await click(control(BOTH));
+  await says(host, "3 workouts saved.");
+  expect(host.textContent).toContain("An earlier attempt may have saved route files.");
+  await click(control("Undo the workouts"));
+  await says(host, "Removed the workouts from this import.");
+  expect(pod.has(path)).toBe(false);
+  expect(await store.loadWorkouts()).toHaveLength(0);
+  await unmount();
+});
+
 it("shows the workouts of an export, saves them or not, and undoes them", async () => {
   const { store, show } = await healthUi("https://apple-ui.test/");
   const { host, unmount } = await show(h(ImportView));

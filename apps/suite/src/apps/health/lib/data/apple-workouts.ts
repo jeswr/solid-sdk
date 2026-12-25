@@ -240,11 +240,15 @@ async function unlink(
   document: HealthDocument,
   change: SavedWorkout | WorkoutFill,
 ): Promise<"unchanged" | "removed" | "replaced"> {
-  const { iri, gpx, routeDigest } = change;
-  if (!gpx || !routeDigest) return "unchanged";
+  const { iri, routeDigest } = change;
+  if (!routeDigest) return "unchanged";
+  // A retry with routes off can save the summary without a link after an earlier
+  // attempt uploaded the file. The digest is still our receipt for that address.
+  const expected = ownRoute(store, iri).gpx;
+  const gpx = change.gpx ?? expected;
   const file = routeFields(document, iri);
   if (
-    gpx !== ownRoute(store, iri).gpx ||
+    gpx !== expected ||
     (file.specified && (file.gpx !== gpx || file.format !== "application/gpx+xml")) ||
     !(await removeMatchingRoute(store, { iri, gpx, routeDigest }))
   )
@@ -295,7 +299,10 @@ export async function undoAppleWorkouts(
         if (link === "removed") changed = true;
         let keep = link === "replaced";
         if (workout) {
-          if (now && !keep && same(now, workout)) taken.push(iri);
+          // An interrupted import can add a workout on its first try and fill in
+          // the route on the next. Only a link verified by unlink belongs to us.
+          const expected = link === "removed" ? { ...workout, gpx: now?.gpx } : workout;
+          if (now && !keep && same(now, expected)) taken.push(iri);
           else if (now || mentions(document, iri)) keep = true;
         } else if (!now) keep ||= mentions(document, iri);
         else if (fill?.calories !== undefined && now.calories !== undefined) {
