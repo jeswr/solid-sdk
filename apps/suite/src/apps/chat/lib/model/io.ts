@@ -81,6 +81,8 @@ export interface ChatDocument {
   acl?: string;
 }
 export type WriteCondition = { ifMatch: string } | { ifNoneMatch: "*" };
+/** For what only its owner writes and nobody misses: whatever is there gives way. */
+export const WHATEVER_IS_THERE = "whatever";
 export class ChatIoError extends Error {
   override name = "ChatIoError";
   constructor(
@@ -100,7 +102,10 @@ function scoped(fetch: typeof globalThis.fetch, base: string) {
     fetch(input, { ...init, cache: "no-store" });
   return createPodScopedFetch(base, { fetch: refuseRedirects(fresh), maxRedirects: 0 });
 }
-function conditions(condition: WriteCondition): Record<string, string> {
+function conditions(
+  condition: WriteCondition | typeof WHATEVER_IS_THERE,
+): Record<string, string> {
+  if (condition === WHATEVER_IS_THERE) return {};
   if ("ifMatch" in condition) return { "if-match": strongEtag(condition.ifMatch) };
   if (condition.ifNoneMatch !== "*") throw new ChatModelError("invalid-input");
   return { "if-none-match": "*" };
@@ -131,7 +136,7 @@ export async function saveChat(
   base: string,
   url: string,
   dataset: DatasetCore,
-  condition: WriteCondition,
+  condition: WriteCondition | typeof WHATEVER_IS_THERE,
 ): Promise<string | null> {
   const target = assertWithinPodScope(roomContainer(base), url);
   const headers = { "content-type": "text/turtle", ...conditions(condition) };
@@ -215,12 +220,12 @@ export async function loadMemberChat(
 export async function deleteChat(
   fetch: typeof globalThis.fetch,
   base: string,
-  { url, etag }: Pick<ChatDocument, "url" | "etag">,
+  { url, etag }: Pick<ChatDocument, "url" | "etag"> | { url: string; etag: typeof WHATEVER_IS_THERE },
 ): Promise<void> {
   const target = assertWithinPodScope(roomContainer(base), url);
   const response = await scoped(fetch, base)(target, {
     method: "DELETE",
-    headers: conditions({ ifMatch: strongEtag(etag) }),
+    headers: conditions(etag === WHATEVER_IS_THERE ? etag : { ifMatch: strongEtag(etag) }),
   });
   if (response.status !== 404 && response.status !== 410) checked(response);
 }

@@ -234,6 +234,22 @@ export function suggestShortcodes(typed: string, limit = 8): EmojiShortcode[] {
   return [...found.values()].slice(0, limit);
 }
 
+const TYPED_NAME = /(?:^|[\s([{"'])(:([a-z+-][a-z0-9_+-]{1,29}|\d{2,3}))$/iu;
+/**
+ * The name being typed after a colon that ends at `caret`, from its second letter on. A colon
+ * inside a word, a time or an address starts none, and nor does an emoticon.
+ */
+export function emojiQuery(
+  text: string,
+  caret: number,
+): { from: number; to: number; query: string } | undefined {
+  const [, typed, query] = TYPED_NAME.exec(text.slice(0, caret)) ?? [];
+  if (typed === undefined || query === undefined) return undefined;
+  // In the middle of a word it is not being typed.
+  if (/^[\p{L}\p{N}_:]/u.test(text.slice(caret))) return undefined;
+  return { from: caret - typed.length, to: caret, query };
+}
+
 const PICTOGRAPH = /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20e3/u;
 const EMOJI_ONLY = /^(?:\p{Extended_Pictographic}|\p{Emoji_Component}|\p{Emoji_Presentation})+$/u;
 // Digits, # and * are Emoji_Component but only form an emoji inside a keycap sequence.

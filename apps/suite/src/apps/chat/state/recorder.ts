@@ -18,6 +18,8 @@ const FORMATS = [
 ] as const;
 
 const format = () => FORMATS.find(([type]) => MediaRecorder.isTypeSupported(type));
+/** Without the codec: that is how the file is stored, and what it is played as. */
+const fileType = () => (format()?.[0] ?? "").split(";")[0] as string;
 /**
  * Whether this browser can record. The phone app declares no microphone permission, and iOS ends
  * an app that asks without one, so it never offers this.
@@ -226,6 +228,27 @@ export class VoiceRecorder {
     if (run.recorder && run.recorder.state !== "inactive") run.recorder.stop();
     this.silence(run);
   }
+  /**
+   * What was said so far, to listen to before it is sent. Nothing while it records, nor once this
+   * recording is over.
+   */
+  soFar = async (): Promise<Blob | undefined> => {
+    const { run } = this;
+    const { recorder } = run ?? {};
+    const { phase } = this.state;
+    if (!run || !recorder || (phase !== "paused" && phase !== "ended")) return undefined;
+    if (!run.whole)
+      await new Promise<void>((resolve) => {
+        const ended = recorder.state === "inactive";
+        // Up to a second of it is still with the browser. One that is ending hands that over itself.
+        recorder.addEventListener(ended ? "stop" : "dataavailable", () => resolve(), {
+          once: true,
+        });
+        if (!ended) recorder.requestData();
+      });
+    if (this.run !== run || !run.size) return undefined;
+    return new Blob(run.chunks, { type: fileType() });
+  };
   send = (): void => {
     const { run } = this;
     const { phase } = this.state;
@@ -260,17 +283,15 @@ export class VoiceRecorder {
     if (this.run) this.leave();
   };
   private deliver(run: Run) {
-    const [type, ending] = format() ?? ["", ""];
+    const ending = format()?.[1] ?? "";
     this.leave();
     if (!run.size) {
       this.problem("Nothing was recorded. Try again.");
       return;
     }
-    // Without the codec: that is how the file is stored, and what it is played as.
-    const file = new File(run.chunks, voiceFileName(run.started, ending), {
-      type: type.split(";")[0] as string,
-    });
-    this.recorded(file);
+    this.recorded(
+      new File(run.chunks, voiceFileName(run.started, ending), { type: fileType() }),
+    );
   }
   /** Stop listening, whatever the outcome. */
   private leave() {

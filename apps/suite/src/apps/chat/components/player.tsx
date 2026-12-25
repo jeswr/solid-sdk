@@ -60,6 +60,145 @@ const LENGTH_WAIT_MS = 3_000;
 
 const unavailable = (url: string) => `Couldn't load ${attachmentTitle(url)}. Try again.`;
 
+/** Where one is in a recording, and the way to another place in it. */
+function Position({
+  of,
+  at,
+  length,
+  onSeek,
+}: {
+  of: string;
+  at: number;
+  /** Undefined until it is known. */
+  length: number | undefined;
+  onSeek: (seconds: number) => void;
+}) {
+  const keys = (event: KeyboardEvent) => {
+    // The conversation uses the same keys to go from message to message.
+    if (/^(?:Arrow|Page|Home$|End$)/.test(event.key)) event.stopPropagation();
+    const step = (length ?? 0) > 60 ? 5 : 1;
+    const by = { ArrowLeft: -step, ArrowDown: -step, ArrowRight: step, ArrowUp: step }[event.key];
+    if (by === undefined) return;
+    event.preventDefault();
+    onSeek(at + by);
+  };
+  return (
+    <input
+      type="range"
+      min={0}
+      max={length ?? 1}
+      step="any"
+      value={length === undefined ? 0 : Math.min(at, length)}
+      disabled={length === undefined}
+      aria-label={`Position in ${of}`}
+      aria-valuetext={
+        length === undefined ? "Not played yet" : `${spokenLength(at)} of ${spokenLength(length)}`
+      }
+      onChange={(event) => onSeek(Number(event.target.value))}
+      onKeyDown={keys}
+    />
+  );
+}
+
+/**
+ * Listens to a recording that is not sent yet. It is asked for when Play is first pressed, and let
+ * go of when this goes away: going on with the recording adds to it.
+ */
+export function VoicePreview({
+  load,
+  length,
+}: {
+  load: () => Promise<Blob | undefined>;
+  /** In seconds. */
+  length: number;
+}) {
+  const [src, setSrc] = useState<string>();
+  const [on, setOn] = useState(false);
+  const [at, setAt] = useState(0);
+  const audio = useRef<HTMLAudioElement>(null);
+  const loading = useRef(false);
+  const here = useRef(true);
+  useQuietAtTheEnd(audio, src);
+  useEffect(() => {
+    here.current = true;
+    return () => void (here.current = false);
+  }, []);
+  useEffect(() => src && (() => URL.revokeObjectURL(src)), [src]);
+  const failed = () => {
+    setOn(false);
+    toast.error("Couldn't play it here. You can still send it.");
+  };
+  const play = () => {
+    const node = audio.current;
+    if (!node) return;
+    claim(node);
+    node.currentTime = at;
+    void Promise.resolve(node.play()).catch((error: unknown) => {
+      // Paused again before it started, or a phone that wants another tap: Play is still there.
+      if (!(error instanceof DOMException && /^(?:Abort|NotAllowed)Error$/.test(error.name)))
+        failed();
+    });
+  };
+  const toggle = async () => {
+    if (on) audio.current?.pause();
+    else if (src) play();
+    else if (!loading.current) {
+      loading.current = true;
+      const sound = await load();
+      loading.current = false;
+      if (!here.current) return;
+      if (sound) setSrc(URL.createObjectURL(sound));
+      else toast("Nothing was recorded yet.");
+    }
+  };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: it was asked for by pressing Play
+  useEffect(() => {
+    if (src) play();
+  }, [src]);
+  return (
+    // biome-ignore lint/a11y/useSemanticElements: a fieldset would be read as part of a form
+    <span className="chat-voice-preview" role="group" aria-label="Your recording">
+      <IconButton
+        label={on ? "Pause your recording" : "Play your recording"}
+        variant="ghost"
+        onClick={() => void toggle()}
+      >
+        {on ? <Pause size={18} aria-hidden="true" /> : <Play size={18} aria-hidden="true" />}
+      </IconButton>
+      <span className="chat-voice-track">
+        <Position
+          of="your recording"
+          at={at}
+          length={length}
+          onSeek={(seconds) => {
+            const to = Math.min(length, Math.max(0, seconds));
+            if (audio.current) audio.current.currentTime = to;
+            setAt(to);
+          }}
+        />
+      </span>
+      <span className="chat-voice-time">
+        {at > 0 ? `${clock(at)} / ${clock(length)}` : clock(length)}
+      </span>
+      {src && (
+        // biome-ignore lint/a11y/useMediaCaption: a person's own recording has no captions to give
+        <audio
+          ref={audio}
+          src={src}
+          preload="auto"
+          onTimeUpdate={(event) => setAt(Math.min(length, event.currentTarget.currentTime))}
+          onPlay={() => setOn(true)}
+          onPause={() => setOn(false)}
+          onEnded={() => {
+            setOn(false);
+            setAt(0);
+          }}
+        />
+      )}
+    </span>
+  );
+}
+
 /** A voice message or another sound, played inside the message. It is read when Play is pressed. */
 export function VoiceNote({ url }: { url: string }) {
   const [wanted, setWanted] = useState(false);
@@ -142,15 +281,6 @@ export function VoiceNote({ url }: { url: string }) {
     audio.current.currentTime = to;
     setAt(to);
   };
-  const keys = (event: KeyboardEvent) => {
-    // The conversation uses the same keys to go from message to message.
-    if (/^(?:Arrow|Page|Home$|End$)/.test(event.key)) event.stopPropagation();
-    const step = (length ?? 0) > 60 ? 5 : 1;
-    const by = { ArrowLeft: -step, ArrowDown: -step, ArrowRight: step, ArrowUp: step }[event.key];
-    if (by === undefined) return;
-    event.preventDefault();
-    seek(at + by);
-  };
   return (
     // biome-ignore lint/a11y/useSemanticElements: a fieldset would be read as part of a form
     <div className="chat-voice-note" role="group" aria-label={title}>
@@ -169,22 +299,7 @@ export function VoiceNote({ url }: { url: string }) {
       </IconButton>
       <span className="chat-voice-track">
         <span className="chat-voice-title">{title}</span>
-        <input
-          type="range"
-          min={0}
-          max={length ?? 1}
-          step="any"
-          value={length === undefined ? 0 : Math.min(at, length)}
-          disabled={length === undefined}
-          aria-label={`Position in ${title}`}
-          aria-valuetext={
-            length === undefined
-              ? "Not played yet"
-              : `${spokenLength(at)} of ${spokenLength(length)}`
-          }
-          onChange={(event) => seek(Number(event.target.value))}
-          onKeyDown={keys}
-        />
+        <Position of={title} at={at} length={length} onSeek={seek} />
       </span>
       <span className="chat-voice-time">
         {clock(at)}

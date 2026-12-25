@@ -224,3 +224,25 @@
 .chat-reaction-bar {
   display: contents;
 }
+/* Emoji suggested for a name being typed. */
+.chat-emoji-suggestions.suite-chip-picker {
+  width: min(18rem, 100%);
+  padding: var(--space-1);
+}
+.chat-emoji-suggestions.suite-chip-picker [role="option"] {
+  min-height: var(--space-8);
+  padding-block: var(--space-1);
+  color: inherit;
+  font: inherit;
+  font-size: var(--text-sm);
+}
+.chat-emoji-suggestions.suite-chip-picker [role="option"] > .chat-emoji-suggested {
+  flex: 0 0 1.5rem;
+  font-size: var(--text-lg);
+  text-align: center;
+}
+@media (pointer: coarse) {
+  .chat-emoji-suggestions.suite-chip-picker [role="option"] {
+    min-height: 44px;
+  }
+}

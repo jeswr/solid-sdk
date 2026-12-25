@@ -342,6 +342,17 @@
 .chat-voice-now > .chat-voice-time {
   font-size: var(--text-sm);
 }
+/* On a line of its own, so that why it paused can be read and the bar is long enough to use. */
+.chat-voice-preview {
+  display: flex;
+  flex: 1 0 100%;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.chat-voice-now:has(> .chat-voice-preview) {
+  row-gap: 0;
+}
 .chat-voice-level {
   position: relative;
   flex: 1;

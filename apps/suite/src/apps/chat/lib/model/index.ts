@@ -12,5 +12,6 @@ export * from "./rdf";
 export * from "./reactions";
 export * from "./rooms";
 export * from "./seen";
+export * from "./typing";
 export * from "./starred";
 export * from "./validation";
