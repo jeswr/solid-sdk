@@ -22,6 +22,7 @@ export function OpenWithAccount({
   url,
   kind,
   lasts = "session",
+  askAgain = [],
   open,
 }: {
   url: string | readonly string[];
@@ -29,6 +30,8 @@ export function OpenWithAccount({
   kind: string;
   /** How long it stands: until sign-out on this device, or only while this page stays open. */
   lasts?: "session" | "device" | "page";
+  /** With "device": the addresses that are not remembered. */
+  askAgain?: readonly string[];
   open: () => Promise<void>;
 }) {
   const addresses = typeof url === "string" ? [url] : url;
@@ -59,6 +62,7 @@ export function OpenWithAccount({
         {container && " and everything inside it"}.
         {lasts === "device" &&
           " This device remembers that until you sign out. You can take it back in Settings, under Account."}
+        {askAgain.length > 0 && ` You are asked again for ${askAgain.map(place).join(" and ")}.`}
         {lasts === "page" && " After that you are asked again."}
       </p>
       <ul>

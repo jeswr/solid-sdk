@@ -145,7 +145,10 @@ export function FormsProvider({ session, children }: { session: PodSession; chil
             entries: current.entries.filter(({ url }) => url !== form.url),
           }));
         };
-        const kept = await eraseExpired(opened, form, hide).catch(() => form);
+        const kept = await eraseExpired(opened, form, hide).catch(() =>
+          // Some of it may be gone: it stays out of sight, and is tried again another time.
+          hidden ? undefined : form,
+        );
         // What the person did here in the meantime is newer than a form that was only looked at.
         if (kept && (hidden || !kept.model.deleted)) put(kept);
       }

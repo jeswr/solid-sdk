@@ -30,6 +30,7 @@ export function OpenSharedLink({
   addresses,
   kind,
   keep,
+  pageOnly = [],
   onGranted,
 }: {
   grant: Grant;
@@ -37,13 +38,18 @@ export function OpenSharedLink({
   kind: string;
   /** Whose agreement it is, and to which item these addresses belong. */
   keep?: { session: PodSession; item: AskedItem };
+  /** Those of `addresses`, such as a folder, that are asked about again once this page closes. */
+  pageOnly?: readonly string[];
   onGranted: () => void;
 }) {
+  const kept = addresses.filter((address) => !pageOnly.includes(address));
+  const lasts = keep && (canKeep(keep.item, kept) ? "device" : "page");
   return (
     <OpenWithAccount
       url={addresses}
       kind={kind}
-      {...(keep && { lasts: canKeep(keep.item, addresses) ? "device" : "page" })}
+      {...(lasts && { lasts })}
+      askAgain={lasts === "device" ? pageOnly : []}
       open={async () => {
         // Every grant starts within the click that allows it.
         const results = await Promise.allSettled(
@@ -56,16 +62,18 @@ export function OpenSharedLink({
           for (const result of results) if (result.status === "fulfilled") result.value.revoke();
           throw refused.reason;
         }
-        if (keep?.session.mode === "solid")
-          keepAgreement(
-            keep.session,
-            keep.item,
-            new Map(
-              results.flatMap((result, index) =>
-                result.status === "fulfilled" ? [[addresses[index] as string, result.value]] : [],
-              ),
-            ),
+        if (keep?.session.mode === "solid") {
+          const granted = results.flatMap((result, index) =>
+            result.status === "fulfilled"
+              ? [[addresses[index] as string, result.value] as const]
+              : [],
           );
+          // Apart, as one that can't be kept would keep the others from being kept.
+          for (const part of [kept, pageOnly]) {
+            const allowed = new Map(granted.filter(([address]) => part.includes(address)));
+            if (allowed.size) keepAgreement(keep.session, keep.item, allowed);
+          }
+        }
         onGranted();
       }}
     />

@@ -41,12 +41,15 @@ export function holdUnsent(key: string, item: BookmarkItem): void {
   sending.add(item.id);
   store(key, [...stored(key).filter(({ id }) => id !== item.id), item]);
 }
-export function dropUnsent(key: string, id: string): void {
+/** Returns the one that was held, if there was one. */
+export function dropUnsent(key: string, id: string): BookmarkItem | undefined {
   sending.delete(id);
+  const held = stored(key);
   store(
     key,
-    stored(key).filter((item) => item.id !== id),
+    held.filter((item) => item.id !== id),
   );
+  return held.find((item) => item.id === id);
 }
 /** This page has given up on it: it is tried again when Bookmarks next opens. */
 export function releaseUnsent(id: string): void {

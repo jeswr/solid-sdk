@@ -238,6 +238,7 @@ export default function CommentsPanel({
           grant={grant}
           addresses={[commentsFolder(url)]}
           kind="presentation's comments"
+          keep={{ session, item: { url, kind: "presentation" } }}
           onGranted={onConsent}
         />
       ) : (

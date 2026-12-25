@@ -122,11 +122,14 @@ it("asks before a private presentation learns who the reader is", async () => {
     owner: "Alice Wilder",
   });
   await view.unmount();
-  // The comments are a folder, which is never kept on the device: the next page asks again.
+  // The next page's request is sent with the account, so a pod that says nothing lets them try an
+  // edit. The comments are a folder, which is never kept: their panel asks for it again.
   read.mockImplementation(readSilently);
   const next = await open();
-  expect(next.canWrite()).toBe("false");
-  expect(readAgreements(next.session)).toEqual([]);
+  expect(next.canWrite()).toBe("true");
+  expect(readAgreements(next.session)).toMatchObject([
+    { url, kind: "presentation", name: "Plan", addresses: [url] },
+  ]);
   await next.view.unmount();
   // Where the account could not be allowed this time, it is view only and the reader may ask again.
   grant.mockRejectedValueOnce(new TypeError("offline"));

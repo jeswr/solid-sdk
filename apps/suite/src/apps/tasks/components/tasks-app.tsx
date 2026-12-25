@@ -78,7 +78,9 @@ function TasksChrome({ children }: { children: ReactNode }) {
   // Navigating to a project may reopen one removed from Shared with me; a re-render on the
   // same route may not, so a project removed while it is showing stays removed.
   useEffect(() => {
-    if (projectUrl) tasks.cache.allowSharedProject(projectUrl);
+    if (!projectUrl) return;
+    tasks.cache.allowSharedProject(projectUrl);
+    return () => tasks.cache.leaveProject(projectUrl);
   }, [projectUrl, tasks.cache]);
   useEffect(() => {
     if (

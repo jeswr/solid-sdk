@@ -213,9 +213,13 @@ export function Library() {
     const [only] = snapshot.items.filter((item) => item.id === ids[0]);
     const toastId = crypto.randomUUID();
     // One still being saved must not be saved again by the next page.
-    if (session.status === "ready")
-      for (const id of ids) dropUnsent(unsentKey(session.session), id);
-    const undo = store.remove(ids, () => toast.dismiss(toastId), undoHovered);
+    const key = session.status === "ready" ? unsentKey(session.session) : "";
+    const unsent = ids.flatMap((id) => dropUnsent(key, id) ?? []);
+    const restore = store.remove(ids, () => toast.dismiss(toastId), undoHovered);
+    const undo = () => {
+      for (const item of unsent) holdUnsent(key, item);
+      restore();
+    };
     stopSelecting();
     const what = ids.length === 1 && only ? `'${bookmarkTitle(only.data)}'` : plural(ids.length);
     toast(`Deleted ${what}`, {

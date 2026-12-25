@@ -156,6 +156,7 @@ export function OpenDeck({
           <OpenSharedLink
             grant={grant}
             addresses={[url, commentsFolder(url)]}
+            pageOnly={[commentsFolder(url)]}
             kind="presentation"
             keep={keep}
             onGranted={agreed}
@@ -249,6 +250,7 @@ export function OpenDeck({
         <OpenSharedLink
           grant={grant}
           addresses={[url, commentsFolder(url)]}
+          pageOnly={[commentsFolder(url)]}
           kind="presentation"
           keep={keep}
           onGranted={agreed}

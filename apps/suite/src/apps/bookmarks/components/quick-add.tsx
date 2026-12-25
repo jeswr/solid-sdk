@@ -12,9 +12,6 @@ import { findSaved, guessTitle, parseQuickAdd, sharedLink } from "../lib/links";
 import { dropUnsent, holdUnsent, releaseUnsent, unsentKey, unsentLinks } from "../lib/unsent-links";
 import { useBookmarkSnapshot, useBookmarks } from "../state/bookmarks-context";
 
-/** A save that a reload cuts off fails too. By then the page has gone, and keeps the link. */
-const FAILED_FOR_GOOD_MS = 1000;
-
 /** Paste a link, press Enter. Anywhere on the page, pasting a link does the same. */
 export function QuickAdd({
   input,
@@ -40,12 +37,19 @@ export function QuickAdd({
   const latest = useRef(text);
   latest.current = text;
   const open = useRef(false);
+  /** The link that is back in the box. Its kept copy stays until the box is emptied or saved. */
+  const returned = useRef<string>(undefined);
   useEffect(() => {
     open.current = true;
     return () => {
       open.current = false;
+      if (returned.current) releaseUnsent(returned.current);
     };
   }, []);
+  const dropReturned = () => {
+    if (returned.current) dropUnsent(unsent, returned.current);
+    returned.current = undefined;
+  };
   const send = (item: BookmarkItem, raw: string, given: typeof details) => {
     holdUnsent(unsent, item);
     void store?.add([item]).then((ok) => {
@@ -60,7 +64,7 @@ export function QuickAdd({
       // The link goes back in the box unless something else is there, or the box has gone (another
       // app or account was opened). Then the kept copy is the only one, and stays for next time.
       if (latest.current || !open.current) return releaseUnsent(item.id);
-      setTimeout(() => dropUnsent(unsent, item.id), FAILED_FOR_GOOD_MS);
+      returned.current = item.id;
       latest.current = raw;
       setText(raw);
       setDetails(given);
@@ -106,6 +110,7 @@ export function QuickAdd({
     };
     // A link pasted on the page leaves a half-typed one alone.
     if (raw === text) {
+      dropReturned();
       setText("");
       setDetails(undefined);
     }

@@ -287,7 +287,7 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
   {
     prefix: SAVED_TRIPS_PREFIX,
     owns: byWebId,
-    shared: true,
+    shared: "storage",
     atSignOut: "delete",
     copy: true,
   },

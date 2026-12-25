@@ -276,12 +276,32 @@ export class TasksCache {
   }
   /** Projects of others that could not be opened, with the reason on screen. */
   private readonly unopened = new Set<string>();
+  /** Those whose page was left while they were still being read. */
+  private readonly leftUnread = new Set<string>();
+  /**
+   * The page of this project has closed. One that could not be opened goes with it: elsewhere it
+   * would show as a failure, and stop completed tasks being cleared.
+   */
+  leaveProject(url: string): void {
+    if (!this.baseline.tasks[url] || this.baseline.projects.some((project) => project.url === url))
+      return;
+    if (this.unopened.has(url)) this.dropUnopened(url);
+    else this.leftUnread.add(url);
+  }
+  private dropUnopened(url: string): void {
+    this.unopened.delete(url);
+    this.leftUnread.delete(url);
+    const { [url]: _left, ...tasks } = this.baseline.tasks;
+    this.baseline = { ...this.baseline, tasks };
+    this.emit();
+  }
   /**
    * Read a project that isn't one of the user's own. Until it answers, one that could not be opened
    * keeps saying why: the page may hold a request for access that is being written.
    */
   async openProject(url: string): Promise<StoredProject | undefined> {
     if (!isSharedTrackerUrl(url) || this.removedSharedProjects.has(url)) return undefined;
+    this.leftUnread.delete(url);
     const generation = this.sharedGenerations.get(url) ?? 0;
     const stale = () => (this.sharedGenerations.get(url) ?? 0) !== generation;
     await this.opened();
@@ -307,6 +327,10 @@ export class TasksCache {
       return project;
     } catch (error) {
       if (stale()) return undefined;
+      if (this.leftUnread.has(url)) {
+        this.dropUnopened(url);
+        return undefined;
+      }
       this.unopened.add(url);
       this.baseline = {
         ...this.baseline,
@@ -665,6 +689,7 @@ export class TasksCache {
       return (
         (load?.status === "loading" || load?.refreshing) &&
         !this.projectFailures.has(url) &&
+        !this.failedReads.has(url) &&
         this.baseline.projects.some((item) => item.url === url)
       );
     };
@@ -730,7 +755,10 @@ export class TasksCache {
         ...this.baseline,
         tasks: {
           ...this.baseline.tasks,
-          [project.url]: kept ? previous : { status: "error", items: [], error },
+          // Also when an overtaken read had marked it: nothing is on its way any more.
+          [project.url]: kept
+            ? { ...previous, refreshing: false }
+            : { status: "error", items: [], error },
         },
       };
       if (kept) this.failedReads.add(project.url);
