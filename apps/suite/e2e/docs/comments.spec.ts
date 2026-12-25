@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import { expect, test } from "@playwright/test";
 import { seedDemoSession } from "../demo-session";
 import { addComment } from "./controls";
@@ -62,7 +63,7 @@ test("anchors, replies, resolves, reopens and persists a comment after editing b
   ).toHaveCount(0);
   await thread.getByRole("button", { name: "Reply to thread", exact: true }).click();
   await thread.getByRole("textbox", { name: "Reply", exact: true }).fill("Agreed");
-  await thread.getByRole("button", { name: "Reply", exact: true }).click();
+  await page.keyboard.press("Control+Enter");
   await expect(thread).toContainText("Agreed");
   await expect(author).toHaveCount(2);
   // The reply left "word" selected: typing before the caret reaches the start
@@ -97,7 +98,7 @@ test("anchors, replies, resolves, reopens and persists a comment after editing b
   await panel.getByRole("button", { name: "All", exact: true }).click();
   await expect(thread).toContainText("Resolved");
   await thread.getByRole("button", { name: "Comment options", exact: true }).first().click();
-  await thread.getByRole("button", { name: "Reopen", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Reopen", exact: true }).click();
   await expect(thread.getByText("Resolved", { exact: true })).toHaveCount(0);
   await expect(highlight).toHaveText("word");
   await expect(page.getByRole("button", { name: "Comments, 1 open", exact: true })).toBeVisible();
@@ -108,4 +109,48 @@ test("anchors, replies, resolves, reopens and persists a comment after editing b
   await expect(panel.getByRole("article")).toContainText("Check this word");
   await expect(panel.getByRole("article")).toContainText("Agreed");
   await expect(author).toHaveCount(2);
+});
+
+test("goes through comments, resolves and deletes them from the keyboard, and says where it is", async ({
+  page,
+}) => {
+  await page.goto("/docs/new");
+  await page.getByRole("textbox", { name: "Document title", exact: true }).fill("Two comments");
+  const body = page.getByRole("textbox", { name: "Document body", exact: true });
+  await body.fill("First and second");
+  await expect(page).toHaveURL(/\/docs\/d\//);
+  const panel = page.getByRole("complementary", { name: "Comments", exact: true });
+  for (const [move, words] of [
+    ["Home", "Is this first?"],
+    ["End", "Is this last?"],
+  ] as const) {
+    await body.focus();
+    await page.keyboard.press(`Control+${move}`);
+    await page.keyboard.press(`Control+Shift+Arrow${move === "Home" ? "Right" : "Left"}`);
+    await expect(addComment(page)).toHaveAttribute("aria-disabled", "false");
+    await page.keyboard.press("Control+Alt+m");
+    await panel.getByRole("textbox", { name: "Add comment", exact: true }).fill(words);
+    await page.keyboard.press("Control+Enter");
+    await expect(panel.getByRole("article").filter({ hasText: words })).toBeVisible();
+  }
+  const said = (words: string) => page.getByRole("status").filter({ hasText: words });
+  await body.focus();
+  await page.keyboard.press("Control+Alt+n");
+  await expect(said("Comment 1 of 2, Alice Wilder: Is this first?")).toBeAttached();
+  const first = panel.getByRole("article").filter({ hasText: "Is this first?" });
+  const last = panel.getByRole("article").filter({ hasText: "Is this last?" });
+  await first.getByRole("button", { name: "Resolve", exact: true }).focus();
+  await page.keyboard.press("Enter");
+  await expect(first).toHaveCount(0);
+  await expect(last).toBeFocused();
+  await expect(said("Comment resolved")).toBeAttached();
+  await last.getByRole("button", { name: "Comment options", exact: true }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("menuitem", { name: "Copy link", exact: true })).toBeFocused();
+  await page.keyboard.press("End");
+  await expect(page.getByRole("menuitem", { name: "Delete", exact: true })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(last).toHaveCount(0);
+  await expect(panel.getByRole("heading", { name: "Comments", exact: true })).toBeFocused();
+  await expect(said("Comment deleted")).toBeAttached();
 });

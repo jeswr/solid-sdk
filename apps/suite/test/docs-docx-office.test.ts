@@ -74,6 +74,7 @@ async function read(data: ArrayBuffer) {
   const { json } = importHtml(result.html);
   return {
     html: result.html,
+    page: result.page,
     json,
     uploadImage,
     notes: result.skipped
@@ -294,10 +295,10 @@ it("keeps tick boxes, web links and formatting that comes from a Word style", as
   ]);
 });
 
-it("follows the part names of Word online, reads strict files, and mentions headers and footers", async () => {
+it("follows the part names of Word online, reads strict files, and keeps headers and footers", async () => {
   const styles = `<w:style w:type="paragraph" w:styleId="T"><w:name w:val="heading 2"/></w:style>`;
   const margin = (text: string) => `<w:hdr ${NAMESPACES}>${p(text)}</w:hdr>`;
-  const { html, notes } = await read(
+  const { html, notes, page } = await read(
     word(p(run("Part"), "T"), {
       document: "word/document2.xml",
       strict: true,
@@ -316,7 +317,8 @@ it("follows the part names of Word online, reads strict files, and mentions head
     }),
   );
   expect(html).toBe("<h2>Part</h2>");
-  expect(notes).toEqual(["-Headers and footers 2"]);
+  expect(notes).toEqual([]);
+  expect(page).toEqual({ header: "Confidential", footer: "Page 1" });
 });
 
 it("reads a file that has no relationships of its own", async () => {

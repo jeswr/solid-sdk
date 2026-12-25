@@ -72,11 +72,11 @@ function override(storage: StorageClient, methods: Partial<StorageClient>): Stor
 }
 describe("built-ins", () => {
   it("ships every requested template with unique IDs, previews, categories and neutral content", () => {
-    expect(BUILTIN_TEMPLATES).toHaveLength(11);
-    expect(new Set(BUILTIN_TEMPLATES.map((value) => value.id)).size).toBe(11);
+    expect(BUILTIN_TEMPLATES).toHaveLength(15);
+    expect(new Set(BUILTIN_TEMPLATES.map((value) => value.id)).size).toBe(15);
     for (const app of TEMPLATE_APPS) {
       const templates = builtinsForApp(app);
-      expect(templates).toHaveLength({ docs: 4, sheets: 3, notes: 2, tasks: 2 }[app]);
+      expect(templates).toHaveLength({ docs: 8, sheets: 3, notes: 2, tasks: 2 }[app]);
       for (const template of templates) {
         expect(template.app).toBe(app);
         expect(template.category).toBeTruthy();
@@ -92,7 +92,7 @@ describe("built-ins", () => {
         if (template.content.format === "markdown") {
           expect(template.content.markdown.startsWith("# ")).toBe(true);
           // The chooser shows the words of the page, not its Markdown.
-          expect(template.previewText).not.toMatch(/^\s*(#|- )|\n\n/m);
+          expect(template.previewText).not.toMatch(/^\s*(#|- )|\n\n|\*\*|\|/m);
         }
       }
     }

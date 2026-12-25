@@ -22,6 +22,13 @@ import type { PodSession } from "@/lib/session/pod-session";
 import { createSolidDriveClient } from "../../drive/lib/client/client";
 import { chipPeople } from "../lib/editor/chip-people";
 import { deriveTitle, type SaveState, wordCount } from "../lib/editor/logic";
+import {
+  embeddedPageSetup,
+  embedPageSetup,
+  type PageSetup,
+  readPageSetup,
+  writePageSetup,
+} from "../lib/editor/page-setup";
 import { parseDocumentHtml } from "../lib/editor/parse-html";
 import {
   acknowledgeTitle,
@@ -851,7 +858,7 @@ export class DocumentPersistence {
       this.json = yDocToProsemirrorJSON(this.doc) as JSONContent;
       this.body = generateHTML(this.json, extensions);
       // Also repair a stale snapshot written while the log pointer was changing.
-      if (this.body !== remote.data.body) this.markDirty();
+      if (this.wholeBody !== remote.data.body) this.markDirty();
       await this.linkMirror(remote.url, this.local.name);
       this.notify();
     } finally {
@@ -1201,6 +1208,7 @@ export class DocumentPersistence {
         isOMark: new Map(),
       }),
     );
+    writePageSetup(this.doc, embeddedPageSetup(this.body));
     this.json = yDocToProsemirrorJSON(this.doc) as JSONContent;
   }
   async resolveAccessConflict(saveCopy: boolean) {
@@ -1254,6 +1262,7 @@ export class DocumentPersistence {
     );
     applyUpdate(this.doc, encodeStateAsUpdate(seed));
     seed.destroy();
+    writePageSetup(this.doc, embeddedPageSetup(this.body));
     if (this.stored?.data.instanceId)
       this.doc.getMap("document").set("instanceId", this.stored.data.instanceId);
   }
@@ -1478,6 +1487,12 @@ export class DocumentPersistence {
       this.drawn = document;
     }, localMentions);
   }
+  /** `before` is what the person saw: only what they changed is written. */
+  setPage(next: PageSetup, before: PageSetup) {
+    if (this.readOnly || !writePageSetup(this.doc, next, before)) return;
+    this.markDirty();
+    void this.flush();
+  }
   private people(): readonly ChipRef[] {
     return this.drawn ? chipPeople(this.drawn) : htmlChipRefs(this.body);
   }
@@ -1511,7 +1526,7 @@ export class DocumentPersistence {
     if (this.version !== this.savedVersion || this.pendingEdit) return false;
     if (this.title !== this.stored.data.title) return false;
     // The editor made this HTML, so the same HTML is the same document.
-    if (this.stored.data.body === this.savedBody) return this.body === this.savedBody;
+    if (this.stored.data.body === this.savedBody) return this.wholeBody === this.savedBody;
     try {
       const extensions = baseExtensions(this.session.fetch);
       const schema = getSchema(extensions);
@@ -1641,13 +1656,17 @@ export class DocumentPersistence {
       (wordCount(json).words > 0 || /<(?:img|hr|table|ul|ol|pre|blockquote)\b/.test(this.body))
     );
   }
+  /** What is saved for readers: the words, and how the pages are printed. */
+  private get wholeBody() {
+    return embedPageSetup(this.body, readPageSetup(this.doc));
+  }
   private snapshot() {
     try {
       // The editor's own document has its schema already; reading it again held up long ones.
       if (this.drawn) {
         this.drawn.check();
         return {
-          body: this.body,
+          body: this.wholeBody,
           format: "text/html",
           wordCount: wordCount(this.json).words,
         };
@@ -1658,7 +1677,7 @@ export class DocumentPersistence {
           ? { type: "doc", content: [{ type: "paragraph" }] }
           : this.json;
       getSchema(baseExtensions(this.session.fetch)).nodeFromJSON(json).check();
-      return { body: this.body, format: "text/html", wordCount: wordCount(json).words };
+      return { body: this.wholeBody, format: "text/html", wordCount: wordCount(json).words };
     } catch {
       throw new InvalidSnapshotError(
         "The document contains unsupported content and couldn't be saved",
@@ -2118,11 +2137,11 @@ export class DocumentPersistence {
 }
 
 /** Shared non-editor loader: validate the incarnation and replay its durable log. */
-export async function loadDocumentContent(
+export async function loadDocument(
   resource: string,
   session: PodSession,
   expected?: StoredDocument,
-): Promise<JSONContent> {
+): Promise<{ json: JSONContent; page: PageSetup }> {
   const runtime = new DocumentPersistence(session);
   try {
     await runtime.open(resource);
@@ -2131,9 +2150,16 @@ export async function loadDocumentContent(
     if (runtime.accessConflict) await runtime.resolveAccessConflict(false);
     if (expected && !sameIncarnation(expected, runtime.stored as StoredDocument))
       throw new DocumentReplacedError();
-    return yDocToProsemirrorJSON(runtime.doc) as JSONContent;
+    return {
+      json: yDocToProsemirrorJSON(runtime.doc) as JSONContent,
+      page: readPageSetup(runtime.doc),
+    };
   } finally {
     runtime.online = false;
     await runtime.destroy();
   }
+}
+/** The words of a document, without opening it in an editor. */
+export async function loadDocumentContent(...from: Parameters<typeof loadDocument>) {
+  return (await loadDocument(...from)).json;
 }

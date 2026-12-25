@@ -89,6 +89,7 @@ export interface EditorMenubarProps extends Partial<VersionMenuProps> {
   copy: () => void;
   saveTemplate?: () => void;
   fromTemplate?: () => void;
+  pageSetup?: () => void;
   remove: () => void;
   importFile: () => void;
   print: () => void;
@@ -209,6 +210,7 @@ export function EditorMenubar(props: EditorMenubarProps) {
         )}
         {item("Delete", props.remove, "", readOnly || props.draft)}
         <DropdownMenuSeparator />
+        {props.pageSetup && item("Page setup…", props.pageSetup)}
         {item("Print", props.print, "Mod+P", false)}
       </>
     ),

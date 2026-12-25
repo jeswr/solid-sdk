@@ -52,6 +52,11 @@ let anchor: CommentAnchor;
 let root: CommentThread["root"];
 let thread: CommentThread;
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
+const menuItem = (name: string) => screen.getByRole("menuitem", { name });
+const openMenu = (trigger: HTMLElement) => {
+  trigger.focus();
+  fireEvent.keyDown(trigger, { key: "Enter" });
+};
 function Harness({ target = editor }: { target?: Editor | null }) {
   const comments = useDocumentComments(runtime, target);
   return (
@@ -185,10 +190,11 @@ it("creates, highlights and persists a comment on a read-only document; replies,
   expect(button("Comments, 1 open")).toBeTruthy();
   fireEvent.click(button("Reply to thread"));
   fireEvent.change(screen.getByLabelText("Reply"), { target: { value: "Agreed" } });
-  fireEvent.click(button("Reply"));
+  fireEvent.keyDown(screen.getByLabelText("Reply"), { key: "Enter", metaKey: true });
   await screen.findByText("Agreed");
-  fireEvent.click(screen.getAllByRole("button", { name: "Comment options" })[1] as HTMLElement);
-  fireEvent.click(button("Edit"));
+  openMenu(screen.getAllByRole("button", { name: "Comment options" })[1] as HTMLElement);
+  fireEvent.click(menuItem("Edit"));
+  await screen.findByRole("textbox", { name: "Edit comment" });
   fireEvent.change(screen.getByLabelText("Edit comment"), { target: { value: "Updated reply" } });
   fireEvent.click(button("Save"));
   await screen.findByText("Updated reply");
@@ -200,19 +206,19 @@ it("creates, highlights and persists a comment on a read-only document; replies,
   fireEvent.click(button("All"));
   expect(button("All").getAttribute("aria-pressed")).toBe("true");
   await screen.findByText("Resolved", { selector: "p" });
-  fireEvent.click(screen.getAllByRole("button", { name: "Comment options" })[0] as HTMLElement);
-  fireEvent.click(button("Reopen"));
+  openMenu(screen.getAllByRole("button", { name: "Comment options" })[0] as HTMLElement);
+  fireEvent.click(menuItem("Reopen"));
   await waitFor(() => expect(screen.queryByText("Resolved", { selector: "p" })).toBeNull());
   fireEvent.click(button("Close comments"));
   fireEvent.click(button("Comments, 1 open"));
   await screen.findByText("Discuss");
   fireEvent.click(button("word"));
   expect(editor.state.selection.from).toBe(8);
-  fireEvent.click(screen.getAllByRole("button", { name: "Comment options" })[1] as HTMLElement);
-  fireEvent.click(button("Delete"));
+  openMenu(screen.getAllByRole("button", { name: "Comment options" })[1] as HTMLElement);
+  fireEvent.click(menuItem("Delete"));
   await waitFor(() => expect(screen.queryByText("Updated reply")).toBeNull());
-  fireEvent.click(button("Comment options"));
-  fireEvent.click(button("Delete"));
+  openMenu(button("Comment options"));
+  fireEvent.click(menuItem("Delete"));
   await screen.findByText("No comments yet");
   view.unmount();
   render(<Harness />);
@@ -248,14 +254,15 @@ it("activates from highlights, follows edits, labels orphan threads, and support
   await act(async () => editor.commands.deleteRange({ from: 8, to: 12 }));
   expect(screen.getByRole("region", { name: "Unanchored" }).textContent).toContain("word");
   fireEvent.click(button("word"));
-  fireEvent.click(button("Comment options"));
-  fireEvent.keyDown(button("Edit"), { key: "Escape" });
-  expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
-  expect(document.activeElement).toBe(button("Comment options"));
-  fireEvent.click(button("Comment options"));
-  fireEvent.click(button("Edit"));
+  openMenu(button("Comment options"));
+  fireEvent.keyDown(menuItem("Edit"), { key: "Escape" });
+  expect(screen.queryByRole("menuitem", { name: "Edit" })).toBeNull();
+  await waitFor(() => expect(document.activeElement).toBe(button("Comment options")));
+  openMenu(button("Comment options"));
+  fireEvent.click(menuItem("Edit"));
+  await screen.findByRole("textbox", { name: "Edit comment" });
   fireEvent.click(button("Cancel"));
-  expect(document.activeElement).toBe(button("Comment options"));
+  await waitFor(() => expect(document.activeElement).toBe(button("Comment options")));
 });
 it("explains unsaved, offline and empty selection actions; reports permission and anchor failures", async () => {
   runtime.stored = undefined;
@@ -563,11 +570,11 @@ it("supports pure sidebar replies, resolved threads by another author and menu E
   render(<CommentsSidebar {...props} />);
   fireEvent.click(screen.getByText("Discuss"));
   expect(props.select).toHaveBeenCalledWith(props.threads[0]?.root);
-  fireEvent.click(button("Comment options"));
-  fireEvent.keyDown(button("Reopen"), { key: "a" });
-  expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
-  fireEvent.click(button("Reopen"));
-  expect(actions.resolve).toHaveBeenCalledWith(props.threads[0]?.root, false);
+  openMenu(button("Comment options"));
+  fireEvent.keyDown(menuItem("Reopen"), { key: "a" });
+  expect(screen.queryByRole("menuitem", { name: "Edit" })).toBeNull();
+  fireEvent.click(menuItem("Reopen"));
+  await waitFor(() => expect(actions.resolve).toHaveBeenCalledWith(props.threads[0]?.root, false));
 });
 it("offers Insert Comment independently of edit access and describes unavailable selections", async () => {
   const addComment = vi.fn();
@@ -944,8 +951,8 @@ it("marks new overlapping annotations in Yjs and conditionally refreshes edited 
   );
   fireEvent.click(button("Comments, 2 open"));
   const article = screen.getByText("First").closest("article") as HTMLElement;
-  fireEvent.click(within(article).getByRole("button", { name: "Comment options" }));
-  fireEvent.click(button("Delete"));
+  openMenu(within(article).getByRole("button", { name: "Comment options" }));
+  fireEvent.click(menuItem("Delete"));
   await screen.findByRole("button", { name: "Comments, 1 open" });
   expect(anchors.markedRange(editor.state.doc, own.url)).toBeUndefined();
   expect(anchors.markedRange(editor.state.doc, other.url)).toEqual({ from: 8, to: 13 });
