@@ -16,6 +16,11 @@ const FRAME = 16;
 /** Two taps within this time and distance are a double tap. */
 const DOUBLE = { time: 400, distance: 24 };
 
+interface Point {
+  x: number;
+  y: number;
+}
+
 interface Finger {
   pointer: number;
   down: PointerEvent;
@@ -28,9 +33,9 @@ interface Finger {
 
 export function scrollByTouch(
   container: HTMLElement,
-  { wheel, open }: Pick<GridView, "wheel"> & { open(at: { x: number; y: number }): void },
+  { wheel, open }: Pick<GridView, "wheel"> & { open(at: Point, first: Point): void },
   /** Whether a drag from here is the engine's: on the headings or the selected cells. */
-  engines: (at: { x: number; y: number }) => boolean,
+  engines: (at: Point) => boolean,
 ): () => void {
   let finger: Finger | undefined;
   let frame = 0;
@@ -66,7 +71,7 @@ export function scrollByTouch(
       return;
     }
     // The engine has to hear first that the finger was lifted.
-    setTimeout(open, 0, within(event));
+    setTimeout(open, 0, within(event), within(first));
   };
   const by = (x: number, y: number, { clientX, clientY }: PointerEvent) =>
     wheel({ deltaX: x, deltaY: y, clientX, clientY });

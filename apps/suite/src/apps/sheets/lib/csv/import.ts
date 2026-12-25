@@ -174,8 +174,8 @@ function columnType(values: readonly string[], separator: string): CsvColumnType
   const filled = values.filter((value) => value !== "");
   if (!filled.length) return "text";
   if (filled.every(isBoolean)) return "boolean";
-  // Beside semicolons 1,200 can be a little over 1, unless another value settles it.
-  const commas = separator !== ";" || filled.some((value) => /,.*[,.]/.test(value));
+  // Between semicolons or tabs 1,200 can be a little over 1, unless another value settles it.
+  const commas = separator === "," || filled.some((value) => /,.*[,.]/.test(value));
   let numbers = 0;
   let dates = 0;
   let unread = 0;

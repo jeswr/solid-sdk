@@ -123,9 +123,18 @@ export function gridView(
   };
   const onHeadings = ({ x, y }: { x: number; y: number }, now: GridLayout) =>
     x < now.cells.left || y < now.cells.top;
-  const open = (at: { x: number; y: number }) => {
+  const open = (at: { x: number; y: number }, first: { x: number; y: number }) => {
     const now = layout();
-    if (now && !onHeadings(at, now)) current().startEditing();
+    if (!now || onHeadings(at, now)) return;
+    // The second tap chose its cell. On small cells the first may have been on the one beside it.
+    const range = current().getActiveSheet().getActiveRange()?.getRange();
+    if (!range) return;
+    const rect = cellsRect(range, now);
+    const { left, top } = onScreen(rect, now);
+    const x = first.x - left;
+    const y = first.y - top;
+    if (x >= 0 && y >= 0 && x <= rect.width * now.scale && y <= rect.height * now.scale)
+      current().startEditing();
   };
   const stopTouch = scrollByTouch(container, { wheel, open }, ({ x, y }) => {
     const now = layout();

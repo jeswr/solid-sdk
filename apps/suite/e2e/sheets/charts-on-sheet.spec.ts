@@ -183,6 +183,8 @@ test.describe("on a touch screen", () => {
     // In A2, under the letters and the first row.
     for (let tap = 0; tap < 2; tap++)
       await page.touchscreen.tap(canvas.x + 80, canvas.y + 20 + 1.5 * 24);
+    // The cell opens once the engine has heard of the second tap, sooner than a hand can type.
+    await page.waitForTimeout(100);
     await page.keyboard.type("uary");
     await page.keyboard.press("Enter");
     await expect.poll(() => cells(page)).toContain("January,800");

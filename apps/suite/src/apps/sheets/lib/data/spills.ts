@@ -68,31 +68,65 @@ export function withSpills(
   return { ...snapshot, sheets, [FILLED_RANGES]: filled } as unknown as Snapshot;
 }
 
-/** Functions whose result can fill many cells. */
+/** Functions whose result can fill many cells, whatever they are given. */
 const FILLS =
-  /\b(?:PIVOTBY|GROUPBY|SORT|SORTBY|UNIQUE|FILTER|SEQUENCE|RANDARRAY|TRANSPOSE|HSTACK|VSTACK|TOCOL|TOROW|WRAPCOLS|WRAPROWS|TAKE|DROP|CHOOSECOLS|CHOOSEROWS|EXPAND|TEXTSPLIT|MAKEARRAY|MAP|SCAN|BYROW|BYCOL|LET|LAMBDA|XLOOKUP|FREQUENCY|MMULT|MINVERSE|MUNIT|LINEST|LOGEST|TREND|GROWTH|MODE\.MULT|INDEX|OFFSET|INDIRECT)\s*\(/i;
+  /^(?:PIVOTBY|GROUPBY|SORT|SORTBY|UNIQUE|FILTER|SEQUENCE|RANDARRAY|TRANSPOSE|HSTACK|VSTACK|TOCOL|TOROW|WRAPCOLS|WRAPROWS|TAKE|DROP|CHOOSECOLS|CHOOSEROWS|EXPAND|TEXTSPLIT|MAKEARRAY|MAP|SCAN|BYROW|BYCOL|FREQUENCY|MMULT|MINVERSE|MUNIT|LINEST|LOGEST|TREND|GROWTH|MODE\.MULT|OFFSET|INDIRECT)$/i;
 
-/** A result of these is one value, whatever they are given. */
+/** Functions that make one value of all the cells they are given. */
 const ONE_VALUE =
-  /^=\s*(?:SUM|SUMIFS?|SUMPRODUCT|COUNT|COUNTA|COUNTIFS?|COUNTBLANK|AVERAGE|AVERAGEIFS?|MIN|MAX|MEDIAN|ROWS|COLUMNS|TEXTJOIN|CONCAT)\([^()]*(?:\((?:[^()]|\([^()]*\))*\)[^()]*)*\)$/i;
+  /^(?:SUM|SUMPRODUCT|SUMSQ|PRODUCT|SUBTOTAL|AGGREGATE|COUNT|COUNTA|COUNTBLANK|AVERAGE|AVERAGEA|AVEDEV|DEVSQ|MINA?|MAXA?|MEDIAN|MODE|MODE\.SNGL|GEOMEAN|HARMEAN|TRIMMEAN|STDEV\w*(?:\.[SP])?|VAR(?:|A|P|PA|\.[SP])|SKEW|KURT|CORREL|COVAR|SLOPE|INTERCEPT|RSQ|NPV|X?IRR|XNPV|ROWS|COLUMNS|TEXTJOIN|CONCAT|AND|OR|XOR|D(?:SUM|COUNTA?|AVERAGE|GET|MAX|MIN|PRODUCT)|REDUCE|SPARKLINE)$/i;
+
+/** Functions that look through cells: a result for each value looked for, which are these. */
+const LOOKED_FOR: [RegExp, (at: number) => boolean][] = [
+  [/^(?:X?MATCH|[VH]LOOKUP|LOOKUP|RANK(?:\.EQ|\.AVG)?|PERCENTRANK)$/i, (at) => at === 0],
+  [
+    /^(?:COUNTIF|SUMIF|AVERAGEIF|LARGE|SMALL|(?:PERCENTILE|QUARTILE)(?:\.INC|\.EXC)?)$/i,
+    (at) => at === 1,
+  ],
+  [/^COUNTIFS$/i, (at) => at % 2 === 1],
+  [/^(?:SUM|AVERAGE|MAX|MIN)IFS$/i, (at) => at > 0 && at % 2 === 0],
+];
+
+const WIDE = "A1:B2";
+const reaches = (text: string) =>
+  formulaReferences(`=${text}`)
+    .map(({ ref: { rows, columns } }) => +!isOne(rows) + +!isOne(columns))
+    .reduce((most, wide) => Math.max(most, wide), 0);
+
+/** Whether a call gives many cells. The calls inside it have been worked out. */
+function callFills(name: string, args: string[]): boolean {
+  const [first = "", second = "", third = ""] = args.map((arg) => arg.trim());
+  if (FILLS.test(name)) return true;
+  if (ONE_VALUE.test(name)) return false;
+  // One place in a list, or a row and a column of a table.
+  if (/^INDEX$/i.test(name))
+    return (
+      !second ||
+      second === "0" ||
+      (reaches(first) > 1 && (!third || third === "0")) ||
+      reaches(`${second}+${third || 0}`) > 0
+    );
+  // A whole row or column of a table answers.
+  if (/^XLOOKUP$/i.test(name)) return reaches(first) > 0 || reaches(third) > 1;
+  const looked = LOOKED_FOR.find(([names]) => names.test(name))?.[1];
+  return args.some((arg, at) => (looked?.(at) ?? true) && reaches(arg) > 0);
+}
 
 /** Whether a formula may fill cells beside its own. Unsure ones do. */
 export function mayFill(formula: string): boolean {
-  if (ONE_VALUE.test(formula)) return false;
-  const wide = formulaReferences(formula).filter(
-    ({ ref: { rows, columns } }) => !isOne(rows) || !isOne(columns),
-  );
-  // Cells named without a function, as in =A1:A5*2.
-  if (!/[\w.]\s*\(/.test(formula)) return wide.length > 0;
-  if (!FILLS.test(formula)) return false;
-  // One column to search and one to answer from give one value.
-  const found = formula.match(/\b(?:INDEX|XLOOKUP)\s*\(/gi) ?? [];
-  const others = FILLS.test(formula.replace(/\b(?:INDEX|XLOOKUP)\s*\(/gi, "("));
-  return (
-    others ||
-    wide.length > 2 * found.length ||
-    wide.some(({ ref: { rows, columns } }) => !isOne(rows) && !isOne(columns))
-  );
+  let left = formula
+    .slice(1)
+    .replace(/"(?:[^"]|"")*"/g, "1")
+    .replace(/'(?:[^']|'')*'!/g, "S!")
+    .replace(/\{[^}]*\}/g, WIDE);
+  // From the inside out, each call becomes one cell or several.
+  for (let before = ""; before !== left; ) {
+    before = left;
+    left = left.replace(/([\p{L}_][\p{L}\w.]*)?\(([^()]*)\)/gu, (_, name, inside: string) =>
+      name ? (callFills(name, inside.split(",")) ? WIDE : "1") : ` ${inside} `,
+    );
+  }
+  return reaches(left) > 0;
 }
 const isOne = (axis: AxisRange | null | undefined) => !!axis && axis.start.index === axis.end.index;
 
@@ -114,7 +148,7 @@ export function forgetSpillResults(book: Partial<IWorkbookData>): Partial<IWorkb
   for (const sheet of Object.values(book.sheets ?? {}))
     for (const row of Object.values(sheet.cellData ?? {}))
       for (const cell of Object.values((row ?? {}) as Record<number, ICellData | null>))
-        if (cell?.f && FILLS.test(cell.f)) {
+        if (cell?.f && mayFill(cell.f)) {
           delete cell.v;
           delete cell.t;
         }

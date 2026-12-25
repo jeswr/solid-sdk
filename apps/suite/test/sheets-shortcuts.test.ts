@@ -68,6 +68,13 @@ it("goes by what is written on the key, not where it is", () => {
   expect(pressed("Mod+Shift+;", press("Ö", { ...shifted, code: "Semicolon" }), false)).toBe(false);
   expect(pressed("Mod+Shift+V", press("V", { ...shifted, code: "KeyV" }), false)).toBe(true);
   expect(pressed("Mod+Shift+V", press("C", { ...shifted, code: "KeyC" }), false)).toBe(false);
+  // German keyboards need Shift for a slash, a semicolon and an equals sign: the semicolon wrote
+  // the time, and the others did nothing.
+  expect(pressed(HELP_KEYS, press("/", { ...shifted, code: "Digit7" }), false)).toBe(true);
+  expect(pressed("Mod+;", press(";", { ...shifted, code: "Comma" }), false)).toBe(true);
+  expect(pressed("Mod+Shift+;", press(";", { ...shifted, code: "Comma" }), false)).toBe(false);
+  const all = { ...shifted, altKey: true, code: "Digit0" };
+  expect(pressed("Mod+Alt+=", press("=", all), false)).toBe(true);
 });
 
 // A German AltGr+ß, for a backslash, deleted the selected rows where AltGr arrives as Ctrl+Alt.

@@ -145,6 +145,7 @@ describe("delimited import", () => {
   it("reads a comma beside semicolons as thousands only where it can't be a decimal comma", () => {
     const semicolons = { delimiter: ";" } as const;
     expect(sum(["1,200", "900"], semicolons)).toEqual([words("1,200"), words("900")]);
+    expect(sum(["1,200", "900"], { delimiter: "\t" })).toEqual([words("1,200"), words("900")]);
     expect(sum(["1,200", "1,000.50"], semicolons)).toEqual([
       number(1200, "#,##0"),
       number(1000.5, "#,##0.00"),

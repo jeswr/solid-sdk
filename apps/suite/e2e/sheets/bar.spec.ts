@@ -418,8 +418,8 @@ test("moves between the menus with the arrow keys and the mouse, as one Tab stop
 }) => {
   test.skip((page.viewportSize()?.width ?? 0) < 1024, "The menus are in one button here");
   await start(page);
-  const bar = page.getByRole("navigation", { name: "Spreadsheet menus" });
-  // Everything outside an open menu is hidden from the roles, its own button too.
+  // Everything outside an open menu is hidden from the roles, the bar and its buttons too.
+  const bar = page.locator('nav[aria-label="Spreadsheet menus"]');
   const button = (name: string) => bar.locator("button", { hasText: new RegExp(`^${name}$`) });
   const only = async (name: string) => {
     await expect(bar.locator('button[aria-expanded="true"]')).toHaveText([name]);

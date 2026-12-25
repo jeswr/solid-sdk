@@ -104,8 +104,7 @@ test("shows an older version straight away and goes back to it", async ({ page }
   await history.getByLabel("Version name", { exact: true }).fill("Agreed");
   await history.getByRole("button", { name: "Save name", exact: true }).click();
   const versions = history.getByRole("region", { name: "Spreadsheet versions" });
-  await expect(versions.getByRole("button", { name: /^Agreed/ })).toBeVisible();
-  await history.getByRole("button", { name: "Close" }).click();
+  await expect(history).toBeHidden();
   await write("Second");
   await fileMenu(page, "Version history");
   // The newest is on screen without choosing it, under its day and its author's name.

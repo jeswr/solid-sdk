@@ -236,7 +236,8 @@ type KeyPress = Pick<
 /**
  * Whether these keys were pressed, by the character on the key: the same place on another
  * language's keyboard is another key. Where the key sits counts only where Shift or a Mac's Option
- * changes the character.
+ * changes the character. Shift is no part of the keys where a keyboard needs it to write the
+ * character, as a German one does for a slash.
  */
 export function pressed(keys: string, event: KeyPress, mac: boolean): boolean {
   const parts = keys.split("+");
@@ -245,10 +246,11 @@ export function pressed(keys: string, event: KeyPress, mac: boolean): boolean {
   const mod = parts.includes("Mod");
   const ctrl = parts.includes("Ctrl") || (mod && !mac);
   const alt = parts.includes("Alt");
+  const writes = event.key === key && /^[;/=]$/.test(key) && event.code !== "Semicolon";
   if (
     event.ctrlKey !== ctrl ||
     event.metaKey !== (mod && mac) ||
-    event.shiftKey !== parts.includes("Shift") ||
+    (!writes && event.shiftKey) !== parts.includes("Shift") ||
     event.altKey !== alt ||
     // Some systems send AltGr, which writes characters, as Ctrl and Alt.
     (!mac && event.getModifierState?.("AltGraph"))
