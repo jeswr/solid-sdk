@@ -55,8 +55,13 @@ async function makePlaylist(page: Page, name: string) {
   await chosen.getByRole("button", { name: "Select all", exact: true }).click();
   await chosen.getByRole("button", { name: "Add to playlist", exact: true }).click();
   const dialog = page.getByRole("dialog");
-  // Their first playlist, so there is none to choose and only a name to give.
-  await dialog.getByRole("textbox", { name: "New playlist" }).fill(name);
+  // A first playlist only needs a name. With others to choose from, a new one is asked for: another
+  // journey may have made one in this person's pod.
+  const field = dialog.getByRole("textbox", { name: "New playlist" });
+  const another = dialog.getByRole("button", { name: "New playlist", exact: true });
+  await expect(field.or(another)).toBeVisible();
+  if (await another.isVisible()) await another.click();
+  await field.fill(name);
   await dialog.getByRole("button", { name: /^Create/ }).click();
   await expect(dialog).toBeHidden();
   await settled(page);

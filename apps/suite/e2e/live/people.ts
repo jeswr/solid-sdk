@@ -44,11 +44,12 @@ const track = (page: Page) => {
     // WebKit also reports each request that leaving a page cuts off, in these words, though the
     // page handles the refusal. A request the server does refuse still fails its journey's steps.
     // A request that fails without a connection is another it reports by itself, once for the
-    // worker that passed it on.
+    // worker that passed it on. What stands before the last colon can be taken for the error's name.
+    const words = `${error.name}: ${error.message}`;
     if (
       LIVE_BROWSER === "webkit" &&
-      (/ due to access control checks\.?$/.test(error.message) ||
-        /FetchEvent\.respondWith received an error: TypeError: Load failed$/.test(error.message))
+      (/ due to access control checks\.?$/.test(words) ||
+        /FetchEvent\.respondWith received an error: TypeError: Load failed$/.test(words))
     )
       return;
     // The browser's own notice that sizes settle in the next frame: no code has thrown.
@@ -147,7 +148,7 @@ export async function newContext(browser: Browser, options: { width?: number } =
   // unanswered: Firefox and WebKit don't report every request of a page with a service worker.
   await context.addInitScript(() => {
     const direct = window.fetch;
-    const counted = window as { unanswered?: number; asked?: Set<string> };
+    const counted = window as { unanswered?: number; asked?: Set<{ url: string; at: number }> };
     counted.unanswered = 0;
     counted.asked = new Set();
     const send: typeof fetch = async (input, init) => {
@@ -156,7 +157,8 @@ export async function newContext(browser: Browser, options: { width?: number } =
         input instanceof window.Request ? input.url : String(input),
         location.href,
       );
-      const asked = `${origin}${pathname}`;
+      // One of its own for each request: the same address can be asked for twice at once.
+      const asked = { url: `${origin}${pathname}`, at: Date.now() };
       counted.asked?.add(asked);
       try {
         return await direct(input, init);
@@ -492,6 +494,8 @@ export async function settled(page: Page) {
   // answer had arrived: so WebKit has to be quiet for longer.
   const waiting = () => (LIVE_BROWSER === "webkit" ? 0 : (pending.get(page)?.size ?? 0));
   let quiet = 0;
+  let longest = 0;
+  let looks = 0;
   let seen = begun.get(page);
   const watched = expect
     .poll(
@@ -510,6 +514,8 @@ export async function settled(page: Page) {
         const same = seen === begun.get(page);
         seen = begun.get(page);
         quiet = answered && same && !waiting() ? quiet + 1 : 0;
+        longest = Math.max(longest, quiet);
+        looks++;
         return quiet;
       },
       { intervals: [100], timeout: 45_000, message: "the page never stopped using the pod" },
@@ -517,10 +523,15 @@ export async function settled(page: Page) {
     .toBeGreaterThan(LIVE_BROWSER === "webkit" ? 15 : 6);
   await watched.catch(async (error) => {
     const asked = await page
-      .evaluate(() => [...((window as { asked?: Set<string> }).asked ?? [])])
+      .evaluate(() =>
+        [...((window as { asked?: Set<{ url: string; at: number }> }).asked ?? [])].map(
+          ({ url, at }) => `${url} (${Math.round((Date.now() - at) / 1000)} s)`,
+        ),
+      )
       .catch(() => []);
     console.log(
-      `${new URL(page.url()).pathname} still waits for: ${asked.join(", ") || "nothing"}`,
+      `${new URL(page.url()).pathname} still waits for: ${asked.join(", ") || "nothing"}; ` +
+        `quiet for ${longest} of ${looks} looks at most`,
     );
     throw error;
   });
