@@ -14,6 +14,7 @@ interface Layout {
   name: string;
   header: string;
   row: (date: string, amount: number) => string;
+  mixed?: number[];
 }
 function layouts(): Layout[] {
   const formats: Layout[] = [];
@@ -65,8 +66,22 @@ function layouts(): Layout[] {
             `${day},${value < 0 ? "Shop" : "Salary"},+${Math.abs(value)}.00,${value < 0 ? out : into}`,
         });
       }
+      formats.push({
+        name: `${amount}, ${column}, more card payments than purchases`,
+        header: `Date,Description,${amount},${column}`,
+        mixed: [100, -5, 17],
+        row: (day, value) =>
+          `${day},${value < 0 ? "Rail" : "Transfer"},${-value}.00,${value < 0 ? "Purchase" : "Payment"}`,
+      });
     }
-    for (const payment of ["Payment", "PAYMENT RECEIVED - THANK YOU", "Salary"]) {
+    for (const payment of [
+      "Payment",
+      "PAYMENT RECEIVED - THANK YOU",
+      "Payment by direct debit",
+      "Payment via Internet",
+      "American Express payment",
+      "Salary",
+    ]) {
       formats.push({
         name: `${amount}, no words (${payment})`,
         header: `Date,Description,${amount}`,
@@ -124,7 +139,7 @@ const account = `${root}money/accounts/main.ttl#it`;
 // Only the plan and original are read by the next preview. Keep one copy per prefix.
 // money-bank-file.test.ts also exercises real commits, duplicate checks and recovery.
 describe("no wrong sign without a question and a way to correct it", () => {
-  it.each([...layouts(), ...banks])("$name", async ({ header, row }) => {
+  it.each([...layouts(), ...banks])("$name", async ({ header, row, mixed = MONTHS.mixed }) => {
     const documents = new Map<string, string>();
     const client: MoneyClient = {
       storageUrl: root,
@@ -138,7 +153,7 @@ describe("no wrong sign without a question and a way to correct it", () => {
 
     async function visit(earlier: Transaction[], history: string[]) {
       const month = earlier.length + 1;
-      for (const [kind, amounts] of Object.entries(MONTHS)) {
+      for (const [kind, amounts] of Object.entries({ ...MONTHS, mixed })) {
         const sequence = [...history, kind];
         const label = sequence.join(" → ");
         const lines = amounts.map((value, i) => row(`2026-0${month}-${15 + i}`, value));

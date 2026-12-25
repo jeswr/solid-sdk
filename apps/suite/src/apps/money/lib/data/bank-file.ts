@@ -194,6 +194,14 @@ function plusSettled({ options, rows }: Earlier) {
 }
 const signsAlone = ({ columns, by }: CsvOptions) =>
   columns.amount !== undefined && columns.marker === undefined && by !== "words";
+// These descriptions can be on either side of a card payment. Ask without
+// treating them as evidence that the money definitely came into this account.
+const mayPayCard = (cell: string) =>
+  readsAsPaid(cell) ||
+  (cell.length <= 128 &&
+    /\b(?:payments?\s+(?:by|via|from)|(?:american\s+express|amex|mastercard|visa)\s+(?:card\s+)?payments?)\b/iu.test(
+      cell,
+    ));
 /** What the signs of a file mean, as far as its own texts and an earlier file say. */
 function minusOf(paid: boolean, earlier: readonly Earlier[]): Signs["minus"] {
   const spent = earlier.some(({ options, rows }) => {
@@ -203,11 +211,7 @@ function minusOf(paid: boolean, earlier: readonly Earlier[]): Signs["minus"] {
       typeof description === "number" &&
       signsAlone(options) &&
       !options.flip &&
-      rows
-        .slice(1)
-        .some(
-          (row) => hasSigns([row[amount] as string]) && !readsAsPaid(row[description] as string),
-        )
+      rows.slice(1).some((row) => hasSigns([row[amount] as string]) && !row.some(mayPayCard))
     );
   });
   return spent ? "spent" : paid ? "paid" : undefined;
@@ -228,6 +232,7 @@ export function directionHint(
     // A purchase and its refund are a common short statement, with the signs already explained.
     if (
       out.length * 2 === rows.length &&
+      minus !== "paid" &&
       rows.every(({ amount, description }) => amount.startsWith("-") !== readsAsPaid(description))
     )
       return undefined;
@@ -235,9 +240,10 @@ export function directionHint(
   }
   if (minus === "spent" || !out.length || !(bySign || (options.flip && signsAlone(options))))
     return undefined;
+  // On a reversed mixed statement the original minuses are already money in.
   const paid =
-    (minus === "paid" && out.length === rows.length) ||
-    out.every(({ description }) => readsAsPaid(description));
+    (minus === "paid" && (!options.flip || out.length === rows.length)) ||
+    out.every(({ description }) => mayPayCard(description));
   return paid ? "paid" : undefined;
 }
 
@@ -351,7 +357,13 @@ export async function readBankFile(
   if (mapping) {
     const earlier = await matchedBefore(once, account, transactions, mapping.headers);
     const [before] = earlier;
-    const paid = mapping.rows.slice(1).every((row) => row.some(readsAsPaid));
+    // A mixed card statement may have more payments than purchases. Check the labels
+    // beside the minus signs, even when the payee column just names the other bank.
+    const amountColumn = mapping.options.columns.amount;
+    const negatives = mapping.rows
+      .slice(mapping.options.hasHeader ? 1 : 0)
+      .filter((row) => typeof amountColumn === "number" && hasSigns([row[amountColumn] as string]));
+    const paid = negatives.length > 0 && negatives.every((row) => row.some(mayPayCard));
     const minus = minusOf(paid, earlier);
     // The same names can come with dates written another way, as from another bank.
     // Nor is their use settled if a column of debits and credits, or its place beside the signs of

@@ -769,6 +769,78 @@ describe("a payee that was renamed after the import", () => {
 });
 describe("checking the direction of a card statement", () => {
   it.each([
+    "Payment by direct debit",
+    "PAYMENT VIA INTERNET",
+    "AMERICAN EXPRESS PAYMENT",
+  ])("asks about %s without deciding which side of the transfer the file shows", async (description) => {
+    for (const amount of ["Amount", "Amount (GBP)"]) {
+      const text = `Date,Description,${amount}\n2026-07-14,${description},-40\n`;
+      const found = await read(text);
+      const options = found.kind === "bank" ? found.options : found.mapping.options;
+      const source = found.kind === "bank" ? must(found.statement.parts[0]).text : text;
+      const rows = await previewImport(client, account, "GBP", source, "csv", options);
+      expect(rows.map(({ row }) => row.amount)).toEqual(["-40"]);
+      expect(
+        directionHint(
+          rows.map(({ row }) => row),
+          found,
+          options,
+        ),
+      ).toBe("paid");
+    }
+  });
+  it("checks all negative rows against the payment labels, even when there is a positive purchase", async () => {
+    const text = [
+      "Date,Description,Amount,Type",
+      "2026-07-14,Local transfer,-100,Payment",
+      "2026-07-15,Rail,5,Purchase",
+      "2026-07-16,Shop,-17,Refund",
+    ].join("\n");
+    const found = columns(await read(text));
+    const { options } = found.mapping;
+    const rows = await previewImport(client, account, "GBP", text, "csv", options);
+    expect(
+      directionHint(
+        rows.map(({ row }) => row),
+        found,
+        options,
+      ),
+    ).toBe("paid");
+    const turned = { ...options, flip: true };
+    await take(text, turned);
+    expect(await stored()).toEqual([
+      ["Local transfer", "100"],
+      ["Rail", "-5"],
+      ["Shop", "17"],
+    ]);
+    const next = text.replaceAll("2026-07", "2026-08");
+    const again = columns(await read(next));
+    const accepted = again.mapping.options;
+    expect(accepted.flip).toBe(true);
+    const preview = await previewImport(client, account, "GBP", next, "csv", accepted);
+    expect(
+      directionHint(
+        preview.map(({ row }) => row),
+        again,
+        accepted,
+      ),
+    ).toBeUndefined();
+  });
+  it("leaves ordinary purchases, bill payments and payments to people alone", async () => {
+    for (const label of [
+      "Card payment",
+      "Bill payment",
+      "Payment to David",
+      "Payment reference 1",
+    ]) {
+      const text = `Date,Description,Amount\n2026-07-14,${label},-10\n`;
+      const found = columns(await read(text));
+      expect(
+        directionHint([{ amount: "-10", description: label }], found, found.mapping.options),
+      ).toBeUndefined();
+    }
+  });
+  it.each([
     "Amount",
     "Amount (GBP)",
   ])("asks about a month with only a payment under %s", async (amount) => {

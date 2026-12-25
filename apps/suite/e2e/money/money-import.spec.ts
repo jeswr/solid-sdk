@@ -276,3 +276,31 @@ test("a repeated Debit label does not silently turn the first card repayment int
     page.locator(".mon-tx").filter({ hasText: "Payment received" }).filter({ hasText: "+£150.00" }),
   ).toHaveCount(1);
 });
+test("two card credits and one purchase wait for a check when only Type explains the minus signs", async ({
+  page,
+}) => {
+  await openMoney(page, "/money/import");
+  await take(
+    page,
+    [
+      "Date,Description,Amount,Type",
+      "2026-09-14,Local transfer,-100,Payment",
+      "2026-09-15,Rail,5,Purchase",
+      "2026-09-16,Shop,-17,Refund",
+    ].join("\n"),
+  );
+  await next(page).click();
+  const submit = page.getByRole("button", { name: "Import 3 transactions", exact: true });
+  await expect(submit).toBeDisabled();
+  await expect(page.getByText(/2 rows come in as money out/)).toBeVisible();
+  await page.getByRole("checkbox", { name: /wrong way round/ }).press("Space");
+  await expect(list(page).getByText("+£100.00", { exact: true })).toBeVisible();
+  await expect(list(page).getByText("-£5.00", { exact: true })).toBeVisible();
+  await expect(list(page).getByText("+£17.00", { exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Selected totals" })).toContainText(
+    "Net change+£112.00",
+  );
+  await submit.press("Enter");
+  await expect(page.getByRole("heading", { name: "Done", exact: true })).toBeVisible();
+  await fits(page);
+});
