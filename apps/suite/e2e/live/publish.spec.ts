@@ -178,6 +178,60 @@ test("a new look reaches readers without publishing again", async ({ page, me, b
   await visitor.close();
 });
 
+test("a site made private in Permissions stays private until it is opened again", async ({
+  page,
+  me,
+  browser,
+}) => {
+  // Publish went on saying "Public", and the next change of any kind made it public again.
+  test.slow();
+  const visitor = await newVisitor(browser);
+  await page.goto("/publish");
+  await startSite(page);
+  const create = page.getByRole("dialog", { name: "Create a site" });
+  await create.getByLabel("Site name", { exact: true }).fill("Family news");
+  await create.getByRole("button", { name: "Create site", exact: true }).click();
+  await button(page, "New post").first().click();
+  await page.getByRole("textbox", { name: "Title", exact: true }).fill("Baby photos");
+  await button(page, "Publish").click();
+  await button(page, "Publish now").click();
+  await button(page, "Go to the site").click({ timeout: 30_000 });
+  const root = `${me.person.storage}public/sites/family-news/`;
+  const address = `${root}baby-photos/index.html`;
+  expect(await status(visitor, address)).toBe(200);
+  const site = new URL(page.url());
+
+  await page.goto("/permissions/a/public");
+  await button(page, "Make private").click();
+  const sure = page.getByRole("alertdialog").getByRole("button", { name: "Make private" });
+  await sure.click();
+  await expect.poll(() => status(visitor, address), { timeout: 30_000 }).toBe(401);
+
+  await page.goto("/publish");
+  await expect(page.getByRole("listitem").filter({ hasText: "Family news" })).toContainText(
+    "Closed",
+  );
+  await page.goto(`${site.pathname}${site.search}`);
+  await expect(page.getByText(/Readers can't open this site/)).toBeVisible();
+  await button(page, "Settings").click();
+  await page.getByLabel("Tagline", { exact: true }).fill("Just for us");
+  await button(page, "Save settings").click();
+  await settled(page);
+  await expect(page.getByText(/Readers can't open this site/)).toBeVisible();
+  expect(await status(visitor, address)).toBe(401);
+
+  await button(page, "Make it public again").click();
+  await expect(page.getByText("Your site is public again.")).toBeVisible();
+  expect((await visitor.get(address)).text).toContain("Just for us");
+  await visitor.close();
+
+  // A storage that fails takes neither the app's own frame nor the way out of it.
+  await page.route(`${me.person.storage}**`, (route) => route.fulfill({ status: 500 }));
+  await page.goto("/publish");
+  await expect(button(page, "Try again")).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole("banner")).toBeVisible();
+});
+
 test("a site of pages alone gives readers its first page, with its table", async ({
   page,
   me,

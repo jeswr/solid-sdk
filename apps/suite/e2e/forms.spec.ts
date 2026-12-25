@@ -190,27 +190,35 @@ test("the list copies and deletes forms, and the samples have answers", async ({
   // A copy starts private and empty: only its author can see it.
   await expect(copy).toContainText("Not open yet");
   await expect(copy).toContainText("0 answers");
-  // With no answers to lose, it is deleted at once and can be brought back.
-  await button(page, "More for Copy of Can you help at the open day?").click();
-  await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
-  await expect(copy).toBeHidden();
-  await button(page, "Undo").click();
-  await expect(copy).toBeVisible();
-  // A notice stays while the pointer rests on it, over the card below on a phone.
-  await page.mouse.move(0, 0);
+  // Deleting asks nothing: answers and all, it can be brought back at once or from Trash.
   await button(page, "More for Can you help at the open day?").click();
   await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
-  await expect(page.getByRole("alertdialog")).toContainText("its 3 answers");
+  await expect(help).toBeHidden();
+  await button(page, "Undo").click();
+  await expect(help).toContainText("Open to anyone");
+  await expect(help).toContainText("3 answers");
+  // A notice stays while the pointer rests on it, over the card below on a phone.
+  await page.mouse.move(0, 0);
+  for (const name of ["Can you help at the open day?", "Copy of Can you help at the open day?"]) {
+    await button(page, `More for ${name}`).click();
+    await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+    await expect(page.getByText(`Deleted “${name}”`)).toBeVisible();
+  }
+  await page.goto("/forms?view=trash");
+  await expect(help).toContainText("3 answers · Deleted for good on");
   await accessible(page);
-  await button(page, "Delete form").click();
-  await expect(help).toBeHidden();
-  // It leaves the list at once, and is said to be deleted when every answer has gone.
-  await expect(page.getByText("Deleted “Can you help at the open day?”")).toBeVisible();
-  await page.reload();
-  await expect(copy).toContainText("0 answers");
-  await expect(help).toBeHidden();
+  await button(page, "Delete forever: Copy of Can you help at the open day?").click();
+  await expect(page.getByRole("alertdialog")).toContainText("This can't be undone");
+  await accessible(page);
+  await button(page, "Delete forever").click();
+  await expect(copy).toBeHidden();
+  await button(page, "Restore Can you help at the open day?").click();
+  await expect(page.getByText("Trash is empty")).toBeVisible();
+  await list(page);
+  await expect(help).toContainText("Closed");
+  await expect(help).toContainText("3 answers");
+  await expect(copy).toBeHidden();
 });
-
 test("the header search finds a form by its title, and the round button makes one on phones", async ({
   page,
 }) => {
