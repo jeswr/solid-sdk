@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   type KeyboardEvent,
@@ -68,11 +69,11 @@ export function EmojiSuggestions({
   }, [search]);
   const found = useMemo(() => {
     const all = search?.(query) ?? [];
-    const toned = new Set(all.filter((item) => item.toned).map(({ emoji }) => emoji));
     const named: Suggestion[] = suggestShortcodes(query, MOST).map(({ emoji, shortcode }) => ({
       emoji,
       name: `:${shortcode}:`,
-      toned: toned.has(emoji),
+      // Short names such as +1 need not occur in the full search, which may still be loading.
+      toned: /\p{Emoji_Modifier_Base}/u.test(emoji),
     }));
     const listed = new Set(named.map(({ emoji }) => emoji));
     return [...named, ...all.filter(({ emoji }) => !listed.has(emoji))].slice(0, MOST);

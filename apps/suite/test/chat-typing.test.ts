@@ -15,6 +15,7 @@ import {
   buildTyping,
   ChatNode,
   changeTyping,
+  deleteChat,
   deleteTyping,
   loadTyping,
   memberContainer,
@@ -27,6 +28,7 @@ import {
   sharesTyping,
   TYPING_FOR_MS,
   typingUrl,
+  WHATEVER_IS_THERE,
 } from "../src/apps/chat/lib/model";
 import type { ChatSession } from "../src/apps/chat/state/chat-context";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
@@ -56,7 +58,9 @@ const CAROL = "https://carol.example/profile#me";
 type Fetch = typeof globalThis.fetch;
 let pod: ReturnType<typeof createDemoPod>;
 let log: string[];
-let fault: ((url: string, method: string) => Response | Promise<Response> | undefined) | undefined;
+let fault:
+  | ((url: string, method: string) => Response | Promise<Response | undefined> | undefined)
+  | undefined;
 let fetch: Fetch;
 let me: ChatClient;
 let bob: ChatClient;
@@ -130,17 +134,28 @@ it("counts a changed note from now, whatever the writer's clock says", () => {
   const slow = nextTyping(none, now - 3_600_000, now);
   expect(slow.until).toBe(now + TYPING_FOR_MS);
   expect(nextTyping(slow, now - 3_600_000, now + 9000)).toBe(slow);
+  const recent = { ...none, readAt: now };
+  expect(nextTyping(recent, now - 1, now + TYPING_FOR_MS - 1).until).toBe(
+    now + 2 * TYPING_FOR_MS - 1,
+  );
+  expect(nextTyping(recent, now - 1, now + TYPING_FOR_MS).until).toBe(0);
+  const expires = now + TYPING_FOR_MS + 1_000;
+  expect(nextTyping(recent, expires, now + TYPING_FOR_MS).until).toBe(expires);
+  const heard = { end: expires, until: 0, readAt: now };
+  expect(nextTyping(heard, expires, now + TYPING_FOR_MS)).toBe(heard);
 });
 
 it("tells no note from no answer", async () => {
   const own = await folder(BOB);
   expect(await loadTyping(fetch, room.url, own)).toBeUndefined();
   await saveTyping(fetch, room.url, own, new Date());
-  await saveTyping(fetch, room.url, own, new Date());
+  const tag = await saveTyping(fetch, room.url, own, new Date());
+  expect(tag).toMatch(/^"demo-/);
   expect(await loadTyping(fetch, room.url, own)).toBeGreaterThan(Date.now());
-  await deleteTyping(fetch, room.url, own);
+  await deleteTyping(fetch, room.url, own, tag);
   await deleteTyping(fetch, room.url, own);
   expect(pod.has(typingUrl(own.url))).toBe(false);
+  await expect(deleteTyping(fetch, room.url, own, tag)).rejects.toMatchObject({ status: 412 });
   const answers = (answer: () => Response | Promise<Response>) =>
     loadTyping(async () => answer(), room.url, own);
   expect(await answers(() => new Response(null, { status: 403 }))).toBeUndefined();
@@ -176,6 +191,29 @@ it("says so while somebody writes, and takes it back when they stop, send or lea
   expect(log).toEqual([]);
 });
 
+it("shows only the member whose note was renewed after the first 14 seconds", async () => {
+  vi.useFakeTimers();
+  // Carol's pod keeps the initial note but receives no renewals. Bob keeps typing.
+  await saveTyping(pod.fetch, room.url, await folder(CAROL), new Date());
+  bob.typing.typed(room.url);
+  await settled();
+  const read = async () => {
+    await me.typing.refresh(room.url, [BOB, CAROL], true);
+    return me.typing.of(room.url);
+  };
+  expect(await read()).toEqual([BOB, CAROL]);
+  for (let second = 1; second <= 16; second++) {
+    await vi.advanceTimersByTimeAsync(1_000);
+    bob.typing.typed(room.url);
+    if (second % 3 === 0) await read();
+    if (second === 8) expect(me.typing.of(room.url)).toEqual([BOB, CAROL]);
+  }
+  expect(await read()).toEqual([BOB]);
+  bob.typing.stopped(room.url);
+  await settled();
+  expect(await read()).toEqual([]);
+});
+
 it("deletes the note after the write under way, and writes none that is no longer true", async () => {
   vi.useFakeTimers();
   const file = typingUrl((await folder(BOB)).url);
@@ -184,7 +222,7 @@ it("deletes the note after the write under way, and writes none that is no longe
     method === "PUT"
       ? new Promise<undefined>((resolve) => {
           go = () => resolve(undefined);
-        }).then(() => pod.fetch(file, { method: "HEAD" }))
+        })
       : undefined;
   bob.typing.typed(room.url);
   await vi.waitFor(() => expect(log).toEqual(["PUT"]));
@@ -196,12 +234,52 @@ it("deletes the note after the write under way, and writes none that is no longe
   fault = undefined;
   go();
   await vi.waitFor(() => expect(log).toEqual(["PUT", "DELETE"]));
+  await vi.waitFor(() => expect(pod.has(file)).toBe(false));
   log.length = 0;
   // Sent before anything was said: nothing to say.
   bob.typing.typed(room.url);
   bob.typing.stopped(room.url);
   await settled();
   expect(log.filter((method) => method === "PUT")).toEqual([]);
+});
+
+it.each([
+  "failed",
+  "offline",
+  "missing",
+  "weak",
+])("leaves a second tab's typing note alone when the PUT is unconfirmed (%s)", async (problem) => {
+  vi.useFakeTimers();
+  const own = await folder(BOB);
+  await saveTyping(pod.fetch, room.url, own, new Date());
+  fault = (_, method) => {
+    if (method !== "PUT") return;
+    if (problem === "failed") return new Response(null, { status: 503 });
+    if (problem === "offline") throw new TypeError("offline");
+    return new Response(null, {
+      status: 204,
+      headers: problem === "weak" ? { etag: 'W/"1"' } : {},
+    });
+  };
+  bob.typing.typed(room.url);
+  await settled();
+  bob.typing.stopped(room.url);
+  await settled();
+  expect(log).toEqual(["PUT"]);
+  expect(pod.has(typingUrl(own.url))).toBe(true);
+});
+
+it("never sends an unconditional typing deletion, even when called directly", async () => {
+  const own = await folder(BOB);
+  await saveTyping(pod.fetch, room.url, own, new Date());
+  // The condition used to replace our typing note is never permission to delete one.
+  await expect(
+    deleteChat(fetch, room.url, { url: typingUrl(own.url), etag: WHATEVER_IS_THERE }),
+  ).rejects.toMatchObject({ code: "missing-etag" });
+  for (const tag of [undefined, null, "*", 'W/"weak"', "invalid"])
+    await deleteTyping(fetch, room.url, own, tag);
+  expect(log).toEqual([]);
+  expect(pod.has(typingUrl(own.url))).toBe(true);
 });
 
 it("does not ask a pod again that refuses, but does after one that failed", async () => {
@@ -223,6 +301,24 @@ it("does not ask a pod again that refuses, but does after one that failed", asyn
   expect(log.filter((method) => method === "PUT")).toHaveLength(1);
 });
 
+it("checks expiry again after an hour without reading this person's note", async () => {
+  vi.useFakeTimers();
+  const look = () => me.typing.refresh(room.url, [BOB], true);
+  expect(await look()).toBe(false);
+  await saveTyping(pod.fetch, room.url, await folder(BOB), new Date());
+  await vi.advanceTimersByTimeAsync(3_600_000);
+  // Neither another member's successful read nor a failed look at Bob refreshes his note.
+  await me.typing.refresh(room.url, [CAROL], true);
+  fault = () => new Response(null, { status: 503 });
+  expect(await look()).toBe(false);
+  fault = undefined;
+  expect(await look()).toBe(false);
+  expect(me.typing.of(room.url)).toEqual([]);
+  await saveTyping(pod.fetch, room.url, await folder(BOB), new Date());
+  expect(await look()).toBe(true);
+  expect(me.typing.of(room.url)).toEqual([BOB]);
+});
+
 it("shows who writes, until they stop, their message is there, or they fall silent", async () => {
   vi.useFakeTimers();
   const { typing } = me;
@@ -234,7 +330,7 @@ it("shows who writes, until they stop, their message is there, or they fall sile
   expect(heard).not.toHaveBeenCalled();
   const writes = async (owner: string) => {
     await vi.advanceTimersByTimeAsync(5);
-    await saveTyping(pod.fetch, room.url, await folder(owner), new Date());
+    return saveTyping(pod.fetch, room.url, await folder(owner), new Date());
   };
   await writes(BOB);
   // Looked at a moment ago: that will do, unless the pod has just said something.
@@ -264,9 +360,9 @@ it("shows who writes, until they stop, their message is there, or they fall sile
   expect(typing.of(room.url)).toEqual([]);
   // The same note again is no news.
   expect(await look()).toBe(false);
-  await writes(CAROL);
+  const tag = await writes(CAROL);
   expect(await look()).toBe(true);
-  await deleteTyping(pod.fetch, room.url, await folder(CAROL));
+  await deleteTyping(pod.fetch, room.url, await folder(CAROL), tag);
   expect(await look()).toBe(false);
   // Nobody to ask about, somebody blocked, or a room that can't be reached.
   log.length = 0;
@@ -681,6 +777,27 @@ it("forgets the previous membership if the room description has disappeared", as
   me.typing.typed(room.url);
   expect(await me.typing.refresh(room.url, [BOB], true)).toBe(false);
   expect(log).toEqual([]);
+});
+
+it("publishes no typing note while alone, including after the last other member leaves", async () => {
+  vi.useFakeTimers();
+  const solo = await me.createRoom({ name: "Just me", members: [] });
+  await me.room(solo.url);
+  const writeAlone = async (url: string) => {
+    log.length = 0;
+    me.typing.typed(url);
+    await settled();
+    await vi.advanceTimersByTimeAsync(TYPING_QUIET_MS);
+    me.typing.stopped(url);
+    await settled();
+    expect(log).toEqual([]);
+  };
+  await writeAlone(solo.url);
+  me.typing.typed(room.url);
+  await settled();
+  expect(log).toEqual(["PUT"]);
+  await me.removeMembers(room.url, [BOB, CAROL]);
+  await writeAlone(room.url);
 });
 
 it("clears a former member's note at removal, even when nobody else is left", async () => {

@@ -20,6 +20,8 @@ import {
   readMessages,
   readPoll,
   readReactions,
+  readRefs,
+  readText,
   readVotes,
   serializeChat,
   tombstoneMessage,
@@ -438,4 +440,38 @@ it("removes only the poll's own answer data, even with extra links or similar na
   for (const kept of ["Other draft", "Other message", "Keep this title", bob])
     expect(written).toContain(kept);
   for (const removed of ["Lunch?", ...lunch.answers]) expect(written).not.toContain(removed);
+});
+
+it("does not follow answer or collection links when deleting an imported ordinary note", () => {
+  const data = appendMessage(new Store(), room, {
+    id: "m1",
+    author: alice,
+    content: "Ordinary message",
+    at,
+  });
+  const collection = `${answer(1)}/likes`;
+  node(data, message).refs(`${NS.AS}oneOf`).add(answer(1));
+  node(data, answer(1)).setText(`${NS.AS}name`, "Another label");
+  node(data, answer(1)).setIri(`${NS.AS}likes`, collection);
+  node(data, collection).types.add(`${NS.AS}Collection`);
+  node(data, collection).refs(`${NS.AS}items`).add(bob);
+  const gone = tombstoneMessage(data, message, alice, later(1));
+  expect(readMessages(gone)[0]?.tombstone).toBe(true);
+  expect(readRefs(gone, collection, `${NS.AS}items`)).toEqual([bob]);
+  expect(readText(gone, answer(1), `${NS.AS}name`)).toBe("Another label");
+  expect(readRefs(gone, message, `${NS.AS}oneOf`)).toEqual([answer(1)]);
+});
+
+it("never empties an unrelated or ambiguous collection linked from a question", () => {
+  const collection = `${answer(1)}/likes`;
+  for (const data of [asked(), closePoll(asked(), message, alice, later(1))]) {
+    node(data, answer(1)).setIri(`${NS.AS}likes`, collection);
+    const list = node(data, collection);
+    if (list.types.size) list.types.add(`${NS.AS}Note`);
+    else list.types.add(`${NS.AS}Collection`);
+    list.refs(`${NS.AS}items`).add(bob);
+    const gone = tombstoneMessage(data, message, alice, later(2));
+    expect(readRefs(gone, collection, `${NS.AS}items`)).toEqual([bob]);
+    expect(node(gone, collection).types.has(`${NS.AS}Collection`)).toBe(true);
+  }
 });

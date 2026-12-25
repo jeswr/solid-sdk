@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ChatProvider, type ChatSession } from "../src/apps/chat/state/chat-context";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
@@ -42,6 +43,7 @@ class FakeRecorder extends (window as unknown as typeof globalThis).EventTarget 
   }
   pause() {
     this.state = "paused";
+    setTimeout(() => this.dispatchEvent(new Event("pause")));
   }
   resume() {
     this.state = "recording";
@@ -393,6 +395,54 @@ function recorder() {
   const problem = vi.fn<(message: string) => void>();
   return { made: new VoiceRecorder(recorded, problem), recorded, problem };
 }
+
+it("waits for pause so a delayed chunk cannot stand in for the end of the preview", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const { made, recorded } = recorder();
+  await made.start();
+  const device = FakeRecorder.last;
+  const request = vi.spyOn(device, "requestData");
+  try {
+    // A regular one-second chunk is queued before the browser finishes pausing.
+    setTimeout(() => device.chunk(new Blob(["beginning "])));
+    device.data = new Blob(["and end"]);
+    made.pause();
+    const preview = made.soFar();
+    await vi.advanceTimersByTimeAsync(2);
+    device.data = new Blob([]);
+    made.send();
+    await vi.advanceTimersByTimeAsync(1);
+    const sent = await recorded.mock.calls[0]?.[0].text();
+    expect(sent).toBe("beginning and end");
+    expect(await (await preview)?.text()).toBe(sent);
+    expect(request).toHaveBeenCalledOnce();
+  } finally {
+    made.cancel();
+  }
+});
+
+it("only previews the current pause when the recorder is resumed and paused again quickly", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const { made } = recorder();
+  await made.start();
+  const device = FakeRecorder.last;
+  const request = vi.spyOn(device, "requestData");
+  try {
+    made.pause();
+    const abandoned = made.soFar();
+    made.resume();
+    setTimeout(() => device.chunk(new Blob(["first "])));
+    made.pause();
+    const current = made.soFar();
+    expect(request).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(2);
+    expect(await abandoned).toBeUndefined();
+    expect(await (await current)?.text()).toBe("first sound");
+    expect(request).toHaveBeenCalledOnce();
+  } finally {
+    made.cancel();
+  }
+});
 it("ends at the longest length and keeps what was said, counting no pauses", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
   const { made, recorded } = recorder();

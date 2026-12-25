@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { Button, IconButton, LoadingSkeleton } from "@jeswr/suite-ui";
 import { X } from "lucide-react";
@@ -54,7 +55,7 @@ export function ThreadPane({
   partial?: boolean | undefined;
   /** Loads another page of the room's history (shown with `partial`). */
   loadOlder?: (() => void) | undefined;
-  /** Reads the thread's own history again (shown when it could not be found). */
+  /** Reads the thread's own history again after a poll change or an explicit retry. */
   reload?: (() => void) | undefined;
   canRewrite: boolean;
   canModerate: boolean;
@@ -155,6 +156,7 @@ export function ThreadPane({
               onEdit={setEditing}
               onDelete={onDelete}
               onTask={onTask}
+              refreshThread={reload}
               retry={retry}
               discard={discard}
               room={room}

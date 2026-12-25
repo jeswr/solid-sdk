@@ -66,15 +66,16 @@ export function readTyping(
 }
 /** What was read of one member, kept to tell a new note from one already known. */
 export interface TypingMark {
+  /** When this member's note was last checked successfully, if kept between reads. */
+  readAt?: number;
   /** The planned end of the note as last read, by its writer's clock. */
   end: number | undefined;
   /** Until when they show as writing, by this device's clock. */
   until: number;
 }
 /**
- * What a member's note now says. Two clocks seldom agree, so a note that changed since the last
- * look counts from now; only the first one looked at is held against this device's clock, as it may
- * have been left there long ago.
+ * Two clocks seldom agree, so a change between recent looks counts from now. On the first
+ * look or after a gap, check the expiry too. Never extend an unchanged note.
  */
 export function nextTyping(
   known: TypingMark | undefined,
@@ -82,7 +83,9 @@ export function nextTyping(
   now: number,
 ): TypingMark {
   if (end === undefined) return { end, until: 0 };
-  if (known) return known.end === end ? known : { end, until: now + TYPING_FOR_MS };
+  if (known?.end === end) return known;
+  if (known && now - (known.readAt ?? now) < TYPING_FOR_MS)
+    return { end, until: now + TYPING_FOR_MS };
   return {
     end,
     until: end > now && end <= now + MAX_AHEAD_MS ? Math.min(end, now + TYPING_FOR_MS) : 0,
@@ -118,8 +121,7 @@ export async function saveTyping(
   const dataset = await buildTyping(room, own.url, own.owner, since, new Date());
   return saveChat(fetch, roomContainer(room), typingUrl(own.url), dataset, WHATEVER_IS_THERE);
 }
-/** Keep an authenticated deletion alive during pagehide. Where the pod gave us a version, never
- * take back a newer note written from a second tab. */
+/** Keep a conditional deletion alive during pagehide. Without a version, let the note expire. */
 export async function deleteTyping(
   fetch: typeof globalThis.fetch,
   room: string,
@@ -127,8 +129,9 @@ export async function deleteTyping(
   etag: string | null = null,
 ): Promise<void> {
   if (own.url !== (await memberContainer(room, own.owner))) throw new ChatModelError("not-author");
+  if (!isStrongEtag(etag)) return;
   await deleteChat((url, init) => fetch(url, { ...init, keepalive: true }), roomContainer(room), {
     url: typingUrl(own.url),
-    etag: isStrongEtag(etag) ? etag : WHATEVER_IS_THERE,
+    etag,
   });
 }

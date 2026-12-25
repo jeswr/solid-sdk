@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 /** One message as a bubble: the reader's own on the right, everyone else's on the left. */
 import {
@@ -71,6 +72,8 @@ export interface MessageActions {
   onQuote?: ((message: Message) => void) | undefined;
   /** Opens the thread rooted at the given message; absent inside a thread. */
   onThread?: ((root: string) => void) | undefined;
+  /** A thread can have its own older weeks that the room refresh does not cover. */
+  refreshThread?: (() => void) | undefined;
   /** Who has seen each of the reader's own messages. */
   seen?: ReadonlyMap<string, MessageSeen> | undefined;
 }
@@ -94,6 +97,7 @@ export function MessageArticle({
   room,
   onQuote,
   onThread,
+  refreshThread,
   seen,
 }: MessageActions & {
   url: string;
@@ -202,6 +206,7 @@ export function MessageArticle({
                 poll={message.poll}
                 own={own}
                 readOnly={readOnly}
+                refreshThread={refreshThread}
               />
             ) : (
               <MessageText text={message.content} room={url} about={`${name}, ${time}`} />

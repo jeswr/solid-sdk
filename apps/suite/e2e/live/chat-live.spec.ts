@@ -113,14 +113,20 @@ test("each sees when the other is typing, and not once that is switched off", as
     await say(theirs, "Bob: let me think");
     await expect(log(page)).toContainText("let me think", { timeout: SOON });
 
-    // Longer than one note lasts: it is written again while he goes on.
     const typing = page.getByText(/ is typing…$/);
-    const sentence = "Coffee please, if there is any left";
-    const started = field.pressSequentially(sentence, { delay: 550 });
+    const first = "Coffee";
+    const middle = " please, if there";
+    const last = " is any left";
+    const sentence = first + middle + last;
+    const started = field.pressSequentially(first, { delay: 550 });
     await expect(typing).toBeVisible({ timeout: SOON });
-    await page.waitForTimeout(8_000);
-    await expect(typing).toBeVisible();
     await started;
+    // Type for over 15 seconds after Alice sees the first note. It expires after 14.
+    await field.pressSequentially(middle, { delay: 550 });
+    await expect(typing).toBeVisible();
+    await field.pressSequentially(last, { delay: 550 });
+    await expect(field).toHaveValue(sentence);
+    await expect(typing).toBeVisible();
     await sendMessage(theirs, field);
     await expect(log(page)).toContainText(sentence, { timeout: SOON });
     await expect(typing).toBeHidden({ timeout: SOON });

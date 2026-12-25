@@ -166,6 +166,22 @@ it("keeps the field's own shortcuts", async () => {
   expect(view.node.value).toBe(":smi");
 });
 
+it.each([
+  ["+1", "👍", "👍🏽"],
+  ["-1", "👎", "👎🏽"],
+  ["writing_hand", "✍️", "✍🏽"],
+  ["pizza", "🍕", "🍕"],
+])("uses the emoji itself to apply the selected skin tone to :%s", async (name, base, chosen) => {
+  localStorage.setItem(emojiChoiceKey(ME), JSON.stringify({ recent: [], tone: 3 }));
+  const view = await open();
+  await view.write(`Yes :${name}`);
+  expect(view.marked()).toBe(`${chosen}:${name}:`);
+  await key(view.node, "Enter");
+  expect(view.node.value).toBe(`Yes ${chosen} `);
+  expect(emojiChoice(ME).recent).toEqual([base]);
+  expect(outer).not.toHaveBeenCalled();
+});
+
 it("writes a pressed one in the person's skin tone, without taking the focus", async () => {
   localStorage.setItem(emojiChoiceKey(ME), JSON.stringify({ recent: [], tone: 3 }));
   const view = await open();

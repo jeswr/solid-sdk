@@ -5,6 +5,7 @@
 import {
   ChatIoError,
   deleteTyping,
+  isStrongEtag,
   loadTyping,
   type MemberContainer,
   nextTyping,
@@ -47,8 +48,8 @@ export class Typing {
   private readonly listeners = new Set<() => void>();
   /** Rooms the person is writing in just now. */
   private readonly own = new Map<string, Own>();
-  /** Rooms whose note may be in the pod. */
-  private readonly standing = new Map<string, string | null>();
+  /** Only a version confirmed by this tab's last write is safe to remove. */
+  private readonly standing = new Map<string, string>();
   /** Allow two consecutive starts, then at most one per look, even on repeated type / clear. */
   private readonly nextStart = new Map<string, number>();
   /** Reads already on the wire must not restore marks withdrawn meanwhile. */
@@ -127,12 +128,11 @@ export class Typing {
       for (const { owner, found } of read) {
         if (!found || !current?.some((member) => member.owner === owner)) continue;
         // Retain the old note's end so even the next identical read cannot show it again.
-        marks.set(
-          owner,
-          heard.has(owner)
-            ? { end: found.end, until: 0 }
-            : nextTyping(marks.get(owner), found.end, Date.now()),
-        );
+        const readAt = Date.now();
+        const mark = heard.has(owner)
+          ? { end: found.end, until: 0 }
+          : nextTyping(marks.get(owner), found.end, readAt);
+        marks.set(owner, { ...mark, readAt });
       }
       this.show(room);
     } catch {
@@ -188,7 +188,7 @@ export class Typing {
   private folder(room: string): MemberContainer | undefined {
     const folders = this.source.knownRoom(room)?.memberContainers;
     // The person's own folder is one of them.
-    if (!folders || folders.length > MAX_SEEN_MEMBERS + 1) return undefined;
+    if (!folders || folders.length < 2 || folders.length > MAX_SEEN_MEMBERS + 1) return undefined;
     return folders.find(({ owner }) => owner === this.source.webId);
   }
   /** A key was pressed in the message field of a room. */
@@ -217,7 +217,7 @@ export class Typing {
     clearInterval(own.again);
     clearTimeout(own.restart);
     this.own.delete(room);
-    if (this.standing.has(room)) this.settle(room);
+    if (this.standing.has(room) || this.busy.has(room)) this.settle(room);
   }
   /** The account can no longer open this room. Clear the names and any outstanding reads. */
   forget(room: string): void {
@@ -275,9 +275,9 @@ export class Typing {
         room,
         Math.max(Date.now(), this.nextStart.get(room) ?? 0) + TYPING_LOOK_MS,
       );
-      this.standing.set(room, null);
+      this.standing.delete(room);
       const etag = await saveTyping(fetch, room, folder, own.since);
-      this.standing.set(room, etag);
+      if (isStrongEtag(etag)) this.standing.set(room, etag);
     } else {
       const version = this.standing.get(room);
       this.standing.delete(room);

@@ -10,6 +10,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  DialogTrigger,
   IconButton,
   Input,
   Label,
@@ -33,36 +34,46 @@ import {
 } from "../lib/model";
 import { personLabel } from "../lib/text";
 import { useChat, useChatActions, useDraft } from "../state/chat-context";
+import { pollDraftKey } from "../state/local-state";
 import { ChatAvatar } from "./avatar";
 import { useProfile } from "./chat-app";
 import "./chat-poll.css";
 
 /** How long a vote that was just saved is shown although a refresh has not brought it back yet. */
 const SETTLES_MS = 5_000;
+const CLOSED_BEFORE_CHANGE = "This poll was closed. Your last change wasn't counted.";
 const same = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((each) => b.includes(each));
 const countOf = (count: number) => `${count} ${count === 1 ? "vote" : "votes"}`;
 
 /** What the reader chose, at once, while it is saved; quick changes send only the last one. */
-function useOwnVote(url: string, message: Message) {
+function useOwnVote(url: string, message: Message, refreshThread?: () => void) {
   const { session } = useChat();
   const actions = useChatActions();
   const { webId } = session;
   const closed = message.poll?.closed !== undefined;
   const [pending, setPending] = useState<readonly string[]>();
+  const confirmed = useRef<readonly string[]>(undefined);
   const next = useRef<readonly string[]>(undefined);
   const [saving, setSaving] = useState(false);
   useEffect(() => {
-    if (!pending || saving) return;
+    const expected = pending ?? confirmed.current;
+    if (!expected || saving) return;
     const saved = message.votes?.find(({ voter }) => voter === webId)?.answers ?? [];
-    if (closed || same(saved, pending)) {
-      setPending(undefined);
+    const counted = same(saved, expected);
+    if (closed || counted || !pending) {
+      // Our write can appear in the open poll before the author publishes an older count.
+      // Remember it until close, unless another device changes our vote while still open.
+      confirmed.current = !closed && counted ? expected : undefined;
+      if (closed && !counted) toast.error(CLOSED_BEFORE_CHANGE);
+      if (pending) setPending(undefined);
       return;
     }
     const timer = setTimeout(() => setPending(undefined), SETTLES_MS);
     return () => clearTimeout(timer);
   }, [message.votes, webId, pending, saving, closed]);
   const choose = async (answers: readonly string[]) => {
+    confirmed.current = undefined;
     setPending(answers);
     next.current = answers;
     if (saving) return;
@@ -71,20 +82,27 @@ function useOwnVote(url: string, message: Message) {
       while (next.current) {
         const sending = next.current;
         next.current = undefined;
-        await actions.vote(url, message.id, sending);
+        try {
+          await actions.vote(url, message.id, sending);
+        } catch (error) {
+          const forbidden = classifyChatError(error) === "forbidden";
+          const ended = error instanceof ChatModelError && error.code === "closed";
+          // A later tap is a complete choice in its own right, even if this write failed.
+          if (next.current && !forbidden && !ended) continue;
+          next.current = undefined;
+          setPending(undefined);
+          toast.error(
+            forbidden
+              ? "You don't have access"
+              : ended
+                ? CLOSED_BEFORE_CHANGE
+                : "Couldn't save your vote. Try again.",
+          );
+        }
       }
-    } catch (error) {
-      next.current = undefined;
-      setPending(undefined);
-      toast.error(
-        classifyChatError(error) === "forbidden"
-          ? "You don't have access"
-          : error instanceof ChatModelError && error.code === "closed"
-            ? "This poll was closed. Your last change wasn't counted."
-            : "Couldn't save your vote. Try again.",
-      );
     } finally {
       setSaving(false);
+      refreshThread?.();
     }
   };
   const votes = message.votes ?? [];
@@ -103,6 +121,7 @@ export function PollCard({
   poll,
   own: isOwn,
   readOnly = false,
+  refreshThread,
 }: {
   url: string;
   message: Message;
@@ -110,12 +129,12 @@ export function PollCard({
   /** The reader asked it, and so can close it. */
   own: boolean;
   readOnly?: boolean | undefined;
+  refreshThread?: (() => void) | undefined;
 }) {
   const heading = useId();
   const actions = useChatActions();
   const offline = useNeedsConnection();
-  const { own, all, choose, saving } = useOwnVote(url, message);
-  const [showing, setShowing] = useState(false);
+  const { own, all, choose, saving } = useOwnVote(url, message, refreshThread);
   const [closing, setClosing] = useState(false);
   const [closedHere, setClosedHere] = useState(false);
   const closed = closedHere || poll.closed !== undefined;
@@ -128,6 +147,7 @@ export function PollCard({
     try {
       await actions.closePoll(url, message.id);
       setClosedHere(true);
+      refreshThread?.();
     } catch (error) {
       toast.error(
         classifyChatError(error) === "forbidden"
@@ -177,32 +197,41 @@ export function PollCard({
           );
         })}
       </ul>
-      <div className="chat-poll-foot">
-        <span role="status">
-          {all.length
-            ? `${all.length} ${all.length === 1 ? "person" : "people"} voted`
-            : "No votes yet"}
-        </span>
-        {all.length > 0 && (
-          <Button size="sm" variant="link" onClick={() => setShowing(true)}>
-            View votes
-          </Button>
-        )}
-        {isOwn && !closed && !readOnly && (
-          <RequiresOnline>
-            <Button
-              size="sm"
-              variant="link"
-              disabled={closing || saving}
-              onClick={() => void close()}
-            >
-              Close poll
-            </Button>
-          </RequiresOnline>
-        )}
-      </div>
-      <Dialog open={showing} onOpenChange={setShowing}>
-        <DialogContent className="chat-dialog">
+      <Dialog>
+        <div className="chat-poll-foot">
+          <span role="status">
+            {all.length
+              ? `${all.length} ${all.length === 1 ? "person" : "people"} voted`
+              : "No votes yet"}
+          </span>
+          {all.length > 0 && (
+            <DialogTrigger asChild>
+              <Button size="sm" variant="link">
+                View votes
+              </Button>
+            </DialogTrigger>
+          )}
+          {isOwn && !closed && !readOnly && (
+            <RequiresOnline>
+              <Button
+                size="sm"
+                variant="link"
+                disabled={closing || saving}
+                onClick={() => void close()}
+              >
+                Close poll
+              </Button>
+            </RequiresOnline>
+          )}
+        </div>
+        <DialogContent
+          className="chat-dialog"
+          onOpenAutoFocus={(event) => {
+            // Focusing Close would open its tooltip and take the first Escape.
+            event.preventDefault();
+            (event.currentTarget as HTMLElement).focus();
+          }}
+        >
           <DialogHeader>
             <DialogTitle>Votes</DialogTitle>
             <DialogDescription>{poll.question}</DialogDescription>
@@ -257,6 +286,21 @@ interface PollDraft {
   multiple: boolean;
   attempt?: { id: string; at: string };
 }
+function pollInput({ question, rows, multiple }: PollDraft) {
+  return checkedPoll({
+    question,
+    answers: rows.map(({ text }) => text).filter((text) => text.trim()),
+    multiple,
+  });
+}
+/** Row keys, empty answers and spacing do not change what will be sent. Order does. */
+function samePoll(before: PollDraft, after: PollDraft): boolean {
+  try {
+    return JSON.stringify(pollInput(before)) === JSON.stringify(pollInput(after));
+  } catch {
+    return false;
+  }
+}
 function pollDraft(stored: string): PollDraft {
   if (stored) {
     try {
@@ -302,10 +346,11 @@ export function PollButton({
 }) {
   const id = useId();
   const [open, setOpen] = useState(false);
-  const key = `${room}#poll`;
+  const key = pollDraftKey(room);
   const { local } = useChat();
   const [stored, setStored] = useDraft(key);
-  const { question, rows, multiple, attempt } = pollDraft(stored);
+  const draft = pollDraft(stored);
+  const { question, rows, multiple, attempt } = draft;
   const [problem, setProblem] = useState<{ text: string; field?: string }>();
   const [sending, setSending] = useState(false);
   const list = useRef<HTMLUListElement>(null);
@@ -325,7 +370,8 @@ export function PollButton({
     if (problem?.field) document.getElementById(problem.field)?.focus();
   }, [problem]);
   const change = (patch: Partial<PollDraft>) => {
-    const next = { question, rows, multiple, ...patch };
+    const next: PollDraft = { question, rows, multiple, ...patch };
+    if (attempt && samePoll(draft, next)) next.attempt = attempt;
     const empty =
       !next.question &&
       !next.rows.some((row) => row.text) &&
@@ -359,13 +405,12 @@ export function PollButton({
     setProblem(undefined);
     setSending(true);
     try {
-      const poll = checkedPoll({ question, answers, multiple });
+      const poll = pollInput(draft);
       const sending = attempt ?? { id: crypto.randomUUID(), at: new Date().toISOString() };
       const snapshot = JSON.stringify({ question, rows, multiple, attempt: sending });
-      setStored(snapshot);
+      const revision = await local.savePollDraft(key, snapshot, true);
       await onCreate(poll, { id: sending.id, at: new Date(sending.at) });
-      // A return to this room during the write may already have started a different question.
-      if (local.draft(key) === snapshot) setStored("");
+      await local.clearSentPoll(key, revision);
       setOpen(false);
     } catch (error) {
       setProblem({
@@ -378,109 +423,103 @@ export function PollButton({
     setSending(false);
   };
   return (
-    <>
+    <Dialog open={open} onOpenChange={(now) => !sending && setOpen(now)}>
       <RequiresOnline>
-        <IconButton
-          label="Create poll"
-          variant="ghost"
-          className="chat-poll-new"
-          disabled={disabled}
-          onClick={() => setOpen(true)}
-        >
-          <ListChecks size={18} aria-hidden="true" />
-        </IconButton>
+        <DialogTrigger asChild disabled={disabled}>
+          <IconButton label="Create poll" variant="ghost" className="chat-poll-new">
+            <ListChecks size={18} aria-hidden="true" />
+          </IconButton>
+        </DialogTrigger>
       </RequiresOnline>
-      <Dialog open={open} onOpenChange={(now) => !sending && setOpen(now)}>
-        <DialogContent className="chat-dialog chat-poll-dialog">
-          <DialogHeader>
-            <DialogTitle>Create poll</DialogTitle>
-            <DialogDescription>
-              Everyone in the conversation can vote, and sees who chose what.
-            </DialogDescription>
-          </DialogHeader>
-          <form onSubmit={(event) => void submit(event)} noValidate>
-            <div className="chat-poll-fields">
-              <div>
-                <Label htmlFor={`${id}-question`}>Question</Label>
-                <Input
-                  {...field("question")}
-                  value={question}
-                  maxLength={MAX_POLL_QUESTION}
-                  autoComplete="off"
-                  readOnly={sending}
-                  onChange={(event) => change({ question: event.target.value })}
-                />
-              </div>
-              <fieldset className="chat-poll-rows" disabled={sending}>
-                <legend>Answers</legend>
-                <ul ref={list}>
-                  {rows.map(({ key, text }, index) => (
-                    <li key={key}>
-                      <Input
-                        {...field(`answer-${index}`)}
-                        aria-label={`Answer ${index + 1}`}
-                        placeholder={`Answer ${index + 1}`}
-                        value={text}
-                        maxLength={MAX_POLL_ANSWER}
-                        autoComplete="off"
-                        onChange={(event) =>
-                          change({
-                            rows: rows.map((row) =>
-                              row.key === key ? { key, text: event.target.value } : row,
-                            ),
-                          })
-                        }
-                      />
-                      {rows.length > MIN_POLL_ANSWERS && (
-                        <IconButton
-                          label={`Remove answer ${index + 1}`}
-                          variant="ghost"
-                          onClick={() => {
-                            change({ rows: rows.filter((row) => row.key !== key) });
-                            list.current?.querySelector("input")?.focus();
-                          }}
-                        >
-                          <X size={16} aria-hidden="true" />
-                        </IconButton>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-                {rows.length < MAX_POLL_ANSWERS && (
-                  <Button type="button" size="sm" variant="ghost" onClick={add}>
-                    <Plus size={16} aria-hidden="true" /> Add answer
-                  </Button>
-                )}
-              </fieldset>
-              <div className="chat-poll-several">
-                <Label htmlFor={`${id}-several`}>Allow several answers</Label>
-                <Switch
-                  id={`${id}-several`}
-                  checked={multiple}
-                  disabled={sending}
-                  onCheckedChange={(multiple) => change({ multiple })}
-                />
-              </div>
+      <DialogContent className="chat-dialog chat-poll-dialog">
+        <DialogHeader>
+          <DialogTitle>Create poll</DialogTitle>
+          <DialogDescription>
+            Everyone in the conversation can vote, and sees who chose what.
+          </DialogDescription>
+        </DialogHeader>
+        <form onSubmit={(event) => void submit(event)} noValidate>
+          <div className="chat-poll-fields">
+            <div>
+              <Label htmlFor={`${id}-question`}>Question</Label>
+              <Input
+                {...field("question")}
+                value={question}
+                maxLength={MAX_POLL_QUESTION}
+                autoComplete="off"
+                readOnly={sending}
+                onChange={(event) => change({ question: event.target.value })}
+              />
             </div>
-            <p className="chat-poll-problem" role="alert" id={`${id}-problem`}>
-              {problem?.text}
-            </p>
-            <DialogFooter data-form-actions="">
-              <Button
-                type="button"
-                variant="outline"
+            <fieldset className="chat-poll-rows" disabled={sending}>
+              <legend>Answers</legend>
+              <ul ref={list}>
+                {rows.map(({ key, text }, index) => (
+                  <li key={key}>
+                    <Input
+                      {...field(`answer-${index}`)}
+                      aria-label={`Answer ${index + 1}`}
+                      placeholder={`Answer ${index + 1}`}
+                      value={text}
+                      maxLength={MAX_POLL_ANSWER}
+                      autoComplete="off"
+                      onChange={(event) =>
+                        change({
+                          rows: rows.map((row) =>
+                            row.key === key ? { key, text: event.target.value } : row,
+                          ),
+                        })
+                      }
+                    />
+                    {rows.length > MIN_POLL_ANSWERS && (
+                      <IconButton
+                        label={`Remove answer ${index + 1}`}
+                        variant="ghost"
+                        onClick={() => {
+                          change({ rows: rows.filter((row) => row.key !== key) });
+                          list.current?.querySelector("input")?.focus();
+                        }}
+                      >
+                        <X size={16} aria-hidden="true" />
+                      </IconButton>
+                    )}
+                  </li>
+                ))}
+              </ul>
+              {rows.length < MAX_POLL_ANSWERS && (
+                <Button type="button" size="sm" variant="ghost" onClick={add}>
+                  <Plus size={16} aria-hidden="true" /> Add answer
+                </Button>
+              )}
+            </fieldset>
+            <div className="chat-poll-several">
+              <Label htmlFor={`${id}-several`}>Allow several answers</Label>
+              <Switch
+                id={`${id}-several`}
+                checked={multiple}
                 disabled={sending}
-                onClick={() => setOpen(false)}
-              >
-                Cancel
-              </Button>
-              <Button type="submit" disabled={sending || disabled}>
-                {sending ? "Creating…" : "Create"}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-    </>
+                onCheckedChange={(multiple) => change({ multiple })}
+              />
+            </div>
+          </div>
+          <p className="chat-poll-problem" role="alert" id={`${id}-problem`}>
+            {problem?.text}
+          </p>
+          <DialogFooter data-form-actions="">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={sending}
+              onClick={() => setOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" disabled={sending || disabled}>
+              {sending ? "Creating…" : "Create"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }

@@ -1,6 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { IconButton, toast } from "@jeswr/suite-ui";
+import { mediaBlobUrl } from "@jeswr/suite-ui/blob-url";
 import { Download, LoaderCircle, Pause, Play } from "lucide-react";
 import {
   type KeyboardEvent,
@@ -148,11 +150,16 @@ export function VoicePreview({
     else if (src) play();
     else if (!loading.current) {
       loading.current = true;
-      const sound = await load();
-      loading.current = false;
-      if (!here.current) return;
-      if (sound) setSrc(URL.createObjectURL(sound));
-      else toast("Nothing was recorded yet.");
+      try {
+        const sound = await load();
+        if (!here.current) return;
+        if (sound) setSrc(mediaBlobUrl(sound));
+        else toast("Nothing was recorded yet.");
+      } catch {
+        if (here.current) failed();
+      } finally {
+        loading.current = false;
+      }
     }
   };
   // biome-ignore lint/correctness/useExhaustiveDependencies: it was asked for by pressing Play

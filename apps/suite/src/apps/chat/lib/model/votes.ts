@@ -188,6 +188,15 @@ export function appendVote(
   input: VoteInput,
   context?: ReactionContext,
 ): Store | null {
+  return prepareVote(dataset, room, input, context)?.delta ?? null;
+}
+/** Retain the identity of the Like a withdrawal targets across conditional writes. */
+export function prepareVote(
+  dataset: DatasetCore,
+  room: string,
+  input: VoteInput,
+  context?: ReactionContext,
+): { delta: Store; withdraws?: string } | null {
   const target = messageResource(room, input.message);
   const document = context?.document ?? target;
   httpIri(input.actor);
@@ -227,6 +236,11 @@ export function appendVote(
     new Date(Math.max(input.at.getTime(), (last?.at ?? Number.NEGATIVE_INFINITY) + 1)),
   );
   const objects = node.refs(`${NS.AS}object`);
-  for (const object of answers.length ? answers : [(last as VoteRecord).id]) objects.add(object);
-  return delta;
+  if (!answers.length) {
+    const withdraws = (last as VoteRecord).id;
+    objects.add(withdraws);
+    return { delta, withdraws };
+  }
+  for (const answer of answers) objects.add(answer);
+  return { delta };
 }

@@ -80,6 +80,27 @@ test("a colon and the start of a name suggest emoji, chosen without leaving the 
   await expect(page.getByRole("article")).toContainText("See you at 10:30 😃 🚜 🍕");
 });
 
+test("the :+1 suggestion uses the skin tone chosen in the emoji picker", async ({ page }) => {
+  await createRoom(page, "Skin tone");
+  await page.getByRole("button", { name: "Insert emoji", exact: true }).click();
+  const picker = page.getByRole("dialog", { name: "Insert emoji", exact: true });
+  const medium = picker.getByRole("radio", { name: "Medium", exact: true });
+  await medium.check();
+  await expect(medium).toBeChecked();
+  await page.keyboard.press("Escape");
+  await expect(picker).toBeHidden();
+  const message = page.getByRole("textbox", { name: "Message", exact: true });
+  await message.pressSequentially("Agreed :+1");
+  const choice = page
+    .getByRole("listbox", { name: "Emoji" })
+    .getByRole("option", { selected: true });
+  await expect(choice).toHaveText("👍🏽:+1:");
+  await message.press("Enter");
+  await expect(message).toHaveValue("Agreed 👍🏽 ");
+  await expect(message).toBeFocused();
+  await expect(page.getByRole("article")).toHaveCount(0);
+});
+
 test("Escape closes the suggestions and nothing else, in an edit and in a thread", async ({
   page,
 }) => {

@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3 Astra
 // Reuses pod-chat's AS2/wf:Task model through solid-chat-interop.
 import {
   as2ToCanonical,
@@ -191,7 +192,10 @@ export function readMessages(
         ? readDate(graph, id, `${NS.AS}updated`)
         : readDate(graph, newest, `${NS.DCT}created`);
     const forwarded = types.includes(FORWARDED) && !tombstone && message.deletedAt === undefined;
-    const poll = tombstone || message.deletedAt !== undefined ? undefined : readPoll(graph, id);
+    const poll =
+      tombstone || message.deletedAt !== undefined
+        ? undefined
+        : readPoll(graph, id, message.content);
     result.push({
       ...message,
       id,

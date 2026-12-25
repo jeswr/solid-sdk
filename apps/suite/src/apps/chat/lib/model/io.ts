@@ -73,7 +73,7 @@ import {
   readJoinedRooms,
 } from "./rooms";
 import { ChatModelError, httpIri, segment, strongEtag } from "./validation";
-import { appendVote, closePoll, readVotes, type VoteInput } from "./votes";
+import { closePoll, prepareVote, readVotes, type VoteInput } from "./votes";
 
 export interface ChatDocument {
   url: string;
@@ -220,15 +220,12 @@ export async function loadMemberChat(
 export async function deleteChat(
   fetch: typeof globalThis.fetch,
   base: string,
-  {
-    url,
-    etag,
-  }: Pick<ChatDocument, "url" | "etag"> | { url: string; etag: typeof WHATEVER_IS_THERE },
+  { url, etag }: Pick<ChatDocument, "url" | "etag">,
 ): Promise<void> {
   const target = assertWithinPodScope(roomContainer(base), url);
   const response = await scoped(fetch, base)(target, {
     method: "DELETE",
-    headers: conditions(etag === WHATEVER_IS_THERE ? etag : { ifMatch: strongEtag(etag) }),
+    headers: conditions({ ifMatch: strongEtag(etag) }),
   });
   if (response.status !== 404 && response.status !== 410) checked(response);
 }
@@ -676,9 +673,14 @@ export async function castVote(
   room: string,
   input: VoteInput,
 ): Promise<void> {
+  let withdrawing: string | undefined;
   await appendEvent(fetch, room, input, (dataset, context) => {
     if (!context) throw new ChatModelError("read-only");
-    return appendVote(dataset, room, input, context);
+    const vote = prepareVote(dataset, room, input, context);
+    // A 412 can mean another device has already replaced the vote we meant to undo.
+    if (!vote || (withdrawing && vote.withdraws !== withdrawing)) return null;
+    withdrawing = vote.withdraws;
+    return vote.delta;
   });
 }
 async function mutate(

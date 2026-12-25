@@ -1,17 +1,23 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3 Astra
+import { LongChatMessageDoc } from "@jeswr/solid-chat-interop";
+import { DataFactory } from "n3";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ChatClient, type Room } from "../src/apps/chat/lib/client";
 import {
   castVote,
   closeOwnPoll,
   dayUrl,
+  loadChat,
   memberContainer,
   type PollInput,
   pollText,
+  saveChat,
   sendMessage,
 } from "../src/apps/chat/lib/model";
 import type { ChatSession } from "../src/apps/chat/state/chat-context";
+import { countLocalUnsentChat } from "../src/apps/chat/state/discard-unsent";
+import { ChatLocalState } from "../src/apps/chat/state/local-state";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { act, click, deferred, h, key, mount } from "./drive-ui-dom";
 
@@ -138,6 +144,85 @@ const submit = async () => {
   await settle();
 };
 const alert = () => dialog().querySelector('[role="alert"]')?.textContent;
+
+async function writePoll() {
+  await click(button("Create poll"));
+  await type("Question", "Lunch?");
+  await type("Answer 1", "Pizza");
+  await type("Answer 2", "Soup");
+}
+
+it("keeps a second tab's newer question when the first tab finishes sending", async () => {
+  await mount(app());
+  await settle();
+  await writePoll();
+  const sent = deferred<Awaited<ReturnType<ChatClient["send"]>>>();
+  const send = vi.spyOn(ChatClient.prototype, "send").mockReturnValueOnce(sent.promise);
+  await submit();
+  expect(send).toHaveBeenCalledOnce();
+  const key = `${room.url}#poll`;
+  const other = new ChatLocalState(ME);
+  const draft = JSON.parse(other.draft(key));
+  expect(draft.attempt.id).toBe(send.mock.calls[0]?.[2]?.id);
+  const newer = JSON.stringify({ ...draft, question: "Dinner?", attempt: undefined });
+  await other.savePollDraft(key, newer);
+  expect(new ChatLocalState(ME).draft(key)).toBe(newer);
+  await act(async () => sent.resolve(await me.send(room.url, pollText(lunch), { poll: lunch })));
+  await settle();
+  expect(dialog()).toBeNull();
+  expect(new ChatLocalState(ME).draft(key)).toBe(newer);
+  await click(button("Create poll"));
+  expect(input("Question").value).toBe("Dinner?");
+});
+
+it.each([
+  "Create poll",
+  "View votes",
+])("returns focus to %s when its dialog closes", async (name) => {
+  const { id, poll } = await ask();
+  await me.vote(room.url, id, [poll.answers[0]?.id as string]);
+  await mount(app());
+  await settle();
+  const opener = button(name);
+  await act(() => opener.focus());
+  expect(document.activeElement).toBe(opener);
+  await click(opener);
+  await settle();
+  expect(dialog()).not.toBeNull();
+  if (name === "Create poll") {
+    const cancel = button("Cancel", dialog());
+    await act(() => cancel.focus());
+    await click(cancel);
+  } else await key(dialog(), "Escape");
+  await settle();
+  expect(dialog()).toBeNull();
+  expect(document.activeElement === opener).toBe(true);
+});
+
+it("only counts poll drafts with words when signing out, even with extra rows and several answers enabled", async () => {
+  await mount(app());
+  await settle();
+  await click(button("Create poll"));
+  await click(button(/Add answer$/));
+  await click(dialog().querySelector('[role="switch"]') as Element);
+  await type("Question", "Dinner?");
+  await settle();
+  expect(countLocalUnsentChat(ME)).toBe(1);
+  await type("Question", "");
+  await type("Answer 3", "Pizza");
+  await settle();
+  expect(countLocalUnsentChat(ME)).toBe(1);
+  await type("Answer 3", "   ");
+  await click(button("Cancel", dialog()));
+  await settle();
+  expect(countLocalUnsentChat(ME)).toBe(0);
+  await click(button("Create poll"));
+  expect(input("Answer 3").value).toBe("   ");
+  expect(dialog().querySelector('[role="switch"]')?.getAttribute("aria-checked")).toBe("true");
+  await type("Answer 3", "");
+  await settle();
+  expect(countLocalUnsentChat(ME)).toBe(0);
+});
 
 it("asks a question from the message field, and says what is missing first", async () => {
   await mount(app());
@@ -273,6 +358,32 @@ it("offers no closing of another person's poll", async () => {
   expect(button("Close poll")).toBeUndefined();
 });
 
+it("shows the same words Copy text uses after another app edits the poll message", async () => {
+  const { id } = await ask();
+  const day = id.split("#")[0] as string;
+  const { dataset, etag } = await loadChat(pod.fetch, room.url, day);
+  const update = "The kitchen is closed today.";
+  new LongChatMessageDoc(id, dataset, DataFactory).content = update;
+  await saveChat(pod.fetch, room.url, day, dataset, { ifMatch: etag as string });
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  try {
+    const { host } = await mount(app());
+    await settle();
+    const article = host.querySelector("article") as HTMLElement;
+    expect(article.textContent).toContain(update);
+    expect(article.querySelector(".chat-poll")).toBeNull();
+    await key(button("Message actions", article), "Enter");
+    await click(button("Copy text"));
+    expect(writeText).toHaveBeenCalledWith(update);
+    expect((await me.messages(room.url)).messages[0]).not.toHaveProperty("poll");
+  } finally {
+    if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
+    else Reflect.deleteProperty(navigator, "clipboard");
+  }
+});
+
 it("reads the question again after a conflicting vote, and refuses the retry once it is closed", async () => {
   const { id, poll } = await ask();
   const [first, second] = poll.answers.map(({ id }) => id) as [string, string];
@@ -297,6 +408,247 @@ it("reads the question again after a conflicting vote, and refuses the retry onc
   ).rejects.toThrow("closed");
   expect(attempts).toBe(1);
   expect((await read(me)).votes).toEqual([{ voter: BOB, answers: [first] }]);
+});
+
+it("does not withdraw a different device's newer vote on a 412", async () => {
+  const { id, poll } = await ask();
+  const [first, second] = poll.answers.map(({ id }) => id) as [string, string];
+  await bob.vote(room.url, id, [first]);
+  const statuses: number[] = [];
+  const competing: typeof fetch = async (target, init) => {
+    if (init?.method !== "PATCH") return pod.fetch(target, init);
+    if (!statuses.length) await bob.vote(room.url, id, [second]);
+    const result = await pod.fetch(target, init);
+    statuses.push(result.status);
+    return result;
+  };
+  await castVote(competing, room.url, {
+    id: "withdraw",
+    actor: BOB,
+    at: new Date(),
+    message: id,
+    answers: [],
+  });
+  expect(statuses).toEqual([412]);
+  expect((await read(me)).votes).toEqual([{ voter: BOB, answers: [second] }]);
+});
+
+it("leaves a replacement vote alone even if the same answer was chosen again", async () => {
+  const { id, poll } = await ask();
+  const choice = [poll.answers[0]?.id as string];
+  await bob.vote(room.url, id, choice);
+  const statuses: number[] = [];
+  const competing: typeof fetch = async (target, init) => {
+    if (init?.method !== "PATCH") return pod.fetch(target, init);
+    if (!statuses.length) {
+      await bob.vote(room.url, id, []);
+      await bob.vote(room.url, id, choice);
+    }
+    const result = await pod.fetch(target, init);
+    statuses.push(result.status);
+    return result;
+  };
+  await castVote(competing, room.url, {
+    id: "undo-original",
+    actor: BOB,
+    at: new Date(),
+    message: id,
+    answers: [],
+  });
+  expect(statuses).toEqual([412]);
+  expect((await read(me)).votes).toEqual([{ voter: BOB, answers: choice }]);
+  // A repeated choice has nothing to append either.
+  await castVote(competing, room.url, {
+    id: "same",
+    actor: BOB,
+    at: new Date(),
+    message: id,
+    answers: choice,
+  });
+  expect(statuses).toEqual([412]);
+});
+
+it.each([
+  "change",
+  "withdrawal",
+])("warns when a successful %s is absent from the result because the poll closed", async (kind) => {
+  const { toast } = await import("@jeswr/suite-ui");
+  const alerts = vi.spyOn(toast, "error");
+  const { id, poll } = await ask(lunch, bob);
+  const original = poll.answers[0]?.id as string;
+  await me.vote(room.url, id, [original]);
+  const writes: number[] = [];
+  const race: typeof fetch = async (target, init) => {
+    if (init?.method !== "PATCH") return pod.fetch(target, init);
+    // The author reads and closes before my separate day accepts the change.
+    await bob.closePoll(room.url, id);
+    const response = await pod.fetch(target, init);
+    writes.push(response.status);
+    return response;
+  };
+  mocks.session = { ...(mocks.session as ChatSession), fetch: race };
+  await mount(app());
+  await settle();
+  expect(button(/^Pizza/).getAttribute("aria-pressed")).toBe("true");
+  await click(button(kind === "change" ? /^Soup/ : /^Pizza/));
+  await settle();
+  expect(writes).toHaveLength(1);
+  expect(writes[0]).toBeLessThan(300);
+  expect(document.querySelector(".chat-poll-hint")?.textContent).toBe("Poll closed");
+  expect(button(/^Pizza/).getAttribute("aria-pressed")).toBe("true");
+  expect(button(/^Soup/).getAttribute("aria-pressed")).toBe("false");
+  expect(alerts).toHaveBeenCalledExactlyOnceWith(
+    "This poll was closed. Your last change wasn't counted.",
+  );
+  await refresh();
+  expect(alerts).toHaveBeenCalledOnce();
+});
+
+it("warns if a change was visible before the author published an older count", async () => {
+  const { toast } = await import("@jeswr/suite-ui");
+  const alerts = vi.spyOn(toast, "error");
+  const { id, poll } = await ask(lunch, bob);
+  await me.vote(room.url, id, [poll.answers[0]?.id as string]);
+  await mount(app());
+  await settle();
+  const counted = deferred<void>();
+  const publish = deferred<void>();
+  const closing = closeOwnPoll(
+    async (target, init) => {
+      if (init?.method === "PUT") {
+        counted.resolve();
+        await publish.promise;
+      }
+      return pod.fetch(target, init);
+    },
+    room.url,
+    id,
+    BOB,
+    new Date(),
+  );
+  await counted.promise;
+  await click(button(/^Soup/));
+  await settle();
+  expect((await read(me)).votes).toEqual([{ voter: ME, answers: [poll.answers[1]?.id] }]);
+  expect(button(/^Soup/).getAttribute("aria-pressed")).toBe("true");
+  expect(alerts).not.toHaveBeenCalled();
+  await act(async () => {
+    publish.resolve();
+    await closing;
+  });
+  await refresh();
+  expect(button(/^Pizza/).getAttribute("aria-pressed")).toBe("true");
+  expect(alerts).toHaveBeenCalledExactlyOnceWith(
+    "This poll was closed. Your last change wasn't counted.",
+  );
+});
+
+it("forgets the local choice when another device changes it before closing", async () => {
+  const { toast } = await import("@jeswr/suite-ui");
+  const alerts = vi.spyOn(toast, "error");
+  const { id, poll } = await ask(lunch, bob);
+  await mount(app());
+  await settle();
+  await click(button(/^Pizza/));
+  await settle();
+  expect(button(/^Pizza/).getAttribute("aria-pressed")).toBe("true");
+  await me.vote(room.url, id, [poll.answers[1]?.id as string]);
+  await refresh();
+  expect(button(/^Soup/).getAttribute("aria-pressed")).toBe("true");
+  await bob.closePoll(room.url, id);
+  await refresh();
+  expect(button(/^Soup/).disabled).toBe(true);
+  expect(alerts).not.toHaveBeenCalled();
+});
+
+it("does not warn when the poll closes with the new choice included", async () => {
+  const { toast } = await import("@jeswr/suite-ui");
+  const alerts = vi.spyOn(toast, "error");
+  const { id, poll } = await ask(lunch, bob);
+  await me.vote(room.url, id, [poll.answers[0]?.id as string]);
+  const race: typeof fetch = async (target, init) => {
+    const response = await pod.fetch(target, init);
+    if (init?.method === "PATCH") await bob.closePoll(room.url, id);
+    return response;
+  };
+  mocks.session = { ...(mocks.session as ChatSession), fetch: race };
+  await mount(app());
+  await settle();
+  await click(button(/^Soup/));
+  await settle();
+  expect(document.querySelector(".chat-poll-hint")?.textContent).toBe("Poll closed");
+  expect(button(/^Soup/).getAttribute("aria-pressed")).toBe("true");
+  expect(alerts).not.toHaveBeenCalled();
+});
+
+it("keeps a saved vote in an old thread opened from a recent reply after the tick settles", async () => {
+  const today = Date.now();
+  const early = new Date(today - 45 * 86_400_000);
+  vi.setSystemTime(early);
+  const old = await me.createRoom({ name: "Long ago", members: [BOB] });
+  const poll = await me.send(old.url, pollText(lunch), { poll: lunch });
+  vi.setSystemTime(today);
+  const reply = await me.send(old.url, "Any news?", { inReplyTo: poll.id });
+  const view = await mount(h(ChatApp, null, h(RoomView, { url: old.url, thread: reply.id })));
+  const option = () => view.host.querySelector<HTMLButtonElement>("aside .chat-poll-answer");
+  await vi.waitFor(async () => {
+    await settle();
+    expect(option()?.getAttribute("aria-pressed")).toBe("false");
+  });
+  vi.useFakeTimers({ now: today, toFake: ["Date", "setTimeout", "clearTimeout"] });
+  await click(option() as Element);
+  await act(() => vi.advanceTimersByTimeAsync(100));
+  const stored = await me.messages(old.url, { before: early, days: 1 });
+  expect(stored.messages[0]?.votes).toEqual([{ voter: ME, answers: [poll.poll?.answers[0]?.id] }]);
+  expect(option()?.getAttribute("aria-pressed")).toBe("true");
+  await act(() => vi.advanceTimersByTimeAsync(5_100));
+  expect(option()?.getAttribute("aria-pressed")).toBe("true");
+  // The count is still live in that same week when the author closes the poll.
+  const close = button("Close poll", option()?.closest(".chat-poll") as HTMLElement);
+  expect(close?.disabled).toBe(false);
+  await click(close);
+  await act(() => vi.advanceTimersByTimeAsync(100));
+  expect(option()?.disabled).toBe(true);
+  expect(option()?.getAttribute("aria-pressed")).toBe("true");
+});
+
+it("saves the last tap even when the first vote fails", async () => {
+  const { id, poll } = await ask();
+  await mount(app());
+  await settle();
+  const first = deferred<void>();
+  const vote = vi.spyOn(ChatClient.prototype, "vote").mockReturnValueOnce(first.promise);
+  await click(button(/^Pizza/));
+  await click(button(/^Soup/));
+  expect(vote).toHaveBeenCalledOnce();
+  expect(button(/^Soup/).getAttribute("aria-pressed")).toBe("true");
+  await act(() => first.reject(new TypeError("Lost response")));
+  await settle();
+  expect(vote).toHaveBeenCalledTimes(2);
+  expect(vote).toHaveBeenLastCalledWith(room.url, id, [poll.answers[1]?.id]);
+  expect((await read(me)).votes).toEqual([{ voter: ME, answers: [poll.answers[1]?.id] }]);
+  expect(button(/^Soup/).getAttribute("aria-pressed")).toBe("true");
+  expect(button("Close poll").disabled).toBe(false);
+});
+
+it("still withdraws the original vote after a conflict with an unrelated message", async () => {
+  const { id, poll } = await ask();
+  await bob.vote(room.url, id, [poll.answers[0]?.id as string]);
+  let writes = 0;
+  const competing: typeof fetch = async (target, init) => {
+    if (init?.method === "PATCH" && ++writes === 1) await bob.send(room.url, "Anything else?");
+    return pod.fetch(target, init);
+  };
+  await castVote(competing, room.url, {
+    id: "withdraw",
+    actor: BOB,
+    at: new Date(),
+    message: id,
+    answers: [],
+  });
+  expect(writes).toBe(2);
+  expect((await read(me)).votes).toEqual([]);
+  expect((await me.messages(room.url)).messages[1]?.content).toBe("Anything else?");
 });
 
 it("preserves a competing message and reads all votes again on a conditional close", async () => {
@@ -352,6 +704,52 @@ it("keeps the original question if a different poll reuses its identifier", asyn
     sendMessage(watch, room.url, { ...request, content: pollText(another), poll: another }),
   ).rejects.toThrow("duplicate");
   expect((await read(me)).poll.question).toBe("Lunch?");
+});
+
+it("reuses the attempt after a lost reply, blank rows and changes to spacing", async () => {
+  const view = await mount(app());
+  await settle();
+  await writePoll();
+  const send = ChatClient.prototype.send;
+  const attempts = vi
+    .spyOn(ChatClient.prototype, "send")
+    .mockImplementationOnce(async (...args) => {
+      await send.apply(me, args);
+      throw new TypeError("Response lost");
+    });
+  await submit();
+  expect(alert()).toContain("Couldn't create the poll");
+  expect((await me.messages(room.url)).messages).toHaveLength(1);
+  const first = attempts.mock.calls[0]?.[2];
+  vi.setSystemTime(Date.now() + 30_000);
+  await click(button(/Add answer$/));
+  await type("Answer 3", "  ");
+  await type("Answer 1", " Pizza ");
+  await type("Question", "Lunch?  ");
+  await view.unmount();
+  await mount(app());
+  await settle();
+  await click(button("Create poll"));
+  expect(input("Answer 1").value).toBe(" Pizza ");
+  await submit();
+  expect(dialog()).toBeNull();
+  expect(attempts.mock.calls[1]?.[2]).toEqual(first);
+  expect((await me.messages(room.url)).messages).toHaveLength(1);
+});
+
+it("starts a new attempt when the question, answers or voting rules change", async () => {
+  await mount(app());
+  await settle();
+  await writePoll();
+  const send = vi.spyOn(ChatClient.prototype, "send").mockRejectedValue(new Error("Failed"));
+  await submit();
+  await type("Question", "Dinner?");
+  await submit();
+  await type("Answer 2", "Pasta");
+  await submit();
+  await click(dialog().querySelector('[role="switch"]') as Element);
+  await submit();
+  expect(new Set(send.mock.calls.map(([, , options]) => options?.id)).size).toBe(4);
 });
 
 it("keeps a failed poll separate from an unsent message across reload and clears only on success", async () => {

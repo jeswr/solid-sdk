@@ -277,13 +277,14 @@ message: `<#it> a as:Create; as:actor <member>; as:target <room index#it>; as:st
 as:endTime`. It contains no draft text. The note lasts 14 seconds. Chat refreshes it every
 8 seconds while the person types and stops after 6 seconds of silence, on send, clear, blur,
 going offline, hiding the page or leaving the room. A best-effort keepalive DELETE uses the
-strong ETag from the PUT when available so a second tab's newer note survives. Without a strong
-ETag the deletion can also clear that person's other tab. Expiry covers a lost connection or
-a browser that exits before it can send the deletion.
+strong ETag from the last successful PUT so a second tab's newer note survives. When a write
+fails or returns no strong ETag, Chat lets the note expire. Expiry also covers a browser
+that exits before it can send the deletion.
 
 The actor must match the verified folder owner and the target must be this room. A different
-end time counts for 14 seconds by the reader's clock. The first note is accepted only if it
-expires within the next minute. Typing notifications refresh only those notes. Switching
-typing off withdraws the current note and stops both sharing and reading. Rooms with more
-than 32 other members, rooms without member folders, SolidOS chats, threads and demo pods
-have no typing indicators.
+end time counts for 14 seconds by the reader's clock. On the first read, or after 14 seconds
+without a successful read of that member's note, Chat checks that it expires within the next
+minute. Typing notifications refresh only those notes. Switching
+typing off withdraws the current note and stops both sharing and reading. Rooms with no
+other members or more than 32 others, rooms without member folders, SolidOS chats, threads
+and demo pods have no typing indicators.

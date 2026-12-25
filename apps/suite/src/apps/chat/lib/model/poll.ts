@@ -64,10 +64,12 @@ export function checkedPoll({ question, answers, multiple }: PollInput): PollInp
     throw new ChatModelError("invalid-input");
   return { question: asked, answers: given, multiple };
 }
+function wordsOf({ question, answers }: PollInput): string {
+  return [`📊 ${question}`, ...answers.map((answer) => `- ${answer}`)].join("\n");
+}
 /** What the message says where polls are not known, and in previews, search and copies. */
 export function pollText(input: PollInput): string {
-  const { question, answers } = checkedPoll(input);
-  return [`📊 ${question}`, ...answers.map((answer) => `- ${answer}`)].join("\n");
+  return wordsOf(checkedPoll(input));
 }
 /** Makes the message `id` a poll. */
 export function addPoll(dataset: Store, id: string, input: PollInput): void {
@@ -88,7 +90,7 @@ export function addPoll(dataset: Store, id: string, input: PollInput): void {
  * The poll a message is, or undefined when it is none or not one that can be used: the message then
  * shows as its text. The order of the answers is in their addresses, as a set of triples has none.
  */
-export function readPoll(dataset: DatasetCore, id: string): Poll | undefined {
+export function readPoll(dataset: DatasetCore, id: string, content?: string): Poll | undefined {
   if (!readRefs(dataset, id, RDF_TYPE).includes(QUESTION_TYPE)) return undefined;
   const one = readRefs(dataset, id, `${NS.AS}oneOf`);
   const any = readRefs(dataset, id, `${NS.AS}anyOf`);
@@ -114,6 +116,8 @@ export function readPoll(dataset: DatasetCore, id: string): Poll | undefined {
   const multiple = any.length > 0;
   try {
     const checked = checkedPoll({ question, answers: answers.map((each) => each.text), multiple });
+    // Another editor may have changed the message without knowing about the question.
+    if (content !== undefined && content !== wordsOf(checked)) return undefined;
     const closed = singleDate(dataset, id, `${NS.AS}closed`);
     if (!closed && propertyCount(dataset, id, `${NS.AS}closed`)) return undefined;
     let result: Poll["result"];
@@ -174,6 +178,10 @@ export function markPollClosed(
 }
 /** Takes the question and its answers out of a message that is deleted. */
 export function removePoll(dataset: Store, id: string): void {
+  if (!readRefs(dataset, id, RDF_TYPE).includes(QUESTION_TYPE)) return;
+  // Only a closed question with one complete, correctly addressed set of results owns
+  // collections. An imported note or an open question may link to somebody else's likes.
+  const results = readPoll(dataset, id)?.result;
   new ChatNode(id, dataset, DataFactory).types.delete(QUESTION_TYPE);
   for (const kind of ["oneOf", "anyOf"])
     for (const answer of readRefs(dataset, id, `${NS.AS}${kind}`)) {
@@ -182,7 +190,8 @@ export function removePoll(dataset: Store, id: string): void {
       const likes = `${answer}/likes`;
       const node = new ChatNode(answer, dataset, DataFactory);
       node.setText(`${NS.AS}name`, undefined);
-      if (node.refs(`${NS.AS}likes`).delete(likes)) {
+      if (results && singleRef(dataset, likes, RDF_TYPE) === `${NS.AS}Collection`) {
+        node.refs(`${NS.AS}likes`).delete(likes);
         const collection = new ChatNode(likes, dataset, DataFactory);
         collection.types.delete(`${NS.AS}Collection`);
         collection.refs(`${NS.AS}items`).clear();

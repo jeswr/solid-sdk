@@ -38,13 +38,15 @@ test("a poll is asked, voted in, changed and closed, and is still there after a 
   await expect(answer(page, "Library")).toHaveAccessibleName("Library, 0 votes");
   await expect(answer(page, "Park")).toHaveAttribute("aria-pressed", "true");
 
-  await page.getByRole("button", { name: "View votes", exact: true }).click();
+  const viewVotes = page.getByRole("button", { name: "View votes", exact: true });
+  await viewVotes.click();
   const votes = page.getByRole("dialog", { name: "Votes", exact: true });
   await expect(votes.getByRole("region", { name: /^Park/ }).getByRole("listitem")).toHaveText([
     /You$/,
   ]);
   await page.keyboard.press("Escape");
   await expect(votes).toBeHidden();
+  await expect(viewVotes).toBeFocused();
 
   // The tick is optimistic. Reload only once both changes have been saved.
   const close = page.getByRole("button", { name: "Close poll", exact: true });
@@ -88,7 +90,8 @@ test("a poll that is not complete says what is missing, and keeps what was writt
   page,
 }) => {
   const words = page.getByRole("textbox", { name: "Message", exact: true });
-  await page.getByRole("button", { name: "Create poll", exact: true }).click();
+  const opener = page.getByRole("button", { name: "Create poll", exact: true });
+  await opener.click();
   const dialog = page.getByRole("dialog", { name: "Create poll", exact: true });
   await dialog.getByRole("textbox", { name: "Question", exact: true }).fill("Tea?");
   await dialog.getByRole("textbox", { name: "Answer 1", exact: true }).fill("Yes");
@@ -101,9 +104,14 @@ test("a poll that is not complete says what is missing, and keeps what was writt
   expect(violations).toEqual([]);
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
+  await expect(opener).toBeFocused();
   await expect(words).toHaveValue("");
-  await page.getByRole("button", { name: "Create poll", exact: true }).click();
+  await opener.press("Enter");
   await expect(dialog.getByRole("textbox", { name: "Question", exact: true })).toHaveValue("Tea?");
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(opener).toBeFocused();
+  await opener.click();
+  await expect(dialog.getByRole("textbox", { name: "Answer 1", exact: true })).toHaveValue("Yes");
   await page.reload();
   await page.getByRole("button", { name: "Create poll", exact: true }).click();
   await expect(dialog.getByRole("textbox", { name: "Question", exact: true })).toHaveValue("Tea?");
@@ -114,6 +122,41 @@ test("a poll that is not complete says what is missing, and keeps what was writt
   await page.getByRole("button", { name: "Create poll", exact: true }).click();
   await expect(dialog.getByRole("textbox", { name: "Question", exact: true })).toHaveValue("");
   await expect(dialog.getByRole("textbox", { name: "Answer 1", exact: true })).toHaveValue("");
+});
+
+test("sending a poll leaves a newer draft in a second tab after reload", async ({
+  page,
+  context,
+}) => {
+  const openDraft = async (tab: Page) => {
+    await tab.getByRole("button", { name: "Create poll", exact: true }).click();
+    return tab.getByRole("dialog", { name: "Create poll", exact: true });
+  };
+  const first = await openDraft(page);
+  await first.getByLabel("Question", { exact: true }).fill("Lunch?");
+  await first.getByLabel("Answer 1", { exact: true }).fill("Pizza");
+  await first.getByLabel("Answer 2", { exact: true }).fill("Soup");
+  const other = await context.newPage();
+  try {
+    await other.goto(page.url());
+    const second = await openDraft(other);
+    await expect(second.getByLabel("Answer 2", { exact: true })).toHaveValue("Soup");
+    await second.getByLabel("Question", { exact: true }).fill("Dinner?");
+    await second.getByLabel("Answer 1", { exact: true }).fill("Pasta");
+    await page.bringToFront();
+    await expect(first.getByLabel("Question", { exact: true })).toHaveValue("Lunch?");
+    await first.getByRole("button", { name: "Create", exact: true }).click();
+    await expect(first).toBeHidden();
+    await expect(poll(page, "Lunch?")).toBeVisible();
+    await other.bringToFront();
+    await other.reload();
+    const saved = await openDraft(other);
+    await expect(saved.getByLabel("Question", { exact: true })).toHaveValue("Dinner?");
+    await expect(saved.getByLabel("Answer 1", { exact: true })).toHaveValue("Pasta");
+    await expect(saved.getByLabel("Answer 2", { exact: true })).toHaveValue("Soup");
+  } finally {
+    await other.close();
+  }
 });
 
 test("a poll has no Edit, can be deleted, and passes the accessibility checks", async ({
