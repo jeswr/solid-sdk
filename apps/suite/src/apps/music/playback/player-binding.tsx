@@ -18,7 +18,9 @@ export function PlayerBinding({ store, session }: { store: PlaybackStore; sessio
       onListen: store.listened,
     });
     store.attach(player);
+    const unbind = store.adding.bind(() => latest.current);
     return () => {
+      unbind();
       store.detach(player);
       player.dispose();
     };

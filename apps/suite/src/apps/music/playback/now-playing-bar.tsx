@@ -1,43 +1,78 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-/** What is playing, on every page outside Music. It takes room of its own instead of covering any. */
+/** What is playing or being added, on every page outside Music. It takes room of its own instead of covering any. */
 import { Button, IconButton } from "@jeswr/suite-ui";
-import { Pause, Play, SkipForward, X } from "lucide-react";
+import { Pause, Play, SkipForward, Upload, X } from "lucide-react";
 import Link from "next/link";
 import { useLayoutEffect, useSyncExternalStore } from "react";
 import { songHref } from "../lib/navigation";
 import { atQueueEnd } from "../lib/queue";
+import type { Adding } from "./adding";
 import { Cover } from "./cover";
 import type { Player } from "./player";
 import type { PlaybackStore } from "./store";
 import "./now-playing-bar.css";
 
+const nothing = () => () => {};
 export function NowPlayingBar({ store }: { store: PlaybackStore }) {
   const player = useSyncExternalStore(
     store.subscribe,
     () => store.player,
     () => undefined,
   );
-  return player ? <PlayerBar player={player} /> : null;
+  const state = useSyncExternalStore(
+    player?.subscribe ?? nothing,
+    player?.getState ?? (() => undefined),
+    () => undefined,
+  );
+  const work = store.adding;
+  const { adding } = useSyncExternalStore(work.subscribe, work.getState, work.getState);
+  const plays = Boolean(state?.current && state.started);
+  const kind = adding ? (plays ? "both" : "adding") : plays ? "player" : undefined;
+  // The page above gives up this much height, so none of its controls end up underneath.
+  useLayoutEffect(() => {
+    if (!kind) return;
+    const { dataset } = document.documentElement;
+    dataset.musicBar = kind;
+    return () => {
+      delete dataset.musicBar;
+    };
+  }, [kind]);
+  if (!kind) return null;
+  return (
+    <div className="mus-bars">
+      {adding && <AddingBar adding={adding} onStop={work.stop} />}
+      {player && plays && <PlayerBar player={player} />}
+    </div>
+  );
+}
+
+/** Songs that are still being added, with the way back to where that was begun. */
+function AddingBar({ adding, onStop }: { adding: Adding; onStop: () => void }) {
+  const { done, total, stopping } = adding;
+  return (
+    <section className="mus-bar mus-bar-adding" aria-label="Adding music">
+      <span className="mus-bar-progress" aria-hidden="true">
+        <span style={{ inlineSize: `${(done / Math.max(1, total)) * 100}%` }} />
+      </span>
+      <Upload size={16} aria-hidden="true" />
+      <Link className="mus-bar-song" href="/music">
+        {stopping ? "Stopping…" : `Adding music: ${done} of ${total}`}
+      </Link>
+      <Button variant="ghost" disabled={stopping} onClick={onStop} aria-label="Stop adding music">
+        Stop
+      </Button>
+    </section>
+  );
 }
 
 function PlayerBar({ player }: { player: Player }) {
-  const { current, started, active, audio, queue, preferences } = useSyncExternalStore(
+  const { current, active, audio, queue, preferences } = useSyncExternalStore(
     player.subscribe,
     player.getState,
     player.getState,
   );
-  const shown = Boolean(current && started);
-  // The page above gives up this much height, so none of its controls end up underneath.
-  useLayoutEffect(() => {
-    if (!shown) return;
-    const { dataset } = document.documentElement;
-    dataset.musicBar = "";
-    return () => {
-      delete dataset.musicBar;
-    };
-  }, [shown]);
-  if (!current || !shown) return null;
+  if (!current) return null;
   return (
     <section className="mus-bar" aria-label="Now playing">
       <Progress player={player} duration={audio.duration || current.durationSeconds || 0} />

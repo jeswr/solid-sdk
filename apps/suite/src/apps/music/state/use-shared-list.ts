@@ -4,13 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
 import type { SharedList } from "../lib/shared/list";
-import {
-  openSharedList,
-  opensAtOnce,
-  readWithAccount,
-  SharedListError,
-  sourceOf,
-} from "../lib/shared/open";
+import { openSharedList, opensAtOnce, readWithAccount, SharedListError } from "../lib/shared/open";
 
 /** How often to look for songs that are still being copied. */
 const WATCH_MS = 15_000;
@@ -73,7 +67,6 @@ export function useSharedList(session: PodSession, folder: string) {
     list: read && "list" in read ? read.list : undefined,
     reason: read && "error" in read ? read.error.reason : undefined,
     retry,
-    source: () => sourceOf(session, folder),
     ...(grant
       ? {
           async withAccount() {

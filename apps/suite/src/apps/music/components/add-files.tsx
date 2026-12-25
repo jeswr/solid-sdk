@@ -26,6 +26,7 @@ import {
 } from "@jeswr/suite-ui";
 import { FileMusic, FolderOpen, FolderUp, History, Plus, Upload } from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   createContext,
   type ReactNode,
@@ -42,7 +43,8 @@ import { type DriveAudio, drivePath } from "../lib/data/owned";
 import { playlistHref } from "../lib/navigation";
 import { smartId } from "../lib/smart/saved";
 import { counted } from "../lib/words";
-import { type Added, useMusic } from "../state/music-context";
+import type { Added } from "../playback/adding";
+import { useMusic } from "../state/music-context";
 import { returnTo } from "./track-dialogs";
 
 type Source = "files" | "drive";
@@ -132,8 +134,17 @@ export function AddMusicProvider({ children }: { children: ReactNode }) {
   const music = useMusic();
   const [source, setSource] = useState<Source>();
   const from = useRef<HTMLElement | null>(null);
-  const shown = useRef(source);
-  shown.current = source;
+  const router = useRouter();
+  /** Whether the dialog says how it goes, which it doesn't once Music has closed. */
+  const shown = useRef(false);
+  const mounted = useRef(false);
+  shown.current = source !== undefined;
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const value = useMemo<Pick<AddMusic, "open" | "close">>(
     () => ({
       open(next, element) {
@@ -145,12 +156,21 @@ export function AddMusicProvider({ children }: { children: ReactNode }) {
     [],
   );
   useBackLayer(source !== undefined, value.close);
+  const { showResult } = music;
+  useEffect(() => {
+    if (showResult) value.open("files", null);
+  }, [showResult, value]);
   async function add(chosen: ChosenMusic) {
     if (music.adding) return;
     const result = await music.addFiles(chosen.files, chosen.unsupported);
-    if (shown.current) return;
+    if (mounted.current && shown.current) return;
     // The dialog was closed meanwhile, or never opened.
-    const show = { action: { label: "Details", onClick: () => value.open("files", null) } };
+    const details = () => {
+      if (mounted.current) return value.open("files", null);
+      music.showWhenOpened();
+      router.push("/music");
+    };
+    const show = { action: { label: "Details", onClick: details } };
     if (result.failed.length || result.unsupported.length) toast.error(addedSummary(result), show);
     else toast.success(addedSummary(result));
   }
@@ -279,7 +299,8 @@ function Course({ add, again }: AddChosen & { again: ReactNode }) {
         />
         <p className="mus-muted mus-truncate">{adding.name || "Reading song details…"}</p>
         <p className="mus-muted">
-          You can close this window and keep listening. Stay in Music until the songs are added.
+          You can close this window and use the rest of the suite. Keep this tab open until the
+          songs are added.
         </p>
         <DialogFooter>
           <Button variant="outline" disabled={adding.stopping} onClick={stopAdding}>

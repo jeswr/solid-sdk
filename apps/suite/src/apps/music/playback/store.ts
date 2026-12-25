@@ -5,10 +5,13 @@
  * arrived waits here.
  */
 import { createContext } from "react";
+import { type AddingStore, createAddingStore } from "./adding";
 import type { Player } from "./player";
 
 export interface PlaybackStore {
   readonly player: Player | undefined;
+  /** Songs that are being added, for which the session above the apps stays too. */
+  readonly adding: AddingStore;
   /** Whether the player should be running at all. */
   readonly wanted: boolean;
   /** The player could not be downloaded; `retry` asks for it again. */
@@ -17,7 +20,7 @@ export interface PlaybackStore {
   fail(): void;
   retry(): void;
   want(): void;
-  /** Music has closed: the player stays only while it has a song to play. */
+  /** Music has closed: the player stays only while it has a song to play, or songs are added. */
   release(): void;
   attach(player: Player): void;
   detach(player: Player): void;
@@ -35,10 +38,21 @@ export function createPlaybackStore(): PlaybackStore {
   let wanted = false;
   let failed = false;
   let open = 0;
+  const adding = createAddingStore();
   const notify = () => {
     for (const listener of [...listeners]) listener();
   };
+  const rest = () => {
+    if (open || !wanted || adding.busy || player?.getState().started) return;
+    wanted = false;
+    failed = false;
+    waiting = [];
+    notify();
+  };
+  // The songs have been added while Music was closed.
+  adding.subscribe(rest);
   const store: PlaybackStore = {
+    adding,
     get player() {
       return player;
     },
@@ -69,11 +83,7 @@ export function createPlaybackStore(): PlaybackStore {
     },
     release() {
       open = Math.max(0, open - 1);
-      if (open || !wanted || player?.getState().started) return;
-      wanted = false;
-      failed = false;
-      waiting = [];
-      notify();
+      rest();
     },
     attach(next) {
       player = next;

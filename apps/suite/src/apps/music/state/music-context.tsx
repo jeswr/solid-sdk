@@ -9,8 +9,10 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
@@ -60,6 +62,8 @@ import { sharedRoot } from "../lib/shared/address";
 import { sharingStore } from "../lib/shared/links";
 import { moveSharing } from "../lib/shared/sharing";
 import { type SavedSmartPlaylist, type SmartSnapshot, smartStore } from "../lib/smart/saved";
+import { type Added, type Adding, createAddingStore } from "../playback/adding";
+import { PlaybackContext } from "../playback/store";
 import { useDownloads } from "./downloads-context";
 
 export interface MusicSnapshot {
@@ -159,23 +163,17 @@ interface MusicContextValue extends State {
   addFiles(files: readonly MusicFile[], unsupported?: readonly string[]): Promise<Added>;
   /** Leaves out the files that are not being added yet. */
   stopAdding(): void;
+  /** The last addition ended elsewhere in the suite, and the person asked how. */
+  showResult: boolean;
+  /** Shows how the last addition ended as soon as Music is open again. */
+  showWhenOpened(): void;
+  /** Requests that also work after Music has closed, for songs that are being added. */
+  lastingFetch: typeof globalThis.fetch;
   driveFiles(): Promise<DriveAudio[]>;
   readDrive(url: string): Promise<ArrayBuffer>;
   older(): Promise<void>;
   olderLoading: boolean;
   olderError: boolean;
-}
-export interface Adding {
-  readonly done: number;
-  readonly total: number;
-  /** The file that was added last. */
-  readonly name: string;
-  readonly stopping: boolean;
-}
-export interface Added extends ImportOutcome {
-  readonly total: number;
-  /** Songs in a form that browsers can't play, by name. */
-  readonly unsupported: readonly string[];
 }
 /** Takes a change back. It rejects when that could not be saved. */
 export type Undo = () => Promise<void>;
@@ -216,9 +214,12 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
   const [notice, setNotice] = useState("");
   const [olderLoading, setOlderLoading] = useState(false);
   const [olderError, setOlderError] = useState(false);
-  const [adding, setAdding] = useState<Adding>();
-  const [added, setAdded] = useState<Added>();
-  const stopping = useRef<AbortController | undefined>(undefined);
+  const [ownWork] = useState(createAddingStore);
+  // Standalone previews have nothing above Music, so there the work ends with it.
+  const work = useContext(PlaybackContext)?.adding ?? ownWork;
+  const { adding, added } = useSyncExternalStore(work.subscribe, work.getState, work.getState);
+  const lastingFetch = useMemo(() => work.lastingFetch(session), [work, session]);
+  const [showResult, setShowResult] = useState(false);
   const baseline = useRef<MusicSnapshot | undefined>(undefined);
   const patches = useRef<{ id: number; apply: Patch; positionalFor?: string | undefined }[]>([]);
   const serial = useRef<Promise<unknown>>(Promise.resolve());
@@ -462,6 +463,14 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
     serial.current = task.catch(() => undefined);
     return task;
   }
+
+  const turns = useRef(commit);
+  turns.current = commit;
+  useEffect(() => {
+    const { showResult, close } = work.open((save) => turns.current(save));
+    if (showResult) setShowResult(true);
+    return close;
+  }, [work]);
 
   /** What to tell someone who has left Music, with the way to try again. */
   function lost(
@@ -895,52 +904,32 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
     },
     adding,
     added,
+    showResult,
+    showWhenOpened: work.showWhenOpened,
     async addFiles(files, unsupported = []) {
-      const total = files.length;
-      const controller = new AbortController();
-      stopping.current = controller;
-      setAdded(undefined);
-      setAdding({ done: 0, total, name: "", stopping: false });
-      const outcome = await uninterrupted(() =>
-        importMusic(files, {
-          fetch: session.fetch,
-          storage: session.storageUrl,
-          owner: session,
-          signal: controller.signal,
-          commit,
-          onProgress: (done, name) =>
-            setAdding({ done, total, name, stopping: controller.signal.aborted }),
-        }).catch((error: unknown): ImportOutcome => {
-          // Without the library itself there is no telling which songs are new.
-          const problem = importProblem(error);
-          return {
-            added: [],
-            existing: [],
-            failed: files.map((file) => ({ file, problem, error })),
-            left: [],
-          };
-        }),
+      const { storageUrl: storage } = session;
+      const result = await work.start(files, unsupported, (options) =>
+        importMusic(files, { ...options, fetch: lastingFetch, storage, owner: session }).catch(
+          (error: unknown): ImportOutcome => {
+            // Without the library itself there is no telling which songs are new.
+            const problem = importProblem(error);
+            return {
+              added: [],
+              existing: [],
+              failed: files.map((file) => ({ file, problem, error })),
+              left: [],
+            };
+          },
+        ),
       );
-      const result = { ...outcome, total, unsupported };
-      stopping.current = undefined;
-      setAdding(undefined);
-      setAdded(result);
-      if (!mounted.current && result.failed.length)
-        reportUnsaved(session, {
-          app: "Music",
-          what: result.failed.length === 1 ? "song" : `${result.failed.length} songs`,
-          detail: "Open Music and add the same files again. Songs that are there are not doubled.",
-        });
       return result;
     },
-    stopAdding() {
-      stopping.current?.abort();
-      setAdding((now) => now && { ...now, stopping: true });
-    },
+    stopAdding: work.stop,
+    lastingFetch,
     driveFiles() {
       return listDriveAudio(session.fetch, session.storageUrl);
     },
-    readDrive: (url) => readDriveAudio(session.fetch, session.storageUrl, url),
+    readDrive: (url) => readDriveAudio(lastingFetch, session.storageUrl, url),
     storage: session.storageUrl,
     async importListens(plan, onProgress) {
       try {

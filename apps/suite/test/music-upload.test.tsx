@@ -6,11 +6,14 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AddMusicFiles, AddMusicProvider } from "../src/apps/music/components/add-files";
 import { importMusic } from "../src/apps/music/lib/data/import";
 import { loadLibrary, musicRoot } from "../src/apps/music/lib/data/library";
+import { NowPlayingBar } from "../src/apps/music/playback/now-playing-bar";
+import { createPlaybackStore, PlaybackContext } from "../src/apps/music/playback/store";
 import { MusicProvider, useMusic } from "../src/apps/music/state/music-context";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { sampleWav } from "./music-wav";
 
+const push = vi.hoisted(() => vi.fn());
 const toasts = vi.hoisted(() => Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }));
 vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<typeof import("@jeswr/suite-ui")>()),
@@ -18,7 +21,7 @@ vi.mock("@jeswr/suite-ui", async (original) => ({
 }));
 vi.mock("../src/apps/music/demo/sample", () => ({ ensureSample: async () => {} }));
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  useRouter: () => ({ push, replace: vi.fn() }),
   usePathname: () => "/music",
 }));
 
@@ -145,6 +148,130 @@ it("goes on with its window closed, and then says how it went", async () => {
     await act(async () => {});
     expect(toasts.success).toHaveBeenCalledWith("Added 1 song.");
   });
+});
+
+it("goes on after Music has closed, shows how far it is, and says there how it went", async () => {
+  const store = createPlaybackStore();
+  const pod = createDemoPod({ root });
+  let closed = false;
+  let arrive = () => {};
+  const held = new Promise<void>((resolve) => {
+    arrive = resolve;
+  });
+  const session = {
+    ...owner,
+    storageUrl: root,
+    subscribe: () => () => {},
+    // The session of a closed app sends nothing more; the one above it does.
+    fetch: (async (input, init) => {
+      if (closed) throw new Error("Sign in to continue");
+      return pod.fetch(input, init);
+    }) as typeof fetch,
+  } as unknown as PodSession;
+  const above = {
+    ...owner,
+    storageUrl: root,
+    fetch: (async (input, init) => {
+      if (String(input).includes("/music/files/") && init?.method === "PUT") await held;
+      return pod.fetch(input, init);
+    }) as typeof fetch,
+  } as unknown as PodSession;
+  store.want();
+  const unbind = store.adding.bind(() => above);
+  const show = () =>
+    mount(
+      h(PlaybackContext, {
+        value: store,
+        children: h(MusicProvider, {
+          session,
+          children: h(AddMusicProvider, { children: h("div", null, h(Probe), h(AddMusicFiles)) }),
+        }),
+      }),
+    );
+  const ui = await show();
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(music.status).toBe("empty");
+  });
+  await click(ui.host.querySelector("button") as HTMLButtonElement);
+  await choose([
+    new File([wav(1)], "One.wav", { type: "audio/wav" }),
+    new File(["not music"], "Broken.mp3", { type: "audio/mpeg" }),
+  ]);
+  await vi.waitFor(() => expect(store.adding.busy).toBe(true));
+  await ui.unmount();
+  store.release();
+  closed = true;
+  // The player's host stays for the songs, though nothing is playing.
+  expect(store.wanted).toBe(true);
+  const elsewhere = await mount(h(NowPlayingBar, { store }));
+  const bar = elsewhere.host.querySelector('section[aria-label="Adding music"]') as HTMLElement;
+  expect(bar.textContent).toMatch(/Adding music: \d of 2/u);
+  expect(document.documentElement.dataset.musicBar).toBe("adding");
+  const leaving = new window.Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(leaving);
+  expect(leaving.defaultPrevented).toBe(true);
+  arrive();
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(toasts.error).toHaveBeenCalled();
+  });
+  const [text, { action }] = toasts.error.mock.calls[0] as [
+    string,
+    { action: { onClick(): void } },
+  ];
+  expect(text).toBe("Added 1 song. Couldn’t add 1 file.");
+  expect((await loadLibrary(pod.fetch, root)).tracks).toHaveLength(1);
+  expect(elsewhere.host.textContent).toBe("");
+  expect(document.documentElement.dataset.musicBar).toBeUndefined();
+  expect(store.wanted).toBe(false);
+  await elsewhere.unmount();
+
+  // "Details" opens Music with the result, file by file; another visit doesn't show it again.
+  action.onClick();
+  expect(push).toHaveBeenCalledWith("/music");
+  closed = false;
+  const back = await show();
+  await said("Added 1 song. Couldn’t add 1 file.");
+  expect(dialog().textContent).toContain("Broken.mp3");
+  await back.unmount();
+  await show();
+  await act(async () => {});
+  expect(dialog()).toBeNull();
+  expect(music.added).toBeUndefined();
+  unbind();
+});
+
+it("stops when asked elsewhere in the suite, and when the person leaves the account", async () => {
+  const store = createPlaybackStore();
+  const account = { ...owner, storageUrl: root, fetch: vi.fn() };
+  const unbind = store.adding.bind(() => account as never);
+  const outcome = { added: [], existing: [], failed: [], left: [] };
+  const begin = () =>
+    store.adding.start(
+      [],
+      [],
+      ({ signal, onProgress }) =>
+        new Promise((resolve) => {
+          onProgress(0, "");
+          signal.addEventListener("abort", () => resolve(outcome));
+        }),
+    );
+  const first = begin();
+  expect(store.adding.busy).toBe(true);
+  store.adding.stop();
+  expect(store.adding.getState().adding?.stopping).toBe(true);
+  await first;
+  const second = begin();
+  unbind();
+  await second;
+  expect(store.adding.busy).toBe(false);
+  // Requests of another account's work are never sent with this one's sign-in.
+  const own = vi.fn();
+  store.adding.bind(() => account as never);
+  void store.adding.lastingFetch({ ...account, webId: "https://other.test/#me", fetch: own })("/");
+  expect(own).toHaveBeenCalledTimes(1);
+  expect(account.fetch).not.toHaveBeenCalled();
 });
 
 it("writes the library in groups, not once for every song", async () => {

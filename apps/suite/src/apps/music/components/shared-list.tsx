@@ -44,6 +44,7 @@ import { albumHref, playlistHref } from "../lib/navigation";
 import { sharedListPod } from "../lib/shared/address";
 import { filesToAdd } from "../lib/shared/adopt";
 import { LIST_KEY, type SharedList, sharedTracks } from "../lib/shared/list";
+import { sourceOf } from "../lib/shared/open";
 import { facts, playingTime, songs } from "../lib/words";
 import { useMusic } from "../state/music-context";
 import { usePlayer } from "../state/player-context";
@@ -112,6 +113,7 @@ function Unavailable({
 
 function Opened({ session, folder }: { session: PodSession; folder: string }) {
   const shared = useSharedList(session, folder);
+  const { lastingFetch } = useMusic();
   const received = useSharedLists(session);
   const known = received.lists.find(({ url }) => url === folder);
   const { host } = new URL(folder);
@@ -142,7 +144,13 @@ function Opened({ session, folder }: { session: PodSession; folder: string }) {
         known={known}
         hide={received.hide}
         unhide={received.unhide}
-        files={(keys) => filesToAdd(shared.source(), shared.list as SharedList, keys)}
+        files={(keys) =>
+          filesToAdd(
+            sourceOf({ ...session, fetch: lastingFetch }, folder),
+            shared.list as SharedList,
+            keys,
+          )
+        }
       />
     );
   if (!shared.reason) return <LoadingSkeleton preset="table" label="Opening the shared list" />;
