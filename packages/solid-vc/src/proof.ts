@@ -221,6 +221,7 @@ function algorithmFor(cryptosuite: string): AlgorithmIdentifier | EcdsaParams {
  */
 export class DataIntegritySuite implements ProofSuite {
   readonly cryptosuite: string;
+  readonly signedMembers = ["challenge", "domain"];
 
   constructor(cryptosuite: "eddsa-rdfc-2022" | "ecdsa-rdfc-2019" = "eddsa-rdfc-2022") {
     this.cryptosuite = cryptosuite;

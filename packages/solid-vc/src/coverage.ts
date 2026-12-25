@@ -175,7 +175,8 @@ function signedValue(value: unknown): unknown {
     const items = value.map(signedValue).filter((item) => item !== undefined);
     return items.length === 0 ? undefined : items;
   }
-  if (!isRecord(value)) return value;
+  // Dropping a null here would hide it from the check of typed literals, which refuses it.
+  if (!isRecord(value) || Object.hasOwn(value, "@value")) return value;
   return Object.fromEntries(
     membersOf(value)
       .map(([name, member]) => [name, signedValue(member)] as const)

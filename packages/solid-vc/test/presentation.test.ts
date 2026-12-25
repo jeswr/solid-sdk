@@ -271,12 +271,17 @@ describe("verifyPresentation binds the holder", () => {
   });
 
   it("uses isControlledBy for the holder too, and lets isHolderControlledBy replace it", async () => {
+    const Authentication = "https://w3id.org/security#authentication";
     const isControlledBy = vi.fn(async (_method: string, party: string) => party === ISSUER);
     expect(await codes(presentation, { isControlledBy })).toEqual(["HOLDER_MISMATCH"]);
-    expect(isControlledBy).toHaveBeenCalledWith(`${HOLDER}#key-1`, HOLDER);
+    expect(isControlledBy).toHaveBeenCalledWith(`${HOLDER}#key-1`, HOLDER, Authentication);
     const isHolderControlledBy = vi.fn(() => true);
     expect(await codes(presentation, { isControlledBy, isHolderControlledBy })).toEqual([]);
-    expect(isHolderControlledBy).toHaveBeenCalledExactlyOnceWith(`${HOLDER}#key-1`, HOLDER);
+    expect(isHolderControlledBy).toHaveBeenCalledExactlyOnceWith(
+      `${HOLDER}#key-1`,
+      HOLDER,
+      Authentication,
+    );
   });
 
   it("refuses when the control check or the key lookup fails", async () => {
@@ -606,10 +611,10 @@ describe("a presented credential with something that is not signed", () => {
     );
   });
 
-  it("is not noticed by verifyCredential on its own, as the README says", async () => {
+  it("is refused by verifyCredential on its own too, as the README says", async () => {
     const added = { ...credential, evidence: "none" };
     const check = { resolveKey: options.resolveKey, now: NOW };
-    expect((await verifyCredential(added, check)).verified).toBe(true);
+    expect((await verifyCredential(added, check)).verified).toBe(false);
   });
 });
 

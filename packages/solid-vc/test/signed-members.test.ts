@@ -95,9 +95,8 @@ describe("verifyCredential refuses what the signature does not cover", () => {
     ["a type that is no string", (vc) => (vc.type as unknown[]).push(5)],
     ["a type that is no list", (vc) => Object.assign(vc, { type: "https://vocab.example/D" })],
     ["a null type", (vc) => Object.assign(vc, { type: null })],
-    ["an unknown proof member", (vc) => Object.assign(proof(vc), { challenge: "nonce" })],
+    ["an unknown proof member", (vc) => Object.assign(proof(vc), { nonce: "x" })],
     ["a proof expiry", (vc) => Object.assign(proof(vc), { expires: "2099-01-01T00:00:00Z" })],
-    ["a proof domain", (vc) => Object.assign(proof(vc), { domain: "https://rp.example" })],
     ["a proof id", (vc) => Object.assign(proof(vc), { id: "https://alice.example/p" })],
     ["an unknown status member", (vc) => Object.assign(status(vc), { statusMessage: "fine" })],
     ["a status that is null", (vc) => Object.assign(vc, { credentialStatus: null })],
@@ -163,8 +162,17 @@ describe("verifyCredential refuses what the signature does not cover", () => {
     const both = await countersign(signed, key);
     expect((await verify(both)).verified).toBe(true);
     const [first, second] = both.proof as unknown as Json[];
-    const extra = { ...both, proof: [first, { ...second, challenge: "nonce" }] };
+    const extra = { ...both, proof: [first, { ...second, nonce: "x" }] };
     expect(await codes(extra)).toEqual(["MALFORMED"]);
+  });
+
+  it.each([
+    { challenge: "nonce" },
+    { domain: "https://rp.example" },
+  ])("covers a proof's challenge and domain, so adding %j breaks it", async (extra) => {
+    expect(await codes(changed((vc) => Object.assign(proof(vc), extra)))).toEqual([
+      "INVALID_SIGNATURE",
+    ]);
   });
 
   it("still reports a signed claim that was changed as an invalid signature", async () => {

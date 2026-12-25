@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+import { drawAsJpeg } from "@/lib/draw-picture";
 import { ContactsWriteError } from "./transport";
 
 /** The longest side a photo is kept at: several times the size of the largest one shown. */
@@ -45,20 +46,7 @@ async function redrawn(blob: Blob): Promise<Blob | undefined> {
   );
   if (!bitmap) return undefined;
   try {
-    const scale = Math.min(1, PHOTO_SIDE / Math.max(bitmap.width, bitmap.height));
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-    const context = canvas.getContext("2d");
-    if (!context) return undefined;
-    // JPEG has no transparency: without this, clear areas would turn black.
-    context.fillStyle = "white";
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    const result = await new Promise<Blob | null>((resolve) =>
-      canvas.toBlob(resolve, "image/jpeg", 0.85),
-    );
-    return result ?? undefined;
+    return await drawAsJpeg(bitmap, PHOTO_SIDE, 0.85);
   } finally {
     bitmap.close();
   }

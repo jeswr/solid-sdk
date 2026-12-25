@@ -26,6 +26,7 @@ import {
   defaultSuiteRegistry,
   embeddedProofQuads,
   type ProofSuite,
+  purposeIri,
 } from "./proof.js";
 import { proofsOf, unsigned } from "./proof-set.js";
 import type {
@@ -431,7 +432,14 @@ export async function verifyPresentation(
         message: "the proof is not for this verifier's domain",
       });
     }
-    if (!(await controlledByFailClosed(controlledBy, proof.verificationMethod, holder, PURPOSE))) {
+    if (
+      !(await controlledByFailClosed(
+        controlledBy,
+        proof.verificationMethod,
+        holder,
+        purposeIri(PURPOSE),
+      ))
+    ) {
       errors.push({
         code: "HOLDER_MISMATCH",
         message: `verificationMethod ${proof.verificationMethod} is not controlled by holder ${holder}`,
@@ -443,7 +451,11 @@ export async function verifyPresentation(
         code: "UNKNOWN_CRYPTOSUITE",
         message: `no registered suite for cryptosuite "${proof.cryptosuite}"`,
       });
-    } else if (!(await verifyOneProof(suite, quads, proof, options.resolveKey))) {
+    } else if (
+      !(await verifyOneProof(suite, quads, proof, (method) =>
+        options.resolveKey(method, purposeIri(PURPOSE)),
+      ))
+    ) {
       errors.push({
         code: "INVALID_SIGNATURE",
         message: `signature did not verify for proof (${proof.cryptosuite})`,

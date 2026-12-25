@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import { PHOTO_MAX_BYTES, PHOTO_TYPES } from "@jeswr/solid-journal";
+import { drawAsJpeg } from "@/lib/draw-picture";
 
 /** Longest sides to try, largest first: the first is as sharp as a phone's own screen can show. */
 const SIDES = [4096, 3072, 2048];
@@ -21,21 +22,8 @@ export async function preparePhoto(file: File): Promise<File | undefined> {
     return undefined;
   }
   try {
-    const longest = Math.max(bitmap.width, bitmap.height);
     for (const side of SIDES) {
-      const scale = Math.min(1, side / longest);
-      const canvas = document.createElement("canvas");
-      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-      const context = canvas.getContext("2d");
-      if (!context) return undefined;
-      // A JPEG has no transparency: without this, clear areas would turn black.
-      context.fillStyle = "white";
-      context.fillRect(0, 0, canvas.width, canvas.height);
-      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      const made = await new Promise<Blob | null>((resolve) =>
-        canvas.toBlob(resolve, "image/jpeg", 0.9),
-      );
+      const made = await drawAsJpeg(bitmap, side, 0.9);
       if (made && made.size <= PHOTO_MAX_BYTES)
         return new File([made], file.name.replace(/(\.[^.]*)?$/, ".jpg"), {
           type: "image/jpeg",

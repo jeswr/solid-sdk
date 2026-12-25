@@ -224,8 +224,9 @@ describe("typed literal claims", () => {
     for (const value of [claim, ["ok", claim], { "https://schema.org/a": claim }]) {
       expect(() => credentialToRdf(credential(value))).toThrow(/typed literal claim/);
       expect(() => credentialToJsonLd(credential(value))).toThrow(/typed literal claim/);
+      // A null is refused before the literal is read, as something the signature can't cover.
       await expect(issue({ credential: credential(value), key })).rejects.toThrow(
-        /typed literal claim/,
+        /typed literal claim|is null, which is not signed/,
       );
     }
   });
