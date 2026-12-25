@@ -705,6 +705,24 @@
   /* A field that gets the keyboard is brought clear of the buttons that stay below it. */
   scroll-padding-block: var(--space-6) 80px;
 }
+/* A long title wraps before the close button. */
+.media-dialog [data-slot="dialog-title"] {
+  padding-inline-end: var(--space-8);
+  line-height: 1.25;
+  text-wrap: balance;
+}
+@media (max-width: 639px) {
+  .media-dialog [data-slot="dialog-title"] {
+    padding-inline: 44px;
+  }
+}
+/* What was just said stays in reach beside an open form instead of over its buttons. */
+@media (min-width: 1200px) {
+  body:has(.media-dialog) [data-sonner-toaster][data-x-position="center"] {
+    left: var(--space-6);
+    transform: none;
+  }
+}
 /* With the keyboard open there is room for a few lines, so none of it goes to edges. */
 @media (max-height: 560px) {
   .media-dialog {
@@ -993,10 +1011,11 @@
 }
 .media-sidebar .media-sidebar-lists a {
   min-height: 32px;
-  padding-inline-start: calc(18px + 2 * var(--space-3));
   font-weight: 400;
 }
+/* The indent is the name's own: the shell sets the padding of every link in its sidebar. */
 .media-sidebar-lists span {
+  padding-inline-start: calc(18px + var(--space-3));
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1264,6 +1283,22 @@
 }
 .media-strip > li > :is(.media-handle, .media-arrange-menu) {
   top: calc(var(--space-1));
+}
+/* On a phone the finger's target is 44px and what shows is smaller, so the cover can be seen. */
+@media (max-width: 767px) {
+  .media-arrange-grid > li > :is(.media-handle, .media-arrange-menu) {
+    top: -3px;
+    padding: 7px;
+    border: 0;
+    border-radius: calc(var(--radius-md) + 7px);
+    background-clip: content-box;
+  }
+  .media-arrange-grid > li > .media-handle {
+    inset-inline-start: -3px;
+  }
+  .media-arrange-grid > li > .media-arrange-menu {
+    inset-inline-end: -3px;
+  }
 }
 @media (hover: hover) {
   .media-arrange-grid > li:not(:hover, :focus-within) > .media-handle,

@@ -317,6 +317,53 @@ test("what was typed is kept when a tap or Back would close the form", async ({ 
   await expect(page).toHaveURL(/\/media$/);
 });
 
+test("a form's title and buttons stay clear of the close button and of what was just said", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page);
+  // A list used to line up with the pages above it, as if it were one of them.
+  const nav = page.getByRole("navigation", { name: "Media", exact: true });
+  const icon = await nav.getByRole("link", { name: /^Lists/ }).locator("svg").boundingBox();
+  const range = (link: Element) => {
+    const text = document.createRange();
+    text.selectNodeContents(link);
+    return Array.from(text.getClientRects(), (part) => [
+      part.left,
+      part.top,
+      part.right,
+      part.bottom,
+    ]);
+  };
+  const named = await nav.getByRole("link", { name: "To watch with Bob" }).evaluate(range);
+  expect(Math.max(...named.map(([left]) => left as number))).toBeGreaterThan(
+    (icon?.x as number) + (icon?.width as number),
+  );
+  await page.getByRole("button", { name: "Finished Night Ferry" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("dialog")).toBeHidden(opened);
+  const said = page.locator("[data-sonner-toast]").first();
+  await expect(said).toBeVisible();
+  await page.getByRole("button", { name: "Add item" }).first().click();
+  // It used to lie over Add and Cancel while it was on the screen.
+  await expect(async () => {
+    const toast = await said.boundingBox();
+    const form = await page.getByRole("dialog").boundingBox();
+    expect((toast?.x as number) + (toast?.width as number)).toBeLessThanOrEqual(form?.x as number);
+  }).toPass({ timeout: 3_000 });
+  await page.keyboard.press("Escape");
+
+  await page.setViewportSize(PHONE);
+  await shelf(page).getByRole("link", { name: "The Last Lighthouse" }).click();
+  await page.getByRole("button", { name: "Watched again" }).click();
+  const dialog = page.getByRole("dialog", { name: "Watched The Last Lighthouse again" });
+  const close = await dialog.getByRole("button", { name: "Close" }).boundingBox();
+  const title = await dialog.getByRole("heading").first().evaluate(range);
+  expect(Math.max(...title.map(([, , right]) => right as number))).toBeLessThanOrEqual(
+    close?.x as number,
+  );
+});
+
 test("with the keyboard open on a phone, saving stays in view in every form", async ({ page }) => {
   test.slow();
   await page.setViewportSize(PHONE);
