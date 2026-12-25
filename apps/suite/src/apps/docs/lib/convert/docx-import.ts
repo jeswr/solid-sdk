@@ -312,8 +312,6 @@ export async function importDocx(data: ArrayBuffer, options: DocxImportOptions) 
   options.progress({ completed: 0, total: images.length });
   for (const [index, image] of images.entries()) {
     const contentType = pictureType(image.data, image.contentType);
-    // A picture whose data is missing is already reported, and not in the HTML.
-    if (!html.includes(image.placeholder)) continue;
     if (contentType) {
       const { src } = await uploadImage({ data: image.data, contentType }, options);
       html = html.replaceAll(image.placeholder, src);
