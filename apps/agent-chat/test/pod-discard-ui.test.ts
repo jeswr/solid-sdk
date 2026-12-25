@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.5 (review finding M5 on #845)
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
@@ -47,6 +48,7 @@ it("offers an explicit, confirmed start-over only to a browser with no saved ses
   try {
     await act(async () => fresh.root.render(createElement(App, { session: fresh.session })));
     expect(fresh.container.textContent).toContain(POD_ROLLBACK);
+    expect(fresh.container.textContent).toContain("test money");
     const button = [...fresh.container.querySelectorAll("button")].find((element) =>
       element.textContent?.includes("Start over, discarding the old session"),
     );
@@ -60,6 +62,7 @@ it("offers an explicit, confirmed start-over only to a browser with no saved ses
     expect(button.disabled).toBe(false);
     act(() => button.click());
     expect(fresh.discardPodSession).toHaveBeenCalledOnce();
+    expect(button.disabled).toBe(true);
   } finally {
     act(() => fresh.root.unmount());
     fresh.container.remove();
@@ -76,5 +79,28 @@ it("offers an explicit, confirmed start-over only to a browser with no saved ses
   } finally {
     act(() => rolledBack.root.unmount());
     rolledBack.container.remove();
+  }
+});
+
+it("does not carry confirmation into a different session", async () => {
+  const first = render(true);
+  const second = render(true);
+  try {
+    await act(async () => first.root.render(createElement(App, { session: first.session })));
+    const confirmed = first.container.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    if (!confirmed) throw new Error("Expected the confirmation");
+    act(() => confirmed.click());
+    expect(confirmed.checked).toBe(true);
+    await act(async () => first.root.render(createElement(App, { session: second.session })));
+    expect(first.container.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked).toBe(
+      false,
+    );
+    act(() => first.container.querySelector("button")?.click());
+    expect(second.discardPodSession).not.toHaveBeenCalled();
+  } finally {
+    for (const view of [first, second]) {
+      act(() => view.root.unmount());
+      view.container.remove();
+    }
   }
 });

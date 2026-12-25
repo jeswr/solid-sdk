@@ -616,6 +616,21 @@ it("retires the pod's session only for a fresh browser and stops every older cop
   await expect(reopened.retire()).resolves.toBeUndefined();
 });
 
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+it("only retires the session seen when the browser asked for confirmation", async () => {
+  const { options } = fixture();
+  const { request: old } = await createRealPodCounter(options);
+  expect(await old("check", zero)).toBe("missing");
+  expect(await old("advance", first)).toBe("in-sync");
+  const fresh = await createRealPodCounter(options);
+  expect(await fresh.request("check", zero)).toBe("local-behind");
+  // This happens while the person is still reading the warning.
+  expect(await old("advance", second)).toBe("in-sync");
+  await expect(fresh.retire()).resolves.toBeUndefined();
+  await expect(fresh.retire()).resolves.toBeUndefined();
+  expect(await old("check", second)).toBe("in-sync");
+});
+
 it("refuses to retire when another session advances the pod first", async () => {
   const { options, write, originalWrite } = fixture();
   const { request: old } = await createRealPodCounter(options);
@@ -634,6 +649,25 @@ it("refuses to retire when another session advances the pod first", async () => 
   });
   await expect(fresh.retire()).resolves.toBeUndefined();
   expect(await old("check", second)).toBe("in-sync");
+});
+
+it("requires fresh consent after a replacement at the same counter value", async () => {
+  const { options, originalWrite } = fixture();
+  const old = await createRealPodCounter(options);
+  expect(await old.request("check", zero)).toBe("missing");
+  expect(await old.request("advance", first)).toBe("in-sync");
+  const fresh = await createRealPodCounter(options);
+  expect(await fresh.request("check", zero)).toBe("local-behind");
+  const current = await options.storage.read(url);
+  const pod = await createPodMonotonicCounter(options);
+  const before = await pod.read();
+  if (!before) throw new Error("Expected a counter record");
+  await originalWrite(url, await current.text(), {
+    ifMatch: before.etag,
+    contentType: "text/turtle",
+  });
+  await expect(fresh.retire()).resolves.toBeUndefined();
+  expect(await old.request("check", first)).toBe("in-sync");
 });
 
 it("lets a browser with no saved session discard the pod's session explicitly", async () => {
