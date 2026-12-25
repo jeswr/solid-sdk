@@ -172,14 +172,17 @@ export function deliveryJobs({ full, suite, relay, migrator, changed, browser })
       // Every app's journey, sign-up and sharing on a real server. The shell-css scenarios run
       // nightly: they need `next dev`, so they are slower and prove less about a deployment.
       // Then the other access-control system, over the ways an account can be set up.
-      {
+      // One runner needs its whole half hour for them, so two share both sets.
+      ...[1, 2].map((half) => ({
         ...liveJourneys,
+        name: `${liveJourneys.name}-${half}`,
+        shard: `${half}/2`,
         second: {
           name: "suite-live-acp",
           access: "acp",
           specs: "e2e/live/accounts.spec.ts e2e/live/chat-access.spec.ts",
         },
-      },
+      })),
     );
   }
   rows.push({ name: "tasks-css" });
