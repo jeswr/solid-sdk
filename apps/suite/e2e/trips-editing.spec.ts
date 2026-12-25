@@ -1,9 +1,13 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 
+import { readFileSync } from "node:fs";
 import AxeBuilder from "@axe-core/playwright";
-import { serializeTrip } from "@jeswr/solid-trips";
+import { readAccessModes } from "@jeswr/pod-access/roles";
+import { readSharedTrip, serializeTrip, type Trip } from "@jeswr/solid-trips";
 import { expect, type Page, test } from "@playwright/test";
+import { DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/constants";
 import { seedDemoSession } from "./demo-session";
+import { disconnectTab } from "./trips-demo";
 
 const file = "https://friends.demo.pod/trips/coast.ttl";
 const invite = "/trips?" + new URLSearchParams({ trip: file });
@@ -65,14 +69,18 @@ const writes = (page: Page) =>
   page.evaluate(() => Number(sessionStorage.getItem("editor-fixture-writes")));
 
 /** Change only what the other demo account returns. Use the SDK's trip and real conditional writes. */
-async function editor(page: Page) {
-  const turtle = await serializeTrip({
-    id: file + "#it",
-    name: "Along the coast",
-    startDate: "2035-07-01",
-    endDate: "2035-07-07",
-    reservations: [],
-  });
+async function editor(page: Page, original?: Trip) {
+  const turtle = await serializeTrip(
+    original
+      ? { ...original, id: file + "#it" }
+      : {
+          id: file + "#it",
+          name: "Along the coast",
+          startDate: "2035-07-01",
+          endDate: "2035-07-07",
+          reservations: [],
+        },
+  );
   await page.addInitScript(
     ({ file, turtle }) => {
       let pod: typeof window.__suiteDemoPod;
@@ -86,7 +94,11 @@ async function editor(page: Page) {
             if (url !== file) return fetch(input, init);
             if (!navigator.onLine) throw new TypeError("Offline");
             const request = new Request(input, init);
-            const role = sessionStorage.getItem("editor-fixture-role") ?? "edit";
+            const guest = window as Window & { currentTripRole?(): Promise<Permission> };
+            const role =
+              (await guest.currentTripRole?.()) ??
+              sessionStorage.getItem("editor-fixture-role") ??
+              "edit";
             const n = Number(sessionStorage.getItem("editor-fixture-writes"));
             const etag = '"trip-' + n + '"';
             if (request.method === "PUT") {
@@ -220,4 +232,142 @@ test("returns the editor’s packing text if the owner closes the trip during en
   await button(page, "Discard packing text").press("Enter");
   await button(page, "Keep editing").press("Enter");
   await expect(page.getByLabel("Unsaved packing items")).toHaveValue(line);
+});
+
+/** The SDK in this test can read only the browser's own demo pod. */
+function demoReader(page: Page): typeof fetch {
+  return async (input, init) => {
+    const { url, method, headers } = new Request(input, init);
+    if (!url.startsWith(DEMO_ROOT) || !["GET", "HEAD"].includes(method))
+      throw new Error("Expected a read of the owner's demo pod");
+    const data = await page.evaluate(
+      async ({ url, method, headers }) => {
+        const pod = window.__suiteDemoPod;
+        if (!pod) throw new Error("Missing demo pod");
+        const result = await pod.fetch(url, { method, headers });
+        return {
+          status: result.status,
+          headers: Object.fromEntries(result.headers),
+          text: result.body ? await result.text() : null,
+        };
+      },
+      { url, method, headers: Object.fromEntries(headers) },
+    );
+    return new Response(data.text, { status: data.status, headers: data.headers });
+  };
+}
+
+test("removing an offline editor keeps their draft and sends only the owner's private ticket", async ({
+  page,
+  context,
+}) => {
+  const guest = "https://guest.demo.pod/profile#me";
+  await page.goto("/trips");
+  await page.getByRole("link", { name: "A long weekend in Lisbon", exact: true }).click();
+  await expect(button(page, "Actions for Flight to Lisbon")).toBeEnabled();
+  const name = new URL(page.url()).searchParams.get("trip");
+  if (!name) throw new Error("Expected the trip's file name");
+  const trip = new URL("trips/" + name, DEMO_ROOT).href;
+  const settings = await sharing(page);
+  const people = settings.getByRole("combobox", { name: "Add people", exact: true });
+  await people.fill(guest);
+  await people.press("Enter");
+  await settings.getByRole("button", { name: /^Share( anyway)?$/ }).click();
+  const guestRole = (page: Page) =>
+    page.getByRole("listitem", { name: guest, exact: true }).getByRole("combobox");
+  await expect(guestRole(page)).toContainText("Viewer");
+  await guestRole(page).click();
+  await page.getByRole("option", { name: "Editor", exact: true }).click();
+  await expect(guestRole(page)).toContainText("Editor");
+  await button(page, "Done").click();
+  await expect(page.getByText("Shared with 1 person", { exact: true })).toBeVisible();
+
+  // A second device stays connected. Its ACLs decide what the invited browser may do.
+  const owner = await context.newPage();
+  await seedDemoSession(owner);
+  await owner.goto(page.url());
+  await expect(button(owner, "Actions for Flight to Lisbon")).toBeEnabled();
+  const fetch = demoReader(owner);
+  const others = async (url: string) =>
+    (await readAccessModes(url, { fetch, root: DEMO_ROOT })).resource.filter(
+      ({ agent }) => agent.type !== "webid" || agent.id !== DEMO_WEBID,
+    );
+  const currentRole = async (): Promise<Permission> => {
+    const person = (await others(trip)).find(
+      ({ agent }) => agent.type === "webid" && agent.id === guest,
+    );
+    if (!person?.modes.includes("read")) return "none";
+    return person.modes.includes("write") ? "edit" : "view";
+  };
+  expect(await currentRole()).toBe("edit");
+  const original = await readSharedTrip(fetch, trip);
+  const flight = original.bookings.find((item) => item.reservationNumber === "EX4Q8R");
+  if (!flight) throw new Error("Expected the Lisbon booking");
+  const booking = new URL(flight.id);
+  booking.hash = "";
+  expect(await others(booking.href)).toEqual([
+    { agent: { type: "webid", id: guest }, modes: ["read"] },
+  ]);
+  const invited = await context.newPage();
+  await seedDemoSession(invited);
+  await invited.exposeFunction("currentTripRole", currentRole);
+  await editor(invited, original.trip);
+  const reconnectGuest = await disconnectTab(invited);
+  await expect(invited.getByText(/^Offline copy/)).toBeVisible();
+  await button(invited, "Add booking").press("Enter");
+  await field(invited, "To").fill("Porto");
+  await field(invited, "Confirmation number").fill("WAIT42");
+  await dialog(invited).getByRole("button", { name: "Add booking", exact: true }).press("Enter");
+  await expect(invited.getByText(/^Your changes are on this device/)).toBeVisible();
+
+  const reconnectOwner = await disconnectTab(page);
+  const notice = page.getByText(/^We couldn't reach your pod, so these are your trips/);
+  await expect(notice).toContainText("You can make changes here");
+  await button(page, "Actions for Flight to Lisbon").press("Enter");
+  await page.getByRole("menuitem", { name: "Edit", exact: true }).press("Enter");
+  await field(page, "Confirmation number").fill("ROOM97");
+  await dialog(page)
+    .locator("input[type=file]")
+    .setInputFiles({
+      name: "Window seat.pdf",
+      mimeType: "application/pdf",
+      buffer: readFileSync("public/samples/drive/flight-ex4q8r.pdf"),
+    });
+  await expect(dialog(page)).toContainText("On this device");
+  await button(page, "Save changes").press("Enter");
+  await expect(notice).toContainText("Your changes are on this device");
+
+  await sharing(owner);
+  await guestRole(owner).click();
+  await owner.getByRole("option", { name: "Remove access", exact: true }).click();
+  await expect(guestRole(owner)).toHaveCount(0);
+  await button(owner, "Done").click();
+  expect(await currentRole()).toBe("none");
+  expect(await others(booking.href)).toEqual([]);
+  await reconnectGuest();
+  await expect(changes(invited)).toHaveValue(/WAIT42/);
+  expect(await writes(invited)).toBe(0);
+  await reconnectOwner();
+  await expect(notice).toBeHidden();
+  await expect
+    .poll(async () => (await (await fetch(booking)).text()).includes("ROOM97"))
+    .toBe(true);
+  await page.reload();
+  await expect(button(page, "Ticket for Flight to Lisbon")).toBeVisible();
+  await expect(changes(invited)).toHaveValue(/WAIT42/);
+  expect(await currentRole()).toBe("none");
+  expect(await others(booking.href)).toEqual([]);
+  expect(await (await fetch(booking)).text()).not.toMatch(
+    /Window seat|ticketToken|pending-ticket:|\/tickets\//,
+  );
+  const ticketFiles = await page.evaluate(
+    () =>
+      window.__suiteDemoPod
+        ?.snapshot()
+        .resources.flatMap(([url]) =>
+          /\/trips\/(tickets|ticket-lists)\/[^/]+\.(pdf|ttl)$/.test(url) ? [url] : [],
+        ) ?? [],
+  );
+  expect(ticketFiles).toHaveLength(2);
+  for (const url of ticketFiles) expect(await others(url)).toEqual([]);
 });

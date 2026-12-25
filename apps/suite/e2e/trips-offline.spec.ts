@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { seedDemoSession } from "./demo-session";
+import { disconnectTab } from "./trips-demo";
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 const press = (page: Page, name: string) => button(page, name).press("Enter");
@@ -184,25 +185,6 @@ test("a refused change can be retried without leaving the trip", async ({ page, 
   await expect(page.getByRole("heading", { name: "Try Lisbon again", level: 1 })).toBeVisible();
 });
 
-/** Disconnect this tab alone. A second tab can still make a change on the pod. */
-async function disconnectTab(page: Page) {
-  const client = await page.context().newCDPSession(page);
-  await client.send("Network.enable");
-  const network = (offline: boolean) =>
-    client.send("Network.emulateNetworkConditions", {
-      offline,
-      latency: 0,
-      downloadThroughput: -1,
-      uploadThroughput: -1,
-    });
-  await network(true);
-  await expect(message(page)).toContainText("You can make changes here");
-  return async () => {
-    await network(false);
-    await client.detach();
-  };
-}
-
 for (const choice of ["Use mine", "Keep theirs"]) {
   test(`offers ${choice} when a second device also renamed the trip`, async ({ page, context }) => {
     await lisbon(page);
@@ -211,6 +193,7 @@ for (const choice of ["Use mine", "Keep theirs"]) {
     await other.goto("/trips");
     await lisbon(other);
     const reconnect = await disconnectTab(page);
+    await expect(message(page)).toContainText("You can make changes here");
     await rename(page, "My Lisbon trip");
     await expect.poll(() => pending(page)).toBe(1);
     await rename(other, "Lisbon together");
@@ -326,6 +309,7 @@ test("declining an offline move after someone gained access leaves the original 
   await other.getByRole("link", { name: destination, exact: true }).click();
   await expect(other.getByRole("heading", { level: 1, name: destination })).toBeVisible();
   const reconnect = await disconnectTab(page);
+  await expect(message(page)).toContainText("You can make changes here");
   await press(page, "Actions for Casa da Aurora (fictional)");
   await page.getByRole("menuitem", { name: "Move to another trip" }).press("ArrowRight");
   await page.getByRole("menuitem", { name: destination, exact: true }).press("Enter");
