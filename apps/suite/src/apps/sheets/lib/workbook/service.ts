@@ -378,15 +378,13 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
       if (collaboration?.isRetired) throw new WorkbookConflictError(container);
       throw error;
     }
-    // Every cell it shows is in the log by now. Saying less would make them look written without it.
-    if (collaboration && snapshot.collaboration)
-      snapshot = {
-        ...snapshot,
-        collaboration: {
-          ...(snapshot.collaboration as object),
-          stateVector: collaboration.checkpoint().stateVector,
-        },
-      };
+    // Every cell it shows is in the log by now: a closed editor sent its last ones as it went.
+    // Saying less would make them look written without it.
+    const log = collaboration ?? merging.get(container);
+    if (log && !collaboration) await log.destroy().catch(() => {});
+    if (log) snapshot = log.stamp(snapshot);
+    const logged =
+      log && (snapshot.collaboration as { stateVector?: string } | undefined)?.stateVector;
     snapshot = validateCommentSnapshot(snapshot);
     if (snapshot.charts !== undefined)
       snapshot = (await import("../charts/spec")).validateChartSnapshot(snapshot);
@@ -464,6 +462,7 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
           indexEtag,
           derived,
           ...(pendingVerification ? { pendingVerification } : {}),
+          ...(logged ? { logged } : {}),
         },
         error,
       );
@@ -493,7 +492,10 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
       () => {},
     );
     if (captured) void history?.prune(captured).catch(() => {});
-    return { metadata, version: { snapshotEtag, indexEtag, derived } };
+    return {
+      metadata,
+      version: { snapshotEtag, indexEtag, derived, ...(logged ? { logged } : {}) },
+    };
   }
 
   async function rename(
