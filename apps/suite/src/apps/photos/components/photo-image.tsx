@@ -109,7 +109,11 @@ export function useVideoUrl(url: string | undefined) {
       objectUrl = mediaBlobUrl(blob);
       setState({ key, url: objectUrl, size: blob.size });
     };
-    const opened = canStream() && !whole ? openVideo(fetch, url, signal) : Promise.resolve();
+    // A server that refuses the question for a part may still give the file.
+    const opened =
+      canStream() && !whole
+        ? openVideo(fetch, url, signal).catch(() => undefined)
+        : Promise.resolve();
     void opened
       .then(async (video) => {
         if (!live) return;

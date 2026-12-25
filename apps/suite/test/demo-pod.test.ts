@@ -776,10 +776,11 @@ describe("a part of a file", () => {
     expect(part.headers.get("content-range")).toBe("bytes 2-4/10");
     expect(part.headers.get("content-length")).toBe("3");
     expect(await part.text()).toBe("234");
-    const rest = await ask("bytes=7-99");
-    expect(rest.headers.get("content-range")).toBe("bytes 7-9/10");
+    // Community Solid Server refuses a part that ends after the file, or that is one byte long.
+    for (const wrong of ["bytes=7-10", "bytes=10-", "bytes=9-9"])
+      expect((await ask(wrong)).status).toBe(416);
     expect(await (await ask("bytes=7-")).text()).toBe("789");
-    for (const other of ["bytes=10-", "bytes=-3", "lines=1-2"]) {
+    for (const other of ["bytes=-3", "lines=1-2"]) {
       const whole = await ask(other);
       expect(whole.status).toBe(200);
       expect(await whole.text()).toBe("0123456789");

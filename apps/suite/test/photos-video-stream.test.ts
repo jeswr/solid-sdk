@@ -4,6 +4,7 @@ import {
   canStream,
   openVideo,
   PART_BYTES,
+  PATIENCE_MS,
   type VideoStream,
 } from "../src/apps/photos/lib/browser/video-stream";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
@@ -45,7 +46,7 @@ async function ask(id: string, start: unknown, ports = 1) {
       ports: ports ? [port2] : [],
     }),
   );
-  const silent = new Promise<"silent">((resolve) => setTimeout(() => resolve("silent"), 100));
+  const silent = new Promise<"silent">((resolve) => setTimeout(() => resolve("silent"), 900));
   const given = await Promise.race([answer, silent]);
   port1.close();
   return given;
@@ -58,18 +59,20 @@ async function streamed(read: typeof fetch, signal = new AbortController().signa
   return video as VideoStream;
 }
 
-it("streams only beside a worker, and not in Safari", () => {
+it("streams only beside a worker, and only in browsers it was tried in", () => {
   expect(canStream()).toBe(true);
-  vi.stubGlobal("navigator", { serviceWorker: worker, vendor: "Apple Computer, Inc." });
-  expect(canStream()).toBe(false);
+  for (const vendor of ["Apple Computer, Inc.", ""]) {
+    vi.stubGlobal("navigator", { serviceWorker: worker, vendor });
+    expect(canStream()).toBe(false);
+  }
   worker.controller = undefined;
-  vi.stubGlobal("navigator", { serviceWorker: worker, vendor: "" });
+  vi.stubGlobal("navigator", { serviceWorker: worker, vendor: "Google Inc." });
   expect(canStream()).toBe(false);
-  vi.stubGlobal("navigator", { vendor: "" });
+  vi.stubGlobal("navigator", { vendor: "Google Inc." });
   expect(canStream()).toBe(false);
 });
 
-it("answers with the parts of a long video, each only once it is asked for", async () => {
+it("answers with the parts of a long video, to its very end", async () => {
   const { read } = await pod(long);
   const stream = await streamed(read);
   // The address says nothing about the video.
@@ -80,13 +83,64 @@ it("answers with the parts of a long video, each only once it is asked for", asy
   const first = await ask(idOf(stream), 0);
   expect(first).toMatchObject({ size: long, type: "video/mp4" });
   expect(first).not.toBe("silent");
-  for (const start of [0, 5, PART_BYTES, 2 * PART_BYTES + 3]) {
+  // The last of these is the file's last byte.
+  for (const start of [0, 5, PART_BYTES, PART_BYTES + 10, 2 * PART_BYTES + 3, long - 1]) {
     const part = (await ask(idOf(stream), start)) as { body: ArrayBuffer };
     const end = start < PART_BYTES ? PART_BYTES : start + PART_BYTES;
     expect(Buffer.from(part.body).equals(all.slice(start, end))).toBe(true);
   }
-  expect(read).toHaveBeenCalledTimes(3);
+  expect(read).toHaveBeenCalledTimes(5);
   expect(stream.broken()).toBe(false);
+});
+
+/** Reads that end only when they are given up. */
+const stalled = (read: Awaited<ReturnType<typeof pod>>["read"], ended: string[]) =>
+  read.mockImplementation(
+    (_url, init) =>
+      new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+          ended.push(new Headers(init.headers).get("range") ?? "");
+          reject(new DOMException("Aborted", "AbortError"));
+        });
+      }),
+  );
+
+it("gives up what the player has left when it seeks on", async () => {
+  const { read } = await pod(long);
+  const stream = await streamed(read);
+  await ask(idOf(stream), 0);
+  const ended: string[] = [];
+  stalled(read, ended);
+  const starts = [1, 2, 3, 4, 5].map((at) => PART_BYTES + at);
+  const answers = starts.map((start) => ask(idOf(stream), start));
+  expect(await answers[0]).toBeNull();
+  expect(await answers[1]).toBeNull();
+  expect(ended).toHaveLength(2);
+  expect(ended[0]).toContain(`bytes=${starts[0]}-`);
+  // The person moved on; nothing is wrong with the video.
+  expect(stream.broken()).toBe(false);
+  expect(await answers[4]).toBe("silent");
+});
+
+it("says that a part took too long before the worker gives up on this page", async () => {
+  const { read } = await pod(long);
+  const stream = await streamed(read);
+  await ask(idOf(stream), 0);
+  const ended: string[] = [];
+  stalled(read, ended);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const { port1, port2 } = new MessageChannel();
+  const answer = new Promise((resolve) => {
+    port1.onmessage = ({ data }) => resolve(data);
+  });
+  const data = { type: MEDIA_PART, id: idOf(stream), start: PART_BYTES };
+  worker.dispatchEvent(Object.assign(new Event("message"), { data, ports: [port2] }));
+  expect(PATIENCE_MS).toBeLessThan(30_000);
+  await vi.advanceTimersByTimeAsync(PATIENCE_MS);
+  expect(await answer).toBeNull();
+  port1.close();
+  expect(ended).toHaveLength(1);
+  expect(stream.broken()).toBe(true);
 });
 
 it("answers only the question for its own video", async () => {
@@ -134,7 +188,7 @@ it("tries a part again after the connection or the server failed for a moment", 
   const stream = await streamed(read);
   vi.spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, wait: number) => {
     // The pauses between tries pass at once; the test's own waits do not.
-    if (wait >= 1000) queueMicrotask(run);
+    if (wait >= 1000 && wait <= 2000) queueMicrotask(run);
     else setInterval(run, wait).unref();
   }) as typeof setTimeout);
   read.mockRejectedValueOnce(new TypeError("Failed to fetch"));
@@ -157,17 +211,29 @@ it("tries a part again after the connection or the server failed for a moment", 
   vi.restoreAllMocks();
 });
 
-it("gives a short video whole, from its one request", async () => {
-  const { read } = await pod(1000);
+it("gives a short video whole, from one request where the server allows that", async () => {
+  const headers = { "content-type": "video/mp4", "content-range": "bytes 0-3/4", etag: '"1"' };
+  const read = vi.fn(async () => new Response("four", { status: 206, headers }));
   const video = (await openVideo(read, CLIP, new AbortController().signal)) as Blob;
   expect(video.type).toBe("video/mp4");
-  expect(Buffer.from(await video.arrayBuffer()).equals(bytes(1000))).toBe(true);
-  expect(read).toHaveBeenCalledTimes(1);
+  expect(await video.text()).toBe("four");
+  // Community Solid Server refuses a part that is longer than the file.
+  const strict = await pod(1000);
+  expect(await openVideo(strict.read, CLIP, new AbortController().signal)).toBeUndefined();
 });
 
 it("keeps the answer of a server that sends the whole file", async () => {
   const response = new Response("whole", { headers: { "content-type": "video/mp4" } });
   expect(await openVideo(async () => response, CLIP, new AbortController().signal)).toBe(response);
+});
+
+it("stops an answer that it doesn't use", async () => {
+  const { read } = await pod(long);
+  const stream = await streamed(read);
+  const cancel = vi.fn();
+  read.mockResolvedValueOnce(new Response(new ReadableStream({ cancel }), { status: 200 }));
+  expect(await ask(idOf(stream), PART_BYTES)).toBeNull();
+  expect(cancel).toHaveBeenCalled();
 });
 
 it("leaves an answer that isn't exactly the part of a video to the plain way", async () => {

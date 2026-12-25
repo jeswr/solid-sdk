@@ -31,6 +31,8 @@ export function VideoPlayer({
   const [loaded, setLoaded] = useState(false);
   /** Where to go on after a part of a long video couldn't be read. */
   const resume = useRef(0);
+  /** Where that happened the time before. */
+  const stuck = useRef<number>(undefined);
   const streamed = Boolean(media.stream);
   useEffect(() => {
     if (!media.url || failed || loaded) return;
@@ -106,37 +108,45 @@ export function VideoPlayer({
               retry: () => {
                 setFailed(undefined);
                 setLoaded(false);
-                if (streamed || !media.url) media.retry();
+                if (streamed && stuck.current !== undefined && resume.current <= stuck.current + 1)
+                  media.readWhole();
+                else if (streamed || !media.url) media.retry();
+                if (streamed) stuck.current = resume.current;
               },
             }}
           />
         ) : media.url ? (
-          // biome-ignore lint/a11y/useMediaCaption: personal videos have no supplied captions; native controls remain available
-          <video
-            ref={video}
-            src={media.url}
-            poster={poster.url}
-            aria-label={photo.name}
-            controls
-            playsInline
-            autoPlay={autoPlay}
-            onEnded={onEnded}
-            preload="metadata"
-            onLoadedMetadata={(event) => {
-              setLoaded(true);
-              if (resume.current) event.currentTarget.currentTime = resume.current;
-              resume.current = 0;
-            }}
-            onError={(event) => {
-              const code = event.currentTarget.error?.code;
-              if (media.stream?.broken()) {
-                if (!loaded) return media.readWhole();
-                resume.current = event.currentTarget.currentTime;
-                return setFailed("unreachable");
-              }
-              setFailed(code === 3 || code === 4 ? "decode" : "unreachable");
-            }}
-          />
+          <>
+            {streamed && !loaded && (
+              <span className="sr-only" role="status">
+                Loading {photo.name}…
+              </span>
+            )}
+            {/* biome-ignore lint/a11y/useMediaCaption: personal videos have no supplied captions; native controls remain available */}
+            <video
+              ref={video}
+              src={media.url}
+              poster={poster.url}
+              aria-label={photo.name}
+              controls
+              playsInline
+              autoPlay={autoPlay}
+              onEnded={onEnded}
+              preload="metadata"
+              onLoadedMetadata={(event) => {
+                setLoaded(true);
+                if (resume.current) event.currentTarget.currentTime = resume.current;
+                resume.current = 0;
+              }}
+              onError={(event) => {
+                const code = event.currentTarget.error?.code;
+                if (streamed && loaded) resume.current = event.currentTarget.currentTime;
+                if (media.stream?.broken())
+                  return loaded ? setFailed("unreachable") : media.readWhole();
+                setFailed(code === 3 || code === 4 ? "decode" : "unreachable");
+              }}
+            />
+          </>
         ) : (
           <>
             {poster.url && (

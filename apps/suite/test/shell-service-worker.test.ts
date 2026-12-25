@@ -712,6 +712,7 @@ describe("a link from a phone's share sheet", () => {
   });
 });
 
+type Installed = Awaited<ReturnType<typeof installed>>;
 describe("a part of a video", () => {
   const four = () => new Uint8Array([1, 2, 3, 4]).buffer;
   const ask = (path = "/media-part/abc", headers: HeadersInit = { range: "bytes=8-" }) => {
@@ -719,8 +720,8 @@ describe("a part of a video", () => {
     Object.defineProperty(request, "destination", { value: "video" });
     return request;
   };
-  async function watching(answer: (question: unknown) => unknown) {
-    const context = await installed();
+  async function watching(answer: (question: unknown) => unknown, context?: Installed) {
+    context ??= await installed();
     const page = {
       postMessage: vi.fn((question: unknown, [port]: MessagePort[]) => {
         const given = answer(question);
@@ -765,6 +766,13 @@ describe("a part of a video", () => {
     expect(get).toHaveBeenCalledWith("page-1");
     expect(page.postMessage.mock.calls[0]?.[0]).toEqual({ type: MEDIA_PART, id: "abc", start: 8 });
     expect(untouched()).toBe(true);
+  });
+  it("works in the worker as it is served, on its own", async () => {
+    const context = scope({ ...shellRoutes, ...assets });
+    new Function("self", serviceWorkerSource("v2"))(context.sw);
+    const given = { body: four(), size: 100, type: "video/mp4" };
+    const { play } = await watching(() => given, context);
+    expect((await play())?.headers.get("content-range")).toBe("bytes 8-11/100");
   });
   it("is refused without a page to ask or a place to start", async () => {
     const { play, page } = await watching(() => null);

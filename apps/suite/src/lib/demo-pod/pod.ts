@@ -445,9 +445,13 @@ export function createDemoPod(options: DemoPodOptions): DemoPod {
       if (asset) return respond(200, headers, head ? undefined : assetStream(asset));
       const body = new Uint8Array(resource.body);
       const part = head ? null : /^bytes=(\d+)-(\d*)$/.exec(given.get("range") ?? "");
-      if (part && Number(part[1]) < body.length) {
+      if (part) {
         const start = Number(part[1]);
-        const some = body.slice(start, part[2] ? Number(part[2]) + 1 : undefined);
+        const end = part[2] ? Number(part[2]) : body.length - 1;
+        // As strict as Community Solid Server, so that what works here works there.
+        if (start >= body.length || end >= body.length || (part[2] && end <= start))
+          return respond(416, { "content-range": `bytes */${body.length}` });
+        const some = body.slice(start, end + 1);
         const range = `bytes ${start}-${start + some.length - 1}/${body.length}`;
         return respond(
           206,
