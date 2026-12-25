@@ -128,6 +128,59 @@ test("Notes shows the same pins, colours and order in the person's other browser
   await context.close();
 });
 
+test("Notes sends a note queued offline to the storage it was written for, and no other", async ({
+  page,
+  me,
+}) => {
+  const written: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "PUT") written.push(request.url());
+  });
+  await page.goto("/notes");
+  const capture = async (title: string, text: string) => {
+    await page.getByRole("textbox", { name: "Take a note", exact: true }).click();
+    await page.getByRole("textbox", { name: "Note title", exact: true }).fill(title);
+    await page.getByRole("textbox", { name: "Note text", exact: true }).fill(text);
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+  };
+  await expect(page.getByRole("textbox", { name: "Take a note", exact: true })).toBeVisible();
+  await settled(page);
+  await page.context().setOffline(true);
+  await capture("Bulbs", "Plant them in October");
+  await capture("Hedge", "Cut it in August");
+  const card = (title: string) => page.getByRole("article", { name: title, exact: true });
+  await expect(card("Hedge")).toContainText("Saved on this device");
+  // The second note is from when this account kept its data in another storage.
+  const storages = await page.evaluate(() => {
+    const found: Record<string, string> = {};
+    for (const key of Object.keys(localStorage)) {
+      if (!key.startsWith("suite.notes.capture-queue.v1")) continue;
+      const entry = JSON.parse(localStorage.getItem(key) ?? "");
+      found[entry.input.title] = entry.podRoot;
+      if (entry.input.title === "Hedge")
+        localStorage.setItem(
+          key,
+          JSON.stringify({ ...entry, podRoot: "https://previous-storage.example/" }),
+        );
+    }
+    return found;
+  });
+  expect(storages).toEqual({ Bulbs: me.person.storage, Hedge: me.person.storage });
+  await page.context().setOffline(false);
+  await expect(card("Bulbs")).not.toContainText("Saved on this device", { timeout: 30_000 });
+  await reload(page, "/notes");
+  await expect(card("Bulbs")).toContainText("Plant them in October");
+  const waiting = page.getByRole("region", { name: "Kept for another storage", exact: true });
+  await expect(waiting).toContainText("Hedge");
+  await expect(card("Hedge")).toHaveCount(0);
+  expect(written.filter((url) => /hedge/i.test(url))).toEqual([]);
+  await waiting.getByRole("button", { name: "Save here: Hedge", exact: true }).click();
+  await expect(waiting).toHaveCount(0);
+  await reload(page, "/notes");
+  await expect(card("Hedge")).toContainText("Cut it in August");
+  expect(written.filter((url) => url.includes("previous-storage"))).toEqual([]);
+});
+
 test("Notes keeps what was imported from Google Keep", async ({ page }) => {
   await page.goto("/notes");
   await button(page, "More").click();

@@ -76,6 +76,12 @@ function fixture(pod = createDemoPod({ root: POD })) {
       return value;
     },
     fetchCount: () => fetchImpl.mock.calls.length,
+    /** Requests for the notes themselves. The pins and colours, in `settings/`, retry by themselves. */
+    listCount: () =>
+      fetchImpl.mock.calls.filter(([input]) => {
+        const url = input instanceof Request ? input.url : String(input);
+        return !url.startsWith(`${POD}settings/`);
+      }).length,
     setMode(next: Mode) {
       mode = next;
     },
@@ -680,4 +686,209 @@ it("shows the notes past the 500 newest too without the pod, and counts those no
   expect(s.value.active.data?.map((item) => item.title)).toContain("Note 0");
   expect(s.value.offline.missing).toBe(1);
   await ui.unmount();
+});
+
+const OTHER = "https://other-storage.example/";
+const queuedFor = (podRoot: string | undefined, id: string, title: string) =>
+  enqueueCapture(localStorage, {
+    id,
+    webId: WEBID,
+    ...(podRoot === undefined ? {} : { podRoot }),
+    input: { title, body: "", labels: [] },
+    pinned: false,
+    colour: "default",
+    queuedAt: "2026-12-24T10:00:00.000Z",
+  });
+const waitingTitles = (s: ReturnType<typeof fixture>) =>
+  s.value.elsewhere.map(({ title, storage }) => [title, storage]);
+
+// An account whose storage left its profile keeps its id, so its notes went to the next storage.
+it("keeps notes for another storage waiting, and saves one here only when asked", async () => {
+  queuedFor(OTHER, "aaaaaaaa-1", "For the other storage");
+  // Queued by a release that did not record the storage.
+  queuedFor(undefined, "bbbbbbbb-2", "For no known storage");
+  const s = fixture();
+  await s.mount();
+  await settle();
+  expect(s.value.offline.queued).toEqual([]);
+  expect(s.value.notes).toEqual([]);
+  expect(waitingTitles(s)).toEqual([
+    ["For the other storage", OTHER],
+    ["For no known storage", undefined],
+  ]);
+  await act(async () => {
+    await s.value.elsewhere[1]?.saveHere?.();
+  });
+  expect(s.value.notes.map((note) => note.title)).toEqual(["For no known storage"]);
+  expect(waitingTitles(s)).toEqual([["For the other storage", OTHER]]);
+  expect(listQueuedCaptures(localStorage, WEBID).map((entry) => entry.podRoot)).toEqual([OTHER]);
+  await act(async () => {
+    await s.value.elsewhere[0]?.discard();
+  });
+  expect(s.value.elsewhere).toEqual([]);
+  expect(s.value.notes).toHaveLength(1);
+});
+
+it("keeps a new note that was being written for another storage out of this one", async () => {
+  const key = "notes-capture-draft:closed-tab";
+  const draft = {
+    webId: WEBID,
+    podRoot: OTHER,
+    title: "Half written",
+    body: "",
+    labels: ["Home"],
+    pinned: false,
+    colour: "default",
+    tabId: "closed-tab",
+  };
+  localStorage.setItem(key, JSON.stringify(draft));
+  const s = fixture();
+  await s.mount();
+  expect(waitingTitles(s)).toEqual([["Half written", OTHER]]);
+  await act(async () => {
+    await s.value.elsewhere[0]?.saveHere?.();
+  });
+  expect(s.value.notes).toMatchObject([{ title: "Half written", labels: ["Home"] }]);
+  expect(localStorage.getItem(key)).toBeNull();
+  expect(s.value.elsewhere).toEqual([]);
+  localStorage.setItem(key, JSON.stringify(draft));
+  await act(async () => {
+    window.dispatchEvent(new Event("storage"));
+  });
+  await act(async () => {
+    await s.value.elsewhere[0]?.discard();
+  });
+  expect(localStorage.getItem(key)).toBeNull();
+  expect(s.value.elsewhere).toEqual([]);
+});
+
+it("keeps unsaved words of a note in another storage, from a tab that closed too", async () => {
+  const url = `${OTHER}notes/plan.ttl`;
+  const words = (tabId: string, updatedAt: number, body: string) =>
+    localStorage.setItem(
+      `suite.notes.pending-drafts.${WEBID}:${url}:${tabId}`,
+      JSON.stringify({
+        version: 3,
+        webId: WEBID,
+        tabId,
+        updatedAt,
+        revision: tabId,
+        snapshot: {
+          note: {
+            url,
+            title: "Plan",
+            body: "",
+            labels: [],
+            format: "text/html",
+            location: "active",
+            revisions: [],
+            etag: '"1"',
+          },
+          draft: { title: "Plan", body, labels: [] },
+          status: "failed",
+        },
+      }),
+    );
+  words("first", 1, "<p>Older words</p>");
+  words("second", 2, "<p>Newer words</p>");
+  const s = fixture();
+  await s.mount();
+  expect(waitingTitles(s)).toEqual([["Plan", OTHER]]);
+  expect(s.value.notes).toEqual([]);
+  await act(async () => {
+    await s.value.elsewhere[0]?.saveHere?.();
+  });
+  expect(s.value.elsewhere).toEqual([]);
+  expect(s.value.notes.map(({ title, body }) => [title, body]).sort()).toEqual([
+    ["Plan (recovered)", "<p>Older words</p>"],
+    ["Plan", "<p>Newer words</p>"],
+  ]);
+  expect(Object.keys(localStorage).filter((key) => key.includes(url))).toEqual([]);
+  words("third", 3, "<p>More</p>");
+  await act(async () => {
+    window.dispatchEvent(new Event("storage"));
+  });
+  expect(waitingTitles(s)).toEqual([["Plan", OTHER]]);
+  await act(async () => {
+    await s.value.elsewhere[0]?.discard();
+  });
+  expect(s.value.elsewhere).toEqual([]);
+  expect(Object.keys(localStorage).filter((key) => key.includes(url))).toEqual([]);
+});
+
+it("sends a picture kept on this device with its note once the connection is back", async () => {
+  const s = fixture();
+  await s.mount();
+  online = false;
+  s.setMode("network");
+  await act(async () => {
+    window.dispatchEvent(new Event("offline"));
+  });
+  const id = await s.value.pictures.keep(
+    new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type: "image/png" }),
+  );
+  await act(async () => {
+    await s.value.create({ title: "Receipt" }, false, "default", [
+      { id, alt: "A receipt" },
+      { id: "lost", alt: "" },
+    ]);
+  });
+  expect(s.value.notes[0]?.body).toContain("2 pictures");
+  s.setMode("ok");
+  await goOnline();
+  await vi.waitFor(() => expect(s.value.notes[0]?.etag).toBeTruthy());
+  expect(s.value.notes[0]?.body).toMatch(
+    new RegExp(`^<img src="${POD}notes/media/[^"]+" alt="A receipt"[^>]*>$`),
+  );
+  expect(toasts.error).toHaveBeenCalledWith(
+    "A picture for a note is no longer on this device. The note was added without it.",
+  );
+  await vi.waitFor(async () => expect(await s.value.pictures.read(id)).toBeUndefined());
+});
+
+// Two attempts after a reconnect were all: when both failed, the old copy stayed for good.
+it("goes on reading the lists until the pod answers, and shows the device copy meanwhile", async () => {
+  const s = fixture();
+  const ui = await s.mount();
+  await act(async () => {
+    await s.value.create({ title: "Packing list", body: "" }, false, "default");
+  });
+  await ui.unmount();
+  const back = fixture(s.pod);
+  back.setMode("network");
+  await back.mount();
+  vi.useFakeTimers();
+  try {
+    const seen = new Set<unknown>();
+    const wait = async (ms: number) => {
+      const before = back.listCount();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+      seen.add(back.value.active.data?.length);
+      return back.listCount() - before;
+    };
+    // The effect that waits starts under the real clock: a failure starts it under this one.
+    online = false;
+    await act(async () => {
+      window.dispatchEvent(new Event("offline"));
+    });
+    await goOnline();
+    expect(await wait(0)).toBeGreaterThan(0);
+    for (const pause of [1000, 2000, 4000, 8000]) {
+      expect(await wait(pause - 10)).toBe(0);
+      expect(await wait(10)).toBeGreaterThan(0);
+    }
+    expect([...seen]).toEqual([1]);
+    expect(back.value.offline.fromDevice).toBeDefined();
+    back.setMode("ok");
+    await wait(16_000);
+    await wait(100);
+    expect(back.value.offline.fromDevice).toBeUndefined();
+    expect(back.value.active.data).toHaveLength(1);
+    // Nothing is left to try.
+    expect(await wait(120_000)).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
 });

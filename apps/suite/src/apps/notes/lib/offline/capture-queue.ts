@@ -16,14 +16,24 @@ const entrySchema = z.object({
   version: z.literal(1),
   id: z.string().regex(/^[A-Za-z0-9-]{8,64}$/),
   webId: z.string(),
+  /**
+   * The storage the note was written for: it is never sent to another one. Absent from notes that
+   * wait since before Notes kept it, which are sent nowhere until the person says so.
+   */
+  podRoot: z.string().optional(),
   input: noteDraftSchema.pick({ title: true, body: true, labels: true }),
   pinned: z.boolean(),
   colour: NoteColour,
   queuedAt: z.string(),
   error: z.string().optional(),
+  /** Pictures this device keeps for the note (`pictures.ts`); `src` once the pod has one. */
+  pictures: z
+    .array(z.object({ id: z.string(), alt: z.string(), src: z.string().optional() }))
+    .optional(),
 });
 export type QueuedCapture = z.infer<typeof entrySchema>;
 export type CaptureInput = QueuedCapture["input"];
+export type QueuedPicture = NonNullable<QueuedCapture["pictures"]>[number];
 
 /** One key per capture, so tabs adding captures at once never overwrite each other. */
 const entryKey = (webId: string, id: string) => `${CAPTURE_QUEUE_PREFIX}${webId}\u0000${id}`;
@@ -86,7 +96,7 @@ export function removeQueuedCapture(storage: QueueStorage, entry: QueuedCapture)
 }
 
 /** Rewrite an entry that is still queued; one discarded meanwhile stays discarded. */
-function update(storage: QueueStorage, entry: QueuedCapture): void {
+export function updateQueuedCapture(storage: QueueStorage, entry: QueuedCapture): void {
   try {
     if (stillQueued(storage, entry))
       storage.setItem(entryKey(entry.webId, entry.id), JSON.stringify(entry));
@@ -121,6 +131,8 @@ export interface DrainResult {
 export async function drainCaptureQueue(options: {
   storage: QueueStorage;
   webId: string;
+  /** The storage `create` writes to. Only notes written for it are sent. */
+  podRoot: string;
   create: (entry: QueuedCapture) => Promise<unknown>;
   unreachable: (error: unknown) => boolean;
   /** Also retry captures that failed before; otherwise they wait for the person to ask. */
@@ -128,6 +140,7 @@ export async function drainCaptureQueue(options: {
 }): Promise<DrainResult> {
   const result: DrainResult = { created: 0, failed: 0, stopped: false };
   for (const entry of listQueuedCaptures(options.storage, options.webId)) {
+    if (entry.podRoot !== options.podRoot) continue;
     if (entry.error !== undefined && !options.retryFailed) continue;
     // Discarded (here or in another tab) after the list was read: never create it.
     if (!stillQueued(options.storage, entry)) continue;
@@ -138,11 +151,12 @@ export async function drainCaptureQueue(options: {
     } catch (error) {
       if (options.unreachable(error)) {
         // A retry the person asked for goes back to waiting.
-        if (entry.error !== undefined) update(options.storage, { ...entry, error: undefined });
+        if (entry.error !== undefined)
+          updateQueuedCapture(options.storage, { ...entry, error: undefined });
         result.stopped = true;
         break;
       }
-      update(options.storage, { ...entry, error: FAILED });
+      updateQueuedCapture(options.storage, { ...entry, error: FAILED });
       result.failed++;
     }
   }
@@ -151,10 +165,13 @@ export async function drainCaptureQueue(options: {
 
 /** A disabled card for the grid while the capture waits on this device. */
 export function queuedCaptureNote(entry: QueuedCapture, activeContainer: string): StoredNote {
+  const pictures = entry.pictures?.length ?? 0;
   return {
     url: `${activeContainer}${QUEUED_NOTE_PREFIX}${entry.id}.ttl`,
     title: entry.input.title,
-    body: entry.input.body,
+    body:
+      entry.input.body +
+      (pictures ? `<p>${pictures === 1 ? "1 picture" : `${pictures} pictures`}</p>` : ""),
     labels: [...entry.input.labels],
     created: entry.queuedAt,
     modified: entry.queuedAt,

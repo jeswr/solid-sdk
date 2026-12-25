@@ -57,6 +57,7 @@ import { useNotesOfflineChanges } from "./offline-changes";
 import { useNotesPreferences } from "./prefs";
 import { useNoteShares } from "./use-note-shares";
 import { useNotes } from "./use-notes";
+import { useWaitingElsewhere } from "./waiting-elsewhere";
 
 /** How long ticks on a card wait for the next one before they are saved together. */
 const TICK_DELAY = 800;
@@ -161,8 +162,16 @@ function useNotesValue(session: PodSession) {
   }, [copies, offline.dropCopy, offline.writeCopy]);
   const { active, archived, trashed } = offline.lists;
   const connection = useConnectionState();
+  /** Whether something kept on this device is for the storage that is open now. */
+  const here = useCallback((url: string) => url.startsWith(store.containers.active), [store]);
+  const own = useCallback(
+    (url: string) =>
+      Object.values(store.containers).some((container) => isDirectChild(url, container)),
+    [store],
+  );
   const changes = useNotesOfflineChanges({
     webId: session.webId,
+    here,
     ready:
       connection === "online" &&
       loadedActive.data !== undefined &&
@@ -185,8 +194,6 @@ function useNotesValue(session: PodSession) {
   const [, redrawDrafts] = useState(0);
   rebaseRef.current = changes.rebase;
   useEffect(() => {
-    const own = (url: string) =>
-      Object.values(store.containers).some((container) => isDirectChild(url, container));
     const unsubscribe = pending.subscribe((url, saved) => {
       redrawDrafts((value) => value + 1);
       // Someone else's note, open here through a link, is saved by the same drafts.
@@ -197,7 +204,7 @@ function useNotesValue(session: PodSession) {
     }
     void pending.retry();
     return unsubscribe;
-  }, [pending, store, commit]);
+  }, [pending, store, own, commit]);
   const ticks = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   // A connection can be poor without being gone: what couldn't be saved is tried again by itself.
   const failing = pending.all().some((entry) => entry.status === "failed");
@@ -223,11 +230,7 @@ function useNotesValue(session: PodSession) {
     ...(archived.data ?? []),
     ...(trashed.data ?? []),
   ]);
-  const recovered = pending
-    .all()
-    .filter((entry) =>
-      Object.values(store.containers).some((container) => isDirectChild(entry.note.url, container)),
-    );
+  const recovered = pending.all().filter((entry) => own(entry.note.url));
   // Changes made offline show on recovered drafts too (an editor's move made offline).
   const notes = projectNoteChanges(
     [
@@ -243,6 +246,7 @@ function useNotesValue(session: PodSession) {
     ],
     changes.changes,
   );
+  const elsewhere = useWaitingElsewhere({ session, here, offline, changes });
   const shares = useNoteShares(
     session,
     notes.filter((note) => note.etag !== null).map((note) => note.url),
@@ -290,6 +294,8 @@ function useNotesValue(session: PodSession) {
     pendingFrom.current = `${pathname}${query ? `?${query}` : ""}`;
     router.push(`/notes/n/${encodeRef(note.url)}`, { scroll: false });
   };
+  /** The list an open note was opened from. */
+  const cameFrom = (): unknown => pendingFrom.current ?? history.state?.from;
   const closeNote = () => {
     const from: unknown = history.state?.from;
     router.push(
@@ -439,6 +445,7 @@ function useNotesValue(session: PodSession) {
     persistLabels,
     extraLabels,
     openNote,
+    cameFrom,
     closeNote,
     opener,
     pin,
@@ -469,6 +476,10 @@ function useNotesValue(session: PodSession) {
       retry: offline.retryQueued,
       discard: offline.discardQueued,
     },
+    /** What this device keeps for another storage of the same account. */
+    elsewhere,
+    /** Keeps pictures on this device until the pod can have them. */
+    pictures: offline.pictures,
     /** Moves and label changes made offline, waiting on this device. */
     offlineChanges: changes,
     ...shares,

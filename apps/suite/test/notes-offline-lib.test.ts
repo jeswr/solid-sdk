@@ -245,6 +245,7 @@ describe("capture queue", () => {
     pinned: false,
     colour: "default" as const,
     queuedAt,
+    podRoot: POD,
   });
 
   it("keeps captures per account in the order they were made", () => {
@@ -283,6 +284,38 @@ describe("capture queue", () => {
     expect(listQueuedCaptures(blocked, WEBID)).toEqual([]);
   });
 
+  // An account keeps its id when its storage changes: its notes were sent to whichever was open.
+  it("sends a note to the storage it was written for and to no other", async () => {
+    const { podRoot: _here, ...unknown } = capture("cccccccc-3", "2026-12-10T08:00:02Z", "Unknown");
+    enqueueCapture(localStorage, capture("aaaaaaaa-1", "2026-12-10T08:00:00Z", "Here"));
+    enqueueCapture(localStorage, {
+      ...capture("bbbbbbbb-2", "2026-12-10T08:00:01Z", "There"),
+      podRoot: "https://elsewhere.example/",
+    });
+    // Queued by a release that did not record the storage.
+    enqueueCapture(localStorage, unknown);
+    const sent: string[] = [];
+    const drain = (podRoot: string) =>
+      drainCaptureQueue({
+        storage: localStorage,
+        webId: WEBID,
+        podRoot,
+        create: async (entry) => sent.push(entry.input.title),
+        unreachable: () => false,
+        retryFailed: true,
+      });
+    await drain(POD);
+    expect(sent).toEqual(["Here"]);
+    expect(listQueuedCaptures(localStorage, WEBID).map((entry) => entry.input.title)).toEqual([
+      "There",
+      "Unknown",
+    ]);
+    // Signing out still counts all of them.
+    expect(countQueuedNotesFor(WEBID, localStorage)).toEqual({ notes: 2, changes: 0 });
+    await drain("https://elsewhere.example/");
+    expect(sent).toEqual(["Here", "There"]);
+  });
+
   it("drains in order, stops when unreachable and marks other failures", async () => {
     const first = enqueueCapture(localStorage, capture("aaaaaaaa-1", "2026-12-10T08:00:00Z", "A"));
     enqueueCapture(localStorage, capture("bbbbbbbb-2", "2026-12-10T08:00:01Z", "B"));
@@ -298,7 +331,13 @@ describe("capture queue", () => {
       created.push(entry.input.title);
     });
     expect(
-      await drainCaptureQueue({ storage: localStorage, webId: WEBID, create, unreachable }),
+      await drainCaptureQueue({
+        storage: localStorage,
+        webId: WEBID,
+        podRoot: POD,
+        create,
+        unreachable,
+      }),
     ).toEqual({ created: 1, failed: 1, stopped: true });
     const left = listQueuedCaptures(localStorage, WEBID);
     expect(left.map((entry) => [entry.input.title, entry.error])).toEqual([
@@ -308,13 +347,20 @@ describe("capture queue", () => {
     expect(left).not.toContainEqual(first);
     // A failed capture waits for the person, unless they ask to retry it.
     expect(
-      await drainCaptureQueue({ storage: localStorage, webId: WEBID, create, unreachable }),
+      await drainCaptureQueue({
+        storage: localStorage,
+        webId: WEBID,
+        podRoot: POD,
+        create,
+        unreachable,
+      }),
     ).toEqual({ created: 1, failed: 0, stopped: false });
     create.mockImplementation(async () => {});
     expect(
       await drainCaptureQueue({
         storage: localStorage,
         webId: WEBID,
+        podRoot: POD,
         create,
         unreachable,
         retryFailed: true,
@@ -334,6 +380,7 @@ describe("capture queue", () => {
       drainCaptureQueue({
         storage: localStorage,
         webId: WEBID,
+        podRoot: POD,
         create,
         unreachable: (error) => error === "offline",
         retryFailed,
@@ -358,13 +405,20 @@ describe("capture queue", () => {
     });
     const unreachable = (error: unknown) => error === "offline";
     expect(
-      await drainCaptureQueue({ storage: localStorage, webId: WEBID, create, unreachable }),
+      await drainCaptureQueue({
+        storage: localStorage,
+        webId: WEBID,
+        podRoot: POD,
+        create,
+        unreachable,
+      }),
     ).toEqual({ created: 0, failed: 1, stopped: false });
     create.mockRejectedValue("offline");
     expect(
       await drainCaptureQueue({
         storage: localStorage,
         webId: WEBID,
+        podRoot: POD,
         create,
         unreachable,
         retryFailed: true,
@@ -380,6 +434,7 @@ describe("capture queue", () => {
     const result = await drainCaptureQueue({
       storage: localStorage,
       webId: WEBID,
+      podRoot: POD,
       create: async (entry) => {
         created.push(entry.input.title);
         // The person discards the next capture while this one is being sent.
@@ -395,6 +450,7 @@ describe("capture queue", () => {
     await drainCaptureQueue({
       storage: localStorage,
       webId: WEBID,
+      podRoot: POD,
       create: async (entry) => {
         removeQueuedCapture(localStorage, entry);
         throw new Error("refused");
@@ -419,6 +475,7 @@ describe("capture queue", () => {
           removeItem: vi.fn(),
         },
         webId: WEBID,
+        podRoot: POD,
         create,
         unreachable: () => false,
       }),
@@ -443,6 +500,7 @@ describe("capture queue", () => {
     const result = await drainCaptureQueue({
       storage: stubborn,
       webId: WEBID,
+      podRoot: POD,
       create: async () => {
         throw new Error("refused");
       },

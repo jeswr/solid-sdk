@@ -318,7 +318,44 @@ export function createDraftRegistry(webId: string, seams: RegistrySeams) {
     void promise.finally(() => recovering.delete(note.url));
     return promise;
   };
-  return { ...pending, tabId, heartbeat, release, recover, settle };
+  /** This account's drafts of notes outside this storage, those of tabs that closed included. */
+  const outside = (here: (url: string) => boolean): PendingDraft[] => {
+    const found = new Map<string, { entry: PendingDraft; updatedAt: number }>();
+    try {
+      for (const storageKey of storageKeys()) {
+        if (!storageKey.startsWith(prefix)) continue;
+        try {
+          const record = envelope.parse(JSON.parse(storage.getItem(storageKey) as string));
+          const { url } = record.snapshot.note;
+          if (here(url) || (found.get(url)?.updatedAt ?? -1) >= record.updatedAt) continue;
+          if (record.tabId !== tabId && heartbeatLive(storage, record.tabId, now())) continue;
+          found.set(url, { entry: record.snapshot, updatedAt: record.updatedAt });
+        } catch {
+          // Damaged records are left alone.
+        }
+      }
+    } catch {
+      // Blocked storage keeps no drafts.
+    }
+    for (const entry of pending.all())
+      if (!here(entry.note.url)) found.set(entry.note.url, { entry, updatedAt: 0 });
+    return [...found.values()].map(({ entry }) => entry);
+  };
+  /** Delete every draft of a note, except what another open tab is still writing. */
+  const discardAll = (url: string) => {
+    pending.discard(url);
+    try {
+      for (const storageKey of storageKeys()) {
+        if (!storageKey.startsWith(`${prefix}${url}:`)) continue;
+        const owner = storageKey.slice(prefix.length + url.length + 1);
+        if (owner === tabId || !heartbeatLive(storage, owner, now()))
+          storage.removeItem(storageKey);
+      }
+    } catch {
+      // Blocked storage keeps no drafts.
+    }
+  };
+  return { ...pending, tabId, heartbeat, release, recover, settle, outside, discardAll };
 }
 export type DraftRegistry = ReturnType<typeof createDraftRegistry>;
 const registries = new Map<string, DraftRegistry>();

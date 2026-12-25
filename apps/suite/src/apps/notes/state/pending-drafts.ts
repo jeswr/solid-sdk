@@ -182,9 +182,9 @@ export function createPendingDrafts(seams: {
       } else entries.delete(latest.url);
       changed(latest.url, latest);
     },
-    /** Drop one draft, because the person discarded it or put it somewhere else. */
+    /** Drop one draft, because the person discarded it or saved it elsewhere. */
     discard(url: string) {
-      entries.delete(url);
+      if (!entries.delete(url)) return;
       seams.saved?.(url);
       changed(url);
     },
@@ -206,7 +206,9 @@ export function createPendingDrafts(seams: {
       );
     },
     beforeUnload(event: Pick<BeforeUnloadEvent, "preventDefault" | "returnValue">) {
-      if (!entries.size) return;
+      // Staying can't save what has no writer: words for a note in another storage, say, which
+      // are kept on this device either way.
+      if (![...entries.keys()].some((url) => writers.has(url))) return;
       event.preventDefault();
       event.returnValue = "";
     },

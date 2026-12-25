@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import { beforeEach, expect, it, vi } from "vitest";
+import { PodUnreachableError } from "../src/apps/notes/lib/offline/snapshot";
 import { taskListHtml } from "../src/apps/notes/lib/ui/capture";
 import { act, click, deferred, h, mount } from "./drive-ui-dom";
 
@@ -293,10 +294,16 @@ it("says why an image can't be added", async () => {
   await drop(png());
   expect(mocks.toast.error).toHaveBeenLastCalledWith("Couldn't add this image. Try again.");
   mocks.online = false;
+  // Without a connection it is kept on the device, unless that refuses too.
+  mocks.context.pictures = {
+    keep: vi.fn(async () => {
+      throw new Error("no room");
+    }),
+  };
   await fill("Note text", "Offline now");
   await drop(png());
   expect(mocks.toast.error).toHaveBeenLastCalledWith(
-    "Images need a connection. Add this one when you're back online.",
+    "This device can't keep the image. Add it when you're back online.",
   );
   expect(document.querySelector(".notes-capture-images")).toBeNull();
 });
@@ -384,4 +391,106 @@ it("brings back a checklist's levels and images after a failed save", async () =
     false,
     "default",
   );
+});
+
+it("keeps an image on this device without a connection, and gives it to the note", async () => {
+  mocks.online = false;
+  const pictures = {
+    keep: vi.fn(async () => "kept-1"),
+    read: vi.fn(async () => png()),
+    tidy: vi.fn(async () => {}),
+  };
+  mocks.context.pictures = pictures;
+  const ui = await mount(h(CaptureBar));
+  const camera = field<HTMLInputElement>("Photo from the camera");
+  // The phone's own camera, opened by the person: nothing asks for the camera on opening Notes.
+  expect(camera.getAttribute("capture")).toBe("environment");
+  const take = async (file: File) => {
+    Object.defineProperty(camera, "files", { configurable: true, value: [file] });
+    await act(async () => camera.dispatchEvent(new Event("change", { bubbles: true })));
+    await frame();
+  };
+  await take(png());
+  await fill("Description of image 1", "Receipt");
+  await click(button("Close"));
+  expect(create()).toHaveBeenCalledWith({ title: "", body: "", labels: [] }, false, "default", [
+    { id: "kept-1", alt: "Receipt" },
+  ]);
+  expect((mocks.context.store as { uploadImage: unknown }).uploadImage).not.toHaveBeenCalled();
+  await take(png());
+  await click(button("Remove image 1"));
+  expect(pictures.tidy).toHaveBeenCalledWith(["kept-1"]);
+  // The browser says it is online, but the pod gives no answer.
+  mocks.online = true;
+  (mocks.context.store as { uploadImage: unknown }).uploadImage = vi.fn(async () => {
+    throw new PodUnreachableError(new TypeError("Failed to fetch"));
+  });
+  await ui.unmount();
+  await mount(h(CaptureBar));
+  const again = field<HTMLInputElement>("Photo from the camera");
+  Object.defineProperty(again, "files", { configurable: true, value: [png()] });
+  await act(async () => again.dispatchEvent(new Event("change", { bubbles: true })));
+  await frame();
+  expect(pictures.keep).toHaveBeenCalledTimes(3);
+  expect(document.querySelectorAll(".notes-capture-images img")).toHaveLength(1);
+});
+
+it("offers items from the person's earlier lists, for the finger and the eye only", async () => {
+  mocks.context.notes = [
+    {
+      location: "active",
+      body: taskListHtml(["Oat milk", "Olives", "Oats"].map((text) => ({ text, checked: true }))),
+    },
+  ];
+  await openList("Bread", "oa");
+  await act(() => field("List item 2").focus());
+  await act(() => new Promise((resolve) => setTimeout(resolve, 250)));
+  const offered = () =>
+    [...document.querySelectorAll(".notes-suggestions button")].map((item) => item.textContent);
+  expect(offered()).toEqual(["Oat milk", "Oats", "Hide"]);
+  const box = document.querySelector(".notes-suggestions") as HTMLElement;
+  expect(box.getAttribute("aria-hidden")).toBe("true");
+  expect([...box.querySelectorAll("button")].every((item) => item.tabIndex === -1)).toBe(true);
+  await click(button("Oat milk"));
+  // It fills the item and goes on to the next one.
+  expect(items()).toEqual(["Bread", "Oat milk", ""]);
+  expect(document.activeElement).toBe(field("List item 3"));
+  await fill("List item 3", "ol");
+  expect(offered()).toEqual(["Olives", "Hide"]);
+  // Escape closes the suggestions first, and the box only after that.
+  expect((await press(field("List item 3"), "Escape")).defaultPrevented).toBe(true);
+  expect(offered()).toEqual([]);
+  expect(items()).toHaveLength(3);
+  await fill("List item 3", "oli");
+  expect(offered()).toEqual([]);
+});
+
+it("sets text for another storage aside, and asks about text of no known storage", async () => {
+  const { getPendingDrafts } = await import("../src/apps/notes/state/draft-registry");
+  const webId = "https://pod.example/#me";
+  (mocks.context.session as Record<string, unknown>).storageUrl = "https://pod.example/";
+  const { tabId } = getPendingDrafts(webId);
+  const key = `notes-capture-draft:${tabId}`;
+  const draft = { webId, title: "", labels: [], pinned: false, colour: "default", tabId };
+  localStorage.setItem(
+    key,
+    JSON.stringify({ ...draft, body: "For the other", podRoot: "https://other.example/" }),
+  );
+  const first = await mount(h(CaptureBar));
+  // It neither fills this box nor is saved when the box goes; its own storage gets it.
+  expect(document.querySelector("textarea")).toBeNull();
+  await first.unmount();
+  expect(create()).not.toHaveBeenCalled();
+  expect(localStorage.getItem(key)).toBeNull();
+  const kept = Object.values({ ...localStorage }).filter((text) => text.includes("For the other"));
+  expect(kept).toHaveLength(1);
+  localStorage.setItem(key, JSON.stringify({ ...draft, body: "From an older release" }));
+  const second = await mount(h(CaptureBar));
+  expect(field<HTMLTextAreaElement>("Note text").value).toBe("From an older release");
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("without the storage");
+  await click(button("Close"));
+  expect(create()).not.toHaveBeenCalled();
+  await click(button("Save anyway"));
+  expect(create()).toHaveBeenCalledOnce();
+  await second.unmount();
 });

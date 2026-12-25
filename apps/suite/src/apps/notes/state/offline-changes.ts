@@ -36,6 +36,8 @@ const RETRY_AFTER = 2000;
  */
 export function useNotesOfflineChanges(options: {
   webId: string;
+  /** Whether a note is in the storage that is open. Changes to others wait for theirs. */
+  here: (url: string) => boolean;
   /** True when the device is online and the latest load reached the pod. */
   ready: boolean;
   read: (url: string) => Promise<StoredNote | undefined>;
@@ -47,11 +49,11 @@ export function useNotesOfflineChanges(options: {
   const storage = useMemo(changeStorage, []);
   const latest = useRef(options);
   latest.current = options;
-  const [changes, setChanges] = useState<QueuedNoteChange[]>(() =>
+  const [all, setAll] = useState<QueuedNoteChange[]>(() =>
     storage ? listNoteChanges(storage, webId) : [],
   );
   const reload = useCallback(() => {
-    if (storage) setChanges(listNoteChanges(storage, webId));
+    if (storage) setAll(listNoteChanges(storage, webId));
   }, [storage, webId]);
   useEffect(() => {
     reload();
@@ -59,6 +61,12 @@ export function useNotesOfflineChanges(options: {
     window.addEventListener("storage", reload);
     return () => window.removeEventListener("storage", reload);
   }, [reload]);
+
+  const { here } = options;
+  const [changes, elsewhere] = useMemo(
+    () => [all.filter((entry) => here(entry.url)), all.filter((entry) => !here(entry.url))],
+    [all, here],
+  );
 
   const draining = useRef(false);
   const [sending, setSending] = useState(false);
@@ -76,6 +84,7 @@ export function useNotesOfflineChanges(options: {
           const result = await drainNoteChanges({
             storage,
             webId,
+            here: (url) => latest.current.here(url),
             read: (url) => {
               sameAccount();
               return latest.current.read(url);
@@ -182,7 +191,7 @@ export function useNotesOfflineChanges(options: {
     reload();
   };
 
-  return { changes, sending, queue, discard, rebase, retry: () => drain(true) };
+  return { changes, elsewhere, sending, queue, discard, rebase, retry: () => drain(true) };
 }
 
 class AccountChangedError extends Error {

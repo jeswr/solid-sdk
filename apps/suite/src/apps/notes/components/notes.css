@@ -332,6 +332,29 @@
 .notes-capture [role="alert"] {
   margin: 4px;
 }
+/* A computer's file dialog has no camera to open. */
+.notes-camera[data-slot] {
+  display: none;
+}
+@media (pointer: coarse) {
+  .notes-camera[data-slot] {
+    display: inline-flex;
+  }
+}
+.notes-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-block: 4px;
+}
+.notes-capture-list .notes-suggestions {
+  padding-inline-start: 24px;
+}
+.notes-suggestions [data-slot] {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
 .notes-fab[data-slot] {
   display: none;
 }
@@ -1330,6 +1353,26 @@ body:has(.notes-workspace) [data-slot="tooltip-content"] {
 .notes-device-status ul {
   margin: 8px 0;
   padding-left: 16px;
+}
+.notes-elsewhere li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-block: 4px;
+}
+.notes-elsewhere li > span {
+  flex: 1 1 200px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  .notes-elsewhere ul {
+    padding-inline-start: 0;
+  }
+  .notes-elsewhere li > span {
+    flex-basis: 100%;
+  }
 }
 .notes-device-status p + p {
   margin-top: 4px;
