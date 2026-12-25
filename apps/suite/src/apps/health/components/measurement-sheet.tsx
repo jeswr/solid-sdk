@@ -30,7 +30,7 @@ import {
 } from "../lib/data/metrics";
 import { changesTo } from "../lib/data/readings";
 import { isToCome, shift } from "../lib/diary-time";
-import { splitOf, type Units, unitOf, units } from "../lib/display-units";
+import { splitOf as sizeSplit, type Units, unitOf, units } from "../lib/display-units";
 import { measuredNumber, readingText, wholeNumber } from "../lib/format";
 import { METRICS, type Measurement, type MetricKind } from "../lib/model";
 import { HealthPrivacyError } from "../lib/model/privacy";
@@ -40,6 +40,37 @@ import { useUnsavedForm } from "./unsaved";
 
 const typedValue = (metric: MetricId, text: string) =>
   metric === "steps" ? wholeNumber(text) : measuredNumber(text);
+const duration = {
+  first: "Hours",
+  second: "Minutes",
+  per: 60,
+  unit: "min",
+  short: ["h", "min"],
+} as const;
+const splitOf = (unit: string) => (unit === "h" ? duration : sizeSplit(unit));
+
+/** Also accept a pasted clock duration or a decimal number of hours. Two minutes
+ * amounts are ambiguous, so ask which one to use instead of silently dropping one. */
+function sleepMinutes({ value, second }: { value: string; second: string }) {
+  const hr = value.trim();
+  const min = second.trim();
+  const clock = /^(\d+):([0-5]\d)$/.exec(hr);
+  const hours = clock ? Number(clock[1]) : hr ? measuredNumber(hr) : 0;
+  if (!(hours >= 0) || !Number.isFinite(hours))
+    return { field: "value", message: "Enter hours, or a duration like 7:30." } as const;
+  if ((clock || !Number.isInteger(hours)) && min && measuredNumber(min) !== 0)
+    return {
+      field: "second",
+      message: "Leave Minutes blank when Hours includes minutes.",
+    } as const;
+  const minutes = clock ? Number(clock[2]) : min ? wholeNumber(min) : 0;
+  if (!(minutes >= 0 && minutes < 60))
+    return { field: "second", message: "Enter whole minutes from 0 to 59." } as const;
+  const total = hours * 60 + minutes;
+  if (!(total > 0) || !Number.isFinite(total))
+    return { field: "value", message: "Enter how long you slept." } as const;
+  return { total };
+}
 /** `kept` is the time the reading being changed already has, which may stay as it is. */
 const schema = (parts: number, kept: number | undefined) =>
   z
@@ -47,6 +78,7 @@ const schema = (parts: number, kept: number | undefined) =>
       metric: z.enum(CATALOGUE.map(({ id }) => id)),
       value: z.string(),
       second: z.string(),
+      pulse: z.string(),
       unit: z.string(),
       at: z
         .string()
@@ -58,6 +90,22 @@ const schema = (parts: number, kept: number | undefined) =>
       note: z.string().max(2000, "Keep notes under 2,000 characters"),
     })
     .superRefine((value, context) => {
+      if (value.metric === "sleep" && value.unit === "h") {
+        const sleep = sleepMinutes(value);
+        if (sleep.field)
+          context.addIssue({ code: "custom", path: [sleep.field], message: sleep.message });
+        return;
+      }
+      if (
+        value.metric === "blood-pressure" &&
+        value.pulse.trim() &&
+        !(measuredNumber(value.pulse) > 0)
+      )
+        context.addIssue({
+          code: "custom",
+          path: ["pulse"],
+          message: "Enter a positive pulse, or leave it blank.",
+        });
       const split = splitOf(value.unit);
       const rest = split && value.second.trim() ? measuredNumber(value.second) : 0;
       const first = typedValue(value.metric, value.value);
@@ -96,8 +144,8 @@ const UNITS: Record<MetricId, { code: string; label: string }[]> = {
   steps: [{ code: "1", label: "steps" }],
   heartRate: [{ code: "/min", label: "bpm" }],
   sleep: [
-    { code: "h", label: "hours" },
-    { code: "min", label: "minutes" },
+    { code: "h", label: "hours and minutes" },
+    { code: "min", label: "minutes only" },
   ],
   weight: [
     { code: "kg", label: "kg" },
@@ -127,7 +175,7 @@ type Amount = Pick<Measurement, "kind" | "value">;
 function shown({ kind, value }: Amount, unit: string): [first: string, second: string] {
   const split = splitOf(unit);
   if (!split) return [String(Math.round(valueIn(kind, value, unit) * 100) / 100), ""];
-  const whole = tenths(valueIn(kind, value, split.unit));
+  const whole = unit === "h" ? Math.round(value / 60) : tenths(valueIn(kind, value, split.unit));
   const first = Math.floor(whole / split.per);
   return [String(first), String(tenths(whole - first * split.per))];
 }
@@ -146,6 +194,10 @@ function says(fields: Fields, amount: Amount, index = 0): boolean {
 function toConvert(fields: Fields, filled: Amount | undefined): Amount | null {
   const kind = kindsOf(fields.metric)[0] as MetricKind;
   if (filled?.kind === kind && says(fields, filled)) return filled;
+  if (kind === "sleep") {
+    const minutes = fields.unit === "h" ? sleepMinutes(fields).total : measuredNumber(fields.value);
+    return minutes && minutes > 0 ? { kind, value: minutes * 60 } : null;
+  }
   const split = splitOf(fields.unit);
   if (!split || !fields.value.trim() || !fields.second.trim()) return null;
   const whole = measuredNumber(fields.value) * split.per + measuredNumber(fields.second);
@@ -168,6 +220,7 @@ function initial(
     metric,
     value,
     second: other ? shown(other, unit)[0] : rest,
+    pulse: "",
     unit,
     at: (first?.at ?? new Date()).toISOString(),
     note: first?.note ?? "",
@@ -185,9 +238,12 @@ function typedReadings(values: Fields, editing: readonly Measurement[] | undefin
     ) as [number, number?];
     return {
       kind,
-      value: split
-        ? canonicalValue(kind, first * split.per + (rest as number), split.unit)
-        : canonicalValue(kind, first, values.unit),
+      value:
+        kind === "sleep" && values.unit === "h"
+          ? canonicalValue(kind, sleepMinutes(values).total as number, "min")
+          : split
+            ? canonicalValue(kind, first * split.per + (rest as number), split.unit)
+            : canonicalValue(kind, first, values.unit),
       same: from !== undefined && says(values, from, index),
     };
   });
@@ -201,8 +257,18 @@ async function checkReading(
   const readings = typedReadings(values, editing);
   const [first, other] = readings;
   if (!first || readings.every(({ same }) => same)) return "";
-  if (first.kind === "systolic" && other && first.value <= other.value)
-    return "Are these the wrong way round? Check the top and bottom numbers.";
+  const swapped = first.kind === "systolic" && other && first.value <= other.value;
+  const pulse =
+    values.metric === "blood-pressure" && values.pulse.trim() ? measuredNumber(values.pulse) : null;
+  const pulseWarning =
+    pulse !== null && isUnusual("heartRate", pulse) ? `Pulse of ${pulse} bpm is unusual.` : "";
+  if (swapped || pulseWarning)
+    return [
+      swapped ? "Are these the wrong way round? Check the top and bottom numbers." : "",
+      pulseWarning,
+    ]
+      .filter(Boolean)
+      .join(" ");
   if (readings.some(({ kind, value, same }) => !same && isUnusual(kind, value)))
     return "is unusual. Save anyway?";
   if (first.kind !== "weight") return "";
@@ -230,7 +296,8 @@ async function checkReading(
 }
 /** What the form would lose: what differs from the reading, or what was typed into a new one. */
 const holdsMore = (now: Fields, editing: readonly Measurement[] | undefined, shownIn: Units) => {
-  if (!editing) return [now.value, now.second, now.note].some((text) => text.trim() !== "");
+  if (!editing)
+    return [now.value, now.second, now.pulse, now.note].some((text) => text.trim() !== "");
   // Not filled in with this reading yet.
   if (!kindsOf(now.metric).includes(editing[0]?.kind as MetricKind)) return false;
   const start = initial(now.metric, editing, shownIn);
@@ -305,6 +372,7 @@ export function MeasurementSheet({
     fields.metric,
     fields.value,
     fields.second,
+    fields.pulse,
     fields.unit,
     fields.at,
   ]);
@@ -405,6 +473,7 @@ export function MeasurementSheet({
                   values.note,
                   typedValue(values.metric, values.second),
                   operationId.current,
+                  values.pulse.trim() ? measuredNumber(values.pulse) : undefined,
                 );
               } else {
                 const [typed] = typedReadings(values, undefined);
@@ -466,11 +535,18 @@ export function MeasurementSheet({
               inputMode="decimal"
               {...form.register("value")}
               aria-invalid={!!form.formState.errors.value}
-              aria-describedby="hlt-value-error"
+              aria-describedby={
+                fields.unit === "h" ? "hlt-value-error hlt-hours-help" : "hlt-value-error"
+              }
             />
             <p id="hlt-value-error" role="alert">
               {form.formState.errors.value?.message}
             </p>
+            {fields.unit === "h" && (
+              <p id="hlt-hours-help" className="hlt-muted hlt-small">
+                Use both boxes or type 7:30 in Hours.
+              </p>
+            )}
             {hasSecond && (
               <>
                 <label htmlFor="hlt-second">{split ? split.second : "Diastolic"}</label>
@@ -483,6 +559,24 @@ export function MeasurementSheet({
                 />
                 <p id="hlt-second-error" role="alert">
                   {form.formState.errors.second?.message}
+                </p>
+              </>
+            )}
+            {selected === "blood-pressure" && !editing && (
+              <>
+                <label htmlFor="hlt-pulse">Pulse (optional, bpm)</label>
+                <Input
+                  id="hlt-pulse"
+                  inputMode="decimal"
+                  {...form.register("pulse")}
+                  aria-invalid={!!form.formState.errors.pulse}
+                  aria-describedby="hlt-pulse-error hlt-pulse-hint"
+                />
+                <p id="hlt-pulse-error" role="alert">
+                  {form.formState.errors.pulse?.message}
+                </p>
+                <p id="hlt-pulse-hint" className="hlt-muted hlt-small">
+                  Also records your heart rate at this time.
                 </p>
               </>
             )}
@@ -533,13 +627,15 @@ export function MeasurementSheet({
           </fieldset>
           {asking && (
             <p role="alert" ref={notice}>
-              {split
-                ? `${fields.value.trim()} ${split.short[0]} ${fields.second.trim() || 0} ${split.short[1]}`
-                : `${[fields.value, ...(hasSecond ? [fields.second] : [])]
-                    .map((text) => text.trim())
-                    .join(
-                      " / ",
-                    )} ${UNITS[selected].find(({ code }) => code === fields.unit)?.label}`}
+              {fields.unit === "h"
+                ? readingText("sleep", (sleepMinutes(fields).total ?? 0) * 60)
+                : split
+                  ? `${fields.value.trim()} ${split.short[0]} ${fields.second.trim() || 0} ${split.short[1]}`
+                  : `${[fields.value, ...(hasSecond ? [fields.second] : [])]
+                      .map((text) => text.trim())
+                      .join(
+                        " / ",
+                      )} ${UNITS[selected].find(({ code }) => code === fields.unit)?.label}`}
               {asking.startsWith("is ") ? " " : ". "}
               {asking}
             </p>

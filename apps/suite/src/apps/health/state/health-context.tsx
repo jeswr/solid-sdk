@@ -82,6 +82,7 @@ interface HealthContextValue extends ReadingActions {
     note: string,
     second?: number,
     operationId?: string,
+    pulse?: number,
   ): Promise<void>;
   save(
     kind: ClinicalKind,
@@ -266,6 +267,7 @@ function HealthSession({
       note: string,
       second?: number,
       operationId?: string,
+      pulse?: number,
     ) => {
       const id = operationId ?? crypto.randomUUID();
       if (kind === "blood-pressure" && second === undefined)
@@ -287,6 +289,8 @@ function HealthSession({
           value: canonicalValue(part.kind, part.value, unit),
         })),
       };
+      if (kind === "blood-pressure" && pulse !== undefined)
+        entry.parts.push({ kind: "heartRate", value: pulse });
       if (offline) return keep(entry);
       const items = manualReadings(store, entry);
       setPending((current) => [...current, ...items]);

@@ -22,6 +22,8 @@ test("a swapped pressure can be corrected before it goes in the record", async (
   await sheet.getByLabel("Metric").selectOption("blood-pressure");
   await sheet.getByLabel("Systolic").fill("80");
   await sheet.getByLabel("Diastolic").fill("120");
+  await sheet.getByLabel("Pulse (optional, bpm)").fill("81");
+  await sheet.getByLabel("Note (optional)").fill("Home monitor");
   const save = sheet.getByRole("button", { name: "Save measurement" });
   await save.press("Enter");
   const warning = sheet.getByText(/Are these the wrong way round/);
@@ -35,6 +37,32 @@ test("a swapped pressure can be corrected before it goes in the record", async (
   await expect(sheet).toBeHidden();
   await ready(page, "/health/m/blood-pressure", "Blood pressure");
   await expect(page.getByText(/120 \/ 80 mmHg/).first()).toBeVisible();
+  await ready(page, "/health/m/heartRate", "Heart rate");
+  const pulse = page.locator(".hlt-entry").filter({ hasText: "Home monitor" });
+  await expect(pulse).toContainText("81 bpm");
+  await expect(pulse).toContainText("Today, 12:00");
+});
+
+test("hours and minutes round trip through the sleep form", async ({ page }) => {
+  const sheet = await openSheet(page);
+  await sheet.getByLabel("Metric").selectOption("sleep");
+  await sheet.getByLabel("Hours", { exact: true }).fill("7:30");
+  await sheet.getByLabel("Note (optional)").fill("An early night");
+  await accessible(page);
+  await sheet.getByRole("button", { name: "Save measurement" }).press("Enter");
+  await expect(sheet).toBeHidden();
+  await ready(page, "/health/m/sleep", "Sleep");
+  const entry = page.locator(".hlt-entry").filter({ hasText: "An early night" });
+  await expect(entry).toContainText("7 h 30 min");
+  await entry.getByRole("button", { name: /Actions for/ }).press("Enter");
+  await page.getByRole("menuitem", { name: "Edit", exact: true }).press("Enter");
+  const edit = page.getByRole("dialog", { name: "Edit measurement" });
+  await expect(edit.getByLabel("Hours", { exact: true })).toHaveValue("7");
+  await expect(edit.getByLabel("Minutes", { exact: true })).toHaveValue("30");
+  await edit.getByLabel("Minutes", { exact: true }).fill("45");
+  await edit.getByRole("button", { name: "Save measurement" }).press("Enter");
+  await expect(edit).toBeHidden();
+  await expect(entry).toContainText("7 h 45 min");
 });
 
 test("choose to keep a reading and a dose here, then reconnect", async ({ page, context }) => {

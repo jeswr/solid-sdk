@@ -456,6 +456,88 @@ it("asks before saving a value far outside the usual, and again when it changes"
   );
 });
 
+it.each([
+  ["7:30", "", 27000],
+  ["7", "30", 27000],
+  ["", "35", 2100],
+  ["7.5", "", 27000],
+] as const)("records sleep as %s hours and %s minutes", async (hours, minutes, seconds) => {
+  const { stored } = await setup("weight", [{}]);
+  await act(async () => opener.open("sleep"));
+  await eventually(() => expect(dialog()?.textContent).toContain("Hours"));
+  await fill("#hlt-value", hours);
+  if (minutes) await fill("#hlt-second", minutes);
+  await submit();
+  await eventually(async () => expect(await stored("sleep")).toMatchObject([{ value: seconds }]));
+});
+
+it("keeps sleep on the sheet for bad minutes or two durations and converts to minutes only", async () => {
+  const { stored } = await setup("weight", [{}]);
+  await act(async () => opener.open("sleep"));
+  await fill("#hlt-value", "7:60");
+  await submit();
+  expect(dialog()?.textContent).toContain("7:30");
+  await fill("#hlt-value", "7");
+  await fill("#hlt-second", "60");
+  await submit();
+  expect(dialog()?.textContent).toContain("0 to 59");
+  await fill("#hlt-value", "7:30");
+  await fill("#hlt-second", "10");
+  await submit();
+  expect(dialog()?.textContent).toContain("Leave Minutes blank");
+  expect(await stored("sleep")).toEqual([]);
+  await fill("#hlt-second", "");
+  const unit = document.querySelector("#hlt-unit") as HTMLSelectElement;
+  await act(async () => {
+    unit.value = "min";
+    unit.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(value("#hlt-value")).toBe("450");
+  await submit();
+  await eventually(async () => expect(await stored("sleep")).toMatchObject([{ value: 27000 }]));
+});
+
+it("keeps unrounded seconds when editing a sleep note", async () => {
+  const { stored } = await setup("sleep", [{ kind: "sleep", value: 27013 }]);
+  const [reading] = await stored("sleep");
+  await act(async () => opener.open("sleep", [reading]));
+  await eventually(() => expect(value("#hlt-value")).toBe("7"));
+  expect(value("#hlt-second")).toBe("30");
+  await fill("#hlt-note", "Slept well");
+  await submit();
+  await eventually(async () =>
+    expect(await stored("sleep")).toMatchObject([{ value: 27013, note: "Slept well" }]),
+  );
+});
+
+it("logs an optional pulse at the same instant and in the same write as a blood pressure", async () => {
+  let writes = 0;
+  const { stored } = await setup("weight", [{}], async (init, url) => {
+    if (init?.method === "PUT" && url.includes("observations/20")) writes++;
+    return undefined;
+  });
+  await act(async () => opener.open("blood-pressure"));
+  await fill("#hlt-value", "121");
+  await fill("#hlt-second", "75");
+  await fill("#hlt-pulse", "abc");
+  await submit();
+  expect(dialog()?.textContent).toContain("Enter a positive pulse");
+  await fill("#hlt-pulse", "893");
+  await submit();
+  expect(dialog()?.textContent).toContain("893 bpm");
+  expect(writes).toBe(0);
+  await fill("#hlt-pulse", "83");
+  await fill("#hlt-note", "At lunch");
+  await submit();
+  await eventually(async () =>
+    expect(await stored("heartRate")).toMatchObject([{ value: 83, note: "At lunch" }]),
+  );
+  const instant = (await stored("heartRate"))[0]?.at;
+  expect(await stored("systolic")).toMatchObject([{ value: 121, at: instant }]);
+  expect(await stored("diastolic")).toMatchObject([{ value: 75, at: instant }]);
+  expect(writes).toBe(1);
+});
+
 it.each(["80", "120"])("asks about %s over 120 and waits for a decision", async (top) => {
   const { stored } = await setup("weight", [{}]);
   await act(async () => opener.open("blood-pressure"));
