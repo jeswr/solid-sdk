@@ -1411,3 +1411,27 @@ test("a code typed during a slow photo scan wins and survives a reload", async (
   await page.getByRole("button", { name: "Edit", exact: true }).click();
   await expect(page.getByLabel("What it holds")).toHaveValue("FRIDAY-42");
 });
+
+test("after turning copies off an open Wallet never promises a device save", async ({
+  page,
+  context,
+}) => {
+  await page.goto("/settings/offline");
+  await page.getByRole("checkbox", { name: "Keep my recent items available offline" }).uncheck();
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        Object.keys(localStorage).some((k) => k.startsWith("suite.wallet.cache.")),
+      ),
+    )
+    .toBe(false);
+  await page.goto("/wallet");
+  const passport = page.getByRole("button", { name: "Alice's passport", exact: true });
+  await expect(passport).toBeVisible();
+  await context.setOffline(true);
+  await expect(page.getByText(/Keep Wallet open to see these cards/)).toBeVisible();
+  await expect(page.getByText(/These are the cards saved on this device/)).toHaveCount(0);
+  await passport.press("Enter");
+  await expect(page.getByRole("dialog", { name: "Alice's passport", exact: true })).toBeVisible();
+  await context.setOffline(false);
+});

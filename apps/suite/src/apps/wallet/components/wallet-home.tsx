@@ -95,7 +95,7 @@ function DeletedMessage({ name, undo }: { name: string; undo: () => void }) {
 }
 
 export function WalletHome({ tellSidebar }: { tellSidebar?: (cards: SidebarCards) => void }) {
-  const { state, snapshot, session } = useWallet();
+  const { state, snapshot, session, savedListAt } = useWallet();
   const { online, offline, reason } = usePodAccess();
   const { formatDateTime } = useDateFormat();
   const noticeId = useId();
@@ -384,9 +384,11 @@ export function WalletHome({ tellSidebar }: { tellSidebar?: (cards: SidebarCards
       {!online && snapshot.loadedAt && (
         <div role="status" id={noticeId} className="wallet-notice wallet-row">
           <p>
-            {offline ? "You're offline." : "Couldn't reach your pod."} These are the cards saved on
-            this device on {formatDateTime(snapshot.loadedAt)}. You need a connection to add, change
-            or delete one.
+            {offline ? "You're offline." : "Couldn't reach your pod."}{" "}
+            {savedListAt()?.getTime() === snapshot.loadedAt.getTime()
+              ? `These are the cards saved on this device on ${formatDateTime(snapshot.loadedAt)}.`
+              : "Keep Wallet open to see these cards. This list isn't saved here."}{" "}
+            You need a connection to add, change or delete one.
           </p>
           {!offline && (
             <Button variant="outline" size="sm" onClick={() => void state.refresh()}>

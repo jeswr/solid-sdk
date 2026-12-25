@@ -86,6 +86,8 @@ const WalletContext = createContext<{
   session: PodSession;
   state: WalletState;
   files: WalletCopy["files"] | undefined;
+  /** A list can stay on screen after Settings clears the device copy. */
+  savedListAt: () => Date | undefined;
 } | null>(null);
 export function WalletProvider({
   session,
@@ -239,7 +241,18 @@ export function WalletProvider({
         retry={restart}
       />
     );
-  return <WalletContext value={{ session, state: result.state, files }}>{children}</WalletContext>;
+  return (
+    <WalletContext
+      value={{
+        session,
+        state: result.state,
+        files,
+        savedListAt: () => copy.standIn(true)?.savedAt,
+      }}
+    >
+      {children}
+    </WalletContext>
+  );
 }
 
 /** An extension account switch rejects with "stale", possibly wrapped by storage-client. */

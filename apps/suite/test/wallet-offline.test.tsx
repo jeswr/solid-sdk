@@ -403,6 +403,28 @@ it("leaves out a card whose delete is still on its way, and shows it again if th
   await waitFor(() => expect(localStorage.getItem(KEY)).toContain("Alice's passport"));
 });
 
+it("calls cards in memory available only while open when the device copy has gone", async () => {
+  const page = open();
+  await card();
+  await waitFor(() => expect(localStorage.getItem(KEY)).not.toBeNull());
+  settings.value = { ready: true, preferences: { offline: false } };
+  page.use(null);
+  await waitFor(() => expect(localStorage.getItem(KEY)).toBeNull());
+  await connection(false);
+  await card();
+  expect(notice()).toBeNull();
+  expect(screen.getByText(/Keep Wallet open to see these cards/)).toBeTruthy();
+  // Enabling copies again while offline can't have saved the displayed list.
+  settings.value = { ready: true, preferences: { offline: true } };
+  page.use(null);
+  expect(notice()).toBeNull();
+  expect(screen.getByText(/Keep Wallet open to see these cards/)).toBeTruthy();
+  await connection(true);
+  await waitFor(() => expect(localStorage.getItem(KEY)).not.toBeNull());
+  await connection(false);
+  expect(notice()).not.toBeNull();
+});
+
 it("says so when the cards can't be saved on this device", async () => {
   const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation((key) => {
     if (key === KEY) throw new DOMException("Full", "QuotaExceededError");
