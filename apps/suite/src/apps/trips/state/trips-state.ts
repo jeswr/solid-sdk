@@ -264,7 +264,7 @@ export function createTripsState(
   /** A read of the pod that no change asked for. A change waits for it, and it for none. */
   let refreshing: Promise<void> | undefined;
   async function drain(next: Pending) {
-    await refreshing;
+    if (refreshing) await refreshing;
     let error: string | undefined;
     let settled = () => next.onSaved?.();
     let unsaved: Unsaved | undefined;
