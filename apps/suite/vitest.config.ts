@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2-Sol
 // AUTHORED-BY Claude Opus 5.5
+import { matchesGlob } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 import { DurationSequencer } from "./vitest.sequencer";
@@ -9,6 +10,12 @@ import { externalWorkspaceDists } from "./vitest.workspace-deps";
 
 // Recurrence fixtures exercise browser-local calendar arithmetic over UK DST changes.
 process.env.TZ = "Europe/London";
+/** A pull request's run (scripts/check-plan.mjs) measures only the files it changed. */
+const covered = process.env.SUITE_COVERED?.split(" ").map((path) =>
+  path.replace("apps/suite/", ""),
+);
+const coveredOf = (include: string[]) =>
+  covered?.filter((path) => include.some((pattern) => matchesGlob(path, pattern))) ?? include;
 export default defineConfig({
   // Match Next's Yjs singleton when testing the workspace persistence provider.
   resolve: {
@@ -43,7 +50,7 @@ export default defineConfig({
     coverage: {
       enabled: true,
       provider: "v8",
-      include: [
+      include: coveredOf([
         "src/lib/profile/**/*.ts",
         "src/lib/other-pods/agreements.ts",
         "src/apps/bookmarks/lib/**/*.ts",
@@ -269,7 +276,7 @@ export default defineConfig({
         "src/apps/insights/lib/**/*.ts",
         "src/apps/insights/sources/**/*.ts",
         "src/apps/insights/state/**/*.{ts,tsx}",
-      ],
+      ]),
       exclude: ["src/apps/contacts/state/**/*.tsx"],
       reporter: ["text", "json", "json-summary"],
       // A CI shard (SUITE_TEST_SHARD=<index>/<count>) runs part of the files, so it only
