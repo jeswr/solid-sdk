@@ -484,7 +484,10 @@ export function CaptureBar({ label }: { label?: string }) {
       pressedOutside = !contains(event.target);
     };
     const outside = (event: MouseEvent) => {
-      if (pressedOutside && !contains(event.target)) latestClose.current();
+      if (pressedOutside && !contains(event.target)) {
+        byKey.current = false;
+        latestClose.current();
+      }
       pressedOutside = false;
     };
     const key = (event: KeyboardEvent) => {
