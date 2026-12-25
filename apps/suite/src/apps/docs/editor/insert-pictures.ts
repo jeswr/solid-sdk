@@ -6,8 +6,10 @@ import { podImageAddress, uploadPodImage } from "../lib/editor/image-upload";
 import { insertionAnchor } from "../lib/editor/insertion-anchor";
 import { docContainerUrls } from "../lib/model/layout";
 import type { RichImageTransfer } from "./image-transfer";
+import { sendPicture } from "./pending-pictures";
 import type { DocumentPersistence } from "./persistence";
-import { savePicture } from "./picture-uploads";
+import { pictureOwner } from "./picture-queue";
+import { letGoOfPictures, savePicture } from "./picture-uploads";
 
 /** A picture that is in the document and has no description yet. */
 export interface UndescribedPicture {
@@ -71,20 +73,23 @@ export async function insertPictures(
       // A letter typed while that began puts it off until the next pause.
       if (!runtime.stored && !editor.isDestroyed) await runtime.flush();
     }
-    if (editor.isDestroyed) return [];
+    if (editor.isDestroyed || runtime.readOnly || runtime.session.active?.() === false) return [];
     if (!runtime.stored) {
       for (const { elements } of pictures) for (const element of elements) element.remove();
       if (rich) put(paste);
       return undefined;
     }
     const { assets } = docContainerUrls(runtime.stored.url);
+    const owner = pictureOwner(runtime.session, runtime.stored);
     const undescribed: UndescribedPicture[] = [];
     const placed = pictures.map((picture) => {
       const id = crypto.randomUUID();
       const src = podImageAddress(picture.file, assets, id);
-      savePicture(src, picture.file, () =>
-        uploadPodImage(picture.file, assets, runtime.session.fetch, id),
-      );
+      if (owner) sendPicture(runtime.session, runtime.store, owner, src, picture.file, id);
+      else
+        savePicture(src, picture.file, () =>
+          uploadPodImage(picture.file, assets, runtime.session.fetch, id),
+        );
       for (const element of picture.elements) {
         element.setAttribute("src", src);
         if (!picture.alt.trim()) element.removeAttribute("alt");
@@ -95,6 +100,10 @@ export async function insertPictures(
     const [src] = placed as [string];
     const moved = put(
       rich ? paste : () => editor.commands.insertContent({ type: "image", attrs: { src } }),
+    );
+    void letGoOfPictures(
+      placed.filter((address) => picturePosition(editor, address) === undefined),
+      owner,
     );
     if (!rich && !moved) writeAfter(editor, src);
     return undescribed.filter((picture) => picturePosition(editor, picture.src) !== undefined);

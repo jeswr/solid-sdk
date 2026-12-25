@@ -98,6 +98,8 @@ import {
   pendingEditMetadata,
   pendingEdits,
 } from "./pending-edits";
+import { imageAddresses, resumePictures } from "./pending-pictures";
+import { pictureOwner } from "./picture-queue";
 import { letGoOfPictures } from "./picture-uploads";
 import { DocumentProvider } from "./provider";
 import { DocumentUpdateStore, InactiveLogError } from "./update-store";
@@ -857,7 +859,7 @@ export class DocumentPersistence {
       if (this.version !== version) continue;
       this.pendingRecovery = undefined;
       // The copy has its own of every picture that never got here.
-      letGoOfPictures(docContainerUrls(source.url).assets);
+      await letGoOfPictures(imageAddresses(recovery.json), pictureOwner(this.session, source));
       await this.withMirror(async (mirror) => {
         await mirror.set(recovery.key, "");
         await mirror.set("activeRecovery", "");
@@ -1227,6 +1229,15 @@ export class DocumentPersistence {
     this.openedUpdates = this.updates;
     this.opened = true;
     void this.confirmSynced();
+    if (!this.readOnly && !this.accessConflict && !this.trashed && !this.refused) {
+      await resumePictures(
+        this.session,
+        this.store,
+        this.stored,
+        imageAddresses(yDocToProsemirrorJSON(this.doc) as JSONContent),
+        () => this.stopped,
+      );
+    }
   }
   private async showReadOnlySnapshot(remote: StoredDocument) {
     await this.local?.destroy();

@@ -2,6 +2,7 @@
 import { isOwnPodIri, podScopedFetch } from "@jeswr/suite-sdk/pod-scoped-fetch";
 import type { PodSession } from "@/lib/session/pod-session";
 import { docContainerUrls } from "../lib/model/layout";
+import { type PictureOwner, pictureOwner } from "./picture-queue";
 
 /**
  * Credentials reach the user's storage and the opened document's own container (comments,
@@ -35,6 +36,7 @@ export function documentScopedFetch(
  * and when. A choice lasts while the document is open.
  */
 export interface ImageConsent {
+  pictureOwner?: () => PictureOwner | undefined;
   allowed(src: string): boolean;
   allow(src: string): void;
   /** Every image in this document, including ones added while it is open. */
@@ -73,8 +75,10 @@ export function imageConsent(
 }
 
 type OpenDocument = {
-  readonly session: Pick<PodSession, "storageUrl">;
-  readonly stored?: { readonly url: string } | undefined;
+  readonly session: Pick<PodSession, "storageUrl"> & Partial<Pick<PodSession, "webId">>;
+  readonly stored?:
+    | { readonly url: string; data?: { instanceId?: string | undefined } }
+    | undefined;
 };
 const consents = new WeakMap<OpenDocument, ImageConsent>();
 /** One choice per open document, shared by its editor and its version previews. */
@@ -82,6 +86,7 @@ export function documentImageConsent(runtime: OpenDocument): ImageConsent {
   let consent = consents.get(runtime);
   if (!consent) {
     consent = imageConsent(runtime.session, () => runtime.stored?.url);
+    consent.pictureOwner = () => pictureOwner(runtime.session, runtime.stored);
     consents.set(runtime, consent);
   }
   return consent;

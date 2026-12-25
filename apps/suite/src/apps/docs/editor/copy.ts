@@ -44,6 +44,7 @@ import { type DocumentVersion, DocumentVersionStore } from "../lib/model/version
 import { documentScopedFetch } from "./document-fetch";
 import { baseExtensions } from "./extensions";
 import { loadDocument } from "./persistence";
+import { pendingPictures, pictureOwner, readPicture } from "./picture-queue";
 import { pictureUpload } from "./picture-uploads";
 import { DocumentUpdateStore } from "./update-store";
 import { relocateAttributes } from "./url-attributes";
@@ -257,6 +258,16 @@ export async function copyDocument(
     // A picture that may no longer be read doesn't hold back the words around it.
     return picture.status === 403 ? new Response(null, { status: 404 }) : picture;
   };
+  const owner = pictureOwner(session, stored);
+  const local = new Map<string, Blob>();
+  if (owner && assets.length) {
+    const needed = new Set(assets);
+    for (const { url, instanceId, src } of await pendingPictures(owner)) {
+      if (url !== owner.url || instanceId !== owner.instanceId || !needed.has(src)) continue;
+      const pending = await readPicture(owner, src);
+      if (pending) local.set(src, pending.file);
+    }
+  }
   return store.makeCopy(stored, {
     ...options,
     mergeExisting: !!options.recovery,
@@ -264,7 +275,7 @@ export async function copyDocument(
     // One picture that never reached the pod doesn't hold back the words around it.
     allowMissingAssets: true,
     readAsset: (asset: string) => {
-      const unsent = pictureUpload(asset)?.file;
+      const unsent = pictureUpload(asset, owner)?.file ?? local.get(asset);
       if (unsent)
         return Promise.resolve(new Response(unsent, { headers: { "content-type": unsent.type } }));
       return options.recovery ? readRetired(asset) : undefined;

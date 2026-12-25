@@ -14,6 +14,7 @@ import { rowExportJson } from "../src/apps/docs/editor/export-document";
 import { baseExtensions, editorExtensions } from "../src/apps/docs/editor/extensions";
 import { deleteDocument } from "../src/apps/docs/editor/operations";
 import { DocumentPersistence, loadDocumentContent } from "../src/apps/docs/editor/persistence";
+import { pictureOwner } from "../src/apps/docs/editor/picture-queue";
 import { savePicture } from "../src/apps/docs/editor/picture-uploads";
 import {
   embeddedPageSetup,
@@ -1211,9 +1212,14 @@ describe("a document that no longer takes its writer's changes", () => {
     intercept(refusing(pod, [], intoDocsOf(url)));
     const src = `${docContainerUrls(url).assets}quay.png`;
     const picture = new NodeBlob(["pixels"], { type: "image/png" }) as Blob;
-    savePicture(src, picture, async () => {
-      throw new Error("Upload failed");
-    });
+    savePicture(
+      src,
+      picture,
+      async () => {
+        throw new Error("Upload failed");
+      },
+      pictureOwner(session, runtime.stored),
+    );
     const content = {
       type: "doc",
       content: [...json("Words to keep").content, { type: "image", attrs: { src } }],
