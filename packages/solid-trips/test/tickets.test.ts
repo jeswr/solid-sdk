@@ -7,6 +7,7 @@ import {
   createTripsStore,
   MAX_TICKET_BYTES,
   type ReservationInput,
+  sameDetails,
   serializeReservation,
   TripsPrivacyError,
   ticketBlob,
@@ -67,6 +68,23 @@ describe("a booking's tickets", () => {
     if (!loaded) throw new Error("no booking");
     expect(loaded.tickets).toEqual(tickets);
     expect((await store.updateReservation(loaded, flight)).tickets).toBeUndefined();
+  });
+  it("can be shared and edited immediately after an upload with the address written first", async () => {
+    const { store } = await fixture();
+    const tickets = [
+      { url: `${folder}seat.pdf`, name: "Seat" },
+      { url: `${folder}bags.pdf`, name: "Bags" },
+    ];
+    const added = await store.addReservation({ ...flight, tickets });
+    await store.prepareBookingShare(added);
+    expect(sameDetails(added, { ...added, tickets: [...tickets].reverse() })).toBe(false);
+    for (const patch of [{ name: "Other" }, { url: `${folder}other.pdf` }])
+      expect(
+        sameDetails(added, { ...added, tickets: tickets.map((file) => ({ ...file, ...patch })) }),
+      ).toBe(false);
+    const cleared = await store.updateReservation(added, { ...flight, tickets: [] });
+    expect(sameDetails(cleared, { ...cleared, tickets: [] })).toBe(true);
+    expect(cleared.tickets).toBeUndefined();
   });
   it("are at most ten, each with a name", async () => {
     const url = `${root}booking`;

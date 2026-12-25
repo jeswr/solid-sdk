@@ -131,13 +131,16 @@ export function sameDetails(a: Reservation, b: Reservation): boolean {
     origin: _origin,
     trust: _trust,
     modified: _modified,
+    tickets = [],
     ...rest
   }: Reservation) =>
-    JSON.stringify(
+    JSON.stringify([
       Object.entries(rest)
         .filter(([, value]) => value !== undefined)
         .sort(([x], [y]) => x.localeCompare(y)),
-    );
+      // An offline upload learns the address and name in a different order to a read.
+      tickets.map(({ name, url }) => [name, url]),
+    ]);
   return facts(a) === facts(b);
 }
 /** Equal in every field the document states; where it was read from does not matter. */

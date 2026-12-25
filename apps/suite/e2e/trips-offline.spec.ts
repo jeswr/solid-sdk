@@ -82,8 +82,15 @@ test("an offline ticket opens after reloading and reaches only the owner's ticke
   await open();
   await context.setOffline(false);
   await caughtUp(page);
-  await page.reload();
   await expect(flight).toContainText("WALK91");
+  // Keep using the just-uploaded ticket in this tab before a fresh read of the booking.
+  await choose(page, "Actions for Flight to Lisbon", "Edit");
+  await field(page, "Confirmation number").fill("WALK92");
+  await press(page, "Save changes");
+  await expect(flight).toContainText("WALK92");
+  await caughtUp(page);
+  await page.reload();
+  await expect(flight).toContainText("WALK92");
   await open();
   const files = await page.evaluate(() => {
     const items = window.__suiteDemoPod?.snapshot().resources ?? [];
@@ -92,7 +99,7 @@ test("an offline ticket opens after reloading and reaches only the owner's ticke
         .filter(([url]) => url.includes("/trips/" + part + "/") && !url.endsWith(".acl"))
         .map(([, file]) => new TextDecoder().decode(file.body));
     return {
-      booking: read("reservations").find((text) => text.includes("WALK91")),
+      booking: read("reservations").find((text) => text.includes("WALK92")),
       lists: read("ticket-lists"),
       tickets: read("tickets").length,
     };
