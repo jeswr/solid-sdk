@@ -73,7 +73,7 @@ export function useDoses() {
       const edit: Edit = { key, dose, done: false };
       setEdits((current) => [...current.filter((entry) => entry.key !== key), edit]);
       try {
-        await mutate(write);
+        await mutate(write, undefined, dose ? unreachable : false);
         setEdits((current) =>
           current.map((entry) => (entry === edit ? { ...entry, done: true } : entry)),
         );

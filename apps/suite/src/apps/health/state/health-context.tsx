@@ -73,7 +73,7 @@ interface HealthContextValue extends ReadingActions {
   saving: number;
   invalidate(): void;
   device: ReturnType<typeof useDeviceLog>;
-  mutate<T>(write: () => Promise<T>, message?: string, inline?: boolean): Promise<T>;
+  mutate<T>(write: () => Promise<T>, message?: string, inline?: InlineError): Promise<T>;
   add(
     kind: MetricKind | "blood-pressure",
     value: number,
@@ -94,6 +94,8 @@ interface HealthContextValue extends ReadingActions {
   /** By record, the end "Stop after today" gave it in this visit, and the end that replaced. */
   stopped: Map<string, { end: string; before: string }>;
 }
+/** The caller may handle only some failures with its own inline message. */
+type InlineError = boolean | ((error: unknown) => boolean);
 const Context = createContext<HealthContextValue | null>(null);
 interface HealthProviderProps {
   session: PodSession;
@@ -210,7 +212,11 @@ function HealthSession({
   }, [session, store, invalidate, enabled]);
   useStoredUnits(store, readable, revision);
   const mutate = useCallback(
-    async <T,>(write: () => Promise<T>, message?: string, inline = false): Promise<T> => {
+    async <T,>(
+      write: () => Promise<T>,
+      message?: string,
+      inline: InlineError = false,
+    ): Promise<T> => {
       setSaving((value) => value + 1);
       const task = queue.current.then(write);
       queue.current = task.then(
@@ -224,7 +230,7 @@ function HealthSession({
         return result;
       } catch (error) {
         invalidate();
-        if (inline) throw error;
+        if (typeof inline === "function" ? inline(error) : inline) throw error;
         const underlying =
           error instanceof PartialImportError || error instanceof PartialGpxImportError
             ? error.cause

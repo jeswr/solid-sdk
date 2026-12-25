@@ -1,6 +1,7 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 
+import { RdfFetchError } from "@jeswr/fetch-rdf";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -31,7 +32,16 @@ import { HealthPrivacyError } from "../lib/model/privacy";
 
 export class DidNotKeep extends Error {}
 export function unreachable(error: unknown) {
-  return error instanceof TypeError && /fetch|network|load failed|offline/i.test(error.message);
+  // fetch-rdf wraps a rejected GET. An HTTP refusal, a redirect or a parse
+  // failure needs attention and must never be treated as a lost connection.
+  const cause =
+    error instanceof RdfFetchError &&
+    error.status === undefined &&
+    error.code === undefined &&
+    error.contentType === undefined
+      ? error.cause
+      : error;
+  return cause instanceof TypeError && /fetch|network|load failed|offline/i.test(cause.message);
 }
 interface Request {
   entry: PendingEntry;

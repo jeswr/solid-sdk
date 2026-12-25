@@ -11,6 +11,7 @@ import { countUnsavedKeys } from "../src/lib/session/device-storage";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { act, click, h, mount } from "./drive-ui-dom";
 import { withoutHealthSample } from "./health-no-sample";
+import { control } from "./health-ui-harness";
 
 vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<typeof import("@jeswr/suite-ui")>()),
@@ -24,6 +25,7 @@ vi.mock("next/navigation", () => ({
 const { MeasurementSheet } = await import("../src/apps/health/components/measurement-sheet");
 const { toast } = await import("@jeswr/suite-ui");
 const { RecordsView } = await import("../src/apps/health/components/records-view");
+const { MedicationToday } = await import("../src/apps/health/components/medication-today");
 const { HealthProvider, useHealth } = await import("../src/apps/health/state/health-context");
 const ROOT = "https://form.health.test/";
 const OWNER = `${ROOT}profile#me`;
@@ -122,6 +124,78 @@ it("keeps the form and its own message on a forbidden write without a covering t
   } finally {
     HTMLElement.prototype.scrollIntoView = before;
   }
+});
+
+it("offers local storage after a failed month read while online and keeps the form if storage is full", async () => {
+  const { session } = await setup((pod) => async (input, init) => {
+    if (String(input).includes("/observations/20")) throw new TypeError("Failed to fetch");
+    return pod.fetch(input, init);
+  });
+  await mount(
+    h(HealthProvider, {
+      session,
+      children: [h(Probe, { key: "probe" }), h(Entry, { key: "sheet", metric: "steps" })],
+    }),
+  );
+  await eventually(() => expect(context.boot.status).toBe("ready"));
+  expect(context.device.offline).toBe(false);
+  vi.mocked(toast.error).mockClear();
+  await fill("#hlt-value", "412");
+  await submit();
+  await eventually(() => control("Keep on this device"));
+  const fail = vi.spyOn(window.Storage.prototype, "setItem").mockImplementationOnce(() => {
+    throw new Error("Device full");
+  });
+  try {
+    await click(control("Keep on this device"));
+    await eventually(() =>
+      expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain(
+        "Couldn't keep this entry here",
+      ),
+    );
+  } finally {
+    fail.mockRestore();
+  }
+  const prompt = document.querySelector('[role="alertdialog"]') as HTMLElement;
+  await click(control("Cancel", prompt));
+  expect(document.querySelector<HTMLInputElement>("#hlt-value")?.value).toBe("412");
+  expect(toast.error).not.toHaveBeenCalled();
+  expect(countUnsavedKeys([OWNER])).toEqual({});
+});
+it("asks about an unreachable dose without also giving a failure toast over the question", async () => {
+  let unavailable = false;
+  const { store, session } = await setup((pod) => async (input, init) => {
+    if (unavailable && String(input).endsWith("/medications/example.ttl"))
+      throw new TypeError("Network request failed");
+    return pod.fetch(input, init);
+  });
+  await saveRecord(
+    store,
+    OWNER,
+    "medications",
+    "example",
+    {
+      name: "Example",
+      dose: "",
+      note: "",
+      frequency: "daily",
+      date: "2021-01-01",
+      times: ["00:00"],
+      timeZone: "UTC",
+    },
+    { create: true },
+    new Date(),
+  );
+  const view = await mount(h(HealthProvider, { session, children: h(MedicationToday) }));
+  await eventually(() => control("Taken Example", view.host));
+  vi.mocked(toast.error).mockClear();
+  unavailable = true;
+  await click(control("Taken Example", view.host));
+  await eventually(() => control("Keep on this device"));
+  expect(toast.error).not.toHaveBeenCalled();
+  unavailable = false;
+  await click(control("Cancel", document.querySelector('[role="alertdialog"]') as HTMLElement));
+  expect(countUnsavedKeys([OWNER])).toEqual({});
 });
 
 it("asks before keeping a private reading here, survives a reload, then sends it once", async () => {
