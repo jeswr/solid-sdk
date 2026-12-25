@@ -1,10 +1,14 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 /** A repeating event in a pod may be written by anyone, and expanding it must not hold up a page. */
 import { describe, expect, it } from "vitest";
 import {
+  buildEvent,
   type CalendarEvent,
   expandEvent,
+  parseEvent,
   type RecurrenceRule,
+  validateRule,
   WEEKDAYS,
   type Weekday,
 } from "../src/events/index.js";
@@ -20,6 +24,35 @@ const starts = (input: CalendarEvent, from: string, to: string) =>
     typeof start === "string" ? start : start.toISOString(),
   );
 const EVERY_DAY = Object.keys(WEEKDAYS) as Weekday[];
+
+it("keeps numbered monthly weekdays in the model and across months of different lengths", () => {
+  const url = "https://pod.example/calendar/choir.ttl";
+  const last = event("2027-01-29", { frequency: "MONTHLY", byDay: ["-1FR"] });
+  const stored = parseEvent(url, buildEvent(url, last)) as CalendarEvent;
+  expect(stored.recurrence?.byDay).toEqual(["-1FR"]);
+  expect(starts(stored, "2027-01-01", "2027-05-01")).toEqual([
+    "2027-01-29",
+    "2027-02-26",
+    "2027-03-26",
+    "2027-04-30",
+  ]);
+  expect(
+    starts(
+      event("2027-01-01", { frequency: "MONTHLY", byDay: ["2TU"], count: 3 }),
+      "2027-01-01",
+      "2027-05-01",
+    ),
+  ).toEqual(["2027-01-12", "2027-02-09", "2027-03-09"]);
+  for (const day of [-32, -2, -1.5, 0, 32]) {
+    expect(() => validateRule({ frequency: "MONTHLY", byMonthDay: [day] })).toThrow("month day");
+  }
+  for (const day of ["0FR", "1XX", "01FR", "2FR\n", "-1", "FR1"])
+    expect(() => validateRule({ frequency: "MONTHLY", byDay: [day as Weekday] })).toThrow(
+      "weekday",
+    );
+  for (const frequency of ["DAILY", "WEEKLY", "YEARLY"] as const)
+    expect(() => validateRule({ frequency, byDay: ["1FR"] })).toThrow("weekday");
+});
 
 describe("a series made to be slow", () => {
   // Each of these used to take from half a second to twelve seconds.

@@ -180,6 +180,12 @@ describe("Calendar view and preference pure logic", () => {
     ).toContain("13:00");
   });
   it("explains recurrence in words", () => {
+    expect(recurrenceSummary({ frequency: "MONTHLY", byDay: ["-1FR"] })).toBe(
+      "Monthly on the last Fri",
+    );
+    expect(recurrenceSummary({ frequency: "MONTHLY", byDay: ["2TU"] })).toBe(
+      "Monthly on the second Tue",
+    );
     expect(recurrenceSummary({ frequency: "WEEKLY", byDay: ["MO", "WE", "FR"] })).toBe(
       "Weekly on Mon, Wed, Fri",
     );

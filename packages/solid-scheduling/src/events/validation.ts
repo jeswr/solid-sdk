@@ -1,10 +1,12 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Codex GPT-6
 import { safeHttpIri } from "@jeswr/rdf-serialize";
 import {
   type Calendar,
   type CalendarDate,
   type CalendarEvent,
+  isMonthlyWeekday,
   type RecurrenceRule,
   type Reminder,
   WEEKDAYS,
@@ -53,7 +55,12 @@ export function validateRule(rule: RecurrenceRule): void {
   if (rule.count !== undefined && rule.until !== undefined)
     throw new TypeError("Recurrence count and until are mutually exclusive");
   if (rule.until !== undefined) asDate(rule.until);
-  if (rule.byDay?.some((day) => !Object.hasOwn(WEEKDAYS, day)))
+  if (
+    rule.byDay?.some(
+      (day) =>
+        !Object.hasOwn(WEEKDAYS, day) && !(rule.frequency === "MONTHLY" && isMonthlyWeekday(day)),
+    )
+  )
     throw new TypeError("Invalid weekday");
   if (
     rule.byMonthDay?.some((day) => !Number.isInteger(day) || (day !== -1 && (day < 1 || day > 31)))

@@ -11,6 +11,7 @@ import type {
   RecurrenceRule,
   Reminder,
   StoredItem,
+  Weekday,
 } from "../lib/model";
 import type { DueTask } from "./due-task";
 import type { CalendarAccount } from "./repository";
@@ -294,7 +295,13 @@ export function recurrenceSummary(rule: RecurrenceRule): string {
       ? `Every ${rule.interval} ${{ DAILY: "days", WEEKLY: "weeks", MONTHLY: "months", YEARLY: "years" }[rule.frequency]}`
       : frequency;
   const days = { MO: "Mon", TU: "Tue", WE: "Wed", TH: "Thu", FR: "Fri", SA: "Sat", SU: "Sun" };
-  return `${base}${rule.byDay?.length ? ` on ${rule.byDay.map((d) => days[d]).join(", ")}` : ""}${rule.count ? ` · ${rule.count} occurrences` : ""}${rule.until ? ` · until ${new Intl.DateTimeFormat(dateLocale(), { dateStyle: "medium" }).format(typeof rule.until === "string" ? localDate(rule.until) : rule.until)}` : ""}`;
+  const weekdays = rule.byDay?.map((day) => {
+    const name = days[day.slice(-2) as Weekday];
+    if (day.length === 2) return name;
+    const nth = Number(day.slice(0, -2));
+    return `the ${nth === -1 ? "last" : ["first", "second", "third", "fourth"][nth - 1]} ${name}`;
+  });
+  return `${base}${weekdays?.length ? ` on ${weekdays.join(", ")}` : ""}${rule.count ? ` · ${rule.count} occurrences` : ""}${rule.until ? ` · until ${new Intl.DateTimeFormat(dateLocale(), { dateStyle: "medium" }).format(typeof rule.until === "string" ? localDate(rule.until) : rule.until)}` : ""}`;
 }
 export interface Preferences {
   hidden: string[];
