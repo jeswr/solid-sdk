@@ -1269,3 +1269,98 @@ it("waits for a direction on a card payment, and resets the answer for a new fil
   await shows("1 transaction added to Main");
   expect(state.transactions.map(({ amount }) => amount)).toEqual(["100"]);
 });
+it("shows what a target needs, sets aside only what is ready, and offers Undo", async () => {
+  await open(() => <BudgetScreen />, { paid: [["Pay", "35"]], budget: { Food: 500 } });
+  const launch = screen.getByRole("button", { name: "Set target for Food (GBP)" });
+  launch.focus();
+  fireEvent.click(launch);
+  const dialog = screen.getByRole("dialog", { name: "Target for Food" });
+  const amount = within(dialog).getByLabelText("Target amount (GBP)");
+  expect(document.activeElement).toBe(amount);
+  fireEvent.change(amount, { target: { value: "180" } });
+  fireEvent.click(within(dialog).getByRole("radio", { name: "By a date" }));
+  const due = within(dialog).getByLabelText("Target date");
+  fireEvent.change(due, { target: { value: "2026-11-30" } });
+  press("Save target", dialog);
+  expect(within(dialog).getByRole("alert").textContent).toContain("Choose a date");
+  expect(document.activeElement).toBe(due);
+  fireEvent.change(due, { target: { value: "2027-02-01" } });
+  expect(dialog.textContent).toContain("£55.00 needed this month");
+  press("Save target", dialog);
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(screen.getByText("£55.00 needed this month")).toBeTruthy();
+  expect(state.targets).toHaveLength(1);
+  const action = screen.getByRole("button", { name: "Set aside £30.00 for Food" });
+  action.focus();
+  fireEvent.click(action);
+  await screen.findByText("Set aside £30.00 for Food");
+  expect(screen.getByText("£25.00 needed this month")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /^Set aside/ })).toBeNull();
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Edit target for Food (GBP)" }),
+  );
+  expect(state.budgets[0]?.assignments[0]?.amount.minor).toBe(3500);
+  press("Undo");
+  await waitFor(() => expect(state.budgets[0]?.assignments[0]?.amount.minor).toBe(500));
+  expect(state.targets).toHaveLength(1);
+});
+
+it("keeps a target draft after validation, discard and failed writes, and hides unavailable targets", async () => {
+  const f = await open(() => <BudgetScreen />, { paid: [["Pay", "25"]] });
+  const { fetch } = f.session;
+  let deny = true;
+  const limited: typeof fetch = (input, init) =>
+    deny && String(input).endsWith("budgets/targets.ttl")
+      ? Promise.resolve(new Response(null, { status: 403 }))
+      : fetch(input, init);
+  Object.assign(f.session, { fetch: limited });
+  press("Set target for Food (GBP)");
+  const dialog = screen.getByRole("dialog", { name: "Target for Food" });
+  const amount = within(dialog).getByLabelText<HTMLInputElement>("Target amount (GBP)");
+  fireEvent.change(amount, { target: { value: "0" } });
+  press("Save target", dialog);
+  expect(within(dialog).getByRole("alert").textContent).toContain("above zero");
+  fireEvent.change(amount, { target: { value: "240" } });
+  fireEvent.click(within(dialog).getByRole("radio", { name: "Yearly" }));
+  expect(dialog.textContent).toContain("£20.00 needed this month");
+  fireEvent.keyDown(document, { key: "Escape" });
+  await screen.findByText("Discard your changes?");
+  press("Keep editing");
+  expect(amount.value).toBe("240");
+  press("Save target", dialog);
+  await shows("Couldn't save the target.");
+  expect(amount.value).toBe("240");
+  expect(state.targets).toEqual([]);
+  deny = false;
+  press("Save target", dialog);
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(state.targets?.[0]?.repeat).toBe("P1Y");
+  expect(screen.getByRole("button", { name: "Set aside £20.00 for Food" })).toBeTruthy();
+  deny = true;
+  await act(() => state.refresh());
+  await shows("Couldn't read your targets");
+  expect(screen.queryByRole("button", { name: /^(Set target|Set aside|Edit target)/ })).toBeNull();
+  expect(screen.getByRole("textbox", { name: "Assigned to Food (GBP)" })).toBeTruthy();
+});
+
+it("updates a monthly target and removes it without changing assignments, with Undo", async () => {
+  await open(() => <BudgetScreen />, { paid: [["Pay", "25"]], budget: { Coffee: 200 } });
+  press("Set target for Coffee (GBP)");
+  const amount = () => screen.getByLabelText<HTMLInputElement>("Target amount (GBP)");
+  fireEvent.change(amount(), { target: { value: "18" } });
+  press("Save target");
+  await screen.findByText("£16.00 needed this month");
+  press("Edit target for Coffee (GBP)");
+  expect(amount().value).toBe("18.00");
+  fireEvent.change(amount(), { target: { value: "15" } });
+  press("Save target");
+  await screen.findByText("£13.00 needed this month");
+  press("Edit target for Coffee (GBP)");
+  press("Remove target");
+  await screen.findByText("Removed the target for Coffee");
+  expect(state.targets).toEqual([]);
+  expect(state.budgets[0]?.assignments[0]?.amount.minor).toBe(200);
+  press("Undo");
+  await waitFor(() => expect(state.targets?.[0]?.amount.minor).toBe(1500));
+  await settled();
+});

@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import { Button, EmptyState, ErrorState, IconButton, Input } from "@jeswr/suite-ui";
 import {
@@ -14,7 +15,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   type Allocation,
   money as amountOf,
@@ -34,6 +35,7 @@ import { budgetTotals, usualSpending } from "../lib/data/figures";
 import { reportCurrencies, reportRows } from "../lib/data/reports";
 import { type Category, type CategoryNode, categoryTree } from "../lib/model";
 import { useIncompleteFigures, useMoney } from "../state/money-context";
+import { TargetControl, TargetDialog, type TargetEdit } from "./budget-target";
 import { CategoryIcon, categoryLook } from "./category-look";
 import { monthTitle } from "./format";
 import { Amount, amountText, typedAmount } from "./money-forms";
@@ -204,6 +206,7 @@ function Envelope({
   withheld,
   linked,
   onCover,
+  children,
 }: {
   category: Category;
   row: EnvelopeRow | undefined;
@@ -211,6 +214,7 @@ function Envelope({
   month: string;
   withheld: boolean;
   linked: boolean;
+  children?: ReactNode;
   /** Offered while the category is over: money from another can put it right. */
   onCover?: ((categoryId: string) => void) | undefined;
 }) {
@@ -282,6 +286,7 @@ function Envelope({
               Cover it
             </Button>
           )}
+          {children}
         </div>
       </div>
     </li>
@@ -294,22 +299,29 @@ function BudgetGroup({
   month,
   withheld,
   onCover,
+  onTarget,
 }: {
   group: Group;
   budget: CurrencyBudget;
   month: string;
   withheld: boolean;
   onCover?: ((categoryId: string) => void) | undefined;
+  onTarget?: ((edit: TargetEdit) => void) | undefined;
 }) {
+  const { targets } = useMoney();
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
   const rows = group.rows.map((row) => ({
     ...row,
     envelope: budget.envelopes.find((item) => item.categoryId === row.category.id),
+    target: targets?.find(
+      (item) => item.categoryId === row.category.id && item.amount.currency === budget.currency,
+    ),
   }));
   // A category whose budget sits in the ones under it only takes a line once it is used itself.
   const quiet = rows.filter(
-    ({ category, children, envelope }) =>
+    ({ category, children, envelope, target }) =>
       children > 0 &&
+      !target &&
       !opened.has(category.id) &&
       !envelope?.assigned &&
       !envelope?.activity &&
@@ -324,7 +336,7 @@ function BudgetGroup({
       <ul>
         {rows
           .filter((row) => !quiet.includes(row))
-          .map(({ category, envelope }) => (
+          .map(({ category, envelope, target }) => (
             <Envelope
               key={category.id}
               category={category}
@@ -334,7 +346,16 @@ function BudgetGroup({
               withheld={withheld}
               linked={group.id !== "removed"}
               onCover={group.id === "removed" ? undefined : onCover}
-            />
+            >
+              {group.id !== "removed" && onTarget && (
+                <TargetControl
+                  edit={{ category, month, currency: budget.currency, target }}
+                  row={envelope}
+                  ready={budget.availableToBudget}
+                  onEdit={onTarget}
+                />
+              )}
+            </Envelope>
           ))}
       </ul>
       {quiet.map(({ category }) => (
@@ -412,6 +433,8 @@ export function BudgetScreen() {
     }
   }, [state.accounts, state.transactions, state.categories, month]);
   const [moving, setMoving] = useState<{ currency: string; to?: string }>();
+  const [editing, setEditing] = useState<TargetEdit>();
+  const targetsProblem = state.problems?.some(({ kind }) => kind === "targets");
   const movingIn = data?.current.currencies.find((row) => row.currency === moving?.currency);
   /** Fills a month that has no amounts yet. */
   const fill = (rows: readonly Allocation[]) => {
@@ -451,6 +474,14 @@ export function BudgetScreen() {
         </nav>
       </header>
       <IncompleteNotice figures="budgets" />
+      {targetsProblem && (
+        <p className="mon-rules-warning" role="status">
+          Couldn't read your targets. Your assignments are unchanged.{" "}
+          <Button size="sm" variant="outline" onClick={() => void state.refresh()}>
+            Retry targets
+          </Button>
+        </p>
+      )}
       {selected && !accepted && (
         <p role="status" className="mon-hint">
           That month is invalid or outside the allowed range. Showing this month.
@@ -631,6 +662,7 @@ export function BudgetScreen() {
                       budget={budget}
                       month={month}
                       withheld={withheld}
+                      onTarget={withheld || targetsProblem ? undefined : setEditing}
                       onCover={
                         empty ? undefined : (to) => setMoving({ currency: budget.currency, to })
                       }
@@ -645,6 +677,13 @@ export function BudgetScreen() {
             month.
           </p>
         </>
+      )}
+      {editing && (
+        <TargetDialog
+          edit={editing}
+          budget={data?.current.currencies.find((row) => row.currency === editing.currency)}
+          onClose={() => setEditing(undefined)}
+        />
       )}
       {movingIn && (
         <MoveMoney

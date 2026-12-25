@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { expect, type Page, test } from "@playwright/test";
 import { seedDemoSession } from "../demo-session";
 import { openMoney } from "./open";
@@ -392,4 +393,99 @@ test("how much of a budget is spent still shows in high contrast mode", async ({
   });
   // Both used to be painted in the page's own colour.
   expect(colours[0]).not.toBe(colours[1]);
+});
+test("a dated target takes only what is ready, survives a reload and carries forward after Undo", async ({
+  page,
+}) => {
+  await emptyMoney(page);
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await button("Add an account").click();
+  const account = page.getByRole("dialog", { name: "Add account", exact: true });
+  await account.getByLabel("Account name", { exact: true }).fill("Main");
+  await account.getByRole("button", { name: "Add account", exact: true }).click();
+  await expect(account).toBeHidden();
+  await page.goto("/money/transactions");
+  const add = await startAdding(page);
+  await add.getByRole("radio", { name: "Received" }).check();
+  await add.getByLabel("Amount (GBP)", { exact: true }).fill("35");
+  await add.getByRole("combobox", { name: "Received from" }).fill("Pay");
+  await add.getByRole("button", { name: "Add transaction", exact: true }).click();
+  await expect(add).toBeHidden();
+  await saved(page);
+  await page.goto("/money/categories");
+  await button("Add category").first().click();
+  const category = page.getByRole("dialog", { name: "Add category" });
+  await category.getByLabel("Category name").fill("Holiday");
+  await button("Create category").click();
+  await expect(category).toBeHidden();
+  await saved(page);
+  await page.goto("/money/budget");
+  const amount = page.getByRole("textbox", { name: "Assigned to Holiday (GBP)" });
+  await amount.fill("5");
+  await amount.press("Enter");
+  await expect(amount).toHaveValue("5.00");
+  await saved(page);
+  await button("Set target for Holiday (GBP)").press("Enter");
+  const editor = page.getByRole("dialog", { name: "Target for Holiday", exact: true });
+  const total = editor.getByLabel("Target amount (GBP)", { exact: true });
+  await expect(total).toBeFocused();
+  await total.fill("180");
+  await editor.getByRole("radio", { name: "By a date", exact: true }).press("Space");
+  await editor.getByLabel("Target date", { exact: true }).fill("2027-01-31");
+  await expect(editor).toContainText("£55.00 needed this month");
+  await noSidewaysScroll(page);
+  await button("Save target").press("Enter");
+  await expect(editor).toBeHidden();
+  const launch = button("Edit target for Holiday (GBP)");
+  await expect(launch).toBeFocused();
+  await page.reload();
+  const set = button("Set aside £30.00 for Holiday");
+  await set.press("Enter");
+  await expect(amount).toHaveValue("35.00");
+  await expect(launch).toBeFocused();
+  await expect(page.getByText("£25.00 needed this month")).toBeVisible();
+  await expect(set).toHaveCount(0);
+  await button("Undo").click();
+  await expect(amount).toHaveValue("5.00");
+  await saved(page);
+  await button("Next month").click();
+  await expect(page.getByText("£87.50 needed this month")).toBeVisible();
+  await noSidewaysScroll(page);
+});
+
+test("monthly and yearly targets can be edited, cancelled and removed without touching the budget", async ({
+  page,
+}) => {
+  await openMoney(page, "/money/budget");
+  const assigned = page.getByRole("textbox", { name: "Assigned to Fun (GBP)" });
+  const launch = page.getByRole("button", { name: "Edit target for Fun (GBP)" });
+  await page.getByRole("button", { name: "Set target for Fun (GBP)" }).click();
+  const editor = page.getByRole("dialog", { name: "Target for Fun", exact: true });
+  const amount = editor.getByLabel("Target amount (GBP)", { exact: true });
+  await amount.fill("120");
+  await expect(editor).toContainText("£40.00 needed this month");
+  await amount.press("Escape");
+  await page.getByRole("button", { name: "Keep editing" }).click();
+  await expect(amount).toHaveValue("120");
+  await editor.getByRole("button", { name: "Save target" }).click();
+  await expect(editor).toBeHidden();
+  await launch.click();
+  await expect(amount).toHaveValue("120.00");
+  await amount.fill("2400");
+  await editor.getByRole("radio", { name: "Yearly" }).check();
+  await editor.getByRole("button", { name: "Save target" }).click();
+  await expect(editor).toBeHidden();
+  await expect(launch).toContainText("yearly");
+  await expect(assigned).toHaveValue("80.00");
+  await launch.click();
+  await editor.getByRole("button", { name: "Remove target" }).click();
+  await expect(page.getByText("Removed the target for Fun")).toBeVisible();
+  await expect(launch).toHaveCount(0);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(launch).toContainText("yearly");
+  await saved(page);
+  await page.reload();
+  await expect(launch).toContainText("yearly");
+  await expect(assigned).toHaveValue("80.00");
+  await noSidewaysScroll(page);
 });
