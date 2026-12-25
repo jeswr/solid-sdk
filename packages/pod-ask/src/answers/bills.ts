@@ -15,18 +15,20 @@ import { capital, clean, dueOf, listed, money, quote, result, titleOf } from "..
 import { stem, stems } from "../words.js";
 import { type Answerer, asks, during, inPeriod } from "./common.js";
 import { isOwn } from "./gaps.js";
-import { cameBack, isTransfer, say, totals, value, written } from "./money.js";
+import { cameBack, isTransfer, say, totals, value, payments as whole, written } from "./money.js";
 
 const dayOf = (entry: Entry) => entry.date?.day as string;
 const newest = (a: Entry, b: Entry) => dayOf(b).localeCompare(dayOf(a));
 const payments = (corpus: Corpus, income: boolean) =>
-  corpus.entries.filter(
-    (entry) =>
-      entry.item.kind === "transaction" &&
-      entry.date &&
-      entry.item.amount &&
-      !isTransfer(entry) &&
-      value(entry) > 0 === income,
+  whole(
+    corpus.entries.filter(
+      (entry) =>
+        entry.item.kind === "transaction" &&
+        entry.date &&
+        entry.item.amount &&
+        !isTransfer(entry) &&
+        value(entry) > 0 === income,
+    ),
   );
 
 interface Regular {

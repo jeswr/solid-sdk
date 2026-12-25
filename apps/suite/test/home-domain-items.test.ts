@@ -313,7 +313,7 @@ describe("Home session discovery cache", () => {
     expect(String(fetch.mock.calls[0]?.[0])).toBe(profile);
     expect(store.getSnapshot().failures).toHaveLength(1);
     await vi.waitFor(() => expect(store.getSnapshot().failures).toEqual([]));
-    expect(store.getSnapshot().counts.get("personal")).toBe(1);
+    expect(store.getSnapshot().counts.get("personal")).toBe(2);
     // The next failure gets its own second try.
     fetch.mockImplementationOnce(async () => new Response(null, { status: 503 }));
     await store.refresh();

@@ -768,7 +768,50 @@ const METRICS: readonly (readonly [title: string, pattern: RegExp])[] = [
   ["heart rate", /\b(?:heart ?(?:rate|beat)|pulse|bpm)\b/gu],
   ["sleep", /\b(?:sleep|sleeping|slept|asleep)\b/gu],
   ["steps", /\b(?:steps?)\b/gu],
+  [
+    "blood glucose",
+    /\b(?:(?:blood sugars?|blood glucose|glucose|my sugars?)(?: levels?)?|sugar levels?)\b/gu,
+  ],
+  // Without "my" or "body", it is the weather's, an oven's or a freezer's.
+  ["body temperature", /(?:(?<=\bmy (?:[a-z]+ ){0,2})(?:body )?|\bbody )temperature\b/gu],
+  ["blood oxygen", /\b(?:blood oxygen|oxygen|spo2|sats)(?: (?:levels?|saturation))?\b/gu],
+  ["height", /\b(?:height|how tall|tall)\b/gu],
 ];
+/** Units that a reading may be asked for in, each as so many of the measure's own. */
+const UNITS: readonly {
+  readonly unit: string;
+  readonly of: string;
+  readonly pattern: RegExp;
+  readonly per: number;
+  readonly from?: number;
+}[] = [
+  { unit: "kg", of: "weight", pattern: /\b(?:in )?(?:kg|kgs|kilos?|kilograms?)\b/gu, per: 1 },
+  {
+    unit: "st",
+    of: "weight",
+    pattern: /\b(?:in )?(?:stones?(?: and pounds| and lbs?)?)\b/gu,
+    per: 0.45359237,
+  },
+  { unit: "lb", of: "weight", pattern: /\b(?:in )?(?:pounds?|lbs?)\b/gu, per: 0.45359237 },
+  { unit: "cm", of: "height", pattern: /\b(?:in )?(?:cm|centimet(?:re|er)s?)\b/gu, per: 1 },
+  {
+    unit: "ft",
+    of: "height",
+    pattern: /\b(?:in )?(?:(?:feet|foot|ft)(?: and inches)?|inches)\b/gu,
+    per: 2.54,
+  },
+  { unit: "°C", of: "warmth", pattern: /\b(?:in )?(?:celsius|centigrade)\b/gu, per: 1 },
+  { unit: "°F", of: "warmth", pattern: /\b(?:in )?fahrenheit\b/gu, per: 5 / 9, from: 32 },
+];
+const UNIT_WORDS = stemmed(
+  "kg kgs kilo kilos kilogram kilograms stone stones pound pounds lb lbs cm centimetre centimetres centimeter centimeters feet foot ft inch inches celsius centigrade fahrenheit",
+);
+/** What a value in one unit is in another, or nothing when they don't measure the same. */
+function converted(value: number, from: string, to: string): number | undefined {
+  const [a, b] = [from, to].map((name) => UNITS.find(({ unit }) => unit === name));
+  if (!a || !b || a.of !== b.of) return undefined;
+  return a === b ? value : ((value - (a.from ?? 0)) * a.per) / b.per + (b.from ?? 0);
+}
 /** "Steps last week", "average weight": too short to be about anything else. */
 const brief = ({ text, subject }: Context["reading"]) =>
   words(text).length <= 5 &&
@@ -777,7 +820,7 @@ const brief = ({ text, subject }: Context["reading"]) =>
   ) &&
   subject.length <= 3;
 const READING_WORDS = stemmed(
-  "kg kilo kilos kilogram kilograms weight weigh weighed weighing heavy heavier heaviest light lighter lightest blood pressure bp systolic diastolic heart rate heartrate heartbeat pulse bpm sleep sleeping slept asleep step steps reading readings measurement measurements vitals health stats number numbers average typical typically usual usually mean normally walk walked do did take took taken day days night nights week month hour hours daily highest lowest most least best worst longest shortest heaviest maximum minimum max min lose lost gain gained put on change changed go going gone down up trend total long record recorded",
+  "kg kilo kilos kilogram kilograms weight weigh weighed weighing heavy heavier heaviest light lighter lightest blood pressure bp systolic diastolic heart rate heartrate heartbeat pulse bpm sleep sleeping slept asleep step steps reading readings measurement measurements vitals health stats number numbers average typical typically usual usually mean normally walk walked do did take took taken glucose sugar sugars level levels body temperature oxygen spo2 sats saturation height tall day days night nights week month hour hours daily highest lowest most least best worst longest shortest heaviest maximum minimum max min lose lost gain gained put on change changed go going gone down up trend total long record recorded",
 );
 interface Value {
   readonly day: string;
@@ -858,7 +901,11 @@ export const readings: Answerer = (context) => {
   }
   const [title, pattern] = metric;
   // "How much does my suitcase weigh?", "How did I sleep at the hotel?", "the steps to renew my passport".
-  if (terms.some((term) => !JUDGED.has(term) && !/^[\d.,]+k?$/u.test(term))) return undefined;
+  if (
+    terms.some((term) => !JUDGED.has(term) && !UNIT_WORDS.has(term) && !/^[\d.,]+k?$/u.test(term))
+  )
+    return undefined;
+  // "Do I have a temperature?" asks whether it is a fever, which Health does not say.
   const short = brief(reading);
   if (!OWN.test(full) && !short) return undefined;
   if (
@@ -874,13 +921,28 @@ export const readings: Answerer = (context) => {
   )
     return undefined;
   const entry = all.find(({ item }) => item.title.toLowerCase() === title) as Entry;
-  const series = entry.item.readings;
-  const values = valuesOf(entry);
+  const kept = entry.item.readings;
+  const wanted =
+    kept &&
+    UNITS.find(
+      ({ unit, pattern }) =>
+        full.search(pattern) >= 0 && converted(1, kept.unit, unit) !== undefined,
+    );
+  // "2 kg" is an amount to compare with, and "in stone" is how to say it. Either way it is read.
+  if (wanted) claims.says(wanted.pattern);
+  const series = kept && wanted ? { ...kept, unit: wanted.unit } : kept;
+  const values =
+    kept && wanted && wanted.unit !== kept.unit
+      ? valuesOf(entry).map((one) => ({
+          ...one,
+          value: converted(one.value, kept.unit, wanted.unit) as number,
+        }))
+      : valuesOf(entry);
   const last = values.at(-1);
   if (!series || !last) return undefined;
   claims.says(pattern);
   claims.says(
-    /\b(?:how (?:much|many|long|well)|kg|kilos?|do|did|take|took|walk|walked|have|had|get|got|recorded|days?|nights?|hours?|in all|altogether)\b/gu,
+    /\b(?:how (?:much|many|long|well)|do|did|take|took|walk|walked|have|had|get|got|recorded|days?|nights?|hours?|in all|altogether)\b/gu,
   );
   // A total of a whole day says nothing about a part of it.
   const part = reading.period?.fromTime ?? reading.period?.toTime;
@@ -996,6 +1058,11 @@ export const readings: Answerer = (context) => {
       ),
       final.value,
     );
+  if (title === "height" && !period && !past)
+    return answer(
+      "fact",
+      `You are ${put(series, final)} tall, as measured ${dated(entry, final)}.`,
+    );
   return answer(
     "fact",
     `Your ${title} was ${put(series, final)} ${dated(entry, final)}${period || past ? "" : ", the latest in Health"}.`,
@@ -1025,9 +1092,10 @@ function activityIn(full: string, entries: readonly Entry[]) {
 const WORKOUT =
   /\b(?:workouts?|work(?:ed|ing)? out(?! (?:the|a|an|how|what|why|who|where|when|if|that|my|our|which)\b)|exercis\w*)\b/gu;
 const WORKOUT_WORDS = stemmed(
-  "swim swims swam swum swimming run runs ran running jog jogs jogged jogging ride rides rode riding cycle cycled cycling bike walk walks walked walking hike hikes hiked hiking workout workouts work worked working exercise exercised exercises exercising out go went far long distance time total longest furthest farthest fastest quickest slowest shortest average pace speed km kilometres miles day week month times often",
+  "swim swims swam swum swimming run runs ran running jog jogs jogged jogging ride rides rode riding cycle cycled cycling bike walk walks walked walking hike hikes hiked hiking workout workouts work worked working exercise exercised exercises exercising out go went far long distance time total longest furthest farthest fastest quickest slowest shortest average pace speed km kilometres kilometre kilometers mile miles day week month times often",
 );
-const kilometres = (metres: number) => measureText("km", metres / 1000);
+const distance = (metres: number, unit: "km" | "mi") =>
+  measureText(unit, metres / (unit === "mi" ? 1609.344 : 1000));
 export const workouts: Answerer = (context) => {
   const { corpus, reading, claims } = context;
   const { full, period } = reading;
@@ -1080,10 +1148,16 @@ export const workouts: Answerer = (context) => {
   claims.period();
   const found = all.filter(({ date }) => !period || inPeriod(date, period));
   const understood = `${capital(noun)}s in Health${terms.length ? ` about ${quote(terms.join(" "), 60)}` : ""}${during(period)}`;
+  // In the unit that is asked for, or else the one that Health shows.
+  const unit = /\bmiles?\b/u.test(full)
+    ? "mi"
+    : /\b(?:km|kilomet(?:er|re)s?)\b/u.test(full)
+      ? "km"
+      : (all[0]?.item.effort?.unit ?? "km");
   const describe = ({ item, date }: Entry) => {
     const { metres, seconds } = item.effort ?? {};
     const size = [
-      metres ? kilometres(metres) : "",
+      metres ? distance(metres, unit) : "",
       seconds ? `${metres ? "in " : ""}${measureText("s", seconds)}` : "",
     ]
       .filter(Boolean)
@@ -1131,7 +1205,7 @@ export const workouts: Answerer = (context) => {
   claims.says(/\b(?:last|latest|most recent)\b/gu);
   const counts = claims.says(/\bhow (?:many(?: times)?|often)\b/gu);
   const total = claims.says(
-    /\b(?:how (?:far|long|much)|how many (?:km|kilomet(?:er|re)s)|km|distance|total)\b/gu,
+    /\b(?:how (?:far|long|much)|how many (?:km|miles|kilomet(?:er|re)s)|in (?:km|miles|kilomet(?:er|re)s)|km|miles|distance|total)\b/gu,
   );
   if (
     (found.length === 1 && !!period) ||
@@ -1149,7 +1223,7 @@ export const workouts: Answerer = (context) => {
     );
   const metres = found.reduce((sum, { item }) => sum + (item.effort?.metres ?? 0), 0);
   const seconds = found.reduce((sum, { item }) => sum + (item.effort?.seconds ?? 0), 0);
-  const size = [metres ? kilometres(metres) : "", seconds ? measureText("s", seconds) : ""]
+  const size = [metres ? distance(metres, unit) : "", seconds ? measureText("s", seconds) : ""]
     .filter(Boolean)
     .join(" in ");
   return result(

@@ -2,7 +2,7 @@
 /** Health's files as Ask reads them: the demo's own, then the kinds of record that it has none of. */
 import { answerQuestion, type PodItem } from "@jeswr/pod-ask";
 import { NS } from "@jeswr/suite-vocab";
-import { DataFactory, Parser, Store } from "n3";
+import { DataFactory, Parser, Store, Writer } from "n3";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { fillDemoSamples } from "../../src/apps/ask/lib/demo-samples";
 import { podItems } from "../../src/apps/ask/lib/items";
@@ -15,8 +15,9 @@ import {
   saveRecord,
 } from "../../src/apps/health/lib/data/records";
 import { createHealthDataStore } from "../../src/apps/health/lib/data/store";
+import { saveUnits } from "../../src/apps/health/lib/data/unit-settings";
 import { emptyHealthDocument } from "../../src/apps/health/lib/model/io";
-import { addMeasurement } from "../../src/apps/health/lib/model/metrics";
+import { addMeasurement, type MetricKind } from "../../src/apps/health/lib/model/metrics";
 import { DEMO_ROOT, DEMO_WEBID } from "../../src/lib/demo-pod/constants";
 import { createDemoPod } from "../../src/lib/demo-pod/pod";
 import type { PodSession } from "../../src/lib/session/pod-session";
@@ -312,5 +313,73 @@ describe("what other apps wrote", () => {
     expect(items.map(({ title }) => title)).toEqual(["Heart rate", "Weight"]);
     expect(items[1]?.readings?.values.map(({ value }) => value)).toEqual([71]);
     expect(items[0]?.readings?.values.map(({ value }) => value)).toEqual([70, 60, 80]);
+  });
+});
+
+describe("what a phone and a watch both recorded", () => {
+  const url = `${DEMO_ROOT}health/two.ttl`;
+  const owner = { storageUrl: DEMO_ROOT, webId: DEMO_WEBID, name: "Alice Wilder" };
+  it("counts the steps and the sleep of a day from one of them, as Health does", async () => {
+    // Both were added up, so 8,000 steps read as 15,500.
+    const document = emptyHealthDocument();
+    const add = (kind: MetricKind, source: string, value: number, at: string) =>
+      addMeasurement(document, {
+        iri: `${url}#${kind}-${source}-${at.slice(11, 13)}`,
+        kind,
+        value,
+        at: new Date(at),
+        source,
+      });
+    add("steps", "Watch", 5000, "2026-12-22T09:00:00Z");
+    add("steps", "Watch", 3000, "2026-12-22T17:00:00Z");
+    add("steps", "Phone", 7500, "2026-12-22T12:00:00Z");
+    add("sleep", "Watch", 7 * 3600, "2026-12-21T23:00:00Z");
+    add("sleep", "Phone", 8 * 3600, "2026-12-21T22:30:00Z");
+    const items = await podItems([{ url, dataset: new Store([...document]) }], owner, {
+      now,
+      timeZone,
+    });
+    const said = (question: string) => answerQuestion(question, items, { now, timeZone }).text;
+    expect(said("How many steps did I take yesterday?")).toContain("8,000 steps");
+    expect(said("How long did I sleep on Tuesday?")).toContain("8 hours");
+  });
+  it("counts a run once", async () => {
+    const run = (name: string, start: string, metres: number) =>
+      `<#${name}> a schema:ExerciseAction; schema:exerciseType "Running"; schema:startTime "${start}"^^xsd:dateTime; schema:endTime "2026-12-22T08:30:00Z"^^xsd:dateTime; schema:distance [ schema:value ${metres}; schema:unitCode "MTR" ].`;
+    const turtle = `@prefix schema: <${NS.SCHEMA}>. @prefix xsd: <${NS.XSD}>. ${run("watch", "2026-12-22T08:00:00Z", 5000)} ${run("phone", "2026-12-22T08:01:00Z", 5100)}`;
+    const dataset = new Store(new Parser({ baseIRI: url }).parse(turtle));
+    const items = await podItems([{ url, dataset }], owner, { now, timeZone });
+    expect(items).toHaveLength(1);
+  });
+});
+
+describe("the units chosen in Health", () => {
+  it("are the ones that Ask answers in", async () => {
+    const session = await sessionOver();
+    const store = createHealthDataStore(session.fetch, session.storageUrl, session.webId);
+    await store.initialize();
+    const file = `${DEMO_ROOT}health/kept.ttl`;
+    const document = emptyHealthDocument();
+    const kept = { weight: 70, temperature: 37.5, glucose: 5, height: 172.72 } as const;
+    for (const [kind, value] of Object.entries(kept))
+      addMeasurement(document, {
+        iri: `${file}#${kind}`,
+        kind: kind as MetricKind,
+        value,
+        at: now,
+        source: "Own",
+      });
+    const body = new Writer().quadsToString([...document]);
+    const headers = { "content-type": "text/turtle" };
+    expect((await session.fetch(file, { method: "PUT", headers, body })).ok).toBe(true);
+    const said = async (question: string) =>
+      answerQuestion(question, await itemsOf(session), { now, timeZone }).text;
+    expect(await said("How much do I weigh?")).toContain("70 kg");
+    expect(await said("What is my temperature?")).toContain("37.5 °C");
+    await saveUnits(store, { weight: "st", temperature: "[degF]", glucose: "mg/dL" });
+    expect(await said("How much do I weigh?")).toContain("11 st 0.3 lb");
+    expect(await said("What is my temperature?")).toContain("99.5 °F");
+    expect(await said("What is my blood sugar?")).toContain("90 mg/dL");
+    expect(await said("How tall am I?")).toContain("5 ft 8 in");
   });
 });

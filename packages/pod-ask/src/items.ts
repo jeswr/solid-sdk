@@ -38,7 +38,10 @@ export interface PodOccurrence {
 
 /** One thing measured again and again, such as a weight or the steps of each day. */
 export interface PodReadings {
-  /** "kg", "bpm", "mmHg", "steps", or "s" for a length of time, which is written in hours. */
+  /**
+   * "kg", "bpm", "mmHg", "steps", or "s" for a length of time, which is written in hours. The
+   * values of "st" are pounds and those of "ft" are inches: "11 st 4 lb".
+   */
   unit: string;
   /** Each value is the total of the whole day that `at` names. */
   daily?: boolean;
@@ -165,8 +168,8 @@ export interface PodItem {
    * Nothing is said about earlier days.
    */
   schedule?: readonly PodDue[];
-  /** How far a workout went and how long it took. */
-  effort?: { metres?: number; seconds?: number };
+  /** How far a workout went and how long it took. `unit` is what its distance is written in. */
+  effort?: { metres?: number; seconds?: number; unit?: "km" | "mi" };
   modified?: string;
 }
 

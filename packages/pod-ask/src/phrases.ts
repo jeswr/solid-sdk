@@ -48,7 +48,12 @@ export function money(value: number, currency: string): string {
 export const timesText = (count: number): string =>
   count === 1 ? "once" : count === 2 ? "twice" : amountOf(count, "time");
 /** Rounded to a whole number, 37.5 °C would read as a fever. */
-const TO_A_TENTH = new Set(["kg", "km", "cm", "°C", "°F", "mmol/L", "lb"]);
+const TO_A_TENTH = new Set(["kg", "km", "cm", "°C", "°F", "mmol/L", "lb", "mi"]);
+/** Units that people give in two parts. The value counts the smaller one. */
+const IN_TWO_PARTS: Record<string, readonly [whole: string, rest: string, per: number]> = {
+  st: ["st", "lb", 14],
+  ft: ["ft", "in", 12],
+};
 /** A reading with its unit: "73.2 kg", "118/76 mmHg", or "7 hours 12 minutes" for seconds. */
 export function measureText(unit: string, value: number, second?: number): string {
   if (unit === "s") {
@@ -62,6 +67,16 @@ export function measureText(unit: string, value: number, second?: number): strin
         .filter(Boolean)
         .join(" ") || "0 minutes"
     );
+  }
+  const parts = IN_TWO_PARTS[unit];
+  if (parts) {
+    const [whole, rest, per] = parts;
+    const tenths = Math.round(value * 10);
+    const first = Math.floor(tenths / (per * 10));
+    const left = (tenths - first * per * 10) / 10;
+    return [first ? `${first} ${whole}` : "", left || !first ? `${left} ${rest}` : ""]
+      .filter(Boolean)
+      .join(" ");
   }
   const written = [value, ...(second === undefined ? [] : [second])]
     .map((number) =>
