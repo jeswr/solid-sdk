@@ -482,9 +482,11 @@ criteria; editors can reapply it against the updated structure.
 
 Charts (SHT-05) are app-owned SVGs, without Univer's Pro chart plugin. The editor and chart renderer are lazy chunks; the list page loads neither.
 Insert chart uses the active selection, or the whole table around a single cell, suggests a title
-from its headings and shows a sketch while the chart is edited. The chart editor supports column, bar, line, pie
+from its headings and shows a sketch while the chart is edited. The chart editor supports column, bar, line, area,
+column and line (the last series is the line, on the same axis), pie
 and scatter charts, an A1 range on the original sheet (optionally sheet-qualified),
-a title, legend, stacked columns or bars, and series from rows or columns. Axes have round numbers
+a title, legend, stacked columns, bars or areas, straight trend lines (least squares) on line and scatter
+charts, and series from rows or columns. Axes have round numbers
 and gridlines, and pointing at a part shows its value. Date cells are labels, except in a scatter
 chart. Results that a formula writes beside its own cell are plotted too. Text edges are detected as headers;
 blank/non-numeric cells are gaps, and numeric text is accepted. Pie uses positive values

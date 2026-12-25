@@ -366,6 +366,7 @@ export function ChartWorkspace({
               <select
                 id={`${id}-type`}
                 value={draft.type}
+                aria-describedby={draft.type === "combo" ? `${id}-line` : undefined}
                 onChange={(event) =>
                   setDraft({ ...draft, type: event.target.value as ChartSpec["type"] })
                 }
@@ -432,9 +433,7 @@ export function ChartWorkspace({
                   Show trend line
                 </label>
               )}
-              {draft.type === "combo" && (
-                <p className="sht-chart-hint">The last series is the line.</p>
-              )}
+              {draft.type === "combo" && <p id={`${id}-line`}>The last series is the line.</p>}
               {!sketch.error && (
                 <div className="sht-chart-sketch" aria-hidden="true">
                   <ChartSvg spec={draft} values={sketch.values} />

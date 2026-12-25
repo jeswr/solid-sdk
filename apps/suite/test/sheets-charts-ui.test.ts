@@ -483,6 +483,46 @@ it("starts from the whole table around one cell, with its name and a look at the
   await ui.unmount();
 });
 
+it("offers stacking, trend lines and the combined kind where they apply", async () => {
+  const f = fixture(withCharts(source(), [spec]));
+  const ui = await mount(h(ChartWorkspace, { engine: f.engine, snapshot: source() }));
+  await click(button("Edit chart"));
+  const box = (text: string) =>
+    [...document.querySelectorAll("label")]
+      .find((label) => label.textContent === text)
+      ?.querySelector("input") as HTMLInputElement | undefined;
+  await fill("Chart type", "area");
+  expect(box("Stack the areas")).toBeDefined();
+  expect(box("Show trend line")).toBeUndefined();
+  await fill("Chart type", "combo");
+  expect(box("Stack the columns")).toBeUndefined();
+  const type = field("Chart type");
+  expect(type.querySelector("option:checked")?.textContent).toBe("Column and line");
+  expect(document.getElementById(type.getAttribute("aria-describedby") ?? "")?.textContent).toBe(
+    "The last series is the line.",
+  );
+  await fill("Chart type", "line");
+  expect(type.getAttribute("aria-describedby")).toBeNull();
+  await click(box("Show trend line") as Element);
+  expect(box("Show trend line")?.checked).toBe(true);
+  await click(box("Show trend line") as Element);
+  expect(box("Show trend line")?.checked).toBe(false);
+  await click(box("Show trend line") as Element);
+  await submit();
+  expect(readCharts(f.engine.snapshot()).charts).toEqual([{ ...spec, type: "line", trend: true }]);
+  expect(document.querySelector("desc")?.textContent).toContain("Trend of Value: 10 to 20.");
+  expect(document.querySelectorAll("path[stroke-dasharray]")).toHaveLength(1);
+  await ui.unmount();
+});
+
+it("draws an area without an outline of its own", async () => {
+  const values = chartValues(source(), "data", "A1:B3");
+  const ui = await mount(h(ChartSvg, { spec: { ...spec, type: "area" }, values }));
+  const area = document.querySelector("path[data-mark]") as Element;
+  expect([area.getAttribute("stroke"), area.getAttribute("fill-opacity")]).toEqual(["none", "0.3"]);
+  await ui.unmount();
+});
+
 it("says what is under the pointer", async () => {
   const ui = await mount(h(ChartSvg, { spec, values: chartValues(source(), "data", "A1:B3") }));
   const svg = document.querySelector("svg") as SVGSVGElement;

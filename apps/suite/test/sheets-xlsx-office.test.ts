@@ -817,6 +817,12 @@ describe("charts", () => {
       spec("pie", { range: "A1:B3" }),
       spec("scatter", { range: "B1:C3" }),
       spec("column", { id: "bare", range: "B2:C3" }),
+      spec("area"),
+      spec("area", { id: "piled", stacked: true }),
+      spec("combo"),
+      spec("combo", { id: "across", series: "rows" }),
+      spec("line", { id: "straight", trend: true }),
+      spec("scatter", { id: "cloud", range: "B1:C3", trend: true }),
     ];
     const { book, leftOut } = open(writeXlsx(withCharts(...specs)));
     expect(leftOut).toEqual([]);
@@ -859,6 +865,85 @@ describe("charts", () => {
       "Stacked line charts now show each line from zero",
       "Doughnut charts are now pie charts",
     ]);
+  });
+
+  it("writes areas, a line with columns, and trend lines the way Excel has them", () => {
+    const xml = (...specs: ChartSpec[]) => Object.values(partsOf(withCharts(...specs))).join("");
+    const area = xml(spec("area", { trend: true }));
+    expect(area).toContain('<c:areaChart><c:grouping val="standard"/>');
+    expect(area).toContain('<a:alpha val="30000"/>');
+    expect(area).not.toContain("trendline");
+    expect(xml(spec("area", { stacked: true }))).toContain('<c:grouping val="stacked"/>');
+    const both = xml(spec("combo", { stacked: true }));
+    expect(both).toMatch(
+      /<c:barChart>.*val="clustered".*!\$B\$2:\$B\$3.*<\/c:barChart><c:lineChart>.*!\$C\$2:\$C\$3.*<\/c:lineChart><c:catAx>/s,
+    );
+    const alone = xml(spec("combo", { range: "A1:B3" }));
+    expect(alone).toContain("<c:barChart>");
+    expect(alone).not.toContain("<c:lineChart>");
+    // Excel refuses a file with these in any other order.
+    expect(xml(spec("line", { trend: true }))).toMatch(
+      /<\/c:marker><c:trendline>.*<c:trendlineType val="linear"\/>.*<\/c:trendline><c:cat>/s,
+    );
+  });
+
+  it("reads columns with a line, and says what it draws another way", () => {
+    const labels = "Data!$A$2:$A$3";
+    const apples = series("Data!$B$2:$B$3", "Data!$B$1", labels);
+    const pears = series("Data!$C$2:$C$3", "Data!$C$1", labels);
+    const axes = (id: number) => `<c:axId val="${id}"/>`;
+    const bars = (inside: string, axis = 1, extra = "") =>
+      `<c:barChart>${extra}${inside}${axes(axis)}</c:barChart>`;
+    const line = (inside: string, axis = 1) => `<c:lineChart>${inside}${axes(axis)}</c:lineChart>`;
+    const kinds = (...plots: string[]) => {
+      const { book, leftOut } = drawn(plots.map(chart));
+      return { kinds: book.charts?.entries.map(({ type }) => type), leftOut };
+    };
+    expect(kinds(bars(apples) + line(pears), line(pears) + bars(apples))).toEqual({
+      kinds: ["combo", "combo"],
+      leftOut: [],
+    });
+    expect(
+      kinds(
+        bars(apples) + line(pears, 2),
+        bars(apples, 1, '<c:grouping val="percentStacked"/>') + line(pears),
+      ),
+    ).toEqual({
+      kinds: ["combo", "combo"],
+      leftOut: [
+        "Charts with two scales now use one",
+        "Stacked columns with a line now stand side by side",
+      ],
+    });
+    // A line that is not last in the cells, more lines than one, or a line across bars.
+    expect(
+      kinds(
+        bars(pears) + line(apples),
+        bars("") + line(apples + pears),
+        bars("") + line(apples),
+        bars(apples) + line("<c:ser/>"),
+        bars(apples, 1, '<c:barDir val="bar"/>') + line(pears),
+        `<c:areaChart>${apples}</c:areaChart>${line(pears)}`,
+      ),
+    ).toEqual({ kinds: undefined, leftOut: ["Charts of a kind Sheets can't draw (6)"] });
+  });
+
+  it("reads straight trend lines, and says when it leaves others out", () => {
+    const withTrend = (...trends: string[]) =>
+      series("Data!$B$2:$B$3").replace("</c:ser>", `${trends.join("")}</c:ser>`);
+    const trend = (type: string, more = "") =>
+      `<c:trendline><c:trendlineType val="${type}"/>${more}</c:trendline>`;
+    const read = (kind: string, inside: string) => {
+      const { book, leftOut } = drawn([chart(`<c:${kind}>${inside}</c:${kind}>`)]);
+      return [book.charts?.entries[0]?.trend, leftOut];
+    };
+    const lost = [undefined, ["Some charts lost their trend lines"]];
+    expect(read("lineChart", withTrend(trend("linear")))).toEqual([true, []]);
+    expect(read("lineChart", withTrend(trend("exp")))).toEqual(lost);
+    expect(read("lineChart", withTrend(trend("linear"), trend("exp")))).toEqual(lost);
+    expect(read("lineChart", withTrend(trend("linear", '<c:intercept val="0"/>')))).toEqual(lost);
+    expect(read("lineChart", withTrend(trend("linear")) + series("Data!$C$2:$C$3"))).toEqual(lost);
+    expect(read("areaChart", withTrend(trend("linear")))).toEqual(lost);
   });
 
   it("puts a placed chart where it was", () => {
@@ -933,7 +1018,7 @@ describe("charts", () => {
 
   it("leaves out a chart it would draw wrongly, and says so", () => {
     const { book, leftOut } = drawn([
-      chart(`<c:areaChart>${series("Data!$B$2:$B$3")}</c:areaChart>`),
+      chart(`<c:radarChart>${series("Data!$B$2:$B$3")}</c:radarChart>`),
       chart(`<c:barChart>${series("Data!$B$2:$B$3")}</c:barChart><c:lineChart/>`),
       chart(`<c:barChart>${series("Data!$B$2")}${series("Data!$C$3")}</c:barChart>`),
       chart(`<c:barChart>${series("Data!$B$2:$B$3", "Gone!$A$1")}</c:barChart>`),
