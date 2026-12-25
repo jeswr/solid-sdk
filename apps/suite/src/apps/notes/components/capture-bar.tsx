@@ -31,6 +31,7 @@ import { OPEN_CAPTURE } from "../state/focus-capture";
 import { useNotesContext } from "../state/notes-context";
 import { CaptureList } from "./capture-list";
 import { ColourPicker, LabelChips, LabelPicker } from "./controls";
+import { CapturedDrawing, DrawButton, DrawingDialog, type OpenDrawing } from "./drawing";
 import { NoteCover } from "./note-cover";
 
 const capturePrefix = CAPTURE_DRAFT_PREFIX;
@@ -71,6 +72,8 @@ export function CaptureBar({ label }: { label?: string }) {
   const uploads = useRef(new Set<Promise<void>>());
   const [uploading, setUploading] = useState(0);
   const [dropping, setDropping] = useState(false);
+  /** The drawing being made, or the one of these images being changed. */
+  const [drawing, setDrawing] = useState<OpenDrawing<CaptureImage>>();
   const imageInput = useRef<HTMLInputElement>(null);
   const cameraInput = useRef<HTMLInputElement>(null);
   /** Shows a picture that is on this device only, by the id it has there. */
@@ -470,7 +473,7 @@ export function CaptureBar({ label }: { label?: string }) {
       (root.current?.contains(target) ||
         // A dialog can only have been opened from the box, as the one for choosing a picture is.
         target.closest(
-          '[data-slot="dialog-content"], [data-slot="dialog-overlay"], [data-slot="popover-content"], [data-slot="tooltip-content"], [data-sonner-toaster]',
+          '[data-slot="dialog-content"], [data-slot="dialog-overlay"], [data-slot^="alert-dialog-"], [data-slot="popover-content"], [data-slot="tooltip-content"], [data-sonner-toaster]',
         )),
     [],
   );
@@ -515,39 +518,52 @@ export function CaptureBar({ label }: { label?: string }) {
     element.style.height = "auto";
     if (element.scrollHeight) element.style.height = `${element.scrollHeight}px`;
   }, [body, expanded, items]);
+  /** Resolves whether the image is in the box, in the place of `old` when there is one. */
+  const addImage = (file: File, alt = "", old?: CaptureImage): Promise<boolean> => {
+    setExpanded(true);
+    setUploading((count) => count + 1);
+    const add = (image: CaptureImage) => {
+      const { current } = latestImages;
+      keepImages(
+        old && current.includes(old)
+          ? current.map((item) => (item === old ? image : item))
+          : [...current, image],
+      );
+      if (old?.picture) void onDevice.tidy([old.picture]);
+      return true;
+    };
+    const keep = async () => {
+      try {
+        return add({ src: "", alt, picture: await onDevice.keep(file) });
+      } catch {
+        toast.error("This device can't keep the image. Add it when you're back online.");
+        return false;
+      }
+    };
+    // Without an answer from the pod the image stays on this device and goes with the note.
+    const added =
+      connection === "online"
+        ? store.uploadImage(file).then(
+            (src) => add({ src, alt }),
+            (error) => {
+              if (isNetworkFailure(error)) return keep();
+              toast.error("Couldn't add this image. Try again.");
+              return false;
+            },
+          )
+        : keep();
+    const upload = added.then(() => {
+      uploads.current.delete(upload);
+      setUploading((count) => count - 1);
+    });
+    uploads.current.add(upload);
+    return added;
+  };
   const addImages = (files: Iterable<File>) => {
     for (const file of files) {
       const invalid = validateImage(file);
-      if (invalid) {
-        toast.error(invalid);
-        continue;
-      }
-      setExpanded(true);
-      setUploading((count) => count + 1);
-      const add = (image: CaptureImage) => keepImages([...latestImages.current, image]);
-      const keep = async () => {
-        try {
-          add({ src: "", alt: "", picture: await onDevice.keep(file) });
-        } catch {
-          toast.error("This device can't keep the image. Add it when you're back online.");
-        }
-      };
-      // Without an answer from the pod the image stays on this device and goes with the note.
-      const upload = (
-        connection === "online"
-          ? store.uploadImage(file).then(
-              (src) => add({ src, alt: "" }),
-              (error) => {
-                if (isNetworkFailure(error)) return keep();
-                toast.error("Couldn't add this image. Try again.");
-              },
-            )
-          : keep()
-      ).finally(() => {
-        uploads.current.delete(upload);
-        setUploading((count) => count - 1);
-      });
-      uploads.current.add(upload);
+      if (invalid) toast.error(invalid);
+      else void addImage(file);
     }
   };
   const imageFiles = (data: DataTransfer) =>
@@ -641,6 +657,7 @@ export function CaptureBar({ label }: { label?: string }) {
           >
             <ListTodo size={22} aria-hidden="true" />
           </IconButton>
+          <DrawButton disabled={busy} size={22} onClick={() => setDrawing({})} />
           <IconButton
             disabled={busy}
             className="notes-camera"
@@ -701,11 +718,19 @@ export function CaptureBar({ label }: { label?: string }) {
             <ul className="notes-capture-images">
               {images.map((image, index) => (
                 <li key={image.picture ?? image.src}>
-                  <NoteCover
-                    src={image.picture ?? image.src}
-                    alt=""
+                  <CapturedDrawing
+                    image={image}
+                    number={index + 1}
+                    disabled={busy}
                     fetchImpl={image.picture ? readKept : session.fetch}
-                  />
+                    onOpen={setDrawing}
+                  >
+                    <NoteCover
+                      src={image.picture ?? image.src}
+                      alt=""
+                      fetchImpl={image.picture ? readKept : session.fetch}
+                    />
+                  </CapturedDrawing>
                   <Input
                     disabled={busy}
                     aria-label={`Description of image ${index + 1}`}
@@ -785,6 +810,7 @@ export function CaptureBar({ label }: { label?: string }) {
             >
               <ImagePlus size={18} aria-hidden="true" />
             </IconButton>
+            <DrawButton disabled={busy} size={18} onClick={() => setDrawing({})} />
             <IconButton
               disabled={busy}
               className="notes-camera"
@@ -845,6 +871,19 @@ export function CaptureBar({ label }: { label?: string }) {
             </Button>
           </div>
         </>
+      )}
+      {drawing && (
+        <DrawingDialog
+          drawing={drawing.drawing}
+          alt={drawing.of?.alt}
+          onSave={async (file, alt) => {
+            const { of } = drawing;
+            if (file) {
+              if (!(await addImage(file, alt, of))) throw new Error("Not added");
+            } else keepImages(images.map((item) => (item === of ? { ...item, alt } : item)));
+          }}
+          onClose={() => setDrawing(undefined)}
+        />
       )}
     </div>
   );

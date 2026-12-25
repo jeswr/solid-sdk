@@ -25,6 +25,7 @@ import {
   type LucideIcon,
   MoreHorizontal,
   Pencil,
+  PenLine,
   Redo2,
   Strikethrough,
   Trash2,
@@ -84,6 +85,8 @@ export function NoteToolbar({
   onImage,
   onCamera,
   onImageAlt,
+  onDraw,
+  onChangeDrawing,
   onLink,
   announce,
 }: {
@@ -93,6 +96,9 @@ export function NoteToolbar({
   /** Takes a photo, on a phone or tablet. */
   onCamera?: () => void;
   onImageAlt?: () => void;
+  onDraw?: () => void;
+  /** Present while the picture that is selected is a drawing. */
+  onChangeDrawing?: (() => void) | undefined;
   onLink: () => void;
   announce: (message: string) => void;
 }) {
@@ -153,7 +159,6 @@ export function NoteToolbar({
         id: "italic",
         label: "Italic",
         icon: Italic,
-        first: true,
         active: editor.isActive("italic"),
         run: () => chain().toggleItalic().run(),
       },
@@ -180,6 +185,7 @@ export function NoteToolbar({
       ...(onCamera && handheld
         ? [{ id: "camera", label: "Take a photo", icon: Camera, first: true, run: onCamera }]
         : []),
+      ...(onDraw ? [{ id: "draw", label: "Draw", icon: PenLine, first: true, run: onDraw }] : []),
       {
         id: "link",
         label: "Link",
@@ -208,6 +214,9 @@ export function NoteToolbar({
   // These only make sense for what is selected, so they appear with it.
   const imageTools: Tool[] = editor.isActive("image")
     ? [
+        ...(onChangeDrawing
+          ? [{ id: "drawing", label: "Change drawing", icon: PenLine, run: onChangeDrawing }]
+          : []),
         ...(onImageAlt
           ? [{ id: "image-alt", label: "Edit alt text", icon: Pencil, run: onImageAlt }]
           : []),

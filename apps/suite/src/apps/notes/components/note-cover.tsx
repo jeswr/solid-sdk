@@ -3,6 +3,7 @@
 import { rasterBlobUrl } from "@jeswr/suite-ui/blob-url";
 import { useEffect, useRef, useState } from "react";
 import { readPodImage } from "../../docs/lib/editor/image-upload";
+import { isDrawing } from "../lib/drawing/png";
 
 /** Lazy authenticated bytes, with the pod URL kept out of the browser's image fetcher. */
 export function NoteCover({
@@ -16,6 +17,8 @@ export function NoteCover({
 }) {
   const ref = useRef<HTMLImageElement>(null);
   const [blob, setBlob] = useState<{ source: string; url: string }>();
+  /** Its address, once it turned out to be a drawing. */
+  const [drawing, setDrawing] = useState<string>();
   useEffect(() => {
     let alive = true;
     let started = false;
@@ -30,6 +33,9 @@ export function NoteCover({
           if (!alive) return;
           objectUrl = rasterBlobUrl(bytes);
           setBlob({ source: src, url: objectUrl });
+          return isDrawing(bytes).then((drawn) => {
+            if (drawn && alive) setDrawing(src);
+          });
         })
         .catch(() => {
           /* An unavailable cover must not interrupt the notes grid. */
@@ -56,6 +62,7 @@ export function NoteCover({
     <img
       ref={ref}
       className="notes-card-cover"
+      data-drawing={drawing === src || undefined}
       src={blob?.source === src ? blob.url : undefined}
       alt={alt}
       loading="lazy"

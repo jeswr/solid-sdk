@@ -65,6 +65,7 @@ import { goneFrom, lookAtNote, useLiveNote } from "../state/use-live-note";
 import { useNoteDraft } from "../state/use-note-draft";
 import { ChecklistActions } from "./checklist-actions";
 import { ColourPicker, ConfirmDialog, LabelChips, LabelPicker } from "./controls";
+import { useNoteDrawing } from "./drawing";
 import { LinkPopover } from "./link-popover";
 import { NoteDocsActions } from "./note-docs-actions";
 import { NoteItemSuggestions } from "./note-item-suggestions";
@@ -224,6 +225,12 @@ export function NoteDialog({ note }: { note: StoredNote }) {
     [note.url],
   );
   useFoundWord(editor, () => cameFrom?.(), announce);
+  const addPicture = async (file: File) => {
+    const added = await store.uploadImage(file);
+    sharePictureOnceSaved(note.url, added, session);
+    return added;
+  };
+  const drawing = useNoteDrawing(editor, !readOnly, session.fetch, addPicture);
   const chooseImage = (file: File, transfer?: RichImageTransfer) => {
     if (readOnly || image) return false;
     const error = (transfer?.images.map((item) => item.file) ?? [file])
@@ -593,11 +600,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
             className="notes-image-upload"
             file={image.file}
             transfer={image.transfer}
-            uploadFile={async (file) => {
-              const added = await store.uploadImage(file);
-              sharePictureOnceSaved(note.url, added, session);
-              return added;
-            }}
+            uploadFile={addPicture}
             close={() => setImage(undefined)}
           />
         )}
@@ -608,6 +611,8 @@ export function NoteDialog({ note }: { note: StoredNote }) {
             onImage={() => chooseFiles(imageInput.current, { maxBytes: 20 * 1024 * 1024 })}
             onCamera={() => cameraInput.current?.click()}
             onImageAlt={() => setImage({ file: null })}
+            onDraw={drawing.draw}
+            onChangeDrawing={drawing.change}
             onLink={() => setLinkOpen(true)}
           />
         )}
@@ -880,6 +885,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
           session={session}
         />
       )}
+      {drawing.dialog}
       {sharing && (
         <ShareNote
           note={sharing}
