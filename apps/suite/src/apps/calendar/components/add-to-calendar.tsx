@@ -63,11 +63,14 @@ export async function downloadCalendar(entries: readonly CalendarEntry[], name: 
 export function AddToCalendar({
   session,
   entries,
+  openAt,
   label = "Add to calendar",
   disabled = false,
 }: {
   session: PodSession;
   entries: CalendarEntry[];
+  /** The occurrence being viewed. The saved entry still starts on the series' first day. */
+  openAt?: Date | undefined;
   label?: string;
   disabled?: boolean;
 }): ReactNode {
@@ -216,7 +219,7 @@ export function AddToCalendar({
             {state.result.entries.length > 0 && (
               <div className="cal-add-actions">
                 <Button asChild>
-                  <Link href={addedHref(state.result.entries)}>Open in Calendar</Link>
+                  <Link href={addedHref(state.result.entries, openAt)}>Open in Calendar</Link>
                 </Button>
                 {state.result.entries.some((entry) => entry.outcome === "added") && (
                   <Button type="button" variant="ghost" onClick={() => void undo(state.result)}>

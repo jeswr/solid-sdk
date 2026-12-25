@@ -9,7 +9,7 @@ import {
 import { beforeEach, expect, it, vi } from "vitest";
 import { expandEvent, importICal } from "../../src/apps/calendar/lib/model";
 import { entriesICal, entryEvent } from "../../src/apps/calendar/state/add-to-calendar";
-import { calendarEntry } from "../../src/apps/events/lib/calendar";
+import { calendarDate, calendarEntry } from "../../src/apps/events/lib/calendar";
 import {
   planOf,
   readReceipt,
@@ -52,6 +52,23 @@ const read = () => readReceipt(me, event.url);
 const key = receiptKey(me, event.url);
 beforeEach(() => localStorage.clear());
 
+it("links to an active occurrence and never names an exception as the one to open", () => {
+  const dates = eventDates(event, { skipped: true });
+  expect(calendarDate(event)).toBeUndefined();
+  expect(calendarDate(event, dates[2])).toEqual(dates[2]?.start);
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(now);
+    expect(calendarDate(event, dates[1])).toEqual(dates[0]?.start);
+    vi.setSystemTime(new Date("2028-01-01"));
+    expect(calendarDate(event, dates[1])).toEqual(dates[4]?.start);
+    expect(
+      calendarDate({ ...event, skippedDates: dates.map(({ day }) => dayDate(day)) }, dates[1]),
+    ).toBeUndefined();
+  } finally {
+    vi.useRealTimers();
+  }
+});
 it("adds one series to Calendar and exports one calendar file in the event's zone", () => {
   const entry = calendarEntry(event);
   expect(entryEvent(entry)).toMatchObject({

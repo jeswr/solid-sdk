@@ -6,11 +6,13 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { calendarIO } from "../../src/apps/calendar/lib/model";
 import {
   addEntries,
+  addedHref,
   findAdded,
   isEntryDocument,
   lastCalendarKey,
 } from "../../src/apps/calendar/state/add-to-calendar";
 import { discoverCalendars } from "../../src/apps/calendar/state/repository";
+import { loadSelection } from "../../src/apps/calendar/state/selection";
 import type { CalendarInfo } from "../../src/apps/calendar/state/view";
 import { calendarEntry } from "../../src/apps/events/lib/calendar";
 import { EventsController } from "../../src/apps/events/state/controller";
@@ -218,6 +220,30 @@ it("updates a single calendar document for changes to just the rule, its zone or
   expect(await findAdded(session, calendars, calendarEntry(once).source)).toEqual(found);
   expect((await entry()).said.recurrence).toBeUndefined();
   expect((await entry()).said.timeZone).toBeUndefined();
+});
+it("opens the picked meeting from Add to calendar while storing the whole series", async () => {
+  const live = await save(
+    data({
+      repeats: "FREQ=MONTHLY;BYDAY=1FR;COUNT=6",
+      timeZone: "Europe/London",
+      skippedDates: [dayDate("2027-02-05")],
+    }),
+    nobody,
+  );
+  const { entries } = await addEntries(session, calendars, undefined, [calendarEntry(live)]);
+  expect(entries).toMatchObject([{ outcome: "unchanged", start: live.startDate }]);
+  const pick = new Date("2027-05-07T18:00:00.600Z");
+  const url = new URL(addedHref(entries, pick), "https://suite.example");
+  expect(url.searchParams.get("d")).toBe("2027-05-07");
+  const result = await loadSelection(
+    session,
+    calendars,
+    url.searchParams.get("event") as string,
+    url.searchParams.get("at"),
+    "Europe/London",
+  );
+  expect(result?.data.start).toEqual(new Date("2027-05-07T18:00:00Z"));
+  expect((await entry()).said.start).toEqual(live.startDate);
 });
 it("preserves a calendar-only recurrence edit on update and asks before removal", async () => {
   const live = await save(

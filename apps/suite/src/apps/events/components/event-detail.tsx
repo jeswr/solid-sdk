@@ -63,7 +63,7 @@ import {
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { AddToCalendar } from "@/apps/calendar/components/add-to-calendar";
 import { dateLocale } from "@/lib/dates";
-import { calendarEntry } from "../lib/calendar";
+import { calendarDate, calendarEntry } from "../lib/calendar";
 import { count, moment, nameList } from "../lib/format";
 import { guestListText } from "../lib/guest-list-text";
 import { dateOn, planChange, planOf } from "../lib/invitations";
@@ -487,7 +487,13 @@ export function OrganiserDetail({
                 Edit
               </Button>
             )}
-            {live && <AddToCalendar session={session} entries={[calendarEntry(event)]} />}
+            {live && (
+              <AddToCalendar
+                session={session}
+                entries={[calendarEntry(event)]}
+                openAt={calendarDate(event, picked)}
+              />
+            )}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button variant="outline" disabled={busy} aria-label="More actions">

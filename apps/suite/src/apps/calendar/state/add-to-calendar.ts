@@ -49,6 +49,9 @@ export function usualCalendar(
   return calendars.find(({ url }) => url === last) ?? calendars[0];
 }
 
+// Both the file and the link to an occurrence use whole seconds.
+const whole = (date: Date) => new Date(Math.floor(+date / 1000) * 1000);
+
 /** The calendar event for an entry. The model's end is exclusive and must follow the start. */
 export function entryEvent(entry: CalendarEntry): CalendarEvent {
   const text = (value: string | undefined) => value?.trim() || undefined;
@@ -66,8 +69,6 @@ export function entryEvent(entry: CalendarEntry): CalendarEvent {
       end: addDays(last < entry.start ? entry.start : last, 1),
     };
   }
-  // Calendar files hold whole seconds.
-  const whole = (date: Date) => new Date(Math.floor(+date / 1000) * 1000);
   const start = whole(entry.start);
   const end =
     typeof entry.end === "string"
@@ -271,11 +272,17 @@ export function resultMessage({ entries }: AddResult): string {
   return `${things ? `${things}updated` : "Updated"} in ${titles}`;
 }
 
-/** The earliest entry, opened in the week it starts. */
-export function addedHref(entries: readonly AddedEntry[]): string {
+/** Open one series at the picked occurrence, otherwise the earliest entry in its first week. */
+export function addedHref(entries: readonly AddedEntry[], openAt?: Date): string {
   const [first] = [...entries].sort((a, b) => (dateKey(a.start) < dateKey(b.start) ? -1 : 1));
   if (!first) return "/calendar";
-  return `/calendar/week?${new URLSearchParams({ d: dateKey(first.start), event: encodeRef(first.url) })}`;
+  const at = openAt && entries.length === 1 ? whole(openAt) : undefined;
+  const params = new URLSearchParams({
+    d: dateKey(at ?? first.start),
+    event: encodeRef(first.url),
+  });
+  if (at) params.set("at", at.toISOString());
+  return `/calendar/week?${params}`;
 }
 
 export function entriesICal(entries: readonly CalendarEntry[], now = new Date()): string {

@@ -18,7 +18,7 @@ import { OpenWithAccount } from "@/components/open-with-account";
 import { isDemoAddress } from "@/lib/demo-pod/constants";
 import { useDisplayNames } from "@/lib/profile/use-display-names";
 import type { PodSession } from "@/lib/session/pod-session";
-import { calendarEntry } from "../lib/calendar";
+import { calendarDate, calendarEntry } from "../lib/calendar";
 import { hostOf } from "../lib/format";
 import {
   type Answers,
@@ -233,7 +233,7 @@ function ReadyInvitation({
         }
         actions={
           session ? (
-            <AddToCalendar session={session} entries={[entry]} />
+            <AddToCalendar session={session} entries={[entry]} openAt={calendarDate(event, date)} />
           ) : (
             <Button
               variant="outline"
