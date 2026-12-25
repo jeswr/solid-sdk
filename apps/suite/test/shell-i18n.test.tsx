@@ -56,6 +56,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
 it("switches immediately, persists via account preferences and sets html language/direction", () => {
@@ -85,6 +86,17 @@ it("negotiates browser languages, handles languagechange and restores automatic 
   expect(document.documentElement.lang).toBe("es");
   fireEvent.change(screen.getByRole("combobox", { name: "Idioma" }), { target: { value: "" } });
   expect(document.documentElement.lang).toBe("de");
+});
+it("speaks of the device, not a browser, in the phone app", () => {
+  const automatic = () =>
+    screen.getByRole("combobox", { name: "Language" }).querySelector('option[value=""]')
+      ?.textContent;
+  const web = render(<Harness />);
+  expect(automatic()).toBe("Follow browser language");
+  web.unmount();
+  vi.stubEnv("NEXT_PUBLIC_SUITE_TARGET", "native");
+  render(<Harness />);
+  expect(automatic()).toBe("Follow device language");
 });
 it("isolates account choices and follows browser language while signed out", () => {
   localStorage.setItem(preferencesKey("first"), JSON.stringify({ locale: "ar" }));

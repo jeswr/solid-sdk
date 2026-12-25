@@ -172,6 +172,7 @@ export const fr = {
       "Les menus et les noms des applications sont traduits. Une grande partie du texte des applications est encore en anglais. Les dates et les heures suivent votre langue.",
     partlyTranslated: "traduction partielle",
     automatic: "Suivre la langue du navigateur",
+    automaticDevice: "Suivre la langue de l'appareil",
     saved: "Enregistré",
     visitOnly: "Les modifications sont conservées pour cette visite seulement",
     legacyReview: "Vérifier votre plan d’héritage",

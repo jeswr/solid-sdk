@@ -168,6 +168,7 @@ export const en = {
       "Menus and app names are translated. Much of the text inside apps is still in English. Dates and times follow your language.",
     partlyTranslated: "partly translated",
     automatic: "Follow browser language",
+    automaticDevice: "Follow device language",
     saved: "Saved",
     visitOnly: "Changes are saved for this visit only",
     legacyReview: "Review your legacy plan",

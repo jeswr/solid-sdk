@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
   AlertDialog,
@@ -26,6 +27,8 @@ import { useOptionalAccounts } from "../session/accounts-context";
 import { usePreferences } from "./preferences";
 
 export function OfflineSettings() {
+  // The phone app has no tabs to close; elsewhere another one may still be writing copies.
+  const native = process.env.NEXT_PUBLIC_SUITE_TARGET === "native";
   const offline = usePreferences("offline");
   const [size, setSize] = useState("Calculating…");
   const [message, setMessage] = useState("");
@@ -40,17 +43,17 @@ export function OfflineSettings() {
   const estimate = useCallback(async () => {
     try {
       if (!navigator.storage?.estimate) {
-        setSize("Cache size isn't available in this browser.");
+        setSize("The size of saved copies isn't available on this device.");
         return;
       }
       const result = await navigator.storage.estimate();
       setSize(
         result.usage === undefined
-          ? "Cache size isn't available in this browser."
-          : `${formatBytes(result.usage)} saved in this browser`,
+          ? "The size of saved copies isn't available on this device."
+          : `${formatBytes(result.usage)} saved on this device`,
       );
     } catch {
-      setSize("Couldn't calculate cache size.");
+      setSize("Couldn't work out the size of saved copies.");
     }
   }, []);
   useEffect(() => {
@@ -79,7 +82,7 @@ export function OfflineSettings() {
       <section aria-labelledby="saved-copies">
         <h2 id="saved-copies">Saved copies</h2>
         <p role="status">{size}</p>
-        <p>Browser storage usage includes saved copies and other local app data.</p>
+        <p>This includes saved copies and the apps' other data on this device.</p>
         <AlertDialog
           open={open}
           onOpenChange={(next) => {
@@ -104,8 +107,8 @@ export function OfflineSettings() {
             <AlertDialogTitle>Clear saved copies?</AlertDialogTitle>
             <AlertDialogDescription>
               Other saved copies on this device will be removed. Your original files stay in your
-              storage. Pinned Drive copies also stay on this device. Close other Solid Suite tabs
-              before continuing.
+              storage. Pinned Drive copies also stay on this device.
+              {!native && " Close other Solid Suite tabs before continuing."}
               {kept && ` ${kept}`}
             </AlertDialogDescription>
             <AlertDialogFooter>
@@ -129,7 +132,9 @@ export function OfflineSettings() {
                     await estimate();
                   } catch {
                     setError(
-                      "Couldn't clear all saved copies. Close other Solid Suite tabs and try again.",
+                      native
+                        ? "Couldn't clear all saved copies. Close the app and try again."
+                        : "Couldn't clear all saved copies. Close other Solid Suite tabs and try again.",
                     );
                   } finally {
                     setClearing(false);

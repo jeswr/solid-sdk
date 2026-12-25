@@ -172,6 +172,7 @@ export const de = {
       "Menüs und App-Namen sind übersetzt. Viele Texte in den Apps sind noch auf Englisch. Datum und Uhrzeit richten sich nach deiner Sprache.",
     partlyTranslated: "teilweise übersetzt",
     automatic: "Browsersprache verwenden",
+    automaticDevice: "Gerätesprache verwenden",
     saved: "Gespeichert",
     visitOnly: "Änderungen werden nur für diesen Besuch gespeichert",
     legacyReview: "Nachlassplan prüfen",

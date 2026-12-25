@@ -222,7 +222,13 @@ export function LanguageSelect(props: {
       value={language.value}
       onChange={(event) => language.choose(event.target.value as Choice)}
     >
-      <option value="">{t("settings.automatic")}</option>
+      <option value="">
+        {t(
+          process.env.NEXT_PUBLIC_SUITE_TARGET === "native"
+            ? "settings.automaticDevice"
+            : "settings.automatic",
+        )}
+      </option>
       {locales.map((locale) => (
         <option key={locale} value={locale} lang={locale}>
           {/* Named and described in the language itself, so its readers understand the note. */}
