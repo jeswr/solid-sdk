@@ -287,10 +287,17 @@ const answer = async (event: Invitation, response: RsvpData["response"]) => {
   writeReceipt(
     DEMO_WEBID,
     event.url,
-    { event: event.url, displayName: "Alice", guestKey: "k", response, repliedAt: new Date() },
+    {
+      event: event.url,
+      displayName: "Alice",
+      guestKey: "k",
+      response,
+      additionalGuests: 0,
+      repliedAt: new Date(),
+    },
     event,
   );
-  await invitedCalendar(session).answered(event);
+  await invitedCalendar(session).answered(event, response);
 };
 const offered = () => readReceipt(DEMO_WEBID, invitation().url)?.offered;
 
@@ -355,4 +362,44 @@ it("keeps what the calendar last got when a change of it fails, so the next open
   refuse = () => undefined;
   await invitedCalendar(session).opened(moved);
   expect(await entries()).toEqual([[calendars[0]?.title, "Late supper"]]);
+});
+it("ends with the last answer when somebody changes their mind quickly, or after a failure", async () => {
+  await answer(invitation(), RSVP_RESPONSE.yes);
+  await Promise.all([
+    answer(invitation(), RSVP_RESPONSE.no),
+    answer(invitation({ name: "Late supper" }), RSVP_RESPONSE.yes),
+  ]);
+  expect(await entries()).toEqual([[calendars[0]?.title, "Late supper"]]);
+  refuse = (method, url) => (method === "DELETE" && url.includes("/calendar") ? 503 : undefined);
+  await answer(invitation({ name: "Late supper" }), RSVP_RESPONSE.no);
+  expect(warning).toHaveBeenCalled();
+  refuse = () => undefined;
+  await answer(invitation({ name: "Late supper" }), RSVP_RESPONSE.yes);
+  press(warning);
+  await invitedCalendar(session).answered(invitation({ name: "Late supper" }), RSVP_RESPONSE.maybe);
+  expect(await entries()).toHaveLength(1);
+});
+it("finishes an answer that was cut off, and puts back an event the host called off and on again", async () => {
+  refuse = (method, url) => (method === "PUT" && url.includes("/calendar") ? 503 : undefined);
+  await answer(invitation(), RSVP_RESPONSE.yes);
+  refuse = () => undefined;
+  // As after a reload: nothing is remembered but what the device kept.
+  const later = invitedCalendar({ ...session });
+  await later.opened(invitation());
+  expect(await entries()).toHaveLength(1);
+  await later.opened(invitation({ eventStatus: EVENT_STATUS.cancelled }));
+  expect(await entries()).toEqual([]);
+  await later.opened(invitation());
+  expect(await entries()).toHaveLength(1);
+});
+it("takes the host's details, and claims no change of the person's, when it can't know of one", async () => {
+  await answer(invitation(), RSVP_RESPONSE.yes);
+  localStorage.removeItem(receiptKey(DEMO_WEBID, invitation().url));
+  const moved = invitation({ startDate: new Date("2027-01-01T20:00:00Z") });
+  await answer(moved, RSVP_RESPONSE.no);
+  expect(info.mock.lastCall?.[0]).toBe(
+    "'Launch drinks' is still in your calendar, with other details than the event has.",
+  );
+  await answer(moved, RSVP_RESPONSE.yes);
+  expect((await entry()).said.start).toEqual(moved.startDate);
 });

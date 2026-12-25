@@ -135,9 +135,11 @@ export function RsvpPanel({
             };
             void send().then(
               (result) => {
-                if (!live.current) return;
+                // The host has the reply even when the person has left the page meanwhile.
+                const left = !live.current;
+                if (left && !result) return;
                 if (result) confirmed.current = response;
-                if (generation !== revision.current) return;
+                if (!left && generation !== revision.current) return;
                 if (!result) {
                   settle();
                   toast.warning(

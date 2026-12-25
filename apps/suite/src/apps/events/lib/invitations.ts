@@ -244,6 +244,8 @@ export interface Receipt {
   plan?: Plan;
   /** What the person's calendar last got of the event. */
   offered?: CalendarEntry;
+  /** The calendar has yet to hear of the answer, or the host called off what they had accepted. */
+  due?: boolean;
 }
 export function readReceipt(webId: string | undefined, url: string): Receipt | undefined {
   try {
@@ -263,6 +265,7 @@ export function readReceipt(webId: string | undefined, url: string): Receipt | u
         : {}),
       ...parsePlan(value.plan),
       ...parseOffered(value.offered),
+      ...(value.due === true && { due: true }),
     };
   } catch {
     return undefined;
@@ -306,7 +309,7 @@ export function writeReceipt(
     const offered = readReceipt(webId, url)?.offered;
     localStorage.setItem(
       receiptKey(webId, url),
-      JSON.stringify({ ...reply, plan: planOf(event), offered }),
+      JSON.stringify({ ...reply, plan: planOf(event), offered, due: true }),
     );
   } catch {
     /* The reply is already with the host. */
@@ -316,7 +319,10 @@ export function writeReceipt(
 export function writeOffered(webId: string, url: string, offered: CalendarEntry | undefined): void {
   try {
     const kept = JSON.parse(localStorage.getItem(receiptKey(webId, url)) ?? "null");
-    if (kept) localStorage.setItem(receiptKey(webId, url), JSON.stringify({ ...kept, offered }));
+    if (!kept) return;
+    // Taken out after a yes, it was the host who called it off: it returns if the event does.
+    const due = !offered && kept.response !== RSVP_RESPONSE.no;
+    localStorage.setItem(receiptKey(webId, url), JSON.stringify({ ...kept, offered, due }));
   } catch {
     /* A later change then finds no earlier version, and leaves the entry as it is. */
   }

@@ -258,7 +258,7 @@ function ReadyInvitation({
           onReply={(reply) => {
             replies.add(reply);
             setReceipt(readReceipt(session?.webId, event.url));
-            void calendar?.answered(latest.current);
+            void calendar?.answered(latest.current, reply.response);
             onReplied?.(event);
           }}
         />
