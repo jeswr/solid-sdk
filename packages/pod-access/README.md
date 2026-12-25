@@ -208,8 +208,9 @@ Treat false or rejection as a refusal.
 
 One verification, or one confirmation, reads each policy once, although the document and its folder
 usually share most of them. Every write has a verification of its own before it and a confirmation
-of its own after it, and a verification starts reading afresh after each folder it makes. An existing
-document's own policy is read first, so the shared ones are read last, closest to the write.
+of its own after it, and a verification starts reading afresh after each folder it makes. On WAC an
+existing document's own policy is read first, so the shared ones are read last, closest to the write;
+on ACP the policies of every folder above are asked for together with it.
 
 **Many documents side by side.** Each document is checked before and after its own write, however
 many are under way. But when sharing opens in the middle, every write already sent lands in a place

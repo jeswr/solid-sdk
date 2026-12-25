@@ -90,11 +90,13 @@ test("unreachable pod shows an accessible error and Retry recovers the list", as
   await expect(page.getByRole("status", { name: "Loading contacts" })).toBeHidden();
   await expect(error.getByRole("heading", { name: "Can't reach your storage" })).toBeVisible();
   await expect(retry).toBeVisible();
-  await page.evaluate(() => {
+  // Contacts also loads by itself once the device says it is online, which can take Retry away
+  // before a key reaches it. So the button is pressed in the same step, before anything is said.
+  await retry.evaluate((button: HTMLButtonElement) => {
     Object.defineProperty(navigator, "onLine", { configurable: true, get: () => true });
+    button.click();
     window.dispatchEvent(new Event("online"));
   });
-  await retry.press("Enter");
   await expect(contactCount(page)).toHaveText("40 contacts");
   await expect(error).toBeHidden();
   await expect(contactRow(page, "Ada Fern")).toBeVisible();

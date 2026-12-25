@@ -309,7 +309,7 @@ function destinationChecks(
     try {
       signal?.throwIfAborted();
       // A stored document may have its own policy even in an owner-only container. It is looked at
-      // first, so that the policies which cover them both are read last, just before the write.
+      // first, so that on WAC the policies which cover them both are read last, just before the write.
       const folder = new URL(".", url).href;
       const reached = await ensureContainer(storage, folder, created, at, guard);
       const stored = reached && (await exists(storage, url, "resource", at));

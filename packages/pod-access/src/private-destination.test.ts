@@ -1343,7 +1343,9 @@ describe("owner-only destination checks: access that changes during a write", ()
         const read = one.events.slice(put, opens).filter((event) => event.startsWith("GET "));
         const own = model === "wac" ? ".acl" : ".acr";
         const known = one.events.slice(put, opens);
-        expect(read.length > 0 || known.includes(`HEAD ${opened}${own}`)).toBe(true);
+        expect(read.length).toBeGreaterThan(0);
+        // Only a document that wasn't there has rules of its own that nobody had to read.
+        if (existing || opened !== target) expect(known).toContain(`GET ${opened}${own}`);
       }
     }
     // The loop reached all of them. Rules under the name of a document that isn't there yet are
