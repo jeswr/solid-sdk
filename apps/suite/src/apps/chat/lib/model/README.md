@@ -234,3 +234,16 @@ newest message by somebody else that they have read, `as:published` when they ha
 folder's owner counts as the actor. A time in the future is read as now, and `saveSeen` moves the
 time forward only, under If-Match (once more on a 412). No lister of messages, files or previews
 reads the file. Rooms without member folders and SolidOS chats have no receipts.
+
+## Typing
+
+`members/<key>/typing.ttl`, in the member's own folder of a v2 room, only while they write a new
+message: `<#it> a as:Create; as:actor <member>; as:target <room index#it>; as:startTime;
+as:endTime`. It is a note that a message is being made, never what is in it. `as:endTime` is 14
+seconds ahead; the note is written again every 8 seconds and deleted when the message is sent, the
+field is emptied or left, or nothing was typed for 6 seconds. Only the owner of the folder writes
+it, so it is written without a condition. A reader who sees `as:endTime` change counts 14 seconds
+from then by their own clock, as two clocks seldom agree; the first note read of somebody is
+believed only when it ends within the next minute. Switched off (`typing: false` in the settings),
+nothing is written and nothing of others is read. Rooms with more than 32 others, rooms without
+member folders, SolidOS chats, threads and demo pods have none.

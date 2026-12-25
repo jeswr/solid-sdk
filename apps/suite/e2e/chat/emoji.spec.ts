@@ -43,6 +43,78 @@ test("an emoji is found by typing, chosen from the keyboard and offered first ne
   await expect(button).toBeFocused();
 });
 
+test("a colon and the start of a name suggest emoji, chosen without leaving the line", async ({
+  page,
+}) => {
+  await createRoom(page, "Emoji names");
+  const composer = page.getByRole("textbox", { name: "Message", exact: true });
+  const list = page.getByRole("listbox", { name: "Emoji", exact: true });
+  const marked = list.getByRole("option", { selected: true });
+  await composer.pressSequentially("See you at 10:30 ");
+  await expect(list).toBeHidden();
+  await composer.pressSequentially(":smi");
+  await expect(marked).toContainText(":smile:");
+  await expect(composer).toBeFocused();
+  // All of it is on screen, above the line being written.
+  await expect(list).toBeInViewport({ ratio: 1 });
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await composer.press("ArrowDown");
+  await expect(marked).toContainText(":smiley:");
+  await composer.press("Enter");
+  await expect(list).toBeHidden();
+  await expect(composer).toHaveValue("See you at 10:30 😃 ");
+  // Enter chose the emoji and sent nothing.
+  await expect(page.getByRole("article")).toHaveCount(0);
+  // Any emoji, not only those with a short name.
+  await composer.pressSequentially(":tractor");
+  await expect(marked).toContainText("🚜");
+  await composer.press("Tab");
+  await expect(composer).toHaveValue("See you at 10:30 😃 🚜 ");
+  await expect(composer).toBeFocused();
+  await composer.pressSequentially(":piz");
+  await list.getByRole("option", { name: /pizza/ }).click();
+  await expect(composer).toHaveValue("See you at 10:30 😃 🚜 🍕 ");
+  await expect(composer).toBeFocused();
+  await page.locator(".chat-room").getByRole("button", { name: "Send message" }).click();
+  await expect(page.getByRole("article")).toContainText("See you at 10:30 😃 🚜 🍕");
+});
+
+test("Escape closes the suggestions and nothing else, in an edit and in a thread", async ({
+  page,
+}) => {
+  await createRoom(page, "Emoji escape");
+  const message = await send(page, "Plant the beans");
+  const list = page.getByRole("listbox", { name: "Emoji", exact: true });
+  await message.hover();
+  await message.getByRole("button", { name: "Message actions", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
+  const edit = page.getByRole("textbox", { name: "Edit message", exact: true });
+  await expect(edit).toHaveValue("Plant the beans");
+  await edit.press("End");
+  await edit.pressSequentially(" :smi");
+  await expect(list).toBeVisible();
+  await edit.press("Escape");
+  await expect(list).toBeHidden();
+  await expect(edit).toHaveValue("Plant the beans :smi");
+  await edit.press("Escape");
+  await expect(edit).toBeHidden();
+
+  await message.hover();
+  await message.getByRole("button", { name: "Message actions", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Reply in thread", exact: true }).click();
+  const thread = page.getByRole("complementary", { name: "Thread" });
+  const reply = thread.getByRole("textbox", { name: "Reply", exact: true });
+  await reply.pressSequentially("Done :tad");
+  await expect(list).toBeInViewport({ ratio: 1 });
+  await reply.press("Escape");
+  await expect(list).toBeHidden();
+  await expect(thread).toBeVisible();
+  for (let letter = 0; letter < 4; letter++) await reply.press("Backspace");
+  await reply.pressSequentially(":tad");
+  await reply.press("Enter");
+  await expect(reply).toHaveValue("Done 🎉 ");
+});
+
 test("any emoji can be a reaction, from the plus beside the quick ones", async ({ page }) => {
   await createRoom(page, "Reactions");
   const message = await send(page, "We got the allotment");

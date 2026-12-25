@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ChatClient, type Message, type Room } from "../src/apps/chat/lib/client";
 import { DocumentMarks, TELL_AGAIN_MS } from "../src/apps/chat/lib/client/marks";
-import { dayUrl, NS, roomIndex, seenUrl, solidOsDay } from "../src/apps/chat/lib/model";
+import { dayUrl, NS, roomIndex, seenUrl, solidOsDay, typingUrl } from "../src/apps/chat/lib/model";
 import {
   LIST_LOOK_DOCUMENTS,
   LIST_LOOK_MS,
@@ -213,9 +213,11 @@ function watched(people: string[], { wrote = [] as string[], at = Date.now(), ol
   const looks: { at: number; people: readonly string[] | undefined; days: readonly Date[] }[] = [];
   let receipts = 0;
   let requests = 0;
+  const typing: { at: number; people: readonly string[]; now: boolean }[] = [];
   const state = {
     news: false as boolean | Error,
     pending: 0,
+    typing: false,
     messages: wrote.map((author, index) => ({
       author,
       published: new Date(at + index).toISOString(),
@@ -248,6 +250,12 @@ function watched(people: string[], { wrote = [] as string[], at = Date.now(), ol
         requests += state.pending;
       },
     },
+    typing: {
+      refresh: async (_: string, asked: readonly string[], now: boolean) => {
+        typing.push({ at: Date.now() - start, people: asked, now });
+        return state.typing;
+      },
+    },
   } as unknown as ChatClient;
   const changed = vi.fn();
   const begin = (feed?: Parameters<typeof watchRoom>[0]["feed"]): RoomWatch => {
@@ -260,7 +268,7 @@ function watched(people: string[], { wrote = [] as string[], at = Date.now(), ol
     await vi.advanceTimersByTimeAsync(ms);
     return requests - before;
   };
-  return { url, looks, state, changed, begin, spent, receipts: () => receipts };
+  return { url, looks, state, changed, begin, spent, typing, receipts: () => receipts };
 }
 /** The time between looks, over the next `count` of them. */
 const gaps = (looks: { at: number }[]) =>
@@ -377,6 +385,21 @@ it("asks for receipts beside the messages, less often the more people it waits f
   expect(room.receipts()).toBeLessThanOrEqual(7);
 });
 
+it("asks whether the last to write are typing, and looks quickly while one is", async () => {
+  vi.useFakeTimers();
+  const room = watched([BOB, CAROL], { wrote: [CAROL, BOB] });
+  room.begin();
+  await vi.advanceTimersByTimeAsync(20 * MINUTE);
+  expect(room.typing).toHaveLength(room.looks.length);
+  expect(room.typing[0]).toMatchObject({ people: [BOB, CAROL], now: false });
+  // Quiet for long: the next look finds it, and then they come as in a conversation.
+  room.state.typing = true;
+  await vi.advanceTimersByTimeAsync(ROOM_POLL_MS + QUICK_LOOK_MS);
+  room.looks.length = 0;
+  await vi.advanceTimersByTimeAsync(10 * QUICK_LOOK_MS);
+  expect(room.looks.length).toBeGreaterThanOrEqual(9);
+});
+
 it("subscribes to those who wrote last, and looks as soon as the pod says something", async () => {
   vi.useFakeTimers();
   const room = watched([BOB, CAROL], { wrote: [CAROL, BOB] });
@@ -393,7 +416,7 @@ it("subscribes to those who wrote last, and looks as soon as the pod says someth
   expect(feed.mock.calls[0]?.[0]).toEqual(
     [1, 2]
       .map((index) => `${room.url}members/${index}/`)
-      .flatMap((folder) => [dayUrl(folder, today), seenUrl(folder)])
+      .flatMap((folder) => [dayUrl(folder, today), seenUrl(folder), typingUrl(folder)])
       .sort(),
   );
   room.looks.length = 0;
@@ -403,6 +426,8 @@ it("subscribes to those who wrote last, and looks as soon as the pod says someth
   tell();
   await vi.advanceTimersByTimeAsync(0);
   expect(room.looks).toHaveLength(2);
+  // It may be somebody's typing, so that is looked at whenever it was last.
+  expect(room.typing.at(-1)?.now).toBe(true);
   // Tomorrow's messages are in other documents.
   await vi.advanceTimersByTimeAsync(DAY);
   expect(feed).toHaveBeenCalledTimes(2);

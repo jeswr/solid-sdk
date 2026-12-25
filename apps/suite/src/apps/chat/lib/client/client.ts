@@ -72,6 +72,7 @@ import {
   saveStarred,
   sendMessage,
   sharesReceipts,
+  sharesTyping,
   solidOsDay,
   strongEtag,
   unreact,
@@ -123,6 +124,7 @@ import {
 } from "./remote";
 import { deliverReport, type Report } from "./report";
 import { findSolidOsChats } from "./solidos";
+import { Typing } from "./typing";
 
 export interface Room {
   url: string;
@@ -384,6 +386,8 @@ export class ChatClient {
   readonly preferences: PreferencesStore;
   /** How far each person has read, where the room and their settings let that be known. */
   readonly receipts: Receipts;
+  /** Who is writing just now, where the room and their settings let that be known. */
+  readonly typing: Typing;
   /** What the conversation on screen, and the list of conversations, last read (see `news`). */
   private readonly marks = { room: new DocumentMarks(), list: new DocumentMarks() };
   /** When something was last said in each room, for looking at the busiest first. */
@@ -487,6 +491,18 @@ export class ChatClient {
       blockedPeople: async () =>
         new AddressSet((await this.blockedPeople()).people.map((person) => person.webId)),
       newestRead: (url, at) => this.newestRead(url, at),
+    });
+    this.typing = new Typing({
+      webId,
+      knownRoom: (url) => this.knownRoom(url),
+      reach: (url, requests) => this.at(url, { requests }),
+      // Nobody else is in a demo pod, and each write there has all of Chat read again.
+      sharing: () => {
+        const settings = this.preferences.snapshot()?.settings;
+        return settings && mode !== "demo" && sharesTyping(settings);
+      },
+      isBlocked: (person) => this.blocked.has(person),
+      withBlocked: (room) => this.receipts.withBlocked(room),
     });
     if (displayName) this.resolvedNames.set(webId, displayName);
   }

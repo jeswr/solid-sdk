@@ -77,7 +77,10 @@ export function nextTyping(
 ): TypingMark {
   if (end === undefined) return { end, until: 0 };
   if (known) return known.end === end ? known : { end, until: now + TYPING_FOR_MS };
-  return { end, until: end > now && end <= now + MAX_AHEAD_MS ? Math.min(end, now + TYPING_FOR_MS) : 0 };
+  return {
+    end,
+    until: end > now && end <= now + MAX_AHEAD_MS ? Math.min(end, now + TYPING_FOR_MS) : 0,
+  };
 }
 /** One member's note. None, or one that can't be used, is undefined; no proper answer rejects. */
 export async function loadTyping(

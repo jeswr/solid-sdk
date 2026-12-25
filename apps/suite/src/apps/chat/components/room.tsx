@@ -65,6 +65,7 @@ import {
 import { readPastDay, usePastMessages } from "../state/past-messages";
 import { unreachable } from "../state/remembered";
 import { useSeen } from "../state/seen";
+import { useTyping } from "../state/typing";
 import { useConversationTitle } from "../state/unread-title";
 import { AddPeopleDialog } from "./add-people";
 import { useArrival } from "./arrival";
@@ -81,6 +82,7 @@ import { UnblockButton } from "./safety";
 import { starredHref } from "./starred";
 import { ThreadPane } from "./thread";
 import { Timeline } from "./timeline";
+import { TypingNow } from "./typing";
 import { AccessCheck } from "./who-else";
 
 const MESSAGE_ACTIONS = '[aria-label="Message actions"]';
@@ -286,6 +288,7 @@ export function RoomView({
   useRoomUpdates(url, messages.data?.messages);
   const send = useSend(url);
   const seen = useSeen(room.data, messages.data?.messages);
+  const typing = useTyping(url, messages.data?.messages);
   const actions = useChatActions();
   const composer = useRef<() => void>(null);
   const [editing, setEditing] = useState<Message>();
@@ -824,24 +827,28 @@ export function RoomView({
           <UnblockButton webId={blockedPartner} name={personLabel(blockedPartner)} />
         </div>
       ) : (
-        <Composer
-          url={url}
-          room={data}
-          focus={composer}
-          send={sendHere}
-          attach={attach}
-          detach={detach}
-          editing={editing}
-          onEdit={setEditing}
-          lastOwn={canRewrite ? lastOwn : undefined}
-          disabledReason={
-            !member
-              ? "You aren't a member of this room. Ask its creator for posting access."
-              : unread
-                ? "Messages couldn't be loaded. Retry to send a message."
-                : undefined
-          }
-        />
+        <>
+          {!past && <TypingNow people={typing.people} />}
+          <Composer
+            url={url}
+            room={data}
+            focus={composer}
+            send={sendHere}
+            onTyping={typing.onTyping}
+            attach={attach}
+            detach={detach}
+            editing={editing}
+            onEdit={setEditing}
+            lastOwn={canRewrite ? lastOwn : undefined}
+            disabledReason={
+              !member
+                ? "You aren't a member of this room. Ask its creator for posting access."
+                : unread
+                  ? "Messages couldn't be loaded. Retry to send a message."
+                  : undefined
+            }
+          />
+        </>
       )}
       <AlertDialog
         open={!!deleting}

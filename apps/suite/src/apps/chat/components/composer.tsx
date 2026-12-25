@@ -46,6 +46,7 @@ export function Composer({
   detach,
   room,
   focus,
+  onTyping,
 }: {
   url: string;
   send: (text: string) => void;
@@ -65,6 +66,8 @@ export function Composer({
   room?: Room | undefined;
   /** Given a function that moves to the end of the message field. */
   focus?: Ref<() => void> | undefined;
+  /** The person wrote something in a new message, or has nothing in it any more. */
+  onTyping?: ((writing: boolean) => void) | undefined;
 }) {
   const { local } = useChat();
   const needsConnection = useNeedsConnection();
@@ -77,7 +80,10 @@ export function Composer({
   // Attached files are part of the draft (and so survive leaving the room), but are shown as
   // files below the words rather than as addresses among them.
   const { text: draft, files } = splitAttachments(whole, url);
-  const setDraft = (text: string) => setWhole(joinAttachments(text, files));
+  const setDraft = (text: string) => {
+    setWhole(joinAttachments(text, files));
+    if (!editing) onTyping?.(!!text.trim());
+  };
   const [saving, setSaving] = useState(false);
   const [said, setSaid] = useState("");
   const keep = useKeepUploaded();
@@ -254,6 +260,7 @@ export function Composer({
     } else {
       send(content);
       setWhole("");
+      onTyping?.(false);
       uploaded.current.clear();
       field.current?.focus();
     }

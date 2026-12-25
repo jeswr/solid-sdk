@@ -1,0 +1,62 @@
+/* AUTHORED-BY Claude Opus 5.6 */
+/* Takes no room of its own: it lies just above the message field. */
+.chat-typing {
+  position: relative;
+  z-index: 1;
+  flex-shrink: 0;
+  height: 0;
+}
+.chat-typing > p {
+  position: absolute;
+  inset-block-end: var(--space-1);
+  inset-inline-start: var(--space-4);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: calc(100% - 2 * var(--space-4));
+  margin: 0;
+  padding: 2px var(--space-3);
+  border-radius: var(--radius-full);
+  background: var(--surface-2);
+  color: var(--foreground-muted);
+  font-size: var(--text-xs);
+  line-height: var(--lh-sm);
+  pointer-events: none;
+}
+.chat-typing-who {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-typing-dots {
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: 3px;
+}
+.chat-typing-dots > span {
+  width: 5px;
+  height: 5px;
+  border-radius: var(--radius-full);
+  background: currentcolor;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .chat-typing-dots > span {
+    animation: chat-typing 1.2s ease-in-out infinite;
+  }
+  .chat-typing-dots > span:nth-child(2) {
+    animation-delay: 0.15s;
+  }
+  .chat-typing-dots > span:nth-child(3) {
+    animation-delay: 0.3s;
+  }
+}
+@keyframes chat-typing {
+  0%,
+  60%,
+  100% {
+    opacity: 0.4;
+  }
+  30% {
+    opacity: 1;
+  }
+}

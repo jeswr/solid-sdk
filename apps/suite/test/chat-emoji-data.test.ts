@@ -4,6 +4,7 @@ import { applyTone, emojiGroups, SKIN_TONES, searchEmoji } from "../src/apps/cha
 import { isReactionEmoji } from "../src/apps/chat/lib/model";
 import {
   EMOJI_SHORTCODES,
+  emojiQuery,
   isEmoji,
   largeEmoji,
   suggestShortcodes,
@@ -51,6 +52,38 @@ it("suggests names being typed: those that start so, shortest first, then a late
   // One line for an emoji with two names.
   const thumbs = suggestShortcodes("t", 100).filter(({ emoji }) => emoji === "👍");
   expect(thumbs).toHaveLength(1);
+});
+
+it.each([
+  [":sm", "sm"],
+  ["So glad :smi", "smi"],
+  ["one\n:+1", "+1"],
+  ["(:heart_e", "heart_e"],
+  [":100", "100"],
+])("takes %j as a name being typed", (text, query) => {
+  const from = text.lastIndexOf(":");
+  expect(emojiQuery(text, text.length)).toEqual({ from, to: text.length, query });
+  // What follows the caret stays out of it.
+  expect(emojiQuery(`${text} later`, text.length)?.query).toBe(query);
+});
+it.each([
+  ":s",
+  ":)",
+  ":D",
+  ":-)",
+  "10:30",
+  "at 10:300",
+  "https://alice.example",
+  "note:smile",
+  ":smile:",
+  ": smile",
+  "",
+])("takes %j for what it is, not a name being typed", (text) => {
+  expect(emojiQuery(text, text.length)).toBeUndefined();
+});
+it("suggests nothing with the caret inside a word", () => {
+  expect(emojiQuery(":smile", 4)).toBeUndefined();
+  expect(emojiQuery(":smile:", 6)).toBeUndefined();
 });
 
 it("has a real emoji behind every name", () => {

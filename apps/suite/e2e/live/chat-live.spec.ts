@@ -86,3 +86,71 @@ test("two people talk without reloading, and each sees when the other has read i
     await Promise.all(people.map(({ close }) => close()));
   }
 });
+
+test("each sees when the other is typing, and not once that is switched off", async ({
+  browser,
+}) => {
+  test.setTimeout(240_000);
+  const people: SignedIn[] = [];
+  try {
+    for (const name of ["Alice", "Bob"]) people.push(await signedIn(browser, name));
+    const [alice, bob] = people as [SignedIn, SignedIn];
+    const page = await alice.context.newPage();
+    await page.goto("/chat/new");
+    const form = page.getByRole("dialog");
+    await form.getByRole("button", { name: /^Make it a room/ }).click();
+    await form.getByLabel("Room name").fill("Typing");
+    await form.getByRole("combobox").fill(bob.person.webId);
+    await form.getByRole("button", { name: "Add person" }).click();
+    await form.getByRole("button", { name: "Create room" }).click();
+    await page.getByRole("button", { name: "Open conversation" }).click();
+    await page.waitForURL(/\/chat\/r\//);
+    await say(page, "Alice: tea or coffee?");
+    await settled(page);
+    const theirs = await bob.context.newPage();
+    await theirs.goto(page.url());
+    await theirs.getByRole("button", { name: "Open with your account", exact: true }).click();
+    await theirs.getByRole("button", { name: "Join room" }).click();
+    const field = theirs.getByRole("textbox", { name: "Message", exact: true });
+    await expect(field).toBeVisible();
+    await say(theirs, "Bob: let me think");
+    await expect(log(page)).toContainText("let me think", { timeout: SOON });
+
+    // Longer than one note lasts: it is written again while he goes on.
+    const typing = page.getByText(/ is typing…$/);
+    const sentence = "Coffee please, if there is any left";
+    const started = field.pressSequentially(sentence, { delay: 550 });
+    await expect(typing).toBeVisible({ timeout: SOON });
+    await page.waitForTimeout(8_000);
+    await expect(typing).toBeVisible();
+    await started;
+    await sendMessage(theirs, field);
+    await expect(log(page)).toContainText(sentence, { timeout: SOON });
+    await expect(typing).toBeHidden({ timeout: SOON });
+    // His own page never says it of himself.
+    await expect(theirs.getByText(/ is typing…$/)).toHaveCount(0);
+    // Stopping without sending ends it too.
+    await field.pressSequentially("Or", { delay: 100 });
+    await expect(typing).toBeVisible({ timeout: SOON });
+    await expect(typing).toBeHidden({ timeout: 15_000 });
+
+    if (PHONE) await theirs.getByRole("link", { name: "Back to conversations" }).click();
+    await theirs.getByRole("button", { name: "Chat settings", exact: true }).click();
+    const shows = theirs.getByRole("switch", { name: "Show when I'm typing", exact: true });
+    await shows.click();
+    await expect(shows).not.toBeChecked();
+    await theirs.keyboard.press("Escape");
+    if (PHONE) await theirs.goBack();
+    const notes: string[] = [];
+    theirs.on("request", (request) => {
+      if (request.url().endsWith("/typing.ttl")) notes.push(request.method());
+    });
+    await field.pressSequentially(" tea instead", { delay: 300 });
+    await expect(field).toHaveValue("Or tea instead");
+    await theirs.waitForTimeout(4_000);
+    expect(notes).toEqual([]);
+    await expect(typing).toHaveCount(0);
+  } finally {
+    await Promise.all(people.map(({ close }) => close()));
+  }
+});

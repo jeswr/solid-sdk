@@ -102,9 +102,7 @@ function scoped(fetch: typeof globalThis.fetch, base: string) {
     fetch(input, { ...init, cache: "no-store" });
   return createPodScopedFetch(base, { fetch: refuseRedirects(fresh), maxRedirects: 0 });
 }
-function conditions(
-  condition: WriteCondition | typeof WHATEVER_IS_THERE,
-): Record<string, string> {
+function conditions(condition: WriteCondition | typeof WHATEVER_IS_THERE): Record<string, string> {
   if (condition === WHATEVER_IS_THERE) return {};
   if ("ifMatch" in condition) return { "if-match": strongEtag(condition.ifMatch) };
   if (condition.ifNoneMatch !== "*") throw new ChatModelError("invalid-input");
@@ -220,7 +218,10 @@ export async function loadMemberChat(
 export async function deleteChat(
   fetch: typeof globalThis.fetch,
   base: string,
-  { url, etag }: Pick<ChatDocument, "url" | "etag"> | { url: string; etag: typeof WHATEVER_IS_THERE },
+  {
+    url,
+    etag,
+  }: Pick<ChatDocument, "url" | "etag"> | { url: string; etag: typeof WHATEVER_IS_THERE },
 ): Promise<void> {
   const target = assertWithinPodScope(roomContainer(base), url);
   const response = await scoped(fetch, base)(target, {

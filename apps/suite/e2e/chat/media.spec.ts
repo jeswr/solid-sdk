@@ -76,6 +76,62 @@ test("a voice message is recorded, sent at once and played back with its length"
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
 });
 
+test("what was said can be heard before it is sent, and added to", async ({ page }) => {
+  await createRoom(page, "Heard first");
+  await page.getByRole("button", { name: "Record a voice message", exact: true }).click();
+  await expect(page.getByRole("timer", { name: "Recorded" })).toHaveText("0:02", {
+    timeout: 10_000,
+  });
+  await page.getByRole("button", { name: "Pause recording", exact: true }).click();
+  const recording = page.getByRole("group", { name: "Your recording", exact: true });
+  await expect(recording).toBeVisible();
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await recording.getByRole("button", { name: "Play your recording", exact: true }).click();
+  const place = recording.getByRole("slider", { name: "Position in your recording", exact: true });
+  await expect.poll(async () => Number(await place.inputValue())).toBeGreaterThan(0.5);
+  // To the end, and it is ready to be heard again.
+  await expect(
+    recording.getByRole("button", { name: "Play your recording", exact: true }),
+  ).toBeVisible({ timeout: 10_000 });
+  await expect.poll(async () => Number(await place.inputValue())).toBe(0);
+  await place.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(place).toHaveAttribute("aria-valuetext", /^1 second of /);
+  await recording.getByRole("button", { name: "Play your recording", exact: true }).click();
+  await expect.poll(async () => Number(await place.inputValue())).toBeGreaterThan(1.2);
+
+  await page.getByRole("button", { name: "Continue recording", exact: true }).click();
+  await expect(recording).toBeHidden();
+  await expect(page.getByRole("timer", { name: "Recorded" })).toHaveText(/^0:0[4-9]$/, {
+    timeout: 10_000,
+  });
+  await page.getByRole("button", { name: "Send voice message", exact: true }).click();
+  const note = page.getByRole("article").getByRole("group", { name: "Voice message" });
+  await note.getByRole("button", { name: "Play Voice message", exact: true }).click();
+  // Both parts are in it.
+  await expect(note).toContainText(/\/ 0:(?:0[4-9]|1\d)/);
+});
+
+test("the bar of a paused recording fits the smallest phone", async ({ page }) => {
+  await createRoom(page, "Small");
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.getByRole("button", { name: "Record a voice message", exact: true }).click();
+  await expect(page.getByRole("timer", { name: "Recorded" })).toHaveText("0:01");
+  await page.getByRole("button", { name: "Pause recording", exact: true }).click();
+  for (const name of [
+    "Cancel voice message",
+    "Play your recording",
+    "Continue recording",
+    "Send voice message",
+  ])
+    await expect(page.getByRole("button", { name, exact: true })).toBeInViewport({ ratio: 1 });
+  const slider = await page
+    .getByRole("slider", { name: "Position in your recording" })
+    .boundingBox();
+  expect(slider?.width).toBeGreaterThan(48);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
 test("a recording that is cancelled is never sent, and typing goes on", async ({ page }) => {
   await createRoom(page, "Second thoughts");
   await page.getByRole("button", { name: "Record a voice message", exact: true }).click();

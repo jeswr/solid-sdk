@@ -15,8 +15,9 @@
  * | longer | every 10 s | every 10 s |
  *
  * Whether one's newest message was seen is asked beside that, every 2 s for each person still to
- * see it. In a direct conversation this comes to at most 72 requests a minute while talking and 18
- * when idle. "Everyone" slows down so that it never takes more than 120 a minute.
+ * see it. Whether the last three to write are typing is asked with a look, at most every 3 s. In a
+ * direct conversation this comes to at most 90 requests a minute while talking and 24 when idle.
+ * "Everyone" slows down so that it never takes more than 120 a minute.
  *
  * Where the account's own pod offers notifications at an address inside the pod, the people who
  * wrote last are also subscribed to, which makes it immediate. The suite sends the account nowhere
@@ -25,7 +26,7 @@
  */
 import { isWithinPodScope } from "@jeswr/guarded-fetch";
 import type { ChatClient, Message } from "../lib/client";
-import { dayUrl, seenUrl } from "../lib/model";
+import { dayUrl, seenUrl, typingUrl } from "../lib/model";
 
 /** How often the conversations are read again while Chat is on screen, on a pod on a server. */
 export const LIST_POLL_MS = 60_000;
@@ -81,7 +82,7 @@ export function watchRoom({
   changed,
   feed,
 }: {
-  client: Pick<ChatClient, "webId" | "knownRoom" | "news" | "receipts">;
+  client: Pick<ChatClient, "webId" | "knownRoom" | "news" | "receipts" | "typing">;
   url: string;
   /** The messages on screen. */
   shown: () => readonly Message[] | undefined;
@@ -98,6 +99,8 @@ export function watchRoom({
   let stirred = Date.now();
   let everyoneAt = Date.now();
   let receiptsAt = 0;
+  /** The pod said that something changed, which may be somebody's typing. */
+  let told = false;
   let fed = { key: "[]", end: () => {} };
 
   /** The others in the room, those who wrote last first; undefined where all write in one place. */
@@ -127,12 +130,16 @@ export function watchRoom({
     const today = new Date();
     const documents = (client.knownRoom(url)?.memberContainers ?? [])
       .filter(({ owner }) => talkers()?.includes(owner))
-      .flatMap((folder) => [dayUrl(folder.url, today), seenUrl(folder.url)])
+      .flatMap((folder) => [dayUrl(folder.url, today), seenUrl(folder.url), typingUrl(folder.url)])
       .sort();
     const key = JSON.stringify(documents);
     if (key === fed.key) return;
     fed.end();
-    fed = { key, end: documents.length ? feed(documents, soon) : () => {} };
+    const changed = () => {
+      told = true;
+      soon();
+    };
+    fed = { key, end: documents.length ? feed(documents, changed) : () => {} };
   };
   const look = async () => {
     if (looking) {
@@ -167,6 +174,11 @@ export function watchRoom({
         receiptsAt = now;
         void client.receipts.refresh(url);
       }
+      void client.typing.refresh(url, talkers() ?? [], told).then((someone) => {
+        // What they are writing is about to come.
+        if (someone) stir();
+      });
+      told = false;
       const found = await client.news(url, {
         days: all ? days : days.slice(0, 1),
         ...(people && { people }),
@@ -191,6 +203,11 @@ export function watchRoom({
     clearTimeout(timer);
     void look();
   };
+  const stir = () => {
+    const before = wait();
+    stirred = Date.now();
+    if (!looking && before > wait() && !failures) plan();
+  };
   const stopReturn = onReturn(() => {
     failures = 0;
     stirred = Date.now();
@@ -198,11 +215,7 @@ export function watchRoom({
   });
   plan();
   return {
-    stir() {
-      const before = wait();
-      stirred = Date.now();
-      if (!looking && before > wait() && !failures) plan();
-    },
+    stir,
     stop() {
       controller.abort();
       clearTimeout(timer);

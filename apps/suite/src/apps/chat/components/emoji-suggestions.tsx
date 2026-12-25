@@ -115,7 +115,6 @@ export function EmojiSuggestions({
             tabIndex={-1}
             aria-selected={at === index}
             // The field keeps the focus, and with it a phone keeps its keyboard.
-            onPointerDown={(event) => event.preventDefault()}
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => choose(item)}
           >
