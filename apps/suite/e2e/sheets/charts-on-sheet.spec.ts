@@ -115,6 +115,21 @@ test("a chart downloads as a picture", async ({ page }) => {
   expect((await downloaded).suggestedFilename()).toBe("Rent.png");
 });
 
+// A chart could leave the spreadsheet only as a file.
+test("a chart is copied as a picture, for a document or a message", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await budget(page);
+  await page.getByRole("button", { name: "Options for Rent" }).click();
+  await page.getByRole("menuitem", { name: "Copy as picture" }).click();
+  await expect(page.getByText("Chart copied.", { exact: false })).toBeVisible();
+  const size = await page.evaluate(async () => {
+    const [item] = await navigator.clipboard.read();
+    const picture = await createImageBitmap((await item?.getType("image/png")) as Blob);
+    return [picture.width, picture.height > 300];
+  });
+  expect(size).toEqual([960, true]);
+});
+
 test("a chart scrolls with the cells, by the wheel over either", async ({ page }) => {
   const chart = await budget(page);
   const first = await box(chart);
@@ -158,5 +173,18 @@ test.describe("on a touch screen", () => {
     expect(await selected()).toBe(before);
     await page.touchscreen.tap(x, y);
     await expect.poll(selected).not.toBe(before);
+  });
+
+  // A second tap only chose the cell again, so whoever typed next lost what was in it.
+  test("two taps open a cell with its text, to add to it", async ({ page }) => {
+    await budget(page);
+    const canvas = await grid(page).boundingBox();
+    if (!canvas) throw new Error("No cells");
+    // In A2, under the letters and the first row.
+    for (let tap = 0; tap < 2; tap++)
+      await page.touchscreen.tap(canvas.x + 80, canvas.y + 20 + 1.5 * 24);
+    await page.keyboard.type("uary");
+    await page.keyboard.press("Enter");
+    await expect.poll(() => cells(page)).toContain("January,800");
   });
 });

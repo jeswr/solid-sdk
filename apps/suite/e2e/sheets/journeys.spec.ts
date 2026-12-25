@@ -9,7 +9,6 @@ const grid = (page: Page) =>
   page.locator('[data-testid="univer-container"] canvas[id^="univer-sheet-main-canvas"]').first();
 const csv = (page: Page) =>
   page.evaluate(() => window.__sheetsEngine?.exportCsv().trim().replaceAll("\r\n", "|"));
-const _sidebar = (page: Page) => page.locator('[data-u-comp="sidebar"][aria-expanded="true"]');
 
 /** Where a cell is on the screen: its middle and its bottom right corner. */
 async function at(page: Page, cell: string) {

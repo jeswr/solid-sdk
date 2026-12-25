@@ -171,15 +171,27 @@ export function ChartLayer({
     before.current.push({ id, sheetId, place: from });
     onPlace(id, place);
   };
-  const picture = async (spec: ChartSpec, box: HTMLElement) => {
-    const chart = box.querySelector<SVGSVGElement>(".sht-chart-svg");
-    if (!chart) return;
+  const draw = async (spec: ChartSpec) => {
+    const chart = boxOf(view, spec.id).querySelector<SVGSVGElement>(".sht-chart-svg");
+    if (!chart) throw new Error("No chart");
+    const { legend } = chartModel(spec, chartSourceValues(snapshot, spec).values);
+    return chartPicture(chart, { title: spec.title, legend });
+  };
+  const download = async (spec: ChartSpec) => {
     try {
-      const { legend } = chartModel(spec, chartSourceValues(snapshot, spec).values);
-      const blob = await chartPicture(chart, { title: spec.title, legend });
-      await saveBlob(blob, `${(spec.title || "Chart").replace(/[\\/]/g, "-")}.png`, "image/png");
+      const name = (spec.title || "Chart").replace(/[\\/]/g, "-");
+      await saveBlob(await draw(spec), `${name}.png`, "image/png");
     } catch {
       toast.error("Couldn't download this chart. Try again.");
+    }
+  };
+  const copy = async (spec: ChartSpec) => {
+    try {
+      // Safari allows this only straight after the press, so it is given the drawing to wait for.
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": draw(spec) })]);
+      toast.success("Chart copied. Paste it in a document, presentation or message.");
+    } catch {
+      toast.error("Your browser didn't let Sheets copy this chart. Download it as a picture.");
     }
   };
   const press = (
@@ -343,7 +355,10 @@ export function ChartLayer({
                   {!readOnly && (
                     <DropdownMenuItem onSelect={() => onEdit(spec)}>Edit chart</DropdownMenuItem>
                   )}
-                  <DropdownMenuItem onSelect={() => void picture(spec, boxOf(view, spec.id))}>
+                  <DropdownMenuItem onSelect={() => void copy(spec)}>
+                    Copy as picture
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => void download(spec)}>
                     Download as picture
                   </DropdownMenuItem>
                   {!readOnly && (

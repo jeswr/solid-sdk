@@ -9,6 +9,7 @@ import {
 } from "../../../packages/suite-ui/node_modules/@testing-library/react";
 import { SheetsList } from "../src/apps/sheets/components/sheets-list";
 import type { WorkbookSummary } from "../src/apps/sheets/lib/contract";
+import { SheetStorageError } from "../src/apps/sheets/lib/model";
 import { shownList } from "../src/apps/sheets/lib/shown-list";
 
 const state = vi.hoisted(() => ({
@@ -139,6 +140,16 @@ it("recovers a failed list load with Retry", async () => {
   await screen.findByRole("link", { name: /^Budget/ });
   expect(screen.queryByRole("alert")).toBeNull();
   expect(state.list).toHaveBeenCalledTimes(2);
+});
+
+// It said "Can't reach your storage", which had answered.
+it("says so when the storage refuses to list them", async () => {
+  state.list.mockRejectedValueOnce(new SheetStorageError(403, null));
+  render(<SheetsList />);
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("You don't have access");
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await screen.findByRole("link", { name: /^Budget/ });
 });
 
 it("shows the first-run action for an empty list and explains offline access", async () => {

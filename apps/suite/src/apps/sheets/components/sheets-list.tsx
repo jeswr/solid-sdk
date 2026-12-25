@@ -32,6 +32,7 @@ import { formatAge } from "../lib/age";
 import type { WorkbookSummary } from "../lib/contract";
 import { loadEngine } from "../lib/engine";
 import { shownList } from "../lib/shown-list";
+import { hasStatus } from "../lib/workbook/resources";
 import { useWorkbookService } from "../state/service";
 import { OpenedFromOthers } from "./opened-shared";
 import { copyRow, downloadRow } from "./row-actions";
@@ -93,7 +94,7 @@ export function SheetsList() {
   const router = useRouter();
   const account = `${service.webId} ${service.root}`;
   const [rows, setRows] = useState(() => shownList.get(account));
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<{ refused: boolean }>();
   const [attempt, setAttempt] = useState(0);
   const [dialog, setDialog] = useState<{
     kind: "rename" | "share";
@@ -111,13 +112,13 @@ export function SheetsList() {
   // biome-ignore lint/correctness/useExhaustiveDependencies: attempt refreshes after mutations or retries
   useEffect(() => {
     let live = true;
-    setFailed(false);
+    setFailed(undefined);
     void service.list().then(
       (items) => {
         shownList.set(account, items);
         if (live) setRows(items);
       },
-      () => live && setFailed(true),
+      (error: unknown) => live && setFailed({ refused: hasStatus(error, 403) }),
     );
     return () => {
       live = false;
@@ -177,7 +178,15 @@ export function SheetsList() {
             onRetry={refresh}
             offline={offline}
             backLink={false}
-            message="Couldn't load your spreadsheets. Try again when your pod is available."
+            {...(failed.refused
+              ? {
+                  category: "forbidden" as const,
+                  message:
+                    "Your storage says that this account can't read its spreadsheets. If you just changed who has access, try again.",
+                }
+              : {
+                  message: "Couldn't load your spreadsheets. Try again when your pod is available.",
+                })}
           />
         ) : !rows ? (
           <div className="sht-skeleton" role="status" aria-label="Loading spreadsheets">
