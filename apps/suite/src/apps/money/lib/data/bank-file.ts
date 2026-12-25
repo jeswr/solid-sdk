@@ -359,7 +359,8 @@ export async function readBankFile(
     const [before] = earlier;
     // A mixed card statement may have more payments than purchases. Check the labels
     // beside the minus signs, even when the payee column just names the other bank.
-    const amountColumn = mapping.options.columns.amount;
+    const { columns: found }: CsvOptions = mapping.options;
+    const amountColumn = found.amount;
     const negatives = mapping.rows
       .slice(mapping.options.hasHeader ? 1 : 0)
       .filter((row) => typeof amountColumn === "number" && hasSigns([row[amountColumn] as string]));
@@ -375,7 +376,6 @@ export async function readBankFile(
         typeof column === "string" ? headers.indexOf(column) : column;
       const amount = at(options.columns.amount ?? -1);
       const saved = options.columns.marker;
-      const { columns: found }: CsvOptions = mapping.options;
       const beside = saved ?? (tells ? found.marker : undefined);
       // What was said of a file with one word doesn't hold for one that has the other as well.
       const newWord =
