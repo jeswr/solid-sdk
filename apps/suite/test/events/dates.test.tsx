@@ -36,6 +36,12 @@ vi.mock("@jeswr/suite-ui", async (original) => {
   return {
     ...(await original<typeof import("@jeswr/suite-ui")>()),
     toast: notices,
+    Dialog: dialog,
+    DialogContent: box,
+    DialogHeader: box,
+    DialogFooter: box,
+    DialogTitle: box,
+    DialogDescription: box,
     AlertDialog: dialog,
     AlertDialogContent: box,
     AlertDialogHeader: box,
@@ -55,6 +61,8 @@ vi.mock("@/shell/app-frame", () => ({
   AppHeading: ({ children }: { children: ReactNode }) => h("h1", null, children),
 }));
 vi.mock("@/apps/calendar/components/add-to-calendar", () => ({ AddToCalendar: () => null }));
+const ownPanel = vi.hoisted(() => vi.fn((_props: { onReply(reply: Reply): void }) => null));
+vi.mock("../../src/apps/events/components/rsvp-panel", () => ({ RsvpPanel: ownPanel }));
 const email = vi.hoisted(() => vi.fn());
 const tell = vi.hoisted(() => vi.fn());
 vi.mock("../../src/apps/events/components/send-invitations", async (original) => ({
@@ -288,6 +296,39 @@ const opened = async (about?: Invitation) => {
   return view;
 };
 const going = (host: ParentNode) => host.querySelector(".ev-tally dd")?.textContent;
+
+it("offers the host the picked date for their own reply", async () => {
+  organise();
+  const { host } = await opened();
+  await click(radio(host, "2027-01-14"));
+  expect(host.querySelector(".ev-head time")?.getAttribute("datetime")).toBe(
+    "2027-01-14T19:00:00.000Z",
+  );
+  await press(host, "Add yourself");
+  expect(ownPanel.mock.lastCall?.[0]).toMatchObject({ event, day: "2027-01-14", own: true });
+});
+
+it("does not let the host's late reply close the guest editor or another reply", async () => {
+  organise();
+  const { host } = await opened({ ...event, visibility: "invitees" });
+  const ownReply = async () => {
+    await press(host, "Add yourself");
+    expect(dialog(host).textContent).toContain("Your own reply");
+    return ownPanel.mock.lastCall?.[0].onReply;
+  };
+  const first = await ownReply();
+  await press(host, "Invite people");
+  expect(dialog(host).textContent).not.toContain("Your own reply");
+  await act(() => first?.(reply("Host", { agent: ME })));
+  expect(dialog(host)).not.toBeNull();
+  const second = await ownReply();
+  await press(host, "Invite people");
+  const third = await ownReply();
+  await act(() => second?.(reply("Host", { agent: ME })));
+  expect(dialog(host)?.textContent).toContain("Your own reply");
+  await act(() => third?.(reply("Host", { agent: ME })));
+  expect(dialog(host)).toBeNull();
+});
 
 it("shows the host the replies for the date picked, and copies that date's guest list", async () => {
   vi.mocked(eventDates).mockClear();

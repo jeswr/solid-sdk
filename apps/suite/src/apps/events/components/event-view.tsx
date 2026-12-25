@@ -1,10 +1,13 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 "use client";
 import {
   currentDate,
   EVENT_STATUS,
+  type EventDate,
   type Invitation,
   isEventPicture,
+  onDate,
   validateHttpUrl,
 } from "@jeswr/solid-events";
 import { Badge, Button } from "@jeswr/suite-ui";
@@ -37,12 +40,15 @@ function coverOf(event: Invitation): string | undefined {
 /** The top of an event for its organiser and its guests alike: what, when, where and actions. */
 export function EventHeader({
   event,
+  picked,
   own = false,
   host,
   actions,
   focus = false,
 }: {
   event: Invitation;
+  /** Show this occurrence while the status and repetition still refer to the whole event. */
+  picked?: EventDate | undefined;
   /** The organiser's own event, whose cover image they chose. */
   own?: boolean;
   host?: ReactNode;
@@ -59,8 +65,7 @@ export function EventHeader({
   // A picture kept in the event came with it: showing it asks nobody for anything.
   const shown = own || showImage || !!image?.startsWith("data:");
   const status = statusOf(event);
-  // One that repeats shows the date that is on or comes next.
-  const date = currentDate(event);
+  const date = picked ? onDate(event, picked) : currentDate(event);
   const repeats = repeatText(event);
   return (
     <header className="ev-head">
@@ -87,7 +92,11 @@ export function EventHeader({
             {repeats ? (
               <span>
                 <time dateTime={date.startDate.toISOString()}>{period(date)}</time>
-                <span className="ev-repeats">{repeats}</span>
+                {picked?.skipped && " · Called off"}
+                <span className="ev-repeats">
+                  {repeats}
+                  {!own && ". Pick a date to see it and reply."}
+                </span>
               </span>
             ) : (
               <time dateTime={date.startDate.toISOString()}>{period(date)}</time>

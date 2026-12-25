@@ -254,6 +254,15 @@ it("compares as far ahead as both can be seen", () => {
   // Ends long after the last one that is compared.
   expect(change({ repeats: "FREQ=DAILY;COUNT=300" }, daily)).toBeUndefined();
 });
+it("reports dates explicitly called off or restored beyond the first hundred", () => {
+  const daily = { repeats: "FREQ=DAILY" };
+  const day = "2027-09-30";
+  const off = { ...daily, skippedDates: [dayDate(day)] };
+  expect(change(off, daily)?.title).toBe(`${named(day)} is called off.`);
+  expect(change(daily, off)?.title).toBe(`${named(day)} is on again.`);
+  expect(change(off, daily, "2027-02-01")).toBeUndefined();
+  expect(change(off, off)).toBeUndefined();
+});
 it("tells somebody who answered one date about that one only", () => {
   const off = { ...event, skippedDates: [dayDate("2027-01-21")] };
   expect(change(off, {}, "2027-01-14")).toBeUndefined();
@@ -362,6 +371,82 @@ const submit = (host: HTMLElement) =>
 const store = (response: RsvpData["response"], day?: string) =>
   keepAnswer(undefined, reply(response, day), event);
 
+const noteOf = (host: HTMLElement) => host.querySelector("textarea") as HTMLTextAreaElement;
+const typeNote = (host: HTMLElement, value: string) =>
+  act(() => {
+    const field = noteOf(host);
+    Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set?.call(
+      field,
+      value,
+    );
+    field.dispatchEvent(new window.Event("input", { bubbles: true }));
+  });
+it("keeps unsent notes and choices separate as the guest moves between dates", async () => {
+  store(yes);
+  store(no, "2027-01-28");
+  const panel = (day: string) => h(RsvpPanel, { event, day, fetch: web, onReply: vi.fn() });
+  const view = await mount(panel("2027-01-21"));
+  await click(radio(view.host, "one"));
+  await press(view.host, "Maybe");
+  await typeNote(view.host, "I need to check my train");
+  await view.render(panel("2027-01-28"));
+  expect(noteOf(view.host).value).toBe("");
+  expect(text(view)).toContain("You replied: Can't go");
+  await typeNote(view.host, "I will be away");
+  await view.render(panel("2027-01-21"));
+  expect(noteOf(view.host).value).toBe("I need to check my train");
+  expect(radio(view.host, "one").checked).toBe(true);
+  expect(view.host.querySelector("[aria-pressed=true]")?.textContent).toBe("Maybe");
+  await view.render(panel("2027-01-28"));
+  expect(noteOf(view.host).value).toBe("I will be away");
+  expect(posted).toEqual([]);
+});
+it("does not claim a pending answer, or overwrite what the guest typed while waiting", async () => {
+  const pending = deferred<Response>();
+  const fetch = vi.fn(() => pending.promise);
+  const onReply = vi.fn();
+  store(yes);
+  const panel = (day: string) => h(RsvpPanel, { event, day, fetch, onReply });
+  const view = await mount(panel("2027-01-21"));
+  await click(radio(view.host, "one"));
+  await press(view.host, "Maybe");
+  await typeNote(view.host, "First");
+  await submit(view.host);
+  expect(text(view)).toContain("Sending…");
+  expect(text(view)).toContain("You replied: Going");
+  expect(text(view)).not.toContain("You replied: Maybe");
+  await typeNote(view.host, "I missed the train");
+  await view.render(panel("2027-01-28"));
+  await act(async () =>
+    pending.resolve(
+      new Response(null, { status: 201, headers: { location: `${event.url}/../rsvps/b.ttl` } }),
+    ),
+  );
+  await vi.waitFor(() => expect(onReply).toHaveBeenCalled());
+  expect(onReply.mock.lastCall?.[0].comment).toBe("First");
+  await view.render(panel("2027-01-21"));
+  expect(text(view)).toContain("You replied: Maybe");
+  expect(noteOf(view.host).value).toBe("I missed the train");
+});
+it("keeps a failed first reply available to retry after a date switch", async () => {
+  const pending = deferred<Response>();
+  const fetch = vi.fn(() => pending.promise);
+  localStorage.setItem(receiptKey(undefined, event.url), JSON.stringify({ displayName: "Tavi" }));
+  const panel = (day: string) => h(RsvpPanel, { event, day, fetch, onReply: vi.fn() });
+  const view = await mount(panel("2027-01-21"));
+  await click(radio(view.host, "one"));
+  await typeNote(view.host, "Almond allergy");
+  await submit(view.host);
+  expect(text(view)).not.toContain("You replied");
+  await view.render(panel("2027-01-28"));
+  await act(async () => pending.resolve(new Response(null, { status: 403 })));
+  await vi.waitFor(() => expect(notices.error).toHaveBeenCalled());
+  await view.render(panel("2027-01-21"));
+  expect(text(view)).toContain("Send reply");
+  expect(radio(view.host, "one").checked).toBe(true);
+  expect(noteOf(view.host).value).toBe("Almond allergy");
+});
+
 it("answers for every date, or only for the picked one", async () => {
   const onReply = vi.fn<(reply: Reply) => void>();
   localStorage.setItem(
@@ -467,6 +552,7 @@ it("shows a guest how it repeats, and one date at a time", async () => {
   store(yes);
   const view = await mount(h(GuestInvitation, { url: event.url, session: undefined }));
   await vi.waitFor(() => expect(text(view)).toContain("Bo"));
+  expect(view.host.querySelector(".ev-head .ev-repeats")?.textContent).toContain("Every week on");
   expect(text(view)).toMatch(/Every week on \w+, 6 dates in all\. Pick a date/);
   expect(text(view)).toContain(`Who's coming on ${named("2027-01-14")}`);
   expect(text(view)).not.toContain("Cleo");
@@ -478,6 +564,9 @@ it("shows a guest how it repeats, and one date at a time", async () => {
     `${named("2027-01-28")} is called off.Update your reply if your answer is different now.`,
   );
   await click(radio(view.host, "2027-01-21"));
+  expect(view.host.querySelector(".ev-head time")?.getAttribute("datetime")).toBe(
+    "2027-01-21T19:00:00.000Z",
+  );
   expect(text(view)).toContain("Cleo");
   expect(text(view)).not.toContain("Bo");
   expect(text(view)).toContain(`Only ${named("2027-01-21")}`);

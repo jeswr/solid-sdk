@@ -145,7 +145,10 @@ export function OrganiserDetail({
   const [invitees, setInvitees] = useState<InviteeData[]>();
   const [listFailed, setListFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const [open, setOpen] = useState<"guests" | "self">();
+  // Each reply dialog has its own identity. A late submission belongs to the one it came from.
+  const [open, setOpen] = useState<"guests" | { day: string | undefined }>();
+  const self = open === "guests" ? undefined : open;
+  const closeSelf = () => setOpen((current) => (current === self ? undefined : current));
   // The form keeps the version it opened with, whatever is read meanwhile.
   const [editing, setEditing] = useState<{
     event: Invitation;
@@ -468,6 +471,7 @@ export function OrganiserDetail({
       {back}
       <EventHeader
         event={event}
+        picked={picked?.skipped ? undefined : picked}
         own
         focus={focus}
         actions={
@@ -752,7 +756,12 @@ export function OrganiserDetail({
               }
               actions={
                 live && (
-                  <Button variant="ghost" size="sm" disabled={busy} onClick={() => setOpen("self")}>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => setOpen({ day: picked?.day })}
+                  >
                     Add yourself
                   </Button>
                 )
@@ -895,7 +904,7 @@ export function OrganiserDetail({
           onClose={() => setOpen(undefined)}
         />
       )}
-      <Dialog open={open === "self"} onOpenChange={(value) => !value && setOpen(undefined)}>
+      <Dialog open={!!self} onOpenChange={(value) => !value && closeSelf()}>
         <DialogContent className="ev-dialog">
           <DialogHeader>
             <DialogTitle>Your own reply</DialogTitle>
@@ -905,12 +914,13 @@ export function OrganiserDetail({
           </DialogHeader>
           <RsvpPanel
             event={event}
+            day={self?.day}
             fetch={fetch}
             session={session}
             own
             onReply={(reply) => {
               replies.add(reply);
-              setOpen(undefined);
+              closeSelf();
             }}
           />
         </DialogContent>

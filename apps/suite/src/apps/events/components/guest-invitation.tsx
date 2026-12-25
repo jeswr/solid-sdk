@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 "use client";
 import {
   EVENT_STATUS,
@@ -24,15 +25,14 @@ import { hostOf } from "../lib/format";
 import {
   type Answers,
   changeSince,
-  currentDay,
   dateOn,
   dayText,
+  firstDate,
   inOrganisersPod,
   onlyOn,
   readAnswers,
 } from "../lib/invitations";
 import { calendarFileName } from "../lib/links";
-import { repeatText } from "../lib/repeat-text";
 import { useSeenList } from "../state/guest-list";
 import { useReplies } from "../state/replies";
 import { invitationFetch } from "../state/transport";
@@ -206,13 +206,12 @@ function ReadyInvitation({
   );
   const [picked, setPicked] = useState<string>();
   // The picked date, while the event has it; otherwise the one that is on or comes next.
-  const [day, date] = useMemo(() => {
-    const current = currentDay(event);
-    const day = current && picked && dateOn(event, picked) ? picked : current;
-    return [day, day ? dateOn(event, day) : undefined];
+  const date = useMemo(() => {
+    const current = firstDate(event);
+    return current && picked ? (dateOn(event, picked) ?? current) : current;
   }, [event, picked]);
-  const repeats = date && repeatText(event);
-  const entry = calendarEntry(event);
+  const day = date?.day;
+  const entry = useMemo(() => calendarEntry(event), [event]);
   return (
     <div className="ev-detail">
       {notice}
@@ -226,7 +225,8 @@ function ReadyInvitation({
         </div>
       )}
       <EventHeader
-        event={date ? onlyOn(event, date) : event}
+        event={event}
+        picked={date}
         focus={focus}
         host={
           vouched
@@ -260,11 +260,7 @@ function ReadyInvitation({
               <p className="ev-description">{event.description}</p>
             </section>
           )}
-          {day && (
-            <EventDates event={event} day={day} onPick={setPicked}>
-              <p className="ev-muted">{repeats}. Pick a date to see it and reply.</p>
-            </EventDates>
-          )}
+          {day && <EventDates event={event} day={day} onPick={setPicked} />}
           {listed && (
             <RepliesPanel
               event={date ? onlyOn(event, date) : event}

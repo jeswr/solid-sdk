@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 "use client";
 import {
   appendRsvp,
@@ -20,10 +21,11 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
 import { moment } from "../lib/format";
 import {
+  type Answers,
   answerOn,
-  currentDay,
   dateOn,
   dayText,
+  firstDate,
   keepAnswer,
   planChange,
   planOf,
@@ -48,6 +50,13 @@ const needsAnotherLook = (shown: Invitation, now: Invitation) =>
 
 /** An answer is about every date of an event that repeats, or about the picked one only. */
 type Scope = "every" | "one";
+interface Draft {
+  response: RsvpData["response"];
+  scope: Scope;
+  name: string;
+  extra: string;
+  comment: string;
+}
 
 export function RsvpPanel({
   event,
@@ -70,64 +79,50 @@ export function RsvpPanel({
   own?: boolean;
 }) {
   const id = useId();
-  const [response, setResponse] = useState<RsvpData["response"]>(RSVP_RESPONSE.yes);
-  const [sent, setSent] = useState<RsvpData["response"]>();
   const [sending, setSending] = useState(false);
-  const [name, setName] = useState(session?.displayName ?? "");
-  const [extra, setExtra] = useState("0");
-  const [comment, setComment] = useState("");
-  const day = useMemo(() => {
-    const current = currentDay(event);
-    return current && picked && dateOn(event, picked) ? picked : current;
+  const date = useMemo(() => {
+    const first = firstDate(event);
+    return first && picked ? (dateOn(event, picked) ?? first) : first;
   }, [event, picked]);
-  const date = useMemo(() => (day ? dateOn(event, day) : undefined), [event, day]);
-  const [scope, setScope] = useState<Scope>("every");
-  /** Which dates the answer that is shown was about. */
-  const [answered, setAnswered] = useState<Scope>("every");
-  const shownDay = useRef(day);
-  /** Whether what the form holds came from an answer that was sent. */
-  const filled = useRef(false);
-  const guestKey = useRef(crypto.randomUUID());
-  const confirmed = useRef<RsvpData["response"]>(undefined);
+  const day = date?.day;
+  const guestKey = useRef<string>("");
   const revision = useRef(0);
-  const live = useRef(true);
+  const [answers, setAnswers] = useState<Answers>({ all: undefined, dates: new Map() });
+  const [drafts, setDrafts] = useState(new Map<string | undefined, Draft>());
   useEffect(() => {
-    live.current = true;
+    const kept = readAnswers(session?.webId, event.url);
+    setAnswers(kept);
+    setDrafts(new Map());
+    setSending(false);
+    // One guest has one key, whichever dates they answered.
+    const key = [kept.all, ...kept.dates.values()].find((one) => one?.guestKey);
+    guestKey.current = key?.guestKey ?? crypto.randomUUID();
     return () => {
-      live.current = false;
       ++revision.current;
     };
-  }, []);
-  useEffect(() => {
-    shownDay.current = day;
-    const answers = readAnswers(session?.webId, event.url);
-    const receipt = answerOn(answers, day);
-    // One guest has one key, whichever dates they answered.
-    const key = [receipt, answers.all, ...answers.dates.values()].find((one) => one?.guestKey);
-    if (key?.guestKey) guestKey.current = key.guestKey;
-    const about = day && answers.dates.has(day) ? "one" : "every";
-    setScope(about);
-    setAnswered(about);
-    if (!receipt?.response) {
-      setSent(undefined);
-      confirmed.current = undefined;
-    }
-    if (!receipt && filled.current) {
-      // What was said about another date isn't an answer for this one.
-      setResponse(RSVP_RESPONSE.yes);
-      setExtra("0");
-      setComment("");
-    }
-    filled.current = !!receipt;
-    if (receipt?.response) {
-      setResponse(receipt.response);
-      setSent(receipt.response);
-      confirmed.current = receipt.response;
-    }
-    if (receipt?.displayName !== undefined) setName(receipt.displayName);
-    if (receipt?.additionalGuests !== undefined) setExtra(String(receipt.additionalGuests));
-    if (receipt?.comment !== undefined) setComment(receipt.comment);
-  }, [event.url, session?.webId, day]);
+  }, [event.url, session?.webId]);
+
+  // Keep the last confirmed answer separate from each date's unfinished edits.
+  const receipt = answerOn(answers, day);
+  const sent = receipt?.response;
+  const answered = day && answers.dates.has(day) ? "one" : "every";
+  const draft = drafts.get(day);
+  const values: Draft = draft ?? {
+    response: sent ?? RSVP_RESPONSE.yes,
+    scope: answered,
+    name:
+      receipt?.displayName ??
+      answers.dates.values().next().value?.displayName ??
+      session?.displayName ??
+      "",
+    extra: String(receipt?.additionalGuests ?? 0),
+    comment: receipt?.comment ?? "",
+  };
+  const { response, scope, name, extra, comment } = values;
+  const edit = (patch: Partial<Draft>) =>
+    setDrafts((current) =>
+      new Map(current).set(day, { ...(current.get(day) ?? values), ...patch }),
+    );
   const closed = event.eventStatus !== EVENT_STATUS.scheduled || event.publication !== "published";
   const { endDate, startDate, rsvpDeadline } = date ? onDate(event, date) : event;
   const over = (endDate ?? startDate) < new Date();
@@ -184,46 +179,41 @@ export function RsvpPanel({
               ...(about && { onDate: dayDate(about) }),
             };
             const generation = ++revision.current;
-            setSent(response);
             setSending(true);
             const send = async () => {
               const now = (await again?.()) ?? event;
               if (needsAnotherLook(event, now)) return undefined;
               return appendRsvp(fetch, now, reply);
             };
-            const settle = () => {
-              setSent(confirmed.current);
-              setSending(false);
-            };
             void send().then(
               (result) => {
-                if (!live.current) return;
-                // Another date may have been picked while it was on its way.
-                const applies = !about || about === shownDay.current;
-                if (result && applies) {
-                  confirmed.current = response;
-                  filled.current = true;
-                }
                 if (generation !== revision.current) return;
+                setSending(false);
                 if (!result) {
-                  settle();
                   toast.warning(
                     "Your reply wasn't sent, because the host has just changed this event. Check the details, then send it.",
                   );
                   return;
                 }
-                setSending(false);
                 keepAnswer(session?.webId, reply, event);
-                if (applies) {
-                  setSent(response);
-                  setAnswered(about ? "one" : "every");
-                }
+                setAnswers((previous) =>
+                  about
+                    ? { ...previous, dates: new Map(previous.dates).set(about, reply) }
+                    : { all: reply, dates: new Map() },
+                );
+                // The guest may have switched dates or kept typing while the host responded.
+                setDrafts((current) => {
+                  if (!draft || current.get(day) !== draft) return current;
+                  const next = new Map(current);
+                  next.delete(day);
+                  return next;
+                });
                 onReply(result);
                 toast.success(own ? "You're on the list" : "Your reply has been sent");
               },
               () => {
-                if (!live.current || generation !== revision.current) return;
-                settle();
+                if (generation !== revision.current) return;
+                setSending(false);
                 toast.error("Couldn't send your reply. Check your connection and try again.");
               },
             );
@@ -246,7 +236,8 @@ export function RsvpPanel({
                     name={`${id}-scope`}
                     value={value}
                     checked={scope === value}
-                    onChange={() => setScope(value)}
+                    disabled={own && sending}
+                    onChange={() => edit({ scope: value })}
                   />
                   {value === "every" ? "Every date" : `Only ${dayName}`}
                 </label>
@@ -260,7 +251,9 @@ export function RsvpPanel({
                 className="ev-response-option"
                 variant={response === value ? "default" : "outline"}
                 aria-pressed={response === value}
-                onClick={() => setResponse(value)}
+                type="button"
+                disabled={own && sending}
+                onClick={() => edit({ response: value })}
               >
                 <Icon size={16} aria-hidden="true" />
                 {responseText(value)}
@@ -272,7 +265,8 @@ export function RsvpPanel({
             <Input
               id={`${id}-name`}
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              readOnly={own && sending}
+              onChange={(e) => edit({ name: e.target.value })}
               required
               maxLength={100}
               autoComplete="name"
@@ -290,7 +284,8 @@ export function RsvpPanel({
                 max={20}
                 step={1}
                 value={extra}
-                onChange={(e) => setExtra(e.target.value)}
+                readOnly={own && sending}
+                onChange={(e) => edit({ extra: e.target.value })}
               />
             </div>
           )}
@@ -303,7 +298,8 @@ export function RsvpPanel({
               maxLength={2000}
               rows={2}
               value={comment}
-              onChange={(e) => setComment(e.target.value)}
+              readOnly={own && sending}
+              onChange={(e) => edit({ comment: e.target.value })}
               placeholder="Dietary needs, arrival time…"
             />
           </div>
