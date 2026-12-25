@@ -415,6 +415,19 @@ it("reads a picture that is used many times once, and uploads it once", async ()
   expect(html.match(/<img /g)).toHaveLength(30);
 });
 
+// One small file can draw a picture a thousand times, and each use is unpacked again.
+it("stops at more pictures than a tab can hold", async () => {
+  const large = new Uint8Array(32 * 1024 * 1024);
+  large.set(PNG);
+  const digest = vi.spyOn(crypto.subtle, "digest").mockResolvedValue(new ArrayBuffer(32));
+  const file = word(Array.from({ length: 18 }, () => p(picture("logo"))).join(""), {
+    relationships: [["logo", "image", "media/logo.png"]],
+    files: { "word/media/logo.png": large },
+  });
+  await expect(read(file)).rejects.toThrow("too large");
+  digest.mockRestore();
+}, 30_000);
+
 it.each([
   "word/document.dat",
   "word/document.png",

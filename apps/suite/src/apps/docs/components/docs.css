@@ -244,7 +244,7 @@
   height: 36px;
 }
 .docs-download-menu {
-  max-width: min(320px, calc(100vw - 24px));
+  max-width: min(320px, max(9rem, var(--radix-dropdown-menu-content-available-width)));
 }
 .docs-menu-help {
   padding: 4px 8px 8px;
@@ -1384,6 +1384,10 @@
   }
 }
 @media (max-width: 767px) {
+  /* Beside another menu there is room for the words only. */
+  .docs-editor-menu[data-slot="dropdown-menu-sub-content"] kbd {
+    display: none;
+  }
   .docs-list {
     padding: 16px;
   }

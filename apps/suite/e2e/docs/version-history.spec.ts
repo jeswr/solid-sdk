@@ -36,6 +36,8 @@ async function accessible(page: Page) {
   ).toEqual([]);
 }
 async function historyMenu(page: Page) {
+  // A mouse resting where the menu opens would take over from the keyboard as soon as it moves.
+  await page.mouse.move(0, 0);
   const file = page.getByRole("menuitem", { name: "File", exact: true });
   await file.focus();
   await file.press("ArrowDown");

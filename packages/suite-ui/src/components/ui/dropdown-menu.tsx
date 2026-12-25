@@ -213,8 +213,6 @@ function DropdownMenuSubContent({
   forceMount,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.SubContent>) {
-  // It opens beside its menu, which on a phone leaves little room: long words wrap instead of
-  // running off the screen.
   return (
     <DropdownMenuPrimitive.Portal {...(forceMount ? { forceMount } : {})}>
       <DropdownMenuPrimitive.SubContent
@@ -223,7 +221,7 @@ function DropdownMenuSubContent({
         data-density={useDensity()}
         collisionPadding={collisionPadding}
         className={cn(
-          "z-50 min-w-[8rem] max-w-[max(9rem,var(--radix-dropdown-menu-content-available-width))] origin-(--radix-dropdown-menu-content-transform-origin) overflow-hidden rounded-md border bg-popover p-1 text-popover-foreground           ",
+          "z-50 min-w-[8rem] origin-(--radix-dropdown-menu-content-transform-origin) overflow-hidden rounded-md border bg-popover p-1 text-popover-foreground           ",
           className,
         )}
         {...props}
