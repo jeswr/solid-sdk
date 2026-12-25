@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 /**
  * A bank CSV whose layout is not one of the known ones, for a host that shows a person what it
  * read before it saves anything (Connect adds these to Money).
@@ -351,8 +352,11 @@ const INDICATORS: Readonly<Record<string, "out" | "in">> = {
 type Way = "out" | "in";
 /** What an amount says itself. Nothing went anywhere with `"none"`, or it can't be read. */
 type Written = Way | "none" | undefined;
-const codeOf = (value: string): Way | undefined =>
-  value.length > MAX_LABEL_CHARS ? undefined : INDICATORS[plain(value).replace(".", "")];
+function codeOf(value: string): Way | undefined {
+  if (value.length > MAX_LABEL_CHARS) return undefined;
+  const code = plain(value).replace(".", "");
+  return Object.hasOwn(INDICATORS, code) ? INDICATORS[code] : undefined;
+}
 const OUT_WORDS =
   /\b(?:debit(?:s|ed)?|withdraw(?:als?|n)|dr|(?:paid|money) out|purchases?|sale)\b/i;
 const IN_WORDS =
@@ -369,6 +373,7 @@ const PAID = new RegExp(
     String.raw`\b(?:payments?|zahlung|paiement|pago|pagamento|betaling)\b.*\b(?:received|thanks?|erhalten|dank|recu|merci|recibido|gracias|ricevuto|grazie|ontvangen)\b`,
     String.raw`\bthanks?\b.*\bpayment\b`,
     String.raw`\brefund(?:ed)?\b`,
+    String.raw`^ach deposit\b`,
     "^thank you$",
     String.raw`^(?:(?:online|mobile|internet|automatic|auto|electronic|direct debit|ach|e)[ -]?)*payments?(?: [\d/.*#-]+)*$`,
     String.raw`^auto ?pay\b`,
@@ -410,27 +415,26 @@ function directionsOf(
   readonly told?: Directions;
 } {
   const signed = written.includes("out") || written.includes("in");
-  const found = others.map((column): Directions => {
+  const found = others.map((column) => {
     const cells = rows.map((row) => row[column]?.trim() ?? "");
-    const codes = cells.every(codeOf) ? cells.map(codeOf) : undefined;
+    const codes = cells.map(codeOf);
     // Letters among other texts are directions where both are there, or the name says so.
-    const some = new Set(cells.map(codeOf).filter(Boolean)).size;
+    const some = new Set(codes.filter(Boolean)).size;
     const named = DIRECTION_NAME.test(headers[column] as string);
-    const ways =
-      codes ?? cells.map((cell) => (some > 1 || named ? codeOf(cell) : undefined) ?? wordOf(cell));
+    const allCodes = codes.every(Boolean);
+    const ways = allCodes
+      ? codes
+      : cells.map((cell, row) => (some > 1 || named ? codes[row] : undefined) ?? wordOf(cell));
     // One word on every row can be a card's kind, and letters anything, as in "Class".
     const letters = cells.some((cell) => cell.length < 2);
-    const doubtful = !codes || new Set(ways).size < 2 || (letters && !named);
-    return { column, ways, doubtful };
+    const doubtful = !allCodes || some < 2 || (letters && !named);
+    return { column, ways, doubtful, letters };
   });
   const whole = found.filter(({ ways }) => ways.length > 0 && ways.every(Boolean));
   const best =
     whole.find(({ doubtful }) => !doubtful) ??
     whole.find(({ ways }) => new Set(ways).size > 1) ??
-    whole.find(
-      ({ column }) =>
-        column === typed || rows.every((row) => (row[column]?.trim().length ?? 0) > 1),
-    );
+    whole.find(({ column, letters }) => column === typed || !letters);
   if (!signed && best) return { use: best, told: best };
   // One word beside signs is the kind of the card, unless it is one that no card is called.
   const against = found.find(
