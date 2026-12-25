@@ -472,11 +472,22 @@ gives every path segment the one spelling Community Solid Server accepts
 (`encodeURIComponent(decodeURIComponent(segment))`); it answers 401 for any other, such as a
 literal `:`.
 
-A 413 or 507 to a file's content means that this file does not fit. The empty item is removed, the file
-and any that is no smaller are `skipped` as too big, and the smaller ones are still tried. A request over
-100 MB that ends without an answer counts as the same refusal: Cloudflare gives one that a page can't
-read. A second refusal, or one for a folder, an empty file or access rules, means the target is full. The
-run stops copying, removes the empty item it was filling, finishes the sharing and checks of what arrived, and returns `stopped: "quota"` with one
+HTTP reads and conditional PUTs have three attempts, with exponential jitter, abortable waits
+and a `Retry-After` floor. A delay over 30 seconds pauses the move. A PUT with an uncertain
+outcome first gets a fresh GET. Matching bytes and media type or a matching complete access
+graph establish delivery. Repeating the PUT requires the original precondition and a fresh
+check of any permissions or content on which the write depends. An ambiguous folder creation
+requires a new inventory. The browser requests a screen wake lock and releases it on every
+exit. The person can continue after a lost connection, a sign-in prompt, a busy service or
+lost space. Continuing always builds a fresh plan.
+
+A 413 to a file's content means that this file does not fit. The file and any that is no
+smaller are `skipped` as too big, and the smaller ones are still tried. For an upload over
+100 MB Cloudflare can hide this answer. A lost reply counts as this refusal only after a GET
+confirms that the previous version remains. A 507, a second refusal, or a refusal for a folder,
+an empty placeholder or access rules, means the target is full. The run stops copying, attempts
+conditional removal of its own unchanged empty item, finishes the sharing and checks of what
+arrived, and returns `stopped: "quota"` with one
 `failed` entry; the rest is `skipped`, and `sharingLeft` names arrivals whose own rules no longer fit
 (they stay private to the owner).
 

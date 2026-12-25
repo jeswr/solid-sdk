@@ -51,6 +51,7 @@ export async function detectAccessSystem(
   const advertised =
     links(head, side.root, "type").includes(`${ACP}AccessControlResource`) ||
     links(response, url, "type").includes(`${ACP}AccessControlResource`);
+  if (response.status === 401) requireOk(response);
   if (!response.ok) return advertised ? "acp" : "unknown";
   const dataset = await accessRequest(side.root, url, () =>
     parse(response, url, side.http, signal, true),
@@ -89,8 +90,14 @@ export async function readAccess(
     );
     // A failed source probe is never evidence of inherited access. Only the
     // target probe may see an address that is still waiting to be created.
-    if (!requireSpecific || head.status !== 404) requireOk(head, resource);
     url = aclLink(head, resource, side.root);
+    // A root has no ancestor. A forbidden root may advertise its recovery
+    // document, which can itself be missing.
+    if (
+      !(head.status === 403 && resource === side.root && url) &&
+      (!requireSpecific || head.status !== 404)
+    )
+      requireOk(head, resource);
   }
   if (!url) return undefined;
   const response = await accessRequest(resource, url, () =>
@@ -160,7 +167,7 @@ export async function writeAccess(
   policy: EffectivePolicy,
   system: AccessSystem,
   dialect: AcpDialect,
-  conditional: { ifMatch?: string; ifNoneMatch?: "*" } = {},
+  conditional: { ifMatch?: string; ifNoneMatch?: "*"; beforeRetry?: () => Promise<void> } = {},
   mergeDocument?: AccessDocument,
 ): Promise<Response> {
   assertNotWider(scopePolicy(policy, "resource"), ownerPolicy(side.ownerWebId));

@@ -3,6 +3,7 @@
 import { extractMediaType, parseRdf, SUPPORTED_RDF_MEDIA_TYPES } from "@jeswr/fetch-rdf";
 import type { Store } from "n3";
 import { isomorphic } from "./isomorphism.js";
+import { pauseFor } from "./retry.js";
 import type { PodHttp } from "./types.js";
 
 /** Hash the exact byte range before releasing a file, including a rewritten one. */
@@ -137,7 +138,8 @@ export async function readBody(response: Response, url: string, options: ReadOpt
         let other: Store;
         try {
           other = await independentGraph(options.http, url, "application/ld+json", options.signal);
-        } catch {
+        } catch (cause) {
+          if (pauseFor(cause)) throw cause;
           const accept =
             type === "application/n-quads" ? "application/trig" : "application/n-quads";
           other = await independentGraph(options.http, url, accept, options.signal);
@@ -149,7 +151,7 @@ export async function readBody(response: Response, url: string, options: ReadOpt
           throw new Error("Independent RDF graphs differ");
         graphProofOnly = true;
       } catch (cause) {
-        if (failClosed)
+        if (failClosed || pauseFor(cause))
           throw new ResourceReadError(
             url,
             `RDF completeness cannot be established at ${url}: independent representation unavailable or graph mismatch`,

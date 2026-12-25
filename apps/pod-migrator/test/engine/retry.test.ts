@@ -1,0 +1,382 @@
+// AUTHORED-BY GPT-6.3 Astra
+import { afterEach, expect, it, vi } from "vitest";
+import {
+  createPodHttp,
+  executeMigration,
+  finalizePlan,
+  planMigration,
+} from "../../src/engine/index.js";
+import { acl, grant, pods, policy, resolve } from "./helpers.js";
+
+const root = "https://pod.example/user/";
+const file = `${root}x`;
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+it("waits for Retry-After seconds and dates and bounds transient read retries", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-12-01T00:00:00Z"));
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(new Response(null, { status: 429, headers: { "retry-after": "2" } }))
+    .mockResolvedValueOnce(
+      new Response(null, {
+        status: 503,
+        headers: { "retry-after": "Tue, 01 Dec 2026 00:00:05 GMT" },
+      }),
+    )
+    .mockResolvedValue(new Response("ok"));
+  const pending = createPodHttp({ root, fetch }).get(file);
+  await vi.advanceTimersByTimeAsync(1999);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(await (await pending).text()).toBe("ok");
+  expect(fetch).toHaveBeenCalledTimes(3);
+});
+
+it("varies the pause, stops at three tries, and stops sooner on a long Retry-After", async () => {
+  vi.useFakeTimers();
+  vi.spyOn(Math, "random").mockReturnValueOnce(0).mockReturnValue(0.99);
+  const times: number[] = [];
+  const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async () => {
+    times.push(Date.now());
+    return new Response(null, { status: 429, headers: { "retry-after": "not a date" } });
+  });
+  const http = createPodHttp({ root, fetch });
+  const result = expect(http.head(file)).rejects.toMatchObject({ reason: "busy" });
+  await vi.runAllTimersAsync();
+  await result;
+  expect(times).toHaveLength(3);
+  const [a, b, c] = times as [number, number, number];
+  expect(b - a).toBeGreaterThan(0);
+  expect(c - b).toBeGreaterThan(2 * (b - a));
+  fetch.mockResolvedValue(new Response(null, { status: 429, headers: { "retry-after": "3600" } }));
+  await expect(http.get(file)).rejects.toMatchObject({ reason: "busy" });
+  expect(fetch).toHaveBeenCalledTimes(4);
+});
+
+it("cancels a pending retry immediately", async () => {
+  vi.useFakeTimers();
+  const controller = new AbortController();
+  const fetch = vi.fn<typeof globalThis.fetch>().mockRejectedValue(new TypeError("Load failed"));
+  const result = expect(
+    createPodHttp({ root, fetch }).get(file, { signal: controller.signal }),
+  ).rejects.toMatchObject({ name: "AbortError" });
+  await vi.advanceTimersByTimeAsync(5);
+  controller.abort();
+  await result;
+  await vi.runAllTimersAsync();
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  "create",
+  "fill",
+  "lock",
+  "share",
+] as const)("checks the result when the reply to a %s PUT is lost", async (phase) => {
+  const { source, target } = await pods("acp", "wac");
+  target.writeEtags = false;
+  const from = `${source.root}note`,
+    to = `${target.root}note`;
+  source.store(from, "secret");
+  source.setAcl(from, await acl(source, from, policy(grant())));
+  let dropped = false;
+  const events: string[] = [];
+  const http = createPodHttp({
+    root: target.root,
+    fetch: async (input, init) => {
+      const result = await target.fetch(input, init);
+      events.push(`${init?.method} ${input}`);
+      if (init?.method === "PUT") {
+        const when =
+          input === to
+            ? target.data.get(to)?.bytes.length
+              ? "fill"
+              : "create"
+            : target.data.get(to)?.bytes.length
+              ? "share"
+              : "lock";
+        if (!dropped && when === phase) {
+          dropped = true;
+          events.push("lost");
+          throw new TypeError("Failed to fetch");
+        }
+      }
+      return result;
+    },
+  });
+  const opts = { source: source.side(), target: { ...target.side(), http } };
+  const plan = await planMigration(opts);
+  const result = await executeMigration(finalizePlan(plan, resolve(plan)), opts);
+  expect(dropped).toBe(true);
+  expect(events[events.indexOf("lost") + 1]).toBe(
+    `GET ${phase === "lock" || phase === "share" ? target.acl(to) : to}`,
+  );
+  expect(events.filter((e) => e.startsWith("PUT"))).toHaveLength(4);
+  expect(result).toMatchObject({ verified: true, failed: [], copied: [to] });
+  expect(await target.permissions(to)).toEqual(new Set(["read"]));
+});
+
+it.each([
+  true,
+  false,
+])("only retries a conditional write after an unchanged read (creation %s)", async (create) => {
+  const old = '"old"';
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(new Response(null, { status: 429, headers: { "Retry-After": "0" } }))
+    .mockResolvedValueOnce(
+      create
+        ? new Response(null, { status: 404 })
+        : new Response("original", { headers: { etag: old } }),
+    )
+    .mockResolvedValueOnce(new Response(null, { status: 201 }));
+  const http = createPodHttp({ root, fetch });
+  const response = await http.put(file, new TextEncoder().encode("new"), {
+    contentType: "text/plain",
+    ...(create ? { ifNoneMatch: "*" as const } : { ifMatch: old }),
+  });
+  expect(response.status).toBe(201);
+  expect(fetch.mock.calls.map(([, init]) => init?.method)).toEqual(["PUT", "GET", "PUT"]);
+  expect(fetch.mock.calls[2]?.[1]?.headers).toEqual(fetch.mock.calls[0]?.[1]?.headers);
+  expect(fetch.mock.calls[2]?.[1]?.body).toBeInstanceOf(Blob);
+});
+
+it("preserves a concurrent edit after a lost connection and never repeats an unconditional write", async () => {
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+    .mockResolvedValueOnce(new Response("someone else's edit", { headers: { etag: '"theirs"' } }))
+    .mockResolvedValue(new Response(null, { status: 503 }));
+  const http = createPodHttp({ root, fetch });
+  expect(
+    (await http.put(file, new Uint8Array([1]), { contentType: "text/plain", ifMatch: '"old"' }))
+      .status,
+  ).toBe(412);
+  expect((await http.put(file, "any", { contentType: "text/plain" })).status).toBe(503);
+  expect(fetch.mock.calls.map(([, init]) => init?.method)).toEqual(["PUT", "GET", "PUT"]);
+});
+
+it.each([
+  "network",
+  "signin",
+  "quota",
+  "busy",
+] as const)("pauses once for %s, preserving later files for Continue", async (reason) => {
+  const { source, target } = await pods();
+  for (const name of ["a", "b", "c"]) source.store(source.root + name, name);
+  const opts = { source: source.side(), target: target.side() };
+  const plan = await planMigration(opts);
+  if (reason === "quota") {
+    target.responses.set(`PUT ${target.root}a`, () => new Response(null, { status: 507 }));
+  } else
+    source.responses.set(`GET ${source.root}a`, () => {
+      if (reason === "network") throw new TypeError("Failed to fetch");
+      return new Response(null, { status: reason === "signin" ? 401 : 429 });
+    });
+  const result = await executeMigration(finalizePlan(plan, resolve(plan)), opts);
+  expect(result).toMatchObject({ verified: false, paused: reason, copied: [] });
+  expect(result.failed.length).toBeLessThanOrEqual(1);
+  expect(
+    source.requests.some(({ url, method }) => method === "GET" && url === `${source.root}b`),
+  ).toBe(false);
+  expect(target.data.has(`${target.root}b`)).toBe(false);
+});
+
+it("treats 507 while filling as full and takes back only its own empty placeholder with If-Match", async () => {
+  const { source, target } = await pods();
+  source.store(`${source.root}a`, "a");
+  const dest = `${target.root}a`;
+  const opts = { source: source.side(), target: target.side() };
+  const plan = await planMigration(opts);
+  let tag: string | undefined;
+  target.afterWrite = (url) => {
+    if (url === target.acl(dest)) {
+      tag = target.data.get(dest)?.etag;
+      target.denied.set(`PUT ${dest}`, 507);
+    }
+  };
+  const result = await executeMigration(finalizePlan(plan, resolve(plan)), opts);
+  expect(result).toMatchObject({ paused: "quota", verified: false });
+  expect(tag).toBeTruthy();
+  expect(target.requests.find((r) => r.method === "DELETE")?.headers.get("if-match")).toBe(tag);
+  expect(target.data.has(dest)).toBe(false);
+});
+
+it("does not take back a different empty file that replaced the placeholder", async () => {
+  const { source, target } = await pods();
+  source.store(`${source.root}a`, "a");
+  const dest = `${target.root}a`;
+  const opts = { source: source.side(), target: target.side() };
+  const plan = await planMigration(opts);
+  target.afterWrite = (url) => {
+    if (url === target.acl(dest))
+      target.responses.set(`PUT ${dest}`, () => {
+        target.store(dest, "");
+        return new Response(null, { status: 413 });
+      });
+  };
+  await executeMigration(finalizePlan(plan, resolve(plan)), opts);
+  expect(target.data.has(dest)).toBe(true);
+  expect(target.requests.filter((r) => r.method === "DELETE")).toEqual([]);
+});
+
+it.each(["fill", "grant"])("rechecks permissions before retrying a throttled %s", async (phase) => {
+  const { source, target } = await pods("acp", "wac");
+  const path = `${source.root}a`,
+    dest = `${target.root}a`;
+  source.store(path, "private");
+  source.setAcl(path, await acl(source, path, policy(grant())));
+  let throttled = false;
+  const http = createPodHttp({
+    root: target.root,
+    fetch: async (input, init) => {
+      if (
+        !throttled &&
+        init?.method === "PUT" &&
+        new Headers(init.headers).has("if-match") &&
+        input === (phase === "fill" ? dest : target.acl(dest))
+      ) {
+        throttled = true;
+        if (phase === "fill") target.setAcl(dest, await acl(target, dest, policy(grant())));
+        else source.setAcl(path, await acl(source, path));
+        return new Response(null, { status: 429 });
+      }
+      return target.fetch(input, init);
+    },
+  });
+  const opts = { source: source.side(), target: { ...target.side(), http } };
+  const plan = await planMigration(opts);
+  const result = await executeMigration(finalizePlan(plan, resolve(plan)), opts);
+  expect(throttled).toBe(true);
+  expect(result.verified).toBe(false);
+  if (phase === "fill") expect(target.data.get(dest)?.bytes.length).toBe(0);
+  else expect(await target.permissions(dest)).toEqual(new Set());
+});
+
+it("pauses for sign-in during planning when the session is lost while reading access", async () => {
+  const { source, target } = await pods();
+  const item = `${source.root}x`;
+  source.store(item, "x");
+  source.responses.set(`GET ${source.acl(item)}`, () => {
+    source.denied.set(`HEAD ${source.root}`, 401);
+    return new Response(null, { status: 401 });
+  });
+  await expect(
+    planMigration({ source: source.side(), target: target.side() }),
+  ).rejects.toMatchObject({ reason: "signin" });
+});
+
+it("never assumes a lost reply to a folder create belongs to the move", async () => {
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+    .mockResolvedValueOnce(new Response("", { headers: { "content-type": "text/turtle" } }));
+  const http = createPodHttp({ root, fetch });
+  await expect(
+    http.put(`${file}/`, "", { ifNoneMatch: "*", contentType: "text/turtle" }),
+  ).rejects.toMatchObject({ reason: "network" });
+  expect(fetch.mock.calls.map(([, init]) => init?.method)).toEqual(["PUT", "GET"]);
+});
+
+it.each([401, 403])("pauses on %i while checking the result of a write", async (status) => {
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockRejectedValueOnce(new TypeError("Load failed"))
+    .mockResolvedValueOnce(new Response(null, { status }));
+  const http = createPodHttp({ root, fetch });
+  await expect(
+    http.put(file, "hello", { ifMatch: '"tag"', contentType: "text/plain" }),
+  ).rejects.toMatchObject({ reason: status === 401 ? "signin" : "network" });
+  expect(fetch.mock.calls.map(([, init]) => init?.method)).toEqual(["PUT", "GET"]);
+});
+
+it("pauses if the connection breaks while the file is arriving", async () => {
+  const { source, target } = await pods("acp", "wac");
+  source.store(fileAt(source), "abc");
+  source.store(`${source.root}z`, "z");
+  const opts = { source: source.side(), target: target.side() };
+  const plan = await planMigration(opts);
+  source.responses.set(
+    `GET ${fileAt(source)}`,
+    () =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.error(new TypeError("network error"));
+          },
+        }),
+      ),
+  );
+  const result = await executeMigration(finalizePlan(plan, resolve(plan)), opts);
+  expect(result).toMatchObject({ paused: "network", verified: false, copied: [] });
+  expect(result.skipped.every(({ url }) => url === source.root)).toBe(true);
+});
+function fileAt(side: { root: string }) {
+  return `${side.root}a`;
+}
+
+it("recognizes a file with unchanged bytes and an unchanged ETag after losing the reply", async () => {
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockRejectedValueOnce(new TypeError("Load failed"))
+    .mockResolvedValueOnce(
+      new Response("done", { headers: { etag: '"tag"', "content-type": "text/plain" } }),
+    );
+  const http = createPodHttp({ root, fetch });
+  const response = await http.put(file, new TextEncoder().encode("done"), {
+    ifMatch: '"tag"',
+    contentType: "text/plain",
+  });
+  expect(response.ok).toBe(true);
+  expect(fetch.mock.calls.map(([, init]) => init?.method)).toEqual(["PUT", "GET"]);
+});
+
+it.each([
+  false,
+  true,
+])("revalidates the source version before a delayed upload (changed %s)", async (edit) => {
+  const { source, target } = await pods("acp", "wac");
+  const item = fileAt(source);
+  source.store(item, "old");
+  source.store(`${source.root}z`, "other");
+  let rejected = false;
+  const opts = {
+    source: source.side(),
+    target: {
+      ...target.side(),
+      http: createPodHttp({
+        root: target.root,
+        fetch: async (input, init) => {
+          if (
+            input === fileAt(target) &&
+            init?.method === "PUT" &&
+            new Headers(init.headers).has("if-match") &&
+            !rejected
+          ) {
+            rejected = true;
+            if (edit) source.store(item, "new");
+            return new Response(null, { status: 429 });
+          }
+          return target.fetch(input, init);
+        },
+      }),
+    },
+  };
+  const plan = await planMigration(opts);
+  const result = await executeMigration(finalizePlan(plan, resolve(plan)), opts);
+  expect(rejected).toBe(true);
+  expect(result).toMatchObject({ verified: true, failed: [] });
+  expect(result.copied).toContain(`${target.root}z`);
+  expect(target.data.has(fileAt(target))).toBe(!edit);
+  if (edit)
+    expect(result.skipped).toContainEqual({
+      url: item,
+      reason: expect.stringContaining("changed"),
+    });
+});

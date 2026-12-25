@@ -55,12 +55,12 @@ export function aclLink(response: Response, url: string, root: string): string |
 }
 /** The new pod has no room left: Community Solid Server says so with 413, others with 507. */
 export class PodFullError extends Error {
-  constructor() {
+  constructor(readonly status = 413) {
     super("The new pod is full");
   }
 }
 export function requireStored(response: Response): Response {
-  if (response.status === 413 || response.status === 507) throw new PodFullError();
+  if (response.status === 413 || response.status === 507) throw new PodFullError(response.status);
   return requireOk(response);
 }
 export function requireOk(response: Response, url?: string): Response {

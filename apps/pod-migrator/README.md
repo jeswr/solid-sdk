@@ -103,7 +103,9 @@ rules rechecks the files and folders below it. The same checks run on fresh rule
 write. File uploads use Blob bodies, including files above the sign-in library's 16 MiB raw
 body limit.
 
-The plan shows the size and lets the person leave out folders or files, whose questions then need no answer. A file that is refused for its size (413 or 507) is left out and smaller ones are still tried; a second refusal, or one for a folder or its rules, stops the run with a page on what arrived and what to do. Cloudflare, in front of solidcommunity.net, refuses requests over 100 MB with an answer that a page can’t read, so a lost connection during a larger file counts as such a refusal. When files stayed behind, the result says how many before anything else and is not called finished.
+The plan shows the size and lets the person leave out folders or files. A 413 while filling a file leaves it out and still tries smaller files. A second refusal, a 507 or a refusal for a folder or its rules pauses the move for space. Cloudflare can hide a refusal over 100 MB. We check the destination before treating a lost reply for a large upload as a size refusal. When files stayed behind, the result says how many before anything else.
+
+The browser asks to keep the screen awake while it works. It tries a read or conditional upload up to three times, waiting a little longer each time and respecting `Retry-After`. Before repeating an upload it checks what arrived and whether it is still safe to write. A lost connection, expired sign-in or long wait pauses the move. **Continue** checks both pods again and makes a fresh plan.
 
 After the copy, `src/auth/account.ts` adds the old type index entries whose places arrived to the new account’s matching index through `@jeswr/pod-type-index` (on by default) and reads them back. It can also add the old name and photo to a new profile that has none (off by default, as a profile is public). Both are offered only when the old account has something to offer. Neither can fail the move.
 

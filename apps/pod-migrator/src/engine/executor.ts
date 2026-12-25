@@ -4,7 +4,7 @@ import { extractMediaType } from "@jeswr/fetch-rdf";
 import { Group } from "@solid/object";
 import { DataFactory } from "n3";
 import { isOwnLock, readAccess, writeAccess } from "./access.js";
-import { movedContent, SourceChanged } from "./content.js";
+import { movedContent, SourceChanged, versionOf } from "./content.js";
 import { RUN_RECORD, reasons, refusedFile } from "./places.js";
 import {
   checkRoomAfterMove,
@@ -34,6 +34,7 @@ import {
 } from "./rdf.js";
 import type { MoveRow } from "./record.js";
 import { contentHash, ResourceReadError, readResourceBytes } from "./resource-body.js";
+import { pauseFor } from "./retry.js";
 import {
   AccessInventory,
   assertSpecificAccess,
@@ -185,19 +186,35 @@ export async function executeMigration(
   const checkCancel = () => opts.signal?.throwIfAborted();
   /** Created in the step that is running, so still empty. */
   let created: string | undefined;
+  let createdTag: string | undefined;
   /** Whether the bytes of a file are on their way, and not the small things around it. */
   let filling = false;
   /** Takes back the empty item that was being filled. */
   async function takeBack(): Promise<void> {
     const item = created;
     created = undefined;
-    if (item === undefined) return;
+    if (item === undefined || !createdTag) return;
     try {
-      // A server refuses to delete a folder with something in it.
-      const empty =
-        item.endsWith("/") ||
-        (await state.target.http.head(item)).headers.get("content-length") === "0";
-      if (empty) requireOk(await state.target.http.delete(item));
+      const head = await state.target.http.head(item);
+      if (
+        !head.ok ||
+        head.headers.get("etag") !== createdTag ||
+        aclLink(head, item, state.target.root) !== aclUrls.get(item)
+      )
+        return;
+      const document = await readAccess(
+        state.target,
+        item,
+        state.targetSystem,
+        undefined,
+        aclUrls.get(item),
+        true,
+      );
+      if (document?.etag !== aclEtags.get(item)) return;
+      const empty = item.endsWith("/")
+        ? (await targetMembers(state.target, item)).length === 0
+        : head.headers.get("content-length") === "0";
+      if (empty) requireOk(await state.target.http.delete(item, { ifMatch: createdTag }));
     } catch {
       log("warn", `An empty item stays at ${item}`);
     }
@@ -212,6 +229,7 @@ export async function executeMigration(
         ...(sharing ? { sharing: true as const } : {}),
       });
     result.stopped = "quota";
+    result.paused = "quota";
     log("warn", `${error.message}; stopped at ${current}`);
     await takeBack();
   }
@@ -267,17 +285,21 @@ export async function executeMigration(
     policy: EffectivePolicy,
     mergeDocument?: AccessDocument,
     locking = false,
+    recheck?: () => Promise<void>,
   ): Promise<void> {
     const acl = aclUrls.get(url);
     if (!acl) throw new TypeError("Target has no discoverable ACL link");
     // Rediscover after every creation and immediately before each ACL PUT.
     // A server may change its advertisement once the new resource exists.
-    await assertSpecificAccess(url, acl, targetInventory);
-    const head = await state.target.http.head(url);
-    const advertised = aclLink(head, url, state.target.root);
-    if (advertised) await assertSpecificAccess(url, advertised, targetInventory);
-    if (advertised !== acl) throw new TypeError("Target access document changed before write");
-    requireOk(head);
+    async function rediscover(acl: string) {
+      await assertSpecificAccess(url, acl, targetInventory);
+      const head = await state.target.http.head(url);
+      const advertised = aclLink(head, url, state.target.root);
+      if (advertised) await assertSpecificAccess(url, advertised, targetInventory);
+      if (advertised !== acl) throw new TypeError("Target access document changed before write");
+      requireOk(head);
+    }
+    await rediscover(acl);
     const document = await readAccess(state.target, url, state.targetSystem, undefined, acl, true);
     await assertSpecificAccess(url, acl, targetInventory, document);
     let etag = aclEtags.get(url);
@@ -303,7 +325,14 @@ export async function executeMigration(
       policy,
       state.targetSystem,
       state.dialect,
-      etag ? { ifMatch: etag } : { ifNoneMatch: "*" },
+      {
+        ...(etag ? { ifMatch: etag } : { ifNoneMatch: "*" }),
+        beforeRetry: async () => {
+          checkCancel();
+          await rediscover(acl);
+          await recheck?.();
+        },
+      },
       mergeDocument,
     );
     const nextEtag = response.headers.get("etag");
@@ -402,6 +431,7 @@ export async function executeMigration(
           ? !head.ok || head.headers.get("etag") !== entry.state.targetEtag
           : head.status !== 404
       ) {
+        if (head.status === 401) requireOk(head);
         const error = new TypeError("Target changed after review");
         if (entry.state.resource.kind === "container" || entry.shareOnly) throw error;
         omit(entry, reasons.targetChanged, error);
@@ -506,7 +536,7 @@ export async function executeMigration(
         return moved;
       } catch (error) {
         checkCancel();
-        if (error instanceof PodResponseError && error.status === 401) throw error;
+        if (pauseFor(error)) throw error;
         omit(
           entry,
           error instanceof SourceChanged
@@ -535,6 +565,10 @@ export async function executeMigration(
           }),
         );
         created = current;
+        createdTag =
+          response.headers.get("etag") ??
+          (await state.target.http.head(current)).headers.get("etag") ??
+          undefined;
         const acl =
           aclLink(response, current, state.target.root) ??
           aclLink(await state.target.http.head(current), current, state.target.root);
@@ -590,27 +624,59 @@ export async function executeMigration(
           targetInventory.set(current, acl);
           aclUrls.set(current, acl);
         }
+        createdTag = etag;
       }
       if (!entry.state.exists || entry.state.needsLock) await lock(entry, etag);
       if (!etag) throw new TypeError("Safe content writes require an ETag");
       checkCancel();
       await record(entry, "copying", { hash, contentType, etag });
-      if (entry.state.exists && !entry.state.needsLock) {
+      const checkFill = async () => {
         const docs = await currentDocuments(state.target, [current], state.targetSystem);
         const now = effectivePolicy(state.targetSystem, current, state.target.root, docs);
+        const locked = !entry.state.exists || entry.state.needsLock;
         if (
-          !policiesEqual(entry.state.targetEffective, now) ||
-          docs.get(current)?.etag !== entry.state.targetDocument?.etag
+          !policiesEqual(
+            locked ? ownerPolicy(state.target.ownerWebId) : entry.state.targetEffective,
+            now,
+          ) ||
+          docs.get(current)?.etag !== aclEtags.get(current) ||
+          (docs.get(current) && docs.get(current)?.url !== aclUrls.get(current))
         )
           throw new TypeError("Target permissions changed after review");
-      }
+        const from = entry.state.resource.sourceUrl;
+        if (!locked && !entry.state.unreadable) {
+          const source = await currentDocuments(state.source, [from], state.sourceSystem);
+          assertNotWider(
+            effectivePolicy(
+              state.sourceSystem,
+              from,
+              state.source.root,
+              source,
+              state.source.implementation,
+            ),
+            now,
+            context,
+          );
+        }
+      };
+      if (entry.state.exists && !entry.state.needsLock) await checkFill();
       filling = true;
       const filled = requireStored(
-        await state.target.http
-          .put(current, bytes, { contentType, ifMatch: etag })
-          .catch((error: unknown) => {
-            throw bytes.length > LARGEST_REQUEST ? new PodFullError() : error;
-          }),
+        await state.target.http.put(current, bytes, {
+          contentType,
+          ifMatch: etag,
+          signal: opts.signal,
+          beforeRetry: async () => {
+            const from = entry.state.resource.sourceUrl;
+            if (
+              entry.state.sourceVersion &&
+              versionOf(requireOk(await state.source.http.head(from, { signal: opts.signal }))) !==
+                entry.state.sourceVersion
+            )
+              throw new SourceChanged("Source changed after review");
+            await checkFill();
+          },
+        }),
       );
       filling = false;
       created = undefined;
@@ -641,6 +707,12 @@ export async function executeMigration(
             await copyFile(index, entry, file);
             continue;
           } catch (error) {
+            if (error instanceof SourceChanged) {
+              filling = false;
+              await takeBack();
+              omit(entry, reasons.changed, error);
+              continue;
+            }
             if (
               error instanceof PodResponseError &&
               [400, 403, 404, 409, 410, 412, 415, 422].includes(error.status)
@@ -652,7 +724,8 @@ export async function executeMigration(
             }
             // Others may still fit, unless a smaller one was refused as well.
             const first = refused === Number.POSITIVE_INFINITY;
-            if (!(error instanceof PodFullError && filling && first)) throw error;
+            if (!(error instanceof PodFullError && error.status === 413 && filling && first))
+              throw error;
             filling = false;
             refused = Math.min(size, LARGEST_REQUEST + 1);
             await takeBack();
@@ -744,54 +817,62 @@ export async function executeMigration(
       checkCancel();
       current = entry.state.resource.targetUrl;
       const policy = finalPolicy(entry);
-      if (!entry.state.unreadable) {
-        const documents = await currentDocuments(
-          state.source,
-          [entry.state.resource.sourceUrl],
-          state.sourceSystem,
-        );
-        const currentSource = effectivePolicy(
-          state.sourceSystem,
-          entry.state.resource.sourceUrl,
-          state.source.root,
-          documents,
-          state.source.implementation,
-        );
-        // Includes what the folders above pass on, not only what this document says.
-        assertNotWider(
-          currentSource,
-          effectivePolicy(state.targetSystem, current, state.target.root, finalDocs),
-          context,
-        );
-        if (entry.opens && current.endsWith("/") && entry.decision !== "merge") {
+      const stillSafe = async () => {
+        if (!entry.state.unreadable) {
+          const documents = await currentDocuments(
+            state.source,
+            [entry.state.resource.sourceUrl],
+            state.sourceSystem,
+          );
+          const currentSource = effectivePolicy(
+            state.sourceSystem,
+            entry.state.resource.sourceUrl,
+            state.source.root,
+            documents,
+            state.source.implementation,
+          );
+          // Includes what the folders above pass on, not only what this document says.
           assertNotWider(
-            effectiveMembers(
-              state.sourceSystem,
-              entry.state.resource.sourceUrl,
-              state.source.root,
-              documents,
-            ),
-            scopePolicy(policy, "members"),
+            currentSource,
+            effectivePolicy(state.targetSystem, current, state.target.root, finalDocs),
             context,
           );
-          if (!(await canShareFolder(current, policy))) {
-            finalDocs.set(current, { policy: ownerPolicy(state.target.ownerWebId, true) });
-            stillPrivate.add(current);
-            log(
-              "warn",
-              `Sharing left unchanged because this folder's contents changed: ${current}`,
+          if (entry.opens && current.endsWith("/") && entry.decision !== "merge") {
+            assertNotWider(
+              effectiveMembers(
+                state.sourceSystem,
+                entry.state.resource.sourceUrl,
+                state.source.root,
+                documents,
+              ),
+              scopePolicy(policy, "members"),
+              context,
             );
-            return;
+            if (!(await canShareFolder(current, policy))) {
+              finalDocs.set(current, { policy: ownerPolicy(state.target.ownerWebId, true) });
+              stillPrivate.add(current);
+              log(
+                "warn",
+                `Sharing left unchanged because this folder's contents changed: ${current}`,
+              );
+              return false;
+            }
           }
         }
-      }
-      // Do not open a changed file to anyone, even before the final check.
-      if (entry.opens) await verifyContent(current);
+        // Do not open a changed file to anyone, even before the final check.
+        if (entry.opens) await verifyContent(current);
+        return true;
+      };
+      if (!(await stillSafe())) return;
       await record(entry, "sharing");
       await writeAcl(
         current,
         policy,
         entry.decision === "merge" ? entry.state.targetDocument : undefined,
+        false,
+        async () => {
+          if (!(await stillSafe())) throw new TypeError("Folder changed before sharing");
+        },
       );
       waiting.delete(current);
       await record(entry, "shared");
@@ -874,6 +955,8 @@ export async function executeMigration(
       result.cancelled = true;
       log("warn", "Migration cancelled; completed writes retain their safe permissions");
     } else {
+      const pause = pauseFor(error);
+      if (pause) result.paused = pause.reason;
       const message = error instanceof Error ? error.message : String(error);
       const affected = error instanceof ResourceReadError ? error.resourceUrl : current;
       const url =
@@ -883,22 +966,23 @@ export async function executeMigration(
       log("error", message);
     }
   }
-  for (const entry of active)
-    if (
-      entry.state.resource.kind === "resource" &&
-      !entry.shareOnly &&
-      !omitted.has(entry.state.resource.sourceUrl) &&
-      !copies.has(entry.state.resource.targetUrl) &&
-      !(result.stopped && result.failed[0]?.url === entry.state.resource.targetUrl)
-    )
-      result.skipped.push({
-        url: entry.state.resource.sourceUrl,
-        reason: result.stopped
-          ? reasons.full
-          : result.cancelled
-            ? reasons.cancelled
-            : reasons.unfinished,
-      });
+  if (!result.paused || result.stopped)
+    for (const entry of active)
+      if (
+        entry.state.resource.kind === "resource" &&
+        !entry.shareOnly &&
+        !omitted.has(entry.state.resource.sourceUrl) &&
+        !copies.has(entry.state.resource.targetUrl) &&
+        !(result.stopped && result.failed[0]?.url === entry.state.resource.targetUrl)
+      )
+        result.skipped.push({
+          url: entry.state.resource.sourceUrl,
+          reason: result.stopped
+            ? reasons.full
+            : result.cancelled
+              ? reasons.cancelled
+              : reasons.unfinished,
+        });
   const mentions = oldLinks.filter((url) => copies.has(url));
   if (mentions.length) result.oldLinks = mentions;
   persist();

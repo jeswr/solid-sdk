@@ -210,6 +210,42 @@ describe("leaving a service", () => {
 });
 
 describe("choosing what to move", () => {
+  it.each([
+    ["network", "The connection was lost"],
+    ["busy", "The pod asked us to wait"],
+    ["signin", "Sign in again"],
+  ] as const)("offers Continue and a fresh review after a %s pause", async (paused, words) => {
+    vi.mocked(executeMigration).mockResolvedValue({
+      ...result,
+      verified: false,
+      paused,
+      failed: [{ url: `${fresh}note`, error: "Temporary problem" }],
+    });
+    await review();
+    await run();
+    expect(screen.getByRole("heading", { name: "The move is paused" })).toBeVisible();
+    expect(screen.getByText(new RegExp(words))).toBeVisible();
+    expect(screen.queryByText("The copies are checked")).not.toBeInTheDocument();
+    expect(addRegistrations).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(await screen.findByRole("button", { name: "Start the move" })).toBeDisabled();
+    expect(planMigration).toHaveBeenCalledTimes(2);
+    expect(executeMigration).toHaveBeenCalledTimes(1);
+  });
+
+  it("requests a screen wake lock during the move and releases it after", async () => {
+    const release = vi.fn().mockResolvedValue(undefined);
+    const request = vi.fn().mockResolvedValue({ release });
+    Object.defineProperty(navigator, "wakeLock", { configurable: true, value: { request } });
+    try {
+      await review();
+      await run();
+      expect(request).toHaveBeenCalledWith("screen");
+      await waitFor(() => expect(release).toHaveBeenCalledTimes(request.mock.calls.length));
+    } finally {
+      Reflect.deleteProperty(navigator, "wakeLock");
+    }
+  });
   it("lists the reason even when the only file is damaged", async () => {
     vi.mocked(executeMigration).mockResolvedValue({
       ...result,
@@ -327,6 +363,7 @@ describe("choosing what to move", () => {
     await review();
     await run();
     expect(screen.getByRole("heading", { name: "Your new pod is full" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
     const full = within(screen.getByRole("region", { name: "The new pod is full" }));
     expect(full.getByText(/1 file arrived/)).toBeVisible();
     expect(full.getByText(/2 files were not tried/)).toBeVisible();

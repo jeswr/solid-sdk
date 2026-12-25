@@ -30,9 +30,16 @@ export interface PodHttp {
   put(
     url: string,
     body: Uint8Array | string,
-    init: { contentType: string; ifNoneMatch?: "*"; ifMatch?: string; signal?: AbortSignal },
+    init: {
+      contentType: string;
+      ifNoneMatch?: "*";
+      ifMatch?: string;
+      signal?: AbortSignal;
+      /** Re-check conditions on other resources after a pause, before replaying. */
+      beforeRetry?: () => Promise<void>;
+    },
   ): Promise<Response>;
-  delete(url: string, init?: { signal?: AbortSignal }): Promise<Response>;
+  delete(url: string, init?: { signal?: AbortSignal; ifMatch?: string }): Promise<Response>;
 }
 export interface PodSide {
   root: string;
@@ -90,6 +97,7 @@ export interface MigrationResult {
   failed: { url: string; error: string; sharing?: true }[];
   /** The new pod ran out of room (413 or 507) and the run stopped there. */
   stopped?: "quota";
+  paused?: import("./retry.js").PauseReason;
   /** With `stopped`: what arrived, but whose sharing did not fit. Only the new owner can open it. */
   sharingLeft?: string[];
   /** What the new pod had already and only its owner can open, although the old pod shared it. */

@@ -31,6 +31,7 @@ import {
 import { aclLink, links, parent, parse, requireOk } from "./rdf.js";
 import type { MoveJournal } from "./record.js";
 import { contentHash, ResourceReadError, readResourceBytes } from "./resource-body.js";
+import { pauseFor } from "./retry.js";
 import { linkedDocuments } from "./rewrite.js";
 import { type AcpDialect, isPolicyTooComplex } from "./systems/acp.js";
 import { assertSpecificAccess, targetAccessLinks } from "./target-access.js";
@@ -379,6 +380,15 @@ async function buildPlan(opts: {
           );
       } catch (error) {
         opts.signal?.throwIfAborted();
+        const pause = pauseFor(error);
+        // A refusal for a single ACR is common on PodSpaces. Check the
+        // account against the pod root before treating it as a sign-out.
+        if (
+          pause &&
+          (pause.reason !== "signin" ||
+            !(await source.http.head(source.root, { signal: opts.signal })).ok)
+        )
+          throw pause;
         sourceErrors.add(item.resource.sourceUrl);
         if (error instanceof ResourceReadError) sourceIntegrityErrors.add(item.resource.sourceUrl);
         report.push(
@@ -452,8 +462,9 @@ async function buildPlan(opts: {
               url,
               acl ? await readAccess(target, url, targetSystem, opts.signal, acl, true) : undefined,
             );
-          } catch {
+          } catch (error) {
             opts.signal?.throwIfAborted();
+            if (pauseFor(error)) throw error;
             targetErrors.add(url);
           }
       }
@@ -607,7 +618,8 @@ async function buildPlan(opts: {
         await readResourceBytes(there, to, { expected });
         matches.set(from, { hash: await contentHash(expected), contentType });
         return true;
-      } catch {
+      } catch (error) {
+        if (pauseFor(error)) throw error;
         return false;
       }
     };
@@ -631,8 +643,9 @@ async function buildPlan(opts: {
       const again = await movedContent(from, to, optsForFile);
       const response = await target.http.get(to, { accept: contentType, signal: opts.signal });
       return (await holds(response, again.bytes, again.contentType)) ? "same" : "different";
-    } catch {
+    } catch (error) {
       opts.signal?.throwIfAborted();
+      if (pauseFor(error)) throw error;
       return "different"; // Nothing is lost by keeping both.
     }
   };
@@ -1052,6 +1065,8 @@ export async function planMigration(opts: Parameters<typeof buildPlan>[0]): Prom
   } catch (error) {
     opts.signal?.throwIfAborted();
     if (error instanceof ExportLimitError) throw new InventoryLimitError("old");
+    const pause = pauseFor(error);
+    if (pause) throw pause;
     if (!(error instanceof ResourceReadError)) throw error;
     return {
       sourceSystem: "unknown",

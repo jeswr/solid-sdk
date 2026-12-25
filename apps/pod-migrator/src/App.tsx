@@ -30,6 +30,7 @@ import {
 } from "./engine/index.js";
 import { InventoryLimitError, MAX_ITEMS } from "./engine/inventory-limit.js";
 import { isLeftOut, leftUnshared, RAN_OUT, reasons, withPlaces } from "./engine/places.js";
+import { type PauseReason, pauseFor } from "./engine/retry.js";
 import {
   type AccountOutcome,
   AccountResult,
@@ -46,10 +47,17 @@ import { OldPodChoice } from "./ui/OldPod.js";
 import { PlanReport } from "./ui/Report.js";
 import { copyName, podPath } from "./ui/report-words.js";
 import { WhatMoves } from "./ui/WhatMoves.js";
+import { keepAwake } from "./ui/wake.js";
 
 export type { MigrationPlan, OptionId, ReportKind, Resolutions } from "./engine/index.js";
 
 const steps = ["Your old pod", "Your new pod", "Options", "Check the plan", "Moving", "Result"];
+const pauseWords: Record<PauseReason, string> = {
+  network: "The connection was lost. Check your internet connection, then continue.",
+  signin: "Sign in again to the same accounts, then continue.",
+  busy: "The pod asked us to wait. Try again in a little while.",
+  quota: "The new pod is full. Make room, then continue.",
+};
 const phaseLabels: Record<Progress["phase"], string> = {
   crawl: "Finding your files",
   "read-access": "Reading who can open what",
@@ -199,7 +207,7 @@ function ProgressView({
 
 /** What became of every file, whichever way the run ended. */
 function outcome({ plan, target }: RunReport, result: MigrationResult) {
-  const first = result.failed[0]?.url;
+  const first = result.paused && !result.stopped ? undefined : result.failed[0]?.url;
   const affected = plan?.resources?.find(
     ({ sourceUrl, targetUrl }) => first === targetUrl || first === sourceUrl,
   );
@@ -251,6 +259,7 @@ function resultTitle(
   if (!result || !after) return "The move was interrupted";
   if (result.cancelled) return "You stopped the move";
   if (result.stopped === "quota") return "Your new pod is full";
+  if (result.paused) return "The move is paused";
   if (after.failed) return "The move stopped before the end";
   const behind = after.leftOut.length + after.tooBig.length;
   if (result.copied.length)
@@ -276,7 +285,12 @@ function ResultView({ report }: { report: RunReport }) {
           The last step may still have been done, so some files may be in the new pod already. Your
           old pod still has everything. Make a new plan to go on: it finds the files that arrived.
         </p>
-      ) : result.stopped === "quota" ? null : result.cancelled || after.failed ? (
+      ) : result.stopped === "quota" ? null : result.paused ? (
+        <p role="status">
+          {pauseWords[result.paused]} Your old pod is unchanged. We’ll check what arrived before
+          continuing.
+        </p>
+      ) : result.cancelled || after.failed ? (
         <p>
           <strong>{files(result.copied.length)} arrived.</strong>{" "}
           {after.notTried.length > 0
@@ -534,6 +548,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
   const [progress, setProgress] = useState<Progress | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [pausedPlan, setPausedPlan] = useState(false);
   const [report, setReport] = useState<RunReport | null>(null);
   const [previous, setPrevious] = useState(readPreviousRun);
   const [accepted, setAccepted] = useState(false);
@@ -615,6 +630,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
     operation.current?.abort();
     operation.current = null;
     setPlan(null);
+    setPausedPlan(false);
     setResolutions({});
     setAccepted(false);
     setStopping(running.current);
@@ -709,21 +725,23 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
     setError(null);
   }
 
-  async function prepare(): Promise<void> {
+  async function prepare(resuming = false): Promise<void> {
     if (!source || !target || !destination || operation.current) return;
     const controller = new AbortController();
     const current = ++generation.current;
     operation.current = controller;
     setBusy("planning");
+    setPausedPlan(false);
     setAccepted(false);
     setStep(3);
     setPlan(null);
-    setLeftOut([]);
+    if (!resuming) setLeftOut([]);
     setOldAccount(null);
     setProgress(null);
     setError(null);
     setCancelling(false);
     const last = readPreviousRun();
+    const release = keepAwake();
     const goesOn =
       last?.source.root === source.root &&
       last.source.webId === source.ownerWebId &&
@@ -769,8 +787,12 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
       );
     } catch (error) {
       if (generation.current === current) {
+        const pause = pauseFor(error);
         if (controller.signal.aborted) setStep(2);
-        else
+        else if (pause) {
+          setPausedPlan(true);
+          setError(pauseWords[pause.reason]);
+        } else
           setError(
             error instanceof InventoryLimitError
               ? error.message
@@ -778,6 +800,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
           );
       }
     } finally {
+      release();
       if (generation.current === current) {
         operation.current = null;
         setBusy(null);
@@ -816,7 +839,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
     to: PodSide,
     signal: AbortSignal,
   ): Promise<AccountOutcome | undefined> {
-    if (!offer || result.cancelled) return undefined;
+    if (!offer || result.cancelled || !result.verified) return undefined;
     const entries = accountChoice.registrations
       ? offer.registrations.filter((entry) => arrived(reviewed, result, entry.location))
       : [];
@@ -861,6 +884,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
     const current = ++generation.current;
     operation.current = controller;
     running.current = true;
+    const release = keepAwake();
     setBusy("running");
     setStep(4);
     setProgress({ phase: "review", done: 0, total: plan.resources.length });
@@ -879,6 +903,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
             });
       controller.signal.throwIfAborted();
     } catch (error) {
+      release();
       running.current = false;
       setStopping(false);
       if (generation.current === current) {
@@ -950,6 +975,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
       };
     } finally {
       // Keep the record even when an account change ended the run: it lists what was written.
+      release();
       persist();
       running.current = false;
       setStopping(false);
@@ -1213,6 +1239,11 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
           )}
           {step === 3 && (
             <>
+              {pausedPlan && !busy && (
+                <button type="button" className="primary" onClick={() => void prepare(true)}>
+                  Continue
+                </button>
+              )}
               {busy === "planning" && (
                 <>
                   <ProgressView progress={progress} cancelling={cancelling} />
@@ -1367,6 +1398,25 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
             <>
               <ResultView report={report} />
               <div className="actions">
+                {(report.result?.paused ||
+                  report.result?.stopped ||
+                  report.result?.cancelled ||
+                  report.status === "interrupted") && (
+                  <button
+                    type="button"
+                    className="primary"
+                    disabled={!!busy || stopping}
+                    onClick={() => {
+                      if (!source || !target) {
+                        setStep(0);
+                        return;
+                      }
+                      void prepare(true);
+                    }}
+                  >
+                    Continue
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {

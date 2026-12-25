@@ -152,6 +152,10 @@ DESIGN.md as follows. These notes are colocated with the engine and reflected in
 
 Before the first write the executor rechecks relevant source and target controls, group snapshots,
 content validators, and root-merge validators. It checks source permissions again before each grant.
+Safe reads and conditional PUTs have at most three attempts, with jitter and `Retry-After`.
+A lost write reply triggers a fresh GET. Only an unchanged precondition and rechecked
+permissions allow a repeat. An already delivered write is acknowledged from the read-back.
+Network loss, sign-in loss, rate limits and exhausted space return a pause for a fresh plan.
 If a translation decision loses effective permissions the new copy is owner-only. This is
 checked against inherited permissions too. The executor rechecks the children of a shared
 folder and verifies the bytes of files awaiting a grant, including on a resumed move.
