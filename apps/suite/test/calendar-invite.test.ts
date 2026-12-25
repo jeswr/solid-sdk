@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it } from "vitest";
-import { inviteHref } from "../src/apps/calendar/state/invite";
+import { inviteHref, inviteNote } from "../src/apps/calendar/state/invite";
 import type { CalendarInfo } from "../src/apps/calendar/state/view";
 import { readNewEvent } from "../src/apps/events/lib/links";
 
@@ -50,9 +50,31 @@ describe("inviting people to an event", () => {
     expect(query.get("start")).toBe("2027-07-10T08:00:00.000Z");
     expect(query.get("end")).toBe("2027-07-10T09:00:00.000Z");
   });
-  it("shortens a very long description", () => {
-    const event = { name: "Tea", start, description: "a".repeat(5000) };
-    expect(fields(inviteHref(event, own, storage)).get("description")).toHaveLength(2000);
+  it("shortens very long texts as they are written in an address, by whole characters", () => {
+    const long = (text: string) => ({
+      name: text.repeat(3000),
+      start,
+      location: text.repeat(3000),
+      description: text.repeat(3000),
+    });
+    for (const text of ["a", "会", "👩‍👩‍👧"]) {
+      const href = inviteHref(long(text), own, storage) as string;
+      expect(href.length).toBeLessThan(5200);
+      for (const field of ["name", "place", "description"])
+        expect(fields(href).get(field)).toMatch(new RegExp(`^(?:${text}){5,}…$`));
+    }
+  });
+  it("says what the new event doesn't take over", () => {
+    expect(inviteNote({ name: "Tea", start })).toBeUndefined();
+    expect(inviteNote({ name: "Tea", start, recurrence: { frequency: "WEEKLY" } })).toContain(
+      "without its repeats",
+    );
+    const day = { name: "Fair", start: "2027-07-10" };
+    for (const end of [undefined, "2027-07-11"])
+      expect(inviteNote({ ...day, ...(end ? { end } : {}) })).toBe(
+        "It starts there at 9:00 until you change it.",
+      );
+    expect(inviteNote({ ...day, end: "2027-07-13" })).toContain("Only its first day");
   });
   it("is not offered for what isn't theirs to give away, or is in Events already", () => {
     const event = { name: "Tea", start };

@@ -1,8 +1,12 @@
 // AUTHORED-BY Claude Opus 5.6
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { type CalendarEvent, calendarIO } from "../src/apps/calendar/lib/model";
-import { deleteEvent, deletionNote } from "../src/apps/calendar/state/deletion";
-import { createEventOutbox, networkUnavailable } from "../src/apps/calendar/state/outbox";
+import { deleteEvent, deletionNote, notKeptLater } from "../src/apps/calendar/state/deletion";
+import {
+  createEventOutbox,
+  isNetworkUnavailable,
+  networkUnavailable,
+} from "../src/apps/calendar/state/outbox";
 import {
   type CalendarAccount,
   type EventWrite,
@@ -13,6 +17,7 @@ import {
   type DeletedEvent,
   deleteForever,
   dropCopy,
+  isTrashPrivate,
   keepCopy,
   loadTrash,
   restoreEvent,
@@ -65,7 +70,8 @@ async function tab() {
   };
   const io = calendarIO(pod.fetch, DEMO_ROOT);
   const notKept = vi.fn();
-  const trash = createTrash(account, notKept);
+  const failed = vi.fn();
+  const trash = createTrash(account, { notKept, failed });
   const kept = new Map<string, string>();
   const send = eventMutations(
     account,
@@ -110,7 +116,22 @@ async function tab() {
   const put = (at: string, body: string) =>
     pod.fetch(at, { method: "PUT", headers: { "Content-Type": "text/turtle" }, body });
   await put(url, BODY);
-  return { pod, net, account, io, trash, box, open, kept, notKept, remove, inTrash, text, put };
+  return {
+    pod,
+    net,
+    account,
+    io,
+    trash,
+    box,
+    open,
+    kept,
+    notKept,
+    failed,
+    remove,
+    inTrash,
+    text,
+    put,
+  };
 }
 let on: Awaited<ReturnType<typeof tab>>;
 beforeEach(async () => {
@@ -124,6 +145,9 @@ const only = async (account = on.account) => {
   return items[0] as DeletedEvent;
 };
 
+const answer = (when: boolean, status: number) =>
+  when ? new Response(null, { status }) : undefined;
+
 describe("deleting an event", () => {
   it("keeps it, out of its calendar, and says what and when", async () => {
     const before = Date.now();
@@ -131,7 +155,11 @@ describe("deleting an event", () => {
     expect([Boolean(undo), kept]).toEqual([true, true]);
     expect(await on.text(url)).toBe(404);
     const item = await only();
-    expect(item).toMatchObject({ original: url, calendar: work.url, event: { name: "Plan" } });
+    expect(item).toMatchObject({
+      original: url,
+      container: work.container,
+      event: { name: "Plan" },
+    });
     expect(+item.deletedAt).toBeGreaterThanOrEqual(before);
     // No calendar lists it, and Trash is no calendar.
     const from = new Date("2026-11-01");
@@ -199,6 +227,49 @@ describe("deleting an event", () => {
     await undo?.();
     expect(await on.text(url)).toBe(BODY);
   });
+  it.each<[string, (at: string, method: string) => Response | "offline" | undefined]>([
+    ["the folder can't be made just now", (_, method) => answer(method === "PUT", 503)],
+    ["the pod is asked too often", (_, method) => answer(method === "PUT", 429)],
+    [
+      "who can see the folder can't be asked just now",
+      (_, method) => answer(method !== "PUT", 502),
+    ],
+  ])("leaves the event, and says so, when %s", async (_, hook) => {
+    on.net.hook = (at, method) => (at.startsWith(folder) ? hook(at, method) : undefined);
+    await expect(on.remove()).rejects.toMatchObject({ status: expect.any(Number) });
+    expect(on.failed).toHaveBeenCalledOnce();
+    expect(await on.text(url)).toBe(BODY);
+    expect(on.net.calls).not.toContain(`DELETE ${url}`);
+    // Nothing is left over from the failure: the next deletion is kept.
+    on.net.hook = undefined;
+    expect((await on.remove()).kept).toBe(true);
+  });
+  it("waits when the connection goes as the pod is asked who can see the folder", async () => {
+    on.net.hook = (at, method) =>
+      at.startsWith(folder) && method !== "PUT" ? "offline" : undefined;
+    expect((await on.remove()).kept).toBeUndefined();
+    expect(await on.text(url)).toBe(BODY);
+    expect(on.failed).not.toHaveBeenCalled();
+    on.net.hook = undefined;
+    await on.box.flush();
+    expect(await on.text(url)).toBe(404);
+    await only();
+  });
+  it("leaves the event when something else goes wrong", async () => {
+    on.net.hook = (at, method) => {
+      if (at.startsWith(folder) && method === "PUT") throw new Error("Unexpected");
+      return undefined;
+    };
+    await expect(on.remove()).rejects.toThrow("Unexpected");
+    expect(await on.text(url)).toBe(BODY);
+  });
+  it("keeps the copy when the pod may still be deleting the event", async () => {
+    on.net.hook = (at, method) => answer(method === "DELETE" && at === url, 504);
+    await expect(on.remove()).rejects.toMatchObject({ status: 504 });
+    // It went after all, once the page had looked.
+    await on.pod.fetch(url, { method: "DELETE" });
+    expect(await only()).toMatchObject({ original: url });
+  });
   it("takes the copy out again when the event could not be deleted", async () => {
     on.net.hook = (at, method) =>
       method === "DELETE" && at === url ? new Response(null, { status: 412 }) : undefined;
@@ -265,7 +336,15 @@ describe("deleting without a connection", () => {
       method === "PUT" && at === folder ? new Response(null, { status: 403 }) : undefined;
     await on.box.flush();
     expect(await on.text(url)).toBe(404);
-    expect(on.notKept).toHaveBeenCalledOnce();
+    expect(on.notKept.mock.calls).toEqual([["Plan"]]);
+  });
+  it("says so without a name when the event can no longer be read", async () => {
+    on.net.hook = () => "offline";
+    await on.remove();
+    on.net.hook = (at, method) =>
+      method === "GET" && at === url ? new Response(null, { status: 403 }) : undefined;
+    await on.box.flush();
+    expect(on.notKept.mock.calls).toEqual([[undefined]]);
   });
   it("goes on from a copy that was made when the connection went", async () => {
     on.net.hook = (_, method) => (method === "DELETE" ? "offline" : undefined);
@@ -353,6 +432,14 @@ describe("who can see Trash", () => {
     await expect(keepCopy(account, url, address)).rejects.toThrow("private");
     expect(await on.text(address)).toBe(404);
     expect(await readers(folder)).toEqual(others);
+    expect(await isTrashPrivate(account)).toBe(false);
+  });
+  it("is only said to be the owner when the pod says so", async () => {
+    await keepCopy(on.account, url, `${folder}one.ttl`);
+    const { mode: _, ...unnamed } = on.account;
+    expect(await isTrashPrivate(unnamed)).toBe(true);
+    on.net.hook = () => "offline";
+    expect(await isTrashPrivate({ ...unnamed })).toBe(false);
   });
 });
 
@@ -380,6 +467,63 @@ describe("what is in Trash", () => {
     await old("older", 29);
     expect(names(await loadTrash(on.account))).toEqual(["recent", "older"]);
     expect(on.inTrash()).toHaveLength(2);
+  });
+  it.each([
+    ["ahead", 40],
+    ["behind", -40],
+  ])("keeps what has just been deleted when a device's clock is far %s", async (_, days) => {
+    // Only the page's clock is wrong: the pod's is the one before and after.
+    const now = Date.now();
+    const wrong = () => vi.setSystemTime(now + days * DAY);
+    const right = () => vi.setSystemTime(now);
+    vi.useFakeTimers({ now, toFake: ["Date"] });
+    const { fetch } = on.account;
+    const account: CalendarAccount = {
+      ...on.account,
+      fetch: async (...asked) => {
+        const page = Date.now();
+        right();
+        try {
+          return await fetch(...asked);
+        } finally {
+          vi.setSystemTime(page);
+        }
+      },
+    };
+    if (days < 0) wrong();
+    await keepCopy(account, url, `${folder}one.ttl`);
+    if (days < 0) right();
+    else wrong();
+    await only(account);
+    vi.useRealTimers();
+    expect(on.inTrash()).toEqual([`${folder}one.ttl`]);
+  });
+  it("keeps what is old when the pod doesn't say what time it is", async () => {
+    await old("ancient", 31);
+    on.net.hook = (at, method) => answer(method === "PUT" && at.endsWith("/clock.ttl"), 403);
+    expect(names(await loadTrash(on.account))).toEqual(["ancient"]);
+    on.net.hook = (at) =>
+      at === folder
+        ? new Response(
+            `<${folder}> <http://www.w3.org/ns/ldp#contains> <${folder}ancient.ttl>, <${folder}clock.ttl> .`,
+            { headers: { "Content-Type": "text/turtle" } },
+          )
+        : undefined;
+    expect(names(await loadTrash(on.account))).toEqual(["ancient"]);
+    expect(on.inTrash()).toEqual([`${folder}ancient.ttl`]);
+  });
+  it("shows events of calendars anywhere in the pod, and gives them back", async () => {
+    const diary = { url: `${DEMO_ROOT}diary.ttl`, container: `${DEMO_ROOT}diary/` };
+    const at = `${diary.container}plan.ttl`;
+    await on.io.saveEvent(at, { ...plan, inCalendar: `${diary.url}#it` }, { create: true });
+    await keepCopy(on.account, at, `${folder}one.ttl`);
+    await on.pod.fetch(at, { method: "DELETE" });
+    const item = await only();
+    expect(item).toMatchObject({ container: diary.container });
+    expect(item.calendars).toContain(diary.url);
+    await restoreEvent(on.account, item, diary);
+    expect(await on.text(at)).toContain("Plan");
+    expect(on.inTrash()).toEqual([]);
   });
   it("orders what went at the same moment the same way each time", async () => {
     vi.useFakeTimers({ now: Date.now(), toFake: ["Date"] });
@@ -494,6 +638,31 @@ describe("restoring an event", () => {
     expect(on.inTrash()).toEqual([]);
     expect(await on.text(url)).toBe(404);
   });
+  it("makes no second event when it is tried again after the answer was lost", async () => {
+    await on.remove();
+    const personal = calendarAt("personal");
+    const before = await on.io.listResources(personal.container);
+    const item = await only();
+    const { fetch } = on.account;
+    let lost = false;
+    const account: CalendarAccount = {
+      ...on.account,
+      fetch: async (input, init) => {
+        const response = await fetch(input, init);
+        if (init?.method !== "PUT" || lost) return response;
+        lost = true;
+        throw networkUnavailable();
+      },
+    };
+    await expect(restoreEvent(account, item, personal)).rejects.toSatisfy(isNetworkUnavailable);
+    expect(on.inTrash()).toHaveLength(1);
+    await restoreEvent(account, item, personal);
+    const added = (await on.io.listResources(personal.container)).filter(
+      (at) => !before.includes(at),
+    );
+    expect(added).toHaveLength(1);
+    expect(on.inTrash()).toEqual([]);
+  });
   it("overwrites nothing that has its address now", async () => {
     await on.remove();
     const other = BODY.replace("Plan", "Newer");
@@ -526,6 +695,8 @@ describe("restoring an event", () => {
 });
 
 it("says where a deleted event can be found", () => {
+  expect(notKeptLater("Plan")).toMatch(/^'Plan', which you deleted, isn't in Trash/);
+  expect(notKeptLater(undefined)).toMatch(/^An event you deleted isn't in Trash/);
   const undo = async () => {};
   expect(deletionNote({ undo, kept: true })).toBeUndefined();
   expect(deletionNote({ undo, kept: undefined })).toBeUndefined();

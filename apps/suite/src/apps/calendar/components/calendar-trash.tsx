@@ -23,8 +23,15 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { formatDay } from "@/lib/dates";
 import { useCalendarState } from "../state/calendar-context";
 import { isGone } from "../state/first-calendar";
+import { calendarAudience } from "../state/sharing";
 import { TRASH_DAYS } from "../state/trash";
-import { type DeletedEvent, deleteForever, loadTrash, restoreEvent } from "../state/trash-store";
+import {
+  type DeletedEvent,
+  deleteForever,
+  isTrashPrivate,
+  loadTrash,
+  restoreEvent,
+} from "../state/trash-store";
 import {
   type CalendarInfo,
   calendarHref,
@@ -39,6 +46,8 @@ type State =
   | { status: "error"; error: unknown }
   | ({ status: "ready" } & Awaited<ReturnType<typeof loadTrash>>);
 const NONE: DeletedEvent[] = [];
+const holding = (calendars: readonly CalendarInfo[], item: DeletedEvent) =>
+  calendars.find(({ container }) => container === item.container);
 const events = (count: number) => (count === 1 ? "1 event" : `${count} events`);
 
 /** Asks where an event goes when the calendar it was in is no longer there. */
@@ -95,6 +104,8 @@ export function CalendarTrash() {
   const [asking, setAsking] = useState<{ all: boolean; items: DeletedEvent[] }>();
   const [homeless, setHomeless] = useState<DeletedEvent>();
   const [busy, setBusy] = useState(false);
+  /** Undefined until the pod has said who can see Trash. */
+  const [onlyOwner, setOnlyOwner] = useState<boolean>();
   const heading = useRef<HTMLHeadingElement>(null);
   const list = useRef<HTMLUListElement>(null);
   /** Where the keyboard goes on: the button that asked, or the row an event has just left. */
@@ -119,6 +130,16 @@ export function CalendarTrash() {
     };
   }, [load, revision]);
   const items = state.status === "ready" ? state.items : NONE;
+  const some = items.length > 0;
+  useEffect(() => {
+    // An empty Trash may have no folder yet, and there is nothing in it to see.
+    if (!some) return;
+    let current = true;
+    void isTrashPrivate(session).then((found) => current && setOnlyOwner(found));
+    return () => {
+      current = false;
+    };
+  }, [some, session]);
   const own = calendars.status === "ready" ? calendars.calendars : [];
 
   // Once nothing is under way or in front: a button that is held back takes no focus.
@@ -153,7 +174,11 @@ export function CalendarTrash() {
     void change(items.indexOf(item), async () => {
       await restoreEvent(session, item, calendar);
       reload();
+      const seenBy = await calendarAudience(session, calendar);
       toast(`Restored '${name}' to ${calendar.title}`, {
+        ...((!seenBy || seenBy.people > 0 || seenBy.link) && {
+          description: "Everyone who can see that calendar can see it again.",
+        }),
         action: {
           label: "View",
           onClick: () => router.push(calendarHref("day", dateKey(start))),
@@ -172,11 +197,11 @@ export function CalendarTrash() {
       toast.error("Your calendars couldn't be loaded. Please try again.");
       return;
     }
-    const calendar = own.find(({ url }) => url === item.calendar);
+    const calendar = holding(own, item);
     if (calendar) putBack(item, calendar);
     else if (
       calendars.warnings.some(
-        ({ calendarUrl, error }) => calendarUrl === item.calendar && !isGone(error),
+        ({ calendarUrl, error }) => item.calendars.includes(calendarUrl) && !isGone(error),
       )
     )
       toast.error("The calendar it was in couldn't be read. Please try again.");
@@ -218,8 +243,10 @@ export function CalendarTrash() {
         )}
       </header>
       <p className="cal-muted">
-        Events you delete from your calendars stay here for {TRASH_DAYS} days, where only you can
-        see them.
+        Events you delete from your calendars stay here for {TRASH_DAYS} days
+        {onlyOwner && ", where only you can see them"}.
+        {onlyOwner === false &&
+          " Your pod couldn't confirm that only you can see them: check who can open the calendar folder in Drive."}
       </p>
       {state.status === "ready" && state.incomplete && (
         <div className="cal-warning" role="status">
@@ -249,7 +276,7 @@ export function CalendarTrash() {
           <ul ref={list} aria-labelledby="cal-trash-title">
             {items.map((item) => {
               const { event, url, deletedAt } = item;
-              const calendar = own.find((known) => known.url === item.calendar);
+              const calendar = holding(own, item);
               return (
                 <li key={url}>
                   <div>

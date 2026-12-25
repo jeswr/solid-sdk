@@ -20,7 +20,7 @@ import { isShortcutLayerTarget } from "@/shell/lib/shortcuts";
 import { useCalendarState } from "../state/calendar-context";
 import { directionsTo } from "../state/directions";
 import { editorHref, type SeriesMode } from "../state/editing";
-import { INVITE, inviteHref } from "../state/invite";
+import { INVITE, inviteHref, inviteNote } from "../state/invite";
 import { entrySource } from "../state/selection";
 import {
   calendarHref,
@@ -209,7 +209,7 @@ export function EventDetails() {
           </Button>
           <p className="cal-muted">
             Starts a new event there with these details. Nothing is saved until you save it, and
-            this event stays as it is.
+            this event stays as it is. {inviteNote(event)}
           </p>
         </div>
       )}

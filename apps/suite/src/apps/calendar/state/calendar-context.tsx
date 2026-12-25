@@ -21,7 +21,7 @@ import { useOptionalPreferences } from "@/shell/settings/preferences";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { type CalendarEvent, calendarIO, expandEvent, validateEvent } from "../lib/model";
 import { type AddedCalendar, addCalendar, removeAdded, updateAdded } from "./added";
-import { NOT_KEPT_LATER } from "./deletion";
+import { notKeptLater } from "./deletion";
 import { calendarHolding, eventDocument, type SeriesMutations } from "./editing";
 import { FIRST_CALENDAR, isGone, mayStillLoad, NOT_LOADED } from "./first-calendar";
 import { type HostedEvents, hostedFolder, hostedInRange, useHostedEvents } from "./hosted-events";
@@ -366,7 +366,14 @@ function SessionCalendarProvider({
     }),
     [session],
   );
-  const trash = useMemo(() => createTrash(sending, () => toast(NOT_KEPT_LATER)), [sending]);
+  const trash = useMemo(
+    () =>
+      createTrash(sending, {
+        notKept: (name) => toast(notKeptLater(name)),
+        failed: () => toast.error("Couldn't delete the event. Please try again."),
+      }),
+    [sending],
+  );
   const mutate = useMemo(
     () =>
       eventMutations(

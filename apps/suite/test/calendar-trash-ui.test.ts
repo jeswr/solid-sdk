@@ -129,6 +129,19 @@ it("says so when the event isn't kept, and still offers Undo", async () => {
   await calendar.unmount();
 });
 
+it("leaves the event and says so when the pod can't keep it just now", async () => {
+  demo.hooks.intercept = (method, at) =>
+    method === "PUT" && at === folder ? new Response(null, { status: 503 }) : undefined;
+  mocks.path = "/calendar/week";
+  const calendar = await mount(h(CalendarApp, { children: h(CalendarScreen, { view: "week" }) }));
+  await press(/^Picnic,/);
+  await press("Delete");
+  await until(() => expect(text()).toContain("Couldn't delete the event. Please try again."));
+  expect(text()).not.toContain("Deleted 'Picnic'");
+  expect(demo.pod.has(url)).toBe(true);
+  await calendar.unmount();
+});
+
 it("says so when a deletion that had waited is sent and its event isn't kept", async () => {
   demo.hooks.intercept = (method, at) =>
     method === "PUT" && at === folder ? new Response(null, { status: 403 }) : undefined;
@@ -141,7 +154,7 @@ it("says so when a deletion that had waited is sent and its event isn't kept", a
     }),
   );
   const mounted = await mount(h(CalendarApp, { children: h(CalendarTrash) }));
-  await until(() => expect(text()).toContain("An event you deleted isn't in Trash"));
+  await until(() => expect(text()).toContain("'Picnic', which you deleted, isn't in Trash"));
   expect(demo.pod.has(url)).toBe(false);
   await mounted.unmount();
 });

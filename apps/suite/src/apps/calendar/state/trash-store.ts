@@ -3,9 +3,11 @@ import { fetchRdf } from "@jeswr/fetch-rdf";
 import { createPodScopedFetch, podScopedUrl } from "@jeswr/guarded-fetch";
 import { serializeDataset } from "@jeswr/solid-scheduling/events";
 import type { DatasetCore } from "@rdfjs/types";
+import { Container } from "@solid/object";
 import { DataFactory } from "n3";
 import { isomorphic } from "rdf-isomorphic";
 import { containerExists } from "@/lib/existing-container";
+import { readAudience } from "@/lib/folder-access";
 import { createConcurrentMapper } from "@/lib/parallel";
 import { ownerOnlyContainers } from "@/lib/private-container";
 // Contacts keeps what is deleted in the same way: the item's own statements and a record of when.
@@ -39,6 +41,15 @@ function pod(account: CalendarAccount) {
       if (response.status === 412) return "taken";
       throw new CalendarHttpError(response.status, null);
     },
+    async set(url: string): Promise<void> {
+      const response = await send(url, {
+        method: "PUT",
+        redirect: "error",
+        headers: { "Content-Type": "text/turtle" },
+        body: "",
+      });
+      if (!response.ok) throw new CalendarHttpError(response.status, null);
+    },
     /** The folder, made for the owner alone, or shown to be so still. */
     async privateFolder(folder: string, address: string): Promise<void> {
       const response = await send(folder, {
@@ -59,6 +70,19 @@ function pod(account: CalendarAccount) {
     async remove(url: string): Promise<void> {
       const response = await send(url, { method: "DELETE", redirect: "error" });
       if (!response.ok && !isGone(response)) throw new CalendarHttpError(response.status, null);
+    },
+    /** The pod's own clock: when it last wrote each document of a folder, as far as it says. */
+    async written(folder: string): Promise<Map<string, number>> {
+      const { dataset } = await fetchRdf(folder, {
+        fetch: send,
+        headers: { "Cache-Control": "no-cache" },
+      });
+      const times = new Map<string, number>();
+      for (const item of new Container(folder, dataset, DataFactory).contains) {
+        const at = Number(item.lastModified ?? Number.NaN);
+        if (!Number.isNaN(at)) times.set(item.id, at);
+      }
+      return times;
     },
     read: (url: string) =>
       fetchRdf(url, { fetch: send, headers: { "Cache-Control": "no-cache" } }).then(
@@ -90,6 +114,15 @@ export async function keepCopy(
     ),
   );
 }
+/** What an event is called, for a message about it. */
+export const nameOf = async (account: CalendarAccount, url: string): Promise<string | undefined> =>
+  (await pod(account).io.loadEvent(url))?.data.name;
+/** Whether only the owner can see Trash now. False too when the pod doesn't say. */
+export const isTrashPrivate = (account: CalendarAccount): Promise<boolean> =>
+  readAudience({ ...account, mode: account.mode ?? "solid" }, trashFolder(account.storageUrl)).then(
+    ({ state }) => state === "private",
+    () => false,
+  );
 /** Takes a copy out of Trash; one that is gone already is no failure. */
 export const dropCopy = (account: CalendarAccount, address: string) => pod(account).remove(address);
 /** Takes the copy out again when the event was not deleted after all, and only then. */
@@ -107,14 +140,14 @@ export interface DeletedEvent {
   url: string;
   /** Where the event was. */
   original: string;
-  /** The document of the calendar it was in. */
-  calendar: string;
+  /** The folder of the calendar it was in. */
+  container: string;
+  /** What that calendar's document may be: beside the folder, or what the event itself says. */
+  calendars: string[];
   deletedAt: Date;
   event: CalendarEvent;
 }
-/** The document of the calendar whose folder an event is in. */
-const calendarOf = (event: string) => `${new URL(".", event).href.slice(0, -1)}.ttl`;
-/** Undefined for something that is no event of the person's calendars. */
+/** Undefined for something that is no event of the person's pod. */
 function readDeleted(
   { storageUrl }: CalendarAccount,
   url: string,
@@ -122,23 +155,51 @@ function readDeleted(
 ): DeletedEvent | undefined {
   const { originalDocument: original, deletedAt } = new TrashRecord(url, dataset, DataFactory);
   if (!original || !deletedAt || Number.isNaN(+deletedAt)) return undefined;
-  const folder = new URL("calendar/", storageUrl).href;
-  const place = podScopedUrl(folder, original, { allowRoot: false })?.slice(folder.length);
-  if (!place || !/^[^./][^/]*\/[^/]+$/.test(place)) return undefined;
+  // A calendar can be anywhere in the pod.
+  if (!podScopedUrl(storageUrl, original, { allowRoot: false })) return undefined;
+  if (original.endsWith("/") || original.startsWith(trashFolder(storageUrl))) return undefined;
   const event = parseEvent(original, dataset);
+  const container = new URL(".", original).href;
   return (
     event && {
       url,
       original,
-      calendar: calendarOf(original),
+      container,
+      calendars: [`${container.slice(0, -1)}.ttl`, event.inCalendar?.split("#")[0] ?? ""],
       deletedAt,
       event,
     }
   );
 }
+/** Written to learn what time it is on the pod, where a page is seldom told. */
+const CLOCK = "clock.ttl";
+/** Those of these copies that the pod too has had for longer than events are kept. */
+async function longThere(
+  account: CalendarAccount,
+  items: readonly DeletedEvent[],
+): Promise<DeletedEvent[]> {
+  if (!items.length) return [];
+  const { set, written, remove } = pod(account);
+  const folder = trashFolder(account.storageUrl);
+  const clock = `${folder}${CLOCK}`;
+  try {
+    await set(clock);
+    const times = await written(folder);
+    const now = times.get(clock);
+    return items.filter(({ url }) => {
+      const at = times.get(url);
+      return now !== undefined && at !== undefined && isExpired(new Date(at), now);
+    });
+  } catch {
+    return [];
+  } finally {
+    await remove(clock).catch(() => undefined);
+  }
+}
 /**
- * What is in Trash, the latest first. Events that have been there too long go for good, each
- * only after it was read and said so. `incomplete`: some couldn't be read, and are left alone.
+ * What is in Trash, the latest first. Events that have been there too long go for good, each only
+ * after it was read, and when this device's clock and the pod's agree: either can be wrong.
+ * `incomplete`: some couldn't be read, and are left alone.
  */
 export async function loadTrash(
   account: CalendarAccount,
@@ -146,7 +207,9 @@ export async function loadTrash(
   const { io, read, remove } = pod(account);
   let listed: string[];
   try {
-    listed = await io.listResources(trashFolder(account.storageUrl));
+    listed = (await io.listResources(trashFolder(account.storageUrl))).filter(
+      (url) => !url.endsWith(`/${CLOCK}`),
+    );
   } catch (error) {
     if (isGone(error)) return { items: [], incomplete: false };
     throw error;
@@ -156,21 +219,28 @@ export async function loadTrash(
     try {
       const item = readDeleted(account, url, await read(url));
       if (!item) incomplete = true;
-      else if (!isExpired(item.deletedAt)) return item;
-      // Still there after a refusal: it is shown, and tried again next time.
-      else
-        return await remove(url).then(
-          () => undefined,
-          () => item,
-        );
+      return item;
     } catch (error) {
       if (!isGone(error)) incomplete = true;
     }
     return undefined;
   });
+  const items = found.filter((item) => item !== undefined);
+  const old = await longThere(
+    account,
+    items.filter(({ deletedAt }) => isExpired(deletedAt)),
+  );
+  const gone = new Set<DeletedEvent>();
+  // Still there after a refusal: it is shown, and tried again next time.
+  await createConcurrentMapper(AT_ONCE)(old, (item) =>
+    remove(item.url).then(
+      () => void gone.add(item),
+      () => undefined,
+    ),
+  );
   return {
-    items: found
-      .filter((item) => item !== undefined)
+    items: items
+      .filter((item) => !gone.has(item))
       .sort((a, b) => +b.deletedAt - +a.deletedAt || a.url.localeCompare(b.url)),
     incomplete,
   };
@@ -183,7 +253,7 @@ export async function loadTrash(
  */
 export async function restoreEvent(
   account: CalendarAccount,
-  { url, original, calendar: before }: Pick<DeletedEvent, "url" | "original" | "calendar">,
+  { url, original, container: before }: Pick<DeletedEvent, "url" | "original" | "container">,
   { url: calendar, container }: Pick<CalendarInfo, "url" | "container">,
 ): Promise<void> {
   const { io, read, create, remove } = pod(account);
@@ -194,10 +264,16 @@ export async function restoreEvent(
       inCalendar: `${calendar}#it`,
       retainFrom: original,
     };
-    const target = new URL(`${crypto.randomUUID()}.ttl`, container).href;
-    await io.saveEvent(target, data, { create: true }, { stored: async () => event });
+    // Named after its copy: trying again after a lost answer finds it, and makes no second one.
+    const target = new URL(url.slice(url.lastIndexOf("/") + 1), container).href;
+    try {
+      await io.saveEvent(target, data, { create: true }, { stored: async () => event });
+    } catch (error) {
+      if (!(error instanceof CalendarHttpError && error.status === 412)) throw error;
+      if (!(await io.stored(target))) throw error;
+    }
   };
-  if (calendar !== before) await elsewhere();
+  if (container !== before) await elsewhere();
   else if ((await create(original, event)) === "taken") {
     const there = await io.stored(original);
     // The event never went, or was put back before: its copy is all there is to deal with.

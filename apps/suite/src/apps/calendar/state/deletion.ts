@@ -156,8 +156,8 @@ const NO_UNDO = "It can't be brought back, because your pod didn't say who could
 const NOT_KEPT =
   "It isn't in Trash, because your pod couldn't confirm that only you would see it there.";
 /** Said when a deletion that waited was sent, and its event couldn't be kept. */
-export const NOT_KEPT_LATER =
-  "An event you deleted isn't in Trash, because your pod couldn't confirm that only you would see it there.";
+export const notKeptLater = (name: string | undefined) =>
+  `${name ? `'${name}', which you deleted,` : "An event you deleted"} isn't in Trash, because your pod couldn't confirm that only you would see it there.`;
 /** What else the message says; nothing when Undo and Trash both have the event. */
 export function deletionNote({ undo, kept }: Pick<Deletion, "undo" | "kept">): string | undefined {
   if (undo) return kept === false ? NOT_KEPT : undefined;

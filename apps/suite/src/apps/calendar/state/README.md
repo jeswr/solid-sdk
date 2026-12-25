@@ -108,19 +108,24 @@ is whole again, unless it was changed meanwhile: then both stay as they are.
 An event that is deleted altogether from one of the person's own calendars is kept in
 `calendar/.trash/` for 30 days, one document each: its own statements and a record of where it was
 and when it went, in the form Contacts uses (`trash-store.ts`). The folder is made for the owner
-alone and checked before each copy. When that can't be shown, the event is deleted without a copy
-and the message says so. Calendars don't look in the folder.
+alone and checked before each copy. When the pod refuses the folder or shows that others can see it,
+the event is deleted without a copy and the message says so. When the pod can't be asked just now
+(no connection, or an answer such as 503), the event stays. Calendars don't look in the folder.
 
 The copy is made as the deletion is sent (`trash.ts`), so the deletion in the outbox carries its
 address and one made offline is kept too. The copy comes first and the deletion second. If the
-deletion is refused, the copy goes again only once the event has been seen to be still there. Undo puts
+deletion is refused, the copy goes again only once the event has been seen to be still there; after
+an answer that leaves it open, such as 504, the copy stays. Undo puts
 the event back, then takes the copy away.
 
 Restoring writes the event into its calendar as it was, or moves it into one the person picks when that is gone, and then
 takes the copy away. It has the access the calendar gives now; what the event had of its own is not
 kept. It never overwrites: when something else has the address, the event gets a new one, and when
-the same event is there already only the copy goes. Copies that are too old go when Trash is opened and once a
-day as something is deleted, each only after it was read.
+the same event is there already only the copy goes. Trying again after a lost
+answer makes no second event, because the new address is named after the copy. Copies that are too
+old go when Trash is opened and once a day as something is deleted, each only after it was read, and
+only when the pod's clock agrees with this device's: a document written then (`clock.ttl`) says what
+time it is there.
 
 A repeat taken out of a series, an event in someone else's calendar, one that never reached the pod
 and the events of a calendar that is deleted whole are not kept.
