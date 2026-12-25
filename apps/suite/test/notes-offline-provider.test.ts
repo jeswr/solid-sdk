@@ -142,6 +142,24 @@ it("loads the notes when the connection returns and this device held no copy", a
   expect(s.value.active.error).toBeUndefined();
 });
 
+// A read that began offline can fail just after the reconnect. Nothing read the lists again, so
+// the old copy stayed and changes made offline went on waiting.
+it("reads the lists again when they failed although the connection is back", async () => {
+  const s = fixture();
+  const ui = await s.mount();
+  await act(async () => {
+    await s.value.create({ title: "Packing list", body: "" }, false, "default");
+  });
+  await ui.unmount();
+  const back = fixture(s.pod);
+  back.setMode("network");
+  await back.mount();
+  expect(back.value.active.fromDevice).toBe(true);
+  back.setMode("ok");
+  await vi.waitFor(() => expect(back.value.active.data).toHaveLength(1), { timeout: 3000 });
+  await vi.waitFor(() => expect(back.value.offline.fromDevice).toBeUndefined(), { timeout: 3000 });
+});
+
 it("never shows the device copy for an error the pod answered", async () => {
   const s = fixture();
   const ui = await s.mount();

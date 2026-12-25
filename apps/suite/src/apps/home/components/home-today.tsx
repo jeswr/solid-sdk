@@ -238,7 +238,7 @@ export function HomeToday({
   useEffect(() => {
     if (status === "ready") save?.({ ...read, partial: partial || read.partial });
   }, [status, read, partial, save]);
-  const { ticked, asked, tick, settled, reopened } = useTickedTasks(shown?.tasks ?? NO_TASKS);
+  const { ticked, tick, settled, reopened } = useTickedTasks(shown?.tasks ?? NO_TASKS);
   if (status === "loading" && !items.length)
     return <LoadingSkeleton preset="detail" count={4} label="Loading your day" />;
   // Nothing was read at all: the domain below says why and offers the retry.
@@ -275,9 +275,15 @@ export function HomeToday({
       <section className="hm-today" aria-label="Today">
         {tasksFirst ? [tasks, events] : [events, tasks]}
       </section>
-      {asked.length ? (
+      {ticked.size ? (
         <Suspense>
-          <TaskTicker session={session} asked={asked} onSettled={settled} onReopened={reopened} />
+          <TaskTicker
+            session={session}
+            asked={ticked}
+            onSettled={settled}
+            onReopened={reopened}
+            onOutdated={() => onRetry?.()}
+          />
         </Suspense>
       ) : null}
       {recent.length ? (

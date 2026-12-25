@@ -7,12 +7,14 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
+  toast,
 } from "@jeswr/suite-ui";
 import { CalendarPlus, Image, ListPlus, Plus, ReceiptText, StickyNote } from "lucide-react";
 import { useRef } from "react";
 import { handOverPhotos } from "@/apps/photos/lib/browser/handed-over";
 import { createLinks } from "@/shell/lib/registry";
 import { useShellNavigate } from "@/shell/shell-link";
+import { useHomeSession } from "./home-app";
 
 const ITEMS = [
   { id: "calendar.new", label: "Event", Icon: CalendarPlus },
@@ -26,6 +28,7 @@ const ITEMS = [
 
 export function HomeCreate() {
   const navigate = useShellNavigate();
+  const session = useHomeSession();
   const picker = useRef<HTMLInputElement>(null);
   return (
     <>
@@ -60,7 +63,9 @@ export function HomeCreate() {
           const files = [...(event.target.files ?? [])];
           event.target.value = "";
           if (!files.length) return;
-          handOverPhotos(files);
+          handOverPhotos(files, session, () =>
+            toast.error("Your photos weren't uploaded. Open Photos and choose them again."),
+          );
           navigate("/photos");
         }}
       />

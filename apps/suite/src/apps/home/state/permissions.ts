@@ -10,6 +10,7 @@ import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { demoPublicFetch } from "@/lib/demo-pod/constants";
 import type { PodSession } from "@/lib/session/types";
 import { groupDirectory } from "@/shell/groups/client";
+import { BUTTON_ONLY_TOAST } from "@/shell/undo/toasts";
 import { useHomeSession } from "../components/home-app";
 import { httpUrl, inStorage, subjectOf } from "../lib/model/rdf";
 import { readTypeIndexes } from "../lib/model/type-index";
@@ -267,8 +268,15 @@ interface SessionCache {
   identity: string;
   people: ReturnType<typeof createPeopleNameResolver>;
   snapshot?: PermissionsSnapshot;
-  /** The person asked for the whole pod: later checks go as far, so nothing found drops out. */
+  /**
+   * Who had the whole pod checked. Later checks go as far, so that nothing found drops out. One that
+   * the page started by itself does so only while the connection does not ask for little data.
+   */
+  whole?: "asked" | "automatic";
+  /** The latest check went as far as this page can go. */
   thorough?: boolean;
+  /** When a check of the whole pod last ended. */
+  checkedAt?: number;
   clients: Record<string, ClientMetadata>;
   /** Resolved display names by agent key, applied to every later snapshot. */
   names: Record<string, string>;
@@ -307,7 +315,16 @@ function itemNames(entry: UndoEntry, sources: string[]): string {
 const CHECK = { maxDepth: 8 };
 /** What "Check the rest" may use on a large pod (LWS counts resources, not requests). */
 const THOROUGH = { maxDepth: 24, maxRequests: 20_000, maxResources: 5_000 };
+/** A change waits this long after a check of the whole pod before it is checked again. */
+const WHOLE_PAUSE_MS = 30_000;
 const caches = new WeakMap<typeof globalThis.fetch, SessionCache>();
+/** Whether the person or their connection asks for little data. */
+export function savesData(): boolean {
+  const { connection } = navigator as {
+    connection?: { saveData?: boolean; effectiveType?: string };
+  };
+  return !!connection?.saveData || !!connection?.effectiveType?.endsWith("2g");
+}
 export function readPermissionsView(): PermissionsView {
   try {
     return localStorage.getItem("suite.permissions.view") === "advanced" ? "advanced" : "overview";
@@ -390,13 +407,25 @@ export function usePermissions() {
   const scopedState = stateOwner.current === sessionCache ? state : initialPermissionsState;
   stateRef.current = scopedState;
 
+  /** The check of the whole pod that is under way, and whether something changed meanwhile. */
+  const running = useRef<{ seq: number; changed: boolean }>(undefined);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  /** After a change elsewhere. A long check goes on, and one more follows it, after a pause. */
+  const refreshSoon = useRef((_ms: number) => {});
   const refresh = useCallback(async () => {
     if (sessionCache.writing || (!navigator.onLine && sessionCache.snapshot)) return;
+    // Whatever was waiting to be checked is part of this.
+    clearTimeout(timer.current);
     const seq = ++generation.current;
     walk.current?.abort();
     walk.current = new AbortController();
     const { signal } = walk.current;
-    const limits = sessionCache.thorough ? THOROUGH : CHECK;
+    const whole =
+      sessionCache.whole === "asked" || (sessionCache.whole === "automatic" && !savesData());
+    sessionCache.thorough = whole;
+    const limits = whole ? THOROUGH : CHECK;
+    const run = { seq, changed: false };
+    running.current = whole ? run : undefined;
     setChecking(true);
     try {
       // Existing discovery supplies registrations; the permissions model owns all aggregation.
@@ -442,7 +471,7 @@ export function usePermissions() {
             });
       if (snapshot.rows.some((row) => row.kind === "group")) {
         try {
-          const groups = await (await groupDirectory(session)).list();
+          const { groups } = await (await groupDirectory(session)).listing();
           snapshot.rows = snapshot.rows.map((row) => {
             const group = row.kind === "group" && groups.find((group) => group.id === row.id);
             return group ? { ...row, name: group.name, members: group.members } : row;
@@ -488,13 +517,36 @@ export function usePermissions() {
     } catch {
       if (mounted.current && seq === generation.current) dispatch({ type: "error" });
     } finally {
-      if (mounted.current && walk.current?.signal === signal) setChecking(false);
+      if (mounted.current && walk.current?.signal === signal) {
+        setChecking(false);
+        running.current = undefined;
+        if (whole) sessionCache.checkedAt = Date.now();
+        if (run.changed) refreshSoon.current(0);
+      }
     }
   }, [session, sessionCache]);
-  const checkRest = useCallback(() => {
-    sessionCache.thorough = true;
-    return refresh();
-  }, [refresh, sessionCache]);
+  refreshSoon.current = (ms) => {
+    const { whole, checkedAt = 0 } = sessionCache;
+    const pause = whole ? checkedAt + WHOLE_PAUSE_MS - Date.now() : 0;
+    clearTimeout(timer.current);
+    timer.current = setTimeout(
+      () => {
+        if (running.current && running.current.seq === generation.current)
+          running.current.changed = true;
+        else void refresh();
+      },
+      Math.max(ms, pause),
+    );
+  };
+  /** `automatic` when nobody asked for it. */
+  const checkRest = useCallback(
+    (automatic = false) => {
+      if (!automatic) sessionCache.whole = "asked";
+      else sessionCache.whole ??= "automatic";
+      return refresh();
+    },
+    [refresh, sessionCache],
+  );
 
   useEffect(() => {
     mounted.current = true;
@@ -514,16 +566,12 @@ export function usePermissions() {
     setClients({ ...sessionCache.clients });
     setOnline(navigator.onLine);
     void refresh();
-    let timer: ReturnType<typeof setTimeout>;
     let lastFocus = Date.now();
-    const unsubscribe = onStorageChange(session, () => {
-      clearTimeout(timer);
-      timer = setTimeout(() => void refresh(), 250);
-    });
+    const unsubscribe = onStorageChange(session, () => refreshSoon.current(250));
     const focus = () => {
       if (!unsubscribe && Date.now() - lastFocus >= 60_000) {
         lastFocus = Date.now();
-        void refresh();
+        refreshSoon.current(0);
       }
     };
     const connection = () => {
@@ -539,7 +587,7 @@ export function usePermissions() {
       walk.current?.abort();
       sessionCache.settled.delete(settled);
       sessionCache.busy.delete(busy);
-      clearTimeout(timer);
+      clearTimeout(timer.current);
       unsubscribe?.();
       window.removeEventListener("focus", focus);
       window.removeEventListener("online", connection);
@@ -770,6 +818,8 @@ export function usePermissions() {
           sessionCache.undos.set(token, undoEntry(error.undo, plan, session.storageUrl));
           toast.error(message, {
             duration: Infinity,
+            // It stays until it is answered, and Ctrl+Z on another page must not give access back.
+            className: BUTTON_ONLY_TOAST,
             description: "Some changes were saved. Undo them or refresh before trying again.",
             action: { label: "Undo", onClick: (click) => void undo(token, click) },
           });
@@ -826,7 +876,6 @@ export function usePermissions() {
     clients: stateOwner.current === sessionCache ? clients : {},
     refresh,
     checking,
-    /** The last check went as far as this page can go. */
     thorough: !!sessionCache.thorough,
     checkRest,
     revoke,

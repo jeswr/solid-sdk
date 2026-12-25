@@ -5,6 +5,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
   EditableText,
   EmptyState,
@@ -15,25 +16,26 @@ import {
   renderAsync,
 } from "@jeswr/suite-ui";
 import { Ellipsis, GripVertical, Plus, Repeat2 } from "lucide-react";
-import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { useEffect, useId, useRef, useState } from "react";
+import { memo, useEffect, useId, useRef, useState } from "react";
 import { encodeRef } from "@/lib/refs";
 import { useConnectionState } from "../../../../shell/sync/connection-state";
 import { boardLanes, inLane, type Swimlane } from "../../lib/board/swimlanes";
-import { formatDue, isOverdue } from "../../lib/format/due";
+import { isOverdue } from "../../lib/format/due";
 import { classifyError } from "../../lib/model/errors";
 import type { StoredProject } from "../../lib/model/store";
 import type { Category } from "../../lib/model/tracker";
 import { labelColour } from "../../lib/views/label-colours";
 import { storedTask } from "../../lib/views/lookup";
 import { projectGroups, type Row } from "../../lib/views/project-groups";
+import { taskProgress } from "../../lib/views/tree";
 import type { TaskView } from "../../lib/views/types";
 import { completeTask, deleteTask } from "../../state/actions";
 import { useNow } from "../../state/clock";
 import { TaskListFocus } from "../../state/list-focus";
 import { useTasksPreferences } from "../../state/preferences";
-import { useTasks } from "../../state/tasks-context";
+import { sameData, useTaskData } from "../../state/task-data";
+import { useTasks, useTasksNow } from "../../state/tasks-context";
 import { useSearchedViews, useViewSearch } from "../../state/view-search";
 import { AddTaskRow } from "../add-task-row";
 import { AssigneeAvatar } from "../assignee-avatar";
@@ -46,6 +48,7 @@ import { ProjectDot } from "../project-dot";
 import { ProjectBreadcrumb } from "../project-nesting";
 import { TaskCheck, useCompleting } from "../task-check";
 import { SectionEnd, SectionHeader } from "../task-list";
+import { DueText, PriorityTag } from "../task-signs";
 import { TaskProgress } from "../tree-controls";
 import { NoTaskMatches } from "../view-search";
 import { ViewToolsSlot } from "../view-tools";
@@ -53,25 +56,33 @@ import { ProjectError } from "../views/project-error";
 import { ProjectForbidden } from "../views/project-forbidden";
 import "./board.css";
 import { setDocumentTitle } from "../../../../shell/lib/document-title";
+import { pushTask } from "../../lib/route/replace-query";
+import { TaskLink } from "../task-link";
 import { useLaneNames } from "./use-lane-names";
 
-function BoardCard({
-  task,
-  project,
-  sectionId,
-  lane,
-}: {
+interface BoardCardProps {
   task: TaskView;
   project: StoredProject;
   sectionId: string | undefined;
   lane?: Swimlane | undefined;
-}) {
-  const tasks = useTasks();
+}
+/** A change to one task must not draw every card of the board again. */
+const BoardCard = memo(function BoardCard({ task, project, sectionId, lane }: BoardCardProps) {
+  const tasksNow = useTasksNow();
   const now = useNow();
   const pathname = usePathname();
+  const editFromMenu = useRef(false);
   const params = useSearchParams();
   const { readOnly } = useIssueAccess(task);
-  const pending = readOnly || !storedTask(tasks.tasks[task.projectUrl]?.items, task.url)?.etag;
+  const { saved, completed, total } = useTaskData((tasks) => {
+    const { completed, total } = taskProgress(tasks.views, task.id);
+    return {
+      saved: Boolean(storedTask(tasks.tasks[task.projectUrl]?.items, task.url)?.etag),
+      completed,
+      total,
+    };
+  });
+  const pending = readOnly || !saved;
   const completing = useCompleting(task);
   const drag = useTaskDrag(
     task,
@@ -82,6 +93,9 @@ function BoardCard({
   query.set("task", encodeRef(task.url));
   const href = `${pathname}?${query}`;
   const labels = project.tracker.labels.filter((label) => task.labelIds.includes(label.id));
+  const labelColours = useTaskData(({ projects }) =>
+    labels.map((label) => labelColour(label.name, projects)),
+  );
   return (
     <li
       ref={drag.ref}
@@ -107,9 +121,9 @@ function BoardCard({
           </button>
         )}
         <TaskCheck task={task} pending={pending} completing={completing} tabIndex={0} />
-        <Link className="tsk-card-title" href={href} draggable={false}>
+        <TaskLink className="tsk-card-title" href={href} draggable={false}>
           {task.title}
-        </Link>
+        </TaskLink>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <IconButton
@@ -120,57 +134,73 @@ function BoardCard({
               <Ellipsis size={18} aria-hidden="true" />
             </IconButton>
           </DropdownMenuTrigger>
-          <DropdownMenuContent>
-            <DropdownMenuItem asChild>
-              <Link href={href}>Edit</Link>
+          <DropdownMenuContent
+            onCloseAutoFocus={(event) => {
+              // The details take the focus, so they open once the closed menu has given it up.
+              if (!editFromMenu.current) return;
+              event.preventDefault();
+              editFromMenu.current = false;
+              pushTask(href);
+            }}
+          >
+            <DropdownMenuItem
+              onSelect={() => {
+                editFromMenu.current = true;
+              }}
+            >
+              Edit
             </DropdownMenuItem>
             {task.state === "open" && (
               <DropdownMenuItem
                 disabled={pending || completing}
                 onSelect={() => {
-                  void completeTask(task, tasks, { animate: true });
+                  void completeTask(task, tasksNow(), { animate: true });
                 }}
               >
                 Complete
               </DropdownMenuItem>
             )}
+            <MoveMenuItems task={task} disabled={pending || completing} nesting={false} flat />
+            <DropdownMenuSeparator />
             <DropdownMenuItem
+              variant="destructive"
               disabled={pending || completing}
               onSelect={() => {
-                void deleteTask(task, tasks);
+                void deleteTask(task, tasksNow());
               }}
             >
               Delete
             </DropdownMenuItem>
-            <MoveMenuItems task={task} disabled={pending || completing} nesting={false} flat />
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
       <div className="tsk-meta">
         {(task.due || task.allDay) && (
-          <span className="tsk-due" data-overdue={isOverdue(task, now) || undefined}>
-            {formatDue(task, now)}
+          <span
+            className="tsk-due"
+            data-overdue={(task.state === "open" && isOverdue(task, now)) || undefined}
+          >
+            <DueText task={task} now={now} />
           </span>
         )}
+        <PriorityTag priority={task.priority} />
         {task.recurring && (
           <span title="Recurring task">
             <Repeat2 size={14} aria-label="Recurring task" />
           </span>
         )}
-        <TaskProgress tasks={tasks.views} id={task.id} />
-        {labels.slice(0, 3).map((label) => (
-          <LabelChip
-            key={label.id}
-            name={label.name}
-            colour={labelColour(label.name, tasks.projects)}
-          />
+        <TaskProgress completed={completed} total={total} />
+        {labels.slice(0, 3).map((label, index) => (
+          <LabelChip key={label.id} name={label.name} colour={labelColours[index]} />
         ))}
         {labels.length > 3 && <span>+{labels.length - 3}</span>}
-        {task.priority < 4 && <span className="tsk-sr-only">Priority P{task.priority}</span>}
         <AssigneeAvatar task={task} />
       </div>
     </li>
   );
+}, sameCard);
+function sameCard({ lane: laneA, ...a }: BoardCardProps, { lane: laneB, ...b }: BoardCardProps) {
+  return sameData(laneA, laneB) && sameData(a, b);
 }
 
 function BoardColumn({
@@ -297,8 +327,9 @@ function AddColumn({ project }: { project: StoredProject }) {
  * a leading No section column when needed, drag between columns (section)
  * and within one (position); cards' ⋯ menus carry the keyboard moves.
  */
-export function BoardView({ projectUrl }: { projectUrl: string }) {
+export function BoardView({ projectUrl: address }: { projectUrl: string }) {
   const tasks = useTasks();
+  const projectUrl = tasks.cache.addressOf(address);
   const offline = useConnectionState() !== "online";
   const { preferences } = useTasksPreferences();
   const grouping = preferences.boardGrouping[encodeRef(projectUrl)] ?? "none";

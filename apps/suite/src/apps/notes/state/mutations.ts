@@ -79,6 +79,7 @@ export function useNotesMutations(
         body: input.body ?? "",
         labels: [...(input.labels ?? [])],
         reminder: input.reminder ?? undefined,
+        repeat: input.repeat ?? undefined,
         created: new Date().toISOString(),
         modified: new Date().toISOString(),
         format: "text/html",
@@ -105,6 +106,8 @@ export function useNotesMutations(
                   ...change,
                   reminder:
                     change.reminder === null ? undefined : (change.reminder ?? item.reminder),
+                  repeat:
+                    change.reminder === undefined ? item.repeat : (change.repeat ?? undefined),
                   labels: change.labels ? [...change.labels] : item.labels,
                 }
               : item,

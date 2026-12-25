@@ -6,6 +6,7 @@ import {
   checkOwnerOnly,
   createOwnerOnlyDestinationVerifier,
   createOwnerOnlySweep,
+  type OwnerOnlyReason,
   type OwnerOnlySweep,
 } from "@jeswr/pod-access";
 import { createTypeIndex } from "@jeswr/pod-type-index";
@@ -20,7 +21,15 @@ import { createSolidBackend } from "@jeswr/storage-client/solid";
 import model, { entities, nodes } from "./generated/model.js";
 import { normalizeWeek } from "./meal-plan.js";
 import {
-  DAYS,
+  applyMealPlanOperations,
+  dishesOf,
+  MAX_DISHES,
+  type MealPlanOperation,
+  SLOTS,
+  sameDishes,
+  setDishes,
+} from "./meals.js";
+import {
   fromGenerated,
   MEAL_PLAN_CLASS,
   type MealPlanData,
@@ -34,6 +43,16 @@ import {
   toGenerated,
   validateRecipe,
 } from "./model.js";
+import {
+  changeStoredList,
+  parseShoppingList,
+  readableList,
+  SHOPPING_LIST_CLASS,
+  type ShoppingListData,
+  type ShoppingListOperation,
+  serializeShoppingList,
+  storedList,
+} from "./shopping-record.js";
 
 export interface RecipeRecord {
   url: string;
@@ -62,8 +81,28 @@ export interface RecipeStore {
   list(): Promise<RecipeListing>;
   /** `original` puts a deleted recipe back as it was, if the pod gives it its old address. */
   create(data: RecipeData, name?: string, original?: DeletedRecipe): Promise<RecipeRecord>;
+  /**
+   * Change a recipe. Its folder must be owner-only. The recipe itself may be open to the readers
+   * its owner gave it by sharing that one file; any other access is refused.
+   */
   update(record: RecipeRecord, data: RecipeData): Promise<RecipeRecord>;
   savePlan(data: MealPlanData, previous?: PlanRecord): Promise<PlanRecord>;
+  /**
+   * Change some dishes of the week that starts on `week`, a Monday such as "2026-12-21". The
+   * changes go onto the plan as it is stored now, so two devices can change one week. Pass the
+   * week's record if there is one: older plans can be elsewhere.
+   */
+  changePlan(
+    week: string,
+    operations: readonly MealPlanOperation[],
+    known?: Pick<PlanRecord, "url">,
+  ): Promise<PlanRecord>;
+  /** Where the shopping list is, or will be. Undefined if this pod can't keep one. */
+  shoppingListUrl?: string;
+  /** The list, which is empty until something is on it. */
+  readShoppingList(): Promise<ShoppingListData>;
+  /** Apply all the changes, or none, to the list as it is stored now. Returns the saved list. */
+  changeShoppingList(operations: readonly ShoppingListOperation[]): Promise<ShoppingListData>;
   /** Delete the version that was read. A recipe that is already gone counts as deleted. */
   remove(record: RecipeRecord): Promise<DeletedRecipe | undefined>;
   /** Whether a recipe's picture is in this pod, so that showing it contacts nobody else. */
@@ -98,7 +137,7 @@ const updateModel = recipeUpdateModel();
 const MAX_DOCUMENT_BYTES = 1_048_576;
 function boundedDocument(body: string): string {
   if (new TextEncoder().encode(body).byteLength > MAX_DOCUMENT_BYTES)
-    throw new RangeError("Recipe or meal plan exceeds the 1 MiB limit");
+    throw new RangeError("Recipe, meal plan or shopping list exceeds the 1 MiB limit");
   return body;
 }
 const MAX_PICTURE_BYTES = 10 * 1_048_576;
@@ -111,6 +150,23 @@ const PICTURE_TYPES = new Map([
   ["image/avif", "avif"],
 ]);
 const PICTURES = "https://jeswr.org/ns/recipe#PictureCollection";
+const SHOPPING = "https://jeswr.org/ns/recipe#ShoppingCollection";
+/** How often a change is applied again after another device saved first. */
+const CHANGE_ATTEMPTS = 6;
+/** Most documents this adds to a recipe box: recipes, meal plans and any others. */
+export const MAX_BOX_DOCUMENTS = 2000;
+/** Most it can list. Other devices, other apps and saves whose answer was lost can pass the number
+ * above, and a box that didn't open could never be made smaller. */
+export const MAX_LISTED_DOCUMENTS = 2500;
+/** One more document and the box couldn't be listed again. Nothing was saved. */
+export class RecipeBoxFullError extends RangeError {
+  constructor() {
+    super(
+      `Your recipe box is full: it holds ${MAX_BOX_DOCUMENTS.toLocaleString("en")} recipes and weekly plans. Delete some recipes first`,
+    );
+    this.name = "RecipeBoxFullError";
+  }
+}
 const MAX_LIST_BYTES = 4_000_000;
 const READ_TIMEOUT_MS = 10_000;
 const READ_CONCURRENCY = 8;
@@ -144,6 +200,26 @@ async function requirePrivate(
   if (!ownerWebId) throw new RecipePrivacyError();
   const access = await checkOwnerOnly({ storage, url, ownerWebId, sweep }).catch(() => null);
   if (!access?.private) throw new RecipePrivacyError();
+}
+/**
+ * Whether access to one file is what sharing that file gives: a named person or group who can't
+ * pass it on, or the public, reading.
+ */
+function givenBySharing({ reason, subject, modes }: OwnerOnlyReason): boolean {
+  if (reason !== "non-owner" || !modes.length) return false;
+  if (subject === "public") return modes.every((mode) => mode === "read");
+  return (subject === "agent" || subject === "group") && !modes.includes("control");
+}
+/**
+ * Before a recipe that exists is changed. Its folder was just found owner-only, with everything
+ * it passes on, so any other access comes from the file's own rules. Only someone with control of
+ * the file can write those, and nobody but the owner may have it.
+ */
+async function requirePrivateOrShared(storage: StorageClient, url: string, ownerWebId: string) {
+  const access = await checkOwnerOnly({ storage, url, ownerWebId }).catch(() => null);
+  if (access?.private) return;
+  if (!access?.reasons.length || !access.reasons.every(givenBySharing))
+    throw new RecipePrivacyError();
 }
 
 function safeDocument(storage: StorageClient, url: string): boolean {
@@ -242,6 +318,43 @@ function updateRecipeDataset(
   return parsed;
 }
 
+async function pictureFrom(storage: StorageClient, url: string): Promise<Blob> {
+  const result = await storage.read(url, {
+    accept: "image/*",
+    maxBytes: MAX_PICTURE_BYTES,
+    signal: AbortSignal.timeout(READ_TIMEOUT_MS),
+  });
+  const type = (result.contentType ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+  if (!PICTURE_TYPES.has(type)) {
+    await result.body?.cancel();
+    throw new StorageError("unsupported", { method: "GET", url });
+  }
+  return new Blob([await result.blob()], { type });
+}
+/** Reads one file in someone else's pod: no redirects, a size limit and a time limit. */
+const elsewhere = (fetch: typeof globalThis.fetch, url: string) =>
+  createSolidBackend({ fetch, root: new URL(".", url).href });
+/**
+ * A recipe that someone else shared, or undefined when the file holds none. `fetch` decides
+ * whether the reader is identified. Refusals reject with a `StorageError` that has the status.
+ */
+export async function readSharedRecipe(
+  fetch: typeof globalThis.fetch,
+  url: string,
+): Promise<RecipeData | undefined> {
+  const result = await elsewhere(fetch, url).read(url, {
+    accept: "text/turtle",
+    maxBytes: MAX_DOCUMENT_BYTES,
+    signal: AbortSignal.timeout(READ_TIMEOUT_MS),
+  });
+  const body = await result.text();
+  // What can't be parsed holds no recipe either.
+  return parseRecipe(url, body, result.contentType ?? "text/turtle").catch(() => undefined);
+}
+/** The picture of a recipe that someone else shared. */
+export const readSharedPicture = (fetch: typeof globalThis.fetch, url: string): Promise<Blob> =>
+  pictureFrom(elsewhere(fetch, url), url);
+
 /** Shared pod I/O stays in the model package. Supply the owner WebID to enable writes. */
 export function recipeStore(
   storage: StorageClient,
@@ -308,45 +421,139 @@ export function recipeStore(
     await requirePrivate(storage, parent, ownerWebId);
     await requirePrivate(storage, url, ownerWebId);
   }
-  let pictures: string | undefined;
-  /** The folder that holds the pictures, inside the recipes folder so that it shares its access. */
-  async function pictureContainer(create: boolean): Promise<string | undefined> {
-    if (pictures) return pictures;
-    const conventional = new URL("pictures/", container).href;
+  const folders = new Map<string, string>();
+  /** A folder inside the recipes folder, so that it shares its access. */
+  async function innerFolder(name: string, marker: string, create: boolean) {
+    const known = folders.get(name);
+    if (known) return known;
+    const conventional = new URL(`${name}/`, container).href;
     const verified = async (url: string) => {
       const head = await storage.head(url, { revalidate: true });
       if (head.url !== url || head.kind !== "container" || head.parent !== container)
         throw new StorageError("scope", { method: "PUT", url });
+      folders.set(name, url);
       return url;
     };
     if (storage.protocol === "solid") {
       try {
-        pictures = await verified(conventional);
-        return pictures;
+        return await verified(conventional);
       } catch (error) {
         if (!missing(error)) throw error;
       }
     } else {
       for await (const entry of storage.listAll(container, { maxBytes: MAX_LIST_BYTES }))
-        if (entry.kind === "container" && entry.types.includes(PICTURES)) {
-          pictures = await verified(entry.url);
-          return pictures;
-        }
+        if (entry.kind === "container" && entry.types.includes(marker)) return verified(entry.url);
     }
     if (!create) return undefined;
     try {
-      const made = await storage.create(container, null, {
-        name: "pictures",
+      const { url } = await storage.create(container, null, {
+        name,
         kind: "container",
-        links: [{ rel: "type", target: PICTURES }],
+        links: [{ rel: "type", target: marker }],
       });
-      pictures = made.url;
+      folders.set(name, url);
+      return url;
     } catch (error) {
       // Another tab made it first.
       if (storage.protocol !== "solid" || !conflict(error)) throw error;
-      pictures = await verified(conventional);
+      return verified(conventional);
     }
-    return pictures;
+  }
+  const pictureContainer = (create: boolean) => innerFolder("pictures", PICTURES, create);
+  /**
+   * Make an empty file at an exact address, unless it is there. Solid supports create-if-absent.
+   * Every writer can recover the empty file, and only one save can succeed with its first version.
+   */
+  async function reserve(folder: string, url: string, type?: string) {
+    const parent = await storage.head(folder, { revalidate: true });
+    if (!safeDocument(storage, url) || isAuxiliaryResource(url, parent))
+      throw new StorageError("scope", { method: "PUT", url });
+    try {
+      const created = await storage.create(folder, null, {
+        exactUrl: url,
+        contentType: "text/turtle",
+        ...(type && { links: [{ rel: "type", target: type }] }),
+      });
+      if (created.url !== url) throw new StorageError("invalid-response", { method: "PUT", url });
+    } catch (error) {
+      if (!conflict(error)) throw error;
+    }
+  }
+  async function reservePlan(name: string): Promise<string> {
+    await requirePrivate(storage, planContainer, ownerWebId);
+    if (storage.protocol !== "solid")
+      throw new Error("This pod does not support reserving one meal plan per week");
+    const file = `week-${encodeURIComponent(name)}.ttl`;
+    const url = new URL(encodeURIComponent(file), planContainer).href;
+    // One that another device made meanwhile, or an earlier try, has its place already.
+    const release = held.has(url) ? undefined : claimPlace();
+    try {
+      await reserve(planContainer, url);
+    } finally {
+      release?.();
+    }
+    noteChange(url, true);
+    return url;
+  }
+  async function writePlan(url: string, ifMatch: string, plan: MealPlanData): Promise<PlanRecord> {
+    const body = boundedDocument(await serializeMealPlan(url, plan));
+    const data = await parseMealPlan(url, body);
+    if (!data) throw new Error("Couldn't prepare the meal plan");
+    const written = await storage.write(url, body, { contentType: "text/turtle", ifMatch });
+    return { url, etag: await savedVersion(url, written, body), data };
+  }
+  function requireKnown(recipe: string, before?: ReadonlySet<string>) {
+    if (!before?.has(recipe) && !knownRecipes.has(recipe))
+      throw new TypeError("Choose a recipe from your recipe box");
+  }
+  const lastChange = new Map<string, Promise<unknown>>();
+  /** Changes to one file from this store go one after another, so they never race each other. */
+  function inTurn<T>(file: string, change: () => Promise<T>): Promise<T> {
+    const next = (lastChange.get(file) ?? Promise.resolve()).then(change, change);
+    lastChange.set(file, next);
+    return next;
+  }
+  const shoppingListUrl =
+    storage.protocol === "solid" ? new URL("shopping/list.ttl", container).href : undefined;
+  /** The stored list and its version, or undefined before there is a file. */
+  async function readList(url: string) {
+    let current: Awaited<ReturnType<typeof read>>;
+    try {
+      current = await read(url);
+    } catch (error) {
+      if (missing(error)) return undefined;
+      throw error;
+    }
+    if (!current.body) return { etag: current.etag, stored: storedList(undefined) };
+    const data = await parseShoppingList(url, current.body, current.contentType).catch(
+      () => undefined,
+    );
+    // Never save over a file that holds something else.
+    if (!data) throw new Error("Couldn't read the shopping list");
+    return { etag: current.etag, stored: storedList(data), modified: data.modified };
+  }
+  /** The documents in the box when it was last listed, with what was made or deleted since. */
+  let held = new Set<string>();
+  /** How many are being made. Several can be at once, and each needs a place before it starts. */
+  let making = 0;
+  /** What was made or deleted, for a listing that began before that. */
+  const changes: { url: string; made: boolean }[] = [];
+  function applyChange({ url, made }: { url: string; made: boolean }) {
+    if (made) held.add(url);
+    else held.delete(url);
+  }
+  function noteChange(url: string, made: boolean) {
+    const change = { url, made };
+    changes.push(change);
+    applyChange(change);
+  }
+  /** Take a place for one more document. Gives back what frees it once the document is counted. */
+  function claimPlace(): () => void {
+    if (held.size + making >= MAX_BOX_DOCUMENTS) throw new RecipeBoxFullError();
+    making++;
+    return () => {
+      making--;
+    };
   }
   function rememberRecipe(url: string) {
     recipeVersion++;
@@ -354,20 +561,24 @@ export function recipeStore(
   }
   return {
     container,
+    ...(shoppingListUrl && { shoppingListUrl }),
     async list() {
       const version = ++recipeVersion;
       const recipes: RecipeRecord[] = [];
       const plans: PlanRecord[] = [];
       const skipped: SkippedRecipeEntry[] = [];
       let count = 0;
+      const before = changes.length;
+      const all: string[] = [];
       const listed = await Promise.all(
         [...new Set([container, planContainer])].map(async (location) => {
           const urls: string[] = [];
           try {
             for await (const entry of storage.listAll(location, { maxBytes: MAX_LIST_BYTES })) {
               if (entry.kind === "container") continue;
-              if (++count > 2000)
+              if (++count > MAX_LISTED_DOCUMENTS)
                 throw new Error("This recipe box is too large to load in one view");
+              all.push(entry.url);
               if (safeDocument(storage, entry.url)) urls.push(entry.url);
             }
           } catch (error) {
@@ -376,6 +587,8 @@ export function recipeStore(
           return urls;
         }),
       );
+      held = new Set(all);
+      changes.slice(before).forEach(applyChange);
       const urls = listed.flat();
       // Bounded groups keep listing order, and stop at the first failure that ends the listing.
       for (let start = 0; start < urls.length; start += READ_CONCURRENCY) {
@@ -406,12 +619,27 @@ export function recipeStore(
           throw new StorageError("scope", { method: "PUT", url });
       }
       let reservation = reservations.get(key);
+      // An earlier try may have taken its file away again without hearing so.
+      if (
+        reservation &&
+        (await storage.head(reservation.url, { revalidate: true }).then(() => false, missing))
+      ) {
+        reservations.delete(key);
+        reservation = undefined;
+      }
       if (!reservation) {
-        const created = await storage.create(container, null, {
-          contentType: "text/turtle",
-          name,
-          links: [{ rel: "type", target: RECIPE_CLASS }],
-        });
+        const release = claimPlace();
+        const created = await storage
+          .create(container, null, {
+            contentType: "text/turtle",
+            name,
+            links: [{ rel: "type", target: RECIPE_CLASS }],
+          })
+          .then((created) => {
+            noteChange(created.url, true);
+            return created;
+          })
+          .finally(release);
         reservation = { url: created.url, etag: receipt(created) };
         reservations.set(key, reservation);
       }
@@ -436,10 +664,21 @@ export function recipeStore(
       const parsed = await parseRecipe(url, body);
       if (!parsed) throw new Error("Couldn't prepare the recipe");
       reservation.attemptedBody = body;
-      const written = await storage.write(url, body, {
-        contentType: "text/turtle",
-        ifMatch,
-      });
+      let written: Awaited<ReturnType<typeof storage.write>>;
+      try {
+        written = await storage.write(url, body, { contentType: "text/turtle", ifMatch });
+      } catch (error) {
+        // Leave no empty file behind. The condition keeps one that was written after all, which
+        // the next try finds.
+        await storage.delete(url, { ifMatch }).then(
+          () => {
+            reservations.delete(key);
+            noteChange(url, false);
+          },
+          () => undefined,
+        );
+        throw error;
+      }
       reservations.delete(key);
       rememberRecipe(url);
       return { url, etag: await savedVersion(url, written, body), data: parsed };
@@ -447,7 +686,9 @@ export function recipeStore(
     async update(record, data) {
       const ifMatch = validator(record.etag);
       const { url } = record;
-      await checkWrite(url, [container]);
+      const parent = await checkResource(storage, url, [container]);
+      await requirePrivate(storage, parent, ownerWebId);
+      await requirePrivateOrShared(storage, url, ownerWebId as string);
       const current = await storage.readRdf(url, {
         maxBytes: MAX_DOCUMENT_BYTES,
         signal: AbortSignal.timeout(READ_TIMEOUT_MS),
@@ -463,7 +704,7 @@ export function recipeStore(
       );
       const written = await storage.write(url, body, { ifMatch, contentType: "text/turtle" });
       rememberRecipe(url);
-      return { url, etag: receipt(written), data: parsed };
+      return { url, etag: await savedVersion(url, written, body), data: parsed };
     },
     async remove({ url, etag }) {
       const ifMatch = validator(etag);
@@ -472,6 +713,7 @@ export function recipeStore(
         await checkResource(storage, url, [container]);
         const current = await read(url);
         await storage.delete(url, { ifMatch });
+        noteChange(url, false);
         if (current.etag === ifMatch && /^text\/turtle\b/i.test(current.contentType))
           deleted = { url, body: current.body };
       } catch (error) {
@@ -486,7 +728,8 @@ export function recipeStore(
       const extension = PICTURE_TYPES.get(picture.type);
       if (!extension) throw new TypeError("Choose a JPEG, PNG, WebP, GIF or AVIF picture");
       if (picture.size > MAX_PICTURE_BYTES) throw new RangeError("Choose a picture under 10 MB");
-      await requirePrivate(storage, container, ownerWebId);
+      // A known folder's own check covers what it inherits, so many pictures don't ask twice.
+      if (!folders.has("pictures")) await requirePrivate(storage, container, ownerWebId);
       const folder = (await pictureContainer(true)) as string;
       await requirePrivate(storage, folder, ownerWebId);
       // The empty file is proved private before the picture itself is sent.
@@ -513,17 +756,7 @@ export function recipeStore(
     async readPicture(url) {
       if (!URL.canParse(url) || !safeDocument(storage, url))
         throw new StorageError("scope", { method: "GET", url });
-      const result = await storage.read(url, {
-        accept: "image/*",
-        maxBytes: MAX_PICTURE_BYTES,
-        signal: AbortSignal.timeout(READ_TIMEOUT_MS),
-      });
-      const type = (result.contentType ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
-      if (!PICTURE_TYPES.has(type)) {
-        await result.body?.cancel();
-        throw new StorageError("unsupported", { method: "GET", url });
-      }
-      return new Blob([await result.blob()], { type });
+      return pictureFrom(storage, url);
     },
     async removePicture(url) {
       const folder = URL.canParse(url) && (await pictureContainer(false));
@@ -544,37 +777,20 @@ export function recipeStore(
       const expected = previous && validator(previous.etag);
       if (previous && previous.data.name !== data.name)
         throw new TypeError("A meal plan belongs to its original week");
-      const changes = DAYS.filter((day) => data[day] !== previous?.data[day]);
+      const start = previous?.data ?? { name: data.name };
+      const changes = SLOTS.filter((slot) => !sameDishes(data, start, slot));
+      if (changes.some((slot) => dishesOf(data, slot).length > MAX_DISHES))
+        throw new RangeError(`One meal can hold ${MAX_DISHES} recipes`);
       const validateReferences = (before?: MealPlanData) => {
-        for (const day of changes) {
-          const recipe = data[day];
-          if (recipe && recipe !== before?.[day] && !knownRecipes.has(recipe))
-            throw new TypeError("Choose a recipe from your recipe box");
+        for (const slot of changes) {
+          const kept = before && new Set(dishesOf(before, slot));
+          for (const recipe of dishesOf(data, slot)) requireKnown(recipe, kept);
         }
       };
       let url = previous?.url;
       if (url === undefined) {
         validateReferences();
-        await requirePrivate(storage, planContainer, ownerWebId);
-        if (storage.protocol !== "solid")
-          throw new Error("This pod does not support reserving one meal plan per week");
-        const name = `week-${encodeURIComponent(data.name)}.ttl`;
-        // Solid supports create-if-absent at an exact URL. Both writers can recover the
-        // empty reservation, and only one PUT can succeed with its initial ETag.
-        url = new URL(encodeURIComponent(name), planContainer).href;
-        const parent = await storage.head(planContainer, { revalidate: true });
-        if (!safeDocument(storage, url) || isAuxiliaryResource(url, parent))
-          throw new StorageError("scope", { method: "PUT", url });
-        try {
-          const created = await storage.create(planContainer, null, {
-            exactUrl: url,
-            contentType: "text/turtle",
-          });
-          if (created.url !== url)
-            throw new StorageError("invalid-response", { method: "PUT", url });
-        } catch (error) {
-          if (!conflict(error)) throw error;
-        }
+        url = await reservePlan(data.name);
       }
       for (let attempt = 0; ; attempt++) {
         await checkWrite(url, previous ? [planContainer, container] : [planContainer]);
@@ -587,20 +803,87 @@ export function recipeStore(
           throw new Error("Couldn't read the meal plan for this week");
         validateReferences(before);
         const next = before ? { ...before } : { name: data.name, startDate: data.startDate };
-        for (const day of changes) next[day] = data[day];
-        const body = boundedDocument(await serializeMealPlan(url, next));
-        const parsed = await parseMealPlan(url, body);
-        if (!parsed) throw new Error("Couldn't prepare the meal plan");
+        for (const slot of changes) setDishes(next, slot, dishesOf(data, slot));
         try {
-          const written = await storage.write(url, body, {
-            contentType: "text/turtle",
-            ifMatch: validator(current.etag),
-          });
-          return { url, etag: await savedVersion(url, written, body), data: parsed };
+          return await writePlan(url, validator(current.etag), next);
         } catch (error) {
           if (previous || attempt >= 2 || !conflict(error)) throw error;
         }
       }
+    },
+    changePlan(week, operations, known) {
+      return inTurn(week, async () => {
+        const start = normalizeWeek({ name: week });
+        if (!known && !start.startDate) throw new TypeError("Choose the Monday of a week");
+        let url = known?.url;
+        if (url === undefined) {
+          // Refuse what can't be planned before a file is made for the week.
+          applyMealPlanOperations(start, operations);
+          for (const operation of operations)
+            if (operation.op === "addDish") requireKnown(operation.recipe);
+          url = await reservePlan(week);
+        }
+        for (let attempt = 1; ; attempt++) {
+          await checkWrite(url, known ? [planContainer, container] : [planContainer]);
+          const current = await read(url);
+          const before = current.body
+            ? await parseMealPlan(url, current.body, current.contentType)
+            : undefined;
+          if ((current.body || known) && before?.name !== week)
+            throw new Error("Couldn't read the meal plan for this week");
+          const plan = before ?? start;
+          const planned = new Set(SLOTS.flatMap((slot) => dishesOf(plan, slot)));
+          for (const operation of operations)
+            if (operation.op !== "removeDish") requireKnown(operation.recipe, planned);
+          const next = applyMealPlanOperations(plan, operations);
+          // The same changes again, after an answer that never arrived.
+          if (before && SLOTS.every((slot) => sameDishes(before, next, slot)))
+            return { url, etag: current.etag, data: before };
+          try {
+            return await writePlan(url, validator(current.etag), next);
+          } catch (error) {
+            if (attempt >= CHANGE_ATTEMPTS || !conflict(error)) throw error;
+          }
+        }
+      });
+    },
+    async readShoppingList() {
+      const current = shoppingListUrl && (await readList(shoppingListUrl));
+      return current
+        ? readableList(current.stored, current.modified)
+        : readableList(storedList(undefined));
+    },
+    async changeShoppingList(operations) {
+      const url = shoppingListUrl;
+      if (!url) throw new Error("This pod does not support keeping one shopping list");
+      return inTurn(url, async () => {
+        for (let attempt = 1; attempt <= CHANGE_ATTEMPTS; attempt++) {
+          const current = await readList(url);
+          const stored = current?.stored ?? storedList(undefined);
+          const next = changeStoredList(stored, operations);
+          if (!next) return readableList(stored, current?.modified);
+          if (!current) {
+            await requirePrivate(storage, container, ownerWebId);
+            const folder = (await innerFolder("shopping", SHOPPING, true)) as string;
+            await requirePrivate(storage, folder, ownerWebId);
+            await reserve(folder, url, SHOPPING_LIST_CLASS);
+            continue;
+          }
+          await checkWrite(url, [new URL(".", url).href]);
+          const modified = new Date();
+          const body = boundedDocument(await serializeShoppingList(url, next, modified));
+          try {
+            await storage.write(url, body, {
+              contentType: "text/turtle",
+              ifMatch: validator(current.etag),
+            });
+            return readableList(next, modified);
+          } catch (error) {
+            if (!conflict(error)) throw error;
+          }
+        }
+        throw stale(url);
+      });
     },
   };
 }
@@ -705,10 +988,13 @@ export async function openRecipeStore(options: {
     ownerWebId: options.webId,
     openStorage: () => storage,
   });
+  const profile = new URL(options.webId);
+  profile.hash = "";
   const indexStorage: StorageClient = {
     ...storage,
     async writeRdf(url, dataset, opts) {
-      await requirePrivate(storage, url, options.webId);
+      // The profile is public by nature. All that is written there is where the index is.
+      if (url !== profile.href) await requirePrivate(storage, url, options.webId);
       return storage.writeRdf(url, dataset, opts);
     },
     async create(parent, body, opts) {

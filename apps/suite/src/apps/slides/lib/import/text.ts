@@ -6,14 +6,27 @@ export interface ImportedParagraph {
   nodes: TextNode[];
   level: number;
   marker?: "bullet" | { start: number };
+  /** A table in place of text; it stands on its own line. */
+  table?: TextNode;
+  /** Only in files Slides made itself, which note what PowerPoint has no word for. */
+  heading?: 1 | 2 | 3;
+  quote?: boolean;
+  rule?: boolean;
 }
 
 export const plainText = (nodes: readonly TextNode[]) =>
   nodes.map((node) => node.text ?? "\n").join("");
+/** For a heading, or the heading row of a table, which are bold already. */
+export const withoutBold = ({ marks, ...node }: TextNode): TextNode => {
+  const others = marks?.filter(({ type }) => type !== "bold");
+  return others?.length ? { ...node, marks: others } : node;
+};
 const isCode = (node: TextNode) => node.marks?.some(({ type }) => type === "code");
 
 /** A paragraph set wholly in a code font over several lines is a block of code. */
-function block({ nodes }: ImportedParagraph): TextNode {
+function block({ nodes, heading }: ImportedParagraph): TextNode {
+  if (heading)
+    return { type: "heading", attrs: { level: heading }, content: nodes.map(withoutBold) };
   return nodes.some((node) => node.type === "hardBreak") &&
     nodes.every((node) => node.type === "hardBreak" || isCode(node))
     ? { type: "codeBlock", content: [{ type: "text", text: plainText(nodes) }] }
@@ -24,8 +37,31 @@ function block({ nodes }: ImportedParagraph): TextNode {
 function nest(paragraphs: readonly ImportedParagraph[]): TextNode[] {
   const root: TextNode[] = [];
   let open: { items: TextNode[]; level: number; start: number }[] = [];
+  let quoted: ImportedParagraph[] = [];
+  const endQuote = () => {
+    const content = quoted.length ? nest(quoted) : [];
+    if (content.length) root.push({ type: "blockquote", content });
+    quoted = [];
+  };
   for (const paragraph of paragraphs) {
-    const { nodes, level, marker } = paragraph;
+    const { nodes, level, marker, table, quote, rule, ...own } = paragraph;
+    if (quote) {
+      open = [];
+      quoted.push({
+        ...own,
+        nodes,
+        level,
+        ...(marker ? { marker } : {}),
+        ...(rule ? { rule } : {}),
+      });
+      continue;
+    }
+    endQuote();
+    if (table || rule) {
+      open = [];
+      root.push(table ?? { type: "horizontalRule" });
+      continue;
+    }
     if (!plainText(nodes).trim()) continue;
     if (!marker) {
       open = [];
@@ -49,6 +85,7 @@ function nest(paragraphs: readonly ImportedParagraph[]): TextNode[] {
     }
     last.items.push({ type: "listItem", content: [{ type: "paragraph", content: nodes }] });
   }
+  endQuote();
   return root;
 }
 

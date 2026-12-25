@@ -153,14 +153,14 @@ export function deliveryJobs({ full, suite, relay, migrator, changed, browser })
       { name: "suite-live-webkit", config: live, browser: "webkit" },
     );
     rows.push(visual);
-    // The default matrix exercises Home with requests unavailable. These two builds
-    // cover the opposite branch, with and without expiry, in all six projects.
+    // The default matrix exercises Home with requests on and no expiry. These two builds
+    // cover requests switched off, and expiry, in all six projects.
     for (const grantExpiry of [false, true]) {
       rows.push({
-        name: grantExpiry ? "home-expiry" : "home-requests",
+        name: grantExpiry ? "home-expiry" : "home-requests-off",
         config,
         specs: "e2e/home/requests.spec.ts",
-        caps: JSON.stringify({ accessRequests: true, ...(grantExpiry && { grantExpiry }) }),
+        caps: JSON.stringify({ accessRequests: grantExpiry, ...(grantExpiry && { grantExpiry }) }),
       });
     }
   } else {
@@ -174,7 +174,11 @@ export function deliveryJobs({ full, suite, relay, migrator, changed, browser })
       // Then the other access-control system, over the ways an account can be set up.
       {
         ...liveJourneys,
-        second: { name: "suite-live-acp", access: "acp", specs: "e2e/live/accounts.spec.ts" },
+        second: {
+          name: "suite-live-acp",
+          access: "acp",
+          specs: "e2e/live/accounts.spec.ts e2e/live/chat-access.spec.ts",
+        },
       },
     );
   }

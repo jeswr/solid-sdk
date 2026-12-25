@@ -29,6 +29,8 @@ import { WalkthroughDock } from "@/welcome/walkthrough";
 import { AccountMenu } from "./account/account-menu";
 import { BootFrame } from "./boot-frame";
 import { useSuiteEnvironment } from "./environment";
+import { pageMoved } from "./focus-keeper";
+import { useHeadingTitle } from "./heading-title";
 import { setDocumentTitle } from "./lib/document-title";
 import { parseRailPreferences } from "./lib/preferences";
 import { withCreateActions } from "./lib/registry";
@@ -36,7 +38,6 @@ import { type SearchSource, searchPageHref } from "./lib/search-results";
 import { defaultPreferences } from "./lib/settings-preferences";
 import { NotificationsBell } from "./notifications/notifications-bell";
 import { appRegistry, visibleApps } from "./registry";
-import { useRouteFocus } from "./route-focus";
 import { useScrollMemory } from "./scroll-memory";
 import { GlobalSearch } from "./search/global-search";
 import { useShellSearchSource } from "./search/search-context";
@@ -171,8 +172,14 @@ function Frame({
     if (title) setDocumentTitle(title, document, "shell");
   }, [title]);
   useRecentTitle(title);
-  useRouteFocus(pathname);
   useScrollMemory(pathname);
+  // Pages that pass no title of their own (a Drive folder, an album) are named by their heading.
+  useHeadingTitle(
+    app && slug !== "home" && pageTitle === app.name ? `${app.name} · Solid Suite` : undefined,
+    pathname,
+  );
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the address is what moved.
+  useEffect(pageMoved, [pathname]);
   const [preferences, setPreferences] = useState<ShellPreferences>(defaultShellPreferences);
   // Below 1024px the sidebar is a modal drawer whose open state lives in memory only: closing it
   // never overwrites the saved desktop preference, and a reload never reopens it (#620 F4).

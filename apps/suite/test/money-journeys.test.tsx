@@ -22,6 +22,7 @@ import { LedgerScreen, TransactionsScreen } from "../src/apps/money/components/l
 import { OverviewScreen } from "../src/apps/money/components/overview";
 import { RecurringScreen } from "../src/apps/money/components/recurring";
 import { ReportsScreen } from "../src/apps/money/components/reports";
+import { notBackText } from "../src/apps/money/components/take-category";
 import { money as amountOf } from "../src/apps/money/lib/budget";
 import {
   ACCOUNT_NOT_CHECKED,
@@ -31,7 +32,8 @@ import {
 import { loadBudgetHistory, saveBudgetAssignments } from "../src/apps/money/lib/data/budget";
 import { reparent, saveCategories } from "../src/apps/money/lib/data/categories";
 import { provision, storeOf } from "../src/apps/money/lib/data/container";
-import { addTransaction } from "../src/apps/money/lib/data/ledger";
+import { addTransaction, updateTransaction } from "../src/apps/money/lib/data/ledger";
+import { MERGE_STOPPED } from "../src/apps/money/lib/data/merge-category";
 import { saveRules } from "../src/apps/money/lib/data/rules";
 import { MoneyProvider, useMoney } from "../src/apps/money/state/money-context";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
@@ -268,13 +270,13 @@ it("deletes an unused category at once with Undo, and merges one in use", async 
   press("Delete Coffee");
   const dialog = screen.getByRole("dialog", { name: "Delete Coffee?" });
   expect(dialog.textContent).toContain("1 transaction uses it and needs another category.");
-  // Every other delete in Money can be undone.
-  expect(dialog.textContent).toContain("This can't be undone.");
+  // It has Undo now, like every other delete in Money.
+  expect(dialog.textContent).not.toContain("undone");
   press("Move and delete", dialog);
   expect(within(dialog).getByRole("alert").textContent).toBe("Choose where its transactions go.");
   await pick("Move them to", "Food");
   press("Move and delete", dialog);
-  await screen.findByText("Moved “Coffee” into Food");
+  await screen.findByText("Merged “Coffee” into “Food”");
   expect(state.transactions[0]?.category).toBe(f.id("Food"));
   expect(
     (await loadBudgetHistory(f.session))[0]?.assignments.find(
@@ -283,6 +285,117 @@ it("deletes an unused category at once with Undo, and merges one in use", async 
   ).toBe(6000);
   await waitFor(() =>
     expect(document.activeElement?.getAttribute("aria-label")).toBe("Fun, 0 transactions"),
+  );
+});
+
+it("brings a merged category back with its payments, budget and rules", async () => {
+  const f = await open(() => <CategoriesScreen />, {
+    paid: [
+      ["Kiosk", "-5", TODAY, "Coffee"],
+      ["Bakery", "-3", TODAY, "Food"],
+      ["Bean There", "-4", TODAY, "Coffee"],
+    ],
+    budget: { Coffee: 5000, Food: 1000 },
+  });
+  await act(async () => {
+    await saveRules(f.session, () => [
+      { id: "r", match: "contains", value: "bean", category: f.id("Coffee") },
+    ]);
+    await state.refresh();
+  });
+  const amounts = () =>
+    Object.fromEntries(
+      (state.budgets[0]?.assignments ?? []).map((row) => [
+        row.categoryId.split("#")[1],
+        row.amount.minor,
+      ]),
+    );
+  const merge = async () => {
+    press("Delete Coffee");
+    await pick("Move them to", "Food");
+    press("Move and delete", screen.getByRole("dialog", { name: "Delete Coffee?" }));
+    await screen.findByText("Merged “Coffee” into “Food”");
+    expect(screen.queryByRole("treeitem", { name: /^Coffee/ })).toBeNull();
+    expect(amounts()).toEqual({ Coffee: 0, Food: 6000 });
+  };
+  await merge();
+  press("Undo");
+  await screen.findByRole("treeitem", { name: "Coffee, 2 transactions" });
+  await settled();
+  expect(amounts()).toEqual({ Coffee: 5000, Food: 1000 });
+  expect(state.rules[0]?.category).toBe(f.id("Coffee"));
+  await waitFor(() => expect(screen.queryByText("Merged “Coffee” into “Food”")).toBeNull());
+  // What is changed in between stays, and Undo says what that was.
+  await merge();
+  const kiosk = state.transactions.find((row) => row.description === "Kiosk");
+  if (!kiosk) throw new Error("Missing fixture");
+  await act(async () => {
+    await updateTransaction(f.session, kiosk, { ...kiosk, category: f.id("Fun") });
+  });
+  press("Undo");
+  await screen.findByText("“Coffee” is back, except for what was changed since: 1 transaction.");
+  await screen.findByRole("treeitem", { name: "Coffee, 1 transaction" });
+  expect(screen.getByRole("treeitem", { name: "Fun, 1 transaction" })).toBeTruthy();
+  expect(screen.queryByText("Undo didn't finish")).toBeNull();
+});
+
+it("offers the way back when a merge stops part-way, and one Undo for both tries", async () => {
+  const f = await open(() => <CategoriesScreen />, {
+    paid: [["Kiosk", "-5", TODAY, "Coffee"]],
+    budget: { Coffee: 5000 },
+  });
+  const { fetch } = f.session;
+  let refuse = true;
+  const stopping: typeof fetch = (input, init) =>
+    refuse && init?.method === "PUT" && String(input).endsWith("transactions/2026-12.ttl")
+      ? Promise.resolve(new Response(null, { status: 503 }))
+      : fetch(input, init);
+  Object.assign(f.session, { fetch: stopping });
+  const merge = async () => {
+    press("Delete Coffee");
+    await pick("Move them to", "Food");
+    press("Move and delete", screen.getByRole("dialog", { name: "Delete Coffee?" }));
+  };
+  await merge();
+  await screen.findByText(MERGE_STOPPED);
+  // Its dialog would lie over the message with the way back.
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(screen.getByRole("button", { name: "Put it back" })).toBeTruthy();
+  refuse = false;
+  await merge();
+  await screen.findByText("Merged “Coffee” into “Food”");
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Put it back" })).toBeNull());
+  press("Undo");
+  await screen.findByRole("treeitem", { name: "Coffee, 1 transaction" });
+  await settled();
+  // The first try had moved this, and the second only the payment.
+  expect(
+    state.budgets[0]?.assignments.filter((row) => row.amount.minor).map((row) => row.categoryId),
+  ).toEqual([f.id("Coffee")]);
+});
+
+it("says that a category was already deleted, and offers no Undo then", async () => {
+  const f = await open(() => <CategoriesScreen />);
+  await saveCategories(f.session, (now) => now.filter((row) => row.id !== f.id("Fun")));
+  press("Delete Fun");
+  await screen.findByText("“Fun” was already deleted");
+  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+});
+
+it("words what an Undo left alone", () => {
+  const none = { transactions: 0, months: [], rules: 0, rulesUnreadable: false, topLevel: false };
+  expect(notBackText("Coffee", [none])).toBeUndefined();
+  expect(
+    notBackText("Coffee", [
+      { ...none, transactions: 1200, rules: 1 },
+      { ...none, months: ["2026-12", "2026-11"], rules: 1 },
+    ]),
+  ).toBe(
+    "“Coffee” is back, except for what was changed since: 1,200 transactions, the budget for November 2026, the budget for December 2026 and 2 rules.",
+  );
+  const months = ["2026-09", "2026-10", "2026-11", "2026-12"];
+  expect(notBackText("Coffee", [{ ...none, months, topLevel: true, rulesUnreadable: true }])).toBe(
+    "“Coffee” is back, except for what was changed since: the budgets for 4 months. Your rules can't be read, so its rules were left alone. It is at the top level now, because the category it was under is gone.",
   );
 });
 
@@ -358,7 +471,7 @@ it("keeps the category that makes the ones under it income", async () => {
   await pick("Move them to", "Income");
   expect(dialog.textContent).not.toContain("isn't income");
   press("Move and delete", dialog);
-  await screen.findByText("Moved “Salary” into Income");
+  await screen.findByText("Merged “Salary” into “Income”");
   await settled();
   expect(state.transactions[0]?.category).toBe(f.id("Income"));
 });
@@ -501,6 +614,8 @@ it("takes the keyboard through an import, then to what has no category and to th
   const focusedOn = (step: string) =>
     waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: step })));
   press("Continue");
+  await focusedOn("Preview");
+  press("Change columns");
   await focusedOn("Map columns");
   press("Preview transactions");
   await focusedOn("Preview");
@@ -513,6 +628,382 @@ it("takes the keyboard through an import, then to what has no category and to th
   expect(document.body.textContent).toContain("Money now has -£6.00 in Main.");
   press("Compare with your bank");
   expect(await screen.findByRole("dialog", { name: "Compare with your bank" })).toBeTruthy();
+});
+
+const MONZO_HEADER =
+  "Transaction ID,Date,Time,Type,Name,Emoji,Category,Amount,Currency,Local amount,Local currency";
+const SHOP = "tx-1,01/12/2026,12:00:00,Card payment,Corner shop,,Shopping,-5.25,GBP,-6.00,EUR";
+const REVOLUT = `Type,Product,Started Date,Completed Date,Description,Amount,Fee,Currency,State,Balance
+CARD_PAYMENT,Current,2026-12-01 10:00:00,2026-12-01 10:00:00,Orbit,-12.50,0.20,GBP,COMPLETED,987.30
+TOPUP,Current,2026-12-02 09:00:00,2026-12-02 09:00:00,Top up,40.00,0.00,EUR,COMPLETED,40.00
+CARD_PAYMENT,Current,2026-12-03 09:00:00,,Waiting,-1.00,0,GBP,PENDING,
+`;
+const nextButton = () => screen.getByRole("button", { name: "Continue" }) as HTMLButtonElement;
+/** Chooses a statement, and waits until it is read. */
+async function choose(text: string, ready = true) {
+  fireEvent.change(screen.getByLabelText("Statement file"), {
+    target: { files: [new File([text], "s.csv", { type: "text/csv" })] },
+  });
+  await screen.findByText("s.csv · CSV ready");
+  await waitFor(() => expect(nextButton().disabled).toBe(!ready));
+}
+const steps = () =>
+  within(screen.getByRole("list", { name: "Import steps" }))
+    .getAllByRole("listitem")
+    .map((item) => item.textContent?.replace(/^\d/, ""));
+const shows = (text: string) => waitFor(() => expect(document.body.textContent).toContain(text));
+
+it("imports a bank's own file without asking about columns", async () => {
+  await open(() => <ImportScreen />);
+  await choose(`${MONZO_HEADER}\n${SHOP}\n`);
+  expect(steps()).toEqual(["Choose file", "Preview", "Import", "Done"]);
+  press("Continue");
+  await shows("1 of 1 transactions selected");
+  expect(screen.queryByRole("button", { name: "Change columns" })).toBeNull();
+  press("Import 1 transaction");
+  await shows("Money now has -£5.25 in Main.");
+  expect(state.transactions.map((row) => row.description)).toEqual(["Corner shop"]);
+});
+
+it("takes one account at a time from a file that covers several, and says what it left out", async () => {
+  await open(() => <ImportScreen />);
+  await choose(REVOLUT);
+  expect(screen.getByRole("combobox", { name: "Rows to import" }).textContent).toContain(
+    "Revolut Current GBP",
+  );
+  expect(document.body.textContent).toContain("This file covers 2 accounts");
+  press("Continue");
+  await shows("1 line was left out: pending, or without a date or an amount.");
+  press("Back");
+  await pick("Rows to import", /Revolut Current EUR/);
+  press("Continue");
+  // It used to come to nothing but a refusal once everything was filled in.
+  await shows("These payments are in EUR and Main is in GBP.");
+  expect(screen.queryByText("Statement preview")).toBeNull();
+});
+
+it("asks what a bank's dates and amounts mean before it goes on", async () => {
+  await open(() => <ImportScreen />);
+  await choose(
+    "Buchungstag;Verwendungszweck;Betrag\n01/12/2026;Laden;-1.234\n02/12/2026;Markt;-2.345\n",
+    false,
+  );
+  await pick("How are the dates written?", / is Dec 1, 2026/);
+  await pick("How are the amounts written?", /1234/);
+  await waitFor(() => expect(nextButton().disabled).toBe(false));
+  press("Continue");
+  await shows("2 of 2 transactions selected");
+  press("Import 2 transactions");
+  await shows("Money now has -£3,579.00 in Main.");
+  expect(state.transactions.map((row) => row.postingTime.slice(0, 10)).sort()).toEqual([
+    "2026-12-01",
+    "2026-12-02",
+  ]);
+});
+
+it("turns money in and out round in the preview, and remembers it for the account", async () => {
+  const f = await open(() => <ImportScreen key="first" />);
+  const card = (day: number, shop: string) =>
+    `Date,Description,Amount\n2026-12-0${day},${shop},4.50\n`;
+  await choose(card(1, "Coffee cart"));
+  press("Continue");
+  await shows("Read from the columns Date, Description and Amount.");
+  const turn = () =>
+    screen.getByRole("checkbox", {
+      name: "Money in and money out are the wrong way round",
+    }) as HTMLInputElement;
+  expect(document.querySelector(".mon-preview-list")?.textContent).not.toContain("-£4.50");
+  fireEvent.click(turn());
+  await waitFor(() =>
+    expect(document.querySelector(".mon-preview-list")?.textContent).toContain("-£4.50"),
+  );
+  expect(turn().checked).toBe(true);
+  press("Import 1 transaction");
+  await shows("Money now has -£4.50 in Main.");
+  f.show(<ImportScreen key="second" />);
+  await choose(card(2, "Kiosk"));
+  press("Continue");
+  await shows("1 of 1 transactions selected");
+  expect(turn().checked).toBe(true);
+  expect(document.querySelector(".mon-preview-list")?.textContent).toContain("-£4.50");
+});
+
+it("matches the columns once: next month's file goes straight to the preview", async () => {
+  const f = await open(() => <ImportScreen key="first" />);
+  const month = (day: string, shop: string) => `When,Seen at,Sum,Extra\n${day},${shop},-4,x\n`;
+  await choose(month("2026-11-01", "Coffee cart"));
+  press("Continue");
+  await screen.findByRole("heading", { name: "Map columns" });
+  await pick("Description / payee column", "Seen at");
+  await pick("Amount column", "Sum");
+  press("Preview transactions");
+  await shows("1 of 1 transactions selected");
+  press("Import 1 transaction");
+  await shows("Money now has -£4.00 in Main.");
+  f.show(<ImportScreen key="second" />);
+  await choose(month("2026-12-01", "Kiosk"));
+  expect(steps()).not.toContain("Map columns");
+  press("Continue");
+  await shows("Read from the columns When, Seen at and Sum.");
+});
+
+it("makes a category that is missing in the preview, without starting the import again", async () => {
+  await open(() => <ImportScreen />);
+  await choose("Date,Description,Amount\n2026-12-01,Vet,-40\n");
+  press("Continue");
+  await shows("1 of 1 transactions selected");
+  await pick("Category for Vet, row 1", "New category…");
+  const name = await screen.findByRole("textbox", {
+    name: /^Category for Vet, row 1: ?New category$/,
+  });
+  await waitFor(() => expect(document.activeElement).toBe(name));
+  fireEvent.change(name, { target: { value: "Pets" } });
+  fireEvent.keyDown(name, { key: "Enter" });
+  await waitFor(() =>
+    expect(screen.getByRole("combobox", { name: "Category for Vet, row 1" }).textContent).toBe(
+      "Pets",
+    ),
+  );
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole("combobox", { name: "Category for Vet, row 1" }),
+    ),
+  );
+  press("Import 1 transaction");
+  await shows("Money now has -£40.00 in Main.");
+  const pets = state.categories.find((row) => row.label === "Pets");
+  expect(state.transactions[0]?.category).toBe(pets?.id);
+});
+
+/** Holds what the pod is asked for, from when it is told to until it is let go. */
+function held(session: PodSession) {
+  const fetch = session.fetch;
+  let waiting: (() => void)[] | undefined;
+  let down = false;
+  Object.assign(session, {
+    fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (down) throw new TypeError("Failed to fetch");
+      if (waiting) await new Promise<void>((go) => waiting?.push(go));
+      return fetch(input, init);
+    },
+  });
+  return {
+    hold: () => {
+      waiting = [];
+    },
+    held: () => waiting?.length ?? 0,
+    release: () => {
+      const all = waiting ?? [];
+      waiting = undefined;
+      for (const go of all) go();
+    },
+    lose: (lost: boolean) => {
+      down = lost;
+    },
+  };
+}
+const SIMPLE = "Date,Description,Amount\n2026-12-01,Vet,-40\n2026-12-02,Kiosk,-2\n";
+
+it("reads the file for the new account when the account is changed while it is read", async () => {
+  const f = await open(() => <ImportScreen />);
+  await act(async () => {
+    await createAccount(f.session, "second", {
+      name: "Second",
+      type: "savings",
+      currency: "GBP",
+      openingBalance: "0",
+      date: "2026-01-01",
+    });
+    await state.refresh();
+  });
+  const pod = held(f.session);
+  pod.hold();
+  fireEvent.change(screen.getByLabelText("Statement file"), {
+    target: { files: [new File([SIMPLE], "s.csv", { type: "text/csv" })] },
+  });
+  await screen.findByRole("status", { name: "Reading statement" });
+  await waitFor(() => expect(pod.held() + document.body.innerHTML.length).toBeGreaterThan(0));
+  await pick("Import into account", "Second · GBP");
+  pod.release();
+  // It used to be dropped without a word.
+  await screen.findByText("s.csv · CSV ready");
+  await waitFor(() => expect(nextButton().disabled).toBe(false));
+  press("Continue");
+  await shows("Review categories before importing into Second.");
+});
+
+it("keeps what was settled in the preview, and the focus, when money is turned round", async () => {
+  const f = await open(() => <ImportScreen />);
+  await choose(SIMPLE);
+  press("Continue");
+  await shows("2 of 2 transactions selected");
+  fireEvent.click(screen.getByRole("checkbox", { name: "Include Kiosk, row 2" }));
+  await pick("Category for Vet, row 1", "Food");
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole("combobox", { name: "Category for Vet, row 1" }),
+    ),
+  );
+  let asked = 0;
+  const fetch = f.session.fetch;
+  Object.assign(f.session, {
+    fetch: (input: RequestInfo | URL, init?: RequestInit) => {
+      asked++;
+      return fetch(input, init);
+    },
+  });
+  const turn = screen.getByRole("checkbox", { name: /the wrong way round$/ });
+  turn.focus();
+  fireEvent.click(turn);
+  // The rows used to go while it worked, and the keyboard was left nowhere.
+  expect(document.body.textContent).toContain("1 of 2 transactions selected");
+  await waitFor(() =>
+    expect(document.querySelector(".mon-preview-list")?.textContent).toContain("+£40.00"),
+  );
+  expect(document.activeElement).toBe(turn);
+  expect(document.body.textContent).toContain("1 of 2 transactions selected");
+  expect(screen.getByRole("combobox", { name: "Category for Vet, row 1" }).textContent).toBe(
+    "Food",
+  );
+  expect(asked).toBe(0);
+});
+
+it("counts what is settled while money is being turned round", async () => {
+  await open(() => <ImportScreen />);
+  await choose(SIMPLE);
+  press("Continue");
+  await shows("2 of 2 transactions selected");
+  fireEvent.click(screen.getByRole("checkbox", { name: /the wrong way round$/ }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Include Kiosk, row 2" }));
+  await waitFor(() =>
+    expect(document.querySelector(".mon-preview-list")?.textContent).toContain("+£40.00"),
+  );
+  expect(document.body.textContent).toContain("1 of 2 transactions selected");
+});
+
+it("says that it can't tell money in from money out, and takes a column away for good", async () => {
+  await open(() => <ImportScreen />);
+  await choose(
+    "Date,Description,Amount,Type\n2026-12-01,Shop,5,Debit\n2026-12-02,Pay,100,Credit\n2026-12-03,Bank,2,Fee\n",
+  );
+  press("Continue");
+  await screen.findByRole("heading", { name: "Map columns" });
+  await shows("“Type” may say which payments are money in");
+  press("Back");
+  await choose("Date,Description,Amount,Card\n2026-12-01,Refund,5,Debit\n");
+  press("Continue");
+  await shows("“Card” may say which payments are money in");
+  press("Preview transactions");
+  await shows("Read from the columns Date, Description, Amount and Card.");
+  expect(document.querySelector(".mon-preview-list")?.textContent).toContain("-£5.00");
+  press("Change columns");
+  await pick("Column that says debit or credit", "Not mapped");
+  press("Preview transactions");
+  await shows("Read from the columns Date, Description and Amount.");
+  expect(document.querySelector(".mon-preview-list")?.textContent).toContain("+£5.00");
+});
+
+it("tries again after a lost connection, and doesn't keep what was read for another account", async () => {
+  const f = await open(() => <ImportScreen />);
+  const pod = held(f.session);
+  await choose(SIMPLE);
+  pod.lose(true);
+  press("Continue");
+  await shows("Money couldn't reach your pod. Check your connection and try again.");
+  pod.lose(false);
+  press("Retry");
+  await shows("2 of 2 transactions selected");
+  press("Back");
+  pod.lose(true);
+  fireEvent.change(screen.getByLabelText("Statement file"), {
+    target: { files: [new File([`${MONZO_HEADER}\n${SHOP}\n`], "t.csv", { type: "text/csv" })] },
+  });
+  await shows("Money couldn't reach your pod.");
+  expect(nextButton().disabled).toBe(true);
+  pod.lose(false);
+  press("Retry");
+  await screen.findByText("t.csv · CSV ready");
+});
+
+it("asks which account of a file is meant when none is called as the one chosen", async () => {
+  await open(() => <ImportScreen />);
+  await choose(
+    "Date,Memo,Payee name,Amount,Account\n2026-12-01,x,Shop,-5.00,Joint\n2026-12-02,x,Kiosk,-6.00,Holiday\n",
+    false,
+  );
+  // The first one's payments used to be taken.
+  await pick("Rows to import", /^Holiday/);
+  await waitFor(() => expect(nextButton().disabled).toBe(false));
+  press("Continue");
+  await shows("1 of 1 transactions selected");
+  expect(document.querySelector(".mon-preview-list")?.textContent).toContain("-£6.00");
+});
+
+it("doesn't let go of a new category that is being saved, on Escape", async () => {
+  const f = await open(() => <ImportScreen />);
+  await choose(SIMPLE);
+  press("Continue");
+  await shows("2 of 2 transactions selected");
+  await pick("Category for Vet, row 1", "New category…");
+  const name = await screen.findByRole("textbox", { name: /New category$/ });
+  fireEvent.change(name, { target: { value: "Pets" } });
+  const pod = held(f.session);
+  pod.hold();
+  fireEvent.keyDown(name, { key: "Enter" });
+  await waitFor(() => expect(pod.held()).toBeGreaterThan(0));
+  fireEvent.keyDown(name, { key: "Escape" });
+  // It used to close, and then to replace whatever was chosen meanwhile.
+  expect(screen.getByRole("textbox", { name: /New category$/ })).toBeTruthy();
+  pod.release();
+  await waitFor(() =>
+    expect(screen.getByRole("combobox", { name: "Category for Vet, row 1" }).textContent).toBe(
+      "Pets",
+    ),
+  );
+});
+
+it("shows every transaction for a link without the filters that the page came with", async () => {
+  navigation.query = "q=Bean";
+  const f = await open(() => <TransactionsScreen />, {
+    paid: [
+      ["Bean There", "-3"],
+      ["Kiosk", "-5"],
+    ],
+  });
+  await waitFor(() => expect(screen.queryByText("Kiosk")).toBeNull());
+  navigation.query = "";
+  f.show(<TransactionsScreen />);
+  // The search used to stay, as if the payments had gone.
+  expect(await screen.findByText("Kiosk")).toBeTruthy();
+});
+
+it("keeps an account's filters in its address, and starts again for a link with others", async () => {
+  window.history.replaceState(null, "", "/money");
+  const f = await open((id) => <LedgerScreen accountId={id} />, {
+    paid: [
+      ["Bean There", "-3", TODAY, "Coffee"],
+      ["Kiosk", "-5"],
+    ],
+  });
+  await pick("Category", "Coffee");
+  await waitFor(() => expect(window.location.search).toContain("category="));
+  expect(screen.queryByText("Kiosk")).toBeNull();
+  // As after a reload or Back.
+  navigation.query = window.location.search.slice(1);
+  cleanup();
+  render(
+    <MoneyProvider session={f.session}>
+      <Probe />
+      <AddTransactionProvider>
+        <Ready>
+          <LedgerScreen accountId={f.account.id} />
+        </Ready>
+      </AddTransactionProvider>
+    </MoneyProvider>,
+  );
+  await screen.findByRole("combobox", { name: "Category" });
+  expect(screen.getByRole("combobox", { name: "Category" }).textContent).toContain("Coffee");
+  expect(screen.queryByText("Kiosk")).toBeNull();
 });
 
 it("says how each category compares with the time before", async () => {
@@ -573,6 +1064,44 @@ it("doesn't say on Overview that nothing was spent before its records start", as
   const went = screen.getByRole("region", { name: "Where it went" });
   expect(went.textContent).toContain("Food");
   expect(went.textContent).not.toContain("None by");
+});
+
+it.each([
+  [
+    "2026-11-12",
+    `Money's records start on ${dateText("2026-11-12")}, partway through the same days last month.`,
+  ],
+  [
+    "2026-11-27",
+    `Money has no records from the same days last month. They start on ${dateText("2026-11-27")}.`,
+  ],
+  ["2026-12-02", "Nothing recorded in November to compare with yet."],
+] as const)("compares no spending with a November that starts on %s", async (first, says) => {
+  // It used to say "£20.00 more than this point in November".
+  await open(() => <OverviewScreen />, {
+    paid: [
+      ["Shop", "-30", first, "Food"],
+      ["Shop", "-50", "2026-12-03", "Food"],
+    ],
+  });
+  const spent = screen.getByRole("region", { name: "Spent in December" });
+  expect(spent.textContent).toContain(says);
+  expect(spent.textContent).not.toContain("this point");
+  // The chart has no line for it either, and the categories below say as little.
+  expect(spent.querySelector(".mon-line-before")).toBeNull();
+  expect(screen.getByRole("region", { name: "Where it went" }).textContent).not.toContain("point");
+});
+
+it("compares with last month on Overview once all of it is recorded", async () => {
+  await open(() => <OverviewScreen />, {
+    paid: [
+      ["Shop", "-30", "2026-11-05", "Food"],
+      ["Shop", "-50", "2026-12-03", "Food"],
+    ],
+  });
+  const text = (name: string) => screen.getByRole("region", { name }).textContent;
+  expect(text("Spent in December")).toContain("£20.00 more than this point in November");
+  expect(text("Where it went")).toContain("£20.00 more than this point in November");
 });
 
 it("adds up what bills will cost at the price it says they went up to", async () => {

@@ -65,7 +65,7 @@ shims (`npmrc`→`.npmrc`, `gitignore`→`.gitignore`, `env.example`→`.env.exa
 build → `npm pack` → install → run-the-bin round trip; `RUN_SLOW=1 pnpm test`
 additionally scaffolds a repo, resolves the framework deps from packed workspace
 tarballs (`pnpm.overrides` `file:` pins — the packages are not yet on npm), and
-runs the generated repo's own lint/typecheck/test gates.
+runs every gate of the generated repo, `next build` and its browser tests included.
 
 See `SKILL.md` for the end-to-end operator flow: scaffold → edit
 walkthrough.json → seed → deploy.

@@ -131,9 +131,11 @@ export function DropZoneOverlay({
     }
   }
   return (
-    <section
+    // No name of its own: it holds whole pages, which would all become a landmark about uploading.
+    // biome-ignore lint/a11y/useSemanticElements: a fieldset lays its content out by its own rules.
+    <div
+      role="group"
       className="su-drop-zone"
-      aria-label={`Upload to ${folderName}`}
       aria-busy={reading}
       onDragEnter={(event) => {
         if (!disabled && event.dataTransfer.types.includes("Files")) {
@@ -263,6 +265,6 @@ export function DropZoneOverlay({
       <p className="su-sr-only" role="status">
         {dragging ? `Drop to upload to ${folderName}` : ""}
       </p>
-    </section>
+    </div>
   );
 }

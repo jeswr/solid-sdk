@@ -56,10 +56,9 @@ vi.mock("@/components/interim-shell/suite-frame", () => ({
   }) => h("div", null, sidebar, h("header", null, actions), h("main", null, children)),
 }));
 vi.mock("../../src/apps/tasks/state/reminders", () => ({ useReminderScheduler: () => {} }));
-vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
+vi.mock("../../src/apps/tasks/state/tasks-context", async () => ({
   TasksProvider: ({ children }: { children: ReactNode }) => children,
-  useTasks: () => ({
-    ...useSyncExternalStore(cache.subscribe, cache.getSnapshot),
+  ...(await import("./tasks-context-mock")).tasksContext(() => ({
     cache,
     webId,
     inboxUrl: cache.inboxUrl,
@@ -71,7 +70,7 @@ vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
     renameProject: cache.renameProject,
     createTask: cache.createTask.bind(cache),
     addSection: cache.addSection,
-  }),
+  })),
 }));
 vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<Record<string, unknown>>()),
@@ -271,7 +270,6 @@ it("offers Request access on a 403 when the capability is on", async () => {
   expect(host.textContent).not.toContain("Ask the owner to share this project");
   const form = host.querySelector<HTMLFormElement>('form[aria-label="Request access"]');
   if (!form) throw new Error("Missing request form");
-  expect(requestSender.options.at(-1)).toMatchObject({ webId, publicFetch });
   await act(async () => {
     form.requestSubmit();
   });
@@ -280,6 +278,7 @@ it("offers Request access on a 403 when the capability is on", async () => {
       expect(requestSender.send).toHaveBeenCalledWith(url, { role: "viewer" }),
     );
   });
+  expect(requestSender.options.at(-1)).toMatchObject({ webId, publicFetch });
   expect(host.textContent).toContain("Request sent to the owner");
 });
 it("shows the assignee hint and avatar only for shared assigned tasks", async () => {

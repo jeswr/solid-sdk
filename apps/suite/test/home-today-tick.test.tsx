@@ -11,13 +11,15 @@ import {
 } from "../../../packages/suite-ui/node_modules/@testing-library/react";
 
 const fixture = vi.hoisted(() => ({
+  session: { webId: "https://pod.example/alice/card#me", storageUrl: "https://pod.example/alice/" },
+  toastInfo: vi.fn(),
   tasks: {} as Record<string, unknown>,
   completeTask: vi.fn(),
   navigate: vi.fn(),
   toastError: vi.fn(),
 }));
 vi.mock("../src/apps/home/components/home-app", () => ({
-  useHomeSession: () => ({ storageUrl: "https://pod.example/alice/" }),
+  useHomeSession: () => fixture.session,
 }));
 vi.mock("../src/apps/tasks/state/actions", () => ({ completeTask: fixture.completeTask }));
 vi.mock("../src/apps/tasks/state/tasks-context", () => ({
@@ -30,13 +32,23 @@ vi.mock("../src/shell/shell-link", async (original) => ({
 }));
 vi.mock("@jeswr/suite-ui", async (original) => {
   const ui = await original<typeof import("@jeswr/suite-ui")>();
-  return { ...ui, toast: Object.assign(() => {}, ui.toast, { error: fixture.toastError }) };
+  return {
+    ...ui,
+    toast: Object.assign(() => {}, ui.toast, {
+      error: fixture.toastError,
+      info: fixture.toastInfo,
+    }),
+  };
 });
 
 import { HomeCreate } from "../src/apps/home/components/home-create";
 import { HomeToday } from "../src/apps/home/components/home-today";
 import type { TodayLists } from "../src/apps/home/state/today";
-import { takeHandedOver } from "../src/apps/photos/lib/browser/handed-over";
+import {
+  HAND_OVER_MS,
+  handOverPhotos,
+  takeHandedOver,
+} from "../src/apps/photos/lib/browser/handed-over";
 
 const lists = vi.hoisted(() => ({ value: undefined as unknown }));
 vi.mock("../src/apps/home/state/today", async (original) => {
@@ -82,6 +94,8 @@ beforeEach(() => {
   fixture.tasks = ready([view("open")]);
   fixture.completeTask.mockReset().mockResolvedValue({ kind: "close" });
   fixture.toastError.mockReset();
+  fixture.toastInfo.mockReset();
+  sessionStorage.clear();
 });
 afterEach(() => {
   cleanup();
@@ -159,6 +173,67 @@ it("offers what people add most, and hands chosen photos to Photos", async () =>
     target: { files: [photo] },
   });
   expect(fixture.navigate).toHaveBeenLastCalledWith("/photos");
-  expect(takeHandedOver()).toEqual([photo]);
-  expect(takeHandedOver()).toEqual([]);
+  expect(takeHandedOver(fixture.session)).toEqual({ files: [photo], lost: false });
+  expect(takeHandedOver(fixture.session)).toEqual({ files: [], lost: false });
+});
+
+it("never gives chosen photos to another account, and gives them up when Photos doesn't open", () => {
+  vi.useFakeTimers();
+  try {
+    const photo = new File(["x"], "beach.jpg", { type: "image/jpeg" });
+    const other = { ...fixture.session, webId: "https://pod.example/bob/card#me" };
+    handOverPhotos([photo], fixture.session, vi.fn());
+    expect(takeHandedOver(other)).toEqual({ files: [], lost: false });
+    expect(takeHandedOver(fixture.session)).toEqual({ files: [], lost: false });
+
+    const { container } = render(<HomeCreate />);
+    fireEvent.change(container.querySelector("input[type=file]") as HTMLElement, {
+      target: { files: [photo] },
+    });
+    vi.advanceTimersByTime(HAND_OVER_MS);
+    expect(fixture.toastError).toHaveBeenCalledWith(
+      "Your photos weren't uploaded. Open Photos and choose them again.",
+    );
+    expect(takeHandedOver(fixture.session)).toEqual({ files: [], lost: false });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("knows that a page which loaded afresh has lost the photos, once", async () => {
+  handOverPhotos([new File(["x"], "beach.jpg")], fixture.session, vi.fn());
+  vi.resetModules();
+  const fresh = await import("../src/apps/photos/lib/browser/handed-over");
+  expect(fresh.takeHandedOver(fixture.session)).toEqual({ files: [], lost: true });
+  expect(fresh.takeHandedOver(fixture.session)).toEqual({ files: [], lost: false });
+  takeHandedOver(fixture.session);
+  sessionStorage.setItem("suite.photos.handed-over.v1", "{");
+  expect(fresh.takeHandedOver(fixture.session).lost).toBe(false);
+});
+
+it.each([
+  ["closed", view("closed"), "That task was already done."],
+  [
+    "on its next day",
+    view("open", "2026-06-08"),
+    "That task was already done, or moved to another day.",
+  ],
+])("completes nothing when Home is out of date and the task is %s", async (_, found, text) => {
+  const retry = vi.fn();
+  lists.value = { events: [], tasks: [task()], partial: false };
+  // Not said while the list is still being read: that may bring the task as it was shown.
+  fixture.tasks = { ...ready([found]), status: "loading" };
+  const today = () => (
+    <HomeToday items={[]} status="ready" partial={false} now={now} onRetry={retry} />
+  );
+  const page = render(today());
+  fireEvent.click(circle());
+  await act(async () => {});
+  expect(fixture.toastInfo).not.toHaveBeenCalled();
+  fixture.tasks = ready([found]);
+  page.rerender(today());
+  await waitFor(() => expect(fixture.toastInfo).toHaveBeenCalledWith(text));
+  expect(fixture.completeTask).not.toHaveBeenCalled();
+  expect(retry).toHaveBeenCalledOnce();
+  expect(circle().getAttribute("aria-checked")).toBe("false");
 });

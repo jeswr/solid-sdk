@@ -39,17 +39,27 @@ import {
   VolumeX,
 } from "lucide-react";
 import Link from "next/link";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import {
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type { MusicTrack } from "../lib/data/library";
 import { formatDuration } from "../lib/library";
 import { currentLineAt } from "../lib/lyrics";
 import { albumHref, artistHref } from "../lib/navigation";
 import { atQueueEnd } from "../lib/queue";
+import { songs } from "../lib/words";
 import type { SleepTimer } from "../playback/player";
+import { useMusic } from "../state/music-context";
 import { useElapsed, usePlayer, usePlayerFailure } from "../state/player-context";
 import { Artwork } from "./artwork";
 import { useDrawnAround } from "./drawn";
 import { Like } from "./like";
+import { useReorder } from "./reorder";
 
 const time = (seconds: number) => formatDuration(Math.floor(Math.max(0, seconds)));
 
@@ -94,6 +104,7 @@ export function PlayCollection({
   const here = usePlayingHere(tracks);
   const playable = tracks.filter((track) => track.contentUrl);
   const missing = total - playable.length;
+  const { snapshot } = useMusic();
   return (
     <div className="mus-collection-play">
       <Button
@@ -118,7 +129,9 @@ export function PlayCollection({
       {children}
       {missing > 0 && (
         <span className="mus-muted">
-          {missing === 1 ? "1 song has" : `${missing} songs have`} no audio file to play.
+          {snapshot?.offline
+            ? `${songs(missing)} not downloaded.`
+            : `${missing === 1 ? "1 song has" : `${missing} songs have`} no audio file to play.`}
         </span>
       )}
     </div>
@@ -268,9 +281,9 @@ function Volume() {
   return (
     <div className="mus-volume">
       <IconButton
-        label={player.muted ? "Unmute" : "Mute"}
+        label={silent ? "Unmute" : "Mute"}
         variant="ghost"
-        onClick={() => player.setMuted(!player.muted)}
+        onClick={() => player.setMuted(!silent)}
       >
         {silent ? (
           <VolumeX size={18} aria-hidden="true" />
@@ -345,10 +358,10 @@ function Sleep() {
 function QueueList() {
   const player = usePlayer();
   const { entries, currentId } = player.queue;
-  const dragged = useRef<string | undefined>(undefined);
+  /** Puts back what was just cleared. A message with Undo would be out of reach under this panel. */
+  const [undo, setUndo] = useState<() => void>();
   const list = useRef<HTMLOListElement>(null);
   const clear = useRef<HTMLButtonElement>(null);
-  const [over, setOver] = useState<number>();
   const [announcement, setAnnouncement] = useState("");
   const moving = useRef(false);
   useEffect(() => {
@@ -368,6 +381,10 @@ function QueueList() {
     setAnnouncement(`Moved song to position ${index + 1}`);
     focus(id);
   }
+  const { landing, start } = useReorder(list, (from, to) => {
+    const entry = entries[from];
+    if (entry) move(entry.id, to);
+  });
   const playing = entries.findIndex((entry) => entry.id === currentId);
   const { from, to, end, earlier } = useDrawnAround(entries.length, playing);
   const left = entries.slice(playing + 1).reduce((s, e) => s + (e.track.durationSeconds ?? 0), 0);
@@ -384,16 +401,38 @@ function QueueList() {
                 ? `${entries.length - playing - 1} next · ${formatDuration(left)}`
                 : "Last song"}
             </span>
-            <Button
-              ref={clear}
-              variant="ghost"
-              onClick={() => {
-                player.clear();
-                setAnnouncement("Queue cleared");
-              }}
-            >
-              Clear queue
-            </Button>
+            {entries.length > 1 ? (
+              <Button
+                ref={clear}
+                variant="ghost"
+                onClick={() => {
+                  const back = player.keepCurrent();
+                  setUndo(() => back);
+                  setAnnouncement("Queue cleared");
+                }}
+              >
+                Clear queue
+              </Button>
+            ) : (
+              <span>
+                {undo && (
+                  <Button
+                    variant="ghost"
+                    onClick={() => {
+                      undo();
+                      setUndo(undefined);
+                      setAnnouncement("Queue restored");
+                      focus(undefined);
+                    }}
+                  >
+                    Undo
+                  </Button>
+                )}
+                <Button ref={clear} variant="ghost" onClick={player.clear}>
+                  Close player
+                </Button>
+              </span>
+            )}
           </div>
           {from > 0 && (
             <Button variant="ghost" onClick={earlier}>
@@ -412,33 +451,15 @@ function QueueList() {
                   aria-setsize={entries.length}
                   aria-current={current ? "true" : undefined}
                   data-played={i < playing ? "" : undefined}
-                  data-over={over === i ? "" : undefined}
-                  onDragOver={(event) => {
-                    if (!dragged.current) return;
-                    event.preventDefault();
-                    setOver(i);
-                  }}
-                  onDrop={(event) => {
-                    event.preventDefault();
-                    if (dragged.current) move(dragged.current, i);
-                    dragged.current = undefined;
-                    setOver(undefined);
-                  }}
+                  data-row={i}
+                  data-over={landing?.index === i ? landing.side : undefined}
                 >
                   <IconButton
                     data-queue-handle={entry.id}
                     className="mus-handle"
                     label={`Reorder ${track.title}, position ${i + 1}`}
                     variant="ghost"
-                    draggable
-                    onDragStart={(event) => {
-                      dragged.current = entry.id;
-                      event.dataTransfer.setData("text/plain", entry.id);
-                    }}
-                    onDragEnd={() => {
-                      dragged.current = undefined;
-                      setOver(undefined);
-                    }}
+                    onPointerDown={(event) => start(event, i)}
                     onKeyDown={(event) => {
                       const to = i + (event.key === "ArrowUp" ? -1 : 1);
                       if (
@@ -674,7 +695,7 @@ function NowPlaying({ trigger }: { trigger: ReactNode }) {
 function PlayerMessage() {
   const player = usePlayer();
   const [slow, setSlow] = useState(false);
-  const { loading, error } = player.audio;
+  const { loading, error, arrived, reconnecting } = player.audio;
   // Most songs start at once; only a wait worth explaining is mentioned.
   useEffect(() => {
     if (!loading) return;
@@ -693,16 +714,54 @@ function PlayerMessage() {
         </Button>
       </p>
     );
+  if (reconnecting)
+    return (
+      <p className="mus-player-message" role="status">
+        No connection to your pod. Trying again…
+      </p>
+    );
   return loading && slow ? (
-    <p className="mus-player-message" role="status">
-      Loading song…
+    <p className="mus-player-message">
+      <span role="status">Loading song…</span>
+      {arrived ? <span aria-hidden="true"> {Math.round(arrived * 100)}%</span> : null}
     </p>
   ) : null;
+}
+
+/**
+ * The player takes room from the page when it appears, and again when it has something to say, such
+ * as that the song is loading. What was just pressed stays in view.
+ */
+function useKeepInView(shown: boolean, bar: RefObject<HTMLElement | null>) {
+  useLayoutEffect(() => {
+    const player = bar.current;
+    const content = player?.parentElement?.querySelector(".mus-content");
+    if (!shown || !player || !content) return;
+    let edge = content.getBoundingClientRect().bottom + player.offsetHeight;
+    const keep = () => {
+      const before = edge;
+      edge = content.getBoundingClientRect().bottom;
+      const pressed = content.contains(document.activeElement)
+        ? document.activeElement
+        : content.querySelector(".mus-row[data-state]");
+      if (!pressed) return;
+      const { top, bottom } = pressed.getBoundingClientRect();
+      // Only what the player has covered just now, not what was already out of sight.
+      if (bottom > edge && top < before) pressed.scrollIntoView?.({ block: "nearest" });
+    };
+    keep();
+    if (typeof ResizeObserver === "undefined") return;
+    const sizes = new ResizeObserver(keep);
+    sizes.observe(content);
+    return () => sizes.disconnect();
+  }, [shown, bar]);
 }
 
 export function MusicPlayer() {
   const player = usePlayer();
   const { current } = player;
+  const bar = useRef<HTMLElement>(null);
+  useKeepInView(Boolean(current), bar);
   const { failed, retry } = usePlayerFailure();
   return (
     <>
@@ -720,7 +779,7 @@ export function MusicPlayer() {
         {current && player.active ? `Now playing: ${current.title}, ${current.artist}` : ""}
       </p>
       {current ? (
-        <section className="mus-player" aria-label="Music player">
+        <section ref={bar} className="mus-player" aria-label="Music player">
           <div className="mus-player-identity">
             <NowPlaying
               trigger={

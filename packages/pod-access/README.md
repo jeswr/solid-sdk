@@ -327,9 +327,15 @@ access rules as WAC documents. On a server with WAC it changes nothing. Where th
 ACR (`Link: <x.acr>; rel="acl"`), the link becomes `x.acl` and that address answers with WAC:
 
 - **Reading** gives the resource's own rules together with what the pod's folders above pass on,
-  because ACP adds rules up. The ETag covers both, so an unchanged ETag means unchanged access.
+  because ACP adds rules up. The ETag covers both.
 - **Writing** needs an ETag the view has shown (or `If-None-Match: *`), answers 412 when the
   resource's rules or those of a folder above have changed since, and stores an ACR with the same meaning.
+- **Folder rules read a moment ago.** A reading may use what the folders above gave up to two seconds
+  before, because one action checks many resources in the same few folders. So a change made on another
+  device can show that much later, in the ETag too, and a check just before a content write can miss it:
+  check again after the write, as you must anyway, because access can change in between. Writing an access document always reads the folders again, and the
+  first reading after any write through the view does too. Pass `changes`, a counter of the writes
+  that go to the pod another way, to end it after those as well.
 - **Refusing.** What either model cannot say exactly is refused rather than approximated: ACP deny
   rules, client, issuer or credential conditions, WAC groups and origins, and removing access that a
   folder above gives. So are rules for a missing resource when nothing says where they belong. The
@@ -631,7 +637,9 @@ supplies the current actor/fetch and resets the cache on identity changes.
 is a thin browser-safe reader wrapper. `inbox(webId)` discovers the owner's inbox or returns
 null (including LWS profiles). `list(inboxUrl, { signal? })` returns `InboxNotification[]`,
 newest first with undated items last and URL ties deterministic. Items carry `url`, `type`
-and optional `actor`, `object`, `target`, `summary`, `content`, `name`, `published` (ISO string).
+and optional `actor`, `object`, `target`, `summary`, `content`, `name`, `published` (ISO string, the
+sender's claim) and `received` (when the inbox's server recorded it). `inboxNotificationDate(item)`
+is the date to order and show an item by: `received`, else `published`, never later than now.
 The parser requires an ActivityStreams property (including actor, object, summary, content,
 published or legacy name) or an ActivityStreams/LDN type. Unrelated self-describing RDF is
 skipped; unknown types with recognizable properties remain readable, including blank-node
@@ -643,8 +651,8 @@ and `truncated` reports whether the listing exceeded the byte or item ceiling, e
 individual fetched members could not be read.
 
 Reads use the delivery transport's HTTPS, redirect, byte and deadline guards. At most
-`maxItems` direct children (default 50, non-negative safe integer up to the exported `MAX_INBOX_ITEMS` of 500) are fetched in listing
-order, with concurrency at most six. Foreign, outside-container, nested, query/fragment and
+`maxItems` direct children (default 50, non-negative safe integer up to the exported `MAX_INBOX_ITEMS` of 500) are fetched in listing order,
+or with `newestFirst: true` newest first by the listing's own dates, with concurrency at most six. Foreign, outside-container, nested, query/fragment and
 encoded-slash members are never dereferenced; unreadable members are skipped. Container
 404 or RDF parse failures return `[]`; 401/403 and other container failures reject. Abort rejects
 with `AbortError` and stops new work. `onTruncated(listed, read)` is called once per `list` or
@@ -674,6 +682,18 @@ if (inbox) {
   }
 }
 ```
+
+`findOld({ isRead, now?, signal? })` and `clear(urls, { signal? })` delete old news. `findOld` reads only the
+children `isRead` accepts and returns the assignments and mentions, worded as this suite sends them,
+whose date is over `OLD_NOTIFICATION_DAYS` (90) ago. Everything else is never returned: access
+requests, invitations, shares and answers in any app's words, anything with a message (`content`),
+and unknown or undated items. A new kind of notice stays until `isNews` recognises it. `clear` reads
+each one again, keeps it if it now names a policy, a request, an `Offer` or a second activity, and
+deletes the version it read (`If-Match`); it returns `{ cleared, kept }`. Give `isRead` the owner's own record, never a
+sidecar: a sender can create those. Deleting can't be undone, so ask first.
+
+`shareDetails(item)` gives the `role` (and the quoted `name`) of a share notice in either form the
+suite sends, or undefined; `notificationKind` uses it.
 
 Read state is advisory: a listed, exactly named same-container `<notification>.read.ttl`
 sidecar marks its notification read, whatever the sidecar contains. Contents are not fetched;
@@ -1449,12 +1469,13 @@ can't be read as a request (readable requests go through `decide()`). The denial
 record in the sealed `settings/access-records/` folder, named from the records key and the member
 URL; the member is not changed, nobody is notified, and repeating the call returns the same
 `{ status: "denied", recordUrl }`. A listing that can't check the records keeps the item listed.
+Where the storage can't keep a private record it rejects, and `recordsRefused(error)` is true. It
+never deletes: the item can be an invitation or a message. The suite then hides it on the device.
 
 Requester side: `request(req, options)` (see **Sending a request** below) is the one sender. With
 a session `fetch` it reads storage discovery on the first target's origin and uses the session
 only inside the targets' described storage root; everything else goes through `publicFetch` or
-is refused with `no-inbox`. Known limit: `decide()` resolves data types through the owner's Type
-Index, so a single-resource request is listed and can be denied but not yet approved.
+is refused with `no-inbox`.
 
 ```ts
 import { listRequests, previewDecision, decide, accessModel } from "@jeswr/pod-access/requests-solid";
@@ -1474,14 +1495,63 @@ if (request) {
   const result = await decide(request, decision, { ...options, expected: preview });
   // result.status, grantUrl, receiptUrl, notified, expiryEnforced, choices
 }
-// Deny: await decide(request, { approve: false }, options).
+// Deny: await deny(request, options). It returns { status: "denied", receiptUrl?, notified }.
 // Detect: await accessModel({ fetch: authenticatedFetch, storage, target? }).
 ```
 
-`listRequests({ fetch, webId, storage, inbox?, profile?, publicFetch?, signal? })` discovers
+**Requests for one file or folder.** A request that declares no `accm:dataClass` and whose target
+lies inside the owner's `storage` asks for exactly that resource. It is listed under `resources`
+(and in `dataTypes`, with its own `modesByType`), resolves to itself and never through the Type
+Index, and every rule below applies to it unchanged. A request that declares any class keeps the
+class meaning: a resource named beside the class is shown, never granted. Beyond the refusals for
+every approval, such a request can never share a place that says who the owner is or who may open
+their things, anything in one, or a folder that holds one: the WebID document, the inbox holding the
+request, whatever the profile and its preferences file link to (`ldp:inbox`, Type Indexes,
+preferences, `rdfs:seeAlso`), and the suite's own `groups/`, `profile/`, `inbox/`, `inbox-<id>/`,
+`agent/`, `private/pkg/`, `wallet/`, `access-manager/`, `integrations/connections.json` and folders
+that start with a dot. A target that no longer exists
+(404 or 410) is refused with `RequestTargetMissingError` (`target` names it), in the preview and
+again before anything is written. A folder's role covers everything inside it, now and later: say so
+to the owner (`target.url` ends in `/`). A grant is for an address, so whatever the owner later keeps
+at that address is what the requester reads. Show the owner the file's name as *they* store it, never
+text from the request.
+
+**Never editable from a request.** Whatever is asked for, by address or as a kind of data, and
+whatever an app adds to it, an approval refuses to give Editor on a document that controls access or
+identity, wherever it is kept (`RequestControlDocumentError`): a group of people (`vcard:Group`,
+`foaf:Group`, or an untyped subject with `vcard:hasMember`), a Type Index, a profile, access rules, or
+RDF that doesn't parse. For a folder every document inside is looked at, up to 500 files and folders;
+more is refused. The people a tracker assigns tasks to (`wf:assigneeGroup`) and things with a type of
+their own, such as chat rooms, are not groups here. This is checked when the owner approves. An editor
+of a folder can still add such a document later, so never point `acl:agentGroup` at a folder that
+others can edit.
+
+**Mixed requests.** A request that declares no class and names both a resource in the storage and
+something else (`isMixedRequest`) is listed with everything it names and never approved
+(`MixedRequestError`), only denied.
+
+**Denying where nothing can be approved.** `deny(request, options)` is `decide()` with
+`approve: false`, except where the storage can keep no private record of a decision, so that no
+approval works either: an access model this can't write, rules above the storage that its owner can't
+read (a server whose root all its people share), or a records folder open to others. There it deletes
+the request (`If-Match`) and tells the requester; the result has no `receiptUrl`. A server that is
+only failing (5xx, 429) keeps the request. A request that says approving had started is deleted only
+when there is no records folder at all.
+
+An app may need more than the file itself to open it (a document's folder, a note's pictures).
+`options.companions(resource, role)` returns those as `{ url, role }[]`, from the owner's own code.
+Each passes the same checks as the resource, never gets a wider role than it, is listed in the
+preview and pinned with it, and is written to the grant and receipt, so revoking covers it. Ones that
+no longer exist are left out, and at most 100 targets are shared. It is not called when a recorded
+approval is resumed. `options.resourceName`, the owner's own name for the file, is sent to the
+requester with an approval and never with a denial.
+
+`listRequests({ fetch, webId, storage, inbox?, profile?, publicFetch?, signal?, onTruncated? })` discovers
 `ldp:inbox` unless supplied. A WebID profile inside `storage` is read with `fetch`; one hosted
-elsewhere is read only through `publicFetch` (never the session), and is skipped without it. It visits at most 100 inbox members and reads at most 256 KiB per RDF document,
-including streamed responses. Results can be incomplete at these caps. A malformed, oversized,
+elsewhere is read only through `publicFetch` (never the session), and is skipped without it. It reads the newest 100 inbox members, by the `dct:modified` dates
+in the inbox's listing (the server's order where it gives none), and at most 256 KiB per document (4 MiB
+for the listing), including streamed responses. When there are more, `onTruncated(listed, read)` says
+so: tell the owner. A malformed, oversized,
 missing, or non-request member becomes `{ id, status: "unreadable" }`; containers and ACLs are skipped.
 Other statuses are `pending`, `approving`, `approved`, and `denied`. Entries carry `requester`,
 notification-local `requesterName?`, `purpose?` (IRI or label), `message?` (the requester's
@@ -1503,8 +1573,8 @@ In mixed offers only declared classes enter `dataTypes`. Use `modesByTarget` to 
 the individual rules, `modesByType` for class permissions and `previewDecision` for the
 actual resolved grants. A Write rule
 on an explicit document cannot elevate a class with only Read. A class with no rule of
-its own receives no modes. Approving only such classes fails before any write. No listed
-URL is granted directly. The mixed-offer fix changes the decision key for in-flight
+its own receives no modes. Approving only such classes fails before any write. No URL listed
+beside a class is granted. The mixed-offer fix changes the decision key for in-flight
 approvals where a resource permission previously widened a declared class. Those
 approvals cannot resume under the narrower key. Existing grants are unchanged.
 
@@ -1518,7 +1588,8 @@ rejects unless the records folder is owner-only as `decide()` requires. It retur
 `{ findings, truncated }`, one `ApprovalAuditFinding` per approving or approved decision
 record (at most `MAX_AUDIT_RECORDS`, 300; `truncated` when there are more). Each record is
 matched to its request by recomputing the record's address under the old and the current
-projection, so `legacy: true` means it was pinned under the old rule. Each target reports
+projection (a record stamped with its projection, below, is instead checked from what it says it was
+asked, whatever became of the request since), so `legacy: true` means it was pinned under the old rule. Each target reports
 `grantedRole`, the `allowedRole` its classes' own rules give (null for none), the
 `excessModes`, the requester's `currentModes` from the roles layer, and `status`:
 `widened` (excess still held, or current access unreadable), `narrowed` (excess no longer
@@ -1528,7 +1599,7 @@ verified, unrevoked, completed (`approved`, not `approving`) approval for the sa
 on that URL (null: none needed); it does not consider shares made outside access requests,
 and still counts an approval whose access the owner removed outside History. A record that does not validate,
 whose request is gone, unreadable or changed, or a legacy record without per-target class
-provenance is `unverifiable` with a `reason`: all its granted modes count as excess. Records
+provenance is `unverifiable` with a `reason`: all its granted modes count as excess. Unstamped records
 keep the granted modes, their classes and the decision time, but not what each class asked (nor
 which projection produced it), so the old-or-current match and `allowedRole` rest on the request
 as it reads at audit time. The audit therefore trusts a request only while nobody but the owner
@@ -1651,7 +1722,8 @@ IP literals, single-label names, trailing dots, empty labels and local-name host
 only the URL: a public name can still resolve to a private address. On a server (Node), pass a DNS-checking fetch
 such as `createGuardedFetch()` from `@jeswr/guarded-fetch` as `publicFetch`; in a browser, where
 names cannot be resolved, the URL check is the only guard. Failures and a missing `publicFetch`
-return `notified: false` without rollback.
+return `notified: false` without rollback. The activity carries `as:published`, and `as:target` when the
+request was for one resource, since the requester can't read their request back.
 
 Grant records, consent receipts and each approval's pinned decision live in
 `<storage>settings/access-records/`. Before writing there, `decide` creates the folder with an
@@ -1692,6 +1764,11 @@ and never reuses the old decision. A pinned decision must name this requester, s
 its request maps to, and pass the same target checks as a new one. After 32 decisions at one
 request URL, `decide` refuses that URL.
 
+An approval's pinned snapshot is stamped with `projection` (`PROJECTION_VERSION`, the rule that read
+the request) and `asked` (the modes read per type). A stamp from an unknown rule, or modes that differ
+from the request's, make the record invalid. Records from before the stamp have neither and are read
+as before.
+
 One limit follows from the request status being requester-authored. If a new notification at a
 reused URL, asking for the same thing as an earlier approved one, itself claims `approved`, it
 matches the earlier `approved` record: `decide` returns that earlier grant and grants nothing new.
@@ -1720,7 +1797,15 @@ purpose and `requesterName` are capped at `MAX_PURPOSE_LENGTH` (500), `message` 
 `MAX_REQUEST_TARGETS` (100) classes plus targets. Everything, including a given `inbox`, is
 validated before any I/O. The inbox is `inbox`, else the single NamedNode `ldp:inbox` of the
 owner's profile (`owner`, else the targets' storage description's `solid:owner`), and must be a
-container without query or fragment. Transport: the session `fetch` (optional) reads storage
+container without query or fragment. Community Solid Server names no owner, and links no storage from
+a refusal: then `<root>profile/card#me` is read through `publicFetch` only, and is believed only when
+that profile itself names exactly that root as its `pim:storage`. The root is never assumed: it is the
+nearest folder above the first target, at most three deep, that the server types `pim:Storage` to
+anybody. Each folder on the way, and `<root>profile/`, must be shown not to be another storage, by
+being readable without that type or, when hidden, by having no `.well-known/solid` description on a
+server whose root has one. On a host that people share by path, somebody can be called "profile", so
+anything unclear is refused with `no-inbox`: ask the person to contact the owner themselves. Its inbox is reached without the
+session. Transport: the session `fetch` (optional) reads storage
 discovery only on the first target's origin, and reads the profile and POSTs only inside the
 targets' storage root as its storage description establishes it (an ancestor advertising
 `rel="type"` pim:Storage within the description walk, never an assumed origin root; every target

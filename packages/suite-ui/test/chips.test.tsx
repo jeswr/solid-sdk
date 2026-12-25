@@ -11,6 +11,7 @@ import {
   ChipEditorTools,
   ChipPicker,
   ChipPickerAnchor,
+  type ChipSearch,
   ChipText,
   ChipTextarea,
 } from "../src/chips.js";
@@ -156,6 +157,25 @@ describe("Chip in an editor", () => {
       Object.values(kinds),
     );
   });
+  it("keeps its card until focus has reached the next control, so a dialog does not take it back", async () => {
+    render(
+      <>
+        <Chip reference={bob} href="/contacts" />
+        <button type="button">Next</button>
+      </>,
+    );
+    act(() => screen.getByRole("link", { name: "Bob" }).focus());
+    const card = await screen.findByRole("link", { name: "Open Bob" });
+    let shownOnArrival: boolean | undefined;
+    const next = screen.getByRole("button", { name: "Next" });
+    next.addEventListener("focus", () => {
+      shownOnArrival = card.isConnected;
+    });
+    act(() => next.focus());
+    expect(shownOnArrival).toBe(true);
+    await waitFor(() => expect(card.isConnected).toBe(false));
+    expect(document.activeElement).toBe(next);
+  });
   it("names the kind and leaves out an owner that isn't known", async () => {
     render(<Chip reference={event} />);
     fireEvent.focus(screen.getByRole("link", { name: "Launch" }));
@@ -215,6 +235,29 @@ describe("ChipPicker", () => {
     await waitFor(() => expect(pending).toHaveLength(3));
     await act(async () => pending[2]?.reject());
     expect(screen.getByText("Couldn't search. Try again.")).toBeTruthy();
+  });
+  it("shows what is found while the search goes on, and keeps the chosen item chosen", async () => {
+    let found: ((refs: ChipRef[]) => void) | undefined;
+    let finish: (refs: ChipRef[]) => void = () => {};
+    const search: ChipSearch = (_query, _signal, early) => {
+      found = early;
+      return new Promise((resolve) => {
+        finish = resolve;
+      });
+    };
+    const choose = vi.fn();
+    render(<ChipPicker search={search} onChoose={choose} onClose={vi.fn()} />);
+    await waitFor(() => expect(found).toBeDefined());
+    act(() => found?.([]));
+    // Nothing yet is not "No matches".
+    expect(screen.getByText("Searching…")).toBeTruthy();
+    act(() => found?.([bob]));
+    expect(screen.getByRole("option", { name: "Bob (person)" })).toBeTruthy();
+    expect(screen.getByText("Searching…")).toBeTruthy();
+    await act(async () => finish([file, bob]));
+    expect(screen.queryByText("Searching…")).toBeNull();
+    fireEvent.keyDown(screen.getByRole("combobox"), { key: "Enter" });
+    expect(choose).toHaveBeenCalledWith(bob);
   });
   it("stays inside the dialog whose text asked for it", () => {
     render(

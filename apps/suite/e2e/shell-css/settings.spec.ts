@@ -67,9 +67,9 @@ test("scenario 11: the storage capability table matches SUITE_TEST_CAPS", async 
     const row = table.getByRole("row").filter({
       has: page.getByRole("rowheader", { name: label, exact: true }),
     });
-    // Link sharing works without a server's help, so it is on unless it was turned off.
-    const works = caps[key] ?? key === "publicLinks";
-    await expect(row.getByRole("cell")).toHaveText(works === true ? "Yes" : "No");
+    // Access requests and link sharing work without a server's help, so they are on unless turned off.
+    const works = caps[key] ?? ["accessRequests", "publicLinks"].includes(key);
+    await expect(row.getByRole("cell")).toHaveText(works ? "Yes" : "No");
   }
   await accessible(page);
 });

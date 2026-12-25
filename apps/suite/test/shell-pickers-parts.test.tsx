@@ -136,6 +136,28 @@ it("lists a folder by name, with other apps' documents only for a caller that wa
   expect(linkOf(unknown)).toEqual({ url: `${ROOT}drive/x`, title: "x", kind: "file" });
 });
 
+it("shows a shortcut as the document it stands for", () => {
+  const shortcut = (name: string, target?: string): DriveItem => ({
+    url: `${ROOT}drive/${name}.shortcut.ttl`,
+    name,
+    kind: "file",
+    ...(target ? { target: `${ROOT}${target}` } : {}),
+    ...(target ? { app: target.startsWith("sheets") ? "sheets" : "docs" } : {}),
+  });
+  const items = [
+    shortcut("Plan", "docs/plan.ttl"),
+    shortcut("Plan again", "docs/plan.ttl"),
+    shortcut("Budget", "sheets/budget/"),
+    // Not known yet.
+    shortcut("later"),
+  ];
+  expect(folderView(items, ROOT, true).files.map(({ choice }) => linkOf(choice))).toEqual([
+    { url: `${ROOT}sheets/budget/`, title: "Budget", kind: "document", app: "sheets" },
+    { url: `${ROOT}docs/plan.ttl`, title: "Plan", kind: "document", app: "docs" },
+  ]);
+  expect(folderView(items, ROOT, false)).toEqual({ folders: [], files: [] });
+});
+
 it("puts the newest first, and documents without a date last", async () => {
   const item = (path: string, modified?: Date): DriveItem => ({
     url: `${ROOT}${path}`,
@@ -277,17 +299,27 @@ it("moves the other way round in a language read from the right", () => {
   expect(focused()).toBe("a");
 });
 
-it("falls back to this device when the picker itself can't be fetched", async () => {
+it("offers this device with a new press when the picker itself can't be fetched", async () => {
   dialog.load = () => {
     throw new Error("Loading chunk failed");
   };
   render(<PickerHost session={{} as PodSession} />);
   const onDevice = vi.fn();
   act(() => void openPicker({ give: "files", onDevice, onPick() {} }));
-  await waitFor(() => expect(onDevice).toHaveBeenCalledOnce());
-  // A caller that wants links has no such way out, and nothing is left behind.
-  act(() => void openPicker({ give: "links", onPick() {} }));
-  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  // By itself it would come too late after the press for the browser to allow it.
+  const device = await screen.findByRole("button", { name: "This device" });
+  expect(screen.getByText("Couldn't open Drive.")).toBeTruthy();
+  expect(onDevice).not.toHaveBeenCalled();
+  fireEvent.click(device);
+  expect(onDevice).toHaveBeenCalledOnce();
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  // A caller that wants links has no such way out, but can try again.
+  act(() => void openPicker({ give: "links", multiple: true, onPick() {} }));
+  await screen.findByRole("dialog", { name: "Add files" });
+  expect(screen.queryByRole("button", { name: "This device" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   // Nor does it answer for a page that has gone.
   act(() => void openPicker({ give: "files", onDevice, onPick() {} }));
   cleanup();

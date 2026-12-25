@@ -363,6 +363,12 @@ export const fr = {
       unavailable: "La connexion n'est pas disponible ici. Veuillez réessayer.",
       "issuer-not-authorized":
         "Ce compte ne fait pas confiance à ce fournisseur. Essayez votre propre fournisseur ou votre WebID.",
+      "provider-unconfirmed":
+        "Ce fournisseur n'a pas confirmé que la connexion venait de lui, nous l'avons donc arrêtée. Choisissez un autre fournisseur ou demandez à celui-ci de mettre à jour son logiciel.",
+      "provider-mismatch":
+        "Un autre fournisseur a répondu à cette connexion, nous l'avons donc arrêtée. Vérifiez l'adresse de votre fournisseur, puis réessayez.",
+      "provider-unsupported":
+        "Ce fournisseur ne prend pas en charge la connexion protégée dont cette application a besoin. Choisissez un autre fournisseur.",
       "ambiguous-issuer":
         "Votre WebID indique plusieurs fournisseurs. Saisissez l'adresse de votre fournisseur pour continuer.",
       cancelled: "La connexion a été annulée.",

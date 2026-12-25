@@ -10,6 +10,7 @@ import { accmTerm } from "./canonical-vocab.js";
 import {
   agentUrl,
   httpUrl,
+  MAX_LISTING_BYTES,
   MAX_MEMBERS,
   publicTransport,
   read,
@@ -18,6 +19,7 @@ import {
   transport,
 } from "./http.js";
 import { values } from "./rdf.js";
+import { requestedResources } from "./resources.js";
 import { ACCM, DCT, DPV, FOAF, LDP, ODRL, RDF } from "./vocab.js";
 
 export type RequestMode = "read" | "write" | "append";
@@ -39,6 +41,12 @@ export type AccessRequestEntry =
       declaredDataTypes?: string[];
       /** Original ODRL targets other than declared classes. Never resolved by listing. */
       targets?: string[];
+      /**
+       * The files and folders this request asks for exactly: data types that are inside the owner's
+       * storage, when no class is declared. Approving one shares that resource, never what a Type
+       * Index says. Present only on listings, and only when there is one.
+       */
+      resources?: string[];
       /** Recognised modes per original ODRL target, including class IRIs, before projection. */
       modesByTarget?: Record<string, RequestMode[]>;
       /** All requested modes, including those on explicit resources. */
@@ -56,6 +64,9 @@ export type AccessRequestEntry =
       recorded?: RecordedChoices;
     };
 
+/** A readable request, as decide() projects it. */
+export type RequestEntry = Exclude<AccessRequestEntry, { status: "unreadable" }>;
+
 export interface ListRequestsOptions {
   fetch: typeof fetch;
   webId: string;
@@ -69,6 +80,10 @@ export interface ListRequestsOptions {
    */
   publicFetch?: typeof fetch;
   signal?: AbortSignal;
+  /** How many of the newest items to read, each a request of its own. MAX_MEMBERS when absent. */
+  limit?: number;
+  /** Called when the inbox holds more than was read: the newest `read` of `listed` items. */
+  onTruncated?: (listed: number, read: number) => void;
 }
 
 const ACTIONS: Readonly<Record<string, RequestMode>> = Object.freeze({
@@ -237,8 +252,8 @@ export function project(id: string, dataset: DatasetCore, etag: string | null): 
   }
 }
 
-/** Anchor membership to the requested container; hostile sibling subjects carry no authority. */
-export function members(dataset: DatasetCore, container: string): string[] {
+/** Every child a listing names; hostile sibling subjects carry no authority. */
+export function childrenOf(dataset: DatasetCore, container: string): string[] {
   const node = new Container(container, dataset, DataFactory);
   const out: string[] = [];
   // The upstream all-or-nothing getter can throw on a malformed sibling: filter each term first.
@@ -248,9 +263,23 @@ export function members(dataset: DatasetCore, container: string): string[] {
   )) {
     if (q.object.termType !== "NamedNode") continue;
     out.push(q.object.value);
-    if (out.length >= MAX_MEMBERS) break;
   }
   return [...new Set(out)];
+}
+
+/** At most MAX_MEMBERS children, in the server's order: callers refuse a listing that reaches it. */
+export function members(dataset: DatasetCore, container: string): string[] {
+  return childrenOf(dataset, container).slice(0, MAX_MEMBERS);
+}
+
+/** Newest first by the dates the listing itself gives, then what it doesn't date, in its order. */
+function newestFirst(dataset: DatasetCore, urls: readonly string[]): string[] {
+  const dated = urls.map((url) => {
+    const time = Date.parse(values(dataset, url, DCT.modified)[0] ?? "");
+    return { url, time: Number.isNaN(time) ? Number.NEGATIVE_INFINITY : time };
+  });
+  // Two without dates give NaN: like equal dates, they keep the listing's order.
+  return dated.sort((a, b) => b.time - a.time || 0).map(({ url }) => url);
 }
 
 /** The owner's storage-scoped ldp:inbox (supplied, or from the profile), if there is one. */
@@ -275,25 +304,33 @@ export function isListedMember(member: string): boolean {
   return !member.endsWith("/") && !member.endsWith(".acl");
 }
 
-/** Discover ldp:inbox and list at most MAX_MEMBERS, each bounded to MAX_NOTIFICATION_BYTES. */
+/** Discover ldp:inbox and list its newest `limit`, each bounded to MAX_NOTIFICATION_BYTES. */
 export async function listInbox(options: ListRequestsOptions): Promise<AccessRequestEntry[]> {
   const fetchFn = transport(options.fetch, options.signal);
   const inbox = await discoverInbox(options, fetchFn);
   if (inbox === undefined) return [];
-  const listing = await read(inbox, fetchFn);
+  const listing = await read(inbox, transport(options.fetch, options.signal, MAX_LISTING_BYTES));
   if (!listing) return [];
+  const all = childrenOf(listing.dataset, inbox).filter(isListedMember);
+  const newest = newestFirst(listing.dataset, all).slice(
+    0,
+    Math.max(1, options.limit ?? MAX_MEMBERS),
+  );
+  if (newest.length < all.length) options.onTruncated?.(all.length, newest.length);
   const out: AccessRequestEntry[] = [];
-  for (const member of members(listing.dataset, inbox)) {
+  for (const member of newest) {
     options.signal?.throwIfAborted();
-    if (!isListedMember(member)) continue;
     try {
       const id = scoped(options.storage, member);
       const notification = await read(id, fetchFn);
-      out.push(
-        notification
-          ? project(id, notification.dataset, notification.etag).entry
-          : { id, status: "unreadable" },
-      );
+      const entry: AccessRequestEntry = notification
+        ? project(id, notification.dataset, notification.etag).entry
+        : { id, status: "unreadable" };
+      if (entry.status !== "unreadable") {
+        const resources = requestedResources(entry, options.storage);
+        if (resources.length > 0) entry.resources = resources;
+      }
+      out.push(entry);
     } catch {
       options.signal?.throwIfAborted();
       out.push({ id: member, status: "unreadable" });

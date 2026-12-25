@@ -4,6 +4,7 @@ import { validateImage, validLink } from "../../../docs/lib/editor/logic";
 import type { NoteColour } from "../model/prefs";
 import type { NoteChanges } from "../model/store";
 import { captureTitle, escapeHtml, taskListHtml } from "../ui/capture";
+import { findKeepPicture } from "./archive";
 import { parseKeepBatch } from "./parse";
 import {
   type KeepColour,
@@ -47,6 +48,9 @@ export interface KeepImportItem {
   readonly fileName: string;
   readonly images?: readonly Blob[];
   readonly input: Required<Pick<NoteChanges, "title" | "body" | "labels">>;
+  /** When Keep says the note was made and last changed. */
+  readonly created?: string | undefined;
+  readonly updated?: string | undefined;
   readonly pinned: boolean;
   readonly colour: NoteColour;
   readonly archived: boolean;
@@ -122,6 +126,8 @@ export function keepDraftToNote(
       body: keepBodyHtml(draft, extraText),
       labels: [...new Set(draft.labels.map((label) => label.trim()).filter(Boolean))],
     },
+    created: draft.created,
+    updated: draft.updated,
     pinned: draft.pinned,
     colour: COLOURS[draft.colour],
     archived: draft.archived,
@@ -188,10 +194,10 @@ export function planKeepImport(
         .split("/")
         .filter((part) => part !== ".")
         .join("/");
-      const file = media.get(path);
+      const file = findKeepPicture(media, path);
       attachmentKeys.push([path, file?.size ?? null]);
-      if (!file || (file.type && file.type !== attachment.mimetype)) return [];
-      const blob = new Blob([file], { type: attachment.mimetype });
+      if (!file || (file.type && !file.type.startsWith("image/"))) return [];
+      const blob = new Blob([file], { type: file.type || attachment.mimetype });
       return validateImage(blob) ? [] : [blob];
     });
     if (images.length) Object.assign(item, { images });

@@ -17,7 +17,9 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("../src/apps/home/components/home-app", () => ({ useHomeSession: () => mocks.session }));
 vi.mock("../src/shell/groups/client", () => ({
-  groupDirectory: async () => ({ list: mocks.groups }),
+  groupDirectory: async () => ({
+    listing: async () => ({ groups: await mocks.groups(), unreadable: [] }),
+  }),
 }));
 vi.mock("@jeswr/suite-ui", () => ({
   toast: { success: mocks.success, error: mocks.error, info: mocks.info },
@@ -315,6 +317,50 @@ it("checks the rest of a large pod on request, and as far again on later checks"
   for (const [options] of mocks.load.mock.calls.slice(1)) {
     expect(options.maxDepth).toBeGreaterThan(first.maxDepth);
     expect(options.maxRequests).toBeGreaterThan(1024);
+  }
+});
+
+it("lets a check of the whole pod that nobody asked for finish, however much changes meanwhile", async () => {
+  mocks.load.mockResolvedValue({ ...snapshot, truncated: true });
+  await mount(h(Probe));
+  const pending = deferred<PermissionsSnapshot>();
+  mocks.load.mockReturnValueOnce(pending.promise);
+  vi.useFakeTimers();
+  await act(() => {
+    void binding.checkRest(true);
+  });
+  const { signal, maxDepth } = mocks.load.mock.lastCall?.[0] ?? {};
+  const change = async () => {
+    for (const listener of listeners) listener(`${ROOT}drive/file`);
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+  };
+  for (let i = 0; i < 3; i++) await change();
+  expect(mocks.load).toHaveBeenCalledTimes(2);
+  expect(signal.aborted).toBe(false);
+  mocks.load.mockResolvedValue(snapshot);
+  await act(async () => pending.resolve(snapshot));
+  expect(binding).toMatchObject({ checking: false, truncated: false, thorough: true });
+  // What changed is checked once, after a pause, and as far.
+  await act(() => vi.advanceTimersByTimeAsync(20_000));
+  await change();
+  expect(mocks.load).toHaveBeenCalledTimes(2);
+  await act(() => vi.advanceTimersByTimeAsync(30_000));
+  expect(mocks.load).toHaveBeenCalledTimes(3);
+  expect(mocks.load.mock.lastCall?.[0].maxDepth).toBe(maxDepth);
+  // On a connection that asks for little, it goes that far only when the person asks.
+  Object.defineProperty(navigator, "connection", {
+    value: { saveData: true },
+    configurable: true,
+  });
+  try {
+    await act(() => binding.refresh());
+    expect(mocks.load.mock.lastCall?.[0].maxDepth).toBeLessThan(maxDepth);
+    expect(binding.thorough).toBe(false);
+    await act(() => binding.checkRest());
+    await act(() => binding.refresh());
+    expect(mocks.load.mock.lastCall?.[0].maxDepth).toBe(maxDepth);
+  } finally {
+    Reflect.deleteProperty(navigator, "connection");
   }
 });
 

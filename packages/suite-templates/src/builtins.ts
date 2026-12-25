@@ -4,7 +4,8 @@ export const TEMPLATE_APPS = ["docs", "sheets", "notes", "tasks"] as const;
 export type TemplateApp = (typeof TEMPLATE_APPS)[number];
 export type TemplateContent =
   | { format: "markdown"; markdown: string }
-  | { format: "grid"; rows: readonly (readonly string[])[] }
+  /** Sheets makes the workbook itself, from the template's id, so its dates start from today. */
+  | { format: "workbook" }
   | { format: "tasks"; sections: readonly { name: string; titles: readonly string[] }[] };
 export interface BuiltinTemplate {
   id: string;
@@ -48,16 +49,22 @@ function markdown(
     content: { format: "markdown", markdown: body },
   };
 }
-function grid(id: string, name: string, category: string, rows: string[][]): BuiltinTemplate {
+function workbook(
+  id: string,
+  name: string,
+  category: string,
+  description: string,
+  rows: string[][],
+): BuiltinTemplate {
   return {
     id,
     name,
     app: "sheets",
     category,
-    description: `Organise your ${name.toLowerCase()}.`,
+    description,
     previewText: rows.map((row) => row.join(" · ")).join("\n"),
     source: "builtin",
-    content: { format: "grid", rows },
+    content: { format: "workbook" },
   };
 }
 function tasks(
@@ -111,25 +118,65 @@ export const BUILTIN_TEMPLATES: readonly BuiltinTemplate[] = [
     "Your experience, education and skills.",
     "# Your name\n\nEmail and phone\n\n## Experience\n\n### Role and organisation\n\n- Describe an achievement\n\n## Education\n\nQualification and institution\n\n## Skills\n\n- Add a skill\n",
   ),
-  grid("sheets-budget", "Budget", "Personal", [
-    ["Category", "Planned", "Actual"],
-    ["Income", "3000", "3000"],
-    ["Housing", "1000", "950"],
-    ["Food", "400", "350"],
-    ["Transport", "200", "180"],
-  ]),
-  grid("sheets-weekly-schedule", "Weekly schedule", "Planning", [
-    ["Time", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday"],
-    ["09:00", "Planning", "", "", "", ""],
-    ["12:00", "Lunch", "Lunch", "Lunch", "Lunch", "Lunch"],
-    ["15:00", "", "", "", "", "Review"],
-  ]),
-  grid("sheets-invoice", "Invoice", "Work", [
-    ["Invoice", "001", "", ""],
-    ["Item", "Quantity", "Unit price", "Amount"],
-    ["Service", "1", "100", "100"],
-    ["Total", "", "", "100"],
-  ]),
+  workbook(
+    "sheets-budget",
+    "Monthly budget",
+    "Personal",
+    "What comes in, what goes out and what is left over.",
+    [
+      ["Left over", "825.00", "886.00"],
+      ["Category", "Type", "Planned", "Actual"],
+      ["Salary", "Income", "2,800.00", "2,800.00"],
+      ["Housing", "Expense", "950.00", "950.00"],
+      ["Food", "Expense", "320.00", "285.00"],
+    ],
+  ),
+  workbook(
+    "sheets-todo",
+    "To-do list",
+    "Personal",
+    "Tasks with a status, a priority and a due date.",
+    [
+      ["Task", "Status", "Priority"],
+      ["Book the dentist", "Done", "High"],
+      ["Renew the insurance", "Doing", "High"],
+      ["Sort the photos", "To do", "Low"],
+    ],
+  ),
+  workbook(
+    "sheets-invoice",
+    "Invoice",
+    "Work",
+    "A bill that works out its amounts, tax and total.",
+    [
+      ["Item", "Quantity", "Unit price", "Amount"],
+      ["Service, by the hour", "8", "45.00", "360.00"],
+      ["Materials", "1", "120.00", "120.00"],
+      ["Total", "576.00"],
+    ],
+  ),
+  workbook(
+    "sheets-weekly-schedule",
+    "Weekly schedule",
+    "Planning",
+    "The hours of one week, from the day you choose.",
+    [
+      ["Time", "Monday", "Tuesday", "Wednesday"],
+      ["12:00", "Lunch", "Lunch", "Lunch"],
+    ],
+  ),
+  workbook(
+    "sheets-project-tracker",
+    "Project tracker",
+    "Planning",
+    "Who does what, by when, and how far along it is.",
+    [
+      ["Task", "Status", "Progress"],
+      ["Agree what to do", "Done", "100%"],
+      ["First draft", "In progress", "60%"],
+      ["Ask for comments", "Not started", "0%"],
+    ],
+  ),
   markdown(
     "notes",
     "notes-checklist",

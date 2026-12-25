@@ -247,7 +247,12 @@ export async function readPodItems(
   ]);
   const items = await podItems(
     documents,
-    { storageUrl: storage.root, webId: session.webId, name: session.displayName },
+    {
+      storageUrl: storage.root,
+      webId: session.webId,
+      name: session.displayName,
+      ...(inboxes.profile ? { profile: inboxes.profile } : {}),
+    },
     { registered, now, timeZone: timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone },
   );
   signal.throwIfAborted();

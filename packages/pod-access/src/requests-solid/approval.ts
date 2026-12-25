@@ -10,7 +10,6 @@ import { policyToRdf } from "@jeswr/solid-odrl";
 import { termsEqual } from "@jeswr/suite-vocab";
 import type { DatasetCore } from "@rdfjs/types";
 import { Store } from "n3";
-import { isGrantableTarget } from "../roles/targets.js";
 import {
   accessModel,
   applyGrant,
@@ -21,7 +20,13 @@ import {
   roleFor,
   UnsupportedAccessModelError,
 } from "./acl.js";
-import { ApprovalRevokedError, DecisionPreviewConflictError } from "./errors.js";
+import { assertEditable, linkedControls } from "./controls.js";
+import {
+  ApprovalRevokedError,
+  DecisionPreviewConflictError,
+  MixedRequestError,
+  RequestControlDocumentError,
+} from "./errors.js";
 import {
   agentUrl,
   httpUrl,
@@ -31,12 +36,26 @@ import {
   put,
   RequestConflictError,
   read,
+  remove,
   requireStrongEtag,
   scoped,
   transport,
 } from "./http.js";
-import { type AccessRequestEntry, type ParsedRequest, project, type RequestMode } from "./inbox.js";
+import {
+  type AccessRequestEntry,
+  type ParsedRequest,
+  project,
+  type RequestEntry,
+  type RequestMode,
+} from "./inbox.js";
 import { set, turtle, values } from "./rdf.js";
+import {
+  assertGrantable,
+  assertSharable,
+  isKeptPlace,
+  isMixedRequest,
+  requestedResources,
+} from "./resources.js";
 import { resolveTargets } from "./targets.js";
 import { ACCM, DCT, DPV, LDP, RDF } from "./vocab.js";
 
@@ -72,6 +91,25 @@ export interface DecideOptions {
   signal?: AbortSignal;
   /** Refuse changed consent scope before any writes. May be JSON round-tripped. */
   expected?: DecisionPreview;
+  /**
+   * For a request naming one of the owner's files or folders: the other files the owner's app needs
+   * to open it (a document's folder, a note's pictures), from the owner's own code. Each is checked
+   * like the resource, never gets a wider role than it, and is listed in the preview, the records and
+   * the receipt, so revoking covers it. One that no longer exists is left out. Not asked when an
+   * approval already recorded is resumed.
+   */
+  companions?: (resource: string, role: "viewer" | "editor") => Promise<readonly Companion[]>;
+  /**
+   * The owner's own name for the one resource asked for. Sent to the requester with an approval,
+   * never with a denial.
+   */
+  resourceName?: string;
+}
+
+/** Another file an approved resource can't be opened without. */
+export interface Companion {
+  url: string;
+  role: "viewer" | "editor";
 }
 
 export interface DecisionTarget {
@@ -116,6 +154,14 @@ export interface DecisionResult {
   expiryEnforced: false;
 }
 
+/** What `deny()` did. Without a `receiptUrl` the request was deleted, as no record could be kept. */
+export interface DenialResult {
+  status: "denied";
+  receiptUrl?: string;
+  notified: boolean;
+  expiryEnforced: false;
+}
+
 /**
  * The owner's choices a pinned approval recorded, as `listRequests()` attaches them to a pending or
  * Approving request. `dataTypes`, `role` and `expiresAt` are a {@link RequestDecision}'s: passing
@@ -136,8 +182,13 @@ export interface RecordedChoices {
   expiresAt?: Date;
 }
 
-/** A readable request, as decide() projects it. */
-export type RequestEntry = Exclude<AccessRequestEntry, { status: "unreadable" }>;
+export type { RequestEntry } from "./inbox.js";
+
+/**
+ * How `modesByType` was read when a decision was recorded: 2 is the rule since sst-03f1, where only
+ * a class's own rules apply to it. Records written before the stamp (sst-50a2) carry none.
+ */
+export const PROJECTION_VERSION = 2;
 
 export interface Snapshot {
   grantId: string;
@@ -156,6 +207,10 @@ export interface Snapshot {
   purpose?: string;
   expiresAt?: string;
   decidedAt: string;
+  /** Which rule read the request (PROJECTION_VERSION); absent on records from before the stamp. */
+  projection?: typeof PROJECTION_VERSION;
+  /** The modes the request asked for per type, as read then; present exactly when stamped. */
+  asked?: Record<string, RequestMode[]>;
   /** The owner's own choices, so a resumed approval can refuse different ones. */
   chosen: { dataTypes: string[]; viewer: boolean; role?: "viewer" | "editor" | null };
 }
@@ -472,6 +527,21 @@ function recordedChoices(snapshot: Snapshot): RecordedChoices {
   };
 }
 
+/** The same types with the same modes, whatever their order. */
+function sameModes(left: unknown, right: Record<string, RequestMode[]>): boolean {
+  const canonical = (asked: Record<string, RequestMode[]>) =>
+    JSON.stringify(
+      Object.entries(asked)
+        .map(([type, modes]) => [type, [...modes].sort().join()])
+        .sort(),
+    );
+  try {
+    return canonical(left as Record<string, RequestMode[]>) === canonical(right);
+  } catch {
+    return false;
+  }
+}
+
 export async function validateSnapshot(
   snapshot: Snapshot,
   entry: RequestEntry,
@@ -481,6 +551,11 @@ export async function validateSnapshot(
   if (
     !withinRequest(snapshot, entry) ||
     snapshot.schemaVersion !== "1" ||
+    // A stamp names a rule this version knows, and the modes that rule read from this request.
+    (snapshot.projection === undefined
+      ? snapshot.asked !== undefined
+      : snapshot.projection !== PROJECTION_VERSION ||
+        !sameModes(snapshot.asked, entry.modesByType)) ||
     (snapshot.expiresAt !== undefined && !isIsoInstant(snapshot.expiresAt)) ||
     // The owner's choices are a sorted set of requested types, holding every granted type.
     !isSortedSet(snapshot.chosen?.dataTypes) ||
@@ -526,17 +601,6 @@ export async function validateSnapshot(
   }
   agentUrl(snapshot.agent);
   for (const target of snapshot.targets) assertGrantable(target, options.storage);
-}
-
-/**
- * Targets an approval may never grant: see `isGrantableTarget` (outside storage, the storage
- * root, the owner's settings, access-control and metadata documents and ambiguous encodings).
- */
-function assertGrantable(target: string, storage: string): void {
-  // scoped() refuses any other origin with its own error first.
-  scoped(storage, target);
-  if (!isGrantableTarget(target, storage))
-    throw new Error(`${target} can't be shared through an access request`);
 }
 
 /** Exactly the grant checks shared by previews, initial decisions and recovery. */
@@ -739,8 +803,7 @@ async function complete(
 }
 
 async function notify(
-  id: string,
-  requester: string,
+  { id, requester, ...entry }: RequestEntry,
   approved: boolean,
   options: DecideOptions,
 ): Promise<boolean> {
@@ -760,6 +823,14 @@ async function notify(
     set(activity, subject, RDF.type, `${as}${approved ? "Accept" : "Reject"}`, true);
     set(activity, subject, `${as}actor`, options.webId, true);
     set(activity, subject, `${as}object`, id, true);
+    set(activity, subject, `${as}published`, (options.now ?? (() => new Date()))());
+    // The requester can't read their request back, so say which of their questions this answers.
+    const [resource, ...more] = requestedResources(entry, options.storage);
+    if (resource !== undefined && more.length === 0 && entry.dataTypes.length === 1) {
+      set(activity, subject, `${as}target`, resource, true);
+      if (approved && options.resourceName)
+        set(activity, subject, `${as}summary`, options.resourceName);
+    }
     const response = await fetchFn(inbox, {
       method: "POST",
       headers: { "content-type": "text/turtle" },
@@ -772,12 +843,50 @@ async function notify(
 }
 
 /**
+ * Whether decisions can't be recorded here at all, so that no approval can work either: an access
+ * model this can't write, rules above the storage that its owner can't read, or a records folder
+ * that isn't the owner's alone. A server that is merely down is none of these.
+ */
+export function recordsRefused(error: unknown): boolean {
+  return (
+    error instanceof UnsupportedAccessModelError ||
+    (error instanceof Error &&
+      /^(?:The server's (?:root access rules are unreadable|parent access rules can't be checked)|The access records folder (?:is shared|does not give|already has|has records))/.test(
+        error.message,
+      ) &&
+      !error.message.includes("try again)"))
+  );
+}
+
+/**
+ * Deny where nothing can be recorded: delete the request, so that it stops waiting, and tell the
+ * person who asked. Nobody's access changes. A request that says approving had started is deleted
+ * only when there is no records folder, so no approval of the owner's can have been half applied.
+ */
+async function denyUnrecorded(
+  id: string,
+  storage: string,
+  options: DecideOptions,
+  fetchFn: typeof fetch,
+  cause: unknown,
+): Promise<DenialResult> {
+  const { entry, etag } = await current(id, fetchFn);
+  if (entry.status === "approving") {
+    const records = await fetchFn(recordsFolder(storage), { method: "HEAD" });
+    if (records.status !== 404) throw cause;
+  } else if (entry.status !== "pending") throw cause;
+  if (!(await remove(id, etag, fetchFn))) throw await conflict(id, fetchFn);
+  return { status: "denied", notified: await notify(entry, false, options), expiryEnforced: false };
+}
+
+/**
  * Decide an explicitly user-confirmed request; entry.id is re-read, never trusted as state.
  * Supports WAC and the roles layer's CSS ACP subset; unknown/mixed models and unsupported
  * ACP dialects fail closed. Storage, records and targets must agree on the model.
  * Approving retries use the persisted snapshot; omitted role/expiry are compared as values.
  * Inbox children must be owner-write-only (public Append to the inbox is fine): a hash
  * is an idempotency key, not an authenticity proof for requester-writable snapshots.
+ * Where no record can be kept, denying is refused too: `deny()` works there.
  */
 export async function decide(
   entry: Pick<AccessRequestEntry, "id">,
@@ -785,6 +894,26 @@ export async function decide(
   options: DecideOptions,
 ): Promise<DecisionResult> {
   return (await runDecision(entry, decision, options, false)) as DecisionResult;
+}
+
+/**
+ * Deny a request wherever it was sent. Like `decide(entry, { approve: false }, options)`, except on
+ * a storage where no record of a decision can be kept, so that nothing can be approved either
+ * (`recordsRefused`): the request is then deleted, instead of waiting for good.
+ */
+export async function deny(
+  entry: Pick<AccessRequestEntry, "id">,
+  options: Omit<DecideOptions, "expected">,
+): Promise<DenialResult> {
+  try {
+    const { receiptUrl, notified } = await decide(entry, { approve: false }, options);
+    return { status: "denied", receiptUrl, notified, expiryEnforced: false };
+  } catch (error) {
+    if (!recordsRefused(error)) throw error;
+    const storage = options.storage.endsWith("/") ? options.storage : `${options.storage}/`;
+    const fetchFn = transport(options.fetch, options.signal);
+    return denyUnrecorded(scoped(storage, entry.id), storage, options, fetchFn, error);
+  }
 }
 
 /** Resolve and check exactly what decide() would do, without sealing records or writing. */
@@ -882,7 +1011,7 @@ async function runDecision(
     return {
       status: "denied",
       receiptUrl,
-      notified: await notify(id, parsed.requester, false, options),
+      notified: await notify(parsed, false, options),
       expiryEnforced: false,
     };
   }
@@ -912,6 +1041,7 @@ async function runDecision(
     await validateSnapshot(snapshot, parsed, slot.url, options);
     if (parsed.status === "pending") await moveToApproving(request, id, snapshot, fetchFn);
   } else {
+    if (isMixedRequest(parsed, storage)) throw new MixedRequestError();
     const dataTypes = [...new Set(decision.dataTypes ?? parsed.dataTypes)].sort();
     if (dataTypes.length === 0 || !dataTypes.every((type) => parsed.dataTypes.includes(type)))
       throw new Error("Approved dataTypes must be a nonempty requested subset");
@@ -926,13 +1056,25 @@ async function runDecision(
     const perTarget = new Map<string, Set<RequestMode>>();
     const targetDataTypes: Record<string, string[]> = {};
     const granted: string[] = [];
+    // A file or folder asked for by its own address resolves to itself and nothing else.
+    const resources = new Set(requestedResources(parsed, storage));
+    const sharing = {
+      storage,
+      webId: owner,
+      request: id,
+      linked: await linkedControls(options),
+    };
     for (const type of dataTypes) {
       const typeModes = (parsed.modesByType[type] ?? []).filter(
         (mode) => !viewer || mode === "read",
       );
       if (typeModes.length === 0) continue;
       granted.push(type);
-      for (const target of await resolveTargets([type], options, fetchFn, publicFetch)) {
+      if (resources.has(type)) assertSharable(type, sharing);
+      const found = resources.has(type)
+        ? [type]
+        : await resolveTargets([type], options, fetchFn, publicFetch);
+      for (const target of found) {
         assertGrantable(target, storage);
         const modes = perTarget.get(target) ?? new Set<RequestMode>();
         for (const mode of typeModes) modes.add(mode);
@@ -941,6 +1083,26 @@ async function runDecision(
         targetDataTypes[target].push(type);
       }
     }
+    if (options.companions)
+      for (const type of granted.filter((candidate) => resources.has(candidate))) {
+        const role = roleFor([...(perTarget.get(type) as Set<RequestMode>)]);
+        const seen = new Set<string>();
+        for (const companion of await options.companions(type, role)) {
+          if (companion.url === type || seen.has(companion.url)) continue;
+          seen.add(companion.url);
+          if (seen.size > MAX_MEMBERS) throw new RangeError("Too many files to share");
+          assertSharable(companion.url, sharing);
+          const head = await fetchFn(companion.url, { method: "HEAD" });
+          if (head.status === 404 || head.status === 410) continue;
+          const modes = perTarget.get(companion.url) ?? new Set<RequestMode>();
+          for (const mode of ROLE_MODES[role === "editor" ? companion.role : "viewer"])
+            modes.add(mode);
+          perTarget.set(companion.url, modes);
+          targetDataTypes[companion.url] = [
+            ...new Set([...(targetDataTypes[companion.url] ?? []), type]),
+          ];
+        }
+      }
     if (perTarget.size === 0) throw new Error("Decision grants no requested modes");
     if (perTarget.size > MAX_MEMBERS) throw new RangeError("Invalid resolved target count");
     const targets = [...perTarget.keys()].sort();
@@ -952,6 +1114,13 @@ async function runDecision(
         [...ROLE_MODES[roleFor([...(perTarget.get(target) as Set<RequestMode>)])]],
       ]),
     ) as Record<string, RequestMode[]>;
+    // A kind of data the owner registered may include their profile: others may read it so.
+    for (const target of targets.filter((url) =>
+      targetModes[url]?.some((mode) => mode !== "read"),
+    )) {
+      if (isKeptPlace(target, sharing)) throw new RequestControlDocumentError(target);
+      await assertEditable(target, options);
+    }
     const modes = [...new Set(Object.values(targetModes).flat())].sort();
     snapshot = {
       grantId: "", // Derived only once the records folder has been sealed.
@@ -964,6 +1133,8 @@ async function runDecision(
       schemaVersion: "1",
       model,
       decidedAt: now,
+      projection: PROJECTION_VERSION,
+      asked: structuredClone(parsed.modesByType),
       chosen: { dataTypes, viewer, role: decision.role ?? null },
       ...(parsed.purpose !== undefined && { purpose: parsed.purpose }),
       ...(decision.expiresAt !== undefined && { expiresAt: decision.expiresAt.toISOString() }),
@@ -1023,7 +1194,7 @@ async function runDecision(
       ...(snapshot.expiresAt !== undefined && { expiresAt: new Date(snapshot.expiresAt) }),
     },
     ...locations,
-    notified: await notify(id, snapshot.agent, true, options),
+    notified: await notify(parsed, true, options),
     expiryEnforced: false,
   };
 }

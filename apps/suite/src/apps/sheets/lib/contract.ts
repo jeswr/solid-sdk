@@ -27,8 +27,12 @@ import type { SessionResourceGrant } from "@/shell/session/types";
 import type { WorkbookCollaboration } from "./collaboration/persistence";
 import type { DraftAnchor } from "./comments/anchors";
 import type { CellAnchor } from "./comments/selector";
-import type { NumberFormat, SheetAction } from "./engine/commands";
+import type { DataTools } from "./data/contract";
+import type { CellLook } from "./engine/bar";
+import type { SheetAction, SheetChange } from "./engine/commands";
+import type { Speech } from "./engine/speaker";
 import type { Snapshot } from "./model/snapshot";
+import type { ShownSheet } from "./print/source";
 import type { StructuralEdit } from "./refs/model";
 
 export type { Snapshot, WorkbookMetadata };
@@ -61,6 +65,8 @@ export interface WorkbookVersion {
     readonly snapshot?: Snapshot;
     readonly index?: WorkbookMetadata;
   };
+  /** How much of the edit log the last save counted, when the workbook has one. */
+  readonly logged?: string;
 }
 
 export interface OpenedWorkbook {
@@ -189,7 +195,12 @@ export interface WorkbookService {
    */
   createFromCsv(input: CreateFromCsvInput): Promise<OpenedWorkbook>;
   /** Imports a browser-read Excel workbook, preserving supported formats and formulas. */
-  createFromXlsx(input: { title: string; data: Uint8Array }): Promise<OpenedWorkbook>;
+  createFromXlsx(input: {
+    title: string;
+    data: Uint8Array;
+    /** Receives what the import had to leave out, in words for the person. */
+    leftOut?: string[];
+  }): Promise<OpenedWorkbook>;
   open(container: string): Promise<OpenedWorkbook>;
   /**
    * Same-origin shared links, with no redirects. Anonymous by default and then view-only; with
@@ -254,7 +265,7 @@ export interface WorkbookService {
 }
 
 export interface WorkbookServiceOptions {
-  readonly subscribe?: (listener: (url: string) => void) => () => void;
+  readonly subscribe?: (listener: (url: string) => void, log: string) => () => void;
   readonly fetch: typeof globalThis.fetch;
   /** Pristine, credential-free transport for public shared workbooks. Defaults to global fetch. */
   readonly publicFetch?: typeof globalThis.fetch;
@@ -307,11 +318,43 @@ export interface SortRequest {
   ascending?: boolean;
 }
 
+/** The visible sheet as it is drawn now. "Sheet pixels" are pixels at 100% zoom from cell A1. */
+export interface GridLayout {
+  readonly sheetId: string;
+  readonly scale: number;
+  /** Where each row and column ends, in sheet pixels. */
+  readonly rows: ArrayLike<number>;
+  readonly columns: ArrayLike<number>;
+  /** The cells on screen, without the headings, in pixels from the host's corner. */
+  readonly cells: { left: number; top: number; width: number; height: number };
+  /** The rows and columns that stay put, in sheet pixels. */
+  readonly frozen: { left: number; top: number; width: number; height: number };
+  /** How far the other cells are scrolled, in sheet pixels. */
+  readonly scroll: { left: number; top: number };
+}
+/** For drawing over the cells. */
+export interface GridView {
+  /** Above the cells, and below the cell editor and the engine's menus. */
+  readonly host: HTMLElement;
+  /** Undefined until the grid is on screen. */
+  layout(): GridLayout | undefined;
+  /** Told when the person scrolls, zooms, changes sheet, or a row or column changes size. */
+  onLayout(listener: () => void): () => void;
+  /** Show a sheet, scrolled to a cell. Rows and columns count from 0. */
+  show(sheetId: string, cell: { row: number; column: number }): void;
+  /** Scroll or zoom the cells as a wheel over them would. */
+  wheel(event: WheelEventInit): void;
+}
+
 export interface SheetEngine {
+  /** Quick inserts, clean-up, pivot tables, statistics and names. */
+  data?: DataTools;
   /** Open the native cell link editor (also edits/removes an existing link). */
   editLink?(): Promise<void>;
   /** What there is to sort around the selection, the best choice first; empty when nothing. */
   sortChoices?(): SortChoice[];
+  /** The table around the selected cell; undefined where there is none. */
+  table?(): { range: string } | undefined;
   /** The engine's own sort menus ask here instead of sorting. */
   onSortRequest?(listener: (request: SortRequest) => void): () => void;
   /** Sorts whole rows of the chosen cells. Totals at the bottom stay there. One undo step. */
@@ -323,10 +366,24 @@ export interface SheetEngine {
   }): SortResult;
   /** Put the keyboard back in the cells, for example after a menu closes. */
   focus?(): void;
+  /** The cells are on the page. The engine moves the keyboard itself just before, dropping keys. */
+  drawn?(): Promise<void>;
   /** Run one of the app menus' commands on the selection; false when editing is locked. */
   run?(action: SheetAction): Promise<boolean>;
-  /** Show the selected cells' numbers this way. */
-  setNumberFormat?(format: NumberFormat): Promise<boolean>;
+  /** Change the selection, or the sheet, to a chosen value. False when editing is locked. */
+  change?(change: SheetChange): Promise<boolean>;
+  /** Show the selected cells' numbers with this pattern; empty for none. */
+  setNumberFormat?(pattern: string): Promise<boolean>;
+  /** Put today's date or the time now in the selected cell. */
+  insertNow?(part: "date" | "time"): Promise<boolean>;
+  /** Show the next sheet, or the one before. */
+  stepSheet?(step: 1 | -1): void;
+  /** Select the whole rows or columns that the selection is in. */
+  selectWhole?(part: "rows" | "columns"): Promise<boolean>;
+  /** How the selected cells look now, for the toolbar and menus. */
+  look?(): CellLook;
+  /** Told when that may have changed. */
+  onLook?(listener: () => void): () => void;
   /** This person's own zoom, from 0.1 to 4. */
   setZoom?(ratio: number): Promise<boolean>;
   hasFilter?(): boolean;
@@ -355,6 +412,14 @@ export interface SheetEngine {
 
   /** App-owned chart metadata is retained beside the engine snapshot. */
   setCharts?(charts: import("./model/snapshot").JsonValue): void;
+  /** The live workbook with its charts and comment anchors: read it at once, and never keep or change it. */
+  peek?(): Snapshot;
+  /** For drawing over the cells. */
+  view?(): GridView;
+  /** The lasting names of a sheet's rows and columns, which co-editors share. */
+  axes?(sheetId: string): import("./collaboration/model").Axes | undefined;
+  /** A sheet cell by cell as it shows now, for printing. It follows the live workbook. */
+  shown?(sheetId: string): ShownSheet | undefined;
   /** Current rectangular selection, local to the active sheet. */
   selection?(): { sheetId: string; range: string };
   /** Includes background formula results, without scheduling another save. */
@@ -363,6 +428,8 @@ export interface SheetEngine {
   load(snapshot: Snapshot, workbookRevision?: string): void;
   /** The current workbook as a JSON-safe snapshot (passes `serializeSnapshot`). */
   snapshot(): Snapshot;
+  /** The workbook for a download: with the cells that one formula filled written out. */
+  exportSnapshot?(): Snapshot;
   /**
    * Fires after every mutation (cell edit, format, sheet add/rename/move/delete…). `elsewhere`
    * means only another person's edits arrived, which they save themselves.
@@ -370,9 +437,9 @@ export interface SheetEngine {
   onChange(listener: (origin?: "here" | "elsewhere") => void): () => void;
   /**
    * CSV of one sheet (default: the active sheet), cached formula results as values. Pass
-   * `escapeFormulas` for a file the user downloads (see `workbookToCsv`).
+   * `download` for a file the user downloads (see `workbookToCsv`).
    */
-  exportCsv(sheetId?: string, options?: { readonly escapeFormulas?: boolean }): string;
+  exportCsv(sheetId?: string, options?: { readonly download?: boolean }): string;
   activeSheet(): ActiveSheet;
   /**
    * Adds the cells of a comma, semicolon or tab separated file (see `readDelimited`), or
@@ -389,14 +456,18 @@ export interface SheetEngine {
   /**
    * Appends every sheet of a parsed workbook (e.g. `readXlsx` output) as new sheets with
    * unique names and activates the first. Like CSV import, it has no native undo step.
-   * Formulas that refer to a renamed imported sheet are rewritten to its new name. The
+   * Formulas that refer to a renamed imported sheet or name are rewritten to its new name; the
+   * file's names, rules, filters and charts come with it (`xlsx/combine.ts`). The
    * merged workbook must stay within the Excel import limits (`xlsx/common.ts` `LIMITS`),
    * so a downloaded copy can be imported again.
    */
-  importSheets?(
-    workbook: Snapshot,
-  ):
-    | { status: "imported"; sheets: number }
+  importSheets?(workbook: Snapshot):
+    | {
+        status: "imported";
+        sheets: number;
+        /** What there was no room for, in words for the person. */
+        leftOut?: string[];
+      }
     | Extract<CsvImportResult, { status: "blocked" }>
     | { status: "blocked"; reason: "too-many-sheets" | "too-many-cells" };
   setDark(dark: boolean): void;
@@ -429,10 +500,12 @@ export interface MountEngineOptions {
   readonly readOnly?: boolean;
   readonly snapshot: Snapshot;
   readonly dark: boolean;
-  /** Narrow viewport (< 640 px): no ribbon toolbar; formula bar, grid and sheet tabs only. */
+  /** Narrow viewport (< 640 px): the engine leaves out what needs the room. */
   readonly compact: boolean;
   /** A link the user entered was refused: only web and email addresses are accepted. */
   readonly onLinkRefused?: () => void;
+  /** Where what a screen reader should say goes. Left out, the grid says nothing. */
+  readonly speech?: Speech;
 }
 
 export type MountEngine = (

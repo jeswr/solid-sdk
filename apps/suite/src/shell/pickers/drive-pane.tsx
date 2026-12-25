@@ -8,6 +8,7 @@ import { ItemIcon } from "@/apps/drive/components/item-icon";
 import { type DriveItem, isMissingItem } from "@/apps/drive/lib/client/client";
 import { breadcrumbs } from "@/apps/drive/lib/files/breadcrumbs";
 import { nameOf, parentOf } from "@/apps/drive/lib/files/paths";
+import { useTitledItems } from "@/apps/drive/state/documents";
 import { useDrive, useFolder } from "@/apps/drive/state/drive-context";
 import { useThumbnail } from "@/apps/drive/state/thumbnails";
 import { useDateFormat } from "@/lib/use-date-format";
@@ -27,6 +28,9 @@ export function DrivePane({ documents, ...props }: PaneProps & { documents: bool
   const [folder, setFolder] = useState<string>();
   const place = folder ?? driveRoot;
   const listing = useFolder(place);
+  const listed = listing.status === "ready" ? listing.items : undefined;
+  // Finds what shortcuts stand for, which only a caller that takes documents needs.
+  const titled = useTitledItems(documents ? listed : undefined);
   const source = useMemo(
     () => (driveRoot ? { client, driveRoot } : undefined),
     [client, driveRoot],
@@ -64,7 +68,10 @@ export function DrivePane({ documents, ...props }: PaneProps & { documents: bool
       </>
     );
   if (listing.status === "loading" || !driveRoot) return <Waiting />;
-  const view = folderView(listing.items, client.storageUrl, documents);
+  // Names kept on this device: a link to one is of use without a connection, its file is not.
+  if (offline && listing.saved && !documents)
+    return <Failed place={name} offline retry={listing.reload} />;
+  const view = folderView(titled ?? listing.items, client.storageUrl, documents);
   const files = view.files.filter(usable);
   const unusable = view.files.length - files.length;
   // The place of the recent files is kept while they are looked for, so the list stays put.

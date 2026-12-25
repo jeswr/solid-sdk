@@ -1,194 +1,447 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
-// AUTHORED-BY Claude Opus 5.6 (one Add menu)
+// AUTHORED-BY Claude Opus 5.6 (one Add menu, whole folders, progress and a file-by-file result)
 "use client";
 import {
   Button,
+  captureDrop,
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
+  type DroppedFile,
   EmptyState,
+  filesFromPicker,
   LoadingSkeleton,
+  Progress,
+  readDrop,
+  toast,
 } from "@jeswr/suite-ui";
-import { FolderOpen, History, Plus, Upload } from "lucide-react";
+import { FileMusic, FolderOpen, FolderUp, History, Plus, Upload } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
-import type { DriveAudio } from "../lib/data/owned";
-import { audioType } from "../lib/data/owned";
-import { useMusic } from "../state/music-context";
+import {
+  createContext,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { type ChosenMusic, chosenMusic } from "../lib/data/chosen";
+import type { ImportProblem, MusicFile } from "../lib/data/import";
+import { type DriveAudio, drivePath } from "../lib/data/owned";
+import { playlistHref } from "../lib/navigation";
+import { smartId } from "../lib/smart/saved";
+import { counted } from "../lib/words";
+import { type Added, useMusic } from "../state/music-context";
 import { returnTo } from "./track-dialogs";
+
+type Source = "files" | "drive";
+interface AddMusic {
+  /** Open the dialog that adds music; closing it gives the focus back to `from`. */
+  open(source: Source, from: HTMLElement | null): void;
+  close(): void;
+  readonly shown: boolean;
+}
+const Context = createContext<AddMusic | undefined>(undefined);
+function useAddMusic(): AddMusic {
+  const value = useContext(Context);
+  if (!value) throw new Error("AddMusicProvider is required");
+  return value;
+}
 
 /** Everything that brings music in: atop the sidebar, and floating where a phone hides that. */
 export function AddMenu({ floating = false }: { floating?: boolean }) {
   const { snapshot } = useMusic();
-  const [open, setOpen] = useState<"files" | "drive">();
+  const add = useAddMusic();
   const trigger = useRef<HTMLButtonElement>(null);
-  const choose = (dialog: "files" | "drive") => () => setTimeout(() => setOpen(dialog), 0);
-  const dialog = {
-    onOpenChange: (next: boolean) => {
-      if (!next) setOpen(undefined);
-    },
-    returnFocus: () => trigger.current,
-  };
+  const choose = (source: Source) => () => setTimeout(() => add.open(source, trigger.current), 0);
   return (
-    <>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button
-            ref={trigger}
-            className={floating ? "mus-fab" : "mus-add"}
-            disabled={!snapshot}
-            {...(floating ? { "aria-label": "Add music" } : {})}
-          >
-            <Plus size={floating ? 24 : 16} aria-hidden="true" />
-            {!floating && "Add music"}
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align={floating ? "end" : "start"}>
-          <DropdownMenuItem onSelect={choose("files")}>
-            <Upload size={16} aria-hidden="true" />
-            Music files…
-          </DropdownMenuItem>
-          <DropdownMenuItem onSelect={choose("drive")}>
-            <FolderOpen size={16} aria-hidden="true" />
-            From Drive…
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem asChild>
-            <Link className="mus-menu-link" href="/music/import">
-              <History size={16} aria-hidden="true" />
-              Listening history
-            </Link>
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-      <Dialog open={open === "files"} onOpenChange={dialog.onOpenChange}>
-        <FilesDialog returnFocus={dialog.returnFocus} />
-      </Dialog>
-      <Dialog open={open === "drive"} onOpenChange={dialog.onOpenChange}>
-        <DriveDialog returnFocus={dialog.returnFocus} />
-      </Dialog>
-    </>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          ref={trigger}
+          className={floating ? "mus-fab" : "mus-add"}
+          disabled={!snapshot}
+          {...(floating ? { "aria-label": "Add music" } : {})}
+        >
+          <Plus size={floating ? 24 : 16} aria-hidden="true" />
+          {!floating && "Add music"}
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align={floating ? "end" : "start"}>
+        <DropdownMenuItem onSelect={choose("files")}>
+          <Upload size={16} aria-hidden="true" />
+          Music files…
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={choose("drive")}>
+          <FolderOpen size={16} aria-hidden="true" />
+          From Drive…
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem asChild>
+          <Link className="mus-menu-link" href="/music/import">
+            <History size={16} aria-hidden="true" />
+            Listening history
+          </Link>
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 /** The same dialog behind its own button, for places that have no music yet. */
 export function AddMusicFiles() {
+  const add = useAddMusic();
   return (
-    <Dialog>
-      <DialogTrigger asChild>
-        <Button variant="outline">
-          <Upload size={16} aria-hidden="true" />
-          Add music files
-        </Button>
-      </DialogTrigger>
-      <FilesDialog />
-    </Dialog>
+    <Button variant="outline" onClick={(event) => add.open("files", event.currentTarget)}>
+      <Upload size={16} aria-hidden="true" />
+      Add music files
+    </Button>
   );
 }
-type ReturnFocus = { returnFocus?: () => HTMLElement | null };
-function FilesDialog({ returnFocus }: ReturnFocus) {
+
+const songs = (count: number) => counted(count, "song");
+/** One line that says how it went. */
+export function addedSummary({ added, existing, failed, left, unsupported }: Added): string {
+  const missed = failed.length + unsupported.length;
+  return [
+    added.length || !(existing.length || missed || left.length)
+      ? `Added ${songs(added.length)}.`
+      : "",
+    existing.length && `Already in your library: ${existing.length}.`,
+    missed && `Couldn’t add ${counted(missed, "file")}.`,
+    left.length && `Stopped before ${songs(left.length)}.`,
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+/** Holds the dialogs, takes files dropped anywhere on Music, and says how an addition goes. */
+export function AddMusicProvider({ children }: { children: ReactNode }) {
   const music = useMusic();
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState("");
-  const [error, setError] = useState("");
+  const [source, setSource] = useState<Source>();
+  const from = useRef<HTMLElement | null>(null);
+  const shown = useRef(source);
+  shown.current = source;
+  const value = useMemo<Omit<AddMusic, "shown">>(
+    () => ({
+      open(next, element) {
+        from.current = element;
+        setSource(next);
+      },
+      close: () => setSource(undefined),
+    }),
+    [],
+  );
+  const context = useMemo<AddMusic>(
+    () => ({ ...value, shown: source !== undefined }),
+    [value, source],
+  );
+  async function add(chosen: ChosenMusic) {
+    if (music.adding) return;
+    const result = await music.addFiles(chosen.files, chosen.unsupported);
+    if (shown.current) return;
+    // The dialog was closed meanwhile, or never opened.
+    const show = { action: { label: "Details", onClick: () => value.open("files", null) } };
+    if (result.failed.length || result.unsupported.length) toast.error(addedSummary(result), show);
+    else toast.success(addedSummary(result));
+  }
   return (
-    <DialogContent className="mus-dialog" onCloseAutoFocus={returnTo(returnFocus)}>
+    <Context value={context}>
+      {children}
+      <DropMusic
+        onFiles={(files) => {
+          const chosen = chosenMusic(files);
+          if (music.adding) toast.error("Wait until the songs before these have been added.");
+          else if (!music.snapshot) toast.error("Your library hasn’t opened yet. Try again soon.");
+          else if (!chosen.files.length && !chosen.unsupported.length)
+            toast.error("There are no songs in what you dropped.");
+          else {
+            value.open("files", null);
+            void add(chosen);
+          }
+        }}
+      />
+      <Dialog open={source !== undefined} backLayer onOpenChange={(open) => !open && value.close()}>
+        {source && (
+          <DialogContent className="mus-dialog" onCloseAutoFocus={returnTo(() => from.current)}>
+            {source === "files" ? <FilesDialog add={add} /> : <DriveDialog add={add} />}
+          </DialogContent>
+        )}
+      </Dialog>
+    </Context>
+  );
+}
+/** The page itself takes files too, as every music program does. */
+function DropMusic({ onFiles }: { onFiles(files: readonly DroppedFile[]): void }) {
+  const [over, setOver] = useState(false);
+  const take = useRef(onFiles);
+  take.current = onFiles;
+  useEffect(() => {
+    // Only files from outside: songs dragged within a playlist stay its own business.
+    const files = (event: DragEvent) =>
+      event.dataTransfer?.types.includes("Files") ? event.dataTransfer : undefined;
+    const drag = (event: DragEvent) => {
+      const data = files(event);
+      if (!data) return;
+      event.preventDefault();
+      data.dropEffect = "copy";
+      setOver(true);
+    };
+    const leave = (event: DragEvent) => {
+      if (!event.relatedTarget) setOver(false);
+    };
+    const drop = (event: DragEvent) => {
+      const data = files(event);
+      setOver(false);
+      if (!data || event.defaultPrevented) return;
+      event.preventDefault();
+      readDrop(captureDrop(data.items, data.files)).then(
+        (dropped) => take.current(dropped.files),
+        () => toast.error("Couldn’t read what you dropped. Try choosing the folder instead."),
+      );
+    };
+    window.addEventListener("dragover", drag);
+    window.addEventListener("dragleave", leave);
+    window.addEventListener("drop", drop);
+    return () => {
+      window.removeEventListener("dragover", drag);
+      window.removeEventListener("dragleave", leave);
+      window.removeEventListener("drop", drop);
+    };
+  }, []);
+  return over ? (
+    <div className="mus-drop" aria-hidden="true">
+      <Upload size={28} />
+      Drop to add to your library
+    </div>
+  ) : null;
+}
+/** While songs are being added and their dialog is closed. */
+export function AddingStatus() {
+  const { adding } = useMusic();
+  const add = useAddMusic();
+  if (!adding || add.shown) return null;
+  return (
+    <button
+      type="button"
+      className="mus-adding"
+      onClick={(event) => add.open("files", event.currentTarget)}
+    >
+      <Upload size={16} aria-hidden="true" />
+      <span>
+        Adding music: {adding.done} of {adding.total}
+      </span>
+      <Progress value={adding.done} max={Math.max(1, adding.total)} aria-hidden="true" />
+    </button>
+  );
+}
+
+type AddChosen = { add(chosen: ChosenMusic): Promise<void> };
+/** Progress while files are being added, then the result; nothing before that. */
+function Course({ add, again }: AddChosen & { again: ReactNode }) {
+  const { adding, added, stopAdding, storage } = useMusic();
+  const { close } = useAddMusic();
+  if (adding)
+    return (
+      <div className="mus-form">
+        <p role="status">
+          {adding.stopping
+            ? "Stopping after the songs that are on their way…"
+            : `Adding music: ${adding.done} of ${adding.total}`}
+        </p>
+        <Progress
+          value={adding.done}
+          max={Math.max(1, adding.total)}
+          aria-label="Songs added so far"
+        />
+        <p className="mus-muted mus-truncate">{adding.name || "Reading song details…"}</p>
+        <p className="mus-muted">
+          You can close this window and keep listening. Stay in Music until the songs are added.
+        </p>
+        <DialogFooter>
+          <Button variant="outline" disabled={adding.stopping} onClick={stopAdding}>
+            Stop
+          </Button>
+        </DialogFooter>
+      </div>
+    );
+  if (!added) return null;
+  const retry = added.failed.filter(({ problem }) => RETRY.has(problem)).map(({ file }) => file);
+  retry.push(...added.left);
+  return (
+    <div className="mus-form">
+      <p role="status">{addedSummary(added)}</p>
+      <Problems added={added} />
+      <DialogFooter>
+        {retry.length > 0 && (
+          <Button variant="outline" onClick={() => void add({ files: retry, unsupported: [] })}>
+            {added.left.length === retry.length
+              ? "Add the rest"
+              : `Try ${songs(retry.length)} again`}
+          </Button>
+        )}
+        {again}
+        {added.added.length > 0 && (
+          <Button asChild>
+            <Link href={playlistHref(smartId(storage, "recently-added"))} onClick={close}>
+              Show songs
+            </Link>
+          </Button>
+        )}
+      </DialogFooter>
+    </div>
+  );
+}
+const REASONS: Record<ImportProblem | "unsupported", string> = {
+  unreadable: "Damaged, or not a music file",
+  unsupported: "Browsers can’t play this kind of file. Convert it to MP3 or FLAC first",
+  lyrics: "The .lrc file with its lyrics can’t be read. Fix it or leave it out",
+  conflict: "This song already has another audio file, which was kept",
+  offline: "The connection to your pod was lost",
+  denied: "Your pod didn’t allow it. Sign in again and retry",
+  full: "Your pod is full. Make some room and retry",
+  failed: "Your pod couldn’t save it",
+};
+const RETRY: ReadonlySet<ImportProblem> = new Set(["offline", "denied", "full", "failed"]);
+const fileName = (path: string) => path.split("/").at(-1) as string;
+function Problems({ added }: { added: Added }) {
+  const groups = Map.groupBy(
+    [
+      ...added.failed.map(({ file, problem }) => ({ name: fileName(file.path), problem })),
+      ...added.unsupported.map((name) => ({ name, problem: "unsupported" as const })),
+    ],
+    ({ problem }) => problem,
+  );
+  if (!groups.size) return null;
+  return (
+    <section
+      className="mus-problems"
+      aria-label="Files that were not added"
+      // biome-ignore lint/a11y/noNoninteractiveTabindex: The keyboard has to be able to scroll it.
+      tabIndex={0}
+    >
+      {[...groups].map(([problem, files]) => (
+        <div key={problem}>
+          <h3>{REASONS[problem]}</h3>
+          <ul>
+            {files.map(({ name }, place) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: Two folders can hold files of one name.
+              <li key={`${place}-${name}`}>{name}</li>
+            ))}
+          </ul>
+        </div>
+      ))}
+    </section>
+  );
+}
+
+const ACCEPT = "audio/*,.mp3,.m4a,.aac,.flac,.ogg,.oga,.opus,.wav,.webm,.lrc,.jpg,.jpeg,.png,.webp";
+function FilesDialog({ add }: AddChosen) {
+  const { adding, added } = useMusic();
+  const files = useRef<HTMLInputElement>(null);
+  const folder = useRef<HTMLInputElement>(null);
+  const [error, setError] = useState("");
+  function take(input: HTMLInputElement) {
+    const list = Array.from(input.files ?? []);
+    input.value = "";
+    if (!list.length) return;
+    setError("");
+    let chosen: DroppedFile[];
+    try {
+      chosen = filesFromPicker(list).files;
+    } catch {
+      setError("That is too much at once. Choose a smaller folder.");
+      return;
+    }
+    const music = chosenMusic(chosen);
+    if (!music.files.length && !music.unsupported.length) {
+      setError("There are no songs in what you chose.");
+      return;
+    }
+    void add(music);
+  }
+  const choose = (
+    <>
+      <Button variant={added ? "outline" : "default"} onClick={() => files.current?.click()}>
+        <FileMusic size={16} aria-hidden="true" />
+        Choose files
+      </Button>
+      {/* Browsers without folder choice open the same window for files, so the button would lie. */}
+      {typeof HTMLInputElement !== "undefined" &&
+        "webkitdirectory" in HTMLInputElement.prototype && (
+          <Button variant="outline" onClick={() => folder.current?.click()}>
+            <FolderUp size={16} aria-hidden="true" />
+            Choose a folder
+          </Button>
+        )}
+    </>
+  );
+  return (
+    <>
       <DialogHeader>
         <DialogTitle>Add music files</DialogTitle>
         <DialogDescription>
-          Choose MP3, M4A, FLAC, Ogg, WAV or WebM files. Include a same-named .lrc file for synced
-          lyrics.
+          MP3, M4A, AAC, FLAC, Ogg, Opus, WAV and WebM. Cover pictures and same-named .lrc lyrics
+          beside them come along.
         </DialogDescription>
       </DialogHeader>
-      <div className="mus-form">
-        <label htmlFor="mus-audio-files">Choose audio files and lyrics</label>
-        <input
-          id="mus-audio-files"
-          type="file"
-          multiple
-          accept="audio/mpeg,audio/mp4,audio/flac,audio/ogg,audio/wav,audio/webm,.mp3,.m4a,.flac,.ogg,.wav,.webm,.lrc"
-          disabled={busy}
-          aria-describedby={error ? "mus-upload-error" : undefined}
-          onChange={async (event) => {
-            const files = Array.from(event.target.files ?? []);
-            event.target.value = "";
-            if (!files.length) return;
-            setError("");
-            setMessage("");
-            const audio = files.filter((file) => audioType(file.name, file.type));
-            if (
-              !audio.length ||
-              files.some((file) => !audioType(file.name, file.type) && !/\.lrc$/iu.test(file.name))
-            ) {
-              setError("Choose audio files, with optional matching .lrc lyrics.");
-              return;
-            }
-            setBusy(true);
-            let added = 0;
-            let existing = 0;
-            try {
-              for (const file of audio) {
-                setMessage(`Adding ${added + existing + 1} of ${audio.length}: ${file.name}`);
-                const lrc = files.find(
-                  (sidecar) =>
-                    sidecar.name.toLocaleLowerCase() ===
-                    file.name.replace(/\.[^.]+$/u, ".lrc").toLocaleLowerCase(),
-                );
-                const ok = await music.importFile({
-                  name: file.name,
-                  type: file.type,
-                  bytes: await file.arrayBuffer(),
-                  ...(lrc ? { lyrics: await lrc.text() } : {}),
-                });
-                if (!ok)
-                  throw new Error(
-                    "Couldn't add this file. Check the save message for details, then retry.",
-                  );
-                if (ok.status === "already-owned") existing++;
-                else added++;
-              }
-              setMessage(
-                existing
-                  ? `Added ${added} ${added === 1 ? "song" : "songs"}. Already in your library: ${existing}.`
-                  : `Added ${added} ${added === 1 ? "song" : "songs"}.`,
-              );
-            } catch (error) {
-              setError(error instanceof Error ? error.message : "Couldn't read this file.");
-              setMessage(
-                `Added ${added} of ${audio.length} songs. Already in your library: ${existing}.`,
-              );
-            } finally {
-              setBusy(false);
-            }
-          }}
-        />
-        <p role="status">{message}</p>
-        {error && (
-          <p id="mus-upload-error" role="alert" className="mus-import-error">
-            {error}
+      <input
+        ref={files}
+        id="mus-audio-files"
+        type="file"
+        multiple
+        hidden
+        accept={ACCEPT}
+        aria-label="Choose audio files and lyrics"
+        disabled={Boolean(adding)}
+        onChange={(event) => take(event.currentTarget)}
+      />
+      <input
+        ref={folder}
+        type="file"
+        multiple
+        hidden
+        {...{ webkitdirectory: "" }}
+        aria-label="Choose a folder of music"
+        disabled={Boolean(adding)}
+        onChange={(event) => take(event.currentTarget)}
+      />
+      {adding || added ? (
+        <Course add={add} again={choose} />
+      ) : (
+        <div className="mus-choose">
+          <div className="mus-import-actions">{choose}</div>
+          <p className="mus-muted mus-choose-drop">
+            You can also drop files or folders anywhere on Music.
           </p>
-        )}
-      </div>
-    </DialogContent>
+        </div>
+      )}
+      {error && (
+        <p role="alert" className="mus-import-error">
+          {error}
+        </p>
+      )}
+    </>
   );
 }
-function DriveDialog({ returnFocus }: ReturnFocus) {
+
+function DriveDialog({ add }: AddChosen) {
   const music = useMusic();
   const [files, setFiles] = useState<DriveAudio[]>([]);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState("");
+  /** Only what this dialog has added is its result; an earlier one belongs to another. */
+  const [begun, setBegun] = useState(false);
   async function load() {
     setStatus("loading");
-    setMessage("");
     try {
       setFiles(await music.driveFiles());
       setStatus("ready");
@@ -198,8 +451,25 @@ function DriveDialog({ returnFocus }: ReturnFocus) {
   }
   const start = useRef(load);
   useEffect(() => void start.current(), []);
+  const known = new Set(music.snapshot?.library.tracks.map((track) => track.contentUrl));
+  const fresh = files.filter(({ url }) => !known.has(url));
+  const chosen = (list: readonly DriveAudio[]): ChosenMusic => ({
+    unsupported: [],
+    files: list.map(
+      ({ url, type }): MusicFile => ({
+        path: drivePath(music.storage, url),
+        type,
+        url,
+        read: () => music.readDrive(url),
+      }),
+    ),
+  });
+  const begin = (list: readonly DriveAudio[]) => {
+    setBegun(true);
+    void add(chosen(list));
+  };
   return (
-    <DialogContent className="mus-dialog" onCloseAutoFocus={returnTo(returnFocus)}>
+    <>
       <DialogHeader>
         <DialogTitle>Add from Drive</DialogTitle>
         <DialogDescription>
@@ -214,37 +484,42 @@ function DriveDialog({ returnFocus }: ReturnFocus) {
           <Button onClick={() => void load()}>Retry</Button>
         </div>
       ) : files.length ? (
-        <ul className="mus-drive-files">
-          {files.map((file) => (
-            <li key={file.url}>
-              <span>{file.name}</span>
-              <Button
-                variant="outline"
-                disabled={busy}
-                aria-label={`Add ${file.name} from Drive`}
-                onClick={async () => {
-                  setBusy(true);
-                  const ok = await music.fromDrive(file.url);
-                  setMessage(
-                    ok
-                      ? `Added ${file.name}`
-                      : `Couldn't add ${file.name}. Check the file and try again.`,
-                  );
-                  setBusy(false);
-                }}
-              >
-                Add
-              </Button>
-            </li>
-          ))}
-        </ul>
+        <>
+          <ul className="mus-drive-files">
+            {files.map((file) => (
+              <li key={file.url}>
+                <span>{file.name}</span>
+                {known.has(file.url) ? (
+                  <span className="mus-muted">In your library</span>
+                ) : (
+                  <Button
+                    variant="outline"
+                    disabled={Boolean(music.adding)}
+                    aria-label={`Add ${file.name} from Drive`}
+                    onClick={() => begin([file])}
+                  >
+                    Add
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ul>
+          {music.adding || (begun && music.added) ? (
+            <Course add={add} again={null} />
+          ) : (
+            fresh.length > 1 && (
+              <DialogFooter>
+                <Button onClick={() => begin(fresh)}>Add all {fresh.length}</Button>
+              </DialogFooter>
+            )
+          )}
+        </>
       ) : (
         <EmptyState
           title="No audio files in Drive"
           body="Upload audio to Drive, or add music files from this device."
         />
       )}
-      <p role="status">{message}</p>
-    </DialogContent>
+    </>
   );
 }

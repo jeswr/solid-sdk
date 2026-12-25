@@ -1,14 +1,16 @@
 // AUTHORED-BY Claude Opus 5.5
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { mapConcurrent } from "@/lib/parallel";
 import { encodeRef } from "@/lib/refs";
 import type { PodSession } from "@/lib/session/pod-session";
+import { useConnectionState } from "@/shell/sync/connection-state";
 import { isIssuesProject } from "../../tasks/lib/issues/model";
 import type { StoredProject, StoredTask } from "../../tasks/lib/model/store";
 import { TaskStore } from "../../tasks/lib/model/store";
 import type { CalendarDate } from "../lib/model";
 import { useCalendarState } from "./calendar-context";
 import type { DueTask } from "./due-task";
+import { unreachable } from "./offline-cache";
 import { useStoredSetting } from "./stored-setting";
 import { dateKey, localDate } from "./view";
 
@@ -111,11 +113,19 @@ export function dueTasksIn(loaded: DueTasks, from: string, to: string): DueTasks
   };
 }
 
-const loads = new WeakMap<PodSession, { revision: number; promise: Promise<DueTasks> }>();
+interface Load {
+  revision: number;
+  promise: Promise<DueTasks>;
+  /** Nothing was missing, so the same revision need not be read again. */
+  whole?: boolean;
+  /** What the load before this one found, shown while the pod can't be reached. */
+  last?: DueTasks | undefined;
+}
+const loads = new WeakMap<PodSession, Load>();
 /**
  * One load per session and pod revision, shared by every range and view: moving between
  * weeks or views filters in memory instead of re-reading every task. A failed load is
- * dropped so the next render retries.
+ * dropped so the next render retries, and leaves the tasks already on screen in place.
  */
 export function sessionDueTasks(
   session: PodSession,
@@ -124,12 +134,31 @@ export function sessionDueTasks(
 ): Promise<DueTasks> {
   const cached = loads.get(session);
   if (cached?.revision === revision) return cached.promise;
-  const promise = loadDueTasks(source(session));
-  loads.set(session, { revision, promise });
-  promise.catch(() => {
-    if (loads.get(session)?.promise === promise) loads.delete(session);
+  const last = cached?.last;
+  const promise = loadDueTasks(source(session)).catch((error) => {
+    if (last && unreachable(error)) {
+      if (loads.get(session) === load) loads.set(session, { ...load, revision: Number.NaN });
+      return last;
+    }
+    throw error;
   });
+  const load: Load = { revision, promise, last };
+  loads.set(session, load);
+  promise.then(
+    (result) => {
+      load.last = result;
+      load.whole = !result.incomplete;
+    },
+    () => {
+      if (loads.get(session) === load) loads.delete(session);
+    },
+  );
   return promise;
+}
+/** Reads again what couldn't be read, or not all of it; a load that is whole or running stays. */
+export function retryDueTasks(session: PodSession): void {
+  const load = loads.get(session);
+  if (load?.whole === false) loads.set(session, { ...load, revision: Number.NaN });
 }
 
 export function showTasksKey(webId: string): string {
@@ -153,11 +182,20 @@ export function useDueTasks(
   from: string,
   to: string,
   source: (session: PodSession) => DueTaskSource = dueTaskSource,
-): DueTasksState {
+): DueTasksState & { retry: () => void } {
   const { session, revision } = useCalendarState();
+  const connection = useConnectionState();
+  const [attempt, setAttempt] = useState(0);
   const [show] = useShowTasks();
   const [state, setState] = useState<DueTasksState>({ status: "loading" });
-  // biome-ignore lint/correctness/useExhaustiveDependencies: revision requests a reload
+  const retry = useCallback(() => {
+    retryDueTasks(session);
+    setAttempt((count) => count + 1);
+  }, [session]);
+  useEffect(() => {
+    if (connection === "online") retry();
+  }, [connection, retry]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: revision and attempt request a reload
   useEffect(() => {
     if (!show) {
       setState({ status: "off" });
@@ -172,6 +210,6 @@ export function useDueTasks(
     return () => {
       live = false;
     };
-  }, [session, from, to, show, revision]);
-  return state;
+  }, [session, from, to, show, revision, attempt]);
+  return { ...state, retry };
 }

@@ -191,4 +191,16 @@ describe("the choice of map images", () => {
     allowMapImages("https://c.example/me", false);
     expect(mapImagesAllowed("https://c.example/me")).toBe(false);
   });
+  it("remembers that the invitation was put away, apart from the images themselves", async () => {
+    const { allowMapImages, declineMapImages, mapImagesAllowed, mapImagesDeclined } = await import(
+      "../src/apps/places/state/map-images"
+    );
+    browser();
+    const [me, other] = ["https://d.example/me", "https://e.example/me"];
+    expect(mapImagesDeclined(me)).toBe(false);
+    declineMapImages(me);
+    expect([mapImagesDeclined(me), mapImagesDeclined(other)]).toEqual([true, false]);
+    allowMapImages(me, true);
+    expect(mapImagesAllowed(me)).toBe(true);
+  });
 });

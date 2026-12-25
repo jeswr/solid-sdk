@@ -16,6 +16,7 @@ import {
   type DecideOptions,
   isRevoked,
   MAX_SLOTS,
+  PROJECTION_VERSION,
   type RequestEntry,
   readRecord,
   recordsFolder,
@@ -238,6 +239,81 @@ async function checkRecord(
     await liveCheck(checked.finding, storage, fetchFn, snapshot?.model ?? "wac", signal);
     return checked;
   };
+  /** What a record that was matched to what it was asked grants, and whether that is still so. */
+  const report = async (entry: RequestEntry, legacy: boolean): Promise<Checked> => {
+    const { grantUrl, receiptUrl } = urls(storage, snapshot.grantId);
+    let revoked: boolean;
+    try {
+      revoked = await isRevoked({ grantUrl, receiptUrl }, fetchFn, true);
+    } catch {
+      // One unreadable grant or receipt record must not hide every other finding (dec16 L1).
+      signal?.throwIfAborted();
+      const checked = await unchecked("grant-unreadable", legacy);
+      checked.finding.grantUrl = grantUrl;
+      return checked;
+    }
+    const finding: ApprovalAuditFinding = {
+      record,
+      ...base,
+      requester: entry.requester,
+      status: "unaffected",
+      legacy,
+      grantUrl,
+      revoked,
+      targets: [],
+    };
+    if (legacy && snapshot.targetDataTypes === undefined) {
+      const checked = await unchecked("no-provenance", true);
+      Object.assign(checked.finding, { grantUrl, revoked });
+      return checked;
+    }
+    const allowed = new Map<string, ApprovalRole | null>();
+    for (const url of snapshot.targets) {
+      const granted = roleOf(snapshot.targetModes[url] as RequestMode[]) as ApprovalRole;
+      const types = snapshot.targetDataTypes?.[url] ?? [];
+      // Decided under the current rule: the pinned role is exactly what its classes allow.
+      const role = legacy
+        ? roleOf(
+            types.flatMap((type) =>
+              (entry.modesByType[type] ?? []).filter(
+                (mode) => !snapshot.chosen.viewer || mode === "read",
+              ),
+            ),
+          )
+        : granted;
+      allowed.set(url, role);
+      const kept = role === null ? [] : ROLE_MODES[role];
+      const excess = ROLE_MODES[granted].filter((mode) => !kept.includes(mode));
+      finding.targets.push(target(url, granted, role, [...types], excess));
+    }
+    await liveCheck(finding, storage, fetchFn, snapshot.model ?? "wac", signal);
+    // Only a completed approval keeps roles in narrowTo: an `approving` one may never finish.
+    return { finding, ...(!revoked && outcome === "approved" && { allowed }) };
+  };
+  // A stamped record (sst-50a2) says itself what was asked and by which rule it was read, and only
+  // the owner can write it: it is checked against its own address, whatever became of the request.
+  if (snapshot?.projection === PROJECTION_VERSION) {
+    const asked = snapshot.asked;
+    const entry = {
+      id: requestId,
+      status: outcome,
+      requester: snapshot.agent,
+      dataTypes: snapshot.chosen?.dataTypes ?? [],
+      modes: [],
+      modesByType: asked ?? {},
+    } as RequestEntry;
+    try {
+      await validateSnapshot(snapshot, entry, record, { webId: owner, storage });
+      let own = false;
+      for (let n = 0; n < MAX_SLOTS && !own; n++)
+        own = (await slotUrl(storage, key, entry, entry.modesByType, owner, n)) === record;
+      if (!own) return unchecked("invalid-record");
+    } catch {
+      signal?.throwIfAborted();
+      return unchecked("invalid-record");
+    }
+    return report(entry, false);
+  }
   const resource = await read(requestId, fetchFn).catch(() => {
     signal?.throwIfAborted();
     return undefined;
@@ -258,7 +334,6 @@ async function checkRecord(
   const changed = httpTime((resource as NonNullable<typeof resource>).headers);
   if (!(changed <= decided)) return unchecked("request-changed");
   const entry = parsed.entry as RequestEntry;
-  const requester = entry.requester;
   const current = JSON.stringify(entry.modesByType);
   const legacyAsked = parsed.legacyModesByType;
   const differs = JSON.stringify(legacyAsked) !== current;
@@ -281,54 +356,7 @@ async function checkRecord(
     signal?.throwIfAborted();
     return unchecked("invalid-record", legacy);
   }
-  const { grantUrl, receiptUrl } = urls(storage, snapshot.grantId);
-  let revoked: boolean;
-  try {
-    revoked = await isRevoked({ grantUrl, receiptUrl }, fetchFn, true);
-  } catch {
-    // One unreadable grant or receipt record must not hide every other finding (dec16 L1).
-    signal?.throwIfAborted();
-    const checked = await unchecked("grant-unreadable", legacy);
-    checked.finding.grantUrl = grantUrl;
-    return checked;
-  }
-  const finding: ApprovalAuditFinding = {
-    record,
-    ...base,
-    requester,
-    status: "unaffected",
-    legacy,
-    grantUrl,
-    revoked,
-    targets: [],
-  };
-  if (legacy && snapshot.targetDataTypes === undefined) {
-    const checked = await unchecked("no-provenance", true);
-    Object.assign(checked.finding, { grantUrl, revoked });
-    return checked;
-  }
-  const allowed = new Map<string, ApprovalRole | null>();
-  for (const url of snapshot.targets) {
-    const granted = roleOf(snapshot.targetModes[url] as RequestMode[]) as ApprovalRole;
-    const types = snapshot.targetDataTypes?.[url] ?? [];
-    // Decided under the current rule: the pinned role is exactly what its classes allow.
-    const role = legacy
-      ? roleOf(
-          types.flatMap((type) =>
-            (entry.modesByType[type] ?? []).filter(
-              (mode) => !snapshot.chosen.viewer || mode === "read",
-            ),
-          ),
-        )
-      : granted;
-    allowed.set(url, role);
-    const kept = role === null ? [] : ROLE_MODES[role];
-    const excess = ROLE_MODES[granted].filter((mode) => !kept.includes(mode));
-    finding.targets.push(target(url, granted, role, [...types], excess));
-  }
-  await liveCheck(finding, storage, fetchFn, snapshot.model ?? "wac", signal);
-  // Only a completed approval keeps roles in narrowTo: an `approving` one may never finish.
-  return { finding, ...(!revoked && outcome === "approved" && { allowed }) };
+  return report(entry, legacy);
 }
 
 /** A response's `Last-Modified` in milliseconds; NaN when missing or unparsable. */

@@ -31,8 +31,15 @@ export function protectStore<T extends {}>(store: KvStore<T>): KvStore<T> {
 /** The same classification for an injected refresh-token store (MOB-P4 S12). */
 export function protectTokens(store: RefreshTokenStore): RefreshTokenStore {
   return {
-    get: async (grant, options) =>
-      await protect(() => (options === undefined ? store.get(grant) : store.get(grant, options))),
+    get: async (grant, options) => {
+      try {
+        return await (options === undefined ? store.get(grant) : store.get(grant, options));
+      } catch (cause) {
+        throw store.refused?.(cause) === true
+          ? new UnlockRefusedError(cause)
+          : new StorageFailure(cause);
+      }
+    },
     set: async (grant, token) => await protect(() => store.set(grant, token)),
     delete: async (grant) => await protect(() => store.delete(grant)),
   };
@@ -42,5 +49,13 @@ export function protectTokens(store: RefreshTokenStore): RefreshTokenStore {
 export class StorageFailure extends Error {
   constructor(cause: unknown) {
     super("Session storage failed", { cause });
+  }
+}
+
+/** The person declined to unlock the refresh-token store. Nothing was changed; they can try again. */
+export class UnlockRefusedError extends StorageFailure {
+  constructor(cause: unknown) {
+    super(cause);
+    this.name = "UnlockRefusedError";
   }
 }

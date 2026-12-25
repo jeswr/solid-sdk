@@ -469,7 +469,7 @@ function room(send: Float32Array, left: Float32Array, right: Float32Array): void
 }
 
 const FADE_IN = 0.02;
-const FADE_OUT = 5;
+const FADE_OUT = 2.5;
 /** Average level of every finished song, so one album is not louder than the next. */
 const TARGET_LEVEL = 0.115;
 const KNEE = 0.62;

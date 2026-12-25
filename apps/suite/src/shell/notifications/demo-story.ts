@@ -4,13 +4,14 @@
  * (`lib/demo-pod`) and opens that thing, with the same names and times as the app that holds it.
  */
 
+import { sharedItemPage } from "@/lib/app-item";
 import { formatDay, formatTime } from "@/lib/dates";
 import { DEMO_ROOT } from "@/lib/demo-pod/constants";
 import { LINKS, PEOPLE, type Person } from "@/lib/demo-pod/story/facts";
 import { encodeRef } from "@/lib/refs";
 import { sharedItemHref } from "@/lib/shared/items";
 import type { SuiteNotification } from "../lib/notifications-model";
-import { REQUESTS_HREF } from "./request-source";
+import { REQUESTS_HREF } from "../share/requests-on";
 
 const HOUR = 3_600_000;
 /** The friends' pod. Not imported from the seed's constants: the native build has none of them. */
@@ -39,10 +40,13 @@ export function storyNotifications(now = new Date(), accessRequests = false): Su
       target: { id: url, title: name },
       title: `${sender.name} shared ${what} with you`,
       body: name,
-      href: sharedItemHref(
-        { url, name, app: "drive", kind: "file", source: "inbox", announced: true },
-        DEMO_ROOT,
-      ),
+      // As for a real notice (pod-source.ts).
+      href:
+        sharedItemPage(url, DEMO_ROOT) ??
+        sharedItemHref(
+          { url, name, app: "drive", kind: "file", source: "inbox", announced: true },
+          DEMO_ROOT,
+        ),
       createdAt: ago(hours),
       read: false,
       ...actor(sender),

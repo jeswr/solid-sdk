@@ -26,7 +26,7 @@ import {
   type JWK,
   SignJWT,
 } from "jose";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ApiAuthError,
   assertSameOrigin,
@@ -507,6 +507,68 @@ describe("DpopApiVerifier — authentication failures (401)", () => {
       401,
     );
     expect(err.message).toMatch(/https/i);
+  });
+
+  describe("http: WebID claims (sst-h87q)", () => {
+    const attempt = async (webid: string, overrides: Partial<DpopApiVerifierOptions>) => {
+      const token = await mintAccessToken({ webid });
+      const proof = await mintProof({ accessToken: token });
+      return makeVerifier(overrides).authenticate(
+        mkRequest({ authorization: `DPoP ${token}`, dpop: proof }),
+      );
+    };
+
+    it.each([
+      "http://localhost:3000/alice/profile/card#me",
+      "http://127.0.0.1:3000/alice/profile/card#me",
+      "http://[::1]:3000/alice/profile/card#me",
+    ])("accepts %s only when allowInsecureLoopback is set", async (webid) => {
+      const credentials = await attempt(webid, { allowInsecureLoopback: true });
+      expect(credentials.webId).toBe(webid);
+      await expect(attempt(webid, {})).rejects.toMatchObject({ statusCode: 401 });
+      await expect(attempt(webid, { allowInsecureLoopback: false })).rejects.toMatchObject({
+        statusCode: 401,
+      });
+    });
+
+    it.each([
+      "http://owner.example/card#me",
+      "http://localhost.evil.example/card#me",
+      "http://evil.localhost/card#me",
+      "http://127.0.0.1.evil.example/card#me",
+      "http://10.0.0.1/card#me",
+      "http://169.254.169.254/card#me",
+      "http://localhost@evil.example/card#me",
+      "http://user:pass@localhost:3000/card#me",
+      "https://user@localhost:3000/card#me",
+      "ftp://localhost/card#me",
+      "javascript://localhost/%0aalert(1)",
+      "localhost:3000/card#me",
+    ])("refuses %s even with allowInsecureLoopback", async (webid) => {
+      await expect(attempt(webid, { allowInsecureLoopback: true })).rejects.toMatchObject({
+        statusCode: 401,
+      });
+    });
+
+    it("still checks that a loopback profile names the token's issuer", async () => {
+      const webid = "http://localhost:3000/alice/profile/card#me";
+      const profile = (issuer: string) =>
+        vi.fn<typeof fetch>(
+          async () =>
+            new Response(`<${webid}> <http://www.w3.org/ns/solid/terms#oidcIssuer> <${issuer}>.`, {
+              headers: { "content-type": "text/turtle" },
+            }),
+        );
+      const strict = { allowInsecureLoopback: true, bidirectionalMode: "strict" as const };
+      await expect(
+        attempt(webid, { ...strict, webidFetch: profile("https://other.example/") }),
+      ).rejects.toMatchObject({ statusCode: 401 });
+      const webidFetch = profile(ISSUER);
+      await expect(attempt(webid, { ...strict, webidFetch })).resolves.toMatchObject({
+        webId: webid,
+      });
+      expect(webidFetch).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("401: proof typ is not dpop+jwt", async () => {

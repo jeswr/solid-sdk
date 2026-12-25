@@ -3,34 +3,27 @@
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { type Deck, renderSlideMarkdown, type Slide } from "@jeswr/solid-slides";
-import {
-  type CSSProperties,
-  type MouseEvent,
-  memo,
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-} from "react";
+import type { Slide } from "@jeswr/solid-slides";
+import { type CSSProperties, type MouseEvent, memo, type ReactNode } from "react";
 import {
   BODY_SIZE,
   type Box,
-  fitScale,
+  deckFonts,
+  deckPalette,
   isOpening,
-  PALETTES,
+  type Look,
   type Regions,
-  regions,
   SLIDE_WIDTH,
+  sameLook,
   shownMedia,
   slideHeight,
+  slideRegions,
   TITLE_SIZE,
 } from "../lib/design";
+import { SlideObjects } from "./slide-objects";
 import { DRAWING_ALT, type PictureMode, SlidePicture } from "./slide-picture";
+import { FitText, place, SlideMarkdown } from "./slide-text";
 
-const place = ({ x, y, w, h }: Box): CSSProperties => ({ left: x, top: y, width: w, height: h });
 export const titleSize = (layout: Slide["layout"]) =>
   layout === "title"
     ? TITLE_SIZE.opening
@@ -47,11 +40,12 @@ export function SlidePaper({
   layout,
   children,
 }: {
-  deck: Pick<Deck, "theme" | "aspectRatio">;
+  deck: Look;
   layout: Slide["layout"];
   children: ReactNode;
 }) {
-  const palette = PALETTES[deck.theme];
+  const palette = deckPalette(deck);
+  const fonts = deckFonts(deck);
   const height = slideHeight(deck.aspectRatio);
   return (
     <div
@@ -60,6 +54,7 @@ export function SlidePaper({
         {
           aspectRatio: `${SLIDE_WIDTH} / ${height}`,
           "--sld-paper": palette.paper,
+          "--sld-ground": layout === "section" ? palette.accent : palette.paper,
           "--sld-ink": palette.ink,
           "--sld-muted": palette.muted,
           "--sld-accent": palette.accent,
@@ -70,61 +65,11 @@ export function SlidePaper({
     >
       <div
         className="sld-slide"
-        data-theme={deck.theme}
+        data-heading={fonts.heading}
+        data-text={fonts.body}
         data-layout={layout}
         style={{ width: SLIDE_WIDTH, height }}
       >
-        {children}
-      </div>
-    </div>
-  );
-}
-/** A box whose text shrinks until it fits. `watch` is whatever changes the text's size. */
-export function FitText({
-  box,
-  size,
-  className,
-  watch,
-  onFit,
-  children,
-}: {
-  box: Box;
-  size: number;
-  className: string;
-  watch: unknown;
-  onFit?: ((scale: number, fits: boolean) => void) | undefined;
-  children: ReactNode;
-}) {
-  const inner = useRef<HTMLDivElement>(null);
-  const reported = useRef(onFit);
-  reported.current = onFit;
-  const { w, h } = box;
-  const refit = useCallback(() => {
-    const text = inner.current;
-    if (!text) return;
-    let fitted = true;
-    const scale = fitScale((attempt) => {
-      text.style.setProperty("--sld-fit", String(attempt));
-      fitted = text.offsetHeight <= h + 1 && text.scrollWidth <= w + 1;
-      return fitted;
-    });
-    reported.current?.(scale, fitted);
-  }, [w, h]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: watch names what changes the text.
-  useLayoutEffect(refit, [refit, watch, size]);
-  useEffect(() => {
-    // The first measurement may have used a fallback font.
-    const { fonts } = document;
-    if (!fonts || fonts.status === "loaded") return;
-    let active = true;
-    void fonts.ready.then(() => active && refit());
-    return () => {
-      active = false;
-    };
-  }, [refit]);
-  return (
-    <div className={`sld-region ${className}`} style={place(box)}>
-      <div ref={inner} className="sld-fit" style={{ "--sld-size": `${size}px` } as CSSProperties}>
         {children}
       </div>
     </div>
@@ -140,12 +85,6 @@ export function MediaBox({ box, children }: { box: Box; children: ReactNode }) {
     </div>
   );
 }
-export function SlideMarkdown({ text }: { text: string }) {
-  const html = useMemo(() => renderSlideMarkdown(text), [text]);
-  // biome-ignore lint/style/useNamingConvention: React requires the __html property.
-  // biome-ignore lint/security/noDangerouslySetInnerHtml: package helper sanitises the marked output with a strict allowlist.
-  return <div className="sld-markdown" dangerouslySetInnerHTML={{ __html: html }} />;
-}
 /** A link on a slide opens beside the presentation instead of replacing it. */
 export function openSlideLink(event: MouseEvent<HTMLElement>): boolean {
   const link = event.target instanceof Element && event.target.closest("a[href]");
@@ -158,18 +97,19 @@ export function openSlideLink(event: MouseEvent<HTMLElement>): boolean {
 /** A slide as others see it. */
 export const SlideCanvas = memo(function SlideCanvas({
   slide,
-  deck: { theme, aspectRatio },
+  deck,
   mode = "stage",
 }: {
   slide: Slide;
-  deck: Pick<Deck, "theme" | "aspectRatio">;
+  deck: Look;
   mode?: PictureMode;
 }) {
   const { layout, title = "", body = "", secondBody = "" } = slide;
   const media = shownMedia(slide);
-  const boxes = regions(layout, aspectRatio, { text: !!body.trim(), media: media.length });
+  const boxes = slideRegions(slide, deck.aspectRatio);
   return (
-    <SlidePaper deck={{ theme, aspectRatio }} layout={layout}>
+    <SlidePaper deck={deck} layout={layout}>
+      <SlideObjects objects={slide.objects} behind mode={mode} />
       {boxes.title && title.trim() && (
         <FitText box={boxes.title} size={titleSize(layout)} className="sld-title" watch={title}>
           <h2>{title}</h2>
@@ -206,20 +146,20 @@ export const SlideCanvas = memo(function SlideCanvas({
           />
         </MediaBox>
       ))}
+      <SlideObjects objects={slide.objects} behind={false} mode={mode} />
     </SlidePaper>
   );
 }, sameSlide);
 /** Slides keep their identity until they change, and most edits touch one slide. */
 function sameSlide(
-  a: { slide: Slide; deck: Pick<Deck, "theme" | "aspectRatio">; mode?: PictureMode },
-  b: { slide: Slide; deck: Pick<Deck, "theme" | "aspectRatio">; mode?: PictureMode },
+  a: { slide: Slide; deck: Look; mode?: PictureMode },
+  b: { slide: Slide; deck: Look; mode?: PictureMode },
 ) {
   const { position: _a, ...before } = a.slide;
   const { position: _b, ...after } = b.slide;
   return (
     a.mode === b.mode &&
-    a.deck.theme === b.deck.theme &&
-    a.deck.aspectRatio === b.deck.aspectRatio &&
+    sameLook(a.deck, b.deck) &&
     (a.slide === b.slide || JSON.stringify(before) === JSON.stringify(after))
   );
 }

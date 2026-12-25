@@ -7,7 +7,7 @@ import { historySettled } from "../history";
 
 test("keyboard folder navigation saves an unfinished capture", async ({ page }) => {
   await page.goto("/notes");
-  await page.getByRole("textbox", { name: "Take a note", exact: true }).focus();
+  await page.getByRole("textbox", { name: "Take a note", exact: true }).click();
   await page
     .getByRole("textbox", { name: "Note text", exact: true })
     .fill("Keyboard capture\nKeep every word");

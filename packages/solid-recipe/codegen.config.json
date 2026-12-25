@@ -18,6 +18,7 @@
           "fields": {
             "name": {},
             "description": {},
+            "note": {},
             "image": {},
             "url": {},
             "author": {},
@@ -75,6 +76,13 @@
     {
       "name": "MealPlan",
       "targetClass": "https://jeswr.org/ns/recipe#MealPlan",
+      "subject": {
+        "convention": "hash-it"
+      }
+    },
+    {
+      "name": "ShoppingList",
+      "targetClass": "https://jeswr.org/ns/recipe#ShoppingList",
       "subject": {
         "convention": "hash-it"
       }

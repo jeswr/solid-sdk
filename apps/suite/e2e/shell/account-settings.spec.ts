@@ -341,7 +341,9 @@ test("storage capabilities match the demo defaults", async ({ page }) => {
         .getByRole("row")
         .filter({ has: page.getByRole("rowheader", { name: feature, exact: true }) })
         .getByRole("cell"),
-    ).toHaveText(["Trash", "Link sharing", "Move"].includes(feature) ? "Yes" : "No");
+    ).toHaveText(
+      ["Access requests", "Trash", "Link sharing", "Move"].includes(feature) ? "Yes" : "No",
+    );
   }
   await expect(page.getByText(/used \(no limit reported\)/)).toBeVisible();
 });

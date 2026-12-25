@@ -34,8 +34,8 @@ export interface A2AIntentLike {
  * Map an `@jeswr/solid-a2a` intent action verb to the corresponding ODRL action.
  * The A2A surface uses schema.org-style verbs (`read`/`create`/`update`/`append`/
  * `delete`/`list`/`grant`/`subscribe`/`query`); ODRL uses its own action concepts.
- * Verbs without a precise ODRL action map onto the `odrl:use` umbrella so a policy
- * can still gate them.
+ * `subscribe` has no precise ODRL action and maps onto the `odrl:use` umbrella so a
+ * policy can still gate it. A verb outside this table has no ODRL meaning here.
  */
 export const A2A_ACTION_TO_ODRL: Readonly<Record<string, OdrlActionName>> = {
   read: "read",
@@ -64,14 +64,18 @@ export const A2A_ACTION_TO_ODRL: Readonly<Record<string, OdrlActionName>> = {
 /**
  * Build an ODRL {@link RequestContext} from an `@jeswr/solid-a2a`-style intent, so
  * an incoming A2A request can be evaluated against an ODRL usage-control policy.
- * Unknown verbs fall back to the `odrl:use` umbrella action. Extra attributes
- * (purpose, time, recipient) are merged in by the caller.
+ * Returns `undefined` for a verb outside {@link A2A_ACTION_TO_ODRL}: there is no
+ * request to evaluate, so treat it as not permitted. Extra attributes (purpose, time,
+ * recipient) are merged in by the caller.
  */
 export function requestContextFromA2AIntent(
   intent: A2AIntentLike,
   attributes?: RequestContext["attributes"],
-): RequestContext {
-  const action = A2A_ACTION_TO_ODRL[intent.action] ?? "use";
+): RequestContext | undefined {
+  const action = Object.hasOwn(A2A_ACTION_TO_ODRL, intent.action)
+    ? A2A_ACTION_TO_ODRL[intent.action]
+    : undefined;
+  if (action === undefined) return undefined;
   // A grant intent's recipient is a natural ODRL `recipient` constraint input.
   const mergedAttributes: Record<
     string,

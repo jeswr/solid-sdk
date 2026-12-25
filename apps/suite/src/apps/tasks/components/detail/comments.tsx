@@ -17,6 +17,8 @@ import {
 import { classifyError } from "../../lib/model/errors";
 import type { StoredProject, StoredTask } from "../../lib/model/store";
 import { useMemberNames } from "../../lib/views/use-member-names";
+import { UNDO_WINDOW } from "../../state/delayed-delete";
+import { failureMessage } from "../../state/offline";
 import {
   draftKey,
   dropSentDraft,
@@ -26,6 +28,9 @@ import {
 } from "../../state/session-draft";
 import { useTasks } from "../../state/tasks-context";
 import "./comments.css";
+
+/** Undo can bring a comment back after its task was closed and opened again. */
+const restored = new Set<() => void>();
 
 /** The words are kept nowhere else, so the message has them to copy. */
 const wrote = (what: string, text: string) => ({ what, detail: `You wrote: ${text.trim()}` });
@@ -213,10 +218,12 @@ function TaskCommentsPane({ store, taskUrl }: { store: TaskCommentStore; taskUrl
     void refresh();
     const focus = () => void refresh();
     window.addEventListener("focus", focus);
+    restored.add(focus);
     return () => {
       live.current = false;
       ++generation.current;
       window.removeEventListener("focus", focus);
+      restored.delete(focus);
     };
   }, [refresh]);
   const newComment = draftKey(tasks.webId, `${taskUrl} comment`);
@@ -262,9 +269,7 @@ function TaskCommentsPane({ store, taskUrl }: { store: TaskCommentStore; taskUrl
           ? "You don't have permission to do that"
           : classifyError(cause) === "conflict"
             ? "This comment changed; try again."
-            : cause instanceof Error
-              ? cause.message
-              : "Couldn't save your comment";
+            : failureMessage(cause);
       if (live.current) {
         await refresh();
         setError(message);
@@ -275,6 +280,27 @@ function TaskCommentsPane({ store, taskUrl }: { store: TaskCommentStore; taskUrl
       pending.current = false;
       if (live.current) setBusy(false);
     }
+  };
+  const offerUndo = (undo: () => Promise<void>) => {
+    const restore = () =>
+      void undo().then(
+        () => {
+          for (const reload of restored) reload();
+        },
+        (cause) =>
+          toast.error(
+            classifyError(cause) === "conflict"
+              ? "This comment changed since, so it was not brought back"
+              : "Couldn't bring the comment back",
+            classifyError(cause) === "conflict"
+              ? undefined
+              : { action: { label: "Try again", onClick: restore } },
+          ),
+      );
+    toast.success("Deleted comment", {
+      duration: UNDO_WINDOW,
+      action: { label: "Undo", onClick: restore },
+    });
   };
   editingUrl.current = editing?.url;
   const cancel = useCallback(() => {
@@ -341,7 +367,8 @@ function TaskCommentsPane({ store, taskUrl }: { store: TaskCommentStore; taskUrl
             onClick={() =>
               void act(
                 async () => {
-                  await store.delete(comment);
+                  const undo = await store.delete(comment);
+                  offerUndo(undo);
                   if (live.current)
                     setEditing((current) => (current?.url === comment.url ? undefined : current));
                 },

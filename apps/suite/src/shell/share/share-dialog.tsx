@@ -47,7 +47,17 @@ import {
   TooltipProvider,
   toast,
 } from "@jeswr/suite-ui";
-import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  lazy,
+  type ReactNode,
+  Suspense,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useDiscardQuestion } from "@/components/discard-question";
 import { shortWebId } from "@/lib/profile/display-name";
 import { canTell, MESSAGE_LIMIT, tellShared } from "@/lib/shared/tell";
@@ -91,6 +101,10 @@ import {
 } from "./types";
 import { useAccountCheck } from "./use-account-check";
 import { InsideNotices, useInsideAccess } from "./use-inside-access";
+
+const NoticesOffer = lazy(() =>
+  import("./notices-offer").then(({ NoticesOffer }) => ({ default: NoticesOffer })),
+);
 
 export interface ShareDialogProps {
   open: boolean;
@@ -529,6 +543,16 @@ function SharingContent({
     onUnshared(unshared);
     return () => onUnshared("");
   }, [onUnshared, unshared]);
+  /** An Undo pressed while another change is being saved, or the list loads again, waits. */
+  const waiting = useRef<(() => void)[]>([]);
+  function undo(run: () => void) {
+    if (guard.busy() || !current.current) waiting.current.push(run);
+    else run();
+  }
+  useEffect(() => {
+    if (saving || blocked || !loaded) return;
+    while (!guard.busy() && waiting.current.length) waiting.current.shift()?.();
+  }, [saving, blocked, loaded, guard]);
   const app = openingApp(suiteHref);
   const Title = mobile ? SheetTitle : DialogTitle;
   const Description = mobile ? SheetDescription : DialogDescription;
@@ -668,24 +692,26 @@ function SharingContent({
             ...(!sharingGrantPolicy(loaded).disabled && {
               action: {
                 label: "Undo",
-                onClick: () => {
-                  // Undo must not overwrite a newer role, owner grant or inherited permission.
-                  if (current.current?.people.some((entry) => entry.webId === person.webId)) return;
-                  if (!sharingGrantPolicy(current.current).allowsPerson(undefined, previousRole))
-                    return;
-                  void act(
-                    person.webId,
-                    (signal) =>
-                      adapter.setPerson(url, person.webId, previousRole, {
-                        ...(person.expires ? { expires: person.expires } : {}),
-                        signal,
-                      }),
-                    undefined,
-                    undefined,
-                    undefined,
-                    () => inside.regained(person.webId, person.name ?? person.webId),
-                  );
-                },
+                onClick: () =>
+                  undo(() => {
+                    // Undo must not overwrite a newer role, owner grant or inherited permission.
+                    if (current.current?.people.some((entry) => entry.webId === person.webId))
+                      return;
+                    if (!sharingGrantPolicy(current.current).allowsPerson(undefined, previousRole))
+                      return;
+                    void act(
+                      person.webId,
+                      (signal) =>
+                        adapter.setPerson(url, person.webId, previousRole, {
+                          ...(person.expires ? { expires: person.expires } : {}),
+                          signal,
+                        }),
+                      undefined,
+                      undefined,
+                      undefined,
+                      () => inside.regained(person.webId, person.name ?? person.webId),
+                    );
+                  }),
               },
             }),
           }),
@@ -721,10 +747,11 @@ function SharingContent({
             toasterId: SHARE_TOASTER,
             action: {
               label: "Undo",
-              onClick: () => {
-                // Only the choice this message is about.
-                if (current.current?.general.mode === next.mode) changeGeneral(before, true);
-              },
+              onClick: () =>
+                undo(() => {
+                  // Only the choice this message is about.
+                  if (current.current?.general.mode === next.mode) changeGeneral(before, true);
+                }),
             },
           }),
         );
@@ -1436,6 +1463,12 @@ function SharingContent({
         <p role="status" className="text-sm">
           {`${namesOf(quiet, [...contacts.people, ...sharedGroups, ...groups])} can open this, but ${quiet.length === 1 ? "isn't" : "aren't"} told. Send them the link.`}
         </p>
+      )}
+      {/* Someone who can't open the link can ask for access, if a request can reach the owner. */}
+      {copied && session && state?.canManage && (
+        <Suspense fallback={null}>
+          <NoticesOffer session={session} title="Hear when someone asks for access" />
+        </Suspense>
       )}
       <div className={styles.footer}>
         <Button

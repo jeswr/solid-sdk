@@ -52,7 +52,8 @@ export function ShareNote({
           </p>
           <p>
             Collaborators can see and edit this note's labels and reminders. Pin and colour stay
-            yours. Realtime co-editing is not available.
+            yours. People who can edit may tick items and write at the same time as you: each change
+            shows for the others within seconds, and what both of you did is kept.
           </p>
         </>
       }

@@ -10,16 +10,31 @@ import { INITIAL_COLOURS, themeStyle } from "./themes.js";
 // A private parser: extensions registered on marked's shared one must not change this output.
 const marked = new Marked({
   renderer: {
-    // A picture on a line of its own is a figure, and its Markdown title is the caption.
+    // A picture on a line of its own is a figure, and its Markdown title is the caption. Several in
+    // one paragraph stand side by side.
     paragraph(token: Tokens.Paragraph) {
-      const parts = token.tokens.filter((part) => part.type !== "text" || part.raw.trim());
+      const parts = token.tokens.filter(
+        (part) => part.type !== "br" && (part.type !== "text" || part.raw.trim()),
+      );
       if (!parts.length || parts.some((part) => part.type !== "image")) return false;
-      return (parts as Tokens.Image[])
-        .map(
-          (image) =>
-            `<figure>${this.parser.parseInline([{ ...image, title: null }])}${image.title ? `<figcaption>${escapeHtml(image.title)}</figcaption>` : ""}</figure>\n`,
-        )
+      const images = parts as Tokens.Image[];
+      const beside = images.length > 1;
+      const figures = images
+        .map((image) => {
+          const picture = this.parser.parseInline([{ ...image, title: null }]);
+          // Pictures side by side are cut to one height, so each opens to be seen whole.
+          const address = /^<img src="([^"]*)"/.exec(picture)?.[1];
+          const shown =
+            beside && address
+              ? `<a data-picture href="${address}" title="Open the whole picture">${picture}</a>`
+              : picture;
+          return `<figure>${shown}${image.title ? `<figcaption>${escapeOnce(image.title)}</figcaption>` : ""}</figure>`;
+        })
         .join("");
+      // Four look better as two and two than as three and one.
+      return beside
+        ? `<div class="row${images.length === 4 ? " pairs" : ""}">${figures}</div>\n`
+        : `${figures}\n`;
     },
     // Form controls are never published, so a checklist keeps its state as text.
     checkbox: ({ checked }) => (checked ? "\u2611 " : "\u2610 "),
@@ -45,6 +60,9 @@ export function escapeHtml(value: string): string {
       ] as string,
   );
 }
+/** For words that Markdown may have written with entities already. */
+const escapeOnce = (value: string) =>
+  escapeHtml(value).replace(/&amp;(?=(?:#\d{1,7}|#x[\da-f]{1,6}|[a-z][a-z\d]*);)/gi, "&");
 export function escapeXml(value: string): string {
   return escapeHtml(
     [...value]
@@ -103,7 +121,19 @@ function pictureUrl(value: string | undefined, publicUrl: string): string | unde
     return undefined;
   }
 }
-export function renderMarkdown(markdown: string, publicUrl: string): string {
+/** Which column its Markdown lined a cell up with; nothing else about a cell is kept. */
+const aligned = (_tag: string, { align, scope }: Record<string, string>) => ({
+  ...(scope ? { scope } : {}),
+  ...(align === "center" || align === "right" ? { align } : {}),
+});
+/** `from`: write relative addresses out in full, for text shown at another address than its own. */
+export function renderMarkdown(
+  markdown: string,
+  publicUrl: string,
+  { from }: { from?: string } = {},
+): string {
+  const placed = (address: string) =>
+    from && !address.startsWith("#") ? new URL(address, from).href : address;
   return sanitizeHtml(marked.parse(markdown, { async: false, gfm: true }), {
     allowedTags: [
       "p",
@@ -135,11 +165,14 @@ export function renderMarkdown(markdown: string, publicUrl: string): string {
       "caption",
       "figure",
       "figcaption",
+      "div",
     ],
+    allowedClasses: { div: ["row", "pairs", "columns"] },
     allowedAttributes: {
       a: ["href", "title", "rel"],
       img: ["src", "alt", "title", "loading"],
-      th: ["scope"],
+      th: ["scope", "align"],
+      td: ["align"],
       ol: ["start"],
     },
     allowedSchemes: ["https", "http", "mailto"],
@@ -148,12 +181,16 @@ export function renderMarkdown(markdown: string, publicUrl: string): string {
     transformTags: {
       h1: "h2",
       a: (_tag, attributes) => {
-        const href = safeContentUrl(attributes.href ?? "");
+        // The way to a whole picture goes with the picture, when that isn't one to show.
+        const href =
+          "data-picture" in attributes
+            ? pictureUrl(attributes.href, publicUrl)
+            : safeContentUrl(attributes.href ?? "");
         const external = href && new URL(href, publicUrl).origin !== new URL(publicUrl).origin;
         return {
           tagName: "a",
           attribs: {
-            ...(href ? { href } : {}),
+            ...(href ? { href: placed(href) } : {}),
             ...(attributes.title ? { title: attributes.title } : {}),
             ...(external ? { rel: "noopener noreferrer" } : {}),
           },
@@ -163,9 +200,15 @@ export function renderMarkdown(markdown: string, publicUrl: string): string {
         const src = pictureUrl(attributes.src, publicUrl);
         return {
           tagName: "img",
-          attribs: { ...(src ? { src } : {}), alt: attributes.alt ?? "", loading: "lazy" },
+          attribs: {
+            ...(src ? { src: placed(src) } : {}),
+            alt: attributes.alt ?? "",
+            loading: "lazy",
+          },
         };
       },
+      th: (tagName, attributes) => ({ tagName, attribs: aligned(tagName, attributes) }),
+      td: (tagName, attributes) => ({ tagName, attribs: aligned(tagName, attributes) }),
     },
   });
 }
@@ -196,6 +239,14 @@ function publishedPosts(pages: readonly PageData[]): PageData[] {
   return publishedPages(pages)
     .filter((p) => p.kind === "post")
     .sort((a, b) => (b.published?.getTime() ?? 0) - (a.published?.getTime() ?? 0));
+}
+/**
+ * The page that a site opens with: the first in its menu, while it has no posts to list. Such a
+ * site is about its pages, and a list of nothing would be the first thing its readers see.
+ */
+export function homePage(pages: readonly PageData[]): PageData | undefined {
+  const [first] = publishedPages(pages);
+  return publishedPosts(pages).length ? undefined : first;
 }
 function dateLine(site: RenderSite, date: Date): string {
   const options = { dateStyle: "long", timeZone: "UTC" } as const;
@@ -233,6 +284,11 @@ function meta(site: RenderSite, post: PageData, known: ReturnType<typeof topics>
   if (!date && !tags) return "";
   return `<div class="meta">${date}${tags ? `<ul class="tags" aria-label="Topics">${tags}</ul>` : ""}</div>`;
 }
+/** The picture that stands for a page where its link is shared: its cover, or its first picture. */
+function sharedPicture(page: PageData, body: string): string | undefined {
+  const [, first] = /<img\b[^>]*? src="([^"]*)"/.exec(body) ?? [];
+  return page.image ?? first?.replaceAll("&amp;", "&");
+}
 interface Shell {
   title: string;
   description: string;
@@ -240,8 +296,8 @@ interface Shell {
   content: string;
   pages: readonly PageData[];
   image?: string | undefined;
-  /** The front page: its site name is the page's heading, and it has no title of its own. */
-  front?: { fingerprint?: string | undefined };
+  /** The front page. A list of posts is headed by the site's name, and a page by its own title. */
+  front?: { fingerprint?: string | undefined; titled?: boolean };
   article?: PageData;
 }
 function document(site: RenderSite, shell: Shell): string {
@@ -252,8 +308,12 @@ function document(site: RenderSite, shell: Shell): string {
   const feed = e(new URL("feed.xml", base).href);
   const item = (href: string, label: string, here: boolean) =>
     `<li><a href="${href}"${here ? ' aria-current="page"' : ""}>${e(label)}</a></li>`;
+  const opening = homePage(shell.pages);
+  const atHome = front !== undefined || (opening !== undefined && pageUrl(site, opening) === url);
+  // The front page and the page it shows are one page to a search engine, and one menu item.
+  const canonical = atHome ? new URL("index.html", base).href : url;
   const navigation = publishedPages(shell.pages)
-    .filter((p) => p.kind === "page")
+    .filter((p) => p.kind === "page" && p.slug !== opening?.slug)
     .map((p) => item(e(pageUrl(site, p)), p.title, pageUrl(site, p) === url))
     .join("");
   const picture = pictureUrl(shell.image, url);
@@ -267,7 +327,7 @@ function document(site: RenderSite, shell: Shell): string {
     ["og:title", title],
     ["og:description", description],
     ["og:type", article ? "article" : "website"],
-    ["og:url", url],
+    ["og:url", canonical],
     ["og:site_name", site.name],
     ["og:locale", site.inLanguage.replace("-", "_")],
   ];
@@ -283,7 +343,7 @@ function document(site: RenderSite, shell: Shell): string {
     // A host may legally hold ";", which would end the directive; such a picture is not shown.
     if (origin !== own && /^https:\/\/[\w.:[\]-]+$/.test(origin)) elsewhere.add(origin);
   }
-  return `<!doctype html><html lang="${e(site.inLanguage)}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${e(policy([...elsewhere]))}"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${e(front ? site.name : `${title} · ${site.name}`)}</title><meta name="description" content="${e(description)}"><meta name="author" content="${e(site.author)}">${properties.map(([property, value]) => `<meta property="${property}" content="${e(value)}">`).join("")}<meta name="twitter:card" content="${picture ? "summary_large_image" : "summary"}">${front?.fingerprint ? `<meta name="${FINGERPRINT}" content="${e(front.fingerprint)}">` : ""}<link rel="canonical" href="${e(url)}"><link rel="icon" href="${e(icon)}"><link rel="alternate" type="application/rss+xml" title="${e(site.name)}" href="${feed}"><style>${themeStyle(site.theme)}</style></head><body class="${site.theme}"><a class="skip" href="#content">Skip to content</a><header>${front ? `<h1>${name}</h1>` : `<p class="name">${name}</p>`}${site.description ? `<p>${e(site.description)}</p>` : ""}<nav aria-label="Site navigation"><ul>${item(home, "Home", Boolean(front))}${navigation}</ul></nav></header><main id="content" tabindex="-1">${content}</main><footer><p>Written by ${e(site.author)}</p><a href="${feed}">RSS feed</a></footer></body></html>`;
+  return `<!doctype html><html lang="${e(site.inLanguage)}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${e(policy([...elsewhere]))}"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${e(front ? site.name : `${title} · ${site.name}`)}</title><meta name="description" content="${e(description)}"><meta name="author" content="${e(site.author)}">${properties.map(([property, value]) => `<meta property="${property}" content="${e(value)}">`).join("")}<meta name="twitter:card" content="${picture ? "summary_large_image" : "summary"}">${front?.fingerprint ? `<meta name="${FINGERPRINT}" content="${e(front.fingerprint)}">` : ""}<link rel="canonical" href="${e(canonical)}"><link rel="icon" href="${e(icon)}"><link rel="alternate" type="application/rss+xml" title="${e(site.name)}" href="${feed}"><style>${themeStyle(site.theme)}</style></head><body class="${site.theme}"><a class="skip" href="#content">Skip to content</a><header>${front && !front.titled ? `<h1>${name}</h1>` : `<p class="name">${name}</p>`}${site.description ? `<p>${e(site.description)}</p>` : ""}<nav aria-label="Site navigation"><ul>${item(home, "Home", atHome)}${navigation}</ul></nav></header><main id="content" tabindex="-1">${content}</main><footer><p>Written by ${e(site.author)}</p>${opening ? "" : `<a href="${feed}">RSS feed</a>`}</footer></body></html>`;
 }
 function pictureTag(site: RenderSite, page: PageData, name: "cover" | "thumb"): string {
   const src = pictureUrl(page.image, pageUrl(site, page));
@@ -312,17 +372,37 @@ export function renderPage(
     if (links) more = `<nav class="more" aria-label="More posts">${links}</nav>`;
   }
   const body = renderMarkdown(page.body, url);
-  // A cover chosen from the pictures in the text is not shown twice on the page.
-  const shown = page.image !== undefined && page.body.includes(page.image);
   return document(site, {
     title: page.title,
     description: page.summary || excerpt(page.body) || site.description,
     url,
-    content: `<article class="post"><h1>${escapeHtml(page.title)}</h1>${post ? meta(site, page, topics(posts)) : ""}${shown ? "" : pictureTag(site, page, "cover")}<div class="body">${body}</div></article>${more}`,
+    content:
+      article(site, page, body, { about: post ? meta(site, page, topics(posts)) : "" }) + more,
     pages,
-    image: page.image,
+    image: sharedPicture(page, body),
     ...(post ? { article: page } : {}),
   });
+}
+function article(
+  site: RenderSite,
+  page: PageData,
+  body: string,
+  { about = "", titled = true }: { about?: string; titled?: boolean } = {},
+): string {
+  // A cover chosen from the pictures in the text is not shown twice on the page.
+  const shown = page.image !== undefined && page.body.includes(page.image);
+  return `<article class="post">${titled ? `<h1>${escapeHtml(page.title)}</h1>` : ""}${about}${shown ? "" : pictureTag(site, page, "cover")}<div class="body">${body}</div></article>`;
+}
+/** The newest cover, or the newest picture in a post when none has a cover. */
+function frontPicture(site: RenderSite, posts: readonly PageData[]): string | undefined {
+  const covered = posts.find((post) => post.image);
+  if (covered) return covered.image;
+  for (const post of posts) {
+    const url = pageUrl(site, post);
+    const picture = sharedPicture(post, renderMarkdown(post.body, url, { from: url }));
+    if (picture) return picture;
+  }
+  return undefined;
 }
 export function renderIndex(
   site: RenderSite,
@@ -330,6 +410,24 @@ export function renderIndex(
   navigation: readonly PageData[] = [],
   fingerprint?: string,
 ): string {
+  const url = new URL("index.html", baseUrl(site)).href;
+  const home = homePage(pages);
+  if (home) {
+    const body = renderMarkdown(home.body, url, { from: pageUrl(site, home) });
+    // "Home", or the site's own name again, says nothing under the site's name.
+    const named = [site.name, "Home"].some(
+      (name) => name.trim().toLowerCase() === home.title.trim().toLowerCase(),
+    );
+    return document(site, {
+      title: site.name,
+      description: site.description || home.summary || excerpt(home.body),
+      url,
+      content: article(site, home, body, { titled: !named }),
+      pages: navigation,
+      image: sharedPicture(home, body),
+      front: { fingerprint, titled: !named },
+    });
+  }
   const posts = publishedPosts(pages);
   const known = topics(posts);
   const link = (p: PageData) =>
@@ -349,11 +447,12 @@ export function renderIndex(
     .join("");
   return document(site, {
     title: site.name,
-    description: site.description,
-    url: new URL("index.html", baseUrl(site)).href,
+    // A link shared in a chat shows this, so a site without a tagline still says something.
+    description: site.description || `By ${site.author}`,
+    url,
     content: `${entries ? `<div class="entries">${entries}</div>` : '<p class="empty">There are no posts to read yet.</p>'}${list ? `<section class="topics" aria-labelledby="topics"><h2 id="topics">Topics</h2><dl>${list}</dl></section>` : ""}`,
     pages: navigation,
-    image: posts.find((p) => p.image)?.image,
+    image: frontPicture(site, posts),
     front: { fingerprint },
   });
 }
@@ -370,7 +469,7 @@ export function renderFeed(site: RenderSite, pages: readonly PageData[]): string
 }
 const FINGERPRINT = "publish-version";
 /** Raised whenever the published HTML changes, so that existing sites are brought up to date. */
-const RENDER_VERSION = 4;
+const RENDER_VERSION = 6;
 /**
  * Names everything the public files are made from: the site's settings, its published pages and
  * this renderer. The front page carries it and is written last, so a public copy whose

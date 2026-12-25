@@ -1,8 +1,11 @@
 // AUTHORED-BY Claude Opus 5.6
 import { textChips } from "@jeswr/suite-sdk/chips";
 import { expect, it, vi } from "vitest";
+import { ChatClient } from "../src/apps/chat/lib/client";
+import { loadSeen, type SeenReceipt } from "../src/apps/chat/lib/model";
+import { seenBy } from "../src/apps/chat/state/seen";
 import { createDemoPod, type DemoPodSnapshot } from "../src/lib/demo-pod/pod";
-import { DEMO_ROOT } from "../src/lib/demo-pod/seed";
+import { DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
 import { buildDemoStory } from "../src/lib/demo-pod/story";
 import { LINKS, PEOPLE, storyDates } from "../src/lib/demo-pod/story/facts";
 import { peopleProfile } from "../src/lib/demo-pod/story/people";
@@ -41,6 +44,36 @@ it("links only to items that exist, and links them both ways across the apps", a
   expect([...apps("tasks")]).toEqual(expect.arrayContaining(["docs", "notes", "sheets"]));
   expect([...apps("notes")]).toEqual(expect.arrayContaining(["places"]));
   expect([...apps("chat")]).toEqual(expect.arrayContaining(["calendar", "photos", "trips"]));
+});
+
+it("shows who has seen the chat messages, with one person still to read the last one", async () => {
+  const pod = createDemoPod({
+    root: DEMO_ROOT,
+    snapshot: await buildDemoStory(Date.now()),
+  });
+  const chat = new ChatClient(pod.fetch, DEMO_ROOT, DEMO_WEBID, pod.fetch, "Alice", false);
+  const standing = new Map<string, string>();
+  for (const slug of ["harbour-map", "lisbon-weekend", "little-lantern", "carol"]) {
+    const url = `${DEMO_ROOT}chat/rooms/${slug}/`;
+    const room = await chat.room(url);
+    const { messages } = await chat.messages(url, { days: 60 });
+    const others = (room.memberContainers ?? []).filter(({ owner }) => owner !== room.creator);
+    const receipts = new Map<string, SeenReceipt>();
+    for (const member of others) {
+      const { receipt } = await loadSeen(pod.fetch, url, member);
+      expect(receipt, `${slug} ${member.owner}`).toBeDefined();
+      if (receipt) receipts.set(member.owner, receipt);
+    }
+    const people = others.map(({ owner }) => owner);
+    const seen = [...seenBy(messages, room.creator as string, people, receipts).values()].at(-1);
+    standing.set(slug, `${seen?.status} ${seen?.seen.length} ${seen?.waiting.length}`);
+  }
+  expect(Object.fromEntries(standing)).toEqual({
+    "harbour-map": "seen 2 0",
+    "lisbon-weekend": "sent 1 1",
+    "little-lantern": "seen 2 0",
+    carol: "seen 1 0",
+  });
 });
 
 it("has something in every app of the story, and nothing written in the future", async () => {

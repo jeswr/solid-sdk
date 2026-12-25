@@ -158,6 +158,45 @@ it("shows a view that was never scrolled from its top again", async () => {
   expect(main.scrollTop).toBe(0);
 });
 
+/** The browser's Navigation API, as far as an entry is announced. */
+async function withNavigation() {
+  const navigation = new EventTarget();
+  vi.stubGlobal("navigation", navigation);
+  vi.resetModules();
+  memory = await import("../../src/shell/scroll-memory");
+  memory.watchScroll();
+  return (path: string) => {
+    history.pushState(null, "", path);
+    navigation.dispatchEvent(
+      Object.assign(new Event("currententrychange"), { navigationType: "push" }),
+    );
+  };
+}
+
+it.each([
+  true,
+  false,
+])("keeps a list where it is on Back to a message beside it (announced: %s)", async (announced) => {
+  const push = announced
+    ? await withNavigation()
+    : (path: string) => history.pushState(null, "", path);
+  open("/mail/inbox");
+  scroll(900);
+  push("/mail/inbox?message=1");
+  push("/mail/inbox?message=2");
+  history.back();
+  await wait(80);
+  expect(main.scrollTop).toBe(900);
+  if (!announced) return;
+  // Scrolled on in the next one, the first is still where it was.
+  push("/mail/inbox?message=3");
+  scroll(1_500);
+  history.back();
+  await wait(80);
+  expect(main.scrollTop).toBe(900);
+  vi.unstubAllGlobals();
+});
+
 it("leaves a link to a heading on the page alone", async () => {
   open("/docs/help");
   scroll(500);

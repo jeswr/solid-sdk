@@ -19,7 +19,7 @@ vi.mock("@jeswr/suite-ui", async (original) => {
   const ui = await original<typeof import("@jeswr/suite-ui")>();
   return { ...ui, toast: Object.assign(vi.fn(), ui.toast, { error, success }) };
 });
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
+vi.mock("next/navigation", () => ({ usePathname: () => "/drive", useRouter: () => ({ push }) }));
 vi.mock("../src/apps/sheets/lib/workbook", () => ({
   createWorkbookService: () => ({ createFromCsv: create }),
 }));

@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import type { TodayLists } from "./today";
 
@@ -47,6 +47,5 @@ export function useTickedTasks(tasks: readonly Task[]) {
       return after;
     });
   }, []);
-  const asked = useMemo(() => [...ticked.keys()], [ticked]);
-  return { ticked, asked, tick, settled, reopened };
+  return { ticked, tick, settled, reopened };
 }

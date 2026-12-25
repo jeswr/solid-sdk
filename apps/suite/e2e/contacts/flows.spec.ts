@@ -100,8 +100,9 @@ test("three-contact vCard warns about a duplicate and an included copy can be me
   await accessible(page);
   await page.getByLabel("Choose files", { exact: true }).setInputFiles(vcardFixture);
   await expect(page.getByRole("heading", { name: "Preview contacts", exact: true })).toBeFocused();
-  const preview = page.getByRole("table", { name: "Contacts to import", exact: true });
-  await expect(preview.getByRole("checkbox")).toHaveCount(3);
+  // A table, or a list on a phone.
+  const preview = page.getByRole("region", { name: "Import contacts", exact: true });
+  await expect(preview.getByRole("checkbox", { name: /^Include / })).toHaveCount(3);
   const duplicate = preview.getByRole("checkbox", { name: "Include Mira Quill copy", exact: true });
   await expect(duplicate).not.toBeChecked();
   await expect(duplicate).toHaveAccessibleDescription(/Possible duplicate: Mira Quill/);
@@ -114,7 +115,7 @@ test("three-contact vCard warns about a duplicate and an included copy can be me
   await accessible(page);
   await duplicate.check();
   await page.getByRole("button", { name: "Import 3 contacts", exact: true }).click();
-  await expect(page.getByText("3 contacts imported. 0 failed.", { exact: true })).toBeVisible();
+  await expect(page.getByText("3 contacts imported.", { exact: true })).toBeVisible();
   await accessible(page);
   await page.getByRole("link", { name: "Done", exact: true }).click();
   await expect(contactCount(page)).toHaveText("3 contacts");

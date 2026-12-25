@@ -10,6 +10,7 @@ export function firstLine(editor: Editor): { title: string; finished: boolean } 
   let lines = 0;
   let title = deriveTitle({ type: "doc", content: [] });
   editor.state.doc.descendants((node) => {
+    if (node.type.name === "table") return false;
     if (node.isTextblock && node.textContent.trim()) {
       if (!lines) title = deriveTitle({ type: "doc", content: [node.toJSON()] });
       lines++;

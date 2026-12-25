@@ -3,6 +3,8 @@
 import type { DriveClient, DriveItem } from "@/apps/drive/lib/client/client";
 import { isOwnStorage } from "@/apps/drive/lib/client/ownership";
 import { asDocument, listDocuments } from "@/apps/drive/lib/documents/documents";
+import { subjectOf } from "@/apps/drive/lib/documents/shortcuts";
+import { isShortcut } from "@/apps/drive/lib/files/paths";
 import { isHidden, surveyTree } from "@/apps/drive/lib/operations/operations";
 import { listLibrary } from "@/apps/photos/lib/data/library";
 import { photoDataStorage } from "@/apps/photos/lib/data/storage";
@@ -26,16 +28,20 @@ const asFile = (item: DriveItem): DriveFile => ({ item, choice: driveChoice(item
 
 /**
  * A folder's own folders and files. What another app made is left out for a caller that wants
- * files: its bytes are the app's data, which nobody could open as an attachment.
+ * files: its bytes are the app's data, which nobody could open as an attachment. A shortcut is the
+ * document it stands for, and is left out until that is known.
  */
 export function folderView(
   items: readonly DriveItem[],
   storageUrl: string,
   documents: boolean,
 ): { folders: DriveItem[]; files: DriveFile[] } {
+  const seen = new Set<string>();
   const shown = items
-    .filter((item) => !isHidden(item))
-    .map((item) => asDocument(item, storageUrl))
+    .filter((item) => !isHidden(item) && (item.target || !isShortcut(item.url)))
+    .map((item) => asDocument(subjectOf(item), storageUrl))
+    // Two shortcuts can stand for one document.
+    .filter(({ url }) => !seen.has(url) && seen.add(url))
     .sort((a, b) => a.name.localeCompare(b.name));
   return {
     folders: shown.filter((item) => item.kind === "folder" && !item.workbook),

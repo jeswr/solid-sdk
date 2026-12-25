@@ -26,7 +26,7 @@ describe.skipIf(!RUN)("scaffold -> tsc green (slow)", () => {
     if (workDir) await rm(workDir, { recursive: true, force: true });
   });
 
-  it("scaffolded app passes npx tsc --noEmit AND next build; reports wall time vs S1", async () => {
+  it("scaffolded app passes lint, its tests, npx tsc --noEmit AND next build; reports wall time vs S1", async () => {
     const t0 = Date.now();
     workDir = await mkdtemp(join(tmpdir(), "csa-tsc-"));
     const prevCwd = process.cwd();
@@ -44,6 +44,12 @@ describe.skipIf(!RUN)("scaffold -> tsc green (slow)", () => {
       stdio: "inherit",
     });
     expect(install.status, "npm install failed").toBe(0);
+
+    // The steps bin.ts takes after its install, then the app's own lint and tests.
+    for (const args of [["run", "fix:lockfile-transport"], ["run", "lint"], ["test"]]) {
+      const step = spawnSync("npm", args, { cwd: target, encoding: "utf8" });
+      expect(step.status, `npm ${args.join(" ")} failed:\n${step.stdout}\n${step.stderr}`).toBe(0);
+    }
 
     const tsc = spawnSync("npx", ["tsc", "--noEmit"], {
       cwd: target,

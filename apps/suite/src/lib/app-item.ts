@@ -1,10 +1,13 @@
 // AUTHORED-BY Claude Opus 5.6
+import { isPublicHttpsUrl } from "@jeswr/suite-sdk/shared";
 import type { AppSlug } from "@jeswr/suite-ui";
 import { healthHref } from "@/apps/health/lib/address";
+import { categoryHref } from "@/apps/money/lib/address";
 import { deckHref } from "@/apps/slides/lib/deck-link";
 import { bookingHref, tripHref } from "@/apps/trips/lib/address";
 import { boardHref } from "@/apps/whiteboard/lib/address";
 import { chatPage, chatRoomOf } from "./chat-link";
+import { isDemoAddress } from "./demo-pod/constants";
 import { encodeRef } from "./refs";
 
 /** Where an item that an app keeps in its own folder of the pod opens. */
@@ -93,6 +96,7 @@ export function appItemPage(iri: string, storageUrl: string): AppItemPage | unde
     case "media":
       return direct ? page(query("/media/item", "ref", url)) : page();
     case "money":
+      if (section === "categories.ttl" && iri.includes("#")) return page(categoryHref(iri));
       // An account is known by its whole address, so a link to only its file opens Money.
       return section === "accounts" && iri.includes("#")
         ? page(`/money/a/${encodeRef(iri)}`)
@@ -125,4 +129,57 @@ export function appItemPage(iri: string, storageUrl: string): AppItemPage | unde
     default:
       return page();
   }
+}
+
+/**
+ * The apps that open an item from anyone's pod by its address, and the layout each gives its items.
+ * Every one reads another person's item without the account first, and asks before using it.
+ */
+const SHARED_PAGES: readonly (readonly [layout: RegExp, page: (url: string) => string])[] = [
+  [/\/(?:pod-)?tasks\/projects\/[^/]+\.ttl$/, (url) => `/tasks/p/${encodeRef(url)}`],
+  [/\/(?:pod-)?docs\/[^/]+\.ttl$/, (url) => `/docs/d/${encodeRef(url)}`],
+  [/\/notes\/(?:archive\/)?[^/]+\.ttl$/, (url) => `/notes/n/${encodeRef(url)}`],
+  [/\/photos\/albums\/[A-Za-z0-9][\w-]*\.ttl$/, (url) => `/photos/a/${encodeRef(url)}`],
+  [/\/photos\/items\/[A-Za-z0-9][\w-]*\.ttl$/, (url) => `/photos/p/${encodeRef(`${url}#it`)}`],
+  // Forms names every form it makes `#form` in its own file.
+  [/\/forms\/[^/]+\.ttl$/, (url) => query("/forms/f", "form", `${url}#form`)],
+];
+/** Spreadsheets and presentations, which open in their app from the person's own pod. */
+const OWN_PAGES: typeof SHARED_PAGES = [
+  [/\/sheets\/[^/]+\/$/, (url) => `/sheets/s/${encodeRef(url)}`],
+  [/\/slides\/[^/]+\.ttl$/, deckHref],
+];
+
+/**
+ * The page for an item that a notification names, in the person's own pod or in anyone else's. Its
+ * sender chose the address, so it must have exactly the layout that an app gives its items, and an
+ * address outside the person's own server must be public. Undefined when no app is known to open
+ * it: Drive shows it then, and Drive's page passes another person's spreadsheets and presentations
+ * on to their apps once it has found that they are.
+ */
+export function sharedItemPage(iri: string, storageUrl?: string): string | undefined {
+  const url = iri.split("#")[0] as string;
+  if (!URL.canParse(url) || new URL(url).href !== url || /[?%\s]|:\/\/.*(?:\/\/|@)/.test(url))
+    return undefined;
+  const { origin, pathname } = new URL(url);
+  const own = storageUrl !== undefined && url.startsWith(storageUrl);
+  if (
+    !own &&
+    !isPublicHttpsUrl(url) &&
+    !(storageUrl && origin === new URL(storageUrl).origin) &&
+    !(isDemoAddress(url) && isDemoAddress(storageUrl ?? ""))
+  )
+    return undefined;
+  // A folder in someone's Drive may have any name; an app's own folder is never in there.
+  if (!own && pathname.includes("/drive/")) return undefined;
+  const pages = own ? [...SHARED_PAGES, ...OWN_PAGES] : SHARED_PAGES;
+  // In the person's own pod an app's folder is directly in the storage, never nested in another.
+  const path = own ? `/${url.slice(storageUrl.length)}` : pathname;
+  const found = pages.find(([layout]) => {
+    const at = path.search(layout);
+    return own ? at === 0 : at >= 0;
+  });
+  if (found) return found[1](url);
+  const app = own ? appItemPage(iri, storageUrl) : undefined;
+  return app && app.href !== `/${app.app}` ? app.href : undefined;
 }

@@ -4,6 +4,7 @@
 // preview (`announced`). It is unread until the user has opened it since it was last shared.
 import type { SharedItem } from "@jeswr/suite-sdk/shared";
 import type { DriveItem } from "../client/client";
+import { nameOf } from "../files/paths";
 
 /** What a share notification adds to a Shared with me row. */
 export interface InboxShareFields {
@@ -50,7 +51,9 @@ export function withInboxShares<T extends Opened>(
     const share = shares.get(row.url);
     if (!share) return row;
     shares.delete(row.url);
-    return { ...row, ...shareFields(share, row.openedAt) };
+    // The name it was shared under says more than its file's name, which is all an opening records.
+    const name = row.name === nameOf(row.url) ? share.name : row.name;
+    return { ...row, name, ...shareFields(share, row.openedAt) };
   });
   for (const share of shares.values())
     rows.push({

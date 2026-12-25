@@ -117,3 +117,23 @@ describe("Markdown interchange", () => {
     expect(html).toContain('rel="noopener noreferrer"');
   });
 });
+it("takes a smaller heading as the title of a slide that starts with one", () => {
+  const { name, slides } = deckFromMarkdown(
+    "## Harbour plan\nIntro\n---\n\n### Costs\n- Rope\n---\nWords first\n## Then a heading\n---\n## Under\n# Main",
+  );
+  expect(name).toBe("Harbour plan");
+  expect(slides.map(({ title, body }) => [title, body])).toEqual([
+    ["Harbour plan", "Intro"],
+    ["Costs", "- Rope"],
+    ["", "Words first\n## Then a heading"],
+    ["Main", "## Under"],
+  ]);
+  // What Slides exported says for itself which slides have no title.
+  const untitled = { ...newDeck(), slides: [{ ...newSlide("a"), body: "## Only text" }] };
+  const [back] = deckFromMarkdown(deckToMarkdown(untitled)).slides;
+  expect([back?.title, back?.body]).toEqual(["", "## Only text"]);
+});
+it("shows a numbered list from the number it starts at", () => {
+  expect(renderSlideMarkdown("3. Third\n4. Fourth")).toContain('<ol start="3">');
+  expect(renderSlideMarkdown("1. First")).toContain("<ol>");
+});

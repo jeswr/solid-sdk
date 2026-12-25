@@ -103,6 +103,16 @@ const pressed = (event: Event) => {
   pressedInPage =
     event.target instanceof Element && !!event.target.closest(".suite-main, .suite-topbar");
 };
+/**
+ * An entry added to the page on screen, as when a message opens beside its list, starts where the
+ * page is now. Browsers that don't announce it leave the place alone on a Back to it.
+ */
+const added = (event: Event) => {
+  if ((event as Event & { navigationType?: string | null }).navigationType !== "push") return;
+  const page = here();
+  const main = scroller();
+  if (main && page.path === shown?.path && !tops.has(page.key)) tops.set(page.key, main.scrollTop);
+};
 const popped = () => {
   const page = here();
   if (page.path !== shown?.path) {
@@ -112,8 +122,7 @@ const popped = () => {
   // Another view of the page on screen.
   shown = page;
   opener = undefined;
-  // A view that was never scrolled was at its top. A link to a heading scrolls by itself.
-  const top = tops.get(page.key) ?? (window.location.hash ? undefined : 0);
+  const top = tops.get(page.key);
   if (top !== undefined) bringBack(page.key, top);
 };
 
@@ -125,6 +134,10 @@ export function watchScroll(): void {
   document.addEventListener("scroll", remember, true);
   document.addEventListener("click", pressed, true);
   window.addEventListener("popstate", popped, true);
+  (window as { navigation?: EventTarget }).navigation?.addEventListener(
+    "currententrychange",
+    added,
+  );
 }
 
 /** Tells the memory which page is on screen now. */

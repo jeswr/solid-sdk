@@ -9,8 +9,13 @@ vi.mock("next/link", () => ({
   default: ({ children, ...props }: { children: ReactNode }) => h("a", props, children),
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn() }) }));
+const session = vi.hoisted(() => ({
+  storageUrl: "https://pod.test/",
+  webId: "https://pod.test/#me",
+  fetch: async () => new Response(null, { status: 404 }),
+}));
 vi.mock("../src/apps/home/components/home-app", () => ({
-  useHomeSession: () => ({ storageUrl: "https://pod.test/", webId: "https://pod.test/#me" }),
+  useHomeSession: () => session,
 }));
 vi.mock("../src/apps/home/state/permissions", async (original) => ({
   ...(await original<Record<string, unknown>>()),

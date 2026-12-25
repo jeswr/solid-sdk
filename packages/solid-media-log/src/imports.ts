@@ -28,6 +28,8 @@ export interface MediaImport {
 }
 export const MAX_IMPORT_CHARS = 4 * 1024 * 1024;
 export const MAX_IMPORT_ROWS = 5000;
+/** A viewing history has a row for every episode ever watched. */
+const MAX_HISTORY_ROWS = 50_000;
 
 function normalized(value: string): string {
   return value.normalize("NFKC").trim().replace(/\s+/g, " ").toLocaleLowerCase("en-GB");
@@ -53,6 +55,12 @@ export function mediaImportKey(entry: MediaEntry): string {
 export function mediaImportOccurrence(entry: MediaEntry): string {
   return JSON.stringify([mediaImportKey(entry), entry.status === "finished", entry.finished ?? ""]);
 }
+/**
+ * A series that Netflix's history last mentions a while before its end. That it was finished is a
+ * guess: the file doesn't say, so it never changes an item that is waiting or under way.
+ */
+export const isGuessedEnding = ({ source, kind, status }: MediaEntry): boolean =>
+  source === "Netflix" && kind === "tv" && status === "finished";
 /** Everything an entry holds, for telling whether two are the same in every field. */
 function mediaContents(entry: MediaEntry): string {
   return JSON.stringify(
@@ -85,6 +93,7 @@ export function mediaImportIndex(entries: Iterable<MediaEntry> = []): MediaImpor
       const key = mediaImportKey(entry);
       const known = dates.get(key);
       if (entry.status !== "finished") return !!known || unfinished.has(key) || abandoned.has(key);
+      if (isGuessedEnding(entry) && unfinished.has(key)) return true;
       return !!known && (!entry.finished || known.has("") || known.has(entry.finished));
     },
     completionTarget(entry, own = false) {
@@ -121,6 +130,43 @@ export function mediaImportIndex(entries: Iterable<MediaEntry> = []): MediaImpor
 /** Dated rewatches remain distinct; undated watched/ratings rows match any dated log. */
 export function mediaImportDuplicate(entry: MediaEntry, existing: readonly MediaEntry[]): boolean {
   return mediaImportIndex(existing).has(entry);
+}
+/**
+ * The entries of this package's own export that look like earlier versions of logs on the shelf: the
+ * same work and finish date, or the same work where either is undated, with other details changed
+ * since. Each log on the shelf stands for one entry at most, so a reread is not taken for one.
+ */
+export function mediaImportRevisions(
+  entries: Iterable<MediaEntry>,
+  shelf: Iterable<MediaEntry>,
+): Set<MediaEntry> {
+  const incoming = [...entries];
+  const contents = new Set(incoming.map(mediaContents));
+  const shelved = new Set<string>();
+  /** Logs that no entry equals in every field, by work. */
+  const changed = new Map<string, MediaEntry[]>();
+  for (const log of shelf) {
+    const held = mediaContents(log);
+    shelved.add(held);
+    if (contents.has(held)) continue;
+    const key = mediaImportKey(log);
+    changed.set(key, [...(changed.get(key) ?? []), log]);
+  }
+  const waiting = incoming.filter((entry) => !shelved.has(mediaContents(entry)));
+  const revisions = new Set<MediaEntry>();
+  const match = (same: (entry: MediaEntry, log: MediaEntry) => boolean) => {
+    for (const entry of waiting) {
+      if (revisions.has(entry)) continue;
+      const logs = changed.get(mediaImportKey(entry)) ?? [];
+      const at = logs.findIndex((log) => same(entry, log));
+      if (at < 0) continue;
+      logs.splice(at, 1);
+      revisions.add(entry);
+    }
+  };
+  match((entry, log) => entry.finished === log.finished);
+  match((entry, log) => !entry.finished || !log.finished);
+  return revisions;
 }
 /** Decode legacy exports without silently replacing invalid UTF-8 characters. */
 export function decodeMediaCsv(bytes: Uint8Array): { text: string; legacyEncoding: boolean } {
@@ -199,7 +245,7 @@ function number(raw: string | undefined): number | undefined {
   return Number(raw);
 }
 /** Frame one logical record at a time so limits apply before token and object allocation. */
-function* boundedRows(text: string): Generator<string[], void> {
+function* boundedRows(text: string, most = MAX_IMPORT_ROWS): Generator<string[], void> {
   const source = text.replace(/^\uFEFF/, "");
   let start = 0;
   let quoted = false;
@@ -215,7 +261,8 @@ function* boundedRows(text: string): Generator<string[], void> {
       throw new TypeError("The CSV header exceeds the import limit");
     const cells = parseCsvRows(source.slice(start, i))[0];
     if (cells) {
-      if (++rows > MAX_IMPORT_ROWS + 1) throw new TypeError("Import up to 5,000 rows at a time");
+      if (++rows > most + 1)
+        throw new TypeError(`Import up to ${most.toLocaleString("en-GB")} rows at a time`);
       yield cells;
     }
     if (char === "\r" && source[i + 1] === "\n") i++;
@@ -362,6 +409,161 @@ export function parseStoryGraphCsv(text: string): MediaImport {
   });
 }
 
+type DateOrder = "ymd" | "dmy" | "mdy";
+/** Netflix writes dates the way the account's language does, and doesn't say which way that is. */
+function historyDate(raw: string, order: DateOrder): string | undefined {
+  const parts = /^(\d{1,4})[./-](\d{1,2})[./-](\d{1,4})\.?$/.exec(raw.trim());
+  if (!parts) return undefined;
+  const [, a = "", b = "", c = ""] = parts;
+  const [year, month, day] = order === "ymd" ? [a, b, c] : order === "dmy" ? [c, b, a] : [c, a, b];
+  if (year.length !== 4 && year.length !== 2) return undefined;
+  const full = year.length === 2 ? `20${year}` : year;
+  const value = `${full}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`;
+  return isMediaDate(value) ? value : undefined;
+}
+/** The way of reading the dates that most rows allow, and that best keeps them latest first. */
+function historyOrder(dates: readonly string[]): DateOrder {
+  let best: { order: DateOrder; read: number; sorted: number } | undefined;
+  for (const order of ["mdy", "dmy", "ymd"] as const) {
+    const days = dates.flatMap((raw) => historyDate(raw, order) ?? []);
+    const sorted = days.filter((day, at) => at === 0 || day <= (days[at - 1] as string)).length;
+    if (!best || days.length > best.read || (days.length === best.read && sorted > best.sorted))
+      best = { order, read: days.length, sorted };
+  }
+  return best?.order ?? "mdy";
+}
+/** What begins the part of a title that names a season, in the languages Netflix is used in most. */
+const SEASON =
+  /^(?:(?:the )?(?:complete )?(?:season|series|part|volume|vol\.?|book|chapter|collection|staffel|teil|saison|partie|temporada|parte|stagione|seizoen|deel|sæson|säsong|sesong|sezon|kausi)\s*[\d.IVX]+|(?:season|series|part|volume|book|chapter) (?:one|two|three|four|five|six|seven|eight|nine|ten)|(?:limited|mini)[- ]?series|miniserie|miniserien)\b/i;
+const SERIES_ONLY =
+  /^(?:(?:season|series|staffel|saison|temporada|stagione|seizoen)\s|(?:limited|mini)[- ]?series)/i;
+interface Viewing {
+  row: number;
+  /** The film, or the series that an episode is of. */
+  title: string;
+  /** The season and episode, for an episode. */
+  season?: string;
+  episode?: string;
+  day: string;
+}
+/** "Series: Season 2: Episode". A film may have a colon in its name too. */
+function splitTitle(raw: string): Pick<Viewing, "title" | "season" | "episode"> {
+  const parts = raw.split(/:\s+/);
+  const at = parts.findIndex((text, index) => index > 0 && SEASON.test(text));
+  // "Dune: Part Two" names a film, so such a part needs an episode after it; a season doesn't.
+  return at < 1 || (at === parts.length - 1 && !SERIES_ONLY.test(parts[at] as string))
+    ? { title: raw }
+    : { title: parts.slice(0, at).join(": "), season: parts[at], episode: raw };
+}
+const daysBetween = (from: string, to: string) => (Date.parse(to) - Date.parse(from)) / 86_400_000;
+/** How recently a series was watched for it to be taken as still going on. */
+export const WATCHING_DAYS = 30;
+/** This many titles that begin alike are episodes when they were first seen within these days. */
+const EPISODES = 4;
+const EPISODES_DAYS = 30;
+/** The beginnings that several titles share as episodes of a series do, and not as sequels do. */
+function seriesNames(viewings: readonly Viewing[]): Set<string> {
+  const begun = new Map<string, Map<string, string>>();
+  for (const { title, season, day } of viewings) {
+    const name = season ? undefined : beginning(title);
+    if (!name) continue;
+    const days = begun.get(name) ?? new Map<string, string>();
+    const first = days.get(title);
+    begun.set(name, days.set(title, first && first < day ? first : day));
+  }
+  const names = [...begun].filter(([, titles]) => {
+    const days = [...titles.values()].sort();
+    return days.some((day, at) => {
+      const last = days[at + EPISODES - 1];
+      return last !== undefined && daysBetween(day, last) <= EPISODES_DAYS;
+    });
+  });
+  return new Set(names.map(([name]) => name));
+}
+const beginning = (title: string) => /^(.+?):\s+\S/.exec(title)?.[1];
+/**
+ * Netflix's viewing history: a title and a day for everything that was watched. A film is logged on
+ * the day it was seen. A series is one item, however many episodes: under way when one was watched
+ * in the last 30 days that the file covers, and otherwise finished on the day of the last of them.
+ * That is a guess, as the file doesn't say whether a series was seen to its end, so a host offers to
+ * keep them all under way. The progress counts the episodes seen of the last season.
+ */
+export function parseNetflixCsv(text: string): MediaImport {
+  if (text.length > MAX_IMPORT_CHARS) throw new TypeError("Choose a CSV smaller than 4 MiB");
+  const rows = boundedRows(text, MAX_HISTORY_ROWS);
+  const headers = (rows.next().value ?? []).map((header) => header.trim());
+  const titleAt = headers.indexOf("Title");
+  const dateAt = headers.indexOf("Date");
+  if (titleAt < 0 || dateAt < 0)
+    throw new TypeError("This export needs these columns: Title, Date");
+  const issues: ImportIssue[] = [];
+  const read = [...rows].map((cells, index) => ({
+    row: index + 2,
+    title: (cells[titleAt] ?? "").trim(),
+    date: cells[dateAt] ?? "",
+  }));
+  const order = historyOrder(read.map(({ date: raw }) => raw));
+  const viewings: Viewing[] = [];
+  for (const { row, title, date: raw } of read) {
+    const day = historyDate(raw, order);
+    if (title && day) viewings.push({ row, day, ...splitTitle(title) });
+    else issues.push({ row, message: title ? "Invalid date" : "No title" });
+  }
+  // "Series: Episode", without a season.
+  const named = seriesNames(viewings);
+  const series = new Map<string, Viewing[]>();
+  const films = new Map<string, Viewing[]>();
+  for (const viewing of viewings) {
+    const name = beginning(viewing.title);
+    const episode =
+      viewing.season === undefined && name && named.has(name)
+        ? { ...viewing, title: name, season: "", episode: viewing.title }
+        : viewing;
+    const group = episode.episode === undefined ? films : series;
+    const known = group.get(episode.title);
+    if (known) known.push(episode);
+    else group.set(episode.title, [episode]);
+  }
+  const latest = viewings.reduce((last, { day }) => (day > last ? day : last), "");
+  const found: { row: number; entry: MediaEntry }[] = [];
+  const add = (row: number, entry: MediaEntry) => {
+    try {
+      found.push({ row, entry: validateEntry({ ...entry, source: "Netflix" }) });
+    } catch (error) {
+      issues.push({ row, message: (error as Error).message });
+    }
+  };
+  for (const [title, times] of films) {
+    const days = [...times].sort((a, b) => a.day.localeCompare(b.day));
+    days.forEach(({ row, day }, at) => {
+      const next = days[at + 1];
+      // Seen over a few evenings, it was finished on the last of them.
+      if (!next || daysBetween(day, next.day) > 7)
+        add(row, { title, kind: "film", status: "finished", finished: day });
+    });
+  }
+  for (const [title, episodes] of series) {
+    const days = [...episodes].sort((a, b) => a.day.localeCompare(b.day));
+    const first = days[0] as Viewing;
+    const last = days.at(-1) as Viewing;
+    const watching = daysBetween(last.day, latest) <= WATCHING_DAYS;
+    add(last.row, {
+      title,
+      kind: "tv",
+      started: first.day,
+      progress: new Set(
+        days.flatMap(({ season, episode }) => (season === last.season ? [episode] : [])),
+      ).size,
+      progressUnit: "episode",
+      ...(watching ? { status: "in-progress" } : { status: "finished", finished: last.day }),
+    });
+  }
+  return {
+    entries: found.sort((a, b) => a.row - b.row).map(({ entry }) => entry),
+    issues: issues.sort((a, b) => a.row - b.row),
+  };
+}
+
 /** Columns of this package's own export, in order. */
 const COLUMNS = {
   Title: "title",
@@ -426,11 +628,11 @@ function parseOwnCsv(text: string): MediaImport {
 export class UnknownMediaExportError extends TypeError {
   constructor() {
     super(
-      "This doesn't look like a Letterboxd, Goodreads or StoryGraph export. Choose the CSV file they gave you.",
+      "This doesn't look like a Letterboxd, Goodreads, StoryGraph or Netflix export. Choose the file they gave you.",
     );
   }
 }
-export type MediaCsvFormat = "letterboxd" | "goodreads" | "storygraph" | "suite";
+export type MediaCsvFormat = "letterboxd" | "goodreads" | "storygraph" | "netflix" | "suite";
 /** Recognise an export by its column names. Letterboxd's watchlist is only told by its file name. */
 export function parseMediaCsv(
   text: string,
@@ -447,6 +649,8 @@ export function parseMediaCsv(
       format: "letterboxd",
       ...parseLetterboxdCsv(text, /watchlist/i.test(fileName) ? "want" : "finished"),
     };
+  if (columns.size === 2 && columns.has("Title") && columns.has("Date"))
+    return { format: "netflix", ...parseNetflixCsv(text) };
   throw new UnknownMediaExportError();
 }
 /**

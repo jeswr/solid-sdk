@@ -28,6 +28,7 @@ import {
 import {
   type PermissionsBinding,
   readPermissionsView,
+  savesData,
   technicalDetailsEnabled,
   usePermissions,
   writePermissionsView,
@@ -84,14 +85,6 @@ export function PermissionViewToggle({
   );
 }
 
-/** Whether the person or their connection asks for little data. */
-function savesData(): boolean {
-  const { connection } = navigator as {
-    connection?: { saveData?: boolean; effectiveType?: string };
-  };
-  return !!connection?.saveData || !!connection?.effectiveType?.endsWith("2g");
-}
-
 /** Finish a check that stopped early, without being asked. Leaving the page stops it. */
 function useCheckRest({
   truncated,
@@ -103,7 +96,7 @@ function useCheckRest({
 }: PermissionsBinding) {
   const due = truncated && !thorough && !checking && online && !busy;
   useEffect(() => {
-    if (due && !savesData()) void checkRest();
+    if (due && !savesData()) void checkRest(true);
   }, [due, checkRest]);
 }
 

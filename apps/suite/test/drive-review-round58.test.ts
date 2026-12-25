@@ -19,7 +19,6 @@ import {
   EVERYONE,
   OWNER,
   PRIVATE,
-  PUBLIC,
   ROOT,
   turtle,
   WacFields,
@@ -244,11 +243,7 @@ it.each([
   let reads = 0;
   let replacement: string | null = null;
   f.intercept(async (url, init) => {
-    if (
-      url === from &&
-      !init?.method &&
-      ++reads === (kind === "file" ? 1 : kind === "empty folder" ? 2 : 3)
-    ) {
+    if (url === from && !init?.method && ++reads === (kind === "file" ? 1 : 3)) {
       const body = await (await f.pod.fetch(from)).text();
       await f.pod.fetch(from, { method: "PUT", body });
       replacement = (await f.pod.fetch(from, { method: "HEAD" })).headers.get("etag");

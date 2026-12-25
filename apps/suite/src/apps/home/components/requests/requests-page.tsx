@@ -29,10 +29,14 @@ import {
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { canHaveInbox, onInboxChange } from "@/lib/shared/inbox-change";
+import { type InboxSetupError, inboxState, setUpInbox } from "@/lib/shared/inbox-setup";
 import { AppHeading } from "@/shell/app-frame";
 import { permissionDate } from "../../lib/permissions/view";
 import { requestedDurationText } from "../../lib/requests/duration";
 import {
+  askedHeadline,
+  askedRole,
   cardLabels,
   decidedText,
   initials,
@@ -44,7 +48,8 @@ import {
   requesterName,
   type UnreadableRequest,
 } from "../../lib/requests/model";
-import { useRequests } from "../../state/requests";
+import { useAsked, useRequests } from "../../state/requests";
+import { useHomeSession } from "../home-app";
 import { DisabledHint } from "../permissions/permission-access";
 import { RequestReview } from "./request-review";
 
@@ -76,11 +81,21 @@ export function RequestRow({
 }) {
   const purpose = purposeLine(entry.purpose);
   const message = messageText(entry.message);
+  const asked = useAsked(entry);
+  const labels = cardLabels(requestCards(entry)).join(", ");
   return (
     <li className="hm-request-row" aria-label={`Request from ${requesterName(entry)}`}>
       <Requester entry={entry} />
       <div className="hm-request-details">
-        <p className="hm-request-types">{cardLabels(requestCards(entry)).join(", ")}</p>
+        <p className="hm-request-types">
+          {asked
+            ? askedHeadline(
+                requesterName(entry),
+                askedRole(entry),
+                asked.status === "ready" ? asked.item.name : labels,
+              )
+            : labels}
+        </p>
         {purpose && <p>{purpose}</p>}
         {message && <p className="hm-request-message">“{message}”</p>}
         <p className="hm-request-muted">
@@ -118,6 +133,11 @@ export function UnreadableNote({ count, onDismiss }: { count: number; onDismiss:
   );
 }
 
+/** Said whenever items are left out, so a waiting request is never silently missing. */
+export function truncatedText({ listed, read }: { listed: number; read: number }): string {
+  return `Your inbox holds ${listed.toLocaleString("en-GB")} items. Only the newest ${read} are shown here, so an older request can be missing.`;
+}
+
 export const UNREADABLE_TITLE = "Couldn't read this request";
 /**
  * `/permissions/requests?request=<id>` (the notifications tray's "Review request"): open that
@@ -144,6 +164,58 @@ function RequestDeepLink({
     onOpen(entry);
   }, [id, pending, ready, onOpen]);
   return null;
+}
+
+export const REQUESTS_OFF =
+  "People can't ask you for access yet. Turn on requests to let anyone who knows your address send you one. Only you can read them.";
+/** A new account has nowhere for a request to arrive until its owner wants one. */
+export function RequestsOff() {
+  const session = useHomeSession();
+  const [off, setOff] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [problem, setProblem] = useState("");
+  useEffect(() => {
+    if (!canHaveInbox(session)) return;
+    let live = true;
+    const check = () =>
+      void inboxState(session).then(
+        (state) => live && setOff(state === "off"),
+        () => undefined,
+      );
+    check();
+    const stop = onInboxChange(check);
+    return () => {
+      live = false;
+      stop();
+    };
+  }, [session]);
+  if (!off) return null;
+  return (
+    <div className="hm-request-note">
+      <p>{REQUESTS_OFF}</p>
+      {problem && <p role="alert">{problem}</p>}
+      <Button
+        variant="outline"
+        disabled={saving}
+        aria-busy={saving || undefined}
+        onClick={async () => {
+          setSaving(true);
+          setProblem("");
+          try {
+            await setUpInbox(session);
+            toast.success("People can now ask you for access");
+            setOff(false);
+          } catch (error) {
+            setProblem((error as InboxSetupError).message);
+          } finally {
+            setSaving(false);
+          }
+        }}
+      >
+        Turn on requests
+      </Button>
+    </div>
+  );
 }
 
 export const DENY_UNREADABLE_UNAVAILABLE =
@@ -195,7 +267,7 @@ export function UnreadableRow({
           <AlertDialogHeader>
             <AlertDialogTitle>Deny this request?</AlertDialogTitle>
             <AlertDialogDescription>
-              Nothing will be shared, and it leaves your requests.
+              Nothing will be shared, and it leaves this list. The item itself isn't deleted.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -220,6 +292,7 @@ export function UnreadableRow({
 export function RequestsPage() {
   const requests = useRequests();
   const [tab, setTab] = useState("pending");
+  const [loadingOlder, setLoadingOlder] = useState(false);
   const [reviewing, setReviewing] = useState<ReadableRequest>();
   const trigger = useRef<HTMLElement | null>(null);
   // Unreadable inbox items can't be answered, so they never count as waiting.
@@ -270,6 +343,7 @@ export function RequestsPage() {
         <AppHeading>Requests</AppHeading>
         <p className="hm-request-muted">Apps and people asking to use data in your pod.</p>
       </header>
+      <RequestsOff />
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList aria-label="Requests" variant="line">
           <TabsTrigger value="pending">
@@ -284,6 +358,24 @@ export function RequestsPage() {
           <TabsTrigger value="decided">Decided</TabsTrigger>
         </TabsList>
         <TabsContent value="pending">
+          {requests.status === "ready" && requests.truncated && (
+            <div className="hm-request-note">
+              <p>{truncatedText(requests.truncated)}</p>
+              <Button
+                variant="outline"
+                size="sm"
+                aria-disabled={loadingOlder}
+                onClick={async () => {
+                  if (loadingOlder) return;
+                  setLoadingOlder(true);
+                  await requests.showOlder();
+                  setLoadingOlder(false);
+                }}
+              >
+                {loadingOlder ? "Loading older…" : "Show older"}
+              </Button>
+            </div>
+          )}
           {list(requests.pending, true)}
           {requests.status === "ready" && requests.unreadable.length > 0 && (
             <>

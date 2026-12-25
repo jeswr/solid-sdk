@@ -13,6 +13,7 @@ import { FeedbackDraftCleanup } from "@/feedback/draft-cleanup";
 import { AppDraftCleanup } from "@/lib/session/app-draft-cleanup";
 import { accountFixtureProps } from "@/shell/account/test-backends";
 import { SuiteEnvironmentContext } from "@/shell/environment";
+import { keepFocus } from "@/shell/focus-keeper";
 import { SuiteI18nProvider } from "@/shell/i18n";
 import { LegacyProvider } from "@/shell/legacy/provider";
 import { openSharedLayer } from "@/shell/lib/back-layer";
@@ -48,6 +49,7 @@ export function Providers({
   environment: SuiteEnv;
 }) {
   useEffect(() => installPrompt.start(window), []);
+  useEffect(keepFocus, []);
   return (
     <ThemeProvider attribute="class" defaultTheme="system" enableSystem enableColorScheme>
       <ThemeAttribute />

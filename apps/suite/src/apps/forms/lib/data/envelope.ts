@@ -2,6 +2,8 @@
 import type { DatasetCore } from "@jeswr/fetch-rdf";
 import {
   DatasetWrapper,
+  LiteralAs,
+  LiteralFrom,
   NamedNodeAs,
   NamedNodeFrom,
   OptionalAs,
@@ -29,6 +31,21 @@ class Envelope extends TermWrapper {
     );
   }
 }
+/** A file that came with the answers, under the name it had on the sender's device. */
+class SentFile extends TermWrapper {
+  get name(): string | undefined {
+    return OptionalFrom.subjectPredicate(this, "https://schema.org/name", LiteralAs.string);
+  }
+  set name(value: string | undefined) {
+    OptionalAs.object(this, "https://schema.org/name", value, LiteralFrom.string);
+  }
+}
+export function addFileName(dataset: DatasetCore, url: string, name: string): void {
+  new SentFile(url, dataset, DataFactory).name = name;
+}
+/** What the sender called a file, if they said. */
+export const readFileName = (dataset: DatasetCore, url: string): string | undefined =>
+  new SentFile(url, dataset, DataFactory).name;
 class Envelopes extends DatasetWrapper {
   get all(): Iterable<Envelope> {
     return this.subjectsOf(`${DCT}conformsTo`, Envelope);

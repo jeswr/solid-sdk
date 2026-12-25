@@ -4,11 +4,21 @@
 /** @jsxImportSource react */
 // Named because a browser spec renders ChartSvg itself, and Playwright has a JSX of its own.
 "use client";
-import { Button, IconButton } from "@jeswr/suite-ui";
+import { Button, IconButton, toast } from "@jeswr/suite-ui";
 import { BarChart3, X } from "lucide-react";
-import { type Ref, useEffect, useId, useImperativeHandle, useRef, useState } from "react";
-import { chartModel } from "../lib/charts/model";
-import { chartSheet, chartSource, chartValues } from "../lib/charts/range";
+import {
+  type Ref,
+  useCallback,
+  useEffect,
+  useId,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { chartModel, suggestTitle } from "../lib/charts/model";
+import { freePlace, rectOf } from "../lib/charts/place";
+import { chartSheet, chartSource, shiftChartRanges, specValues } from "../lib/charts/range";
 import {
   type ChartSpec,
   chartSpecSchema,
@@ -17,71 +27,13 @@ import {
   withCharts,
 } from "../lib/charts/spec";
 import type { SheetEngine, Snapshot } from "../lib/contract";
+import { ChartLayer } from "./chart-layer";
+import { ChartSvg, chartSourceValues } from "./chart-svg";
 
-export function ChartSvg({ spec, values }: { spec: ChartSpec; values: unknown[][] }) {
-  const id = useId();
-  const model = chartModel(spec, values);
-  return (
-    <>
-      <svg
-        role="img"
-        aria-labelledby={`${id}-title ${id}-desc`}
-        viewBox="0 0 480 280"
-        className="sht-chart-svg"
-      >
-        <title id={`${id}-title`}>{model.title}</title>
-        <desc id={`${id}-desc`}>{model.description}</desc>
-        {model.marks.map((mark, i) => {
-          // Marks have stable data order and are wholly recomputed after each edit.
-          const key = i;
-          if (mark.kind === "rect")
-            return (
-              <rect
-                key={key}
-                x={mark.x}
-                y={mark.y}
-                width={mark.width}
-                height={mark.height}
-                fill={mark.colour}
-              />
-            );
-          if (mark.kind === "circle")
-            return <circle key={key} cx={mark.x} cy={mark.y} r={mark.radius} fill={mark.colour} />;
-          return (
-            <path
-              key={key}
-              d={mark.d}
-              fill={mark.fill ? mark.colour : "none"}
-              stroke={mark.colour}
-              strokeWidth={2}
-            />
-          );
-        })}
-        {model.labels.map((label) => (
-          <text key={`${label.x}-${label.y}`} x={label.x} y={label.y} textAnchor="middle">
-            {label.text}
-          </text>
-        ))}
-        {model.empty && (
-          <text x={240} y={140} textAnchor="middle">
-            No numeric data to display
-          </text>
-        )}
-      </svg>
-      {model.legend.length > 0 && (
-        <ul className="sht-chart-legend" aria-label="Chart legend">
-          {model.legend.map((item, i) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: legend entries have no local state
-            <li key={`${i}-${item.name}`}>
-              <span style={{ background: item.colour }} />
-              {item.name}
-            </li>
-          ))}
-        </ul>
-      )}
-    </>
-  );
-}
+export { ChartSvg };
+
+/** Where the panel covers the cells (`.sht-panel`). */
+const COVERS = "(max-width: 767px)";
 
 function ChartCard({
   spec,
@@ -94,16 +46,7 @@ function ChartCard({
   onEdit: () => void;
   readOnly: boolean;
 }) {
-  let values: unknown[][] = [];
-  let error = "";
-  try {
-    values = chartValues(snapshot, spec.sheetId, spec.range);
-  } catch (failure) {
-    error =
-      spec.range === null || (failure as Error).message.startsWith("Range too large to chart")
-        ? (failure as Error).message
-        : "The source sheet or range is no longer available. Edit or delete this chart.";
-  }
+  const { values, error } = chartSourceValues(snapshot, spec);
   return (
     <article className="sht-chart-card" aria-label={spec.title || "Untitled chart"}>
       <div className="sht-chart-heading">
@@ -114,6 +57,46 @@ function ChartCard({
       </div>
       {error && <p role="status">{error}</p>}
       <ChartSvg spec={spec} values={values} />
+    </article>
+  );
+}
+
+/** One line for a chart that is itself on the sheet. */
+function ChartRow({
+  spec,
+  snapshot,
+  onShow,
+  onEdit,
+  readOnly,
+}: {
+  spec: ChartSpec;
+  snapshot: Snapshot;
+  onShow: () => void;
+  onEdit: () => void;
+  readOnly: boolean;
+}) {
+  const { error } = chartSourceValues(snapshot, spec);
+  const sheets = snapshot.sheets as Record<string, { name?: string }> | undefined;
+  const name = spec.title || "Untitled chart";
+  return (
+    <article className="sht-chart-card" aria-label={name}>
+      <div className="sht-chart-heading">
+        <h2>{name}</h2>
+        <Button variant="ghost" size="sm" onClick={onEdit} disabled={readOnly}>
+          Edit chart
+        </Button>
+      </div>
+      <p>
+        {spec.type.charAt(0).toUpperCase() + spec.type.slice(1)} chart
+        {sheets?.[spec.sheetId]?.name && ` on ${sheets[spec.sheetId]?.name}`}
+        {spec.range && `, ${spec.range}`}
+      </p>
+      {error && <p role="status">{error}</p>}
+      {sheets?.[spec.sheetId] && (
+        <Button variant="outline" size="sm" onClick={onShow}>
+          Show on the sheet
+        </Button>
+      )}
     </article>
   );
 }
@@ -131,7 +114,7 @@ export function ChartWorkspace({
   readOnly = false,
   open = true,
   onClose,
-  onCount,
+  onOpen,
   actions,
 }: {
   engine: SheetEngine | null;
@@ -139,8 +122,8 @@ export function ChartWorkspace({
   readOnly?: boolean;
   open?: boolean;
   onClose?: () => void;
-  /** How many charts there are, so the editor can offer them when a workbook opens. */
-  onCount?: (count: number) => void;
+  /** Asks for the panel: a chart on the sheet is to be edited. */
+  onOpen?: () => void;
   actions?: Ref<ChartActions>;
 }) {
   const [current, setCurrent] = useState(snapshot);
@@ -156,28 +139,82 @@ export function ChartWorkspace({
       setCurrent(snapshot);
       return;
     }
-    const refresh = () => setCurrent(engine.snapshot());
+    // A whole copy for each change takes longer than the change itself in a big workbook.
+    const refresh = () => setCurrent(engine.peek?.() ?? engine.snapshot());
     refresh();
     return engine.onValuesChange ? engine.onValuesChange(refresh) : engine.onChange(refresh);
   }, [engine, snapshot]);
   const draftId = draft?.id;
   useEffect(() => {
-    if (draftId) title.current?.focus();
-  }, [draftId]);
-  const charts = readCharts(current).charts;
+    if (!draftId || !open) return;
+    title.current?.focus();
+    // The suggested name goes with the first letter typed.
+    title.current?.select();
+  }, [draftId, open]);
+  const { charts } = useMemo(() => readCharts(current), [current]);
   const count = charts.length;
-  useEffect(() => onCount?.(count), [count, onCount]);
+  const view = useMemo(() => engine?.view?.(), [engine]);
+  /** The chart to bring on screen next. */
+  const [wanted, setWanted] = useState<string>();
+  const found = useCallback(() => setWanted(undefined), []);
   const close = () => {
     setDraft(undefined);
     setError("");
     insert.current?.focus();
   };
-  const persist = (next: ChartSpec[]) => {
-    if (readOnly || !engine?.setCharts) return;
-    const updated = withCharts(engine.snapshot(), next);
+  /** The charts as they are now: somebody else may have changed them a moment ago. */
+  const live = () => readCharts(engine?.peek?.() ?? engine?.snapshot() ?? current).charts;
+  const store = (next: ChartSpec[]) => {
+    if (readOnly || !engine?.setCharts) return false;
+    const updated = withCharts(engine.peek?.() ?? engine.snapshot(), next);
     engine.setCharts(updated.charts);
     setCurrent(updated);
-    close();
+    return true;
+  };
+  const persist = (next: ChartSpec[]) => {
+    const stored = store(next);
+    if (stored) close();
+    return stored;
+  };
+  const remove = (spec: ChartSpec) => {
+    const all = live();
+    const kept = all.filter((chart) => chart.id !== spec.id);
+    if (kept.length === all.length || !persist(kept)) return;
+    if (!open) engine?.focus?.();
+    // Undo puts it back beside its cells, wherever rows and columns have taken them.
+    let chart = all.find(({ id: old }) => old === spec.id) as ChartSpec;
+    const unsubscribe = engine?.onStructure?.((edit) => {
+      chart = shiftChartRanges([chart], edit.sheet, edit)[0] as ChartSpec;
+    });
+    const stop = () => unsubscribe?.();
+    toast(`Deleted ${spec.title ? `“${spec.title}”` : "the chart"}`, {
+      duration: 8000,
+      onAutoClose: stop,
+      onDismiss: stop,
+      action: {
+        label: "Undo",
+        onClick: () => {
+          const now = live();
+          if (!now.some(({ id: other }) => other === spec.id)) store([...now, chart]);
+          stop();
+        },
+      },
+    });
+  };
+  const edit = (spec: ChartSpec) => {
+    openedSource.current = spec;
+    setDraft(spec);
+    setInserting(false);
+    setError("");
+  };
+  /** Beside its cells, unless they are on another sheet than the one on screen. */
+  const settle = (spec: ChartSpec, latest: Snapshot): ChartSpec => {
+    const layout = view?.layout();
+    if (layout?.sheetId !== spec.sheetId || !layout) return spec;
+    const taken = readCharts(latest).charts.flatMap(({ sheetId, place }) =>
+      place && sheetId === spec.sheetId ? [rectOf(place, layout)] : [],
+    );
+    return { ...spec, place: freePlace(spec, latest, layout, taken) };
   };
   const start = () => {
     if (readOnly) return;
@@ -188,21 +225,49 @@ export function ChartWorkspace({
     }
     setError("");
     setInserting(true);
-    setDraft({
+    const spec: ChartSpec = {
       id: crypto.randomUUID(),
       sheetId: selected.sheetId,
-      range: selected.range,
+      // One cell of a table stands for the whole table, as it does for sorting.
+      range: selected.range.includes(":")
+        ? selected.range
+        : (engine?.table?.()?.range ?? selected.range),
       type: "column",
       title: "",
       legend: true,
       series: "columns",
-    });
+    };
+    const latest = engine?.peek?.() ?? current;
+    setDraft({ ...spec, title: suggestTitle(spec, chartSourceValues(latest, spec).values) });
   };
   const startLatest = useRef(start);
   startLatest.current = start;
   useImperativeHandle(actions, () => ({ start: () => startLatest.current() }), []);
-  if (!open) return null;
-  return (
+  const sketch = useMemo(
+    () => (draft ? chartSourceValues(current, draft) : { values: [], error: "none" }),
+    [current, draft],
+  );
+  const layer = engine && view && (
+    <ChartLayer
+      engine={engine}
+      view={view}
+      charts={charts}
+      snapshot={current}
+      readOnly={readOnly}
+      wanted={wanted}
+      onFound={found}
+      onPlace={(id, place) =>
+        store(live().map((chart) => (chart.id === id ? { ...chart, place } : chart)))
+      }
+      onEdit={(spec) => {
+        edit(spec);
+        onOpen?.();
+      }}
+      onDelete={remove}
+    />
+  );
+  if (!open) return layer;
+  const panel = (
     <section className="sht-panel sht-chart-workspace" aria-label="Charts">
       <div className="sht-panel-heading">
         <h2>Charts</h2>
@@ -252,6 +317,8 @@ export function ChartWorkspace({
                   ...draft,
                   sheetId: source.sheetId,
                   range: source.range,
+                  // Moved or sized on the sheet since this editor opened.
+                  ...(live?.place && { place: live.place }),
                 });
                 if (!parsed.success) {
                   setError("Enter a valid chart title and rectangular A1 range.");
@@ -266,23 +333,21 @@ export function ChartWorkspace({
                       parsed.data.sheetId,
                       parsed.data.range,
                     ).range.a1;
-                  if (
-                    inserting &&
-                    chartModel(
-                      parsed.data,
-                      chartValues(latest, parsed.data.sheetId, parsed.data.range),
-                    ).empty
-                  )
+                  if (inserting && chartModel(parsed.data, specValues(latest, parsed.data)).empty)
                     throw new Error("Those cells have no numbers. Choose a range with numbers.");
                 } catch (failure) {
                   setError((failure as Error).message);
                   return;
                 }
-                persist(
+                const stored = persist(
                   inserting
-                    ? [...latestCharts, parsed.data]
+                    ? [...latestCharts, settle(parsed.data, latest)]
                     : latestCharts.map((chart) => (chart.id === draft.id ? parsed.data : chart)),
                 );
+                if (stored && inserting && view) {
+                  onClose?.();
+                  setWanted(draft.id);
+                }
               }}
             >
               <h2>Chart editor</h2>
@@ -338,17 +403,31 @@ export function ChartWorkspace({
                 />
                 Show legend
               </label>
+              {(draft.type === "column" || draft.type === "bar") && (
+                <label className="sht-chart-checkbox">
+                  <input
+                    type="checkbox"
+                    checked={draft.stacked === true}
+                    onChange={(event) => {
+                      const { stacked: _, ...rest } = draft;
+                      setDraft(event.target.checked ? { ...rest, stacked: true } : rest);
+                    }}
+                  />
+                  Stack the {draft.type === "bar" ? "bars" : "columns"}
+                </label>
+              )}
+              {!sketch.error && (
+                <div className="sht-chart-sketch" aria-hidden="true">
+                  <ChartSvg spec={draft} values={sketch.values} />
+                </div>
+              )}
               <div className="sht-chart-buttons">
                 <Button type="submit">{inserting ? "Insert" : "Apply"}</Button>
                 <Button type="button" variant="ghost" onClick={close}>
                   Cancel
                 </Button>
                 {!inserting && (
-                  <Button
-                    type="button"
-                    variant="destructive"
-                    onClick={() => persist(charts.filter((chart) => chart.id !== draft.id))}
-                  >
+                  <Button type="button" variant="destructive" onClick={() => remove(draft)}>
                     Delete chart
                   </Button>
                 )}
@@ -358,23 +437,38 @@ export function ChartWorkspace({
         )}
         {count > 0 && (
           <section className="sht-chart-strip" aria-label="Workbook charts">
-            {charts.map((spec) => (
-              <ChartCard
-                key={spec.id}
-                spec={spec}
-                snapshot={current}
-                readOnly={readOnly}
-                onEdit={() => {
-                  openedSource.current = spec;
-                  setDraft(spec);
-                  setInserting(false);
-                  setError("");
-                }}
-              />
-            ))}
+            {charts.map((spec) =>
+              view ? (
+                <ChartRow
+                  key={spec.id}
+                  spec={spec}
+                  snapshot={current}
+                  readOnly={readOnly}
+                  onShow={() => {
+                    if (globalThis.matchMedia?.(COVERS).matches) onClose?.();
+                    setWanted(spec.id);
+                  }}
+                  onEdit={() => edit(spec)}
+                />
+              ) : (
+                <ChartCard
+                  key={spec.id}
+                  spec={spec}
+                  snapshot={current}
+                  readOnly={readOnly}
+                  onEdit={() => edit(spec)}
+                />
+              ),
+            )}
           </section>
         )}
       </div>
     </section>
+  );
+  return (
+    <>
+      {layer}
+      {panel}
+    </>
   );
 }

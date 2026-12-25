@@ -38,7 +38,7 @@ export class Recording extends MusicNode {
         const node = new MusicNode(term, this.dataset as Store);
         return {
           iri: term.termType === "NamedNode" ? term.value : undefined,
-          name: node.strings(`${S}name`, `${NS.FOAF}name`, `${NS.DCT}title`, `${NS.RDFS}label`)[0],
+          name: node.text(`${S}name`, `${NS.FOAF}name`, `${NS.DCT}title`, `${NS.RDFS}label`),
         };
       });
     return refs.filter(

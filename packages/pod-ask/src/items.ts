@@ -38,7 +38,10 @@ export interface PodOccurrence {
 
 /** One thing measured again and again, such as a weight or the steps of each day. */
 export interface PodReadings {
-  /** "kg", "bpm", "mmHg", "steps", or "s" for a length of time, which is written in hours. */
+  /**
+   * "kg", "bpm", "mmHg", "steps", or "s" for a length of time, which is written in hours. The
+   * values of "st" are pounds and those of "ft" are inches: "11 st 4 lb".
+   */
   unit: string;
   /** Each value is the total of the whole day that `at` names. */
   daily?: boolean;
@@ -80,7 +83,10 @@ export interface PodCheck {
  * Labels that `answerQuestion` knows more about than their name: "email", "phone", "address",
  * "birthday", "organisation", "expires", "number", "issued by", "booking reference",
  * "flight number", "type" ("flight", "train", "stay" and so on for a booking), "from", "to",
- * "assigned to", "status" ("unread") and "part of" (a parent category). Any other label can be
+ * "assigned to", "status" ("unread"), "category" (of a place: "food", "home", "work") and "part of"
+ * (a parent category, for a payment or a budget). A type can also be "profile" (the owner's own
+ * details, with "role", "website" and "webid"), "account" and "budget", "planned meal" (`date` is its
+ * day), "food diary" (`group` is the meal) and "symptom". A song also has "by". Any other label can be
  * asked for by its own words, for example "balance" or "servings".
  *
  * An item of the kind "health" has the type "medication", "condition", "immunisation", "reading"
@@ -103,7 +109,10 @@ export interface PodItem {
   /** The page that opens it, for a caller that links its sources. Never part of an answer. */
   href?: string;
   title: string;
-  /** Plain text of its body, if it has one. */
+  /**
+   * Plain text of its body, if it has one. A recipe has a line that starts with "Ingredients: ",
+   * and a playlist has the name of one song on each line.
+   */
   text?: string;
   /**
    * Start and end of an event, booking or trip: an ISO day (all day) or an ISO instant.
@@ -126,6 +135,8 @@ export interface PodItem {
   done?: boolean;
   /** When it was sent, written, paid or saved; for a task that is done, when it was finished. */
   date?: string;
+  /** For a song: every moment it was played, oldest first. */
+  plays?: readonly string[];
   /** Money paid out is negative and money received is positive, as on a bank statement. */
   amount?: { value: number; currency: string };
   /**
@@ -157,8 +168,8 @@ export interface PodItem {
    * Nothing is said about earlier days.
    */
   schedule?: readonly PodDue[];
-  /** How far a workout went and how long it took. */
-  effort?: { metres?: number; seconds?: number };
+  /** How far a workout went and how long it took. `unit` is what its distance is written in. */
+  effort?: { metres?: number; seconds?: number; unit?: "km" | "mi" };
   modified?: string;
 }
 
@@ -204,6 +215,8 @@ export interface PodAnswer {
   unchecked?: readonly string[];
   /** The whole question that was answered, when the one asked leaned on the one before it. */
   asked?: string;
+  /** The app in which something can be done that was asked of Ask, which only reads. */
+  open?: string;
   /** Questions that would follow naturally and that this pod can answer. */
   followUps?: readonly string[];
 }

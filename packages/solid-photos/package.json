@@ -2,6 +2,7 @@
   "$comment": "// AUTHORED-BY Codex GPT-6.2-Astra",
   "name": "@jeswr/solid-photos",
   "version": "0.1.0",
+  "securityCritical": false,
   "description": "Generated RDF models for photographs, videos, EXIF, ordered albums and trash provenance.",
   "type": "module",
   "license": "MIT",

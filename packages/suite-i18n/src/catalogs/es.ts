@@ -363,6 +363,12 @@ export const es = {
       unavailable: "El inicio de sesión no está disponible aquí. Inténtalo de nuevo.",
       "issuer-not-authorized":
         "Esa cuenta no confía en este proveedor. Prueba con tu propio proveedor o tu WebID.",
+      "provider-unconfirmed":
+        "Ese proveedor no confirmó que el inicio de sesión fuera suyo, así que lo detuvimos. Elige otro proveedor o pide a ese que actualice su software.",
+      "provider-mismatch":
+        "Otro proveedor respondió a este inicio de sesión, así que lo detuvimos. Comprueba la dirección de tu proveedor e inténtalo de nuevo.",
+      "provider-unsupported":
+        "Ese proveedor no admite el inicio de sesión protegido que necesita esta aplicación. Elige otro proveedor.",
       "ambiguous-issuer":
         "Tu WebID indica varios proveedores. Introduce la dirección de tu proveedor para continuar.",
       cancelled: "Se canceló el inicio de sesión.",

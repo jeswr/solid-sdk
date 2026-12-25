@@ -114,3 +114,65 @@ test("puts a photo in a document with its description", async ({ page }) => {
   await describe(page, "Two gulls on a wall");
   await expect(body.getByRole("img", { name: "Two gulls on a wall" })).toBeVisible();
 });
+
+test("keeps the box for a new note open while a picture is chosen for it", async ({ page }) => {
+  await page.goto("/notes");
+  await page.getByRole("textbox", { name: "Take a note", exact: true }).click();
+  const text = page.getByRole("textbox", { name: "Note text", exact: true });
+  await text.fill("Two pictures of the garden");
+  const add = page.getByRole("button", { name: "Add image", exact: true });
+  const dialog = page.getByRole("dialog", { name: "Add pictures", exact: true });
+  const descriptions = page.getByRole("textbox", { name: /^Description of image/ });
+
+  await add.click();
+  const chooser = page.waitForEvent("filechooser");
+  await dialog.getByRole("button", { name: "This device", exact: true }).click(FIRST);
+  await (await chooser).setFiles({
+    name: "bean.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+      "base64",
+    ),
+  });
+  await expect(dialog).toBeHidden();
+  await expect(descriptions).toHaveCount(1);
+
+  await add.click();
+  await dialog.getByRole("tab", { name: "Drive", exact: true }).click(FIRST);
+  await dialog.getByRole("searchbox", { name: "Search Drive", exact: true }).fill("sunset");
+  await dialog.getByRole("button", { name: /^sunset\.png/ }).click(FIRST);
+  await dialog.getByRole("button", { name: /^Add 1 / }).click();
+  await expect(dialog).toBeHidden();
+  await expect(descriptions).toHaveCount(2);
+
+  await expect(text).toHaveValue("Two pictures of the garden");
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  const card = page.locator(".notes-card").filter({ hasText: "Two pictures of the garden" });
+  await expect(card).toHaveCount(1);
+});
+
+test("replaces a picture in a document with one from Drive", async ({ page }) => {
+  await page.goto("/docs/new");
+  const body = page.getByRole("textbox", { name: "Document body", exact: true });
+  await body.click();
+  await page.keyboard.type("/image");
+  await page.keyboard.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "Add a picture", exact: true });
+  await dialog
+    .getByRole("list", { name: "Photos", exact: true })
+    .getByRole("button", { name: /^Two gulls/ })
+    .click(FIRST);
+  await describe(page, "Two gulls on a wall");
+  await body.getByRole("img", { name: "Two gulls on a wall" }).click();
+  await page
+    .getByRole("button", { name: /^(Image details|Alt text)/ })
+    .first()
+    .click();
+  await page.getByRole("button", { name: "Replace image…", exact: true }).click();
+  await dialog.getByRole("tab", { name: "Drive", exact: true }).click(FIRST);
+  await dialog.getByRole("searchbox", { name: "Search Drive", exact: true }).fill("sunset");
+  await dialog.getByRole("button", { name: /^sunset\.png/ }).click(FIRST);
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("button", { name: "Replacing with sunset.png" })).toBeVisible();
+});

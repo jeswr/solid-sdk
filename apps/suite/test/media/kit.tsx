@@ -17,6 +17,7 @@ export function mediaContext(value: Partial<MediaContextValue> = {}): MediaConte
   const drafts = new ReviewDrafts();
   const context: MediaContextValue = {
     records: [],
+    webId: "https://pod.example/profile#me",
     offline: false,
     files: vi.fn(async () => {
       throw new Error("No files in this test");
@@ -30,6 +31,7 @@ export function mediaContext(value: Partial<MediaContextValue> = {}): MediaConte
       );
     }),
     update: vi.fn(),
+    changeWithUndo: vi.fn((item, patch) => context.change(item, patch)),
     updateWithUndo: vi.fn(),
     drafts,
     coverNeeded: () => false,

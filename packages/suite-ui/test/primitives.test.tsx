@@ -13,6 +13,7 @@ import {
   type BreadcrumbsItem,
   Button,
   Calendar,
+  Checkbox,
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
@@ -35,6 +36,7 @@ import {
   Slider,
   TooltipProvider,
 } from "../src/index.js";
+import { CheckField } from "../src/sharing/primitives.js";
 
 vi.stubGlobal(
   "ResizeObserver",
@@ -45,6 +47,24 @@ vi.stubGlobal(
   },
 );
 afterEach(cleanup);
+it("shows a dash when only some are chosen, and a tick when all are", () => {
+  const boxes = (checked: boolean | "indeterminate") => (
+    <>
+      <Checkbox checked={checked} aria-label="All rows" />
+      <CheckField checked={checked} onChange={() => {}}>
+        All people
+      </CheckField>
+    </>
+  );
+  const { rerender } = render(boxes("indeterminate"));
+  const marks = () =>
+    screen.getAllByRole("checkbox").map((box) => /lucide-(minus|check)\b/.exec(box.innerHTML)?.[1]);
+  expect(marks()).toEqual(["minus", "minus"]);
+  rerender(boxes(true));
+  expect(marks()).toEqual(["check", "check"]);
+  rerender(boxes(false));
+  expect(marks()).toEqual([undefined, undefined]);
+});
 it.each([
   "pointer",
   "keyboard",
@@ -116,6 +136,13 @@ it("IconButton pairs its name with a keyboard tooltip and prevents disabled acti
   expect(button.dataset.slot).toBe("button");
   fireEvent.click(button);
   expect(onClick).not.toHaveBeenCalled();
+  // A dialog opened with Enter puts focus on its first button: no tooltip to take the first Escape.
+  fireEvent.keyDown(document.body, { key: "Enter" });
+  fireEvent.focus(button);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  fireEvent.blur(button);
+  fireEvent.keyDown(document.body, { key: "Tab" });
   fireEvent.focus(button);
   await waitFor(() => expect(screen.getByRole("tooltip").textContent).toBe("Add a file"));
   expect(

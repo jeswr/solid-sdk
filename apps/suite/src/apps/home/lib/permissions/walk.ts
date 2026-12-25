@@ -5,9 +5,10 @@
 // ported from apps/access-manager/src/lib/acl.ts (readEffectiveAcl).
 import { RdfFetchError, SUPPORTED_RDF_MEDIA_TYPES } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope } from "@jeswr/guarded-fetch";
+import { containedResources } from "@jeswr/ldp-container";
 import { type EffectivePolicy, type PodImplementation, readAcp, readWac } from "@jeswr/pod-access";
 import type { DatasetCore, Term } from "@rdfjs/types";
-import { AclResource, ContainerDataset } from "@solid/object";
+import { AclResource } from "@solid/object";
 import { DataFactory } from "n3";
 import { classifySubject } from "../model/classify";
 import { type Classification, classificationForClass } from "../model/domains";
@@ -262,8 +263,7 @@ export async function loadPermissions(
         if (!classes.get(visit.url)?.dataType && primary)
           classes.set(visit.url, classifySubject(primary, options.webId));
         if (visit.isContainer && !options.resource) {
-          const container = new ContainerDataset(resource.dataset, DataFactory).container;
-          for (const member of container?.contains ?? []) {
+          for (const member of containedResources(resource.dataset, visit.url)) {
             try {
               if (member.termType !== "NamedNode") throw new TypeError("Expected a member IRI");
               const url = assertWithinPodScope(storage, new URL(member.id, visit.url).href);

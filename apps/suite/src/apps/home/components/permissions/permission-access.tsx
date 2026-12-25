@@ -60,6 +60,7 @@ import {
   resourceScopeLabel,
   revokeCopy,
   setUpText,
+  sharesPhotos,
 } from "../../lib/permissions/view";
 import type { PermissionsBinding } from "../../state/permissions";
 import { ChangeDuration } from "./change-duration";
@@ -393,6 +394,8 @@ export function PermissionAccessRow({
     else if (line.item?.inChat) return;
     // Closing the profile can lock its owner out, so that is asked first.
     else if (isProfile(line)) open(line);
+    // Its photos may have been shared on their own as well, which can't be told from here.
+    else if (sharesPhotos(line)) open(line);
     // One document or room is what its name says; a folder's access covers more than one thing.
     else if (!line.item && line.resources.some((r) => r.inherited || r.scope === "members"))
       open(line);
@@ -546,7 +549,9 @@ export function PermissionAccessRow({
                 {closing
                   ? CLOSE_PROFILE.title
                   : confirm && confirm !== "all"
-                    ? `This changes access for everything in ${parentNames(confirm).join(", ")}`
+                    ? sharesPhotos(confirm)
+                      ? `Remove access to ${placesText([confirm], storage)}?`
+                      : `This changes access for everything in ${parentNames(confirm).join(", ")}`
                     : allCopy.title}
               </AlertDialogTitle>
               <AlertDialogDescription>

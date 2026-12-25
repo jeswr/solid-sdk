@@ -44,6 +44,7 @@ import { useDocsStore } from "../hooks/use-docs-store";
 import { useListView } from "../hooks/use-list-view";
 import { useStarred } from "../hooks/use-starred";
 import { listDocuments, SORTS } from "../lib/list";
+import { keepListed, readListed } from "../lib/list-cache";
 import type { DocumentEntry } from "../lib/model";
 import { ActionsMenu } from "./actions-menu";
 import { DocsError, DocsSidebar } from "./common";
@@ -58,6 +59,7 @@ export function DocumentList({ session }: { session: PodSession }) {
   const listRef = useRef<HTMLDivElement>(null);
   const refreshRef = useRef<HTMLButtonElement>(null);
   const dialogRowIndex = useRef(0);
+  const removing = useRef(false);
   const focusFallback = () => {
     const controls = listRef.current?.querySelectorAll<HTMLButtonElement>(
       ".docs-row-actions button[aria-label]",
@@ -92,15 +94,23 @@ export function DocumentList({ session }: { session: PodSession }) {
   const reload = useCallback(async () => {
     const generation = ++loadGeneration.current;
     setError(false);
+    const listed = readListed(session);
     try {
-      const next = await store.list();
+      const next = await store.list(listed);
+      if (session.active?.() === false) return;
+      keepListed(session, next);
       if (generation === loadGeneration.current) setEntries(next);
     } catch {
       if (generation !== loadGeneration.current) return;
-      setEntries(null);
+      // Without a connection the last list still leads to the documents kept on this device.
+      if (navigator.onLine !== false || !listed) setEntries(null);
       setError(true);
     }
-  }, [store]);
+  }, [store, session]);
+  useEffect(() => {
+    // The documents of the last visit, at once; what changed since follows.
+    setEntries(readListed(session) ?? null);
+  }, [session]);
   useEffect(() => {
     let active = true;
     void listLocalDrafts(session.webId).then(
@@ -117,7 +127,10 @@ export function DocumentList({ session }: { session: PodSession }) {
   }, [session.webId]);
   useEffect(() => {
     void reload();
+    const online = () => void reload();
+    addEventListener("online", online);
     return () => {
+      removeEventListener("online", online);
       ++loadGeneration.current;
     };
   }, [reload]);
@@ -161,6 +174,7 @@ export function DocumentList({ session }: { session: PodSession }) {
     act(async () => {
       const urls = gone.map((entry) => entry.url);
       const stars = urls.filter((url) => starred.includes(url));
+      removing.current = true;
       setLeaving((current) => [...current, ...urls]);
       setChosen((current) => current.filter((url) => !urls.includes(url)));
       try {
@@ -180,7 +194,9 @@ export function DocumentList({ session }: { session: PodSession }) {
   // The row that had focus has gone: land on the one in its place.
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs when a document leaves the list
   useEffect(() => {
-    if (leaving.length && document.activeElement === document.body) focusFallback()?.focus();
+    if (removing.current && document.activeElement === document.body) focusFallback()?.focus();
+    // A quick answer from the pod can take the row away and finish in one step.
+    if (!leaving.length) removing.current = false;
   }, [leaving]);
   const rowActions = (entry: DocumentEntry) => (
     <ActionsMenu label={`Actions for ${entry.title || "Untitled document"}`}>
@@ -362,7 +378,12 @@ export function DocumentList({ session }: { session: PodSession }) {
             </Button>
           </div>
         )}
-        {error ? (
+        {error && entries && (
+          <p role="status" className="docs-list-note">
+            You're offline. These are the documents from your last visit.
+          </p>
+        )}
+        {error && !entries ? (
           <DocsError title={online ? "We couldn't load your documents" : OFFLINE_PAGE}>
             <Button onClick={() => void reload()}>Retry</Button>
           </DocsError>

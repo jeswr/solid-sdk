@@ -53,7 +53,7 @@ describe("third-party-writable inboxes", () => {
   });
   it("finds the profile inbox with the session's own fetch", async () => {
     const session = profileSession(root, `${LDP} <#me> ldp:inbox <../messages/>.`);
-    expect(await read(session)).toEqual({ urls: [`${root}messages/`], unidentified: false });
+    expect(await read(session)).toMatchObject({ urls: [`${root}messages/`], unidentified: false });
     expect(String(session.fetch.mock.calls[0]?.[0])).toBe(`${root}profile/card`);
   });
   it("keeps every valid advertised inbox even when other values trigger a warning", async () => {
@@ -75,7 +75,9 @@ describe("third-party-writable inboxes", () => {
   });
   it("finds the inbox of an http pod on a private host, which public-HTTPS-only discovery refused", async () => {
     for (const host of ["http://192.168.1.20:3000/alice/", "http://localhost:3000/alice/"])
-      expect(await read(profileSession(host, `${LDP} <#me> ldp:inbox <../messages/>.`))).toEqual({
+      expect(
+        await read(profileSession(host, `${LDP} <#me> ldp:inbox <../messages/>.`)),
+      ).toMatchObject({
         urls: [`${host}messages/`],
         unidentified: false,
       });
@@ -87,11 +89,14 @@ describe("third-party-writable inboxes", () => {
       `${LDP} <#me> ldp:inbox "messages".`,
       `${LDP} <#me> ldp:inbox [].`,
     ])
-      expect(await read(profileSession(root, profile))).toEqual({ urls: [], unidentified: true });
+      expect(await read(profileSession(root, profile))).toMatchObject({
+        urls: [],
+        unidentified: true,
+      });
     // A profile without an inbox has nothing to exclude, and nothing to warn about.
-    expect(await read(profileSession(root, "<#me> a <http://xmlns.com/foaf/0.1/Person>."))).toEqual(
-      { urls: [], unidentified: false },
-    );
+    expect(
+      await read(profileSession(root, "<#me> a <http://xmlns.com/foaf/0.1/Person>.")),
+    ).toMatchObject({ urls: [], unidentified: false });
     const failing = profileSession(root, 200);
     failing.fetch.mockRejectedValue(new TypeError("Failed to fetch"));
     expect((await read(failing)).unidentified).toBe(true);
@@ -111,6 +116,6 @@ describe("third-party-writable inboxes", () => {
     await vi.waitFor(() => expect(seen).toBeDefined());
     abort.abort();
     expect(seen?.aborted).toBe(true);
-    await expect(pending).resolves.toEqual({ urls: [], unidentified: true });
+    await expect(pending).resolves.toMatchObject({ urls: [], unidentified: true });
   });
 });

@@ -10,7 +10,12 @@ import {
   planRevoke,
 } from "../src/apps/home/lib/permissions";
 import { keptItem, namedBy } from "../src/apps/home/lib/permissions/kept-items";
-import { dataTypeLabel, lineRole, placesText } from "../src/apps/home/lib/permissions/view";
+import {
+  consequenceText,
+  dataTypeLabel,
+  lineRole,
+  placesText,
+} from "../src/apps/home/lib/permissions/view";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
 
@@ -109,6 +114,10 @@ it("shows an album as one line with its photos, and takes all of it away with on
   const trip = before?.lines.find(({ item }) => item?.kind === "album");
   if (!trip) throw new Error("Missing album");
   expect(trip.resources).toHaveLength(4);
+  // A photo shared on its own as well has the very same rule, so the text can't leave it out.
+  expect(consequenceText(trip, "Bob", DEMO_ROOT)).toBe(
+    "Bob will lose access to your Photos (Trip). Photos in this album that you also shared on their own are included",
+  );
   await applyRevoke(planRevoke(trip, "line"), options);
   expect(lines(await row())).toEqual(["Photos: Waffle"]);
 });

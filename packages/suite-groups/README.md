@@ -18,6 +18,11 @@ edits are surfaced for reload. Removing a member changes every symbolic WAC grou
 the server next resolves membership (server caching may delay this). Individual grants and
 previously downloaded copies remain unaffected.
 
+`listing()` returns `{ groups, unreadable }`: a document that isn't a usable group, or whose access
+isn't the folder's, is named in `unreadable` and never listed, shared with or notified, while the
+others keep working. A wrong folder, wrong settings, an ended session or a lost connection still
+fail the whole listing. `list()` is the strict form, which fails when any document is unusable.
+
 `grants(id)` scans the owner's pod, with a 2,000-resource budget, and returns a deletion review.
 Unreadable/unsupported resources or incomplete listings block deletion. `delete(review)` rescans,
 refuses a changed resource set, removes grants via pod-access, then conditionally deletes the
@@ -164,6 +169,11 @@ added in this action, never members read back from a collection others can edit.
 The access it gives is recorded in the private settings (`extended`, at most `FOLLOWED_LIMIT`
 resources); access a group already had is the owner's own and is not recorded, and `share` on a
 recorded resource makes it the owner's own too.
+
+At `FOLLOWED_LIMIT` records, `extend` drops those of deleted groups and collections. If there is
+still no room it gives nothing and throws `FOLLOWED_FULL`: no access is given without its record.
+`forget(match)` drops the records of access that an application has itself confirmed to be gone.
+It changes no access.
 
 `retract(source, { group, resource, holds })` takes that access back: for resources that left the
 collection (`resource` picks them), for a deleted collection, or for one `group` taken off it. A

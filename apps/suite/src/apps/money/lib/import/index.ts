@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
-export { cellText, importCsv, parseCsv, sniffDelimiter } from "./csv";
+export { cellText, importCsv, isDebit, isMarker, parseCsv, sniffDelimiter } from "./csv";
 export { detectDuplicates, transactionHash } from "./duplicates";
 export { AmountFormatError, BankImportError, DateFormatError } from "./errors";
 export { importOfx } from "./ofx";

@@ -5,6 +5,10 @@
 @prefix shapes: <https://jeswr.org/ns/recipe/shapes#>.
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
 
+shapes:017ba00e402cf48854229d8f1fce943ebedf312576262ad874f7c0170c974d85-MealPlan-fridayLunch sh:name "fridayLunch";
+    sh:nodeKind sh:IRI;
+    sh:path recipe:fridayLunch;
+    sh:pattern "^https?://".
 shapes:0a35a4938b82c9d29d955044d452e6a533a9aaef6b9854ce0ccc1ecfb1740c94-MealPlan-saturday sh:maxCount 1;
     sh:name "saturday";
     sh:nodeKind sh:IRI;
@@ -30,6 +34,10 @@ shapes:16714a4e314a6a8d971fcd5e7df031308fa3e150bcc0b1fc001b6bd38f834973-MealPlan
     sh:name "name";
     sh:path schema:name;
     sh:pattern "\\S".
+shapes:1b37c7212ccf26ce83db71a611a4477eb6f6fc890343c1f23d2918434717067f-MealPlan-tuesdayAlso sh:name "tuesdayAlso";
+    sh:nodeKind sh:IRI;
+    sh:path recipe:tuesdayAlso;
+    sh:pattern "^https?://".
 shapes:21106698253face7e3acf294102d37617fffd1b6b310256444991e32ddc740c1-Recipe-image sh:maxCount 1;
     sh:name "image";
     sh:nodeKind sh:IRI;
@@ -39,6 +47,10 @@ shapes:24434638f7049cdfa705b43c4f1c52ea96d913347328f0d95de8ae163757ea64-Recipe-u
     sh:name "url";
     sh:nodeKind sh:IRI;
     sh:path schema:url;
+    sh:pattern "^https?://".
+shapes:2f23dd5a66ebea1ea0066480514447344c27559ac5784565eb7e470b0920b159-MealPlan-wednesdayLunch sh:name "wednesdayLunch";
+    sh:nodeKind sh:IRI;
+    sh:path recipe:wednesdayLunch;
     sh:pattern "^https?://".
 shapes:3a7ce6c5f03bc5e7f5460ac237feb87807e34774b59746adf86f3a0514036483-Recipe-recipeYield sh:datatype xsd:string;
     sh:maxCount 1;
@@ -70,10 +82,22 @@ shapes:57f2fb23bdf9f088f815047dc1a76e3fadaa887d7bbef2d6a18f0faf3a1822bb-MealPlan
     sh:nodeKind sh:IRI;
     sh:path recipe:wednesday;
     sh:pattern "^https?://".
+shapes:62a367f3083cc6ce05e16ee87dde57f914fa4a60c634a201863eba4f85bd6485-MealPlan-wednesdayBreakfast sh:name "wednesdayBreakfast";
+    sh:nodeKind sh:IRI;
+    sh:path recipe:wednesdayBreakfast;
+    sh:pattern "^https?://".
+shapes:65a5787ed4b2379274ba626f75e0dc26f7359c2bfa83f05362dab40cd367596b-MealPlan-saturdayBreakfast sh:name "saturdayBreakfast";
+    sh:nodeKind sh:IRI;
+    sh:path recipe:saturdayBreakfast;
+    sh:pattern "^https?://".
 shapes:661da0ab30c5b1d0e157dbfb808b8f26560b5976c27fea588b6a65c7f813a15b-MealPlan-thursday sh:maxCount 1;
     sh:name "thursday";
     sh:nodeKind sh:IRI;
     sh:path recipe:thursday;
+    sh:pattern "^https?://".
+shapes:679145eeff6da10b6efcce5f8fa4cd5a7f1e901f8359ed32be0c7784280fcad3-MealPlan-sundayLunch sh:name "sundayLunch";
+    sh:nodeKind sh:IRI;
+    sh:path recipe:sundayLunch;
     sh:pattern "^https?://".
 shapes:69b1e590740ea6185706369d0eb26243ad4168e1746cef198336ef36b5dc8b92-Recipe-favourite sh:datatype xsd:boolean;
     sh:maxCount 1;
@@ -91,6 +115,33 @@ shapes:777ad0e500ca9e28fd5a346f02fdd609410ead51a9ad32f4a83226914f5283fe-Recipe-n
     sh:node shapes:NutritionInformationShape;
     sh:nodeKind sh:IRI;
     sh:path schema:nutrition.
+shapes:7b2ce72730ae845934db5b6e7f4d55a83b66405cedd90a9b34b3bb2a519de81a-MealPlan-saturdayLunch sh:name "saturdayLunch";
+    sh:nodeKind sh:IRI;
+    sh:path recipe:saturdayLunch;
+    sh:pattern "^https?://".
+shapes:7dc54bd76cdc51898e558b1f79cf40d877a528baeeb4ca30cbda732dc84d1a2e-MealPlan-saturdayAlso sh:name "saturdayAlso";
+    sh:nodeKind sh:IRI;
+    sh:path recipe:saturdayAlso;
+    sh:pattern "^https?://".
+shapes:80653061ed961d87a60e7a4e200df2478c11dc2730f0a9836348758425e67fcb-MealPlan-thursdayLunch sh:name "thursdayLunch";
+    sh:nodeKind sh:IRI;
+    sh:path recipe:thursdayLunch;
+    sh:pattern "^https?://".
+shapes:80a4dac98dcde90939fe83dbf4ece4f8675a5eefe353e9ebdc7f2a57dd06c6d6-ShoppingList-gotItem sh:datatype xsd:string;
+    sh:name "gotItems";
+    sh:path recipe:gotItem.
+shapes:83c97840aa2e1d3334edcf1cad2794c7b87117987dd4be9600a957ee181e9636-MealPlan-fridayBreakfast sh:name "fridayBreakfast";
+    sh:nodeKind sh:IRI;
+    sh:path recipe:fridayBreakfast;
+    sh:pattern "^https?://".
+shapes:8794161f8c91a075d4e9a217995cb35435fc905effdd1b1bd160c531f80ae873-MealPlan-sundayBreakfast sh:name "sundayBreakfast";
+    sh:nodeKind sh:IRI;
+    sh:path recipe:sundayBreakfast;
+    sh:pattern "^https?://".
+shapes:88982944bde442689c681714d52dbceaf8ae824377d9bab95072b5b1c012ad53-MealPlan-wednesdayAlso sh:name "wednesdayAlso";
+    sh:nodeKind sh:IRI;
+    sh:path recipe:wednesdayAlso;
+    sh:pattern "^https?://".
 shapes:8a9ae2d1c9dff9196a0512886d50d4458be0cbff718826414faae9626278b530-Recipe-description sh:datatype xsd:string;
     sh:maxCount 1;
     sh:name "description";
@@ -100,13 +151,17 @@ shapes:8c6f0d21200f8ba776066de26751646aa3f97707070d30923ba5c43e82bf6766-MealPlan
     sh:nodeKind sh:IRI;
     sh:path recipe:monday;
     sh:pattern "^https?://".
+shapes:97699e764e117075a456d78a30a8ab9a8c4d27fa9fcf47bf25410d34191eb780-MealPlan-mondayLunch sh:name "mondayLunch";
+    sh:nodeKind sh:IRI;
+    sh:path recipe:mondayLunch;
+    sh:pattern "^https?://".
 shapes:9cc8bef5dd0cd1d06cace459e36ad6d6424efb85a8ee8aa54541cc9aab6f63d0-MealPlan-sunday sh:maxCount 1;
     sh:name "sunday";
     sh:nodeKind sh:IRI;
     sh:path recipe:sunday;
     sh:pattern "^https?://".
 shapes:MealPlanShape a sh:NodeShape;
-    sh:property shapes:0a35a4938b82c9d29d955044d452e6a533a9aaef6b9854ce0ccc1ecfb1740c94-MealPlan-saturday, shapes:16714a4e314a6a8d971fcd5e7df031308fa3e150bcc0b1fc001b6bd38f834973-MealPlan-name, shapes:4b0f572ccb2c5eb7a33223ae7abbc416c11877e7e7a5734301d1e9abdfaf7481-MealPlan-tuesday, shapes:4b78c0fc18d92e7a53ef8c3c92a83cd2bfacc7f089f04481610d33687d46b067-MealPlan-friday, shapes:57f2fb23bdf9f088f815047dc1a76e3fadaa887d7bbef2d6a18f0faf3a1822bb-MealPlan-wednesday, shapes:661da0ab30c5b1d0e157dbfb808b8f26560b5976c27fea588b6a65c7f813a15b-MealPlan-thursday, shapes:6be87777c3f8bdddc05ee739bf4532766ca6857fe3952d90996e9ad1ad7413c0-MealPlan-startDate, shapes:8c6f0d21200f8ba776066de26751646aa3f97707070d30923ba5c43e82bf6766-MealPlan-monday, shapes:9cc8bef5dd0cd1d06cace459e36ad6d6424efb85a8ee8aa54541cc9aab6f63d0-MealPlan-sunday;
+    sh:property shapes:017ba00e402cf48854229d8f1fce943ebedf312576262ad874f7c0170c974d85-MealPlan-fridayLunch, shapes:0a35a4938b82c9d29d955044d452e6a533a9aaef6b9854ce0ccc1ecfb1740c94-MealPlan-saturday, shapes:16714a4e314a6a8d971fcd5e7df031308fa3e150bcc0b1fc001b6bd38f834973-MealPlan-name, shapes:1b37c7212ccf26ce83db71a611a4477eb6f6fc890343c1f23d2918434717067f-MealPlan-tuesdayAlso, shapes:2f23dd5a66ebea1ea0066480514447344c27559ac5784565eb7e470b0920b159-MealPlan-wednesdayLunch, shapes:4b0f572ccb2c5eb7a33223ae7abbc416c11877e7e7a5734301d1e9abdfaf7481-MealPlan-tuesday, shapes:4b78c0fc18d92e7a53ef8c3c92a83cd2bfacc7f089f04481610d33687d46b067-MealPlan-friday, shapes:57f2fb23bdf9f088f815047dc1a76e3fadaa887d7bbef2d6a18f0faf3a1822bb-MealPlan-wednesday, shapes:62a367f3083cc6ce05e16ee87dde57f914fa4a60c634a201863eba4f85bd6485-MealPlan-wednesdayBreakfast, shapes:65a5787ed4b2379274ba626f75e0dc26f7359c2bfa83f05362dab40cd367596b-MealPlan-saturdayBreakfast, shapes:661da0ab30c5b1d0e157dbfb808b8f26560b5976c27fea588b6a65c7f813a15b-MealPlan-thursday, shapes:679145eeff6da10b6efcce5f8fa4cd5a7f1e901f8359ed32be0c7784280fcad3-MealPlan-sundayLunch, shapes:6be87777c3f8bdddc05ee739bf4532766ca6857fe3952d90996e9ad1ad7413c0-MealPlan-startDate, shapes:7b2ce72730ae845934db5b6e7f4d55a83b66405cedd90a9b34b3bb2a519de81a-MealPlan-saturdayLunch, shapes:7dc54bd76cdc51898e558b1f79cf40d877a528baeeb4ca30cbda732dc84d1a2e-MealPlan-saturdayAlso, shapes:80653061ed961d87a60e7a4e200df2478c11dc2730f0a9836348758425e67fcb-MealPlan-thursdayLunch, shapes:83c97840aa2e1d3334edcf1cad2794c7b87117987dd4be9600a957ee181e9636-MealPlan-fridayBreakfast, shapes:8794161f8c91a075d4e9a217995cb35435fc905effdd1b1bd160c531f80ae873-MealPlan-sundayBreakfast, shapes:88982944bde442689c681714d52dbceaf8ae824377d9bab95072b5b1c012ad53-MealPlan-wednesdayAlso, shapes:8c6f0d21200f8ba776066de26751646aa3f97707070d30923ba5c43e82bf6766-MealPlan-monday, shapes:97699e764e117075a456d78a30a8ab9a8c4d27fa9fcf47bf25410d34191eb780-MealPlan-mondayLunch, shapes:9cc8bef5dd0cd1d06cace459e36ad6d6424efb85a8ee8aa54541cc9aab6f63d0-MealPlan-sunday, shapes:a36747ae48c17be1fec9d74ec0d41d84cc6e09e4bc4e8b71dd26a18f36136907-MealPlan-mondayBreakfast, shapes:a593eeee2989be128fcc62aba33d92bab3c4031b25493cf431d897880fb89536-MealPlan-fridayAlso, shapes:a71150182c55dafe14f74a5a9799c531c7338ed869bf30f996063b3d5f4a2fc0-MealPlan-tuesdayBreakfast, shapes:c1409253756bba4e7bc9bd831fae0d7f44d101f396704b9c98a574c7169531b9-MealPlan-thursdayBreakfast, shapes:e5e7756f4facd1d17bc6a03aefdbe2b897ed8e4f7559a498402853f92f1ad2d8-MealPlan-thursdayAlso, shapes:e9080a93337fc488b98078f24ceac925e01f127ab1ab658c8f13a563e549a049-MealPlan-mondayAlso, shapes:f23cf5bf755496d855caec96c276385486c11f11bf37b28f444295c783de8b02-MealPlan-tuesdayLunch, shapes:f915cc32a02e92abadff423e59d4e0191888d2eacbcd62d5897f8a7e5230344c-MealPlan-sundayAlso;
     sh:targetClass recipe:MealPlan.
 shapes:NutritionInformationShape a sh:NodeShape;
     sh:property shapes:0b7b08e961d6635f79ba010caf7fec5cf748a85a42efad94ba7135ac59d6db5b-NutritionInformation-calories;
@@ -115,11 +170,29 @@ shapes:RatingShape a sh:NodeShape;
     sh:property shapes:bfb1f99340a4507440816f31367305b88646928782e4613ad1f77fc60e684612-Rating-ratingValue;
     sh:targetClass schema:Rating.
 shapes:RecipeShape a sh:NodeShape;
-    sh:property shapes:0bb7071ea99ed9850bc887a71d15b434e7738301e75637326e663a83a4292041-Recipe-author, shapes:130430b3f02ed6c8fa9b1065cf2641edfdf8812e1d3f24f1e63743f65bb322ba-Recipe-name, shapes:21106698253face7e3acf294102d37617fffd1b6b310256444991e32ddc740c1-Recipe-image, shapes:24434638f7049cdfa705b43c4f1c52ea96d913347328f0d95de8ae163757ea64-Recipe-url, shapes:3a7ce6c5f03bc5e7f5460ac237feb87807e34774b59746adf86f3a0514036483-Recipe-recipeYield, shapes:4c3193dcc2c8cbb2966acfc1b5237c06c7d796e28cd531283aaff0e94b204a45-Recipe-keywords, shapes:4f8927956e52e4d69e73ed873f7cb7ac5ffaf3e0a052b0cf43ef3d00c47e44bd-Recipe-created, shapes:51ca9816a161d88aaae75d41d35849af1a9d1df3943836b273b5b98dfe44b5c0-Recipe-modified, shapes:69b1e590740ea6185706369d0eb26243ad4168e1746cef198336ef36b5dc8b92-Recipe-favourite, shapes:71c9e33e12ddef5810715fbffbc63847b8626e35a1e24e782223bb95da67147a-Recipe-recipeInstructions, shapes:777ad0e500ca9e28fd5a346f02fdd609410ead51a9ad32f4a83226914f5283fe-Recipe-nutrition, shapes:8a9ae2d1c9dff9196a0512886d50d4458be0cbff718826414faae9626278b530-Recipe-description, shapes:b8a907845faec758d83b8e2abb64df95cb6741e221a36b82d0988f25af5a6e9a-Recipe-totalTime, shapes:c0f942ee65f0744a386ea36a3f3f005c42c1e13e5db10a83cc7ae479e98e1029-Recipe-recipeCategory, shapes:cae0abe0296350c42556dc67ed68dc49632532325aac491fcc95a0e6dec891d7-Recipe-cookTime, shapes:dc67d21b6094cb40c8811530458b1d7c1e6a8a1e67ef4d394ae97935b7c18e1c-Recipe-recipeIngredient, shapes:e318a092bac20e57345f88ca946e72fdfb269634f44890581cee245e4b4e162d-Recipe-orderedInstruction, shapes:ea9e03bd4953ff3c11f2ecf57b5ec3774bb45a2d55402c4b321e262853f7823e-Recipe-recipeCuisine, shapes:eb17dedd533a91a20697e7acefb3ed670f219a157240c9170c64911d5443db3c-Recipe-review, shapes:f10b12a0cd6bc901e6a685c9eb68cd763120f0c21a57cf10776c45432023e718-Recipe-prepTime, shapes:f98204a2fb51aee1e7168b9f0274424ea97e6248b0a439b5ed31432b28b62550-Recipe-orderedIngredient;
+    sh:property shapes:0bb7071ea99ed9850bc887a71d15b434e7738301e75637326e663a83a4292041-Recipe-author, shapes:130430b3f02ed6c8fa9b1065cf2641edfdf8812e1d3f24f1e63743f65bb322ba-Recipe-name, shapes:21106698253face7e3acf294102d37617fffd1b6b310256444991e32ddc740c1-Recipe-image, shapes:24434638f7049cdfa705b43c4f1c52ea96d913347328f0d95de8ae163757ea64-Recipe-url, shapes:3a7ce6c5f03bc5e7f5460ac237feb87807e34774b59746adf86f3a0514036483-Recipe-recipeYield, shapes:4c3193dcc2c8cbb2966acfc1b5237c06c7d796e28cd531283aaff0e94b204a45-Recipe-keywords, shapes:4f8927956e52e4d69e73ed873f7cb7ac5ffaf3e0a052b0cf43ef3d00c47e44bd-Recipe-created, shapes:51ca9816a161d88aaae75d41d35849af1a9d1df3943836b273b5b98dfe44b5c0-Recipe-modified, shapes:69b1e590740ea6185706369d0eb26243ad4168e1746cef198336ef36b5dc8b92-Recipe-favourite, shapes:71c9e33e12ddef5810715fbffbc63847b8626e35a1e24e782223bb95da67147a-Recipe-recipeInstructions, shapes:777ad0e500ca9e28fd5a346f02fdd609410ead51a9ad32f4a83226914f5283fe-Recipe-nutrition, shapes:8a9ae2d1c9dff9196a0512886d50d4458be0cbff718826414faae9626278b530-Recipe-description, shapes:b8a907845faec758d83b8e2abb64df95cb6741e221a36b82d0988f25af5a6e9a-Recipe-totalTime, shapes:c0f942ee65f0744a386ea36a3f3f005c42c1e13e5db10a83cc7ae479e98e1029-Recipe-recipeCategory, shapes:cae0abe0296350c42556dc67ed68dc49632532325aac491fcc95a0e6dec891d7-Recipe-cookTime, shapes:dc67d21b6094cb40c8811530458b1d7c1e6a8a1e67ef4d394ae97935b7c18e1c-Recipe-recipeIngredient, shapes:e318a092bac20e57345f88ca946e72fdfb269634f44890581cee245e4b4e162d-Recipe-orderedInstruction, shapes:e92a293570ab464e028f4e8ae0d4586c71812372850f008758ce35898cce2e9e-Recipe-note, shapes:ea9e03bd4953ff3c11f2ecf57b5ec3774bb45a2d55402c4b321e262853f7823e-Recipe-recipeCuisine, shapes:eb17dedd533a91a20697e7acefb3ed670f219a157240c9170c64911d5443db3c-Recipe-review, shapes:f10b12a0cd6bc901e6a685c9eb68cd763120f0c21a57cf10776c45432023e718-Recipe-prepTime, shapes:f98204a2fb51aee1e7168b9f0274424ea97e6248b0a439b5ed31432b28b62550-Recipe-orderedIngredient;
     sh:targetClass schema:Recipe.
 shapes:ReviewShape a sh:NodeShape;
     sh:property shapes:dcdde17814da89268841abb48d36536449f30357fc196d151ecbd32fe8ae5dc3-Review-reviewRating;
     sh:targetClass schema:Review.
+shapes:ShoppingListShape a sh:NodeShape;
+    sh:property shapes:80a4dac98dcde90939fe83dbf4ece4f8675a5eefe353e9ebdc7f2a57dd06c6d6-ShoppingList-gotItem, shapes:ae77eb53ecc103ae8897bdf989e3a6c5bf3c59fd2095f81e9acd01a9edf58ed4-ShoppingList-ownItem, shapes:c5e21626258b5ab6951ae1828cb3874279bd5f21237cd0597bbf6a0f0a10be62-ShoppingList-mealAmount, shapes:d7b8465d22e53faabc15d1a33ef9ec76c5019629fa2834009667629cbcc14ab8-ShoppingList-modified;
+    sh:targetClass recipe:ShoppingList.
+shapes:a36747ae48c17be1fec9d74ec0d41d84cc6e09e4bc4e8b71dd26a18f36136907-MealPlan-mondayBreakfast sh:name "mondayBreakfast";
+    sh:nodeKind sh:IRI;
+    sh:path recipe:mondayBreakfast;
+    sh:pattern "^https?://".
+shapes:a593eeee2989be128fcc62aba33d92bab3c4031b25493cf431d897880fb89536-MealPlan-fridayAlso sh:name "fridayAlso";
+    sh:nodeKind sh:IRI;
+    sh:path recipe:fridayAlso;
+    sh:pattern "^https?://".
+shapes:a71150182c55dafe14f74a5a9799c531c7338ed869bf30f996063b3d5f4a2fc0-MealPlan-tuesdayBreakfast sh:name "tuesdayBreakfast";
+    sh:nodeKind sh:IRI;
+    sh:path recipe:tuesdayBreakfast;
+    sh:pattern "^https?://".
+shapes:ae77eb53ecc103ae8897bdf989e3a6c5bf3c59fd2095f81e9acd01a9edf58ed4-ShoppingList-ownItem sh:datatype xsd:string;
+    sh:name "ownItems";
+    sh:path recipe:ownItem.
 shapes:b8a907845faec758d83b8e2abb64df95cb6741e221a36b82d0988f25af5a6e9a-Recipe-totalTime sh:datatype xsd:duration;
     sh:maxCount 1;
     sh:name "totalTime";
@@ -134,10 +207,21 @@ shapes:c0f942ee65f0744a386ea36a3f3f005c42c1e13e5db10a83cc7ae479e98e1029-Recipe-r
     sh:maxCount 1;
     sh:name "category";
     sh:path schema:recipeCategory.
+shapes:c1409253756bba4e7bc9bd831fae0d7f44d101f396704b9c98a574c7169531b9-MealPlan-thursdayBreakfast sh:name "thursdayBreakfast";
+    sh:nodeKind sh:IRI;
+    sh:path recipe:thursdayBreakfast;
+    sh:pattern "^https?://".
+shapes:c5e21626258b5ab6951ae1828cb3874279bd5f21237cd0597bbf6a0f0a10be62-ShoppingList-mealAmount sh:datatype xsd:string;
+    sh:name "mealAmounts";
+    sh:path recipe:mealAmount.
 shapes:cae0abe0296350c42556dc67ed68dc49632532325aac491fcc95a0e6dec891d7-Recipe-cookTime sh:datatype xsd:duration;
     sh:maxCount 1;
     sh:name "cookTime";
     sh:path schema:cookTime.
+shapes:d7b8465d22e53faabc15d1a33ef9ec76c5019629fa2834009667629cbcc14ab8-ShoppingList-modified sh:datatype xsd:dateTime;
+    sh:maxCount 1;
+    sh:name "modified";
+    sh:path dct:modified.
 shapes:dc67d21b6094cb40c8811530458b1d7c1e6a8a1e67ef4d394ae97935b7c18e1c-Recipe-recipeIngredient sh:datatype xsd:string;
     sh:name "ingredients";
     sh:path schema:recipeIngredient.
@@ -149,6 +233,18 @@ shapes:dcdde17814da89268841abb48d36536449f30357fc196d151ecbd32fe8ae5dc3-Review-r
 shapes:e318a092bac20e57345f88ca946e72fdfb269634f44890581cee245e4b4e162d-Recipe-orderedInstruction sh:datatype xsd:string;
     sh:name "orderedInstructions";
     sh:path recipe:orderedInstruction.
+shapes:e5e7756f4facd1d17bc6a03aefdbe2b897ed8e4f7559a498402853f92f1ad2d8-MealPlan-thursdayAlso sh:name "thursdayAlso";
+    sh:nodeKind sh:IRI;
+    sh:path recipe:thursdayAlso;
+    sh:pattern "^https?://".
+shapes:e9080a93337fc488b98078f24ceac925e01f127ab1ab658c8f13a563e549a049-MealPlan-mondayAlso sh:name "mondayAlso";
+    sh:nodeKind sh:IRI;
+    sh:path recipe:mondayAlso;
+    sh:pattern "^https?://".
+shapes:e92a293570ab464e028f4e8ae0d4586c71812372850f008758ce35898cce2e9e-Recipe-note sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:name "note";
+    sh:path recipe:note.
 shapes:ea9e03bd4953ff3c11f2ecf57b5ec3774bb45a2d55402c4b321e262853f7823e-Recipe-recipeCuisine sh:datatype xsd:string;
     sh:maxCount 1;
     sh:name "cuisine";
@@ -162,6 +258,14 @@ shapes:f10b12a0cd6bc901e6a685c9eb68cd763120f0c21a57cf10776c45432023e718-Recipe-p
     sh:maxCount 1;
     sh:name "prepTime";
     sh:path schema:prepTime.
+shapes:f23cf5bf755496d855caec96c276385486c11f11bf37b28f444295c783de8b02-MealPlan-tuesdayLunch sh:name "tuesdayLunch";
+    sh:nodeKind sh:IRI;
+    sh:path recipe:tuesdayLunch;
+    sh:pattern "^https?://".
+shapes:f915cc32a02e92abadff423e59d4e0191888d2eacbcd62d5897f8a7e5230344c-MealPlan-sundayAlso sh:name "sundayAlso";
+    sh:nodeKind sh:IRI;
+    sh:path recipe:sundayAlso;
+    sh:pattern "^https?://".
 shapes:f98204a2fb51aee1e7168b9f0274424ea97e6248b0a439b5ed31432b28b62550-Recipe-orderedIngredient sh:datatype xsd:string;
     sh:name "orderedIngredients";
     sh:path recipe:orderedIngredient.

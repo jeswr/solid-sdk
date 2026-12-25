@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import { beforeEach, expect, it, vi } from "vitest";
 import { taskListHtml } from "../src/apps/notes/lib/ui/capture";
+import { type PickRequest, setPickerHost } from "../src/shell/pickers/pick";
 import { act, click, deferred, h, mount } from "./drive-ui-dom";
 
 const mocks = vi.hoisted(() => ({
@@ -19,6 +20,7 @@ vi.mock("@jeswr/suite-ui", async (original) => ({
 vi.mock("../src/apps/notes/components/note-cover", () => ({
   NoteCover: ({ src }: { src: string }) => h("img", { src, alt: "" }),
 }));
+const { Dialog, DialogContent, DialogTitle } = await import("@jeswr/suite-ui");
 const { CaptureBar } = await import("../src/apps/notes/components/capture-bar");
 
 const frame = () => act(() => new Promise((resolve) => setTimeout(resolve, 5)));
@@ -91,17 +93,119 @@ beforeEach(() => {
   };
 });
 
+// Every press in the picker counted as one outside the box, which saved the note without its picture.
+it("stays open while its picker is, and takes the picture that is chosen there", async () => {
+  await mount(h(CaptureBar));
+  await act(() => field("Take a note").click());
+  await fill("Note text", "Two birds");
+  let asked: PickRequest | undefined;
+  const release = setPickerHost((request) => {
+    asked = request;
+  });
+  await click(button("Add image"));
+  release();
+  const picker = await mount(
+    h(
+      Dialog,
+      { open: true },
+      h(
+        DialogContent,
+        { "aria-describedby": undefined },
+        h(DialogTitle, null, "Add a picture"),
+        h("button", { type: "button" }, "bird.png"),
+      ),
+    ),
+  );
+  for (const target of [
+    button("bird.png"),
+    document.querySelector('[data-slot="dialog-overlay"]') as Element,
+  ])
+    await act(() => {
+      target.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+      target.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+  await picker.unmount();
+  expect(create()).not.toHaveBeenCalled();
+  expect(field<HTMLTextAreaElement>("Note text").value).toBe("Two birds");
+  expect(asked).toMatchObject({ give: "files", multiple: true });
+  const input = field<HTMLInputElement>("Choose images");
+  Object.defineProperty(input, "files", { value: [png()], configurable: true });
+  await act(() => input.dispatchEvent(new Event("change", { bubbles: true })));
+  await click(button("Close"));
+  expect(create()).toHaveBeenCalledOnce();
+  expect(JSON.stringify(create().mock.calls[0]?.[0])).toContain("media/bird.png");
+});
+
 it("goes from the title to the text on Enter", async () => {
   await mount(h(CaptureBar));
-  await act(() => field("Take a note").focus());
+  await act(() => field("Take a note").click());
   await act(() => field("Note title").focus());
   expect((await press(field("Note title"), "Enter")).defaultPrevented).toBe(true);
   expect(document.activeElement).toBe(field("Note text"));
 });
 
+it("opens on a click, Enter or a typed letter, and not on a shortcut", async () => {
+  await mount(h(CaptureBar));
+  const closed = () => field<HTMLInputElement>("Take a note");
+  await press(closed(), "Shift");
+  await act(() => {
+    closed().dispatchEvent(
+      new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }),
+    );
+  });
+  expect(document.querySelector('[aria-label="Note text"]')).toBeNull();
+  // The letter itself goes on into the box; Enter would only start it with an empty line.
+  expect((await press(closed(), "k")).defaultPrevented).toBe(false);
+  expect(document.activeElement).toBe(field("Note text"));
+  await press(field("Note text"), "Escape");
+  expect((await press(closed(), "Enter")).defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(field("Note text"));
+});
+
+it("takes in what is pasted, dictated or composed, and what AltGr types", async () => {
+  await mount(h(CaptureBar));
+  const closed = () => field<HTMLInputElement>("Take a note");
+  const text = () => field<HTMLTextAreaElement>("Note text");
+  const enter = (value: string, isComposing: boolean) =>
+    act(() => {
+      const box = closed();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(box, value);
+      box.dispatchEvent(Object.assign(new Event("input", { bubbles: true }), { isComposing }));
+    });
+  // Focus alone, as on coming back from another window, leaves it closed.
+  await act(() => closed().focus());
+  await enter("Pasted words", false);
+  expect(text().value).toBe("Pasted words");
+  expect(text().selectionStart).toBe(12);
+  await fill("Note text", "");
+  await press(text(), "Escape");
+  await press(closed(), "Process");
+  await enter("かな", true);
+  // Swapping the field now would break the input method.
+  expect(closed().value).toBe("かな");
+  await act(() => {
+    closed().dispatchEvent(new Event("compositionend", { bubbles: true }));
+  });
+  expect(text().value).toBe("かな");
+  await fill("Note text", "");
+  await press(text(), "Escape");
+  await act(() => {
+    closed().dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "€",
+        ctrlKey: true,
+        altKey: true,
+        modifierAltGraph: true,
+        bubbles: true,
+      }),
+    );
+  });
+  expect(document.activeElement).toBe(text());
+});
+
 it("continues a typed list on Enter and ends it on an empty item", async () => {
   const ui = await mount(h(CaptureBar));
-  await act(() => field("Take a note").focus());
+  await act(() => field("Take a note").click());
   await fill("Note text", "- milk");
   const text = () => field<HTMLTextAreaElement>("Note text");
   text().setSelectionRange(6, 6);
@@ -122,7 +226,7 @@ it("continues a typed list on Enter and ends it on an empty item", async () => {
 
 it("turns text into a checklist and back", async () => {
   await mount(h(CaptureBar));
-  await act(() => field("Take a note").focus());
+  await act(() => field("Take a note").click());
   await fill("Note text", "Milk\n[x] Bread");
   await click(button("Checklist"));
   expect(items()).toEqual(["Milk", "Bread"]);
@@ -305,7 +409,7 @@ it("waits for an image on its way, and keeps the typed text if the page goes fir
   const sent = deferred<string>();
   (mocks.context.store as { uploadImage: unknown }).uploadImage = vi.fn(() => sent.promise);
   const ui = await mount(h(CaptureBar));
-  await act(() => field("Take a note").focus());
+  await act(() => field("Take a note").click());
   await fill("Note text", "With a picture");
   await act(() =>
     document.querySelector(".notes-capture")?.dispatchEvent(transfer("paste", [png()])),
@@ -350,7 +454,7 @@ it("frees the next box when the only image of an empty note fails after leaving"
 
 it("forgets text that was cleared just before closing", async () => {
   const ui = await mount(h(CaptureBar));
-  await act(() => field("Take a note").focus());
+  await act(() => field("Take a note").click());
   await fill("Note text", "Never mind");
   await act(() => window.dispatchEvent(new Event("pagehide")));
   const kept = () => Object.keys(localStorage).filter((key) => key.startsWith("notes-capture"));

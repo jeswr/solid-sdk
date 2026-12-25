@@ -61,6 +61,42 @@ describe.each(["legacy config", "fetch PodPort"])("pod operations via %s", (mode
       expect(await listContainer(cfg(pod.fetch), POD)).toEqual([]);
     });
 
+    it("lists and reads only the members stated of the container itself", async () => {
+      const contains = "<http://www.w3.org/ns/ldp#contains>";
+      const pod = makeFakePod({
+        [POD]: {
+          contentType: "text/turtle",
+          body: `<#note> ${contains} <sub/other.ttl>. <> ${contains} <a.ttl>, <sub/>.`,
+        },
+        [`${POD}a.ttl`]: { contentType: "text/turtle", body: "" },
+        [`${POD}sub/`]: { contentType: "text/turtle", body: `<> ${contains} <other.ttl>.` },
+        [`${POD}sub/other.ttl`]: { contentType: "text/turtle", body: "" },
+      });
+      const expected = [`${POD}a.ttl`, `${POD}sub/`];
+      const children = await listContainer(cfg(pod.fetch), POD);
+      expect(children.map((child) => child.url).sort()).toEqual(expected);
+      const { dataset } = await readRdf(cfg(pod.fetch), POD);
+      const members = [...dataset].filter(
+        (quad) => quad.predicate.value === "http://www.w3.org/ns/ldp#contains",
+      );
+      expect(members.map((quad) => quad.subject.value)).toEqual([POD, POD]);
+      expect(members.map((quad) => quad.object.value).sort()).toEqual(expected);
+    });
+
+    it("lists a container that the server spells differently", async () => {
+      const asked = `${POD}caf%C3%A9%20(old)/`;
+      const stated = `${POD}caf%c3%a9%20%28old%29/`;
+      const pod = makeFakePod({
+        [asked]: {
+          contentType: "text/turtle",
+          body: `<${stated}> <http://www.w3.org/ns/ldp#contains> <${asked}a.ttl>.`,
+        },
+        [`${asked}a.ttl`]: { contentType: "text/turtle", body: "" },
+      });
+      const children = await listContainer(cfg(pod.fetch), asked);
+      expect(children.map((child) => child.url)).toEqual([`${asked}a.ttl`]);
+    });
+
     it("rejects an out-of-pod container (scope guard)", async () => {
       const pod = makeFakePod({});
       await expect(listContainer(cfg(pod.fetch), "https://evil.example/")).rejects.toThrow(

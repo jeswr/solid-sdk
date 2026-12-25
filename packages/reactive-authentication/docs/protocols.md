@@ -139,7 +139,7 @@ from the signed reference) and multiformats/@noble/curves, independently of the 
 
 ## Retained compatibility exceptions
 
-Validation is strict by default except for three workarounds kept from upstream for specific deployments.
+Validation is strict by default except for these workarounds for specific deployments.
 They apply automatically **only** to these exact issuer origins, and `serverQuirks: false` (on
 `OidcSession`/`DPoPTokenProvider`/`SolidUmaTokenProvider`/`ClientCredentialsTokenProvider` options) disables them:
 
@@ -148,6 +148,36 @@ They apply automatically **only** to these exact issuer origins, and `serverQuir
 | `https://login.inrupt.com` | `client_secret_basic` without URL-encoding the ID and secret | RFC 6749 §2.3.1 encoding |
 | `https://login.inrupt.com` | `interaction_required` without the RFC 9207 `iss` parameter still triggers the interactive attempt | the response is rejected |
 | `https://datapod.igrant.io`, `https://solidweb.org` | ID tokens without `nonce` accepted | `nonce` must match |
+| `https://datapod.igrant.io` | an authorization code without the RFC 9207 `iss` parameter accepted, unless its metadata announces `iss` | the response is rejected before the code is used |
+| `https://datapod.igrant.io`, `https://solidweb.org`, `https://login.inrupt.com` | an access token labelled `Bearer` accepted when it is a JWT whose `cnf.jkt` is our DPoP key | `token_type` must be `DPoP` |
+
+### Which providers name themselves in the answer
+
+The answer to a sign-in must name the issuer the sign-in was started with. That issuer's own metadata cannot
+excuse a missing `iss`: a provider that is not on the list and leaves it out is refused with
+`ProviderNotIdentifiedError`. An `iss` that differs is always refused, and metadata that announces `iss` makes
+it mandatory for listed issuers too. Error answers carry no code and may leave it out. `OAuthCodeSource` is the
+one exception: the application itself names its single authorization server and registers a client there.
+
+Checked on 2026-12-24 against published source. No provider was contacted, so versions of public hosts come from
+the 2026-09-27 census in [solid-hosted.md](interoperability/solid-hosted.md).
+
+| Server | Sends `iss` with a code | Labels bound tokens | Evidence |
+| --- | --- | --- | --- |
+| Community Solid Server 7 and later | yes, and announces it | `DPoP` | `oidc-provider` 8 and 9: `actions/authorization/respond.js`, `actions/discovery.js`, `models/mixins/is_sender_constrained.js` |
+| Community Solid Server 5 and 6 | **no** | `DPoP` | they pin `oidc-provider` 7.10.6, where `features.issAuthResp` is off by default, and their configuration does not turn it on |
+| Node Solid Server 6 (solidweb.org) | yes, without announcing it | `Bearer`, with `cnf.jkt` | `@solid/oidc-op` 0.12.1: `src/handlers/BaseRequest.js`, `src/DpopAccessToken.js` |
+| Node Solid Server 5 (datapod.igrant.io, 5.7.4) | **no** | `Bearer`, with `cnf.jkt` | `@solid/oidc-op` 0.11.6 to 0.11.8, the versions its dependency range allows |
+| Inrupt (login.inrupt.com) | yes, and announces it, by inference | not known; `Bearer` in older versions | the [reported defect](https://gist.github.com/langsamu/ac55045a6ddc5893000b722429146b3a) is that only its *error* answers lack `iss`, which oauth4webapi reports only where metadata announces it; `@inrupt/oidc-client-ext` still carries a note about the `Bearer` label |
+
+Not known:
+
+- The CSS hosts in the census do not state their version. solidcommunity.net uses the account pages of version 7.
+  A host still on version 5 or 6 is refused until it is upgraded or reviewed.
+- brolly.id, solid.openlinksw.com, solidweb.app, trinpod.eu, trinpod.us and use.id run software whose behaviour
+  is not published. They are not listed, so sign-in there stops if they leave `iss` out.
+
+Add an issuer only with the source or documentation of the version it runs, and record it in this table.
 
 `test/quirks.test.js` checks that look-alike issuers get standard behaviour and that the switch works;
 PKCE, state and nonce checks for all other issuers are exercised by `test/solid-oidc.test.js`.

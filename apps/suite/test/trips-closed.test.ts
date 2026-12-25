@@ -10,7 +10,8 @@ import {
   UnconfirmedWriteError,
 } from "@jeswr/solid-trips";
 import { StorageError } from "@jeswr/storage-client";
-import { expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import type { Written as Words } from "../src/apps/trips/lib/packing";
 import { createTripsState } from "../src/apps/trips/state/trips-state";
 import type { Unsaved } from "../src/shell/lib/unsaved";
 
@@ -378,4 +379,110 @@ it("never deletes a booking that was added to a deleted trip since", async () =>
   expect(await again(lost[0])).toMatchObject({ act: "delete", changed: true });
   expect(trips.has(lisbon.id)).toBe(true);
   expect(bookings.size).toBe(2);
+});
+
+const offline = new UnconfirmedWriteError(new Error("offline"));
+describe("part of the notes", () => {
+  const add = (line: string) => (now: Words) => ({
+    ...now,
+    notes: [now.notes, line].filter(Boolean).join("\n"),
+  });
+  const twice = (id: string, state: ReturnType<typeof setup>["state"]) => {
+    state.editWords(id, add("one"));
+    state.editWords(id, add("two"));
+  };
+  it("is changed on what another device wrote meanwhile, however many changes wait", async () => {
+    const { state, trips, at, elsewhere, onFailure } = setup();
+    at.mode = "online";
+    elsewhere(lisbon.id, { notes: "theirs" });
+    twice(lisbon.id, state);
+    expect(state.getSnapshot().trips[0]?.notes).toBe("one\ntwo");
+    await vi.waitFor(() => expect(state.getSnapshot().saving).toBe(0));
+    expect(trips.get(lisbon.id)?.notes).toBe("theirs\none\ntwo");
+    expect(state.getSnapshot().trips[0]?.notes).toBe("theirs\none\ntwo");
+    expect(onFailure).not.toHaveBeenCalled();
+  });
+  it("isn't sent when there is nothing to change, and is refused when the trip has gone", async () => {
+    const { state, store, at, onFailure } = setup();
+    at.mode = "online";
+    state.editWords(lisbon.id, (now) => now);
+    await vi.waitFor(() => expect(state.getSnapshot().saving).toBe(0));
+    expect(store.saveTrip).not.toHaveBeenCalled();
+    state.editWords("gone", add("one"));
+    await vi.waitFor(() => expect(onFailure).toHaveBeenCalledOnce());
+  });
+  it("is tried again after leaving Trips, once each and in order", async () => {
+    const { state, store, trips, at, elsewhere, lost, leave } = setup();
+    at.mode = "online";
+    vi.mocked(store.saveTrip).mockRejectedValueOnce(offline).mockRejectedValueOnce(offline);
+    twice(lisbon.id, state);
+    await leave(2);
+    elsewhere(lisbon.id, { notes: "theirs" });
+    for (const unsaved of lost) expect(await again(unsaved)).toBeUndefined();
+    expect(trips.get(lisbon.id)?.notes).toBe("theirs\none\ntwo");
+    // The first of them can't tell what the later one was made of.
+    expect(await again(lost[0])).toMatchObject({ changed: true });
+    expect(trips.get(lisbon.id)?.notes).toBe("theirs\none\ntwo");
+  });
+  it("isn't added twice when only the answer was lost", async () => {
+    const { state, store, trips, at, elsewhere, lost, leave } = setup();
+    at.mode = "online";
+    vi.mocked(store.saveTrip).mockImplementationOnce(async (trip: Trip) => {
+      elsewhere(lisbon.id, { notes: trip.notes });
+      throw new UnconfirmedWriteError(offline);
+    });
+    state.editWords(lisbon.id, add("one"));
+    await leave();
+    expect(await again(lost[0])).toBeUndefined();
+    expect(trips.get(lisbon.id)?.notes).toBe("one");
+  });
+  // The notes had changed by then, which hid that the list had arrived.
+  it("isn't added to the list twice when the notes were saved since", async () => {
+    const { state, store, trips, at, elsewhere, lost, leave } = setup();
+    at.mode = "online";
+    vi.mocked(store.saveTrip).mockImplementationOnce(async (trip: Trip) => {
+      elsewhere(lisbon.id, { checklist: trip.checklist });
+      throw new UnconfirmedWriteError(offline);
+    });
+    state.editWords(lisbon.id, ({ notes, checklist }) => ({
+      notes,
+      checklist: [checklist, "- [ ] Hat"].filter(Boolean).join("\n"),
+    }));
+    await leave();
+    elsewhere(lisbon.id, { notes: "theirs" });
+    expect(await again(lost[0])).toBeUndefined();
+    expect(trips.get(lisbon.id)).toMatchObject({ notes: "theirs", checklist: "- [ ] Hat" });
+  });
+  it("leaves the packing list to be changed after a form saved the notes", async () => {
+    const { state, store, trips, at, lost, leave } = setup();
+    at.mode = "online";
+    vi.mocked(store.saveTrip).mockRejectedValueOnce(offline);
+    state.editWords(lisbon.id, (now) => ({ ...now, checklist: "- [ ] Hat" }));
+    state.edit(lisbon.id, { notes: "form" });
+    await leave();
+    await vi.waitFor(() => expect(trips.get(lisbon.id)?.notes).toBe("form"));
+    expect(await again(lost[0])).toBeUndefined();
+    expect(trips.get(lisbon.id)).toMatchObject({ notes: "form", checklist: "- [ ] Hat" });
+  });
+  it("and the notes of a form never replace each other when one is tried again", async () => {
+    const form = setup();
+    form.at.mode = "online";
+    vi.mocked(form.store.saveTrip).mockRejectedValueOnce(offline);
+    form.state.edit(lisbon.id, { notes: "form" });
+    form.state.editWords(lisbon.id, add("one"));
+    await form.leave();
+    await vi.waitFor(() => expect(form.trips.get(lisbon.id)?.notes).toBe("one"));
+    expect(await again(form.lost[0])).toMatchObject({ changed: true });
+    expect(form.trips.get(lisbon.id)?.notes).toBe("one");
+
+    const line = setup();
+    line.at.mode = "online";
+    vi.mocked(line.store.saveTrip).mockRejectedValueOnce(offline);
+    line.state.editWords(lisbon.id, add("one"));
+    line.state.edit(lisbon.id, { notes: "one, from the form" });
+    await line.leave();
+    await vi.waitFor(() => expect(line.trips.get(lisbon.id)?.notes).toBe("one, from the form"));
+    expect(await again(line.lost[0])).toBeUndefined();
+    expect(line.trips.get(lisbon.id)?.notes).toBe("one, from the form");
+  });
 });

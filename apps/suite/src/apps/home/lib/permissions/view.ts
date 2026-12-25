@@ -397,16 +397,23 @@ export function consequenceText(
 ): string {
   const purpose = purposeText(line, caps);
   const data = dataText([line], storage);
+  const photos = sharesPhotos(line)
+    ? ". Photos in this album that you also shared on their own are included"
+    : "";
   if (kept.length) {
     const ends = purpose
       ? `${purpose} will stop working in ${name}`
       : `This ends one way ${name} can open your ${data}`;
-    return `${ends}. ${name} still has access to your ${dataText(kept, storage)}`;
+    return `${ends}${photos}. ${name} still has access to your ${dataText(kept, storage)}`;
   }
   return purpose
-    ? `${purpose} will stop working in ${name}`
-    : `${name} will lose access to your ${data}`;
+    ? `${purpose} will stop working in ${name}${photos}`
+    : `${name} will lose access to your ${data}${photos}`;
 }
+
+/** An album's line has its photos too. A photo shared on its own has the same rule, so it goes too. */
+export const sharesPhotos = ({ item, resources }: PermissionLine): boolean =>
+  item?.kind === "album" && resources.some(({ url }) => url !== item.url);
 
 /** What the access lets someone do, as the line says it. */
 export function lineRole(line: PermissionLine): string {
@@ -623,12 +630,4 @@ export function uncheckedNotice(unchecked: readonly string[] | undefined, storag
     ...new Set((unchecked ?? []).map((url) => relativePath(url, storage).split("/")[0] as string)),
   ];
   return `${folders.length ? `Not everything in ${shortList(folders)} was checked` : "Your pod is large, so not everything in it was checked"}. More people or apps may have access there.`;
-}
-
-export function accessRequestsEnabled(json?: string): boolean {
-  try {
-    return JSON.parse(json || "{}").accessRequests === true;
-  } catch {
-    return false;
-  }
 }

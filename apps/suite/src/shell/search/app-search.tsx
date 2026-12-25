@@ -25,7 +25,13 @@ import type { SuiteFrameProps } from "@/components/interim-shell/suite-frame";
 import { searchPageHref } from "../lib/search-results";
 import { runSearch, type SearchOutcome } from "../lib/search-run";
 import { ShellLink, useShellNavigate } from "../shell-link";
-import { PLACES_LABEL, PlaceRow, useMatchingPlaces } from "./places";
+import {
+  CREATES_LABEL,
+  PLACES_LABEL,
+  PlaceRow,
+  useMatchingCreates,
+  useMatchingPlaces,
+} from "./places";
 import { SearchResultRow } from "./result-row";
 import { ScopeChip } from "./scope-chip";
 import styles from "./search.module.css";
@@ -107,11 +113,18 @@ function SearchBoxWithSuite({ app, search, onLeave }: AppSearchProps & { onLeave
   const query = value.trim();
   const open = expanded && !!query;
   const sought = open ? query : "";
-  const places = useMatchingPlaces(sought, 3);
+  const apps = useMatchingPlaces(sought, 3);
+  const creates = useMatchingCreates(sought, !!onLeave);
+  const places = [...apps, ...creates];
   // In the phone sheet the page is covered, so matches are listed there whatever the page does.
   const filters = onLeave || everywhere ? undefined : search.onChange;
   const suggest = search.suggest !== false && !filters;
-  const { results, settled } = useSuggestions(everywhere ? undefined : app, suggest ? sought : "");
+  // An app that has its items loaded finds them itself.
+  const own = suggest && !everywhere && typeof search.suggest === "function" && search.suggest;
+  const found = useSuggestions(everywhere ? undefined : app, suggest && !own ? sought : "");
+  const { results, settled } = own
+    ? { results: sought ? own(sought).slice(0, SUGGESTIONS) : [], settled: open }
+    : found;
   const options = open ? [...places, ...results].map((match) => match.id).concat(EVERYWHERE) : [];
   const { active, setActive, move } = useActiveOption(id, options);
   const label = search.scopeLabel.replace(/^in /, "");
@@ -229,9 +242,14 @@ function SearchBoxWithSuite({ app, search, onLeave }: AppSearchProps & { onLeave
           aria-label={t("search.results")}
           className={styles.everywhere}
         >
-          {places.length > 0 && (
+          {apps.length > 0 && (
             <fieldset aria-label={PLACES_LABEL}>
-              {places.map((place) => option(place.id, place.href, <PlaceRow place={place} />))}
+              {apps.map((place) => option(place.id, place.href, <PlaceRow place={place} />))}
+            </fieldset>
+          )}
+          {creates.length > 0 && (
+            <fieldset aria-label={CREATES_LABEL}>
+              {creates.map((place) => option(place.id, place.href, <PlaceRow place={place} />))}
             </fieldset>
           )}
           {results.length > 0 && (

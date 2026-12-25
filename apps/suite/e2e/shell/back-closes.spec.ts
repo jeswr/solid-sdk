@@ -81,7 +81,7 @@ test("Back asks before typed text is lost, and a second Back keeps it", async ({
   await button(page, /^Add/).tap();
   const title = page.getByRole("textbox", { name: "Title", exact: true });
   await title.fill("Winter Kitchen");
-  const question = page.getByRole("alertdialog", { name: "Discard your changes?" });
+  const question = page.getByRole("alert").filter({ hasText: "Discard what you entered?" });
   await page.evaluate(() => history.back());
   await expect(question).toBeVisible();
   await page.evaluate(() => history.back());

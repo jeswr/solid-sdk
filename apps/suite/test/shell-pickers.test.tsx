@@ -2,6 +2,7 @@
 // @vitest-environment jsdom
 import { createRequire } from "node:module";
 import { serialize } from "@jeswr/rdf-serialize";
+import { serializeBookmark } from "@jeswr/solid-bookmark";
 import { buildPhoto, type Photo } from "@jeswr/solid-photos";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import {
@@ -251,6 +252,29 @@ it("gives links to files, photos and other apps' documents without reading them"
     { url: `${ROOT}slides/party.ttl`, title: "Party", kind: "document", app: "slides" },
     { url: `${ROOT}drive/plan.pdf`, title: "plan.pdf", kind: "file", type: "application/pdf" },
     { url: `${ROOT}photos/items/cat.ttl#it`, title: "cat.jpg", kind: "photo", type: "image/jpeg" },
+  ]);
+});
+
+it("gives the document that a shortcut in a folder stands for, and only for links", async () => {
+  const deck = `${ROOT}slides/party.ttl`;
+  const url = `${ROOT}drive/Work/My party.shortcut.ttl`;
+  const body = await serializeBookmark(encodeURI(url), { url: deck, title: "My party" });
+  const files = [...drive(), file("drive/Work/My party.shortcut.ttl", body, "text/turtle")];
+  const { unmount } = open(files);
+  pick({ give: "files", onPick() {} });
+  fireEvent.click(await button("Folder Work"));
+  await button(/^budget\.csv/);
+  expect(screen.queryByRole("button", { name: /party/i })).toBeNull();
+  unmount();
+  open(files);
+  const onPick = vi.fn<(links: PickedLink[]) => void>();
+  pick({ give: "links", onPick });
+  fireEvent.click(await button("Folder Work"));
+  const rows = await screen.findByRole("list", { name: "Work" });
+  fireEvent.click(await within(rows).findByRole("button", { name: /^Party/ }));
+  await waitFor(() => expect(onPick).toHaveBeenCalledOnce());
+  expect(onPick.mock.calls[0]?.[0]).toEqual([
+    { url: deck, title: "Party", kind: "document", app: "slides" },
   ]);
 });
 

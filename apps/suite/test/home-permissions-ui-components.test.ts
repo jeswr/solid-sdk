@@ -160,6 +160,45 @@ it("keeps inherited toggles behind the parent-name confirmation and restores key
   expect(state.revoke).toHaveBeenCalledWith(inherited.lines[0]);
 });
 
+it("asks before an album is closed, because photos shared on their own go with it", async () => {
+  const state = binding();
+  const [files] = row.lines;
+  const [place] = files?.resources ?? [];
+  if (!files || !place) throw new Error("Missing line");
+  const at = (path: string) => ({ ...place, url: `https://pod.test/${path}`, isContainer: false });
+  const url = "https://pod.test/photos/albums/trip.ttl";
+  const line = {
+    ...files,
+    resources: [at("photos/albums/trip.ttl"), at("photos/items/a.ttl")],
+    item: { kind: "album" as const, url, name: "Trip" },
+  };
+  const view = await mount(
+    h(PermissionAccessRow, {
+      row: { ...row, lines: [line] },
+      binding: state,
+      storage: "https://pod.test/",
+      view: "overview",
+      technical: false,
+      alwaysExpanded: true,
+    }),
+  );
+  await click(
+    view.host.querySelector(".hm-permission-line [role=switch]") as unknown as HTMLButtonElement,
+  );
+  expect(state.revoke).not.toHaveBeenCalled();
+  const dialog = document.querySelector('[role="alertdialog"]');
+  expect(dialog?.textContent).toContain("Remove access to Trip?");
+  expect(dialog?.textContent).toContain(
+    "Photos in this album that you also shared on their own are included.",
+  );
+  await click(
+    [...(dialog?.querySelectorAll("button") ?? [])].find(
+      (button) => button.textContent === "Remove access",
+    ) as HTMLButtonElement,
+  );
+  expect(state.revoke).toHaveBeenCalledWith(line);
+});
+
 it.each([
   false,
   true,

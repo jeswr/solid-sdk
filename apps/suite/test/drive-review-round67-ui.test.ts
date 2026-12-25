@@ -154,9 +154,8 @@ it("round 67: expanded Move tree items are named only by their own folder", asyn
   const root = document.querySelector(`[data-node="${DRIVE}"]`);
   // An explicit ARIA label takes precedence over descendant text, including groups and twisties.
   expect(root?.getAttribute("aria-label")).toBe("My Drive");
-  const expand = document.querySelector('[aria-label="Expand private"]');
-  if (!expand) throw new Error("Missing disclosure");
-  await click(expand);
+  // The dialog opens at the folder the file is in, already expanded.
+  expect(document.querySelector('[aria-label="Collapse private"]')).not.toBeNull();
   await vi.waitFor(() =>
     expect(document.querySelector(`[data-node="${PRIVATE}target/"]`)).not.toBeNull(),
   );
@@ -178,13 +177,15 @@ it.each([
     ui.openDialog({ kind: "move", items: [await drive.client.stat(`${PRIVATE}secret`)] }),
   );
   await vi.waitFor(() => expect(document.querySelector(`[data-node="${PRIVATE}"]`)).not.toBeNull());
-  if (expanded) {
-    const disclosure = document.querySelector('[aria-label="Expand private"]');
+  // The dialog opens at the folder the file is in, already expanded.
+  await vi.waitFor(() =>
+    expect(document.querySelector(`[data-node="${PRIVATE}target/"]`)).not.toBeNull(),
+  );
+  if (!expanded) {
+    const disclosure = document.querySelector('[aria-label="Collapse private"]');
     if (!disclosure) throw new Error("Missing disclosure");
     await click(disclosure);
-    await vi.waitFor(() =>
-      expect(document.querySelector(`[data-node="${PRIVATE}target/"]`)).not.toBeNull(),
-    );
+    expect(document.querySelector(`[data-node="${PRIVATE}target/"]`)).toBeNull();
   }
   const tree = document.querySelector('[role="tree"]');
   if (!tree) throw new Error("Missing tree");

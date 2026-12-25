@@ -32,7 +32,13 @@ import {
 import { runSearch, type SearchOutcome } from "../lib/search-run";
 import { useOptionalAccounts } from "../session/accounts-context";
 import { useShortcut } from "../shortcuts/provider";
-import { PLACES_LABEL, PlaceRow, useMatchingPlaces } from "./places";
+import {
+  CREATES_LABEL,
+  PLACES_LABEL,
+  PlaceRow,
+  useMatchingCreates,
+  useMatchingPlaces,
+} from "./places";
 import { SearchResultRow } from "./result-row";
 import { ScopeChip } from "./scope-chip";
 import styles from "./search.module.css";
@@ -77,10 +83,19 @@ function SearchBox({
   const [outcome, setOutcome] = useState<SearchOutcome | null>(null);
   const root = useRef<HTMLElement>(null);
   const input = useRef<HTMLInputElement>(null);
+  /** Where the person was before `/` or a click brought them here, for Escape to return to. */
+  const cameFrom = useRef<HTMLElement | null>(null);
   const id = useId();
   const term = query.trim();
   const app = scopeEnabled ? scope?.app : undefined;
-  const places = useMatchingPlaces(term, 3).map((place) => ({ ...place, title: place.names[0] }));
+  const apps = useMatchingPlaces(term, 3);
+  // Only the sheet on a phone can be closed.
+  const creates = useMatchingCreates(term, !!onClose);
+  const places = [...apps, ...creates].map((place) => ({ ...place, title: place.names[0] }));
+  const placeGroups = [
+    { label: PLACES_LABEL, matches: places.slice(0, apps.length) },
+    { label: CREATES_LABEL, matches: places.slice(apps.length) },
+  ].filter(({ matches }) => matches.length);
   const response = outcome?.kind === "results" ? outcome : undefined;
   const found = response?.results ?? [];
   const inApp = found.filter((result) => !app || result.app === app);
@@ -157,6 +172,7 @@ function SearchBox({
       event.preventDefault();
       close();
       input.current?.blur();
+      if (cameFrom.current?.isConnected) cameFrom.current.focus();
     } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       setExpanded(true);
@@ -238,7 +254,13 @@ function SearchBox({
             setExpanded(true);
             setActive(-1);
           }}
-          onFocus={() => setExpanded(true)}
+          onFocus={({ relatedTarget }) => {
+            // Within the search itself (its scope chip, a result), or back from another tab of the
+            // browser, the way back stays the same.
+            if (!root.current?.contains(relatedTarget) && (relatedTarget || !expanded))
+              cameFrom.current = relatedTarget as HTMLElement | null;
+            setExpanded(true);
+          }}
           onKeyDown={keydown}
         />
       </div>
@@ -275,17 +297,17 @@ function SearchBox({
           >
             {term ? (
               <>
-                {places.length > 0 && (
-                  <fieldset aria-label={PLACES_LABEL}>
+                {placeGroups.map(({ label, matches }) => (
+                  <fieldset aria-label={label} key={label}>
                     <div
                       aria-hidden="true"
                       className="px-2 py-1 text-xs font-semibold text-muted-foreground"
                     >
-                      {PLACES_LABEL}
+                      {label}
                     </div>
-                    {places.map((place) => optionLink(place, <PlaceRow place={place} />))}
+                    {matches.map((place) => optionLink(place, <PlaceRow place={place} />))}
                   </fieldset>
-                )}
+                ))}
                 {groups.map((group) => (
                   <fieldset aria-label={group.label} key={group.type}>
                     <div
@@ -367,6 +389,8 @@ export function GlobalSearch(props: GlobalSearchProps) {
   const [sheetOpen, setSheetOpen] = useState(false);
   const [scopeEnabled, setScopeEnabled] = useState(true);
   const trigger = useRef<HTMLButtonElement>(null);
+  /** Where the person was: the search key opens the sheet from anywhere on the page. */
+  const cameFrom = useRef<Element | null>(null);
   useEffect(() => {
     const media = matchMedia("(max-width: 767px)");
     const update = () => {
@@ -394,7 +418,13 @@ export function GlobalSearch(props: GlobalSearchProps) {
     />
   );
   return mobile ? (
-    <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
+    <Sheet
+      open={sheetOpen}
+      onOpenChange={(open) => {
+        if (open) cameFrom.current = document.activeElement;
+        setSheetOpen(open);
+      }}
+    >
       <SheetTrigger asChild>
         <IconButton ref={trigger} data-global-search label={t("search.label")} variant="ghost">
           <Search aria-hidden="true" />
@@ -413,7 +443,9 @@ export function GlobalSearch(props: GlobalSearchProps) {
         }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
-          trigger.current?.focus();
+          const place = cameFrom.current;
+          const back = place instanceof HTMLElement && place.isConnected && place !== document.body;
+          (back ? place : trigger.current)?.focus();
         }}
       >
         <SheetTitle className="sr-only">{t("search.placeholder")}</SheetTitle>

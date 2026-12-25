@@ -17,6 +17,7 @@ import { trashIndexFrom } from "../../drive/lib/operations/trash-index";
 import { wordCount } from "../lib/editor/logic";
 import {
   type CopyState,
+  DOCUMENT_BUDGET,
   type DocsStore,
   docContainerUrls,
   isDirectChild,
@@ -62,7 +63,10 @@ async function trashedAssets(
         !pair.endsWith("/")
       )
         continue;
-      const snapshot = parseDocument(stored.url, (await readRdf(record.value, http)).dataset);
+      const snapshot = parseDocument(
+        stored.url,
+        (await readRdf(record.value, http, DOCUMENT_BUDGET)).dataset,
+      );
       if (snapshot?.instanceId && snapshot.instanceId === stored.data.instanceId)
         return `${pair}assets/`;
     }

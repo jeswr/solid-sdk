@@ -94,13 +94,38 @@ const result = await verifyCredential(credential, {
 ```
 
 Check `result.verified` and `result.errors`; verification failures are structured and never a
-generic boolean with no explanation.
+generic boolean with no explanation. Neither function throws on what a credential contains.
+
+### What verification requires
+
+- **Everything the credential says was signed.** A proof covers the RDF a credential lowers to, so
+  `verifyCredential` returns `MALFORMED` for any member that leaves no trace there: a top-level,
+  status, related-resource or proof member the data model here does not have (`@context` aside), a
+  `null` or an empty list anywhere in a subject, a type or `id` that is not an IRI, and status
+  entries or related resources that share an `id`. `issue` leaves `null` and empty lists out of the
+  credential it returns and throws on the rest, as does `countersign`. Code that
+  rebuilds a credential from RDF gets the same form from `withoutEmptyMembers`. A custom suite that signs
+  more proof members lists them in `ProofSuite.signedMembers`.
+- **Dates are `xsd:dateTime`.** Any other `validFrom` or `validUntil`, or an invalid `now`, is
+  `MALFORMED`, and `issue` throws. A date alone (`2027-01-01`) is not a `dateTime`.
+- **A named status list was checked.** A credential with a `credentialStatus` and no `resolveStatus`
+  fails with `STATUS_UNREACHABLE`. Pass `allowUncheckedStatus: true` only when the caller checks the
+  list itself.
+- **The key belongs to the issuer and to the purpose.** Without `isControlledBy`, only the issuer's
+  own IRI or a fragment of it counts; a path below it does not. Purposes are compared as whole IRIs
+  (`assertionMethod` means `https://w3id.org/security#assertionMethod`), and both key callbacks are
+  told which one is expected.
+- **The owner still lets the key be used.** `resolveWebIdKey` and `createWebIdKeyResolver` refuse a
+  key whose `sec:revoked` or `sec:expiration` has been reached, is repeated or is not an
+  `xsd:dateTime`, in the key's document or the WebID's. Their `now` option checks as of an earlier
+  moment.
 
 A policy IRI alone does not bind mutable policy content. For authorization that depends on policy
 contents, pass `policyContent` when issuing and `presentedResources` when verifying. The digest is
 over the base-free graph, which merges relative forms (`.#x` reads as `#x`) and, in JSON-LD, drops
 relative-IRI triples, so issuing refuses policy content whose relative IRIs (datatypes included) are
-anything but fragment references (`<#x>`), and JSON-LD content with any relative IRI.
+anything but fragment references (`<#x>`), and JSON-LD content with any relative IRI. Verifying
+refuses such presented content too, with `RELATED_RESOURCE_MISMATCH`.
 
 `digestQuads` and `digestRdfContent` refuse literals with a base direction or the
 `rdf:dirLangString` datatype, including Turtle `"v"@en--ltr` and JSON-LD `@direction`.
@@ -110,12 +135,103 @@ containing them makes `verifyCredential` and `verifyRelatedResources` return
 `verified: false` with `RELATED_RESOURCE_MISMATCH`, without throwing. Ordinary language-tagged
 literals such as `"v"@en` remain supported.
 
+## Presentations
+
+A holder signs a presentation for one verifier and one request. The verifier sends a fresh,
+unguessable `challenge`; `domain` is the verifier's own name, usually its origin.
+
+```ts
+import { signPresentation, verifyPresentation } from "@jeswr/solid-vc";
+
+const presentation = await signPresentation({
+  presentation: { holder: bob, verifiableCredential: [credential] },
+  key: bobsKey, // its verificationMethod must belong to the holder
+  challenge,
+  domain: "https://shop.example",
+});
+
+const result = await verifyPresentation(presentation, {
+  challenge, // the value this verifier issued for this request
+  domain: "https://shop.example", // from configuration, never from the request
+  resolveKey,
+  trustedIssuers: [alice],
+});
+```
+
+The Data Integrity proof has purpose `authentication` and signs the holder, every credential with
+its own proofs, the challenge and the domain. `result.verified` needs all of these: a proof for
+exactly this challenge and domain, a verification method the holder controls, a valid signature,
+and every credential passing `verifyCredential` with the same options. A missing challenge or
+domain fails on both sides, and so does any member of the presentation, its credentials or a proof that
+would not be signed (`@context` included: pass the data model, not the JSON-LD document). A
+presentation needs a holder and at least one credential.
+
+A credential's signature covers only the members the `Credential` type names, and says nothing about a
+null claim, an empty list or a member such as `evidence`, which anybody passing the credential on could
+have added. `presentationToRdf` therefore refuses a credential that holds one, when signing and when
+verifying, as `verifyCredential` does on its own.
+
+The signed graph is a set of statements, so it says each one once and in no order. A presented
+credential is refused when a list repeats a value or holds another list, when one claim is given under
+two names, or when two entries of `credentialSubject` have the same id. What remains is for the caller:
+
+- **The order of a list is not signed.** Do not give the first item a meaning.
+- **A claim may arrive under another name or form.** The bare claim `limit` and
+  `https://w3id.org/jeswr/solid-vc#limit` are one claim, and `5` is the same value as
+  `{ "@value": "5", "@type": "http://www.w3.org/2001/XMLSchema#integer" }`. A missing `limit` therefore
+  does not show that the issuer set none: look under both names, and refuse a form you do not read.
+
+`verifyCredential` on its own does not refuse repeats either.
+
+A subject whose `id` is the credential's own `id` may not make a claim in the VC namespace
+(`https://www.w3.org/2018/credentials#`). In the signed graph that claim would be the credential's own
+expiry or status, moved to where a verifier does not look. `issue` throws, and both verifiers report
+`MALFORMED`.
+
+Two checks stay with the verifier:
+
+- **Replay.** The package keeps no store, so a presentation verifies for as long as its challenge is
+  accepted. Generate each challenge at random, bind it to the request or session, expire it, and
+  accept it once: spend it atomically before acting on the result.
+- **Who the credential is about.** A pass authenticates the presenter, not the credential's subject.
+  Compare `result.holder` with the subject, or the authorized agent, where that matters; otherwise
+  anyone with a copy of a credential can present it. `expectedHolder` checks for one known holder.
+
+`isHolderControlledBy` replaces the holder check, which defaults to `isControlledBy`. It is
+passed the purpose `authentication`, so the WebID resolver's `isControlledBy` requires the holder's
+document to list the key under that relationship.
+A pluggable suite must sign `challenge` and `domain`; `signPresentation` throws if they are not in
+the proof it returns.
+
+## Datatyped claims
+
+A plain string claim is signed as a plain literal, or as an IRI when it looks like one. Give any
+other value its datatype with a JSON-LD value object:
+
+```ts
+credentialSubject: {
+  id: "https://alice.example/profile/card#me",
+  "https://schema.org/birthDate": {
+    "@value": "1990-04-01",
+    "@type": "http://www.w3.org/2001/XMLSchema#date",
+  },
+}
+```
+
+The signed graph and `credentialToJsonLd` carry the same typed literal. Building, issuing and
+verifying fail closed when `@type` is not a full datatype IRI (`xsd:date` is refused), the XSD or
+`rdf:` datatype is not a supported one, the value is not valid for it (`2026-02-30`), or the object
+has any other key such as `@language`. `verifyCredential` reports `MALFORMED`. Supported XSD types:
+string, anyURI, boolean, integer, nonNegativeInteger, positiveInteger, decimal, double, float, date,
+dateTime, time, gYear, gYearMonth, duration. Other http(s) datatypes are signed without a value check.
+
 ## Key API
 
 - Credentials: builders, RDF/JSON-LD serializers, and parsers from the root; presentation types
   and wrappers are also exported.
 - Signing: `DataIntegritySuite`, `SuiteRegistry`, `defaultSuiteRegistry`,
   `generateKeyPairForSuite`.
+- Presentations: `signPresentation`, `verifyPresentation`, `presentationToRdf`.
 - Verification: `verifyCredential`, key resolvers, status resolvers, and structured error codes.
 - Agent authorization: `issueAgentAuthorization`, `buildBoundAgentAuthorizationCredential`.
 - Content binding: `digestRdfContent`, `digestQuads`, `verifyRelatedResources`.
