@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
@@ -611,4 +612,20 @@ describe("optimistic bookmark library", () => {
     expect(await store.edit([first.url], { title: "Mine" }, latest)).toBe(true);
     expect(repo.update).toHaveBeenLastCalledWith(newer, { title: "Mine" });
   });
+});
+
+it("never falls through to permanent delete when the second read still has no version", async () => {
+  const { read, repo, failure, first } = setup();
+  const missing = { ...first, etag: null };
+  vi.mocked(repo.list).mockResolvedValueOnce({ items: [missing], skipped: [] });
+  read.mockResolvedValue(missing);
+  const put = vi.fn();
+  const store = createLibraryStore(repo, failure, read, { put });
+  await store.load();
+  store.remove([first.url], vi.fn());
+  store.dispose();
+  await store.settled();
+  expect(failure).toHaveBeenCalledOnce();
+  expect(put).not.toHaveBeenCalled();
+  expect(repo.remove).not.toHaveBeenCalled();
 });

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
@@ -12,7 +13,7 @@ import {
   Label,
   toast,
 } from "@jeswr/suite-ui";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { browserWeekStart } from "@/apps/calendar/state/view";
 import { dateLocale } from "@/lib/dates";
 import { saveBlob } from "@/lib/native/save-file";
@@ -37,11 +38,24 @@ const journalAddress = () =>
     process.env.NEXT_PUBLIC_SUITE_TARGET === "native" ? PUBLIC_SUITE_URL : window.location.origin,
   ).href;
 
-export function WritingReminder({ onClose }: { onClose: () => void }) {
+export type Reminder = { time: string; days: ReadonlySet<Weekday> };
+
+export function WritingReminder({
+  onClose,
+  last,
+  onSaved,
+}: {
+  onClose: () => void;
+  last?: Reminder | undefined;
+  onSaved?: (reminder: Reminder) => void;
+}) {
   const [week] = useState(weekDays);
-  const [time, setTime] = useState("20:00");
-  const [days, setDays] = useState<ReadonlySet<Weekday>>(() => new Set(WEEKDAYS));
+  const [time, setTime] = useState(last?.time ?? "20:00");
+  const [days, setDays] = useState<ReadonlySet<Weekday>>(() => last?.days ?? new Set(WEEKDAYS));
+  const previous =
+    last?.time === time && WEEKDAYS.every((day) => last.days.has(day) === days.has(day));
   const [saving, setSaving] = useState(false);
+  const pending = useRef(false);
   const [error, setError] = useState("");
   const toggle = (day: Weekday) => {
     const next = new Set(days);
@@ -50,9 +64,11 @@ export function WritingReminder({ onClose }: { onClose: () => void }) {
     setError("");
   };
   const save = async () => {
+    if (pending.current) return;
     if (!time) return setError("Choose a time first.");
     if (!days.size) return setError("Choose at least one day first.");
     setError("");
+    pending.current = true;
     setSaving(true);
     try {
       const file = writingReminderFile({
@@ -65,24 +81,32 @@ export function WritingReminder({ onClose }: { onClose: () => void }) {
       const blob = new Blob([file], { type: "text/calendar" });
       // False when the phone's share sheet was dismissed: nothing was saved, so stay here.
       if (await saveBlob(blob, "writing-reminder.ics", "text/calendar")) {
+        onSaved?.({ time, days });
         toast.success("Reminder file saved. Open it to add it to your calendar.");
         onClose();
       }
     } catch {
       setError("The reminder couldn't be saved. Try again.");
     } finally {
+      pending.current = false;
       setSaving(false);
     }
   };
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent>
+      <DialogContent className="jn-reminder">
         <DialogHeader>
           <DialogTitle>Remind me to write</DialogTitle>
           <DialogDescription>
-            This saves a file for your own calendar. Open the file to add the reminder. Your
-            calendar then reminds you, even when Journal is closed. To change or stop it, use your
-            calendar.
+            {previous ? (
+              "You’ve already saved this reminder. Adding it to your calendar twice can give you two reminders."
+            ) : (
+              <>
+                This saves a file for your own calendar. Open the file to add the reminder. Your
+                calendar then reminds you, even when Journal is closed. To change or stop it, use
+                your calendar.
+              </>
+            )}
           </DialogDescription>
         </DialogHeader>
         <Label htmlFor="jn-reminder-time">Time</Label>
@@ -117,12 +141,16 @@ export function WritingReminder({ onClose }: { onClose: () => void }) {
             {error}
           </p>
         )}
-        <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
-            Cancel
+        <DialogFooter data-form-actions="">
+          <Button variant={previous ? "default" : "outline"} onClick={onClose}>
+            {previous ? "Done" : "Cancel"}
           </Button>
-          <Button disabled={saving} onClick={() => void save()}>
-            Save for my calendar
+          <Button
+            variant={previous ? "outline" : "default"}
+            disabled={saving}
+            onClick={() => void save()}
+          >
+            {previous ? "Save another copy" : "Save for my calendar"}
           </Button>
         </DialogFooter>
       </DialogContent>

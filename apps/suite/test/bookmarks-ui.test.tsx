@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
@@ -7,6 +8,7 @@ import { act, type ComponentProps, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { BookmarksApp } from "../src/apps/bookmarks/components/bookmarks-app";
+import type { DeletedBookmark } from "../src/apps/bookmarks/state/bin-store";
 import type { LibrarySnapshot } from "../src/apps/bookmarks/state/library-store";
 import { useHandFile } from "../src/lib/handed-file";
 import { leavingNeedsWarning } from "../src/shell/lib/leave-warning";
@@ -24,10 +26,11 @@ const store = vi.hoisted(() => ({
 }));
 const bin = vi.hoisted(() => ({
   folder: "https://me.example/bookmarks/.trash/",
+  available: true,
   put: vi.fn(),
   list: vi.fn(),
   restore: vi.fn(async () => ""),
-  remove: vi.fn(async () => {}),
+  remove: vi.fn(async (item: DeletedBookmark): Promise<DeletedBookmark | "gone"> => item),
 }));
 const toast = vi.hoisted(() => Object.assign(vi.fn(), { dismiss: vi.fn(), error: vi.fn() }));
 vi.mock("@jeswr/suite-ui", async (original) => ({
@@ -78,6 +81,7 @@ const searchFor = (words: string) => {
 let host: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 beforeEach(() => {
+  bin.available = true;
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("matchMedia", () => ({ matches: false, addListener() {}, removeListener() {} }));
   snapshot = {
@@ -483,6 +487,20 @@ const reply = () => {
   };
 };
 const input = (id: string) => document.querySelector<HTMLInputElement>(id) as HTMLInputElement;
+
+it("warns at the first Undo when this pod can't keep deleted bookmarks", async () => {
+  bin.available = false;
+  await render();
+  await rowAction("First", "Delete");
+  const options = toast.mock.lastCall?.[1];
+  expect(options.description).toContain("can't be undone");
+  expect(options.description).not.toContain("30 days");
+  expect(options.action.label).toBe("Undo");
+  await click(link("Recently deleted"));
+  expect(host.textContent).toContain("Your pod has no bin");
+  expect(host.textContent).not.toContain("30 days");
+  expect(bin.list).not.toHaveBeenCalled();
+});
 
 it("deletes at once, names the bookmark, and warns if the page closes before it is done", async () => {
   await render();
@@ -1000,6 +1018,26 @@ it("empties the bin after saying how many go, and says when some could not", asy
   expect(host.textContent).toContain("Nothing deleted recently");
   await vi.waitFor(() => expect(document.activeElement?.textContent).toBe("Recently deleted"));
 });
+it.each([1, 2])("doesn't claim a restored bookmark was deleted when removing %i", async (count) => {
+  address = "view=deleted";
+  bin.list.mockResolvedValue({
+    items: [inBin("a", 1), inBin("b", 2)].slice(0, count),
+    unreadable: 0,
+  });
+  bin.remove.mockResolvedValueOnce("gone");
+  await render();
+  await click(button("Empty bin"));
+  await click(button("Empty bin", document.querySelector("[role=alertdialog]") as HTMLElement));
+  await vi.waitFor(() =>
+    expect(host.querySelector(".bkm-deleted-status")?.textContent).toBe(
+      count === 1
+        ? "1 bookmark had already left Recently deleted."
+        : "1 bookmark deleted for good. 1 bookmark had already left Recently deleted.",
+    ),
+  );
+  expect(store.reload).toHaveBeenCalledOnce();
+  expect(inBinTitles()).toEqual([]);
+});
 it("offers another try when the bin can't be read, and a restore that failed comes back", async () => {
   address = "view=deleted";
   bin.list.mockRejectedValueOnce(new Error("offline"));
@@ -1011,4 +1049,37 @@ it("offers another try when the bin can't be read, and a restore that failed com
   expect(toast.error).toHaveBeenCalledWith("Couldn't restore 'a'. Try again.");
   expect(inBinTitles()).toEqual(["a"]);
   expect(store.reload).not.toHaveBeenCalled();
+});
+
+it("distinguishes access refusals when listing, restoring and deleting for good", async () => {
+  address = "view=deleted";
+  bin.list.mockRejectedValueOnce({ status: 403 });
+  await render();
+  expect(host.textContent).toContain("You don't have access");
+  expect(host.textContent).not.toContain("Check your connection");
+  bin.list.mockResolvedValue({ items: [inBin("a", 1)], unreadable: 0, incomplete: true });
+  await click(button("Try again"));
+  expect(host.textContent).toContain("Some items may be missing");
+  bin.restore.mockRejectedValueOnce({ code: "forbidden" });
+  await click(button("Restore a"));
+  expect(toast.error).toHaveBeenLastCalledWith("You don't have access.");
+  bin.remove.mockRejectedValueOnce({ status: 403 });
+  await click(button("Delete for good: a"));
+  await click(button("Delete for good"));
+  expect(toast.error).toHaveBeenCalledTimes(2);
+  expect(toast.error).toHaveBeenLastCalledWith("You don't have access.");
+  expect(inBinTitles()).toEqual(["a"]);
+});
+it("reports a refused 30-day deletion and clears the warning once it succeeds", async () => {
+  address = "view=deleted";
+  bin.list.mockResolvedValue({ items: [inBin("old", 31)], unreadable: 0 });
+  bin.remove.mockRejectedValueOnce({ status: 403 });
+  await render();
+  expect(host.textContent).toContain("You don't have access.");
+  expect(host.textContent).toContain("Some older bookmarks couldn't be deleted for good.");
+  expect(host.textContent).not.toContain("Nothing deleted recently");
+  await click(button("Try again"));
+  expect(bin.remove).toHaveBeenCalledTimes(2);
+  expect(host.textContent).not.toContain("You don't have access.");
+  expect(host.textContent).toContain("Nothing deleted recently");
 });

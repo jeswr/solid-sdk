@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // @vitest-environment jsdom
@@ -653,10 +654,17 @@ it("puts deleted bookmarks in a private bin, whose changes don't read the librar
   expect(createBin).toHaveBeenCalledWith({
     storage: expect.any(Object),
     folder: "https://pod.example/bookmarks/",
+    now: expect.any(Function),
+    onCleanupDenied: expect.any(Function),
     secure: expect.any(Function),
     parse: parseBookmark,
   });
   expect(bins.at(-1)).toEqual({ put });
+  await vi.mocked(createBin).mock.calls[0]?.[0].now?.();
+  vi.mocked(createBin).mock.calls[0]?.[0].onCleanupDenied?.();
+  expect(notify).toHaveBeenCalledWith(
+    "You don't have access. Your bookmark is back. We couldn't remove the copy from Recently deleted.",
+  );
   expect(put).toHaveBeenCalledExactlyOnceWith({ url: "https://pod.example/one.ttl", etag: '"1"' });
   expect(f.repo.remove).not.toHaveBeenCalled();
   // Storage that can't keep a bin still deletes, and says that this one can't come back.
@@ -669,6 +677,9 @@ it("puts deleted bookmarks in a private bin, whose changes don't read the librar
   // Another account's message is not shown.
   put.mockRejectedValueOnce(new BinUnavailableError());
   await deleteAndLeave({ active: {}, getActiveAccount: () => undefined });
+  const earlier = notify.mock.calls.length;
+  vi.mocked(createBin).mock.calls.at(-1)?.[0].onCleanupDenied?.();
+  expect(notify).toHaveBeenCalledTimes(earlier);
   expect(tell).toHaveBeenCalledOnce();
   put.mockRejectedValue(new BinUnavailableError());
   vi.mocked(f.repo.list).mockResolvedValue({
@@ -700,4 +711,25 @@ it("puts deleted bookmarks in a private bin, whose changes don't read the librar
     "Your pod can't keep deleted bookmarks, so 2 were deleted for good.",
   );
   put.mockReset();
+});
+
+it("tells the opening screen to explain access denied for a 403", async () => {
+  const f = fixture();
+  try {
+    vi.mocked(ensureSample).mockRejectedValueOnce({ status: 403 });
+    await act(async () =>
+      f.root.render(
+        <BookmarksProvider
+          session={f.session}
+          fallback={(_retry, denied) => <p>{denied ? "You don't have access" : "offline"}</p>}
+        >
+          <Probe />
+        </BookmarksProvider>,
+      ),
+    );
+    expect(f.host.textContent).toBe("You don't have access");
+    expect(f.repo.list).not.toHaveBeenCalled();
+  } finally {
+    await f.close();
+  }
 });

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { markdownToPlainText } from "@jeswr/solid-journal";
@@ -15,7 +16,7 @@ import {
 } from "@jeswr/suite-ui";
 import { RotateCcw, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { BIN_DAYS } from "@/lib/bin";
+import { accessDenied, BIN_DAYS, NO_ACCESS } from "@/lib/bin";
 import { formatDay } from "@/lib/dates";
 import { entryHeading } from "../lib/entries";
 import { type DeletedEntry, deletedWhen, photosLeft } from "../state/bin-store";
@@ -24,9 +25,18 @@ import { useDeleted, useJournal } from "../state/journal-context";
 const counted = (count: number) => (count === 1 ? "1 entry" : `${count.toLocaleString()} entries`);
 
 /** `?view=deleted`: put an entry back, delete it for good, or empty the bin. */
-export function DeletedView({ now }: { now: Date }) {
+export function DeletedView({ now, online = true }: { now: Date; online?: boolean }) {
   const { bin } = useJournal();
-  const { status, items, unreadable } = useDeleted();
+  const { status, items, unreadable, incomplete, expiry } = useDeleted();
+  const expiryMessage =
+    expiry &&
+    [
+      expiry.denied && NO_ACCESS,
+      expiry.failed && "Some older entries couldn't be deleted for good.",
+      photosLeft(expiry),
+    ]
+      .filter(Boolean)
+      .join(" ");
   /** The entries the dialog asks about; `all` when it empties the bin. */
   const [confirm, setConfirm] = useState<{ all: boolean; items: DeletedEntry[] }>();
   const [busy, setBusy] = useState(false);
@@ -66,13 +76,15 @@ export function DeletedView({ now }: { now: Date }) {
     if (!busy && !confirm && !closing.current) moveFocus();
   }, [busy, confirm, items]);
   const work = async (at: number, task: () => Promise<string>) => {
-    if (busy) return;
+    if (busy || !online) return;
     setBusy(true);
     leaving.current = at;
     try {
       say(await task());
-    } catch {
-      say("That didn't work. Check your connection and try again. Nothing was lost.");
+    } catch (error) {
+      say(
+        accessDenied(error) ? NO_ACCESS : "That didn't work. Check your connection and try again.",
+      );
     } finally {
       setBusy(false);
     }
@@ -93,13 +105,16 @@ export function DeletedView({ now }: { now: Date }) {
           ? `${counted(result.deleted)} deleted for good.`
           : `“${entryHeading(first.data)}” deleted for good.`;
       const failed = result.failed
-        ? `${counted(result.failed)} couldn't be deleted. Check your connection and try again.`
+        ? `${counted(result.failed)} couldn't be deleted.${result.denied ? "" : " Check your connection and try again."}`
         : "";
-      return [done, failed, photosLeft(result)].filter(Boolean).join(" ");
+      const moved = result.missing ? "Some items had already left Recently deleted." : "";
+      return [done, result.denied && NO_ACCESS, failed, moved, photosLeft(result)]
+        .filter(Boolean)
+        .join(" ");
     });
   };
   const ask = (next: NonNullable<typeof confirm>, element: HTMLElement) => {
-    if (busy) return;
+    if (busy || !online) return;
     opener.current = element;
     setConfirm(next);
   };
@@ -112,6 +127,7 @@ export function DeletedView({ now }: { now: Date }) {
         {status === "ready" && items.length > 0 && (
           <Button
             variant="outline"
+            disabled={!online}
             aria-disabled={busy}
             onClick={(event) => ask({ all: true, items }, event.currentTarget)}
           >
@@ -120,10 +136,23 @@ export function DeletedView({ now }: { now: Date }) {
           </Button>
         )}
       </div>
-      <p className="jn-muted">
-        Deleted entries stay here for {BIN_DAYS} days, and are then deleted for good with their
-        photos.
-      </p>
+      {status === "ready" && (
+        <p className="jn-muted">
+          You can restore entries for {BIN_DAYS} days. After that, we delete them for good when you
+          open this page. We only delete photos if we can check they're no longer in use.
+        </p>
+      )}
+      {!online && <p className="jn-notice">Reconnect to restore or delete entries.</p>}
+      {status === "ready" && expiryMessage && (
+        <p className="jn-notice" role="alert">
+          {expiryMessage}{" "}
+          {expiry?.failed ? (
+            <Button variant="outline" disabled={!online} onClick={() => void bin.load()}>
+              Try again
+            </Button>
+          ) : null}
+        </p>
+      )}
       <p className="jn-deleted-status" role="status">
         <span key={message.n}>{busy ? "Working…" : message.text}</span>
       </p>
@@ -138,13 +167,31 @@ export function DeletedView({ now }: { now: Date }) {
           </Button>
         </div>
       )}
-      {status === "error" ? (
+      {status === "ready" && incomplete && (
+        <p className="jn-notice" role="alert">
+          Some entries may be missing. Their photos are safe.{" "}
+          <Button variant="outline" onClick={() => void bin.load()}>
+            Try again
+          </Button>
+        </p>
+      )}
+      {status === "unavailable" ? (
+        <p>Your pod has no bin. A deletion is permanent once Undo closes.</p>
+      ) : status === "forbidden" ? (
+        <p className="jn-notice" role="alert">
+          {NO_ACCESS}{" "}
+          <Button variant="outline" onClick={() => void bin.load()}>
+            Try again
+          </Button>
+        </p>
+      ) : status === "error" ? (
         <ErrorState error="unreachable" actions={{ retry: () => void bin.load() }}>
           <p>We couldn't open your recently deleted entries. Check your connection.</p>
         </ErrorState>
       ) : status !== "ready" ? (
         <LoadingSkeleton preset="list" label="Loading recently deleted entries" />
-      ) : !items.length ? (
+      ) : !items.length &&
+        (incomplete || unreadable > 0 || expiry?.failed) ? null : !items.length ? (
         <p>Nothing here. Entries you delete can be brought back from this page.</p>
       ) : (
         <ul className="jn-deleted-list" aria-labelledby="jn-deleted-heading">
@@ -169,6 +216,7 @@ export function DeletedView({ now }: { now: Date }) {
                   <div className="jn-deleted-actions">
                     <Button
                       variant="outline"
+                      disabled={!online}
                       aria-disabled={busy}
                       ref={(element: HTMLButtonElement | null) => {
                         if (element) restoreButtons.current.set(item.url, element);
@@ -181,6 +229,7 @@ export function DeletedView({ now }: { now: Date }) {
                     </Button>
                     <Button
                       variant="ghost"
+                      disabled={!online}
                       aria-disabled={busy}
                       onClick={(event) => ask({ all: false, items: [item] }, event.currentTarget)}
                     >
@@ -216,12 +265,14 @@ export function DeletedView({ now }: { now: Date }) {
             {asked?.all
               ? `${counted(asked.items.length)} will be deleted for good,`
               : `“${asked?.items[0] ? entryHeading(asked.items[0].data) : ""}” will be deleted for good,`}{" "}
-            with any photos that no other entry uses. This can't be undone.
+            along with any unused photos. If we can't check whether a photo is in use, we'll keep
+            it. This can't be undone.
           </AlertDialogDescription>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
               variant="destructive"
+              disabled={!online}
               onClick={() => {
                 if (!confirm) return;
                 closing.current = true;

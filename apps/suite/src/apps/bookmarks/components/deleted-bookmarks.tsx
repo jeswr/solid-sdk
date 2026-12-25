@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
@@ -16,7 +17,7 @@ import {
 } from "@jeswr/suite-ui";
 import { ArrowLeft, RotateCcw, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { BIN_DAYS } from "@/lib/bin";
+import { accessDenied, BIN_DAYS, NO_ACCESS } from "@/lib/bin";
 import { AppHeading } from "@/shell/app-frame";
 import { deletedWhen } from "../lib/deleted";
 import { bookmarkTitle } from "../lib/library";
@@ -47,7 +48,7 @@ export function DeletedBookmarks({
 }) {
   const bin = useBookmarkBin();
   const store = useMemo(() => (bin ? createBinStore(bin) : undefined), [bin]);
-  const { status, items, unreadable } = useSyncExternalStore(
+  const { status, items, unreadable, incomplete, expiryError } = useSyncExternalStore(
     store?.subscribe ?? noSubscribe,
     store?.getSnapshot ?? (() => OPENING),
     () => OPENING,
@@ -97,8 +98,10 @@ export function DeletedBookmarks({
       await store?.restore(item);
       say(`Restored '${title(item)}'.`);
       onRestored();
-    } catch {
-      toast.error(`Couldn't restore '${title(item)}'. Try again.`);
+    } catch (error) {
+      toast.error(
+        accessDenied(error) ? NO_ACCESS : `Couldn't restore '${title(item)}'. Try again.`,
+      );
     }
   };
   const purge = async (chosen: DeletedBookmark[]) => {
@@ -107,7 +110,18 @@ export function DeletedBookmarks({
       0,
       items.findIndex(({ url }) => url === chosen[0]?.url),
     );
-    const failed = (await store?.purge(chosen)) ?? 0;
+    let failed: number;
+    let missing = 0;
+    try {
+      failed =
+        (await store?.purge(chosen, (count) => {
+          missing = count;
+          if (count) onRestored();
+        })) ?? 0;
+    } catch (error) {
+      toast.error(accessDenied(error) ? NO_ACCESS : "Couldn't delete these bookmarks. Try again.");
+      return;
+    }
     const [only] = chosen;
     if (failed)
       toast.error(
@@ -115,7 +129,11 @@ export function DeletedBookmarks({
           ? "Couldn't delete the bookmark for good. Try again."
           : `${plural(failed)} couldn't be deleted for good. Try again.`,
       );
-    else
+    else if (missing) {
+      const count = chosen.length - missing;
+      const done = count ? `${plural(count)} deleted for good. ` : "";
+      say(`${done}${plural(missing)} had already left Recently deleted.`);
+    } else
       say(
         `Deleted ${chosen.length === 1 && only ? `'${title(only)}'` : plural(chosen.length)} for good.`,
       );
@@ -143,9 +161,29 @@ export function DeletedBookmarks({
         <ArrowLeft size={16} aria-hidden="true" />
         All bookmarks
       </Button>
-      <p className="bkm-muted">
-        Deleted bookmarks stay here for {BIN_DAYS} days, then they are deleted for good.
-      </p>
+      {status === "ready" && (
+        <p className="bkm-muted">
+          You can restore bookmarks for {BIN_DAYS} days. After that, we delete them for good when
+          you open this page.
+        </p>
+      )}
+      {status === "ready" && expiryError && (
+        <p className="bkm-notice" role="alert">
+          {expiryError === "forbidden" && `${NO_ACCESS} `}Some older bookmarks couldn't be deleted
+          for good.{" "}
+          <Button variant="outline" onClick={() => void store?.load()}>
+            Try again
+          </Button>
+        </p>
+      )}
+      {status === "ready" && incomplete && (
+        <p className="bkm-notice">
+          Some items may be missing.{" "}
+          <Button variant="outline" onClick={() => void store?.load()}>
+            Try again
+          </Button>
+        </p>
+      )}
       <p className="sr-only bkm-deleted-status" role="status">
         <span key={said.n}>{said.text}</span>
       </p>
@@ -156,7 +194,16 @@ export function DeletedBookmarks({
             : `${unreadable} deleted items couldn't be read. They are kept.`}
         </p>
       )}
-      {status === "loading" ? (
+      {status === "unavailable" ? (
+        <p>Your pod has no bin. A deletion is permanent once Undo closes.</p>
+      ) : status === "forbidden" ? (
+        <p className="bkm-notice" role="alert">
+          {NO_ACCESS}{" "}
+          <Button variant="outline" onClick={() => void store?.load()}>
+            Try again
+          </Button>
+        </p>
+      ) : status === "loading" ? (
         <LoadingSkeleton preset="list" label="Loading recently deleted bookmarks" />
       ) : status === "error" ? (
         <ErrorState error="unreachable" actions={{ retry: () => void store?.load() }}>
@@ -196,7 +243,7 @@ export function DeletedBookmarks({
             </li>
           ))}
         </ul>
-      ) : (
+      ) : incomplete || unreadable > 0 || expiryError ? null : (
         <EmptyState
           headingLevel={2}
           title="Nothing deleted recently"
@@ -220,8 +267,8 @@ export function DeletedBookmarks({
           </AlertDialogTitle>
           <AlertDialogDescription>
             {single
-              ? "You won't be able to restore it."
-              : `This deletes ${plural(asked?.items.length ?? 0)} for good. You won't be able to restore ${asked?.items.length === 1 ? "it" : "them"}.`}
+              ? "This can't be undone."
+              : `This deletes ${plural(asked?.items.length ?? 0)} for good. This can't be undone.`}
           </AlertDialogDescription>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>

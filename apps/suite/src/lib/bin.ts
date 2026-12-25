@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 /**
  * "Recently deleted" for an app that keeps one RDF document per item in one private folder.
@@ -5,59 +6,68 @@
  * `<folder>/.trash/` with a PROV record of when it was deleted, and only then deleted.
  */
 import { serialize } from "@jeswr/rdf-serialize";
-import { isAuxiliaryResource, type StorageClient, StorageError } from "@jeswr/storage-client";
-import type { DatasetCore, Quad, Term } from "@rdfjs/types";
 import {
-  LiteralAs,
-  LiteralFrom,
-  NamedNodeAs,
-  NamedNodeFrom,
-  OptionalAs,
-  OptionalFrom,
-  SetFrom,
-  TermWrapper,
-} from "@rdfjs/wrapper";
+  type Entry,
+  isAuxiliaryResource,
+  type StorageClient,
+  StorageError,
+} from "@jeswr/storage-client";
+import type { DatasetCore } from "@rdfjs/types";
 import { DataFactory, Store } from "n3";
-import { isomorphicGraph } from "@/apps/drive/lib/client/rdf";
+import { isomorphicGraph, relocate } from "@/apps/drive/lib/client/rdf";
+import { lastAccessChange, OWNER_ONLY_TRUST_MS } from "./access-changes";
+import { TRASH_ENTITY, TrashRecord, withoutTrashRecord } from "./trash-record";
 
 export const BIN_DAYS = 30;
+export const NO_ACCESS = "You don't have access.";
 
 const DAY = 24 * 60 * 60 * 1000;
-const PROV = "http://www.w3.org/ns/prov#";
-const RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 const TURTLE = "text/turtle";
 const READ_CONCURRENCY = 6;
 const LISTING_MAX_BYTES = 4_000_000;
+// The journal accepts entries up to 16 MiB. Allow for the PROV record and serialisation.
+const DOCUMENT_MAX_BYTES = 20 * 1024 * 1024;
 
-export interface BinItem<T> {
+export interface DeletionTime {
+  deletedAt: Date;
+  /** Measured entirely on the pod. null means we can't safely expire this copy. */
+  ageMs?: number | null;
+}
+
+export interface BinItem<T> extends DeletionTime {
   /** The document in the bin. */
   url: string;
   etag: string;
   /** Where the item lived, and is restored to. */
   original: string;
-  deletedAt: Date;
+  /** Last modification the pod reported for the copy, independent of the writer's clock. */
+  storedAt?: Date;
   data: T;
 }
 export interface BinOptions<T> {
   storage: StorageClient;
   /** The app's own folder, such as `https://pod.example/journal/`. */
   folder: string;
-  /** Creates the bin folder if needed and proves it is its owner's alone; throws otherwise. */
-  secure: (binFolder: string, created: boolean) => Promise<void>;
-  /** Reads the item at its original address from the document; undefined if it isn't one. */
+  /** Proves a folder is its owner's alone. Throws otherwise. */
+  secure: (folder: string, created: boolean) => Promise<void>;
+  /** Reads the item at its original address from the document. */
   parse: (original: string, dataset: DatasetCore) => T | undefined;
+  /** Server time, when available. Neither device's clock can trigger a delete. */
+  now?: () => Promise<number | undefined>;
+  /** The item is restored, but the pod refused to let this person remove the bin copy. */
+  onCleanupDenied?: () => void;
 }
 export interface Bin<T> {
   readonly folder: string;
-  /** Moves a document here: copy first, delete second. `etag` is the version the person deleted.
-   * Throws, with the original left in place, when any step before the deletion fails. */
+  readonly available: boolean;
+  /** Moves a document here. `etag` is the version the person deleted. */
   put(item: { url: string; etag: string }): Promise<void>;
   /** The newest deletion first. A missing bin is an empty one. */
-  list(): Promise<{ items: BinItem<T>[]; unreadable: number }>;
+  list(): Promise<{ items: BinItem<T>[]; unreadable: number; incomplete?: boolean }>;
   /** Puts the item back and returns its address: the original one when it is free. */
   restore(item: BinItem<T>): Promise<string>;
-  /** Deletes for good. One that is already gone counts as deleted. */
-  remove(item: BinItem<T>): Promise<void>;
+  /** Only a confirmed delete returns the document. A stale action never authorises photo deletion. */
+  remove(item: BinItem<T>): Promise<BinItem<T> | "gone">;
 }
 
 /** This storage chooses its own addresses, so nothing can be put in, or back from, a bin. */
@@ -68,79 +78,81 @@ export class BinUnavailableError extends Error {
   }
 }
 
-class BinRecord extends TermWrapper {
-  get types(): Set<string> {
-    return SetFrom.subjectPredicate(this, RDF_TYPE, NamedNodeAs.string, NamedNodeFrom.string);
-  }
-  get originalDocument(): string | undefined {
-    return OptionalFrom.subjectPredicate(this, `${PROV}wasDerivedFrom`, NamedNodeAs.string);
-  }
-  set originalDocument(value: string | undefined) {
-    OptionalAs.object(this, `${PROV}wasDerivedFrom`, value, NamedNodeFrom.string);
-  }
-  get deletedAt(): Date | undefined {
-    return OptionalFrom.subjectPredicate(this, `${PROV}invalidatedAtTime`, LiteralAs.date);
-  }
-  set deletedAt(value: Date | undefined) {
-    OptionalAs.object(this, `${PROV}invalidatedAtTime`, value, LiteralFrom.dateTime);
-  }
-}
-
 const failedWith = (error: unknown, ...codes: StorageError["code"][]) =>
   error instanceof StorageError && codes.includes(error.code);
-/** The document itself is at fault, not the connection or the person's access. */
 const isDamaged = (error: unknown) =>
   failedWith(error, "not-rdf", "payload-too-large", "invalid-response");
 const isGone = (error: unknown) => failedWith(error, "not-found");
+const uncertain = (error: unknown) => failedWith(error, "network", "server");
 
-/** A document directly in the folder: not nested, hidden, or an access-control document. */
-function isDirectChild(folder: string, url: string): boolean {
+export function strongVersion(etag: string | null): etag is string {
+  return etag !== null && /^"[\x21\x23-\x7E\x80-\xFF]*"$/.test(etag);
+}
+export function accessDenied(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (("status" in error && error.status === 403) || ("code" in error && error.code === "forbidden"))
+  );
+}
+function changed(url: string): never {
+  throw new StorageError("precondition-failed", {
+    status: 412,
+    url,
+    method: "DELETE",
+    message: "This item changed elsewhere",
+  });
+}
+
+/** A document directly in the folder. Reject hidden files, aliases and access documents. */
+export function isDirectChild(folder: string, url: string): boolean {
   if (!URL.canParse(url) || new URL(url).href !== url || !url.startsWith(folder)) return false;
   const name = url.slice(folder.length);
-  return /^[^./?#][^/?#]*$/.test(name) && !/%(?:2f|5c)/i.test(name) && !isAuxiliaryResource(url);
-}
-
-/** The record in a bin document; undefined, also for damaged values, if there is none to act on. */
-function readRecord(folder: string, url: string, dataset: DatasetCore) {
-  try {
-    const {
-      types,
-      originalDocument: original,
-      deletedAt,
-    } = new BinRecord(url, dataset, DataFactory);
-    if (!types.has(`${PROV}Entity`) || !original || !deletedAt) return undefined;
-    if (Number.isNaN(deletedAt.getTime()) || !isDirectChild(folder, original)) return undefined;
-    return { original, deletedAt };
-  } catch {
-    return undefined;
-  }
-}
-
-/** The document as it was deleted: everything but the record. */
-const withoutRecord = (url: string, dataset: DatasetCore) =>
-  new Store([...dataset].filter(({ subject }) => subject.value !== url));
-
-/** The same statements about a document that now lives at another address. */
-function readdress(dataset: DatasetCore, from: string, to: string): Store {
-  const move = <T extends Term>(term: T): T =>
-    term.termType === "NamedNode" && (term.value === from || term.value.startsWith(`${from}#`))
-      ? (DataFactory.namedNode(to + term.value.slice(from.length)) as unknown as T)
-      : term;
-  return new Store(
-    [...dataset].map((quad: Quad) =>
-      DataFactory.quad(
-        move(quad.subject) as never,
-        move(quad.predicate) as never,
-        move(quad.object) as never,
-        quad.graph as never,
-      ),
-    ),
+  return (
+    /^[^./?#][^/?#]*$/.test(name) && !/%(?:25|2e|2f|5c)/i.test(name) && !isAuxiliaryResource(url)
   );
 }
 
-export function createBin<T>({ storage, folder, secure, parse }: BinOptions<T>): Bin<T> {
+/** A listing can be read in another window while a move is between copy and delete. */
+function serial<T>(original: string, work: () => Promise<T>): Promise<T> {
+  const locks = globalThis.navigator?.locks;
+  return locks ? locks.request(`suite-bin:${original}`, work) : work();
+}
+
+/** The pod's clock. Last-Modified is a lower bound when CORS hides Date. */
+export async function podTime(
+  fetch: typeof globalThis.fetch,
+  folder: string,
+): Promise<number | undefined> {
+  try {
+    const response = await fetch(folder, {
+      method: "HEAD",
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(10_000),
+    });
+    const time = Date.parse(
+      response.headers.get("date") ?? response.headers.get("last-modified") ?? "",
+    );
+    if (response.ok && Number.isFinite(time)) return time;
+  } catch {
+    // Without a date, leave the items available for restore.
+  }
+  return undefined;
+}
+
+export function createBin<T>({
+  storage,
+  folder,
+  secure,
+  parse,
+  now,
+  onCleanupDenied,
+}: BinOptions<T>): Bin<T> {
   const binFolder = new URL(".trash/", folder).href;
-  const read = (url: string) => storage.readRdf(url, { revalidate: true });
+  const available = storage.protocol !== "lws";
+  const read = (url: string) =>
+    storage.readRdf(url, { revalidate: true, maxBytes: DOCUMENT_MAX_BYTES });
   const create = async (parent: string, url: string, dataset: DatasetCore) =>
     storage.create(parent, await serialize([...dataset], { format: TURTLE }), {
       exactUrl: url,
@@ -149,22 +161,31 @@ export function createBin<T>({ storage, folder, secure, parse }: BinOptions<T>):
 
   let created = false;
   let ready: Promise<void> | undefined;
-  const open = () => {
-    ready ??= (async () => {
-      try {
-        await storage.head(binFolder, { revalidate: true });
-      } catch (error) {
-        if (!isGone(error)) throw error;
+  let checkedAt = 0;
+  let access = 0;
+  const open = (make: boolean) => {
+    if (!available) throw new BinUnavailableError();
+    const age = Date.now() - checkedAt;
+    if (ready && age >= 0 && age < OWNER_ONLY_TRUST_MS && access === lastAccessChange(binFolder))
+      return ready;
+    checkedAt = Date.now();
+    access = lastAccessChange(binFolder);
+    ready = (async () => {
+      if (make) {
         try {
-          await storage.create(folder, null, { exactUrl: binFolder, kind: "container" });
-          // Kept if the check below fails, so that the next attempt still knows.
-          created = true;
-        } catch (failure) {
-          // Another tab made it first.
-          if (!failedWith(failure, "conflict")) throw failure;
+          await storage.head(binFolder, { revalidate: true });
+        } catch (error) {
+          if (!isGone(error)) throw error;
+          try {
+            await storage.create(folder, null, { exactUrl: binFolder, kind: "container" });
+            created = true;
+          } catch (failure) {
+            if (!failedWith(failure, "conflict")) throw failure;
+          }
         }
       }
       await secure(binFolder, created);
+      created = false;
     })().catch((error: unknown) => {
       ready = undefined;
       throw error;
@@ -172,164 +193,260 @@ export function createBin<T>({ storage, folder, secure, parse }: BinOptions<T>):
     return ready;
   };
 
-  /** Takes back a copy whose original stays. Best effort: the first failure is what matters. */
-  const discard = async (url: string) => {
+  const decode = (url: string, dataset: DatasetCore) => {
     try {
-      // Read back, as Community Solid Server sends no ETag for a write.
-      const { etag } = await read(url);
-      if (etag) await storage.delete(url, { ifMatch: etag });
-    } catch {}
-  };
-  const exists = async (url: string) => {
-    try {
-      await storage.head(url, { revalidate: true });
-      return true;
-    } catch (error) {
-      return isGone(error) ? false : undefined;
+      const record = new TrashRecord(url, dataset, DataFactory);
+      const { originalDocument: original, deletedAt } = record;
+      if (
+        !record.unambiguous ||
+        !record.types.has(TRASH_ENTITY) ||
+        !original ||
+        !deletedAt ||
+        Number.isNaN(deletedAt.getTime()) ||
+        !isDirectChild(folder, original)
+      )
+        return;
+      const content = withoutTrashRecord(url, dataset);
+      // Never strip someone else's extra statements about the document on restore.
+      if (content.size + 3 !== dataset.size) return;
+      const data = parse(original, content);
+      if (data !== undefined) return { original, deletedAt, content, data };
+    } catch {
+      // A malformed value is a damaged document, not a failure to read the whole folder.
     }
   };
 
-  const readItem = async (url: string): Promise<BinItem<T> | "gone" | "unreadable"> => {
+  const current = async (item: BinItem<T>) => {
+    if (!isDirectChild(binFolder, item.url))
+      throw new TypeError("This item isn't in Recently deleted.");
+    await open(false);
+    const { dataset, etag } = await read(item.url);
+    const record = decode(item.url, dataset);
+    if (!record) throw new TypeError("This deleted item can't be read.");
+    if (
+      record.original !== item.original ||
+      !strongVersion(item.etag) ||
+      (etag !== null && item.etag !== etag)
+    )
+      changed(item.url);
+    return { ...record, etag };
+  };
+
+  const version = async (url: string) => {
     try {
-      const { dataset, etag } = await read(url);
-      const record = readRecord(folder, url, dataset);
-      if (!record || !etag) return "unreadable";
-      let data: T | undefined;
+      return (await storage.head(url, { revalidate: true })).etag;
+    } catch (error) {
+      return isGone(error) ? "gone" : null;
+    }
+  };
+  /** Roll back only our exact copy, and only while the original version is still there. */
+  const discard = async (url: string, expected: DatasetCore, written?: string | null) => {
+    try {
+      const { etag, dataset } = await read(url);
+      if (
+        strongVersion(etag) &&
+        (written === undefined || etag === written) &&
+        isomorphicGraph(expected, dataset)
+      )
+        await storage.delete(url, { ifMatch: etag });
+    } catch {
+      // Keep both if uncertain. The original failure is reported to the user.
+    }
+  };
+
+  const put = async ({ url, etag }: { url: string; etag: string }) => {
+    if (!available) throw new BinUnavailableError();
+    if (!isDirectChild(folder, url))
+      throw new TypeError("Only a document directly in the app's folder can be put in the bin.");
+    let original: Awaited<ReturnType<typeof read>>;
+    try {
+      original = await read(url);
+    } catch (error) {
+      if (isGone(error)) return;
+      throw error;
+    }
+    if (!strongVersion(etag) || original.etag !== etag) changed(url);
+    if (parse(url, original.dataset) === undefined) throw new TypeError("This item can't be read.");
+    await open(true);
+    const copy = `${binFolder}${crypto.randomUUID()}.ttl`;
+    const dataset = new Store([...original.dataset]);
+    const record = new TrashRecord(copy, dataset, DataFactory);
+    record.types.add(TRASH_ENTITY);
+    record.originalDocument = url;
+    record.deletedAt = new Date();
+    let made: Awaited<ReturnType<typeof create>>;
+    try {
+      made = await create(binFolder, copy, dataset);
+    } catch (error) {
+      if (uncertain(error) && (await version(url)) === etag) await discard(copy, dataset);
+      throw error;
+    }
+    const stored = await read(copy);
+    if (
+      !isomorphicGraph(dataset, stored.dataset) ||
+      !strongVersion(stored.etag ?? made.etag) ||
+      (made.etagSource === "response" && stored.etag && stored.etag !== made.etag)
+    )
+      changed(copy);
+    try {
+      await storage.delete(url, { ifMatch: etag });
+    } catch (error) {
+      const still = await version(url);
+      if (still === "gone" && !accessDenied(error)) return;
+      if (still === etag) await discard(copy, dataset, stored.etag);
+      throw error;
+    }
+  };
+
+  /** Compare an existing restore or a lost reply, without overwriting a newer occupant. */
+  const restoreTo = async (url: string, content: DatasetCore) => {
+    try {
+      await create(folder, url, content);
+    } catch (error) {
+      const taken = failedWith(error, "conflict");
+      if (!taken && !uncertain(error)) throw error;
       try {
-        data = parse(record.original, withoutRecord(url, dataset));
-      } catch {}
-      return data === undefined ? "unreadable" : { url, etag, ...record, data };
-    } catch (error) {
-      if (isGone(error)) return "gone";
-      if (isDamaged(error)) return "unreadable";
-      throw error;
+        if (isomorphicGraph(content, (await read(url)).dataset)) return true;
+      } catch (failure) {
+        if (!isGone(failure) && !isDamaged(failure) && !failedWith(failure, "forbidden"))
+          throw failure;
+      }
+      if (!taken) throw error;
+      return false;
     }
-  };
-
-  /** Whether the document already holds exactly this content. */
-  const holds = async (url: string, content: DatasetCore) => {
-    try {
-      return isomorphicGraph(content, (await read(url)).dataset);
-    } catch (error) {
-      if (isGone(error) || isDamaged(error) || failedWith(error, "forbidden")) return false;
-      throw error;
-    }
+    if (!isomorphicGraph(content, (await read(url)).dataset)) changed(url);
+    return true;
   };
 
   return {
     folder: binFolder,
-    async put({ url, etag }) {
-      if (storage.protocol === "lws") throw new BinUnavailableError();
-      if (!isDirectChild(folder, url))
-        throw new TypeError("Only a document directly in the app's folder can be put in the bin.");
-      let original: Awaited<ReturnType<typeof read>>;
-      try {
-        original = await read(url);
-      } catch (error) {
-        if (isGone(error)) return;
-        throw error;
-      }
-      if (original.etag !== etag)
-        throw new StorageError("precondition-failed", {
-          status: 412,
-          url,
-          method: "DELETE",
-          etag: original.etag,
-          message: "This item changed elsewhere",
-        });
-      await open();
-      const copy = `${binFolder}${crypto.randomUUID()}.ttl`;
-      const dataset = new Store([...original.dataset]);
-      const record = new BinRecord(copy, dataset, DataFactory);
-      record.types.add(`${PROV}Entity`);
-      record.originalDocument = url;
-      record.deletedAt = new Date();
-      try {
-        await create(binFolder, copy, dataset);
-      } catch (error) {
-        // The write may have arrived although its answer did not.
-        await discard(copy);
-        throw error;
-      }
-      try {
-        await storage.delete(url, { ifMatch: etag });
-      } catch (error) {
-        // The answer may have been lost after the deletion: the copy is then the only one left,
-        // so it goes only when the original is seen to be there still.
-        const still = await exists(url);
-        if (still === false) return;
-        if (still) await discard(copy);
-        throw error;
-      }
-    },
+    available,
+    put: (item) => serial(item.url, () => put(item)),
     async list() {
-      const urls: string[] = [];
+      const entries: Entry[] = [];
+      let incomplete = false;
+      let unreadable = 0;
+      const seen = new Set<string>();
       try {
         for await (const entry of storage.listAll(binFolder, {
           revalidate: true,
           maxBytes: LISTING_MAX_BYTES,
-        }))
-          if (entry.kind !== "container") urls.push(entry.url);
+        })) {
+          if (entry.kind === "container" || seen.has(entry.url)) incomplete = true;
+          else if (!isDirectChild(binFolder, entry.url)) unreadable++;
+          else entries.push(entry);
+          seen.add(entry.url);
+        }
       } catch (error) {
-        if (!isGone(error)) throw error;
+        if (!isGone(error) || seen.size) throw error;
+        ready = undefined;
         return { items: [], unreadable: 0 };
       }
       const items: BinItem<T>[] = [];
-      let unreadable = 0;
+      if (entries.length) await open(false);
+      const time = entries.length ? await now?.() : undefined;
       const work = async () => {
-        for (let url = urls.pop(); url; url = urls.pop()) {
+        for (let entry = entries.pop(); entry; entry = entries.pop()) {
+          const { url, modified } = entry;
           try {
-            const item = await readItem(url);
-            if (item === "unreadable") unreadable++;
-            else if (item !== "gone") items.push(item);
+            const { dataset, etag } = await read(url);
+            const record = decode(url, dataset);
+            if (!record || !strongVersion(etag)) {
+              unreadable++;
+              continue;
+            }
+            const { original, deletedAt, data } = record;
+            let age = time !== undefined && modified ? time - modified.getTime() : NaN;
+            // The listing may describe an older document at the same address. Never expire
+            // its replacement on that evidence. Use the later of the two server timestamps.
+            if (time !== undefined && age >= BIN_DAYS * DAY) {
+              const current = await storage.head(url, { revalidate: true });
+              age =
+                current.etag === etag && current.lastModified
+                  ? Math.min(age, time - current.lastModified.getTime())
+                  : NaN;
+            }
+            const ageMs = Number.isFinite(age) ? Math.max(0, age) : null;
+            items.push({
+              url,
+              etag,
+              original,
+              deletedAt,
+              data,
+              ageMs,
+              ...(modified && { storedAt: modified }),
+            });
           } catch (error) {
-            urls.length = 0;
-            throw error;
+            if (isGone(error)) incomplete = true;
+            else if (isDamaged(error)) unreadable++;
+            else {
+              entries.length = 0;
+              throw error;
+            }
           }
         }
       };
       await Promise.all(Array.from({ length: READ_CONCURRENCY }, work));
       items.sort((a, b) => b.deletedAt.getTime() - a.deletedAt.getTime());
-      return { items, unreadable };
+      return { items, unreadable, ...(incomplete && { incomplete }) };
     },
-    async restore({ url }) {
-      const { dataset, etag } = await read(url);
-      const original = readRecord(folder, url, dataset)?.original;
-      if (!original) throw new TypeError("This deleted item can't be read, so it wasn't restored.");
-      const content = withoutRecord(url, dataset);
-      let restored = original;
-      try {
-        await create(folder, original, content);
-      } catch (error) {
-        if (!failedWith(error, "conflict")) throw error;
-        // The same content is an earlier restore that left its copy in the bin.
-        if (!(await holds(original, content))) {
-          restored = `${folder}${crypto.randomUUID()}.ttl`;
-          await create(folder, restored, readdress(content, original, restored));
+    restore: (item) =>
+      serial(item.original, async () => {
+        const { original, content, etag } = await current(item);
+        await secure(folder, false);
+        let restored = original;
+        if (!(await restoreTo(original, content))) {
+          // One stable alternative per deletion, even after an interrupted restore.
+          restored = folder + item.url.slice(binFolder.length);
+          if (!(await restoreTo(restored, relocate(content, [[original, restored]]))))
+            changed(restored);
         }
-      }
-      try {
-        if (etag) await storage.delete(url, { ifMatch: etag });
-      } catch {
-        // The item is back. Its copy can be deleted later.
-      }
-      return restored;
-    },
-    async remove({ url, etag }) {
-      try {
-        await storage.delete(url, { ifMatch: etag });
-      } catch (error) {
-        if (!isGone(error)) throw error;
-      }
-    },
+        try {
+          if (etag) await storage.delete(item.url, { ifMatch: etag });
+        } catch (error) {
+          // The item is back. Its copy can be deleted later.
+          if (accessDenied(error)) onCleanupDenied?.();
+        }
+        return restored;
+      }),
+    remove: (item) =>
+      serial(item.original, async () => {
+        try {
+          const { original, deletedAt, etag, data } = await current(item);
+          if (!etag) changed(item.url);
+          // The date from a listing (or an old tab) must never authorise deletion of a
+          // newer attachment. Confirm it against the exact copy while that still exists.
+          let storedAt: Date | undefined;
+          if (item.storedAt) {
+            const head = await storage.head(item.url, { revalidate: true });
+            if (head.etag !== etag) changed(item.url);
+            if (head.lastModified)
+              storedAt = new Date(Math.min(head.lastModified.getTime(), item.storedAt.getTime()));
+          }
+          await storage.delete(item.url, { ifMatch: etag });
+          return {
+            url: item.url,
+            etag,
+            original,
+            deletedAt,
+            data,
+            ...(storedAt && { storedAt }),
+          };
+        } catch (error) {
+          if (isGone(error) || (uncertain(error) && (await version(item.url)) === "gone"))
+            return "gone" as const;
+          throw error;
+        }
+      }),
   };
 }
 
-export function isExpired(item: { deletedAt: Date }, now = Date.now()): boolean {
-  return now - item.deletedAt.getTime() >= BIN_DAYS * DAY;
+export function isExpired(item: DeletionTime, now = Date.now()): boolean {
+  return item.ageMs !== null && (item.ageMs ?? now - item.deletedAt.getTime()) >= BIN_DAYS * DAY;
 }
 
-/** Whole days left before the item is deleted for good, never below 0. */
-export function daysLeft(item: { deletedAt: Date }, now = Date.now()): number {
-  return Math.max(0, Math.ceil((item.deletedAt.getTime() + BIN_DAYS * DAY - now) / DAY));
+/** Whole days left, bounded even when the clock shown on this device is wrong. */
+export function daysLeft(item: DeletionTime, now = Date.now()): number {
+  const age = item.ageMs ?? now - item.deletedAt.getTime();
+  return Math.max(0, Math.min(BIN_DAYS, Math.ceil(BIN_DAYS - age / DAY)));
 }

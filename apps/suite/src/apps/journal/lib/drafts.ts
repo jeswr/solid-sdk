@@ -1,6 +1,8 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import { type JournalEntry, MOODS } from "@jeswr/solid-journal";
 import { z } from "zod";
+import { photoLinks } from "./photo-references";
 
 /**
  * Unsaved entries, kept in this browser only. Each draft belongs to one account and one pod,
@@ -76,8 +78,8 @@ export function draftPhotos(storage: () => DraftStorage): Set<string> | undefine
   try {
     const store = storage();
     return new Set(
-      draftKeys(store, () => true).flatMap(
-        (key) => schema.parse(JSON.parse(store.getItem(key) as string)).images,
+      draftKeys(store, () => true).flatMap((key) =>
+        photoLinks(schema.parse(JSON.parse(store.getItem(key) as string))),
       ),
     );
   } catch {

@@ -1,13 +1,17 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 import {
   type EntryData,
+  entryEntity,
   type JournalEntry,
   JournalPrivacyError,
   type JournalStore,
 } from "@jeswr/solid-journal";
 import { createUndoWindow } from "@/apps/bookmarks/state/undo-window";
-import { type Bin, BinUnavailableError } from "@/lib/bin";
+import { isomorphicGraph } from "@/apps/drive/lib/client/rdf";
+import { accessDenied, type Bin, BinUnavailableError, NO_ACCESS } from "@/lib/bin";
+import { photoLinks, withJournalChange } from "../lib/photo-references";
 
 type Edit = {
   id: number;
@@ -93,7 +97,7 @@ export class JournalController {
   };
   constructor(
     private store: JournalStore,
-    private onFailure: () => void,
+    private onFailure: (error: unknown) => void,
     /** Where deleted entries go. Without one they are deleted for good. */
     private bin?: Pick<Bin<JournalEntry>, "put">,
     /** An entry was deleted for good because this pod can't keep it in the bin. */
@@ -157,23 +161,34 @@ export class JournalController {
       if (generation !== this.readGeneration) return;
       if (
         error instanceof JournalPrivacyError ||
+        accessDenied(error) ||
         (typeof error === "object" &&
           error !== null &&
           "code" in error &&
-          ["forbidden", "unauthenticated", "unsupported"].includes(String(error.code)))
+          ["unauthenticated", "unsupported"].includes(String(error.code)))
       )
         this.baseline.clear();
       this.publish({
         loading: false,
         error: true,
         needsPrivacy: error instanceof JournalPrivacyError && error.canMakePrivate,
-        privacyMessage: error instanceof JournalPrivacyError ? error.message : null,
+        privacyMessage: accessDenied(error)
+          ? NO_ACCESS
+          : error instanceof JournalPrivacyError
+            ? error.message
+            : null,
       });
     }
   }
   /** Catch up with the pod without reading every entry again. */
   reload(): Promise<void> {
     return this.load((options) => this.store.list({ ...options, onlyChanged: true }));
+  }
+  private saveEntry(data: EntryData, existing?: JournalEntry) {
+    const save = () => this.store.save(data, existing);
+    return photoLinks(data).length
+      ? withJournalChange(this.store.container, "shared", save)
+      : save();
   }
   /** Adds entries from another app's file, a few at a time. Leaving Journal stops it. */
   async importEntries(items: readonly ImportedEntry[]): Promise<void> {
@@ -196,7 +211,7 @@ export class JournalController {
         try {
           const images = [];
           for (const photo of photos()) images.push(await this.store.attach(photo));
-          const result = await this.store.save({ ...data, images });
+          const result = await this.saveEntry({ ...data, images });
           this.generation++;
           this.baseline.set(result.url, result);
           done++;
@@ -261,16 +276,23 @@ export class JournalController {
   }
   /** Photos of words the pod does not have yet; undefined while more may be on their way. */
   photosWaiting(): Set<string> | undefined {
-    if (this.edits.some((edit) => edit.data) || this.snapshot.importing?.running) return undefined;
+    if (
+      this.snapshot.error ||
+      this.snapshot.skipped ||
+      this.edits.some((edit) => edit.data) ||
+      this.snapshot.importing?.running
+    )
+      return undefined;
     return new Set(
       this.snapshot.failed.flatMap(({ data, existing }) => [
-        ...(data?.images ?? []),
-        ...(existing?.images ?? []),
+        ...(data ? photoLinks(data) : []),
+        ...(existing ? photoLinks(existing) : []),
       ]),
     );
   }
   private async discardEntry(entry: JournalEntry): Promise<void> {
-    if (!this.bin || !entry.etag) return this.store.remove(entry);
+    if (!this.bin) return this.store.remove(entry);
+    if (!entry.etag) throw new Error("Reload this entry before deleting it.");
     try {
       await this.bin.put({ url: entry.url, etag: entry.etag });
     } catch (error) {
@@ -302,7 +324,21 @@ export class JournalController {
             throw Object.assign(new Error("Resolve the conflicting entry before saving."), {
               code: "precondition-failed",
             });
-          if (current && !current.etag) current = await this.store.read(current.url);
+          if (current && !current.etag) {
+            const fresh = await this.store.read(current.url);
+            // A write can succeed without returning a version. A later read may already
+            // be someone else's edit. Don't take it as permission to overwrite or delete it.
+            if (
+              !isomorphicGraph(
+                entryEntity.build(current.url, current),
+                entryEntity.build(fresh.url, fresh),
+              )
+            )
+              throw Object.assign(new Error("This entry changed elsewhere."), {
+                code: "precondition-failed",
+              });
+            current = fresh;
+          }
         }
         if (edit.data) {
           const uploaded: string[] = [];
@@ -314,7 +350,7 @@ export class JournalController {
             edit.data = { ...edit.data, images: [...(edit.data.images ?? []), image] };
             edit.photos = edit.photos.slice(1);
           }
-          const result = await this.store.save(edit.data, current);
+          const result = await this.saveEntry(edit.data, current);
           if (current?.etag) {
             const chain = this.confirmed.get(edit.key) ?? new Map<string, JournalEntry>();
             chain.set(current.etag, result);
@@ -370,6 +406,7 @@ export class JournalController {
               ...(edit.draft ? { draft: edit.draft, version: edit.version } : {}),
               ...(current ? { existing: current } : {}),
               ...(error instanceof JournalPrivacyError ? { privacyMessage: error.message } : {}),
+              ...(accessDenied(error) && { privacyMessage: NO_ACCESS }),
               conflict:
                 edit.overwrite === true ||
                 (typeof error === "object" &&
@@ -379,7 +416,7 @@ export class JournalController {
             },
           ],
         };
-        this.onFailure();
+        this.onFailure(error);
       } finally {
         this.edits = this.edits.filter((item) => item.id !== edit.id);
         this.publish();
@@ -433,7 +470,7 @@ export class JournalController {
       await this.load();
     } catch (error) {
       if (error instanceof JournalPrivacyError) this.publish({ privacyMessage: error.message });
-      this.onFailure();
+      this.onFailure(error);
     }
   }
   settled(): Promise<void> {

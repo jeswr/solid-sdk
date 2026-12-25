@@ -1,14 +1,17 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import type { BookmarkData } from "@jeswr/solid-bookmark";
-import { type Bin, type BinItem, isExpired } from "@/lib/bin";
+import { accessDenied, type Bin, type BinItem, isExpired } from "@/lib/bin";
 
 export type DeletedBookmark = BinItem<BookmarkData>;
 export interface BinSnapshot {
-  status: "loading" | "ready" | "error";
+  status: "loading" | "ready" | "error" | "forbidden" | "unavailable";
   /** The newest deletion first. */
   items: DeletedBookmark[];
   /** How many could not be read. They are kept. */
   unreadable: number;
+  incomplete?: boolean;
+  expiryError?: "forbidden" | "retry" | undefined;
 }
 /** Emptying the bin deletes this many at once. */
 const AT_ONCE = 6;
@@ -44,7 +47,7 @@ export function createBinStore(bin: Bin<BookmarkData>) {
           kept = kept.filter(({ url }) => url !== item.url);
         } catch (reason) {
           failed.push(item);
-          error = reason;
+          if (!accessDenied(error)) error = reason;
         }
         changes++;
         leaving.delete(item.url);
@@ -64,7 +67,12 @@ export function createBinStore(bin: Bin<BookmarkData>) {
     },
     async load(): Promise<void> {
       const read = ++reads;
-      if (snapshot.status === "error") publish({ status: "loading" });
+      if (!bin.available) {
+        publish({ status: "unavailable" });
+        return;
+      }
+      if (snapshot.status === "error" || snapshot.status === "forbidden")
+        publish({ status: "loading" });
       try {
         let started: number;
         let found: Awaited<ReturnType<typeof bin.list>>;
@@ -74,15 +82,26 @@ export function createBinStore(bin: Bin<BookmarkData>) {
           found = await bin.list();
           if (read !== reads) return;
         } while (started !== changes);
-        const expired = found.items.filter((item) => isExpired(item));
+        const expired = found.incomplete ? [] : found.items.filter((item) => isExpired(item));
         kept = found.items
           .filter((item) => !expired.includes(item))
           .sort((a, b) => b.deletedAt.getTime() - a.deletedAt.getTime());
-        publish({ status: "ready", unreadable: found.unreadable });
-        // Nobody asked for this now, so a failure is left for the next visit.
-        void take(expired, (item) => bin.remove(item));
-      } catch {
-        if (read === reads) publish({ status: "error" });
+        publish({
+          status: "ready",
+          unreadable: found.unreadable,
+          incomplete: !!found.incomplete,
+          expiryError: undefined,
+        });
+        if (expired.length) {
+          const { failed, error } = await take(expired, (item) => bin.remove(item));
+          if (failed.length && read === reads)
+            publish({ expiryError: accessDenied(error) ? "forbidden" : "retry" });
+        }
+      } catch (error) {
+        if (read === reads) {
+          kept = [];
+          publish({ status: accessDenied(error) ? "forbidden" : "error" });
+        }
       }
     },
     /** Puts one back. Throws, with the item in the list again, when it could not. */
@@ -90,9 +109,18 @@ export function createBinStore(bin: Bin<BookmarkData>) {
       const { failed, error } = await take([item], (one) => bin.restore(one));
       if (failed.length) throw error;
     },
-    /** Deletes for good, and returns how many could not be. */
-    async purge(items: readonly DeletedBookmark[]): Promise<number> {
-      return (await take(items, (item) => bin.remove(item))).failed.length;
+    /** Count failures separately from copies already removed or restored in another tab. */
+    async purge(
+      items: readonly DeletedBookmark[],
+      onMissing?: (count: number) => void,
+    ): Promise<number> {
+      let missing = 0;
+      const { failed, error } = await take(items, async (item) => {
+        if ((await bin.remove(item)) === "gone") missing++;
+      });
+      onMissing?.(missing);
+      if (accessDenied(error)) throw error;
+      return failed.length;
     },
   };
 }

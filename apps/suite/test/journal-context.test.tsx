@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
@@ -24,16 +25,15 @@ import {
 import { type BinOptions, BinUnavailableError, createBin } from "../src/lib/bin";
 import { RELOAD_GAP_MS } from "../src/lib/pod-reloads";
 import type { PodSession } from "../src/lib/session/pod-session";
+import { photo as attached, photoLocks, photoPod } from "./journal-photo-fixture";
 
 vi.mock("../src/apps/journal/demo/sample", () => ({ ensureSample: vi.fn(async () => {}) }));
 vi.mock("../src/apps/journal/lib/data/store", () => ({ openJournalData: vi.fn() }));
 const pod = vi.hoisted(() => ({
   storage: {
-    async *listAll() {},
-    head: vi.fn(async () => ({ etag: "p", contentType: "image/png" })),
     delete: vi.fn(async () => {}),
   },
-  bin: { put: vi.fn(), list: vi.fn(), restore: vi.fn(), remove: vi.fn() },
+  bin: { put: vi.fn(), list: vi.fn(), restore: vi.fn(), remove: vi.fn(async (item) => item) },
 }));
 vi.mock("../src/lib/session/pod-client", () => ({
   openPodClient: vi.fn(async () => ({ storage: pod.storage })),
@@ -518,15 +518,19 @@ it("says a draft is not kept when the browser blocks storage", async () => {
 });
 
 it("keeps deleted entries in the bin, whose changes do not read the journal again", async () => {
+  photoLocks();
   const container = "https://pod.example/journal/";
   const url = `${container}one.ttl`;
-  const photo = `${container}a.png`;
+  const photo = attached;
   const entry: JournalEntry = { url, etag: '"1"', text: "Words", created: new Date() };
   const item = {
     ...{ url: `${container}.trash/one.ttl`, etag: "b", original: url, deletedAt: new Date() },
+    storedAt: new Date(),
     data: { ...entry, images: [photo] },
   };
   vi.mocked(store.list).mockResolvedValue([entry]);
+  Object.assign(pod.storage, photoPod({ items: [], entries: [entry], files: [photo] }));
+  vi.mocked(store.photo).mockResolvedValue(new Blob(["image"], { type: "image/png" }));
   pod.bin.list.mockResolvedValue({ items: [item], unreadable: 0 });
   let value!: ReturnType<typeof useJournal>;
   function BinProbe() {
@@ -536,10 +540,14 @@ it("keeps deleted entries in the bin, whose changes do not read the journal agai
   await render(<BinProbe />);
   await act(() => value.bin.load());
   expect(host.textContent).toBe("1 deleted");
-  const [[{ folder, parse }]] = vi.mocked(createBin).mock.calls as unknown as [
-    [BinOptions<JournalEntry>],
-  ];
+  const [[{ folder, parse, now, onCleanupDenied }]] = vi.mocked(createBin).mock
+    .calls as unknown as [[BinOptions<JournalEntry>]];
   expect(folder).toBe(container);
+  expect(await now?.()).toBeUndefined();
+  expect(session.fetch).toHaveBeenCalledWith(
+    container,
+    expect.objectContaining({ method: "HEAD", cache: "no-store" }),
+  );
   const dataset = entryEntity.build(url, entry);
   expect(parse(url, dataset)).toMatchObject({ url, etag: null, text: "Words" });
   expect(parse(`${container}two.ttl`, dataset)).toBeUndefined();
@@ -548,6 +556,10 @@ it("keeps deleted entries in the bin, whose changes do not read the journal agai
   await act(async () => notify?.(item.url));
   expect(store.list).toHaveBeenCalledTimes(reads);
   await act(() => value.bin.restore(item));
+  onCleanupDenied?.();
+  expect(toast.error).toHaveBeenCalledWith(
+    "You don't have access. Your entry is back. We couldn't remove the copy from Recently deleted.",
+  );
   expect(store.list).toHaveBeenCalledTimes(reads + 1);
   // A draft in this browser uses the photo, and then nothing does.
   const draft = { ...{ id: "1", created: new Date().toISOString(), title: "", text: "" } };
@@ -563,7 +575,8 @@ it("keeps deleted entries in the bin, whose changes do not read the journal agai
   expect(pod.storage.delete).not.toHaveBeenCalled();
   localStorage.clear();
   await act(async () => void (await value.bin.purge([item])));
-  expect(pod.storage.delete).toHaveBeenCalledExactlyOnceWith(photo, { ifMatch: "p" });
+  expect(pod.storage.delete).toHaveBeenCalledExactlyOnceWith(photo, { ifMatch: '"p"' });
+  expect(store.photo).toHaveBeenCalledExactlyOnceWith(photo);
   pod.bin.put.mockRejectedValueOnce(new BinUnavailableError());
   await act(async () => {
     value.controller.remove(entry);
@@ -571,4 +584,57 @@ it("keeps deleted entries in the bin, whose changes do not read the journal agai
   });
   expect(store.remove).toHaveBeenCalledOnce();
   expect(toast.warning).toHaveBeenCalledOnce();
+  await act(async () => root.render(null));
+  const errors = vi.mocked(toast.error).mock.calls.length;
+  onCleanupDenied?.();
+  expect(toast.error).toHaveBeenCalledTimes(errors);
+});
+
+it("explains access denied on opening, before showing private words", async () => {
+  vi.mocked(store.initialize).mockRejectedValueOnce({ status: 403 });
+  await act(async () =>
+    root.render(
+      <JournalProvider
+        session={session}
+        fallback={(_error, _retry, _repair, message) => <p>{message}</p>}
+      >
+        <Probe />
+      </JournalProvider>,
+    ),
+  );
+  expect(host.textContent).toBe("You don't have access.");
+  expect(store.list).not.toHaveBeenCalled();
+});
+it("explains an access refusal when trying to make the journal private", async () => {
+  vi.mocked(store.initialize).mockRejectedValueOnce(
+    new JournalPrivacyError("shared", undefined, true),
+  );
+  vi.mocked(store.makePrivate).mockRejectedValueOnce({ code: "forbidden" });
+  await render();
+  await act(async () => host.querySelector("button")?.click());
+  expect(toast.error).toHaveBeenCalledWith("You don't have access.");
+  expect(store.list).not.toHaveBeenCalled();
+});
+it("keeps the entry when a pod refuses to move it", async () => {
+  const entry: JournalEntry = {
+    url: `${store.container}private.ttl`,
+    text: "Still here",
+    etag: '"one"',
+    created: new Date(),
+  };
+  vi.mocked(store.list).mockResolvedValue([entry]);
+  pod.bin.put.mockRejectedValueOnce({ status: 403 });
+  let value!: ReturnType<typeof useJournal>;
+  function DeleteProbe() {
+    value = useJournal();
+    return <p>{value.entries[0]?.text}</p>;
+  }
+  await render(<DeleteProbe />);
+  await act(async () => {
+    value.controller.remove(entry);
+    await value.controller.settled();
+  });
+  expect(host.textContent).toBe("Still here");
+  expect(toast.error).toHaveBeenCalledWith("You don't have access.");
+  expect(store.remove).not.toHaveBeenCalled();
 });

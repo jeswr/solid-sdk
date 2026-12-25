@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import { exportICal } from "@/apps/calendar/lib/ics";
 import { instantToWallClock } from "@/apps/calendar/lib/tz";
@@ -44,7 +45,9 @@ export function writingReminderFile({
   return exportICal({
     events: [
       {
-        uid: `writing-reminder-${now.getTime()}`,
+        // One series per journal, including after a change of days or time. Keep the person's
+        // account and journal contents out of the file. DTSTAMP identifies the latest export.
+        uid: `${address}#writing-reminder`,
         dtstamp: `${local(second)}Z`,
         name: TITLE,
         description: address,

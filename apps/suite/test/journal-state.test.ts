@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 import {
@@ -783,6 +784,18 @@ describe("with Recently deleted", () => {
     expect(controller.getSnapshot().failed).toMatchObject([{ data: null, conflict: true }]);
     expect(controller.getSnapshot().entries).toHaveLength(1);
   });
+  it("protects the original photo while a refused move is waiting to be retried", async () => {
+    const photo = "https://pod.example/journal/192fd562-7455-40ad-b455-c25ce7a8b788.png";
+    const { controller, store } = await removing(
+      async () => {
+        throw Object.assign(new Error("Refused"), { status: 403 });
+      },
+      { ...original, images: [photo] },
+    );
+    expect(store.remove).not.toHaveBeenCalled();
+    expect(controller.getSnapshot().failed[0]?.privacyMessage).toBe("You don't have access.");
+    expect(controller.photosWaiting()).toEqual(new Set([photo]));
+  });
   it("deletes for good, and says so, when the pod can't have a bin", async () => {
     const unavailable = async () => {
       throw Object.assign(Object.create(BinUnavailableError.prototype), { message: "no bin" });
@@ -812,4 +825,69 @@ it("knows the photos of words that the pod does not have", async () => {
   const importing = controller.importEntries([{ data, photos: () => [] }]);
   expect(controller.photosWaiting()).toBeUndefined();
   await importing;
+});
+it("counts a photo linked only in unsaved words, and stops on an incomplete refresh", async () => {
+  const { store, controller } = fixture();
+  const id = "192fd562-7455-40ad-b455-c25ce7a8b788";
+  vi.mocked(store.save).mockRejectedValueOnce(new Error("offline"));
+  controller.save({ ...data, text: `A link to [my sketch](${id}.jpg)` });
+  await controller.settled();
+  expect(controller.photosWaiting()).toEqual(new Set([id]));
+  vi.mocked(store.list).mockImplementationOnce(async (options) => {
+    options?.onPrivacySkip?.(original.url);
+    return [];
+  });
+  await controller.load();
+  expect(controller.photosWaiting()).toBeUndefined();
+  vi.mocked(store.list).mockRejectedValueOnce(new Error("offline"));
+  await controller.load();
+  expect(controller.photosWaiting()).toBeUndefined();
+});
+
+it("won't adopt a different version after a save without a validator", async () => {
+  const { store, server, failed } = fixture();
+  const put = vi.fn();
+  const controller = new JournalController(store, failed, { put });
+  const missing = { ...original, etag: null };
+  server.set(original.url, { ...original, text: "Another tab's new words" });
+  controller.remove(missing);
+  await controller.settled();
+  expect(put).not.toHaveBeenCalled();
+  expect(store.remove).not.toHaveBeenCalled();
+  expect(controller.getSnapshot().failed).toMatchObject([{ conflict: true, existing: missing }]);
+  expect(controller.getSnapshot().entries[0]?.text).toBe("Another tab's new words");
+});
+it("refuses an unversioned deletion and keeps access refusals distinct", async () => {
+  const { store, server, failed } = fixture();
+  const put = vi.fn();
+  const controller = new JournalController(store, failed, { put });
+  const missing = { ...original, etag: null };
+  server.set(missing.url, missing);
+  controller.remove(missing);
+  await controller.settled();
+  expect(put).not.toHaveBeenCalled();
+  expect(store.remove).not.toHaveBeenCalled();
+  expect(controller.getSnapshot().failed).toMatchObject([{ conflict: false }]);
+  server.set(original.url, original);
+  put.mockRejectedValueOnce({ status: 403 });
+  controller.retryFailed();
+  await controller.settled();
+  expect(controller.getSnapshot().failed[0]?.privacyMessage).toBe("You don't have access.");
+  expect(store.remove).not.toHaveBeenCalled();
+  vi.mocked(store.list).mockRejectedValueOnce({ status: 403 });
+  await controller.load();
+  expect(controller.getSnapshot()).toMatchObject({
+    error: true,
+    privacyMessage: "You don't have access.",
+    entries: [],
+  });
+});
+
+it("also clears private entries if the session has expired", async () => {
+  const { store, controller } = fixture();
+  await controller.load();
+  expect(controller.getSnapshot().entries).toHaveLength(1);
+  vi.mocked(store.list).mockRejectedValueOnce({ code: "unauthenticated" });
+  await controller.load();
+  expect(controller.getSnapshot()).toMatchObject({ entries: [], error: true });
 });

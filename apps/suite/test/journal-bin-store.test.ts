@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import type { JournalEntry } from "@jeswr/solid-journal";
 import type { StorageClient } from "@jeswr/storage-client";
@@ -10,11 +11,10 @@ import {
   photosLeft,
 } from "../src/apps/journal/state/bin-store";
 import type { Bin } from "../src/lib/bin";
+import { folder, photo, photoHead, photoLocks, photoPod } from "./journal-photo-fixture";
 
 const NOW = new Date("2026-12-25T12:00:00Z");
 const DAY = 24 * 60 * 60 * 1000;
-const folder = "https://pod.example/journal/";
-const photo = `${folder}a.png`;
 const entry = (name: string, images: string[] = []): JournalEntry => ({
   url: `${folder}${name}.ttl`,
   etag: '"1"',
@@ -27,9 +27,11 @@ const binned = (name: string, images: string[] = [], days = 1): DeletedEntry => 
   etag: '"b"',
   original: `${folder}${name}.ttl`,
   deletedAt: new Date(NOW.getTime() - days * DAY),
+  storedAt: new Date(NOW.getTime() - days * DAY),
   data: entry(name, images),
 });
 beforeEach(() => {
+  photoLocks();
   vi.useFakeTimers({ now: NOW });
 });
 afterEach(() => {
@@ -39,7 +41,7 @@ function fixture(items: DeletedEntry[] = [], entries: JournalEntry[] = []) {
   const order: string[] = [];
   const state = {
     items,
-    entries,
+    entries: [entry("one"), ...entries],
     unreadable: 0,
     skipped: 0,
     files: [photo, `${folder}one.ttl`],
@@ -47,6 +49,7 @@ function fixture(items: DeletedEntry[] = [], entries: JournalEntry[] = []) {
   };
   const bin = {
     folder: `${folder}.trash/`,
+    available: true,
     put: vi.fn(async () => {}),
     list: vi.fn(async () => ({ items: [...state.items], unreadable: state.unreadable })),
     restore: vi.fn(async (item: DeletedEntry) => {
@@ -56,14 +59,11 @@ function fixture(items: DeletedEntry[] = [], entries: JournalEntry[] = []) {
     remove: vi.fn(async (item: DeletedEntry) => {
       order.push(item.url);
       state.items = state.items.filter(({ url }) => url !== item.url);
+      return item;
     }),
   } satisfies Bin<JournalEntry>;
   const storage = {
-    async *listAll() {
-      yield { url: `${folder}.trash/`, kind: "container" };
-      for (const url of state.files) yield { url, kind: "resource" };
-    },
-    head: vi.fn(async () => ({ etag: '"p"' as string | null, contentType: "image/png" })),
+    ...photoPod(state),
     delete: vi.fn(async (url: string) => {
       order.push(url);
     }),
@@ -76,7 +76,11 @@ function fixture(items: DeletedEntry[] = [], entries: JournalEntry[] = []) {
   const restored = vi.fn(async () => {});
   const store = new BinStore({
     open,
-    store: { container: folder, list },
+    store: {
+      container: folder,
+      list,
+      photo: async () => new Blob(["image"], { type: "image/png" }),
+    },
     inUse: () => state.drafts,
     restored,
   });
@@ -90,6 +94,12 @@ it("says when an entry was deleted and how long it has left", () => {
   expect(when(29)).toBe("Deleted 29 days ago, deleted for good in 1 day");
   expect(when(1)).toContain("Deleted 1 day ago");
   expect(when(31)).toContain("deleted for good within a day");
+  expect(deletedWhen({ ...binned("a", [], 60), ageMs: null })).toBe(
+    "We couldn't check when this was deleted",
+  );
+  expect(deletedWhen({ ...binned("a", [], 60), ageMs: DAY })).toBe(
+    "Deleted 1 day ago, deleted for good in 29 days",
+  );
 });
 
 it("reports photos that are still in the pod", () => {
@@ -97,7 +107,7 @@ it("reports photos that are still in the pod", () => {
     photosLeft({ deleted: 1, failed: 0, photosKept, photosFailed });
   expect(left(0, 0)).toBe("");
   expect(left(1, 1)).toBe(
-    "1 photo was kept, because we couldn't check that nothing else in your journal uses it. 1 photo couldn't be deleted and is still in your journal folder in Drive.",
+    "1 photo was kept because we couldn't check whether it was still in use. 1 photo couldn't be deleted and is still in your journal folder in Drive.",
   );
   expect(left(2, 2)).toContain("2 photos were kept");
   expect(left(2, 2)).toContain("2 photos couldn't be deleted and are still");
@@ -118,6 +128,14 @@ it("loads, tells its listeners, and tries again after failing to open", async ()
   await store.load();
   expect(heard).toHaveBeenCalledTimes(calls);
   expect(open).toHaveBeenCalledTimes(2);
+});
+
+it("does not start a listing on a pod unable to keep a bin", async () => {
+  const { store, bin } = fixture();
+  Object.assign(bin, { available: false });
+  await store.load();
+  expect(store.getSnapshot().status).toBe("unavailable");
+  expect(bin.list).not.toHaveBeenCalled();
 });
 
 it("only shows the latest reading", async () => {
@@ -151,6 +169,32 @@ it("quietly deletes for good what has been there for 30 days", async () => {
   expect(bin.remove).toHaveBeenCalledOnce();
   expect(storage.delete).toHaveBeenCalledExactlyOnceWith(photo, { ifMatch: '"p"' });
 });
+it("reports a refused expiry, keeps the photo and tries the same copy again on refresh", async () => {
+  const old = binned("old", [photo], 30);
+  const { store, bin, storage } = fixture([old]);
+  bin.remove.mockRejectedValueOnce({ status: 403 });
+  await store.load();
+  expect(store.getSnapshot().expiry).toMatchObject({ denied: true, failed: 1 });
+  expect(storage.delete).not.toHaveBeenCalled();
+  await store.load();
+  expect(store.getSnapshot().expiry).toMatchObject({ deleted: 1, failed: 0 });
+  expect(bin.remove).toHaveBeenCalledTimes(2);
+  expect(storage.delete).toHaveBeenCalledExactlyOnceWith(photo, { ifMatch: '"p"' });
+});
+it("a late error removing an expired entry cannot cover a newer list", async () => {
+  const old = binned("old", [], 31);
+  const { store, bin, state } = fixture([old]);
+  let latest: Promise<void> | undefined;
+  bin.remove.mockImplementationOnce(async () => {
+    state.items = [binned("today")];
+    latest = store.load();
+    throw new Error("offline");
+  });
+  await store.load();
+  await latest;
+  expect(store.getSnapshot().expiry).toBeUndefined();
+  expect(store.getSnapshot().items[0]?.data.text).toBe("today");
+});
 
 it("restores an entry and shows the journal again", async () => {
   const { store, restored, bin } = fixture([binned("one"), binned("two")]);
@@ -175,6 +219,15 @@ it("deletes the document first and then its own photos", async () => {
     photosFailed: 0,
   });
   expect(order).toEqual([item.url, photo]);
+});
+it("does not start hundreds of photo reads when the whole batch cannot be checked", async () => {
+  const images = Array.from({ length: 257 }, () => `${folder}${crypto.randomUUID()}.png`);
+  const item = binned("album", images);
+  const { store, storage, list } = fixture([item]);
+  expect(await store.purge([item])).toMatchObject({ deleted: 1, photosKept: 257 });
+  expect(list).not.toHaveBeenCalled();
+  expect(storage.head).not.toHaveBeenCalled();
+  expect(storage.delete).not.toHaveBeenCalled();
 });
 
 it("deletes a photo when the other entries have none", async () => {
@@ -259,7 +312,7 @@ it("keeps a photo that a draft starts to use while the entries are read", async 
   const { store, storage, state } = fixture([item]);
   storage.head.mockImplementationOnce(async () => {
     state.drafts = new Set([photo]);
-    return { etag: '"p"', contentType: "image/png" };
+    return photoHead;
   });
   expect(await store.purge([item])).toMatchObject({ photosKept: 0, photosFailed: 0 });
   expect(storage.delete).not.toHaveBeenCalled();
@@ -278,7 +331,7 @@ it("reports photos the pod did not delete, and counts a missing one as deleted",
   expect(await purge((storage) => storage.delete.mockRejectedValueOnce(null))).toBe(1);
   expect(await purge((storage) => storage.head.mockRejectedValueOnce(gone))).toBe(0);
   const seen = (etag: string | null, contentType: string | null) => (storage: Fixture["storage"]) =>
-    storage.head.mockResolvedValueOnce({ etag, contentType: contentType as string });
+    storage.head.mockResolvedValueOnce({ ...photoHead, etag, contentType });
   expect(await purge(seen(null, "image/png"))).toBe(1);
   expect(await purge(seen('"p"', null))).toBe(1);
   expect(await purge(seen('"p"', "text/html"))).toBe(1);
@@ -304,6 +357,17 @@ it("finds the photos of every draft in this browser, or says that it can't", () 
     JSON.stringify(draft),
   );
   expect(draftPhotos(storage)).toEqual(new Set([photo]));
+  const id = "11111111-1111-4111-8111-111111111111";
+  stored.set(
+    'journal:draft:1:["https://a.example/#me","https://a.example/","2"]',
+    JSON.stringify({
+      ...draft,
+      id: "2",
+      images: [],
+      text: `![My sketch](${id.replace("1", "%2531")}.jpg)`,
+    }),
+  );
+  expect(draftPhotos(storage)).toEqual(new Set([photo, id]));
   stored.set("journal:draft:1:broken", "{");
   expect(draftPhotos(storage)).toBeUndefined();
   expect(

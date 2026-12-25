@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
@@ -11,7 +12,8 @@ import {
   type StoredBookmark,
 } from "@jeswr/solid-bookmark/pod";
 import { StorageError } from "@jeswr/storage-client";
-import { type Bin, BinUnavailableError } from "@/lib/bin";
+import { mentionsPhotoId, withJournalChange } from "@/apps/journal/lib/photo-references";
+import { accessDenied, type Bin, BinUnavailableError } from "@/lib/bin";
 import { PrivateContainerError } from "@/lib/private-container-error";
 import { type BookmarkItem, cleanTags } from "../lib/library";
 import { createUndoWindow } from "./undo-window";
@@ -87,7 +89,13 @@ export function createLibraryStore(
   bin?: Pick<Bin<BookmarkData>, "put">,
   /** Told how many were deleted for good because the pod can't keep a bin. */
   onUnkept?: (count: number) => void,
+  /** A link to a photo can be saved while Journal is deciding whether it is safe to delete. */
+  journalFolder?: string,
 ) {
+  const saveWithLinks = <T>(fields: BookmarkData | BookmarkPatch, write: () => Promise<T>) =>
+    journalFolder && mentionsPhotoId(JSON.stringify(fields))
+      ? withJournalChange(journalFolder, "shared", write)
+      : write();
   const confirmed = new Map<string, StoredBookmark>();
   const pending: Change[] = [];
   const undoWindow = createUndoWindow();
@@ -154,10 +162,12 @@ export function createLibraryStore(
   };
   /** Some pods, such as Community Solid Server, give no version for a write: ask for it before
    * the next change, and only build on it while the bookmark is still as it was written. */
-  const versioned = async (record: StoredBookmark): Promise<StoredBookmark> => {
-    if (record.etag) return record;
+  type Versioned = StoredBookmark & { etag: string };
+  const versioned = async (record: StoredBookmark): Promise<Versioned> => {
+    if (record.etag) return { ...record, etag: record.etag };
     const fresh = await read(record.url);
-    if (fresh && content(fresh.data) === content(record.data)) return fresh;
+    if (fresh?.etag && content(fresh.data) === content(record.data))
+      return { ...fresh, etag: fresh.etag };
     throw new StorageError("precondition-failed", {
       url: record.url,
       method: "GET",
@@ -171,14 +181,15 @@ export function createLibraryStore(
     else confirmed.delete(id);
   };
   /** Moves it to the bin. Returns false when it was deleted for good instead. */
-  const discard = async (record: StoredBookmark): Promise<boolean> => {
-    if (bin && record.etag)
+  const discard = async (record: Versioned): Promise<boolean> => {
+    if (bin) {
       try {
         await bin.put({ url: record.url, etag: record.etag });
         return true;
       } catch (error) {
         if (!(error instanceof BinUnavailableError)) throw error;
       }
+    }
     await repository.remove(record);
     return false;
   };
@@ -221,10 +232,11 @@ export function createLibraryStore(
       if (disposed || read !== readGeneration || started !== generation) return;
       // Access failures never leave previously read private content on screen.
       if (
-        typeof error === "object" &&
-        error !== null &&
-        "code" in error &&
-        ["forbidden", "unauthenticated"].includes(String(error.code))
+        accessDenied(error) ||
+        (typeof error === "object" &&
+          error !== null &&
+          "code" in error &&
+          error.code === "unauthenticated")
       )
         confirmed.clear();
       snapshot = { ...snapshot, status: "error", error };
@@ -256,7 +268,8 @@ export function createLibraryStore(
         try {
           if (change.kind === "add") {
             const item = change.items[position] as BookmarkItem;
-            if (!record) confirmed.set(id, await repository.create(item.data));
+            if (!record)
+              confirmed.set(id, await saveWithLinks(item.data, () => repository.create(item.data)));
             remainingImports.delete(id);
           } else {
             if (
@@ -266,12 +279,14 @@ export function createLibraryStore(
             )
               throw editConflict();
             if (record) {
-              const current = await versioned(record);
               if (change.kind === "remove") {
-                if (!(await discard(current))) unkept++;
+                if (!(await discard(await versioned(record)))) unkept++;
                 confirmed.delete(id);
-              } else
-                confirmed.set(id, await repository.update(current, patchFor(change, record.data)));
+              } else {
+                const patch = patchFor(change, record.data);
+                const update = async () => repository.update(await versioned(record), patch);
+                confirmed.set(id, await saveWithLinks(patch, update));
+              }
             }
           }
           done++;

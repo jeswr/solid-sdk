@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
@@ -45,7 +46,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { BIN_DAYS } from "@/lib/bin";
+import { accessDenied, BIN_DAYS, NO_ACCESS } from "@/lib/bin";
 import { useHandedFile } from "@/lib/handed-file";
 import { saveNatively } from "@/lib/native/save-file";
 import { usePodSessionState } from "@/lib/session/pod-session";
@@ -72,7 +73,7 @@ import {
   writeFilters,
   writePreferences,
 } from "../lib/view-state";
-import { useBookmarkSnapshot, useBookmarks } from "../state/bookmarks-context";
+import { useBookmarkBin, useBookmarkSnapshot, useBookmarks } from "../state/bookmarks-context";
 import { UNDO_MS, undoHovered } from "../state/undo-window";
 import { type AppShortcut, AppShortcuts } from "./app-shortcuts";
 import { BookmarkRow, type RowActions } from "./bookmark-row";
@@ -95,6 +96,7 @@ const plural = (count: number) =>
 const DELETED: LibraryFilters = { view: "deleted", tags: [] };
 export function Library() {
   const store = useBookmarks();
+  const bin = useBookmarkBin();
   const snapshot = useBookmarkSnapshot();
   const connection = useConnectionState();
   const [query, setQuery] = useUrlQuery();
@@ -249,7 +251,9 @@ export function Library() {
     const what = ids.length === 1 && only ? `'${bookmarkTitle(only.data)}'` : plural(ids.length);
     toast(`Deleted ${what}`, {
       id: toastId,
-      description: `${ids.length === 1 ? "It stays" : "They stay"} in Recently deleted for ${BIN_DAYS} days.`,
+      description: bin?.available
+        ? `${ids.length === 1 ? "It stays" : "They stay"} in Recently deleted for ${BIN_DAYS} days.`
+        : "Your pod has no bin. Once Undo closes, this can't be undone.",
       duration: UNDO_MS,
       action: { label: "Undo", onClick: undo },
     });
@@ -586,6 +590,7 @@ export function Library() {
         )}
         {unreadable > 0 && (
           <p className="bkm-notice">
+            {snapshot.skipped.some(({ reason }) => reason === "forbidden") && `${NO_ACCESS} `}
             {rateLimited
               ? "Some bookmarks are missing. The pod is receiving too many requests. Try refreshing later."
               : `${unreadable} ${unreadable === 1 ? "item couldn't" : "items couldn't"} be read.`}
@@ -748,8 +753,17 @@ export function Library() {
             <LoadingSkeleton preset="list" label="Loading your bookmarks" />
           )
         ) : snapshot.status === "error" ? (
-          <ErrorState error="unreachable" actions={{ retry: () => void store?.load() }}>
-            <p>Couldn't refresh your bookmarks. Check your connection and try again.</p>
+          <ErrorState
+            error={accessDenied(snapshot.error) ? "forbidden" : "unreachable"}
+            actions={{ retry: () => void store?.load() }}
+          >
+            {accessDenied(snapshot.error) ? (
+              <Button variant="outline" onClick={() => void store?.load()}>
+                Try again
+              </Button>
+            ) : (
+              <p>Couldn't refresh your bookmarks. Check your connection and try again.</p>
+            )}
           </ErrorState>
         ) : (
           !matching.length &&
@@ -886,7 +900,7 @@ export function Library() {
               suggestions={allTags.map(([name]) => name)}
               onChange={setBulkTags}
             />
-            <DialogFooter>
+            <DialogFooter data-form-actions="">
               <Button type="button" variant="outline" onClick={closeBulkTags}>
                 Cancel
               </Button>

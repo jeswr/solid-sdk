@@ -1,7 +1,9 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import { expect, it, vi } from "vitest";
 import { deletedWhen } from "../src/apps/bookmarks/lib/deleted";
 import { createBinStore, type DeletedBookmark } from "../src/apps/bookmarks/state/bin-store";
+import type { Bin } from "../src/lib/bin";
 
 const DAY = 86_400_000;
 const ago = (days: number) => new Date(Date.now() - days * DAY);
@@ -15,10 +17,11 @@ const item = (name: string, days: number): DeletedBookmark => ({
 function setup(items: DeletedBookmark[]) {
   const bin = {
     folder: "https://pod.example/bookmarks/.trash/",
+    available: true,
     put: vi.fn(async () => {}),
-    list: vi.fn(async () => ({ items, unreadable: 0 })),
+    list: vi.fn<Bin<DeletedBookmark["data"]>["list"]>(async () => ({ items, unreadable: 0 })),
     restore: vi.fn(async (one: DeletedBookmark) => one.original),
-    remove: vi.fn(async (_one: DeletedBookmark) => {}),
+    remove: vi.fn(async (one: DeletedBookmark) => one),
   };
   const store = createBinStore(bin);
   return { bin, store, urls: () => store.getSnapshot().items.map(({ url }) => url) };
@@ -72,6 +75,7 @@ it("deletes many for good, six at a time, and counts those left", async () => {
     await Promise.resolve();
     running--;
     if (one === items[7]) throw new Error("offline");
+    return one;
   });
   expect(await store.purge(items)).toBe(1);
   expect(most).toBe(6);
@@ -109,4 +113,28 @@ it("reads the list again when an item left while it was being read", async () =>
   await loading;
   expect(urls()).toEqual([b.url]);
   expect(store.getSnapshot().unreadable).toBe(2);
+});
+
+it("does not expire bookmarks on a partial listing or when the pod time is unknown", async () => {
+  const old = item("old", 40);
+  const { store, bin, urls } = setup([{ ...old, ageMs: null }]);
+  bin.list.mockResolvedValueOnce({ items: [old], unreadable: 0, incomplete: true });
+  await store.load();
+  expect(store.getSnapshot().incomplete).toBe(true);
+  await store.load();
+  expect(urls()).toEqual([old.url]);
+  expect(bin.remove).not.toHaveBeenCalled();
+  expect(deletedWhen({ ...old, ageMs: null })).toBe("We couldn't check when this was deleted");
+  expect(deletedWhen({ ...old, ageMs: DAY })).toContain("deleted for good in 29 days");
+});
+it("preserves the access refusal even if another member fails for a different reason", async () => {
+  const items = [item("one", 1), item("two", 2)];
+  const { store, bin, urls } = setup(items);
+  await store.load();
+  bin.remove.mockRejectedValueOnce({ status: 403 }).mockRejectedValueOnce(new Error("offline"));
+  await expect(store.purge(items)).rejects.toMatchObject({ status: 403 });
+  expect(urls()).toHaveLength(2);
+  bin.list.mockRejectedValueOnce({ code: "forbidden" });
+  await store.load();
+  expect(store.getSnapshot()).toMatchObject({ status: "forbidden", items: [] });
 });

@@ -1,10 +1,11 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
 import { act, useSyncExternalStore } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DeletedView } from "../../src/apps/journal/components/deleted-view";
-import type { BinSnapshot, DeletedEntry } from "../../src/apps/journal/state/bin-store";
+import type { BinSnapshot, DeletedEntry, Purged } from "../../src/apps/journal/state/bin-store";
 
 const DAY = 24 * 60 * 60 * 1000;
 const now = new Date("2026-12-25T12:00:00Z");
@@ -30,7 +31,7 @@ const bin = {
   },
   load: vi.fn(async () => {}),
   restore: vi.fn(async (entry: DeletedEntry) => drop([entry])),
-  purge: vi.fn(async (items: readonly DeletedEntry[]) => {
+  purge: vi.fn(async (items: readonly DeletedEntry[]): Promise<Purged> => {
     drop(items);
     return { deleted: items.length, failed: 0, photosKept: 0, photosFailed: 0 };
   }),
@@ -114,4 +115,63 @@ it("shows loading, errors and what couldn't be read", async () => {
   expect(host.textContent).toContain("2 entries here couldn't be read. They are kept");
   await click("Try again");
   expect(bin.load).toHaveBeenCalledTimes(3);
+});
+
+it("separates access refusals, missing entries and incomplete listings", async () => {
+  bin.restore.mockRejectedValueOnce({ status: 403 });
+  await click("Restore “two”");
+  expect(status()).toBe("You don't have access.");
+  bin.purge.mockResolvedValueOnce({
+    deleted: 0,
+    failed: 1,
+    denied: true,
+    photosKept: 0,
+    photosFailed: 0,
+  });
+  await click("Delete for good “one”");
+  await click("Delete for good", dialog());
+  expect(status()).toContain("You don't have access.");
+  expect(status()).not.toContain("Check your connection");
+  await focused("Restore “one”");
+  bin.purge.mockResolvedValueOnce({
+    deleted: 0,
+    failed: 0,
+    missing: 1,
+    photosKept: 0,
+    photosFailed: 0,
+  });
+  await click("Delete for good “one”");
+  await click("Delete for good", dialog());
+  expect(status()).toContain("already left Recently deleted");
+  await act(async () => set({ status: "forbidden" }));
+  expect(host.textContent).toContain("You don't have access.");
+  expect(host.textContent).not.toContain("Words of one");
+  await click("Try again");
+  await act(async () => set({ status: "ready", incomplete: true }));
+  expect(host.textContent).toContain("Some entries may be missing");
+  await act(async () => set({ status: "unavailable" }));
+  expect(host.textContent).toContain("deletion is permanent");
+  expect(host.textContent).not.toContain("30 days");
+});
+it("explains a refused 30-day deletion and any photos left behind", async () => {
+  const expiry = { deleted: 0, failed: 1, denied: true, photosKept: 0, photosFailed: 0 };
+  await act(async () => set({ items: [], expiry }));
+  expect(host.querySelector("[role=alert]")?.textContent).toContain("You don't have access.");
+  expect(host.textContent).not.toContain("Nothing here");
+  await click("Try again");
+  expect(bin.load).toHaveBeenCalledTimes(2);
+  await act(async () => set({ expiry: { deleted: 1, failed: 0, photosKept: 1, photosFailed: 0 } }));
+  expect(host.textContent).toContain("1 photo was kept");
+  expect(host.textContent).not.toContain("You don't have access");
+  expect(host.textContent).not.toContain("Try again");
+});
+it("disables destructive actions offline", async () => {
+  await act(async () => root.render(<DeletedView now={now} online={false} />));
+  expect(host.textContent).toContain("Reconnect to restore");
+  await click("Delete for good “one”");
+  await click("Empty bin");
+  await click("Restore “two”");
+  expect(dialog()).toBeNull();
+  expect(bin.restore).not.toHaveBeenCalled();
+  expect(bin.purge).not.toHaveBeenCalled();
 });

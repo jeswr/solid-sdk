@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
@@ -16,7 +17,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { createBin } from "@/lib/bin";
+import { accessDenied, createBin, NO_ACCESS, podTime } from "@/lib/bin";
 import { lendFirstLoad } from "@/lib/lend-first-load";
 import { reloadOnChange } from "@/lib/pod-reloads";
 import { ownerOnlyContainers } from "@/lib/private-container";
@@ -103,6 +104,13 @@ export function JournalProvider({
             bin: createBin({
               storage,
               folder: journal.container,
+              now: () => podTime(session.fetch, journal.container),
+              onCleanupDenied: () => {
+                if (live)
+                  toast.error(
+                    `${NO_ACCESS} Your entry is back. We couldn't remove the copy from Recently deleted.`,
+                  );
+              },
               secure: ownerOnlyContainers(session, "journal").require,
               parse: (url, dataset) => {
                 const data = entryEntity.parse(url, dataset);
@@ -120,11 +128,16 @@ export function JournalProvider({
       });
       const controller: JournalController = new JournalController(
         journal,
-        () => toast.error("Couldn't save your journal. Your words are kept here for retry."),
+        (error) =>
+          toast.error(
+            accessDenied(error)
+              ? NO_ACCESS
+              : "Couldn't save your journal. Your words are kept here for retry.",
+          ),
         bin,
         () =>
           toast.warning(
-            "The entry was deleted for good: your pod can't keep recently deleted ones.",
+            "Your pod has no bin. The entry was deleted for good. Any photos were kept.",
           ),
       );
       removals = controller;
@@ -170,6 +183,7 @@ export function JournalProvider({
       if (live) {
         setError(true);
         if (cause instanceof JournalPrivacyError) setPrivacyMessage(cause.message);
+        if (accessDenied(cause)) setPrivacyMessage(NO_ACCESS);
         if (cause instanceof JournalPrivacyError && cause.canMakePrivate && opening)
           setRepair(opening);
       }
@@ -194,7 +208,12 @@ export function JournalProvider({
               (cause) => {
                 setError(true);
                 if (cause instanceof JournalPrivacyError) setPrivacyMessage(cause.message);
-                toast.error("Couldn't make your journal private. Reconnect and try again.");
+                if (accessDenied(cause)) setPrivacyMessage(NO_ACCESS);
+                toast.error(
+                  accessDenied(cause)
+                    ? NO_ACCESS
+                    : "Couldn't make your journal private. Reconnect and try again.",
+                );
               },
             );
           }

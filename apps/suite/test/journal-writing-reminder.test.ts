@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { importICal } from "../src/apps/calendar/lib/ics";
@@ -38,7 +39,7 @@ describe("the calendar file", () => {
     // A Friday.
     const { text, event } = read("20:00", every, "2026-12-25T09:30:15.250Z");
     expect(event).toEqual({
-      uid: "writing-reminder-1798191015250",
+      uid: "https://suite.example/journal#writing-reminder",
       dtstamp: "2026-12-25T09:30:15Z",
       name: "Write in your journal",
       description: address,
@@ -50,6 +51,20 @@ describe("the calendar file", () => {
       ],
     });
     expect(text.match(/BEGIN:VALARM/g)).toHaveLength(1);
+  });
+
+  it("keeps one calendar series across repeat saves and changes of time and days", () => {
+    const first = read("20:00", every, "2026-12-25T09:30:00Z");
+    const again = read("20:00", every, "2026-12-26T10:00:00Z");
+    const changed = read("07:30", ["TU"], "2027-01-04T09:00:00Z", "Pacific/Auckland");
+    for (const { event, text } of [again, changed]) {
+      expect(event.uid).toBe(first.event.uid);
+      expect(event.dtstamp).not.toBe(first.event.dtstamp);
+      expect(text.match(/BEGIN:VEVENT/g)).toHaveLength(1);
+      expect(text.match(/BEGIN:VALARM/g)).toHaveLength(1);
+    }
+    expect(changed.event.recurrence).toEqual({ frequency: "WEEKLY", byDay: ["TU"] });
+    expect(changed.event.start).toBe("2027-01-05T07:30:00");
   });
 
   it("starts tomorrow once today's time has come", () => {
@@ -233,6 +248,23 @@ describe("the dialog", () => {
     await click(button("Save for my calendar"));
     expect(mocks.save).toHaveBeenCalledOnce();
     await act(() => pending.resolve(true));
+  });
+
+  it("makes a repeat export explicit and doesn't save a second file on Done", async () => {
+    const onClose = vi.fn();
+    const last = { time: "07:30", days: new Set<Weekday>(["MO", "TU"]) };
+    await mount(h(WritingReminder, { onClose, last }));
+    expect(document.querySelector<HTMLInputElement>("#jn-reminder-time")?.value).toBe("07:30");
+    expect(button(nameOf(1)).getAttribute("aria-pressed")).toBe("true");
+    expect(button(nameOf(0)).getAttribute("aria-pressed")).toBe("false");
+    expect(button("Save another copy").closest("[data-form-actions]")).not.toBeNull();
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain("already saved");
+    await click(button(nameOf(0)));
+    expect(button("Save for my calendar")).toBeDefined();
+    await click(button(nameOf(0)));
+    await click(button("Done"));
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(mocks.save).not.toHaveBeenCalled();
   });
 
   it("links to the public address from the phone apps", async () => {

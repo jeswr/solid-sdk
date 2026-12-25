@@ -1,18 +1,40 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
-import { type JournalEntry, type JournalStore, PHOTO_TYPES } from "@jeswr/solid-journal";
+import type { JournalEntry, JournalStore } from "@jeswr/solid-journal";
 import type { StorageClient } from "@jeswr/storage-client";
-import { type Bin, type BinItem, daysLeft, isExpired } from "@/lib/bin";
+import {
+  accessDenied,
+  type Bin,
+  type BinItem,
+  type DeletionTime,
+  daysLeft,
+  isExpired,
+} from "@/lib/bin";
+import {
+  attachment,
+  journalLockName,
+  MAX_RESOURCES,
+  mentions,
+  photoReferences,
+  photoVersion,
+  withJournalChange,
+} from "../lib/photo-references";
 
 export type DeletedEntry = BinItem<JournalEntry>;
 export interface BinSnapshot {
   /** "idle" until Recently deleted is first opened. */
-  status: "idle" | "loading" | "ready" | "error";
+  status: "idle" | "loading" | "ready" | "error" | "forbidden" | "unavailable";
   /** The newest deletion first, without those whose time is up. */
   items: DeletedEntry[];
   unreadable: number;
+  incomplete?: boolean;
+  expiry?: Purged | undefined;
 }
 export interface Purged {
   deleted: number;
+  /** Gone before this action could confirm a delete, e.g. restored in another tab. */
+  missing?: number;
+  denied?: boolean;
   /** Entries still in Recently deleted. */
   failed: number;
   /** Photos left in the pod because something else may still use them. */
@@ -23,7 +45,7 @@ export interface Purged {
 export interface BinStoreOptions {
   /** Opened when first needed, so it never holds up the entries. */
   open: () => Promise<{ bin: Bin<JournalEntry>; storage: StorageClient }>;
-  store: Pick<JournalStore, "container" | "list">;
+  store: Pick<JournalStore, "container" | "list" | "photo">;
   /** Photos of words only this browser has; undefined when that can't be told. */
   inUse: () => ReadonlySet<string> | undefined;
   /** Shows a restored entry. */
@@ -33,8 +55,9 @@ export interface BinStoreOptions {
 const DAY = 24 * 60 * 60 * 1000;
 const days = (count: number) => (count === 1 ? "1 day" : `${count} days`);
 /** "Deleted 3 days ago, deleted for good in 27 days". */
-export function deletedWhen(item: { deletedAt: Date }, now = Date.now()): string {
-  const ago = Math.max(0, Math.floor((now - item.deletedAt.getTime()) / DAY));
+export function deletedWhen(item: DeletionTime, now = Date.now()): string {
+  if (item.ageMs === null) return "We couldn't check when this was deleted";
+  const ago = Math.max(0, Math.floor((item.ageMs ?? now - item.deletedAt.getTime()) / DAY));
   const left = daysLeft(item, now);
   return `Deleted ${ago ? `${days(ago)} ago` : "less than a day ago"}, deleted for good ${
     left ? `in ${days(left)}` : "within a day"
@@ -46,7 +69,7 @@ export function photosLeft({ photosKept, photosFailed }: Purged): string {
   const said: string[] = [];
   if (photosKept)
     said.push(
-      `${photosKept === 1 ? "1 photo was" : `${photosKept} photos were`} kept, because we couldn't check that nothing else in your journal uses ${photosKept === 1 ? "it" : "them"}.`,
+      `${photosKept === 1 ? "1 photo was" : `${photosKept} photos were`} kept because we couldn't check whether ${photosKept === 1 ? "it was" : "they were"} still in use.`,
     );
   if (photosFailed)
     said.push(
@@ -55,7 +78,6 @@ export function photosLeft({ photosKept, photosFailed }: Purged): string {
   return said.join(" ");
 }
 
-const PHOTO_NAME = /\.(?:jpe?g|png|webp|gif)$/i;
 const missing = (error: unknown) =>
   typeof error === "object" && error !== null && "code" in error && error.code === "not-found";
 
@@ -91,7 +113,9 @@ export class BinStore {
     return this.opened;
   }
   private inTurn<T>(work: () => Promise<T>): Promise<T> {
-    const result = this.queue.then(work);
+    const result = this.queue.then(() =>
+      withJournalChange(this.options.store.container, "exclusive", work),
+    );
     this.queue = result.catch(() => {});
     return result;
   }
@@ -108,20 +132,30 @@ export class BinStore {
     let expired: DeletedEntry[] = [];
     try {
       const { bin } = await this.open();
-      const { items, unreadable } = await this.inTurn(() => bin.list());
+      if (bin.available === false) {
+        this.publish({ status: "unavailable", items: [] });
+        return;
+      }
+      const { items, unreadable, incomplete = false } = await this.inTurn(() => bin.list());
       if (reading !== this.reading) return;
-      expired = items.filter((item) => isExpired(item));
+      if (!incomplete && !unreadable) expired = items.filter((item) => isExpired(item));
       this.publish({
         status: "ready",
-        items: items.filter((item) => !isExpired(item)),
+        items: items.filter((item) => !expired.includes(item)),
         unreadable,
+        incomplete,
+        expiry: undefined,
       });
-    } catch {
-      if (reading === this.reading) this.publish({ status: "error" });
+    } catch (error) {
+      if (reading === this.reading)
+        this.publish({ status: accessDenied(error) ? "forbidden" : "error", items: [] });
       return;
     }
     // One that can't be deleted now is tried again the next time.
-    if (expired.length) await this.purge(expired);
+    if (expired.length) {
+      const expiry = await this.purge(expired);
+      if (reading === this.reading) this.publish({ expiry });
+    }
   }
   /** Puts an entry back in the journal. */
   async restore(item: DeletedEntry): Promise<void> {
@@ -135,17 +169,23 @@ export class BinStore {
     const { bin, storage } = await this.open();
     return this.inTurn(async () => {
       const gone: DeletedEntry[] = [];
+      const result: Purged = { deleted: 0, failed: 0, photosKept: 0, photosFailed: 0 };
+      const remaining: string[] = [];
       for (const item of items) {
         try {
-          await bin.remove(item);
-          gone.push(item);
+          const removed = await bin.remove(item);
+          if (removed === "gone") result.missing = (result.missing ?? 0) + 1;
+          else gone.push(removed);
           this.drop(item);
-        } catch {
-          // Still listed, for another try.
+        } catch (error) {
+          if (accessDenied(error)) result.denied = true;
+          result.failed++;
+          remaining.push(...(item.data.images ?? []));
         }
       }
-      const photos = await this.purgePhotos(bin, storage, gone);
-      return { deleted: gone.length, failed: items.length - gone.length, ...photos };
+      result.deleted = gone.length;
+      await this.purgePhotos(bin, storage, gone, remaining, result);
+      return result;
     });
   }
   private drop({ url }: DeletedEntry) {
@@ -155,79 +195,121 @@ export class BinStore {
       this.publish({ items: this.snapshot.items.filter((item) => item.url !== url) });
     }
   }
-  /** A file beside the entries. Anything elsewhere, such as a photo on the web, is not ours. */
-  private inJournal(url: string): boolean {
-    const { container } = this.options.store;
-    if (!URL.canParse(url)) return false;
-    const { href, search, hash } = new URL(url);
-    return (
-      href === url &&
-      !search &&
-      !hash &&
-      !/\/$|\.ttl$/i.test(url) &&
-      url !== container &&
-      new URL(".", url).href === container
-    );
+  /** An entry in the middle of a move must be seen on at least one side. */
+  private async photosUsed(bin: Bin<JournalEntry>, storage: StorageClient, photos: Set<string>) {
+    let skipped = false;
+    const before = await bin.list();
+    const entries = await this.options.store.list({
+      onPrivacySkip: () => {
+        skipped = true;
+      },
+    });
+    const after = await bin.list();
+    if (skipped || before.unreadable || before.incomplete || after.unreadable || after.incomplete)
+      return;
+    const images = [
+      ...entries,
+      ...[...before.items, ...after.items].map(({ data }) => data),
+    ].flatMap(({ images = [] }) => images);
+    for (const url of photos) if (mentions(images, url)) photos.delete(url);
+    if (!photos.size) return;
+    // Use the model's private, size-limited read, not the on-screen photo cache. A HEAD
+    // can succeed when the body or the photo's own access rules cannot be read.
+    for (const url of photos) await this.options.store.photo(url);
+    return photoReferences(storage, this.options.store.container, entries, after.items, photos);
   }
-  /** Every photo that an entry, here or in the journal, uses now; undefined when unsure. */
-  private async photosUsed(
-    bin: Bin<JournalEntry>,
-    storage: StorageClient,
-  ): Promise<Set<string> | undefined> {
-    const { store } = this.options;
-    try {
-      let unread = 0;
-      // Before and after the journal: an entry being moved either way is in one of them.
-      const before = await bin.list();
-      const entries = await store.list({ onPrivacySkip: () => unread++ });
-      const after = await bin.list();
-      if (unread || before.unreadable || after.unreadable) return undefined;
-      const used = new Set(
-        [...entries, ...[...before.items, ...after.items].map(({ data }) => data)].flatMap(
-          ({ images = [] }) => images,
-        ),
-      );
-      // The journal only reads its own kind of file. Another app's may be an entry too.
-      for await (const { url, kind } of storage.listAll(store.container)) {
-        const { pathname } = new URL(url);
-        if (kind !== "container" && !pathname.endsWith(".ttl") && !PHOTO_NAME.test(pathname))
-          return undefined;
-      }
-      return used;
-    } catch {
-      return undefined;
-    }
-  }
+
+  /** Only a confirmed delete of the exact bin version can release any of its own attachments. */
   private async purgePhotos(
     bin: Bin<JournalEntry>,
     storage: StorageClient,
     gone: readonly DeletedEntry[],
-  ): Promise<Pick<Purged, "photosKept" | "photosFailed">> {
-    const photos = new Set(
-      gone.flatMap(({ data: { images = [] } }) => images).filter((url) => this.inJournal(url)),
-    );
-    let photosKept = 0;
-    let photosFailed = 0;
-    if (!photos.size) return { photosKept, photosFailed };
-    // A draft may become an entry while the entries are read, so ask about drafts first too.
-    const drafted = this.options.inUse();
-    const used = drafted && (await this.photosUsed(bin, storage));
-    for (const url of photos) {
-      // Other words show it, so there is nothing to say.
-      if (used?.has(url) || drafted?.has(url)) continue;
-      try {
-        const { etag, contentType } = await storage.head(url, { revalidate: true });
-        // Asked last of all: writing may have started since the entries were read.
-        const drafts = this.options.inUse();
-        if (!used || !drafts) photosKept++;
-        else if (drafts.has(url)) continue;
-        else if (!etag || !PHOTO_TYPES.has(contentType?.split(";")[0]?.trim() ?? ""))
-          photosFailed++;
-        else await storage.delete(url, { ifMatch: etag });
-      } catch (error) {
-        if (!missing(error)) photosFailed++;
+    remaining: string[],
+    result: Purged,
+  ): Promise<void> {
+    const { container } = this.options.store;
+    const times = new Map<string, number>();
+    for (const item of gone) {
+      for (const url of item.data.images ?? []) {
+        if (attachment(container, url) && !mentions(remaining, url))
+          times.set(url, Math.min(times.get(url) ?? Infinity, item.storedAt?.getTime() ?? NaN));
       }
     }
-    return { photosKept, photosFailed };
+    if (!times.size) return;
+    const drafts = this.options.inUse();
+    const photos = new Set(times.keys());
+    const versions = new Map<string, string>();
+    const head = (url: string) => storage.head(url, { revalidate: true });
+    try {
+      // If any part of this batch could not be accounted for, keep every remaining photo.
+      if (
+        !drafts ||
+        photos.size > MAX_RESOURCES ||
+        result.failed ||
+        result.missing ||
+        this.snapshot.unreadable ||
+        this.snapshot.incomplete ||
+        !globalThis.navigator?.locks
+      )
+        return;
+      for (const [url, time] of times) {
+        if (mentions(drafts, url)) {
+          photos.delete(url);
+          continue;
+        }
+        if (!Number.isFinite(time)) return;
+        try {
+          const version = photoVersion(url, time, await head(url));
+          if (!version) {
+            photos.delete(url);
+            result.photosFailed++;
+            return;
+          }
+          versions.set(url, version);
+        } catch (error) {
+          if (!missing(error)) throw error;
+          photos.delete(url);
+          return;
+        }
+      }
+      if (!photos.size) return;
+      const used = await this.photosUsed(bin, storage, photos);
+      if (!used) return;
+      for (const url of used) photos.delete(url);
+      for (const url of photos) {
+        const etag = versions.get(url);
+        if (!etag || photoVersion(url, times.get(url) as number, await head(url)) !== etag) return;
+        // An entry waiting to save in another tab isn't in either listing yet.
+        const { pending } = await navigator.locks.query();
+        if (
+          !pending ||
+          pending.some((lock) => lock.name === journalLockName(container) && lock.mode === "shared")
+        )
+          return;
+        const waiting = this.options.inUse();
+        if (!waiting) return;
+        photos.delete(url);
+        if (mentions(waiting, url)) continue;
+        try {
+          await storage.delete(url, { ifMatch: etag });
+        } catch (error) {
+          // A lost answer is not permission to retry against a new version.
+          if (missing(error)) continue;
+          if (accessDenied(error)) result.denied = true;
+          try {
+            await head(url);
+          } catch (check) {
+            if (missing(check)) continue;
+            if (accessDenied(check)) result.denied = true;
+          }
+          result.photosFailed++;
+          return;
+        }
+      }
+    } catch (error) {
+      if (accessDenied(error)) result.denied = true;
+    } finally {
+      result.photosKept = photos.size;
+    }
   }
 }

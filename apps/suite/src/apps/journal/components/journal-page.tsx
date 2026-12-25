@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
@@ -47,7 +48,7 @@ import { useTopOnChange } from "@/apps/bookmarks/components/use-top-on-change";
 import { type AddressMode, useUrlQuery } from "@/apps/bookmarks/components/use-url-query";
 import { matchExcerpt, searchTerms } from "@/apps/bookmarks/lib/highlight";
 import { UNDO_MS, undoHovered } from "@/apps/bookmarks/state/undo-window";
-import { BIN_DAYS } from "@/lib/bin";
+import { NO_ACCESS } from "@/lib/bin";
 import { dateLocale } from "@/lib/dates";
 import { saveBlob } from "@/lib/native/save-file";
 import { AppFrame, AppHeading } from "@/shell/app-frame";
@@ -83,7 +84,7 @@ import { PrivacyRepair } from "./privacy-repair";
 import { Reader } from "./reader";
 import { StrandedDrafts } from "./stranded-drafts";
 import { downloadMarkdown, UnsavedChanges } from "./unsaved-changes";
-import { WritingReminder } from "./writing-reminder";
+import { type Reminder, WritingReminder } from "./writing-reminder";
 
 const VIEWS = [
   { key: "timeline", label: "Entries", icon: BookOpen },
@@ -154,6 +155,7 @@ export function JournalPage() {
   const [openKey, setOpenKey] = useState<string>();
   const [importOpen, setImportOpen] = useState(false);
   const [reminding, setReminding] = useState(false);
+  const [lastReminder, setLastReminder] = useState<Reminder>();
   /** What is being printed, from the choice until the browser's print window closes. */
   const [printing, setPrinting] = useState<JournalEntry[]>();
   const [exporting, setExporting] = useState(false);
@@ -402,7 +404,7 @@ export function JournalPage() {
     const undo = controller.removeWithUndo(entry, () => toast.dismiss(id), undoHovered);
     toast(`Deleted '${entryHeading(entry)}'`, {
       id,
-      description: `It goes to Recently deleted for ${BIN_DAYS} days.`,
+      description: "If your pod has no bin, deletion is permanent once Undo closes.",
       duration: UNDO_MS,
       action: { label: "Undo", onClick: undo },
     });
@@ -741,23 +743,29 @@ export function JournalPage() {
           </p>
         )}
         {view === "deleted" ? (
-          <DeletedView now={now} />
+          <DeletedView now={now} online={connection === "online"} />
         ) : loading && !entries.length ? (
           <LoadingSkeleton preset="list" label="Loading journal entries" />
         ) : error ? (
           <ErrorState
-            error="unreachable"
+            error={privacyMessage === NO_ACCESS ? "forbidden" : "unreachable"}
             actions={{
               retry: () => {
                 void controller.load();
               },
             }}
           >
-            <p>
-              We couldn't refresh your journal. Reconnect and try again. Export is paused until all
-              entries are available.
-            </p>
-            {privacyMessage && <p>{privacyMessage}</p>}
+            {privacyMessage === NO_ACCESS ? (
+              <Button variant="outline" onClick={() => void controller.load()}>
+                Try again
+              </Button>
+            ) : (
+              <p>
+                We couldn't refresh your journal. Reconnect and try again. Export is paused until
+                all entries are available.
+              </p>
+            )}
+            {privacyMessage && privacyMessage !== NO_ACCESS && <p>{privacyMessage}</p>}
             {needsPrivacy && (
               <PrivacyRepair
                 makePrivate={() => {
@@ -898,7 +906,13 @@ export function JournalPage() {
           returnFocus={() => focusReturn.current?.focus()}
         />
       ))}
-      {reminding && <WritingReminder onClose={() => setReminding(false)} />}
+      {reminding && (
+        <WritingReminder
+          onClose={() => setReminding(false)}
+          last={lastReminder}
+          onSaved={setLastReminder}
+        />
+      )}
       {importOpen && <ImportDialog onClose={() => setImportOpen(false)} />}
       {printing && (
         <PrintView

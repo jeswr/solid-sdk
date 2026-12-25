@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
@@ -213,6 +214,8 @@ it("deletes at once with Undo", async () => {
     expect.any(Function),
   );
   expect(toast).toHaveBeenLastCalledWith("Deleted 'A good day'", expect.anything());
+  expect(toast.mock.lastCall?.[1].description).toContain("deletion is permanent");
+  expect(toast.mock.lastCall?.[1].description).not.toContain("30 days");
   toast.mock.lastCall?.[1].action.onClick();
   expect(undo).toHaveBeenCalledOnce();
   vi.mocked(state.controller.removeWithUndo).mock.lastCall?.[1]();
