@@ -268,6 +268,9 @@ interface SessionCache {
   identity: string;
   people: ReturnType<typeof createPeopleNameResolver>;
   snapshot?: PermissionsSnapshot;
+  /** How often access was changed here, and how often it had been when the snapshot was read. */
+  writes: number;
+  readAfter: number;
   /**
    * Who had the whole pod checked. Later checks go as far, so that nothing found drops out. One that
    * the page started by itself does so only while the connection does not ask for little data.
@@ -294,6 +297,12 @@ interface UndoEntry {
   /** Pod-relative item names by ACL document, to say which parts an Undo restored. */
   items: Record<string, string[]>;
 }
+/**
+ * The snapshot, unless access was changed here since it was read: then it no longer says who has it.
+ * While that change is saving, the page is marked as busy and may show it.
+ */
+const usable = (cache: SessionCache): PermissionsSnapshot | undefined =>
+  cache.writing || cache.readAfter === cache.writes ? cache.snapshot : undefined;
 const CHANGED_ELSEWHERE = "This access was changed elsewhere, so it can't be restored here";
 const ANOTHER_WRITE = "Another change is saving. Try again in a moment.";
 function undoEntry(plan: RevokePlan, changes: RevokePlan, storage: string): UndoEntry {
@@ -365,6 +374,8 @@ export function usePermissions() {
     cache = {
       identity,
       people: createPeopleNameResolver(session),
+      writes: 0,
+      readAfter: 0,
       clients: {},
       names: {},
       undos: new Map(),
@@ -374,15 +385,10 @@ export function usePermissions() {
     caches.set(session.fetch, cache);
   }
   const sessionCache = cache;
-  const [state, dispatch] = useReducer(
-    permissionsReducer,
-    sessionCache.snapshot
-      ? permissionsReducer(initialPermissionsState, {
-          type: "loaded",
-          snapshot: sessionCache.snapshot,
-        })
-      : initialPermissionsState,
-  );
+  const [state, dispatch] = useReducer(permissionsReducer, initialPermissionsState, (initial) => {
+    const snapshot = usable(sessionCache);
+    return snapshot ? permissionsReducer(initial, { type: "loaded", snapshot }) : initial;
+  });
   const [online, setOnline] = useState(true);
   const [checking, setChecking] = useState(false);
   const { grantExpiry, grantPurpose, storage: discovered, storageId } = useHomeCaps(session);
@@ -413,10 +419,11 @@ export function usePermissions() {
   /** After a change elsewhere. A long check goes on, and one more follows it, after a pause. */
   const refreshSoon = useRef((_ms: number) => {});
   const refresh = useCallback(async () => {
-    if (sessionCache.writing || (!navigator.onLine && sessionCache.snapshot)) return;
+    if (sessionCache.writing || (!navigator.onLine && usable(sessionCache))) return;
     // Whatever was waiting to be checked is part of this.
     clearTimeout(timer.current);
     const seq = ++generation.current;
+    const { writes } = sessionCache;
     walk.current?.abort();
     walk.current = new AbortController();
     const { signal } = walk.current;
@@ -427,6 +434,12 @@ export function usePermissions() {
     const run = { seq, changed: false };
     running.current = whole ? run : undefined;
     setChecking(true);
+    const showEarlier = () => {
+      const earlier = usable(sessionCache);
+      if (!earlier) return false;
+      dispatch({ type: "loaded", snapshot: earlier });
+      return true;
+    };
     try {
       // Existing discovery supplies registrations; the permissions model owns all aggregation.
       let locations: Awaited<ReturnType<typeof readTypeIndexes>>["locations"] = [];
@@ -481,6 +494,15 @@ export function usePermissions() {
         }
       }
       if (!mounted.current || seq !== generation.current) return;
+      // The connection went during the check. What an earlier one found says more than the rest of
+      // this one, and "nothing shared" would be a guess. The page checks again once it is back.
+      if (!navigator.onLine && snapshot.failures.length) {
+        if (showEarlier()) return;
+        if (!snapshot.rows.length) {
+          dispatch({ type: "error" });
+          return;
+        }
+      }
       if (!snapshot.rows.length && snapshot.failures.some((f) => f.url === session.storageUrl)) {
         dispatch({ type: "error" });
         return;
@@ -492,6 +514,7 @@ export function usePermissions() {
         });
       const current: PermissionsSnapshot = { ...snapshot, rows: named(snapshot.rows) };
       sessionCache.snapshot = current;
+      sessionCache.readAfter = writes;
       dispatch({ type: "loaded", snapshot: current });
       // Paint fallback names immediately and apply each foreign name as it settles:
       // one slow profile or Client ID Document never holds back the others.
@@ -515,7 +538,8 @@ export function usePermissions() {
           void sessionCache.people(row.id).then((name) => apply(row.key, name));
       }
     } catch {
-      if (mounted.current && seq === generation.current) dispatch({ type: "error" });
+      if (!mounted.current || seq !== generation.current) return;
+      if (navigator.onLine || !showEarlier()) dispatch({ type: "error" });
     } finally {
       if (mounted.current && walk.current?.signal === signal) {
         setChecking(false);
@@ -552,7 +576,8 @@ export function usePermissions() {
     mounted.current = true;
     stateOwner.current = sessionCache;
     dispatch({ type: "reset" });
-    if (sessionCache.snapshot) dispatch({ type: "loaded", snapshot: sessionCache.snapshot });
+    const known = usable(sessionCache);
+    if (known) dispatch({ type: "loaded", snapshot: known });
     // A write from an earlier mount may still be saving; it refreshes this page when done.
     if (sessionCache.writing) dispatch({ type: "undo-start" });
     const settled = () => {
@@ -599,6 +624,7 @@ export function usePermissions() {
   const acquire = useCallback(() => {
     const lock = {};
     sessionCache.writing = lock;
+    sessionCache.writes++;
     for (const listener of sessionCache.busy) listener();
     return lock;
   }, [sessionCache]);
