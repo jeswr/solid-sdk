@@ -46,7 +46,9 @@ export function Marks({ score: { got, of, questions } }: { score: Score }) {
       <ol className="fm-marks">
         {questions.map((marked) => (
           <li key={marked.field.key}>
-            <p className="fm-label">{marked.field.label ?? "Question"}</p>
+            <p dir="auto" className="fm-label">
+              {marked.field.label ?? "Question"}
+            </p>
             <Mark marked={marked} />
           </li>
         ))}

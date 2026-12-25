@@ -165,6 +165,9 @@
 .sht-more-tools .sht-tool-arrow {
   rotate: -90deg;
 }
+[dir="rtl"] .sht-more-tools .sht-tool-arrow {
+  rotate: 90deg;
+}
 .sht-more-tools .sht-font-size {
   padding-inline-start: 36px;
 }

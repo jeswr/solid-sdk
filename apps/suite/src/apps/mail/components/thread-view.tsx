@@ -143,15 +143,19 @@ function MessageCard({
         </span>
         <span className="mail-message-person">
           <span className="mail-message-line">
-            <strong>{sender.name}</strong>
+            <strong dir="auto">{sender.name}</strong>
             {visible && !mine && sender.address && (
               <span className="mail-sender-address mail-muted">{`<${sender.address}>`}</span>
             )}
           </span>
           <span className="mail-message-line mail-message-to mail-muted">
-            {visible
-              ? addressees(message)
-              : (said.trim() || message.text).replace(/\s+/g, " ").trim().slice(0, 140)}
+            {visible ? (
+              addressees(message)
+            ) : (
+              <span dir="auto">
+                {(said.trim() || message.text).replace(/\s+/g, " ").trim().slice(0, 140)}
+              </span>
+            )}
           </span>
         </span>
         {message.undated ? (
@@ -179,14 +183,14 @@ function MessageCard({
             />
           ) : (
             <>
-              <div className="mail-message-text">
+              <div className="mail-message-text" dir="auto">
                 <MailText text={said.trimEnd()} />
               </div>
               {message.quoted.hasQuotedHistory && (
                 // A message that is nothing but history, such as a bare forward, shows it.
                 <details className="mail-quotes" open={!said.trim()}>
                   <summary>Show quoted text</summary>
-                  <blockquote>
+                  <blockquote dir="auto">
                     <MailText
                       text={message.quoted.segments
                         .filter((s) => !["body", "signature"].includes(s.kind))
@@ -479,7 +483,7 @@ export function ThreadView({
                 />
               )}
               <AppHeading level={headingLevel} tabIndex={-1}>
-                {thread.subject}
+                <span dir="auto">{thread.subject}</span>
               </AppHeading>
               <div className="mail-chips">
                 {labels.map((iri) => {

@@ -127,7 +127,7 @@
   background: var(--surface-2);
 }
 .media-count {
-  margin-left: auto;
+  margin-inline-start: auto;
   font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
 }
@@ -311,7 +311,7 @@
 }
 .media-strip > li {
   scroll-snap-align: start;
-  scroll-margin-left: var(--space-2);
+  scroll-margin-inline-start: var(--space-2);
 }
 .media-grid {
   display: grid;
@@ -617,7 +617,7 @@
   font-variant-numeric: tabular-nums;
 }
 .media-item-rating .media-star-input {
-  margin-left: -5px;
+  margin-inline-start: -5px;
 }
 .media-private {
   padding: var(--space-3);
@@ -694,7 +694,7 @@
   padding-top: var(--space-4);
 }
 .media-delete {
-  margin-left: auto;
+  margin-inline-start: auto;
   color: var(--destructive);
 }
 
@@ -719,7 +719,8 @@
 /* What was just said stays in reach beside an open form instead of over its buttons. */
 @media (min-width: 1200px) {
   body:has(.media-dialog) [data-sonner-toaster][data-x-position="center"] {
-    left: var(--space-6);
+    /* Clears the centred `left` whichever way the page reads. */
+    inset-inline: var(--space-6) auto;
     transform: none;
   }
 }
@@ -1696,10 +1697,10 @@
 .media-table-scroll :is(th, td) {
   padding: var(--space-1) var(--space-2);
   border-bottom: 1px solid var(--border);
-  text-align: right;
+  text-align: end;
 }
 .media-table-scroll th:first-child {
-  text-align: left;
+  text-align: start;
 }
 .media-year-picture svg {
   display: block;
@@ -1799,8 +1800,9 @@
     grid-auto-flow: column;
     grid-auto-columns: min(88%, 340px);
     gap: var(--space-3);
-    margin: 0 calc(-1 * var(--space-4)) 0 0;
-    padding-right: var(--space-4);
+    margin-block: 0;
+    margin-inline: 0 calc(-1 * var(--space-4));
+    padding-inline-end: var(--space-4);
     overflow-x: auto;
     scroll-snap-type: x mandatory;
     scrollbar-width: none;
@@ -1838,7 +1840,7 @@
   .media-page .media-strip {
     grid-auto-columns: calc((100% - 2 * var(--space-3)) / 3.2);
     gap: var(--space-3);
-    margin-right: calc(-1 * var(--space-4));
+    margin-inline-end: calc(-1 * var(--space-4));
     scrollbar-width: none;
   }
   .media-grid {
@@ -1850,7 +1852,7 @@
     width: 100%;
   }
   .media-shelf-view > button:last-child {
-    margin-left: auto;
+    margin-inline-start: auto;
   }
   .media-shelf-view :is(button) {
     min-height: 44px;

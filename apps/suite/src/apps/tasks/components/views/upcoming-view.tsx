@@ -130,10 +130,10 @@ export function UpcomingView() {
         <nav className="tsk-week" aria-label="Upcoming week">
           <div className="tsk-week-controls">
             <IconButton label="Previous week" variant="ghost" onClick={() => shift(-1)}>
-              <ChevronLeft size={18} aria-hidden="true" />
+              <ChevronLeft className="suite-rtl-mirror" size={18} aria-hidden="true" />
             </IconButton>
             <IconButton label="Next week" variant="ghost" onClick={() => shift(1)}>
-              <ChevronRight size={18} aria-hidden="true" />
+              <ChevronRight className="suite-rtl-mirror" size={18} aria-hidden="true" />
             </IconButton>
             <span>
               {shortDayLabel(start)} – {shortDayLabel(dateFromDayKey(range.to))}

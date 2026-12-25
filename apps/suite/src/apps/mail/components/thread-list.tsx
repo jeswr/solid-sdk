@@ -590,9 +590,13 @@ export function ThreadList({
                   href={href(row)}
                   onClick={(event) => open(row, event)}
                 >
-                  <span className="mail-row-subject">{row.subject}</span>
+                  <span dir="auto" className="mail-row-subject">
+                    {row.subject}
+                  </span>
                   <span className="mail-row-dash">{" — "}</span>
-                  <span className="mail-row-snippet">{row.snippet}</span>
+                  <span dir="auto" className="mail-row-snippet">
+                    {row.snippet}
+                  </span>
                 </Link>
               </td>
               <td className="mail-row-meta">

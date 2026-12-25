@@ -186,7 +186,7 @@ export function MessageArticle({
           {!own && !direct && !grouped && (
             <div className="chat-message-name">
               <PersonMenu webId={message.author ?? ""} name={name} direct={direct}>
-                <strong>{name}</strong>
+                <strong dir="auto">{name}</strong>
               </PersonMenu>
             </div>
           )}
@@ -426,7 +426,7 @@ export function MessageArticle({
       {/* Comes into view from the side as the message is pulled across. */}
       {reply && !readOnly && (
         <span className="chat-swipe-mark" aria-hidden="true">
-          <Reply size={18} />
+          <Reply className="suite-rtl-mirror" size={18} />
         </span>
       )}
       {dialog === "forward" && (

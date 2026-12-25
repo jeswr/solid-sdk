@@ -546,6 +546,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
         </div>
         <NotesAvailability trashed={trashed} />
         <textarea
+          dir="auto"
           ref={titleInput}
           rows={1}
           className="notes-title-input"

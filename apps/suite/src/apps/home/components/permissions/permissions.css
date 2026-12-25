@@ -290,7 +290,7 @@ div.hm-permission-notice {
     flex-wrap: wrap;
   }
   .hm-permission-card .su-permission-header > button {
-    margin-left: auto;
+    margin-inline-start: auto;
   }
 }
 .hm-signing-keys h2 {

@@ -746,6 +746,7 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
           )}
           <Label htmlFor={ids.subject}>Subject</Label>
           <Input
+            dir="auto"
             id={ids.subject}
             readOnly={busy}
             value={fields.subject}
@@ -753,6 +754,7 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
           />
           <Label htmlFor={ids.text}>Message</Label>
           <Textarea
+            dir="auto"
             ref={box}
             id={ids.text}
             readOnly={busy}

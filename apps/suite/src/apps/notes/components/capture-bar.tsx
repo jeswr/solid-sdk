@@ -609,6 +609,7 @@ export function CaptureBar({ label }: { label?: string }) {
       {!expanded ? (
         <div className="notes-capture-collapsed">
           <Input
+            dir="auto"
             disabled={busy}
             ref={opening}
             aria-label="Take a note"
@@ -658,6 +659,7 @@ export function CaptureBar({ label }: { label?: string }) {
         <>
           {error && <p role="alert">{error}</p>}
           <Input
+            dir="auto"
             disabled={busy}
             className="notes-title-input"
             aria-label="Note title"
@@ -674,6 +676,7 @@ export function CaptureBar({ label }: { label?: string }) {
             <CaptureList items={items} onChange={setItems} disabled={busy} />
           ) : (
             <textarea
+              dir="auto"
               ref={textInput}
               rows={2}
               disabled={busy}
@@ -710,6 +713,7 @@ export function CaptureBar({ label }: { label?: string }) {
                     fetchImpl={image.picture ? readKept : session.fetch}
                   />
                   <Input
+                    dir="auto"
                     disabled={busy}
                     aria-label={`Description of image ${index + 1}`}
                     placeholder="Describe this image"

@@ -211,7 +211,7 @@ export function CategoriesScreen() {
               }
             >
               {collapsed.has(node.id) ? (
-                <ChevronRight aria-hidden="true" size={16} />
+                <ChevronRight className="suite-rtl-mirror" aria-hidden="true" size={16} />
               ) : (
                 <ChevronDown aria-hidden="true" size={16} />
               )}

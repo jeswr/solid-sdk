@@ -65,7 +65,9 @@ function Thumbnail({ url, store }: { url: string; store: Pick<DocsStore, "read">
       data-state={lines ? "ready" : "loading"}
     >
       {lines?.map((line, index) => (
-        <p key={`${index.toString()}-${line}`}>{line}</p>
+        <p dir="auto" key={`${index.toString()}-${line}`}>
+          {line}
+        </p>
       ))}
     </div>
   );
@@ -98,7 +100,7 @@ export function DocumentGrid({
                 size={20}
                 decorative
               />
-              <span>{entry.title || "Untitled document"}</span>
+              <span dir="auto">{entry.title || "Untitled document"}</span>
               {starred.includes(entry.url) && <Star size={14} aria-label="Starred" />}
             </span>
           </Link>

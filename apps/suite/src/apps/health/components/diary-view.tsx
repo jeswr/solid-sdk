@@ -260,7 +260,7 @@ export function DiaryView() {
       <div className="hlt-week">
         <section className="hlt-week-nav" aria-label="Diary date range">
           <Button variant="ghost" size="sm" aria-label="Previous week" onClick={() => setOffset(1)}>
-            <ChevronLeft size={20} aria-hidden="true" />
+            <ChevronLeft className="suite-rtl-mirror" size={20} aria-hidden="true" />
           </Button>
           <p role="status">{spanLabel(start, last, clock)}</p>
           <Button
@@ -270,7 +270,7 @@ export function DiaryView() {
             disabled={latestWeek}
             onClick={() => setOffset(-1)}
           >
-            <ChevronRight size={20} aria-hidden="true" />
+            <ChevronRight className="suite-rtl-mirror" size={20} aria-hidden="true" />
           </Button>
         </section>
         <Link

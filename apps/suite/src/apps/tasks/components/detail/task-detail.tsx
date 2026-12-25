@@ -167,7 +167,7 @@ export function TaskDetail({
         <Button variant="ghost" onClick={onClose}>
           Close
         </Button>
-        <h2>{view.title}</h2>
+        <h2 dir="auto">{view.title}</h2>
         <p>You can view this tracker but not edit it</p>
         <DescriptionText text={view.description ?? ""} />
         <p>Due: {view.due?.toLocaleString(readerLocale()) ?? "None"}</p>
@@ -193,7 +193,9 @@ export function TaskDetail({
           Back
         </Button>
         {issue ? (
-          <span className="tsk-detail-breadcrumb">{view.projectTitle}</span>
+          <span dir="auto" className="tsk-detail-breadcrumb">
+            {view.projectTitle}
+          </span>
         ) : (
           <Popover open={moveOpen} onOpenChange={setMoveOpen}>
             <PopoverTrigger asChild>
@@ -295,6 +297,7 @@ export function TaskDetail({
           />
         </label>
         <Textarea
+          dir="auto"
           ref={titleField}
           className="tsk-detail-title"
           aria-label="Task title"
@@ -313,7 +316,7 @@ export function TaskDetail({
       {view.parentId && (
         <p className="tsk-detail-muted">
           Part of{" "}
-          <TaskLink href={href(parent?.url ?? (view.parentId.split("#")[0] as string))}>
+          <TaskLink dir="auto" href={href(parent?.url ?? (view.parentId.split("#")[0] as string))}>
             {parent?.title ?? "parent task"}
           </TaskLink>
         </p>
@@ -408,7 +411,9 @@ export function TaskDetail({
                     }}
                   />
                 </label>
-                <TaskLink href={href(child.url)}>{child.title}</TaskLink>{" "}
+                <TaskLink dir="auto" href={href(child.url)}>
+                  {child.title}
+                </TaskLink>{" "}
                 {(child.due || child.allDay) && (
                   <span
                     className="tsk-due"

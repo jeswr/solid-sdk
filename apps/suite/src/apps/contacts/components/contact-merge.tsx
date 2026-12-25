@@ -247,7 +247,7 @@ export function MergeReview({
             <label className="con-dup-option" key={person.url} htmlFor={`${uid}-p-${index}`}>
               <RadioGroupItem id={`${uid}-p-${index}`} value={contactId(person)} />
               <span className="con-person-text">
-                <span>{person.data.name}</span>
+                <span dir="auto">{person.data.name}</span>
                 <Summary person={person} />
               </span>
             </label>
@@ -266,11 +266,15 @@ export function MergeReview({
               <dt>{term}</dt>
               <dd>
                 {values.length === 1 ? (
-                  <span className="con-dup-value">{values[0]}</span>
+                  <span dir="auto" className="con-dup-value">
+                    {values[0]}
+                  </span>
                 ) : (
                   <ul>
                     {values.map((value) => (
-                      <li key={value}>{value}</li>
+                      <li dir="auto" key={value}>
+                        {value}
+                      </li>
                     ))}
                   </ul>
                 )}

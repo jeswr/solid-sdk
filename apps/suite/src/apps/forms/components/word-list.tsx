@@ -57,6 +57,7 @@ export function WordList({
           <li key={at}>
             {sign}
             <Input
+              dir="auto"
               data-word
               aria-label={`${name} ${at + 1}`}
               readOnly={fixed}

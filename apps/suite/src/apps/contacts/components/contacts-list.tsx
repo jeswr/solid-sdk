@@ -312,7 +312,7 @@ export function ContactsList({
           </span>
           <ContactAvatar contact={c} />
           <span className="con-person-text">
-            <span className="con-name">
+            <span dir="auto" className="con-name">
               {high(c, "displayName", c.displayName ?? c.emails?.[0] ?? "Unnamed contact")}
             </span>
             {reason(c) ?? (

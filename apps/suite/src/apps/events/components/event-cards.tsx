@@ -47,7 +47,7 @@ function Card({
       </div>
       <div className="ev-card-text">
         <h2>
-          <Link href={href} data-event={id}>
+          <Link dir="auto" href={href} data-event={id}>
             {name}
           </Link>
         </h2>
@@ -142,7 +142,7 @@ export function InvitedCard({
       {known ? (
         <>
           <p>{period(known, now, false)}</p>
-          {known.location && <p>{known.location}</p>}
+          {known.location && <p dir="auto">{known.location}</p>}
           <p>From {hostOf(row.url)}</p>
         </>
       ) : (

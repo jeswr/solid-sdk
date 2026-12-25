@@ -187,7 +187,7 @@ const ProjectRow = memo(function ProjectRow({
             onClick={() => dispatch({ type: "collapseProject", url: project.url })}
           >
             {collapsed ? (
-              <ChevronRight size={14} aria-hidden="true" />
+              <ChevronRight className="suite-rtl-mirror" size={14} aria-hidden="true" />
             ) : (
               <ChevronDown size={14} aria-hidden="true" />
             )}
@@ -212,7 +212,7 @@ const ProjectRow = memo(function ProjectRow({
         </div>
       ) : (
         <Link href={href} aria-current={path === href ? "page" : undefined}>
-          <span>{name}</span>
+          <span dir="auto">{name}</span>
           {count > 0 && (
             <span
               role="img"
@@ -619,7 +619,7 @@ export function TasksSidebar() {
             {preferences.sidebar.labelsOpen ? (
               <ChevronDown size={14} aria-hidden="true" />
             ) : (
-              <ChevronRight size={14} aria-hidden="true" />
+              <ChevronRight className="suite-rtl-mirror" size={14} aria-hidden="true" />
             )}
             Labels
           </button>
@@ -675,7 +675,7 @@ export function TasksSidebar() {
         {preferences.sidebar.projectsOpen ? (
           <ChevronDown size={14} aria-hidden="true" />
         ) : (
-          <ChevronRight size={14} aria-hidden="true" />
+          <ChevronRight className="suite-rtl-mirror" size={14} aria-hidden="true" />
         )}
         Projects
       </button>
@@ -793,6 +793,7 @@ export function TasksSidebar() {
             }}
           >
             <Input
+              dir="auto"
               ref={field}
               aria-label="New project name"
               placeholder="Project name"

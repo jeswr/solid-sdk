@@ -514,7 +514,7 @@
   border: 0;
   background: transparent;
   color: inherit;
-  text-align: left;
+  text-align: start;
   padding: 14px 16px 12px;
   min-height: 0;
   cursor: pointer;
@@ -568,7 +568,7 @@
 }
 .notes-more-items {
   font-size: 12px;
-  padding-left: 24px;
+  padding-inline-start: 24px;
   opacity: 0.8;
 }
 /*
@@ -704,8 +704,8 @@ body:has(.notes-workspace) [data-slot="tooltip-content"] {
 }
 .notes-workspace[data-view="list"] .notes-section-heading {
   max-width: 600px;
-  margin-left: auto;
-  margin-right: auto;
+  margin-inline-start: auto;
+  margin-inline-end: auto;
 }
 .notes-popover {
   width: min(340px, calc(100vw - 24px));
@@ -802,7 +802,7 @@ body:has(.notes-workspace) [data-slot="tooltip-content"] {
 }
 .notes-keep-review ul {
   margin: 0;
-  padding-left: 20px;
+  padding-inline-start: 20px;
   color: var(--muted-foreground);
 }
 .notes-keep-skipped {
@@ -824,7 +824,7 @@ body:has(.notes-workspace) [data-slot="tooltip-content"] {
   max-height: 40vh;
   overflow-y: auto;
   margin: 0;
-  padding-left: 20px;
+  padding-inline-start: 20px;
   overflow-wrap: anywhere;
 }
 .notes-confirm-actions {
@@ -975,6 +975,10 @@ body:has(.notes-workspace) [data-slot="tooltip-content"] {
 .notes-editor .tiptap:focus-visible {
   outline: none;
 }
+/* Each paragraph reads in the direction of its own words. An alignment the writer chose stays. */
+.notes-editor :is(p, h1, h2, h3, h4, h5, h6, li) {
+  unicode-bidi: plaintext;
+}
 .notes-editor p {
   margin: 0 0 10px;
 }
@@ -992,15 +996,15 @@ body:has(.notes-workspace) [data-slot="tooltip-content"] {
 }
 .notes-editor ul {
   list-style: disc;
-  padding-left: 24px;
+  padding-inline-start: 24px;
 }
 .notes-editor ol {
   list-style: decimal;
-  padding-left: 24px;
+  padding-inline-start: 24px;
 }
 .notes-editor ul[data-type="taskList"] {
   list-style: none;
-  padding-left: 0;
+  padding-inline-start: 0;
 }
 .notes-editor ul[data-type="taskList"] > li {
   display: flex;
@@ -1020,7 +1024,7 @@ body:has(.notes-workspace) [data-slot="tooltip-content"] {
 }
 .notes-editor .is-editor-empty:first-child::before {
   content: attr(data-placeholder);
-  float: left;
+  float: inline-start;
   height: 0;
   pointer-events: none;
   opacity: 0.7;
@@ -1044,7 +1048,7 @@ body:has(.notes-workspace) [data-slot="tooltip-content"] {
   margin: 0 0 10px;
 }
 .notes-conflict button {
-  margin-right: 8px;
+  margin-inline-end: 8px;
 }
 /* A touch screen has no hover to reveal these: the open note and a selection offer them all. */
 @media (hover: none), (pointer: coarse) {
@@ -1345,7 +1349,7 @@ body:has(.notes-workspace) [data-slot="tooltip-content"] {
 }
 .notes-device-status ul {
   margin: 8px 0;
-  padding-left: 16px;
+  padding-inline-start: 16px;
 }
 .notes-elsewhere li {
   display: flex;
@@ -1440,7 +1444,8 @@ body:has(.notes-workspace) [data-slot="tooltip-content"] {
   gap: 4px 8px;
   position: relative;
   /* The close button's column, so that it stays in the corner however the rest wraps. */
-  padding: 6px 48px 6px 0;
+  padding-block: 6px;
+  padding-inline: 0 48px;
   font-size: 13px;
 }
 .notes-find .docs-find-bar input[data-slot] {
@@ -1451,7 +1456,7 @@ body:has(.notes-workspace) [data-slot="tooltip-content"] {
 .notes-find .docs-find-bar > button:last-child {
   position: absolute;
   top: 6px;
-  right: 0;
+  inset-inline-end: 0;
 }
 .notes-find .docs-find-note {
   flex-basis: 100%;
@@ -1484,7 +1489,8 @@ body:has(.notes-workspace) [data-slot="tooltip-content"] {
   gap: 8px;
   min-height: 32px;
   margin: 0 0 8px;
-  padding: 0 8px 0 2px;
+  padding-block: 0;
+  padding-inline: 2px 8px;
   border: 0;
   border-radius: 6px;
   background: transparent;
@@ -1499,6 +1505,9 @@ body:has(.notes-workspace) [data-slot="tooltip-content"] {
   border: solid currentColor;
   border-width: 0 2px 2px 0;
   transform: rotate(-45deg);
+}
+[dir="rtl"] .notes-ticked-toggle:not([aria-expanded="true"])::before {
+  transform: rotate(135deg);
 }
 .notes-ticked-toggle[aria-expanded="true"]::before {
   transform: rotate(45deg);
@@ -1565,7 +1574,8 @@ body:has(.notes-workspace) [data-slot="tooltip-content"] {
   .notes-editor ul[data-type="taskList"] > li > label::after {
     content: "";
     position: absolute;
-    inset: -11px -12px -11px -16px;
+    inset-block: -11px;
+    inset-inline: -16px -12px;
   }
   .notes-task-handle {
     inset-inline: auto 0;

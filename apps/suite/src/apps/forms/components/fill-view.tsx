@@ -61,7 +61,7 @@ export function FillView() {
 function Over({ form }: { form: FormModel }) {
   return (
     <section className="fm-stack fm-card">
-      <h1>{form.label ?? "Untitled form"}</h1>
+      <h1 dir="auto">{form.label ?? "Untitled form"}</h1>
       <p role="status">
         This form took answers until {formatDay(form.closes as string)}. Ask whoever sent it if you
         still want to answer.

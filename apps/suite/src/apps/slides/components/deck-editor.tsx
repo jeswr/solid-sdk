@@ -927,7 +927,7 @@ export function DeckEditor({
       context={
         <div className="sld-name" data-undo-scope="native">
           <IconButton label="All presentations" variant="ghost" size="icon-sm" onClick={onBack}>
-            <ArrowLeft aria-hidden="true" size={20} />
+            <ArrowLeft className="suite-rtl-mirror" aria-hidden="true" size={20} />
           </IconButton>
           <Input
             ref={name}

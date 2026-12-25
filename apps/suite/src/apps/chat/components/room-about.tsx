@@ -74,6 +74,7 @@ function AboutForm({
     >
       <Label htmlFor={`${id}-name`}>Room name</Label>
       <Input
+        dir="auto"
         ref={field}
         id={`${id}-name`}
         value={name}
@@ -83,6 +84,7 @@ function AboutForm({
       />
       <Label htmlFor={`${id}-about`}>Description (optional)</Label>
       <Textarea
+        dir="auto"
         id={`${id}-about`}
         rows={3}
         value={description}

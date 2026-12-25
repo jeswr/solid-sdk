@@ -137,7 +137,8 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 6px 6px 12px;
+  padding-block: 6px;
+  padding-inline: 12px 6px;
   border-radius: 8px;
   border: 1px solid var(--border);
   background: var(--surface-2);
@@ -840,7 +841,7 @@
     display: block;
     position: absolute;
     top: 0;
-    left: 12px;
+    inset-inline-start: 12px;
     z-index: 3;
     height: 36px;
     padding: 8px;
@@ -1079,13 +1080,13 @@
   font-size: 14px;
 }
 .con-import-table caption {
-  text-align: left;
+  text-align: start;
   margin-bottom: 8px;
 }
 .con-import-table th,
 .con-import-table td {
   padding: 12px;
-  text-align: left;
+  text-align: start;
   vertical-align: top;
   border-bottom: 1px solid var(--border);
   overflow-wrap: anywhere;
@@ -1296,7 +1297,7 @@
 }
 .con-dup-warning {
   border: 1px solid var(--warning);
-  border-left-width: 4px;
+  border-inline-start-width: 4px;
   border-radius: 8px;
   padding: 12px 16px;
   font-size: 14px;
@@ -1308,7 +1309,7 @@
   margin: 0;
 }
 .con-dup-warning ul {
-  padding-left: 20px;
+  padding-inline-start: 20px;
 }
 .con-dup-warning-title {
   font-weight: 600;
@@ -1357,7 +1358,7 @@
   font-size: 13px;
 }
 .con-trash-empty-action {
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 .con-trash-intro {
   margin: 0 0 4px;
@@ -1540,7 +1541,8 @@
     font-size: 11pt;
   }
   .con-print :is(th, td) {
-    padding: 2mm 4mm 2mm 0;
+    padding-block: 2mm;
+    padding-inline: 0 4mm;
     border-bottom: 1px solid silver;
     text-align: start;
     vertical-align: top;
