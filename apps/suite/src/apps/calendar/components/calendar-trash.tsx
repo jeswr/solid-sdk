@@ -216,7 +216,10 @@ export function CalendarTrash() {
         </div>
       )}
       {renderAsync({
-        loading: state.status === "loading" && <LoadingSkeleton label="Loading Trash" />,
+        // Each event says which calendar it was in, and goes back there.
+        loading: (state.status === "loading" || calendars.status === "loading") && (
+          <LoadingSkeleton label="Loading Trash" />
+        ),
         error: state.status === "error" && (
           <CalendarLoadError error={state.error} retry={() => void load()} />
         ),
