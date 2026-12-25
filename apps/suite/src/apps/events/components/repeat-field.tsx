@@ -1,10 +1,11 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 "use client";
 import { MAX_REPEATS } from "@jeswr/solid-events";
 import { Input } from "@jeswr/suite-ui";
 import { useEffect, useId, useRef } from "react";
 import { deviceZone, type RepeatChoice, type RepeatFields, USUAL } from "../lib/forms";
-import { describeRepeat } from "../lib/repeat-text";
+import { clockName, describeRepeat } from "../lib/repeat-text";
 
 /** How often an event repeats, and when it stops. A mistake is said under what it is about. */
 export function RepeatField({
@@ -166,9 +167,7 @@ export function RepeatField({
         </div>
       )}
       {repeats && timeZone !== deviceZone() && (
-        <p className="ev-repeat-note">
-          Its dates follow the clock in {timeZone.replace(/^.*\//, "").replaceAll("_", " ")}.
-        </p>
+        <p className="ev-repeat-note">Its dates follow the clock in {clockName(timeZone)}.</p>
       )}
     </>
   );

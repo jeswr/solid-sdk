@@ -1,9 +1,20 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 import { type Invitation, type Repeat, repeatOf } from "@jeswr/solid-events";
 import { dateLocale } from "@/lib/dates";
 import { count } from "./format";
 
 const ORDINALS = ["first", "second", "third", "fourth"];
+
+/** The place named by the event's zone. An IANA name such as Etc/GMT+8 means GMT-8. */
+export function clockName(timeZone: string): string {
+  if (!/^Etc\/GMT[+-]/i.test(timeZone)) return timeZone.replace(/^.*\//, "").replaceAll("_", " ");
+  return new Intl.DateTimeFormat("en-GB", { timeZone, timeZoneName: "shortOffset" })
+    .formatToParts()
+    .filter(({ type }) => type === "timeZoneName")
+    .map(({ value }) => value)
+    .join("");
+}
 
 /** "the second Tuesday", as `start` is in its month. */
 export function monthlyWeekday(start: Date, timeZone?: string, locale = dateLocale()): string {

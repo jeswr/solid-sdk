@@ -164,6 +164,17 @@ it("shows the coming date and how the event repeats", async () => {
   expect(view.host.querySelector(".ev-repeats")).toBeNull();
   expect(view.host.textContent).toContain("Ended");
 });
+it("explains why the local date is Thursday when the series repeats on Fridays in Tokyo", async () => {
+  const abroad = { ...event, timeZone: "Asia/Tokyo" };
+  const view = await mount(h(EventHeader, { event: abroad }));
+  expect(view.host.querySelector("time")?.textContent).toContain("Thursday 7 January");
+  expect(view.host.textContent).toContain("Every week on Friday");
+  expect(view.host.textContent).toContain(
+    "The schedule follows Tokyo time. Dates are shown in your time zone.",
+  );
+  await view.render(h(EventHeader, { event }));
+  expect(view.host.textContent).not.toContain("Dates are shown in your time zone");
+});
 it("warns when a date moved by the clocks will be missing from Calendar", async () => {
   const early = {
     ...event,

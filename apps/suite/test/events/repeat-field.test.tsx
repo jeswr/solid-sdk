@@ -149,6 +149,14 @@ it("ends on a day, and says under the fields what is wrong", async () => {
   const until = new Date(2027, 0, 10, 23, 59, 59).toISOString().replace(/[-:]|\.\d+/g, "");
   expect((await save())?.repeats).toBe(`FREQ=DAILY;UNTIL=${until}`);
 });
+it.each([
+  ["Etc/GMT+8", "GMT-8"],
+  ["Etc/GMT-9", "GMT+9"],
+])("shows the clock offset, not the reversed IANA sign in %s", async (timeZone, offset) => {
+  const { save } = await open({ ...stored, repeats: "FREQ=WEEKLY", timeZone });
+  expect(document.body.textContent).toContain(`Its dates follow the clock in ${offset}.`);
+  expect(await save()).toMatchObject({ timeZone });
+});
 it("keeps an event's own rule, time zone and days left out, until it stops repeating", async () => {
   const zone = HERE === "Asia/Tokyo" ? "America/New_York" : "Asia/Tokyo";
   // Up to an hour in the middle of a day, as another app may write it.

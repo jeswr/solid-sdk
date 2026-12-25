@@ -17,8 +17,9 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { AppHeading } from "@/shell/app-frame";
 import { calendarSkips } from "../lib/calendar";
 import { period } from "../lib/format";
+import { deviceZone } from "../lib/forms";
 import { mapHref } from "../lib/links";
-import { repeatText } from "../lib/repeat-text";
+import { clockName, repeatText } from "../lib/repeat-text";
 
 /** What an event's state is called, or undefined for one that is simply on. One that repeats has
  * ended once all its dates are over. */
@@ -100,6 +101,12 @@ export function EventHeader({
                   {repeats ?? "Only the first date is shown and added to Calendar."}
                   {repeats && !own && ". Pick a date to see it and reply."}
                 </span>
+                {repeats && event.timeZone && event.timeZone !== deviceZone() && (
+                  <span className="ev-repeats">
+                    The schedule follows {clockName(event.timeZone)} time. Dates are shown in your
+                    time zone.
+                  </span>
+                )}
                 {calendarSkips(event, picked) && (
                   <span className="ev-repeats">
                     The clocks jump forward. Calendar skips this date
