@@ -110,6 +110,10 @@ beforeEach(() => {
   env.left = [];
   env.width = 1280;
   env.listeners.clear();
+  // Next.js keeps its own location in step with these.
+  const go = (_state: unknown, _title: string, href?: string | URL | null) => env.push(`${href}`);
+  vi.spyOn(window.history, "pushState").mockImplementation(go);
+  vi.spyOn(window.history, "replaceState").mockImplementation(go);
   localStorage.clear();
   vi.clearAllMocks();
   const media = (query: string) => ({

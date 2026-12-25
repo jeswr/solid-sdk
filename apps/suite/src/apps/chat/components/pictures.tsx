@@ -288,7 +288,7 @@ export function PictureViewer({
             </Button>
           )}
           {/* A question about one picture goes away with it, and is never about the next. */}
-          <Fragment key={item.url}>{actions?.(item)}</Fragment>
+          <Fragment key={`actions ${item.url}`}>{actions?.(item)}</Fragment>
         </div>
         <DialogDescription className="sr-only">
           {item.video ? "Video" : "Image"} shared in this chat
