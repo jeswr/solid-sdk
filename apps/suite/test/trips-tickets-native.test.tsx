@@ -15,8 +15,10 @@ const tickets = {
   owns: () => true,
   open: async () => new Blob(["%PDF-1.7"], { type: "application/pdf" }),
 };
-vi.mock("../src/apps/trips/state/trips-context", () => ({ useTrips: () => ({ tickets }) }));
+const context = { tickets };
+vi.mock("../src/apps/trips/state/trips-context", () => ({ useTrips: () => context }));
 beforeEach(() => {
+  context.tickets = tickets;
   vi.stubEnv("NEXT_PUBLIC_SUITE_TARGET", "native");
   vi.stubGlobal("Blob", NodeBlob);
   vi.stubGlobal(
@@ -38,7 +40,7 @@ afterEach(() => {
 });
 async function start() {
   const { TicketButton } = await import("../src/apps/trips/components/tickets");
-  const { unmount } = render(
+  const ticket = () => (
     <TicketButton
       item={{
         kind: "FlightReservation",
@@ -46,12 +48,17 @@ async function start() {
         title: "Lisbon",
         tickets: [{ name: "Seat", url: "ticket" }],
       }}
-    />,
+    />
   );
+  const { unmount, rerender } = render(ticket());
   fireEvent.click(screen.getByRole("button", { name: "Ticket for Lisbon" }));
   const open = await screen.findByRole("button", { name: "Open PDF" });
   fireEvent.click(open);
-  return { open, unmount };
+  const switchSource = () => {
+    context.tickets = { ...tickets };
+    rerender(ticket());
+  };
+  return { open, unmount, switchSource };
 }
 it("offers a PDF to the phone viewer without putting private bytes at a web address", async () => {
   await start();
@@ -86,4 +93,20 @@ it("allows one handoff at a time and offers another try after a viewer error", a
   fireEvent.click(open);
   await vi.waitFor(() => expect(filesPlugin.pdfOpen).toHaveBeenCalledTimes(2));
   expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("announces a ready PDF when Trips switches to the offline copy during a transfer", async () => {
+  const gate = Promise.withResolvers<void>();
+  filesPlugin.pdfChunk.mockReturnValueOnce(gate.promise);
+  const { switchSource, open } = await start();
+  await vi.waitFor(() => expect(filesPlugin.pdfChunk).toHaveBeenCalledOnce());
+  expect(open.getAttribute("aria-busy")).toBe("true");
+  switchSource();
+  await act(async () => gate.resolve());
+  expect(filesPlugin.pdfOpen).not.toHaveBeenCalled();
+  const retry = await screen.findByRole("button", { name: "Open PDF" });
+  expect(retry.getAttribute("aria-busy")).toBe("false");
+  expect(retry.hasAttribute("aria-disabled")).toBe(false);
+  fireEvent.click(retry);
+  await vi.waitFor(() => expect(filesPlugin.pdfOpen).toHaveBeenCalledOnce());
 });

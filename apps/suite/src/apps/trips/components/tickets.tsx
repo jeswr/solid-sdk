@@ -177,6 +177,9 @@ function TicketDialog({ ticket, close }: { ticket: TicketFile; close: () => void
     let url: string | undefined;
     let active = true;
     setShown(undefined);
+    // A switch to or from the offline copy cancelled the previous handoff.
+    setOpening(false);
+    setRefused(false);
     if (account.current !== epoch) return;
     tickets?.open(ticket).then(
       (file) => {
