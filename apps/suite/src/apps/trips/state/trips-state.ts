@@ -786,38 +786,37 @@ export function createTripsState(
         detail: "It is back in your trips. Open it to share it again.",
       });
   }
-  /** Those of `readers` who can't be shown to open any trip that has this booking. */
-  const unlisted = (readers: Readers, item: Reservation, trips: readonly Trip[]) =>
-    trips
-      .filter((trip) => trip.reservations.includes(item.id))
-      .reduce(
-        (rest, trip) => without(rest, viewing(store.readers(trip.id) ?? NOBODY)),
+  /** A trip can gain or lose a booking or a reader on another device. Only a current link
+   * and a current grant can justify keeping access through that trip. */
+  async function checkBookingAccess(items: readonly Reservation[]) {
+    const { trips } = await store.bookingLinks();
+    const on = (item: Reservation) => trips.get(item.id) ?? [];
+    await store.look(items.flatMap((item) => [item.id, ...on(item)]));
+    return (readers: Readers, item: Reservation) =>
+      on(item).reduce(
+        (rest, url) => without(rest, viewing(store.readers(url) ?? NOBODY)),
         // Nobody edits a booking, so an editor of a trip is one more who can view it.
         viewing(readers),
       );
+  }
   /**
    * Bookings that have left a trip are closed to the people who could open them there, except
    * those who can open another trip that has them.
    */
-  async function closeTo(
-    from: string,
-    items: readonly Reservation[],
-    trips: readonly Trip[],
-    deletion?: Deletion,
-  ) {
+  async function closeTo(from: string, items: readonly Reservation[], deletion?: Deletion) {
     if (!access) return;
     const left = store.readers(from);
     const owned = items.filter((item) => store.owns(item));
     if (!owned.length || (left && !isShared(left))) return;
     // What was read before can be old, so nothing is taken for closed on the strength of it.
-    await store.look(owned.map(({ id }) => id));
+    const unlisted = await checkBookingAccess(owned);
     let failed = 0;
     let unsure = false;
     for (const item of owned) {
       const before = store.readers(item.id);
       // Where it isn't known who could open the trip, anyone who can open only this may be one.
       const from = left ?? before;
-      const gone = from && unlisted(from, item, trips);
+      const gone = from && unlisted(from, item);
       const open = (now: Readers) => !gone || isShared(both(now, gone));
       if (gone && (!isShared(gone) || (before && !open(before)))) continue;
       if (left && gone)
@@ -991,7 +990,7 @@ export function createTripsState(
         const kept = same.flatMap(({ id }) =>
           snapshot.reservations.filter((item) => item.id === actual(id) && !removed.includes(item)),
         );
-        await closeTo(saved.id, kept, trips, deletion);
+        await closeTo(saved.id, kept, deletion);
         return {
           ...snapshot,
           trips,
@@ -1158,7 +1157,7 @@ export function createTripsState(
           const left = snapshot.reservations.filter(
             (item) => trip.reservations.includes(item.id) && !removed.includes(item),
           );
-          await closeTo(trip.id, left, trips, deletion);
+          await closeTo(trip.id, left, deletion);
           return {
             ...snapshot,
             trips,
@@ -1226,7 +1225,6 @@ export function createTripsState(
             await closeTo(
               source.id,
               snapshot.reservations.filter((item) => equivalent(item.id)),
-              trips,
             );
             return { ...snapshot, trips };
           } catch (error) {
@@ -1303,11 +1301,11 @@ export function createTripsState(
       const failure =
         "Couldn't close every booking. Look at the sharing of trips/reservations in Drive.";
       changeAccess(tripId, bookingIds, failure, async (_trip, items, access) => {
-        await store.look([...confirmed.trips.map(({ id }) => id), ...items.map(({ id }) => id)]);
+        const unlisted = await checkBookingAccess(items);
         for (const item of items) {
           const readers = store.readers(item.id);
           if (!readers) throw new Error("Not known who can open it");
-          const gone = unlisted(readers, item, confirmed.trips);
+          const gone = unlisted(readers, item);
           if (isShared(gone)) await access.take(documentOf(item.id), gone);
         }
       });

@@ -644,17 +644,41 @@ it("leaves a replacement at the trip address private and unchanged on undo", asy
   expect(kit.failure).toHaveBeenCalled();
 });
 
-it("does not keep a booking shared on the strength of another trip with unknown readers", async () => {
+it.each([
+  "unknown readers",
+  "revoked reader",
+  "removed link",
+])("does not keep a booking shared on the strength of an old copy of another trip (%s)", async (change) => {
   const kit = await shared();
   const item = kit.at("Casa Azul");
   const other = await kit.make("York", []);
   kit.state.link(other, [item]);
   await kit.settle();
-  const readers = kit.store.readers;
-  vi.spyOn(kit.store, "readers").mockImplementation((id) =>
-    id === other ? undefined : readers(id),
-  );
+  await kit.allow(other, ANNA, "editor");
+  await kit.state.lookAgain(other);
+  expect(kit.store.readers(other)?.editors).toEqual([ANNA]);
+  if (change === "unknown readers") {
+    kit.wire.refuse = (method, url) =>
+      method === "GET" && url === documentOf(other) + ".acl"
+        ? new Response(null, { status: 403 })
+        : undefined;
+  } else if (change === "revoked reader") await kit.allow(other, ANNA, null);
+  else await kit.store.saveTrip({ ...kit.trip(other), reservations: [] });
   kit.state.removeBooking(item.id, kit.id);
   await kit.settle();
   expect(await kit.who(item.id)).toEqual([]);
+  expect(kit.failure).not.toHaveBeenCalled();
+});
+
+it("keeps a booking open when a reader's second trip gained it on another device", async () => {
+  const kit = await shared();
+  const item = kit.at("Casa Azul");
+  const other = await kit.make("York", []);
+  await kit.allow(other, ANNA, "editor");
+  await kit.state.lookAgain(other);
+  await kit.store.saveTrip({ ...kit.trip(other), reservations: [item.id] });
+  kit.state.removeBooking(item.id, kit.id);
+  await kit.settle();
+  expect(await kit.who(item.id)).toEqual([ANNA]);
+  expect(kit.failure).not.toHaveBeenCalled();
 });

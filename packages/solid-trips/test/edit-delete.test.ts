@@ -199,7 +199,11 @@ describe("bookings in use", () => {
   it("reads the trips again, so it sees what another tab put there", async () => {
     const { store } = await fixture();
     const [one, two] = [await store.addReservation(input), await store.addReservation(input)];
-    await store.saveTrip({ ...trip, reservations: [one.id] });
+    const first = await store.saveTrip({ ...trip, reservations: [one.id] });
+    expect(await store.bookingLinks()).toEqual({
+      trips: new Map([[one.id, [first.id.split("#")[0]]]]),
+      complete: true,
+    });
     expect(await store.bookingsInUse()).toEqual({ ids: new Set([one.id]), complete: true });
     await store.saveTrip({ ...trip, id: "pending:two", reservations: [two.id] });
     expect((await store.bookingsInUse()).ids).toEqual(new Set([one.id, two.id]));

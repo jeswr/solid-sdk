@@ -1109,6 +1109,7 @@ export function createTripsStore(ports: StorePorts) {
     deleteReservation,
     deleteTrip,
     bookingsInUse,
+    bookingLinks: links,
     sharedElsewhere,
     prepareBookingShare,
     owns,

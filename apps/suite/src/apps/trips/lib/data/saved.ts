@@ -122,6 +122,7 @@ export function savedStore(storageUrl: string): TripsStore {
     deleteReservation: refuse,
     deleteTrip: refuse,
     bookingsInUse: refuse,
+    bookingLinks: refuse,
     sharedElsewhere: refuse,
     prepareBookingShare: refuse,
     retryRegistration: refuse,

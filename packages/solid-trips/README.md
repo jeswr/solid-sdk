@@ -168,7 +168,10 @@ a group, an app or all signed-in people. It also refuses rules it cannot verify.
 shows its owner; undefined means that isn't known. Every write reads the rules again first. When
 someone can read the document who couldn't before, it throws a `TripsPrivacyError` with reason
 `"readers"` and writes nothing, and `readers(id)` then includes them, so the owner sees them before
-the next try. `store.look(ids)` looks again after access was changed. This package never changes the
+the next try. `store.look(ids)` looks again after access was changed. `store.bookingLinks()` reads
+the trips again and maps each booking ID to the trip documents that name it. Before keeping
+someone's access through another trip, recheck that trip's rules too. An incomplete list can
+confirm a link, but cannot establish that a booking is unused. This package never changes the
 access of a document that exists. `sharedElsewhere(trip)` lists the bookings off a trip that someone
 else can read, so that closing the trip to a person can close those too.
 
