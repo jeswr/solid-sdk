@@ -80,6 +80,7 @@ async function fixture({
   otherSigner = false,
   payment = false,
   withPersonApproval = false,
+  autonomousUse = true,
   intentParameters = {} as JsonObject,
   onInvoke = undefined as OperationHandler["onInvoke"] | undefined,
   gates = (_f: Controls): Partial<Gates> | Promise<Partial<Gates>> => ({}),
@@ -140,7 +141,7 @@ async function fixture({
     mandateOf(
       "catalogue-release",
       [
-        permit("use", operation.id, [purpose], [sender.party]),
+        ...(autonomousUse ? [permit("use", operation.id, [purpose], [sender.party])] : []),
         permit("distribute", operation.id, [purpose], [sender.party]),
         ...(payment
           ? [
@@ -583,8 +584,10 @@ const own = { task: sharedTaskId, purpose: otherPurpose, sourceSubject: sender.p
 async function sharedTask(
   gates: Partial<Gates> = {},
   onInvoke?: NonNullable<OperationHandler["onInvoke"]>,
+  options: { withPersonApproval?: boolean; autonomousUse?: boolean } = {},
 ) {
   const f = await fixture({
+    ...options,
     prose: true,
     onInvoke,
     gates: () => ({ taskId: sharedTaskId, ...gates }),
@@ -637,6 +640,47 @@ it.each([
   const f = await sharedTask({}, () => ({ type, reason: "not-authorised" }));
   expect((await f.deliver(1, purpose)).admitted).not.toBe(true);
   expect(f.scopes()).toEqual([own]);
+});
+
+it.each([
+  "approve",
+  "deny",
+] as const)("adds the relay scope of a message whose answer the principal had to decide on %s", async (decision) => {
+  const f = await sharedTask(
+    {},
+    (ctx) => ({
+      type: "deliver",
+      output: {},
+      intent: {
+        action: "use",
+        operation: operation.id,
+        target: operation.id,
+        recipient: ctx.peer.party,
+        conversation: ctx.conversation.id,
+        purpose,
+        parameters: {},
+      },
+    }),
+    { withPersonApproval: true, autonomousUse: false },
+  );
+  const held = await f.deliver(1, purpose);
+  expect(held).toMatchObject({ disposition: "pending-approval" });
+  expect(f.scopes()).toEqual([own]);
+  const runtime = await f.restart();
+  const result = await runtime.submitApproval(
+    await f.cast.approval(
+      principal.name,
+      required(held.pendingApproval).actionDigest,
+      required(held.conversation),
+      decision,
+    ),
+  );
+  expect(result).toMatchObject({ disposition: "accepted", outbound: [{}] });
+  expect(f.scopes()).toEqual(
+    decision === "approve"
+      ? [own, { task: sharedTaskId, purpose, sourceSubject: sender.party, origin: "peer" }]
+      : [own],
+  );
 });
 
 it("bounds the relay scopes peers can add and keeps the principal's own", () => {

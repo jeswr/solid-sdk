@@ -566,6 +566,12 @@ export interface GateContext {
       | {
           readonly ok: false;
           readonly reason: "sender-key-mismatch" | "lookup-failed" | "unknown-key" | "expired";
+          /**
+           * The directory positively withdraws this key: a signed suspension, withdrawal or
+           * revocation, or the principal's own block. Never set for a missing entry or a lookup
+           * that failed. Replies already bound to the key then stop.
+           */
+          readonly revoked?: true;
         }
       | undefined
     >;

@@ -33,6 +33,7 @@ export interface FederationSubjectKey extends PublicKeyRecord {
   readonly validFrom?: string;
   readonly validUntil?: string;
 }
+const withdrawn = ({ status }: FederationAnswer) => status !== undefined && status !== "authorized";
 export async function verifyFederationChain(
   evidence: readonly EvidenceItem[],
   policy: FederationPolicy,
@@ -108,6 +109,10 @@ export async function verifyFederationChain(
         issuer = sub;
       }
       path.push(sub);
+      // The register's signed word about the party stands whichever key was asked for and
+      // whatever the party states about itself.
+      if (i === statements.length - 2 && sub === policy.subject && answers.some(withdrawn))
+        return { ok: false, reason: "status-withdrawn", path, answers };
       if (last) {
         if (
           admitted.keys.length !== keys.length ||
@@ -134,8 +139,7 @@ export async function verifyFederationChain(
       }
       keys = admitted.keys;
     }
-    if (answers.some(({ status }) => status !== undefined && status !== "authorized"))
-      return { ok: false, reason: "status-withdrawn", path, answers };
+    if (answers.some(withdrawn)) return { ok: false, reason: "status-withdrawn", path, answers };
     if (
       !purposes.every((p) => [policy.purpose].flat().every((purpose) => p.includes(purpose))) ||
       !claims.every((c) => policy.claimTypes.every((t) => c.includes(t)))
@@ -214,16 +218,15 @@ export class PresentedFederationResolver extends TrustResolver {
       checkedAt: at,
     };
   }
+  /** The chain was verified for stated purposes only: another, or none stated, is outside it. */
+  private covers(purpose: string | undefined): boolean {
+    return purpose !== undefined && [this.policy.purpose].flat().includes(purpose);
+  }
   // CORE-K-3: the principal's own-list block prevails over a verified presented chain.
   override resolveSource(input: Parameters<TrustResolver["resolveSource"]>[0]): Resolution {
     if (input.source !== this.policy.subject) return super.resolveSource(input);
     const question = "Is the presented lender authoritative for this statement?";
-    // The chain was verified for stated purposes only, so a use for another, or for none stated,
-    // is outside it.
-    const covered =
-      this.policy.claimTypes.includes(input.claimType) &&
-      input.purpose !== undefined &&
-      [this.policy.purpose].flat().includes(input.purpose);
+    const covered = this.policy.claimTypes.includes(input.claimType) && this.covers(input.purpose);
     return (
       this.blockedBy(input.source, question, input.at) ?? this.result(question, input.at, covered)
     );
@@ -232,6 +235,9 @@ export class PresentedFederationResolver extends TrustResolver {
     if (input.party !== this.policy.subject || input.registeredRole)
       return super.resolveRecipient(input);
     const question = "Does the presented lender’s federation policy cover this application?";
-    return this.blockedBy(input.party, question, input.at) ?? this.result(question, input.at, true);
+    return (
+      this.blockedBy(input.party, question, input.at) ??
+      this.result(question, input.at, this.covers(input.purpose))
+    );
   }
 }

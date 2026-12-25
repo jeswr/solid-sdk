@@ -249,6 +249,8 @@ export type IntegrityResult =
       readonly kid?: string;
       readonly rateRefused?: true;
       readonly unverified?: true;
+      /** The kid that key discovery positively withdrew. */
+      readonly revokedKid?: string;
       readonly configurationFloorMismatch?: true;
       readonly unsupportedSender?: VerifiedSender;
     };
@@ -741,6 +743,7 @@ export class InboundGate {
             ok: false,
             reason: webId.reason,
             detail: discoveryFailure(webId.reason),
+            ...(webId.revoked ? { revokedKid: this.senderHint(wire).kid } : {}),
             extra: { binding: meta.binding ?? "unknown", digest: rawDigest },
           };
         fetched = webId?.key;
@@ -826,6 +829,7 @@ export class InboundGate {
             ok: false,
             reason: webId.reason,
             detail: discoveryFailure(webId.reason),
+            ...(webId.revoked ? { revokedKid: this.senderHint(wire).kid } : {}),
             extra: { binding: meta.binding ?? "unknown", digest: rawDigest },
           };
         fetched = webId?.key;
@@ -3168,18 +3172,38 @@ export class InboundGate {
     c: Claim,
     subject: Iri | undefined,
     need: { purpose?: Iri; taskId?: string; contentTask?: string },
-    origin?: "peer",
   ): ContentAdmissionScope[] {
     const scopes = this.priorContentScopes(c);
+    const scope = this.contentScope(c, subject, need);
+    return scope ? addContentScope(scopes, scope) : scopes;
+  }
+
+  private contentScope(
+    c: Claim,
+    subject: Iri | undefined,
+    need: { purpose?: Iri; taskId?: string; contentTask?: string },
+  ): ContentAdmissionScope | undefined {
     const task = this.deps.gate.taskId ?? need.taskId ?? need.contentTask;
-    if (!task) return scopes;
-    const scope: ContentAdmissionScope = {
+    if (!task) return undefined;
+    return {
       task,
       ...(need.purpose ? { purpose: need.purpose } : {}),
       ...(!c.subject && subject ? { sourceSubject: subject } : {}),
-      ...(origin ? { origin } : {}),
     };
-    return addContentScope(scopes, scope);
+  }
+
+  /** The relay scopes a peer's message adds once it is admitted, for the runtime to record. */
+  peerContent(
+    claims: readonly Claim[],
+    subject: Iri | undefined,
+    need: { purpose?: Iri; taskId?: string },
+  ): PeerContent[] {
+    return claims.flatMap((c) => {
+      const scope = this.contentScope(c, subject, need);
+      if (typeof c.contentDigest !== "string" || !scope) return [];
+      const digest = digestOf(c);
+      return [{ id: c.id ?? digest, digest, scope: { ...scope, origin: "peer" as const } }];
+    });
   }
 
   private priorContentScopes(c: Claim): ContentAdmissionScope[] {
@@ -3188,16 +3212,11 @@ export class InboundGate {
   }
 
   /** Record the relay scope of a content statement whose peer message was admitted. */
-  admitPeerContent(
-    c: Claim,
-    subject: Iri | undefined,
-    need: { purpose?: Iri; taskId?: string },
-  ): void {
+  admitPeerContent({ id, digest, scope }: PeerContent): void {
     const { memory } = this.deps;
-    const digest = digestOf(c);
-    const fact = memory.facts.get(c.id ?? digest);
-    if (typeof c.contentDigest !== "string" || fact?.digest !== digest) return;
-    const contentAdmission = { scopes: this.contentScopes(c, subject, need, "peer") };
+    const fact = memory.facts.get(id);
+    if (fact?.digest !== digest) return;
+    const contentAdmission = { scopes: addContentScope(contentScopesOf(fact), scope) };
     const admitted = { ...fact, contentAdmission };
     const certified = this.certifiedAt.get(fact);
     if (certified) this.certifiedAt.set(admitted, certified);
@@ -3642,6 +3661,13 @@ export class InboundGate {
   }
 }
 
+/** The relay scope one content statement gains when its peer message is admitted. */
+export interface PeerContent {
+  readonly id: Iri;
+  readonly digest: string;
+  readonly scope: ContentAdmissionScope;
+}
+
 /** One message's passage through the inbound gate. */
 export class Admission {
   /** The principal approved this message against the verified party's unknown floor. */
@@ -3654,18 +3680,14 @@ export class Admission {
   private sourceFailure?: { reason: ReasonCode; detail: string };
   private claimsAdmitted = true;
   private admittedClaims: Claim[] = [];
-  private peerContent?: () => void;
+  /**
+   * The relay scopes this message's content adds. The runtime records them once the message's
+   * handler has accepted it: passing the gate is not enough.
+   */
+  peerContent: readonly PeerContent[] = [];
   private readonly unusableEvidence = new Set<string>();
   private useAt?: string;
   private readonly pointers = new Map<string, AccessPointer>();
-
-  /**
-   * Record the relay scopes of this message's content. The runtime calls it once the message's
-   * handler has accepted it: passing the gate is not enough.
-   */
-  recordPeerContent(): void {
-    this.peerContent?.();
-  }
 
   get admittedPointers(): readonly AccessPointer[] {
     return this.outcome === "admit" ? [...this.pointers.values()] : [];
@@ -4617,10 +4639,7 @@ export class Admission {
     if (noAuthorityCheck && (!msg.from.onBehalfOf || msg.from.onBehalfOf === this.signedBy?.party))
       this.rememberConfiguration(msg);
     this.outcome = "admit";
-    this.peerContent = () => {
-      for (const claim of this.admittedClaims)
-        this.gate.admitPeerContent(claim, msg.from.onBehalfOf, need);
-    };
+    this.peerContent = this.gate.peerContent(this.admittedClaims, msg.from.onBehalfOf, need);
     this.gate.decisionEvent(
       "admit",
       this.claimsAdmitted

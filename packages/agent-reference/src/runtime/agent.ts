@@ -173,6 +173,7 @@ import {
   INBOUND_RATE_REFUSAL,
   InboundGate,
   type IntegrityResult,
+  type PeerContent,
 } from "../gates/inbound.js";
 import {
   declaredPurpose,
@@ -2308,7 +2309,7 @@ export class AgentRuntime {
       // entry was withdrawn). A forged hint naming someone else's kid must not evict them.
       const cached = kid ? this.recentSenders.get(kid) : undefined;
       if (kid && cached && (await gate.provesSender(wire, cached))) this.recentSenders.delete(kid);
-      await this.forgetDiscoveredSender(kid, (key) => gate.provesSender(wire, key));
+      if (checked.revokedKid) await this.forgetDiscoveredSender(gate, wire, checked.revokedKid);
       if (!this.chargeShared("unattributed")) return INBOUND_RATE_REFUSAL;
     }
     if (failure) this.record(failure);
@@ -4006,25 +4007,37 @@ export class AgentRuntime {
 
   /**
    * Keep the discovered key that verified this message, so a reply here can be bound to it. A
-   * directory that states no end for the key vouches for it only while the message is open.
+   * directory that states no end for the key vouches for it only while a message it verified
+   * here is open, so a later message never shortens the time an earlier one gave.
    */
   private rememberDiscoveredSender(message: AnyMessage, key: PinnedKey): void {
     const id = JSON.stringify([message.conversation, key.subject]);
+    const prior = this.discoveredSenders.get(id);
+    const open =
+      prior?.kid === key.kid && instantBefore(message.expiresAt, prior.validUntil)
+        ? prior.validUntil
+        : message.expiresAt;
     this.discoveredSenders.delete(id);
-    this.discoveredSenders.set(id, { ...key, validUntil: key.validUntil ?? message.expiresAt });
+    this.discoveredSenders.set(id, { ...key, validUntil: key.validUntil ?? open });
     if (this.discoveredSenders.size > MAX_SENDER_BUCKETS) {
       const oldest = this.discoveredSenders.keys().next().value;
       if (oldest !== undefined) this.discoveredSenders.delete(oldest);
     }
   }
 
-  /** Bind no more replies to a key that its holder used and discovery no longer vouches for. */
+  /**
+   * Bind no more replies to a key its directory withdrew. The holder must have written to this
+   * agent with it, so nobody else can end a binding with a forged or forwarded message.
+   */
   private async forgetDiscoveredSender(
-    kid: string | undefined,
-    proves: (key: PinnedKey) => Promise<boolean>,
+    gate: InboundGate,
+    wire: unknown,
+    kid: string,
   ): Promise<void> {
     const bound = [...this.discoveredSenders].filter(([, key]) => key.kid === kid);
-    if (!bound[0] || !(await proves(bound[0][1]))) return;
+    if (!bound[0] || !(await gate.provesSender(wire, bound[0][1]))) return;
+    const message = (await inspectMessagePacket(wire)) ?? peekWire(wire);
+    if (message?.to?.actor !== this.identity.actor) return;
     for (const [id] of bound) this.discoveredSenders.delete(id);
   }
 
@@ -7368,8 +7381,10 @@ export class AgentRuntime {
         !(error instanceof MessageReleaseError) ||
         (error.result.reason !== "stopped-by-principal" &&
           error.result.reason !== "budget-exceeded")
-      )
+      ) {
+        if (admission.admitted) this.holdWithRelease(admission.peerContent, error);
         throw error;
+      }
       outbound = {
         disposition: admission.admitted ? "accepted" : error.result.disposition,
         reason: error.result.reason,
@@ -7389,7 +7404,9 @@ export class AgentRuntime {
       (outbound.reason === undefined ||
         outbound.reason === "stopped-by-principal" ||
         outbound.reason === "budget-exceeded");
-    if (admitted) admission.recordPeerContent();
+    if (admitted) this.recordPeerContent(admission.peerContent);
+    else if (outbound.pending && admission.admitted)
+      this.holdPeerContent(admission.peerContent, outbound.pending.actionDigest);
     if (admitted && rememberCredentials && record)
       this.state.recordMessages[msg.id] = { ...record, credentialsAdmitted: true };
     const conv = this.state.conversations[msg.conversation];
@@ -7438,6 +7455,33 @@ export class AgentRuntime {
       ...(outbound.detail ? { detail: outbound.detail } : {}),
       ...(outbound.pending ? { pendingApproval: outbound.pending } : {}),
     });
+  }
+
+  private recordPeerContent(content: readonly PeerContent[]): void {
+    for (const entry of content) this.inbound.admitPeerContent(entry);
+  }
+
+  private holdWithRelease(content: readonly PeerContent[], error: unknown): void {
+    if (error instanceof MessageReleaseError && error.result.pendingApproval)
+      this.holdPeerContent(content, error.result.pendingApproval.actionDigest);
+  }
+
+  /** Keep an admitted message's relay scopes with the approval its answer waits for. */
+  private holdPeerContent(content: readonly PeerContent[], digest: string): void {
+    const pending = this.state.pending[digest];
+    if (!pending || !content.length) return;
+    const held = pending.continuation as unknown as Continuation;
+    // Approving a refusal or a question does not accept the message it answers.
+    if (
+      held.type === "release-message" &&
+      ["refuse", "unsupported", "indeterminate", "challenge"].includes(held.message.kind)
+    )
+      return;
+    this.setDomain(
+      `_peerContent:${digest}`,
+      copyData(content) as unknown as Json,
+      pending.conversation,
+    );
   }
 
   private configurationFloor(msg: AnyMessage): string | undefined {
@@ -13104,6 +13148,29 @@ export class AgentRuntime {
     pending: PendingAction,
     a: { id: Iri; actionDigest: string; decision: "approve" | "deny" },
   ): Promise<StepResult> {
+    const held = `_peerContent:${a.actionDigest}`;
+    const content = this.getDomain(held) as unknown as readonly PeerContent[] | undefined;
+    delete this.state.domain[held];
+    if (!content || a.decision === "deny") return this.resumePending(pending, a);
+    let result: StepResult;
+    try {
+      result = await this.resumePending(pending, a);
+    } catch (error) {
+      // The approved answer may itself be held for a second decision.
+      this.holdWithRelease(content, error);
+      throw error;
+    }
+    if (result.disposition === "accepted" && result.reason === undefined) {
+      this.recordPeerContent(content);
+      this.persist();
+    }
+    return result;
+  }
+
+  private async resumePending(
+    pending: PendingAction,
+    a: { id: Iri; actionDigest: string; decision: "approve" | "deny" },
+  ): Promise<StepResult> {
     delete this.state.pending[a.actionDigest];
     if (a.decision === "deny") this.outbound.declined(pending.intent);
     this.resuming = true;
@@ -13300,6 +13367,7 @@ export class AgentRuntime {
     const resumed = this.apply(conv, { type: "approval-resolved", at: this.now() });
     let outbound: OutboundMessage[] = [];
     let pendingApproval: StepResult["pendingApproval"];
+    let reason: string | undefined;
     if (cont.type === "reply") {
       const handler = resumed.operation
         ? this.handlers.get(operationKey(resumed.operation))
@@ -13324,6 +13392,8 @@ export class AgentRuntime {
           cont.operation,
         );
         outbound = r.outbound;
+        // The current mandate can refuse what the principal approved.
+        if ("reason" in r) reason = r.reason;
       }
     } else if (cont.type === "propose" || cont.type === "invoke") {
       if (a.decision === "deny") this.closeLocally(resumed, "refused", "owner declined");
@@ -13357,6 +13427,7 @@ export class AgentRuntime {
       conversation: resumed.id,
       ...(after ? { phase: after.phase } : {}),
       ...(pendingApproval ? { pendingApproval } : {}),
+      ...(reason ? { reason } : {}),
       outbound,
     });
   }

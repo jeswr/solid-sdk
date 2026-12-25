@@ -1813,11 +1813,9 @@ describe("review round 1: blocks, binding, purpose and budgets", () => {
     const o = options();
     await configure(o);
     let current: string | undefined;
+    let partyKeys = [peer.actorKey, keys.sub];
     const registerFetch = vi.fn<RegisterFetch>(async () =>
-      answer({
-        partyKeys: [peer.actorKey, keys.sub],
-        ...(current ? { status: current } : {}),
-      }),
+      answer({ partyKeys, ...(current ? { status: current } : {}) }),
     );
     const gate = await daemon.openGate({ ...o, registerFetch });
     const second = { signer: { ...peer, actorKey: keys.sub } };
@@ -1830,6 +1828,11 @@ describe("review round 1: blocks, binding, purpose and budgets", () => {
       // A register that authorises the party again is asked again, not answered from memory.
       current = undefined;
       await expectAdmission(o, async () => gate.check((await signedInput(o)).input));
+      // The status is the register's word about the party, also when it no longer lists the key.
+      current = status;
+      partyKeys = [peer.actorKey];
+      expect(await gate.check((await signedInput(o, second)).input)).toMatchObject(refused);
+      expect(await gate.check((await signedInput(o)).input)).toMatchObject(refused);
     } finally {
       await gate.close();
     }
@@ -2394,6 +2397,28 @@ describe("the gate's trust resolver", () => {
     expect(scope.records).toEqual([expect.objectContaining({ outcome: "accepted" })]);
     // Nothing outlives the receive: no key afterwards.
     expect(await lookups.keySeam.resolve(jws)).toBeUndefined();
+  });
+
+  it("tells the engine a key is revoked only on a signed status or a block", async () => {
+    const o = options();
+    const seam = async (fetch: RegisterFetch, shape: Shape = {}) => {
+      const lookups = await resolverFixture({ fetch });
+      const jws = await signedJws(o, shape);
+      return (await lookups.receive(() => lookups.keySeam.resolve(jws))).result;
+    };
+    const refused = { ok: false, reason: "unknown-key" };
+    expect(await seam(() => answer({ status: "suspended" }))).toEqual({
+      ...refused,
+      revoked: true,
+    });
+    expect(await seam(() => answer(), { actor: blocked })).toEqual({ ...refused, revoked: true });
+    expect(await seam(async () => null)).toEqual(refused);
+    expect(await seam(() => Promise.reject(new Error("unreachable")))).toEqual({
+      ok: false,
+      reason: "lookup-failed",
+    });
+    // A message that states no purpose is never looked up.
+    expect(await seam(() => answer({ status: "suspended" }), { purpose: null })).toBeUndefined();
   });
 
   it("keeps each receive's acceptance its own while another receive holds one", async () => {

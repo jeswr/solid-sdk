@@ -627,6 +627,8 @@ export class TrustResolver {
     at: string;
     registeredRole?: boolean;
     incoming?: boolean;
+    /** What the recipient gets the message for, for a resolver whose authority depends on it. */
+    purpose?: Iri;
   }): Resolution {
     const { name } = this.opts;
     const question = input.incoming

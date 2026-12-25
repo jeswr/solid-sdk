@@ -712,13 +712,15 @@ export class RegisterLookups {
     const reason: "unknown-key" | "lookup-failed" =
       decision === "lookup-failed" ? "lookup-failed" : "unknown-key";
     if (scope) scope.refusal = { seam: reason, decision, ...(block !== undefined && { block }) };
-    return { ok: false as const, reason };
+    // Only a signed status or the operator's block withdraws a key. No entry is not a withdrawal.
+    const revoked = decision === "status-withdrawn" || block !== undefined;
+    return { ok: false as const, reason, ...(revoked && { revoked: true as const }) };
   }
 
   private ownList(
     kid: string,
     declared: { actor?: string; onBehalfOf?: string },
-  ): { ok: false; reason: "unknown-key" | "lookup-failed" } | "pinned" | undefined {
+  ): ReturnType<RegisterLookups["refuse"]> | "pinned" | undefined {
     const scope = this.current();
     const pinned = KID.test(kid) ? this.pinnedKey(kid) : undefined;
     const block = this.blockFor(

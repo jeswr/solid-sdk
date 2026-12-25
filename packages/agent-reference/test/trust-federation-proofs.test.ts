@@ -109,7 +109,13 @@ it("expires a previously presented chain before another source or recipient deci
     policy,
   );
   expect((await resolver.present(await presentFederation(input), at)).ok).toBe(true);
-  const mortgage = { party: policy.subject, task: "urn:mortgage", taskLabel: "a mortgage", at };
+  const mortgage = {
+    party: policy.subject,
+    task: "urn:mortgage",
+    taskLabel: "a mortgage",
+    at,
+    purpose: input.purpose,
+  };
   expect(resolver.resolveRecipient(mortgage).outcome).toBe("accepted");
   expect(resolver.resolveRecipient({ ...mortgage, registeredRole: true }).outcome).toBe("no-route");
   expect(
@@ -131,6 +137,8 @@ it("expires a previously presented chain before another source or recipient deci
       purpose,
     }).outcome;
   expect(relied()).toBe("not-accepted");
+  for (const purpose of [undefined, "urn:purpose:marketing"])
+    expect(resolver.resolveRecipient({ ...mortgage, purpose }).outcome).toBe("not-accepted");
   expect(relied("urn:purpose:marketing")).toBe("not-accepted");
   expect(
     resolver.resolveSource({
@@ -354,6 +362,27 @@ it.each([
       }).outcome,
     ).toBe("not-accepted");
   }
+});
+
+it("TF-5: reads the register's signed status before the asked key and the party's own statement", async () => {
+  const suspended = (edit: (payloads: JsonObject[]) => void = () => undefined) =>
+    editableChain((payloads) => {
+      setStatus(payloads[2], "suspended");
+      edit(payloads);
+    });
+  const withdrawn = { ok: false, reason: "status-withdrawn" };
+  const unlisted = await suspended();
+  const other = { ...unlisted.policy, expectedSubjectKey: "a-key-the-register-no-longer-lists" };
+  expect(await verifyFederationChain(unlisted.signed, other, unlisted.at)).toMatchObject(withdrawn);
+  const lapsed = await suspended((payloads) => {
+    payloads[3]!.exp = Number(payloads[3]!.iat);
+  });
+  expect(await lapsed.check()).toMatchObject(withdrawn);
+  // A statement about someone else says nothing about the party that was asked for.
+  const elsewhere = { ...unlisted.policy, subject: "https://other-lender.example/" };
+  expect(await verifyFederationChain(unlisted.signed, elsewhere, unlisted.at)).toMatchObject({
+    reason: "lookup-failed",
+  });
 });
 
 it("TF-5: accepts an explicit authorised status and refuses one it does not know", async () => {

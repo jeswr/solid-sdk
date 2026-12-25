@@ -2899,6 +2899,7 @@ export class OutboundGate {
       task,
       taskLabel: label,
       at: this.deps.now(),
+      purpose,
       ...(needsRegistration ? { registeredRole: true } : {}),
     });
     const resolution = resolutionTrace(r, this.deps.gate);
