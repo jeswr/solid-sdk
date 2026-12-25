@@ -1,5 +1,6 @@
 // AUTHORED-BY GPT-6.3 Astra
-import { expect, it } from "vitest";
+import { DataFactory, Store } from "n3";
+import { expect, it, vi } from "vitest";
 import {
   createPodHttp,
   executeMigration,
@@ -8,11 +9,126 @@ import {
   planMigration,
 } from "../../src/engine/index.js";
 import { reasons } from "../../src/engine/places.js";
+import { serialize } from "../../src/engine/rdf.js";
 import type { MoveRow } from "../../src/engine/record.js";
+import { contentHash } from "../../src/engine/resource-body.js";
+import { accountPair, listMoves, openMove, removeMove } from "../../src/history.js";
+import { browserHistory } from "../ui/history-fake.js";
 import { FakePod } from "./fake-pod.js";
 import { acl, grant, policy, resolve, stranger } from "./helpers.js";
+import { RdfNode } from "./rdf-node.js";
 
 const folders = ["public/", "one/"] as const;
+
+// Serve the large, completely private part of the inventory in constant time per request.
+// The ordinary fake evaluates both folders with pending permissions independently.
+async function withArchive(pod: FakePod, count: number, reads: Set<string>, bytes: Uint8Array) {
+  const here = `${pod.root}archive/`;
+  pod.store(here, "", "text/turtle");
+  const store = new Store();
+  const archive = new RdfNode(here, store, DataFactory);
+  for (let i = 0; i < count; i++) archive.add("http://www.w3.org/ns/ldp#contains", here + i);
+  const listing = await serialize(store);
+  const side = pod.side();
+  const http = side.http;
+  const file = (url: string) => url.startsWith(here) && /^\d+$/.test(url.slice(here.length));
+  const headers = (url: string) => ({
+    "content-type": "text/plain",
+    etag: '"unchanged"',
+    link: `<${pod.acl(url)}>; rel="acl"`,
+  });
+  side.http = {
+    ...http,
+    head: async (url, init) =>
+      file(url) ? new Response(null, { headers: headers(url) }) : http.head(url, init),
+    get: async (url, init) => {
+      if (url === here)
+        return new Response(listing, { headers: { "content-type": "text/turtle" } });
+      if (!file(url)) return http.get(url, init);
+      reads.add(url);
+      return new Response(bytes, { headers: headers(url) });
+    },
+  };
+  return side;
+}
+
+it("reopens 10,001 verified copies and finishes the interrupted sharing of folders and files", async ({
+  onTestFinished,
+}) => {
+  vi.stubGlobal("navigator", {});
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  const { stores, writes } = browserHistory();
+  const { source, target, previous, stop, check } = await example();
+  await stop();
+  const pair = accountPair(source.side(), target.side());
+  const options = {
+    destination: target.root,
+    leaving: true,
+    rewriteIris: false,
+    rewriteWebId: false,
+  };
+  const count = 10_001;
+  const bytes = new TextEncoder().encode("content");
+  const hash = await contentHash(bytes);
+  const start = await openMove(pair, options);
+  await start.run([], async () => {
+    for (let i = 0; i < count; i++)
+      await start.journal.put({
+        sourceUrl: `${source.root}archive/${i}`,
+        targetUrl: `${target.root}archive/${i}`,
+        stage: "verified",
+        etag: '"unchanged"',
+        sourceVersion: '"unchanged"',
+        hash,
+        contentType: "text/plain",
+      });
+    for (const row of previous.values()) await start.journal.put(row);
+    return false;
+  });
+  expect(stores.get("items")?.size).toBe(count + 4);
+  const reopened = await openMove(pair, options);
+  const reads = new Set<string>();
+  const next = {
+    source: await withArchive(source, count, reads, bytes),
+    target: await withArchive(target, count, reads, bytes),
+    journal: reopened.journal,
+    leaving: true,
+  };
+  const before = target.requests.length;
+  const beforeWrites = writes.length;
+  const plan = await planMigration(next);
+  expect(plan.resources.filter((r) => r.already)).toHaveLength(count + 2);
+  expect(reads.size).toBe(0);
+  const run = finalizePlan(plan, resolve(plan));
+  const finished = await reopened.run([], async () => {
+    const result = await executeMigration(run, next);
+    expect(result).toMatchObject({ verified: true, failed: [], copied: [] });
+    expect(result.unshared).toBeUndefined();
+    expect(result.stillPrivate).toBeUndefined();
+    return result.verified;
+  });
+  expect(reads.size).toBe(count);
+  expect([...reads].every((url) => url.startsWith(target.root))).toBe(true);
+  expect(writes.length - beforeWrites).toBeLessThan(18);
+  expect(
+    target.requests
+      .slice(before)
+      .filter((r) => r.method === "PUT")
+      .map((r) => r.url)
+      .sort(),
+  ).toEqual(
+    folders
+      .flatMap((f) => [target.acl(target.root + f), target.acl(`${target.root}${f}file`)])
+      .sort(),
+  );
+  await check();
+  expect(finished.done).toBe(true);
+  await removeMove(pair, finished);
+  expect(await listMoves(pair)).toEqual([]);
+  expect(stores.get("items")?.size).toBe(0);
+}, 120_000);
 async function example(writeEtags = false) {
   const source = new FakePod("https://old.example/pod/", "acp", "https://ids.example/old", "ess");
   const target = new FakePod("https://new.example/pod/", "wac");
