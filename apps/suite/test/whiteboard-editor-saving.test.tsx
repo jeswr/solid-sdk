@@ -676,6 +676,8 @@ it("keeps a board's menu open when the board gets its address", async () => {
   // It used to close by itself, a moment after the page opened with a board still to be sent.
   pod.list.mockResolvedValue([]);
   const settle = await newBoard();
+  // It also said "Saved" from the start.
+  expect(document.querySelector(".wb-save")?.textContent).toBe("Unsaved changes");
   fireEvent.click(screen.getByRole("button", { name: "All boards" }));
   const menu = screen.getByRole("button", { name: "Actions for Fresh" });
   menu.focus();
