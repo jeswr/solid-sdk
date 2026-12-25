@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import { Button, ErrorState, LoadingSkeleton, Toaster } from "@jeswr/suite-ui";
 import {
@@ -207,7 +208,7 @@ function Chrome({ children }: { children: ReactNode }) {
       <Frame
         onAdd={
           boot.status === "ready"
-            ? () => setMeasurement({ metric: "weight", chosen: false })
+            ? () => setMeasurement({ metric: "weight", chosen: true })
             : undefined
         }
       >

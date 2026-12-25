@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { mkdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -142,12 +143,16 @@ async function capture(page: Page, info: TestInfo, screen: string) {
     fullPage: true,
   });
 }
-async function addWeight(page: Page, value: string) {
+async function addWeight(page: Page, value: string, confirm = false) {
   await page.getByRole("button", { name: "Add measurement", exact: true }).first().click();
   const sheet = page.getByRole("dialog", { name: "Add measurement", exact: true });
   await sheet.getByLabel("Metric", { exact: true }).selectOption("weight");
   await sheet.getByLabel("Value", { exact: true }).fill(value);
   await sheet.getByRole("button", { name: "Save measurement", exact: true }).click();
+  if (confirm) {
+    await expect(sheet.getByText(/Your last weight was 76.3 kg/)).toBeVisible();
+    await sheet.getByRole("button", { name: "Save anyway" }).click();
+  }
   await expect(sheet).toBeHidden();
 }
 test("weight entry, chart and bucket table match, with keyboard and private dashboard", async ({
@@ -164,6 +169,7 @@ test("weight entry, chart and bucket table match, with keyboard and private dash
   await page.keyboard.press("Enter");
   const sheet = page.getByRole("dialog", { name: "Add measurement", exact: true });
   await expect(sheet).toBeVisible();
+  await expect(sheet.getByLabel("Value", { exact: true })).toBeFocused();
   await accessible(page);
   await capture(page, info, "add-measurement");
   await sheet.getByRole("button", { name: "Save measurement", exact: true }).click();
@@ -173,7 +179,7 @@ test("weight entry, chart and bucket table match, with keyboard and private dash
   await addWeight(page, "76.3");
   await expect(page.getByTestId("health-card-weight")).toContainText("76.3");
   await page.clock.setFixedTime(new Date("2026-11-01T12:01:00Z"));
-  await addWeight(page, "84.1");
+  await addWeight(page, "84.1", true);
   await expect(page.getByTestId("health-card-weight")).toContainText("84.1");
   await page.getByTestId("health-card-weight").getByRole("link", { name: "Weight" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Weight", exact: true })).toBeVisible();
@@ -330,6 +336,8 @@ for (const { zone, now, todayTime } of [
         await sheet.getByLabel("Value", { exact: true }).fill(value);
         await sheet.getByLabel("Date and time", { exact: true }).fill(date);
         await sheet.getByRole("button", { name: "Save measurement", exact: true }).click();
+        await expect(sheet.getByText(/Your last weight was/)).toBeVisible();
+        await sheet.getByRole("button", { name: "Save anyway" }).click();
         await expect(sheet).toBeHidden();
       };
       await addDatedWeight("86.7", "today");

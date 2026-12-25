@@ -1,12 +1,13 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { readdir } from "node:fs/promises";
 import { expect, it, vi } from "vitest";
 import { ensureSample } from "../src/apps/health/demo/sample";
 import { pageHeading } from "../src/apps/health/lib/page-heading";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import type { SessionResult } from "../src/lib/session/types";
-import { act, deferred, h, mount } from "./drive-ui-dom";
-import { eventually } from "./health-ui-harness";
+import { act, click, deferred, h, mount } from "./drive-ui-dom";
+import { control, eventually, field, healthUi } from "./health-ui-harness";
 
 const route = vi.hoisted(() => ({ path: "/health/medications" }));
 const session = vi.hoisted(() => ({ state: { status: "loading" } as unknown }));
@@ -80,6 +81,19 @@ it("shows the page's name and Health's menu before the pod has opened", async ()
   waiting();
   held.resolve();
   await eventually(() => expect(view.host.textContent).toContain("The page"));
+  await view.unmount();
+});
+
+it("opens the summary's plus button ready for a number with Weight selected", async () => {
+  vi.stubGlobal("sessionStorage", window.sessionStorage);
+  route.path = "/health";
+  const ui = await healthUi("https://opening-plus.test/");
+  session.state = { status: "ready", session: ui.session };
+  const view = await mount(h(HealthApp, { children: h("p", null, "The page") }));
+  await eventually(() => expect(view.host.textContent).toContain("The page"));
+  await click(control("Add measurement", view.host));
+  await eventually(() => expect(document.activeElement?.id).toBe("hlt-value"));
+  expect(field("Metric").value).toBe("weight");
   await view.unmount();
 });
 

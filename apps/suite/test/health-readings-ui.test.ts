@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { beforeEach, expect, it, vi } from "vitest";
 import { writeSamples } from "../src/apps/health/lib/data/import";
 import { loadMetric } from "../src/apps/health/lib/data/metrics";
@@ -453,6 +454,52 @@ it("asks before saving a value far outside the usual, and again when it changes"
   await eventually(async () =>
     expect((await stored("weight")).map((entry) => entry.note)).toContain("The whole family"),
   );
+});
+
+it.each(["80", "120"])("asks about %s over 120 and waits for a decision", async (top) => {
+  const { stored } = await setup("weight", [{}]);
+  await act(async () => opener.open("blood-pressure"));
+  await eventually(() => expect(dialog()).not.toBeNull());
+  await fill("#hlt-value", top);
+  await fill("#hlt-second", "120");
+  await submit();
+  expect(dialog()?.textContent).toContain("Are these the wrong way round?");
+  expect(await stored("systolic")).toEqual([]);
+  await fill("#hlt-second", "70");
+  expect(dialog()?.textContent).not.toContain("wrong way round");
+  await submit();
+  await eventually(async () => expect(await stored("diastolic")).toMatchObject([{ value: 70 }]));
+});
+
+it.each([
+  "91",
+  "64",
+])("checks a jump to %s kg against the most recent weight, and accepts confirmation", async (next) => {
+  const { stored } = await setup("weight", [
+    { value: 73 },
+    { value: Number(next), at: new Date(at.getTime() - DAY) },
+  ]);
+  await addWeight();
+  await fill("#hlt-value", next);
+  await fill("#hlt-note", "Checked");
+  await submit();
+  expect(dialog()?.textContent).toContain("Your last weight was 73 kg");
+  expect(value("#hlt-note")).toBe("Checked");
+  expect(await stored("weight")).toHaveLength(2);
+  await submit();
+  await eventually(async () => expect(await stored("weight")).toHaveLength(3));
+});
+
+it("ignores old and future weights and accepts exactly a ten percent change", async () => {
+  const { stored } = await setup("weight", [
+    { value: 45, at: new Date(at.getTime() - 32 * DAY) },
+    { value: 110, at: new Date(Date.now() + DAY / 2) },
+    { value: 70 },
+  ]);
+  await addWeight();
+  await fill("#hlt-value", "77");
+  await submit();
+  await eventually(async () => expect(await stored("weight")).toHaveLength(4));
 });
 
 it("asks about either half of a blood pressure reading", async () => {

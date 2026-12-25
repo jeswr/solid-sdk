@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
@@ -19,6 +20,7 @@ import { measurementTime } from "../lib/browser/measurement-time";
 import {
   CATALOGUE,
   canonicalValue,
+  type HealthStore,
   isImported,
   isUntimed,
   isUnusual,
@@ -27,9 +29,9 @@ import {
   valueIn,
 } from "../lib/data/metrics";
 import { changesTo } from "../lib/data/readings";
-import { isToCome } from "../lib/diary-time";
+import { isToCome, shift } from "../lib/diary-time";
 import { splitOf, type Units, unitOf, units } from "../lib/display-units";
-import { measuredNumber, wholeNumber } from "../lib/format";
+import { measuredNumber, readingText, wholeNumber } from "../lib/format";
 import { METRICS, type Measurement, type MetricKind } from "../lib/model";
 import { useHealth } from "../state/health-context";
 import { useUnsavedForm } from "./unsaved";
@@ -188,6 +190,31 @@ function typedReadings(values: Fields, editing: readonly Measurement[] | undefin
     };
   });
 }
+/** Ask about likely typing slips without changing what the person typed. */
+async function checkReading(store: HealthStore, values: Fields, editing?: readonly Measurement[]) {
+  const readings = typedReadings(values, editing);
+  const [first, other] = readings;
+  if (!first || readings.every(({ same }) => same)) return "";
+  if (first.kind === "systolic" && other && first.value <= other.value)
+    return "Are these the wrong way round? Check the top and bottom numbers.";
+  if (readings.some(({ kind, value, same }) => !same && isUnusual(kind, value)))
+    return "is unusual. Save anyway?";
+  if (first.kind !== "weight") return "";
+  const at = new Date(values.at);
+  // Backdated entries should be compared with what preceded them. Editing only a note
+  // bypasses this check, and a weight never supplies its own comparison.
+  const recent = await store
+    .metric("weight", {
+      start: shift(at, -30),
+      end: new Date(at.getTime() + 1),
+    })
+    .catch(() => []);
+  const previous = recent
+    .filter(({ iri }) => iri !== editing?.[0]?.iri)
+    .sort((a, b) => Number(b.at) - Number(a.at))[0];
+  if (!previous || Math.abs(first.value / previous.value - 1) <= 0.1 + Number.EPSILON) return "";
+  return `Your last weight was ${readingText("weight", previous.value)}. Save anyway?`;
+}
 /** What the form would lose: what differs from the reading, or what was typed into a new one. */
 const holdsMore = (now: Fields, editing: readonly Measurement[] | undefined, shownIn: Units) => {
   if (!editing) return [now.value, now.second, now.note].some((text) => text.trim() !== "");
@@ -259,9 +286,19 @@ export function MeasurementSheet({
     onClose,
   );
   // The unusual reading that was asked about. Changing what it says takes the question away.
-  const [asked, setAsked] = useState("");
-  const measured = JSON.stringify([fields.metric, fields.value, fields.second, fields.unit]);
-  const asking = asked === measured;
+  const [asked, setAsked] = useState<{ key: string; message: string } | null>(null);
+  const measured = JSON.stringify([
+    fields.metric,
+    fields.value,
+    fields.second,
+    fields.unit,
+    fields.at,
+  ]);
+  const asking = asked?.key === measured ? asked.message : "";
+  const notice = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (asking || error) notice.current?.scrollIntoView?.({ block: "center" });
+  }, [asking, error]);
   const { reset, setValue } = form;
   useEffect(() => {
     generation.current++;
@@ -272,7 +309,7 @@ export function MeasurementSheet({
       filled.current = editing?.[0];
       reset(initial(metric, editing, shownIn.current));
       setError("");
-      setAsked("");
+      setAsked(null);
     }
   }, [metric, editing, reset]);
   useEffect(() => {
@@ -282,8 +319,6 @@ export function MeasurementSheet({
   const hasSecond = split !== null || (selected === "blood-pressure" && parts > 1);
   const imported = editing?.some(isImported) ?? false;
   const onlyDiastolic = editing?.length === 1 && editing[0]?.kind === "diastolic";
-  const unusual = (values: Fields) =>
-    typedReadings(values, editing).some(({ kind, value, same }) => !same && isUnusual(kind, value));
   const changeUnit = (unit: string) => {
     const amount = toConvert(fields, filled.current);
     if (!amount) return;
@@ -335,13 +370,17 @@ export function MeasurementSheet({
         <form
           className="hlt-form"
           onSubmit={form.handleSubmit(async (values) => {
-            if (!asking && unusual(values)) {
-              setAsked(measured);
-              return;
-            }
             const request = generation.current;
             setError("");
             try {
+              if (!asking) {
+                const message = await checkReading(store, values, editing);
+                if (request !== generation.current) return;
+                if (message) {
+                  setAsked({ key: measured, message });
+                  return;
+                }
+              }
               if (editing) await change(values, editing);
               else if (values.metric === "blood-pressure") {
                 await add(
@@ -469,18 +508,23 @@ export function MeasurementSheet({
             {form.formState.errors.note?.message}
           </p>
           {asking && (
-            <p role="alert">
+            <p role="alert" ref={notice}>
               {split
                 ? `${fields.value.trim()} ${split.short[0]} ${fields.second.trim() || 0} ${split.short[1]}`
                 : `${[fields.value, ...(hasSecond ? [fields.second] : [])]
                     .map((text) => text.trim())
                     .join(
                       " / ",
-                    )} ${UNITS[selected].find(({ code }) => code === fields.unit)?.label}`}{" "}
-              is unusual. Save anyway?
+                    )} ${UNITS[selected].find(({ code }) => code === fields.unit)?.label}`}
+              {asking.startsWith("is ") ? " " : ". "}
+              {asking}
             </p>
           )}
-          {error && <p role="alert">{error}</p>}
+          {error && (
+            <p role="alert" ref={notice}>
+              {error}
+            </p>
+          )}
           <div className="hlt-form-actions">
             <Button type="button" variant="outline" onClick={close}>
               Cancel

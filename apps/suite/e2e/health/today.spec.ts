@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { expect, type Page, test } from "@playwright/test";
 import { seedDemoSession } from "../demo-session";
 import { accessible, ready, resetHealthDemo } from "./helpers";
@@ -142,6 +143,8 @@ test("a saved reading is corrected, deleted at once and brought back", async ({ 
   const add = page.getByRole("dialog", { name: "Add measurement", exact: true });
   await add.getByLabel("Value", { exact: true }).fill("91.5");
   await add.getByRole("button", { name: "Save measurement", exact: true }).click();
+  await expect(add.getByText(/Your last weight was/)).toBeVisible();
+  await add.getByRole("button", { name: "Save anyway" }).press("Enter");
   await expect(add).toBeHidden();
   await page.getByRole("button", { name: /^Actions for 91\.5 kg/ }).click();
   await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
@@ -150,6 +153,8 @@ test("a saved reading is corrected, deleted at once and brought back", async ({ 
   await edit.getByLabel("Value", { exact: true }).fill("92.5");
   await accessible(page);
   await edit.getByRole("button", { name: "Save measurement", exact: true }).click();
+  await expect(edit.getByText(/Your last weight was/)).toBeVisible();
+  await edit.getByRole("button", { name: "Save anyway" }).click();
   await expect(edit).toBeHidden();
   const corrected = page.locator(".hlt-entry").filter({ hasText: "92.5 kg" });
   await expect(corrected).toHaveCount(1);
