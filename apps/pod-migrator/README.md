@@ -99,8 +99,9 @@ If a rule cannot be carried over and dropping it would change who can open or ch
 the item, a new copy stays private. The report lists it after checking the actual rules.
 
 The app reads, validates and copies one file at a time. It hashes the exact bytes to send,
-including any chosen link updates. Before opening a shared copy, and again in the final check,
-it reads back the file and compares its media type and SHA-256 digest.
+including any chosen link updates. It checks the old file's version and the new file's
+permissions again just before the upload. Before opening a shared copy, and again in the
+final check, it reads back the file and compares its media type and SHA-256 digest.
 
 The limit is 65,533 files and folders per pod, counting the top folder and the new pod's
 profile check. The selected copies must fit that limit too so a later plan can check them.

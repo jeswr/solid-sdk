@@ -126,7 +126,8 @@ DESIGN.md as follows. These notes are colocated with the engine and reflected in
   `publicFetch`; it has no authenticated fallback. Both transports omit browser cookies.
   CSS dereferences groups anonymously, so owner-readable private membership cannot activate
   sharing. Missing public transport, unreadable or foreign groups offer only skip/abort.
-  The same anonymous snapshot is rechecked before execution.
+  The anonymous snapshot is rechecked before execution and again before using the
+  membership to open a copy.
 - RDF rewriting (`rewrite.ts`) is opt-in. Named nodes and `xsd:anyURI` literals are mapped; other text stays untouched.
   Rewritten data uses TriG so named graphs survive. Default copying preserves the source bytes.
   If completeness depends on graph agreement with a converted representation, default copying
@@ -151,7 +152,9 @@ DESIGN.md as follows. These notes are colocated with the engine and reflected in
   Partial representations and redirects are refused. No remote JSON-LD contexts are fetched.
 
 Before the first write the executor rechecks relevant source and target controls, group snapshots,
-content validators, and root-merge validators. It checks source permissions again before each grant.
+content validators, and root-merge validators. It checks the source version and destination
+permissions again after saving the content intent and before each attempt to fill the file.
+It checks source permissions again before each grant.
 Safe reads and conditional PUTs have at most three attempts, with jitter and `Retry-After`.
 A lost write reply triggers a fresh GET. Only an unchanged precondition and rechecked
 permissions allow a repeat. An already delivered write is acknowledged from the read-back.

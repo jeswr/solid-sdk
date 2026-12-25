@@ -1,6 +1,8 @@
 // AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 // What a file of the old pod holds once it is ready for its place in the new one.
+
+import { reasons } from "./places.js";
 import { requireOk, requireRepresentation } from "./rdf.js";
 import { readResourceBytes } from "./resource-body.js";
 import { rewriteLinks } from "./rewrite.js";
@@ -29,7 +31,11 @@ export function modified(response: Response) {
   return Number.isFinite(value) ? new Date(value).toISOString() : undefined;
 }
 
-export class SourceChanged extends Error {}
+export class SourceChanged extends Error {
+  constructor(readonly reason: string = reasons.changed) {
+    super(reason);
+  }
+}
 
 export async function movedContent(
   sourceUrl: string,
@@ -48,7 +54,7 @@ export async function movedContent(
   if (options.version) {
     const version =
       versionOf(response) ?? versionOf(requireOk(await source.http.head(sourceUrl, { signal })));
-    if (version !== options.version) throw new SourceChanged("Source changed after review");
+    if (version !== options.version) throw new SourceChanged();
   }
   const contentType = response.headers.get("content-type") ?? "application/octet-stream";
   if (!rewrites) return { bytes, contentType, oldLinks: false };

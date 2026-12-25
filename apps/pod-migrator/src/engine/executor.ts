@@ -360,6 +360,34 @@ export async function executeMigration(
     if (entry.opens && url.endsWith("/")) waiting.add(url);
     await record(entry, "locked");
   }
+  async function checkGroup(group: string, expected: string[]) {
+    const url = group.split("#")[0] as string;
+    const http = state.source.publicHttp as NonNullable<PodSide["publicHttp"]>;
+    const dataset = await parse(
+      requireOk(await http.get(url, { accept: "text/turtle", signal: opts.signal })),
+      url,
+      http,
+      opts.signal,
+      true,
+    );
+    const actual = [...new Group(group, dataset, DataFactory).hasMember];
+    if (JSON.stringify(actual.sort()) !== JSON.stringify([...expected].sort()))
+      throw new TypeError("Group membership changed; create a new plan");
+  }
+
+  // An expansion uses a snapshot of membership. After a long copy the list
+  // may have changed even though the source ACL is exactly the same.
+  async function checkGroups(...policies: EffectivePolicy[]) {
+    const checked = new Set<string>();
+    for (const policy of policies)
+      for (const grant of policy.grants)
+        for (const subject of grant.who.flat()) {
+          if (subject.kind !== "group" || checked.has(subject.group)) continue;
+          const expected = state.groups.get(subject.group);
+          if (expected) await checkGroup(subject.group, expected);
+          checked.add(subject.group);
+        }
+  }
   try {
     checkCancel();
     // Folders that stay as they are show the names of what is copied into them.
@@ -403,23 +431,8 @@ export async function executeMigration(
       if (acl) targetInventory.set(resource, acl);
     }
     for (const [group, expected] of state.groups) {
-      const url = group.split("#")[0] as string;
-      current = url;
-      const dataset = await parse(
-        requireOk(
-          await (state.source.publicHttp as NonNullable<PodSide["publicHttp"]>).get(url, {
-            accept: "text/turtle",
-            signal: opts.signal,
-          }),
-        ),
-        url,
-        state.source.publicHttp,
-        opts.signal,
-        true,
-      );
-      const actual = [...new Group(group, dataset, DataFactory).hasMember];
-      if (JSON.stringify(actual.sort()) !== JSON.stringify([...expected].sort()))
-        throw new TypeError("Group membership changed; create a new plan");
+      current = group.split("#")[0] as string;
+      await checkGroup(group, expected);
     }
     for (const entry of active) {
       if (entry.skipped) continue;
@@ -630,51 +643,64 @@ export async function executeMigration(
       checkCancel();
       await record(entry, "copying", { hash, contentType, etag });
       const checkFill = async () => {
-        const docs = await currentDocuments(state.target, [current], state.targetSystem);
-        const now = effectivePolicy(state.targetSystem, current, state.target.root, docs);
+        const from = entry.state.resource.sourceUrl;
+        const head = await state.source.http.head(from, { signal: opts.signal });
+        const refusal = refusedFile(head.status);
+        if (refusal) throw new SourceChanged(refusal);
+        requireOk(head);
+        if (entry.state.sourceVersion && versionOf(head) !== entry.state.sourceVersion)
+          throw new SourceChanged();
+        // Receipt writes and rate limits can separate the lock from the content PUT.
+        // A WAC lock replaces inheritance. ACP still requires every ancestor.
         const locked = !entry.state.exists || entry.state.needsLock;
+        const own = ownerPolicy(state.target.ownerWebId);
+        const docs =
+          locked && state.targetSystem === "wac"
+            ? new Map([
+                [
+                  current,
+                  await readAccess(
+                    state.target,
+                    current,
+                    state.targetSystem,
+                    opts.signal,
+                    undefined,
+                    true,
+                  ),
+                ],
+              ])
+            : await currentDocuments(state.target, [current], state.targetSystem);
+        const now = effectivePolicy(state.targetSystem, current, state.target.root, docs);
         if (
-          !policiesEqual(
-            locked ? ownerPolicy(state.target.ownerWebId) : entry.state.targetEffective,
-            now,
-          ) ||
+          (!locked && !policiesEqual(entry.state.targetEffective, now)) ||
           docs.get(current)?.etag !== aclEtags.get(current) ||
           (docs.get(current) && docs.get(current)?.url !== aclUrls.get(current))
         )
           throw new TypeError("Target permissions changed after review");
-        const from = entry.state.resource.sourceUrl;
-        if (!locked && !entry.state.unreadable) {
+        if (entry.privateOnly || (locked && state.targetSystem === "wac")) {
+          assertNotWider(own, now);
+        } else if (!locked || !policiesEqual(own, now)) {
           const source = await currentDocuments(state.source, [from], state.sourceSystem);
-          assertNotWider(
-            effectivePolicy(
-              state.sourceSystem,
-              from,
-              state.source.root,
-              source,
-              state.source.implementation,
-            ),
-            now,
-            context,
+          const allowed = effectivePolicy(
+            state.sourceSystem,
+            from,
+            state.source.root,
+            source,
+            state.source.implementation,
           );
+          await checkGroups(allowed);
+          assertNotWider(allowed, now, context);
         }
+        checkCancel();
       };
-      if (entry.state.exists && !entry.state.needsLock) await checkFill();
+      await checkFill();
       filling = true;
       const filled = requireStored(
         await state.target.http.put(current, bytes, {
           contentType,
           ifMatch: etag,
           signal: opts.signal,
-          beforeRetry: async () => {
-            const from = entry.state.resource.sourceUrl;
-            if (
-              entry.state.sourceVersion &&
-              versionOf(requireOk(await state.source.http.head(from, { signal: opts.signal }))) !==
-                entry.state.sourceVersion
-            )
-              throw new SourceChanged("Source changed after review");
-            await checkFill();
-          },
+          beforeRetry: checkFill,
         }),
       );
       filling = false;
@@ -709,7 +735,7 @@ export async function executeMigration(
             if (error instanceof SourceChanged) {
               filling = false;
               await takeBack();
-              omit(entry, reasons.changed, error);
+              omit(entry, error.reason, error);
               continue;
             }
             if (
@@ -860,7 +886,10 @@ export async function executeMigration(
           }
         }
         // Do not open a changed file to anyone, even before the final check.
-        if (entry.opens) await verifyContent(current);
+        if (entry.opens) {
+          await verifyContent(current);
+          await checkGroups(entry.state.sourceEffective, entry.state.sourceMembers);
+        }
         return true;
       };
       if (!(await stillSafe())) return;

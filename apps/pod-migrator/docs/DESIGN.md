@@ -559,7 +559,8 @@ Group evidence uses `PodSide.publicHttp`, a separate fenced transport over auth-
 `AgentGroupAccessChecker` dereferences vCard documents without user credentials; privately
 readable membership proves no access. Missing public transport, foreign groups, failed public
 reads and redirects offer only skip/abort. The executor repeats the anonymous membership read
-before its first write and stops on changed membership or lost readability. WAC output can
+before its first write and again for grants relying on a group, stopping on changed membership
+or lost readability. WAC output can
 retain the original group IRI.
 
 Each cell below records **S** (source enforcement), **T** (target enforcement), and **M**
