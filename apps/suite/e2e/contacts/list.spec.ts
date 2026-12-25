@@ -119,8 +119,23 @@ test("searching inside a label doesn't load the address book again", async ({ pa
   await matches("ada", 1);
   await page.goBack();
   await expect(contactCount(page)).toHaveText("14 contacts");
-  // Without Enter the address follows by itself. Phones search from a sheet, only with Enter.
+  // Pausing before Enter keeps that step too: the address used to follow the pause in its place, and
+  // Back then left the label.
   const box = page.getByRole("combobox", { name: "Search Contacts", exact: true });
+  if (await box.isVisible()) {
+    for (const [text, count] of [
+      ["ad", 2],
+      ["ada", 1],
+    ] as const) {
+      await box.fill(text);
+      await expect(page).toHaveURL((url) => url.searchParams.get("q") === text);
+      await matches(text, count);
+    }
+    await box.press("Enter");
+    await page.goBack();
+    await expect(contactCount(page)).toHaveText("14 contacts");
+  }
+  // Without Enter the address follows by itself. Phones search from a sheet, only with Enter.
   if (await box.isVisible()) {
     await box.fill("ada");
     await expect(page).toHaveURL(/[?]q=ada$/);

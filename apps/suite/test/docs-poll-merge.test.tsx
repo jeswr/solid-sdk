@@ -3,6 +3,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
+  act,
   cleanup,
   render,
   screen,
@@ -193,4 +194,20 @@ it("speaks of saving only when it stops and when it is well again", () => {
   expect(news()).toBe("You're offline");
   view.rerender(at({ state: "saved" }));
   expect(news()).toBe("Back online. Saved to your pod");
+  // The first save after "online" may come before the connection does.
+  const retrying = { state: "retrying", status: "Couldn't save. Trying again" } as const;
+  view.rerender(at({ state: "saved", offline: true, status: "Offline. Saved on this device" }));
+  view.rerender(at(retrying));
+  act(() => vi.advanceTimersByTime(4000));
+  expect(news()).toBe("You're offline");
+  view.rerender(at({ state: "saved" }));
+  act(() => vi.advanceTimersByTime(4000));
+  expect(news()).toBe("Back online. Saved to your pod");
+  // One that lasts is told.
+  view.rerender(at({ state: "saved", offline: true, status: "Offline. Saved on this device" }));
+  view.rerender(at(retrying));
+  act(() => vi.advanceTimersByTime(5000));
+  expect(news()).toBe("Couldn't save. Trying again");
+  view.rerender(at({ state: "saved" }));
+  expect(news()).toBe("Saved to your pod");
 });

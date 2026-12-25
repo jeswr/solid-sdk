@@ -30,6 +30,15 @@ export function SaveIndicator({
   // Without the age of the save, which changes by itself.
   const words = status.split(" · ")[0] as string;
   useEffect(() => {
+    // A device says it is online a moment before it is, so the first save may fail. Only a failure
+    // that lasts is news.
+    if (state === "retrying" && !offline && trouble.current === "offline") {
+      const lasts = setTimeout(() => {
+        trouble.current = "failed";
+        setAnnouncement(words);
+      }, 5000);
+      return () => clearTimeout(lasts);
+    }
     if (failed) {
       trouble.current = "failed";
       setAnnouncement(words);

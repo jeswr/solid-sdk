@@ -23,7 +23,12 @@ describe("delivery plan", () => {
     const relay = plan({ relay: true });
     expect(relay.map(({ name }) => name)).toEqual(["relay-redis", "relay-e2e"]);
     const suite = plan({ suite: true });
-    expect(suite.map(({ name }) => name)).toEqual(["suite-smoke", "suite-live", "tasks-css"]);
+    expect(suite.map(({ name }) => name)).toEqual([
+      "suite-smoke",
+      "suite-live-1",
+      "suite-live-2",
+      "tasks-css",
+    ]);
     for (const file of [
       ".github/workflows/gate.yml",
       "scripts/gate-plan.mjs",
@@ -62,7 +67,7 @@ describe("delivery plan", () => {
   });
 
   it("keeps whole regression files, welcome, shell and real CSS in bounded PR runs", () => {
-    const [demo, { second: acp, ...live }] = plan({ suite: true });
+    const [demo, { second: acp, ...half }, otherHalf] = plan({ suite: true });
     expect(demo.config).toBe("playwright.config.ts");
     expect(demo.project).toBe("1280-light");
     for (const file of [
@@ -79,7 +84,9 @@ describe("delivery plan", () => {
     for (const spec of demo.specs.split(" "))
       expect(existsSync(new URL(`../apps/suite/${spec}`, import.meta.url)), spec).toBe(true);
     // Every live journey runs: unfiltered, against its own production build.
-    expect(live).toEqual({ name: "suite-live", config: "playwright.live.config.ts" });
+    const live = { name: "suite-live", config: "playwright.live.config.ts" };
+    expect(half).toEqual({ ...live, name: "suite-live-1", shard: "1/2" });
+    expect(otherHalf).toEqual({ ...live, name: "suite-live-2", shard: "2/2", second: acp });
     expect(plan({ full: true })).toContainEqual(live);
     // On a phone's screen they run nightly: another full set of 15 minutes for each pull request.
     expect(plan({ full: true })).toContainEqual({ ...live, name: "suite-live-phone", phone: "1" });
@@ -122,7 +129,8 @@ describe("delivery plan", () => {
   });
 
   it("splits every spec between runners when a pull request changes shared code", () => {
-    const shards = (rows) => rows.filter(({ shard }) => shard);
+    const shards = (rows) =>
+      rows.filter(({ name, shard }) => shard && !name.startsWith("suite-live"));
     const wide = plan({ suite: true, browser: { all: true, specs: ["e2e/trips.spec.ts"] } });
     expect(shards(wide).map(({ shard }) => shard)).toEqual(
       [1, 2, 3, 4, 5, 6].map((shard) => `${shard}/6`),
@@ -147,9 +155,9 @@ describe("delivery plan", () => {
     const step = gate.jobs.delivery.steps.find(({ run }) => run?.includes("playwright test"));
     expect(step.env.SHARD).toBe(`\${{ matrix.shard }}`);
     expect(step.run).toContain('args+=("--shard=$SHARD")');
-    // The shard would split the second set too.
-    for (const row of [...wide, ...many, ...both])
-      if (row.shard) expect(row.second).toBeUndefined();
+    // The shard would split the second set too. Both halves of the live journeys carry theirs.
+    for (const row of shards([...wide, ...many, ...both]))
+      expect(row.second).toBeUndefined();
   });
 
   it("runs a spec that reads a changed package when no page uses that package", () => {
