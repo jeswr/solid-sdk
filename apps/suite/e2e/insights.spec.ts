@@ -542,3 +542,28 @@ test("hide weight alone across views and reloads and bring it back from Sources"
   await page.goto("/insights");
   await expect(week.getByRole("link", { name: "Weight", exact: true })).toBeVisible();
 });
+
+test("a tile from an earlier week opens its own seven days and its last reading in Trends", async ({
+  page,
+}) => {
+  await open(page, "?week=3");
+  const earlier = page.getByRole("region", { name: "Seven earlier days" });
+  await expect(earlier.getByText(/14.*20 Oct 2026/)).toBeVisible();
+  await earlier.getByRole("link", { name: "Steps", exact: true }).press("Enter");
+  const step = page.getByRole("region", { name: "Steps", exact: true });
+  const week = step.getByRole("region", { name: "Week from Overview" });
+  await expect(week).toContainText(/14.*20 Oct 2026/);
+  await expect(week.locator("time")).toHaveCount(7);
+  await expect(week.locator("time[aria-current=date]")).toHaveAttribute(
+    "datetime",
+    /2026-10-(1[4-9]|20)/,
+  );
+  await expect(step.locator(".sc-chosen")).toHaveCount(1);
+  await expect(page.getByRole("radio", { name: "30 days" })).toBeChecked();
+  await noOverflow(page);
+  await accessible(page);
+  await page.reload();
+  await expect(week).toContainText(/14.*20 Oct 2026/);
+  await page.goBack();
+  await expect(earlier.getByText(/14.*20 Oct 2026/)).toBeVisible();
+});

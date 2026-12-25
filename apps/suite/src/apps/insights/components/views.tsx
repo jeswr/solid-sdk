@@ -85,6 +85,63 @@ const iconOf = (id: string) => ICONS[id] ?? (id.startsWith("money.") ? Wallet : 
 const anchor = (id: string) => id.replace(/[^a-z0-9]+/giu, "-");
 const trendLink = (id: string) => `/insights/trends#${anchor(id)}`;
 
+/** An earlier week is a range of civil dates, even after midnight or a reload. */
+function weekLink(id: string, back: number, from: string, lastDay: string | undefined) {
+  if (!back || !lastDay) return trendLink(id);
+  const period = PERIODS.find((days) => days >= 7 * (back + 1)) ?? 150;
+  const query = new URLSearchParams({
+    period: String(period),
+    [id]: lastDay,
+    [`${id}.week`]: from,
+  });
+  return `/insights/trends?${query}#${anchor(id)}`;
+}
+
+/** Even one mood is worth showing when it's the day the person asked about. */
+function SelectedWeek({
+  from,
+  selected,
+  values,
+  format,
+}: {
+  from: string | undefined;
+  selected: string | undefined;
+  values: ReadonlyMap<string, number>;
+  format: (value: number) => string;
+}) {
+  if (!from || !/^\d{4}-\d\d-\d\d$/.test(from)) return null;
+  const start = Date.parse(`${from}T00:00:00Z`);
+  if (!Number.isFinite(start) || new Date(start).toISOString().slice(0, 10) !== from) return null;
+  const days = Array.from({ length: 7 }, (_, i) => shiftDay(from, i));
+  if (!days.some((day) => values.has(day))) return null;
+  const short = new Intl.DateTimeFormat(dateLocale(), {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    timeZone: "UTC",
+  });
+  return (
+    <section className="ins-picked-week" aria-label="Week from Overview">
+      <h3>{formatDays(from, shiftDay(from, 6))}</h3>
+      <dl>
+        {days.map((day) => {
+          const value = values.get(day);
+          return (
+            <div key={day}>
+              <dt>
+                <time dateTime={day} aria-current={selected === day ? "date" : undefined}>
+                  {short.format(new Date(day))}
+                </time>
+              </dt>
+              <dd>{value === undefined ? "No record" : format(value)}</dd>
+            </div>
+          );
+        })}
+      </dl>
+    </section>
+  );
+}
+
 /** Health stores today's target. Earlier weeks are compared with that same current goal. */
 function Goal({ s, days }: { s: Measure; days: readonly { value: number | null }[] }) {
   const goal = s.goal;
@@ -213,7 +270,9 @@ export function Overview() {
                     <li key={s.id}>
                       <h3>
                         <Icon size={16} aria-hidden="true" />
-                        <Link href={trendLink(s.id)}>{s.label}</Link>
+                        <Link href={weekLink(s.id, back, week.from, recorded.at(-1)?.day)}>
+                          {s.label}
+                        </Link>
                       </h3>
                       <p className="ins-value">
                         {format(value)}
@@ -709,6 +768,12 @@ export function Trends() {
                 </p>
               </div>
               <Goal s={s} days={samples} />
+              <SelectedWeek
+                from={chosen[`${s.id}.week`]}
+                selected={chosenDay}
+                values={byDay}
+                format={format}
+              />
               {recorded >= ENOUGH_TO_DRAW && (
                 <div className="ins-trend-charts" data-wide={same ? "" : undefined}>
                   <div>

@@ -699,6 +699,52 @@ describe("sources and refreshing", () => {
 });
 
 describe("earlier weeks", () => {
+  it("opens a tile on the same seven days, including a week beyond three months and missing days", () => {
+    const steps = series[0];
+    if (!steps) throw new Error("missing steps");
+    current.sources = [
+      {
+        id: "health",
+        label: "Health",
+        days: 36,
+        status: "found",
+        series: [{ ...steps, points: [{ at: "2026-07-29", value: 4510 }, ...steps.points] }],
+      },
+    ];
+    asked = new URLSearchParams("week=21");
+    show(<Overview />);
+    const link = linkTo("Steps");
+    expect(link).toMatch(/^\/insights\/trends\?period=150.*#health-steps$/);
+    cleanup();
+    asked = new URL(link as string, "https://test.invalid/").searchParams;
+    expect(asked.get("health.steps")).toBe("2026-07-29");
+    show(<Trends />);
+    const range = screen.getByRole("region", { name: "Week from Overview" });
+    expect(range.textContent).toContain("4,510 steps");
+    expect(within(range).getAllByText("No record")).toHaveLength(6);
+    cleanup();
+    asked = new URLSearchParams("health.steps.week=2026-02-30");
+    show(<Trends />);
+    expect(screen.queryByRole("region", { name: "Week from Overview" })).toBeNull();
+  });
+  it.each([
+    ["1", "30"],
+    ["4", "90"],
+  ])("uses the shortest period that fits week %s and marks its last reading", (week, period) => {
+    asked = new URLSearchParams({ week });
+    show(<Overview />);
+    const link = linkTo("Steps");
+    expect(link).toContain(`?period=${period}&`);
+    cleanup();
+    asked = new URL(link as string, "https://test.invalid/").searchParams;
+    show(<Trends />);
+    const selected = screen.getByRole("region", { name: "Week from Overview" });
+    expect(selected.querySelectorAll("time")).toHaveLength(7);
+    expect(selected.querySelector("time[aria-current=date]")?.getAttribute("datetime")).toBe(
+      asked.get("health.steps"),
+    );
+    expect(document.querySelectorAll(".sc-chosen")).toHaveLength(1);
+  });
   it("counts only whole recorded days against the current Health goals and preserves an exact target", () => {
     const [steps, sleep] = series;
     if (!steps || !sleep) throw new Error("missing fixture");
