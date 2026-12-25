@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
@@ -341,7 +342,7 @@ function SharingContent({
   const [noticesFailed, setNoticesFailed] = useState(false);
   /** Who a typed name turned out to be: shown for a check before anything is shared. */
   const [found, setFound] = useState("");
-  const foundAt = useRef(0);
+  const foundAt = useRef(Number.POSITIVE_INFINITY);
   const [message, setMessage] = useState("");
   const [purpose, setPurpose] = useState("");
   const [duration, setDuration] = useState<SharingDuration>("until-revoked");
@@ -493,6 +494,10 @@ function SharingContent({
     );
   }, []);
   const toCheck = query.trim() ? undefined : selected.find((person) => person.webId === found);
+  useEffect(() => {
+    // Count time from when the resolved address is on screen.
+    foundAt.current = toCheck?.webId ? performance.now() : Number.POSITIVE_INFINITY;
+  }, [toCheck?.webId]);
   const wanted = query.trim().toLowerCase();
   const unaddressed = wanted
     ? contacts.unaddressed.find((name) => name.toLowerCase().includes(wanted))
@@ -772,10 +777,14 @@ function SharingContent({
     // Only those chosen when Share was pressed: another may be half typed by now.
     if (!adding.some((person) => accounts.missing.includes(person.webId))) void share(adding);
   }, [adding, accounts.checking]);
-  async function add() {
+  async function add(pressedAt: number, clicks = 1) {
     if (sharingGrantPolicy(current.current).disabled) return;
-    // The second half of a double-click is no answer to an address that has only just appeared.
-    if (toCheck && performance.now() - foundAt.current < READ_ADDRESS_MS) return;
+    // A busy page may deliver a second click or Enter much later than the press.
+    // Neither that nor a native double-click confirms a newly shown address.
+    if (toCheck) {
+      const elapsed = Math.min(pressedAt, performance.now()) - foundAt.current;
+      if (clicks > 1 || !(elapsed >= READ_ADDRESS_MS)) return;
+    }
     // An address still in the box counts: people press Share straight after typing it. A name does
     // not: names repeat and can be imitated, so its address is shown for a second press.
     let picked = selected;
@@ -800,7 +809,6 @@ function SharingContent({
       if (!entry.typed) {
         setError("");
         setFound(entry.person.webId);
-        foundAt.current = performance.now();
         return;
       }
     }
@@ -1080,7 +1088,7 @@ function SharingContent({
                 value={addRoles.includes(role) ? role : "viewer"}
                 roles={addRoles}
                 onChange={setRole}
-                {...(pending ? { onEnter: () => void add() } : {})}
+                {...(pending ? { onEnter: (pressedAt) => void add(pressedAt) } : {})}
               />
               {tells && (
                 <>
@@ -1168,7 +1176,7 @@ function SharingContent({
               onClick={(event) => {
                 // Closes the box's list, or it would now cover the place that was pressed.
                 event.currentTarget.focus();
-                void add();
+                void add(event.timeStamp, event.detail);
               }}
               // Focus stays in the box until the click, or its list would close and move this
               // button away from the pointer first.

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
 // The share dialog finds contacts by name, lists people by name, and adds people and groups
@@ -294,6 +295,38 @@ it("shows the address a typed name leads to, and shares only at the next press",
   add();
   await waitFor(() => expect(order).toEqual([DANA]));
   expect(screen.queryByText(/Check that this is the right/)).toBeNull();
+});
+
+it.each([
+  "queued",
+  "double",
+  "role",
+])("a %s press delivered late cannot confirm a newly resolved name", async (kind) => {
+  const { open, setPerson } = show({
+    contacts: [{ webId: DANA, displayName: "Dana Finch" }],
+  });
+  open();
+  await type("Dana Finch");
+  expect(await screen.findByText(/Check that this is the right Dana Finch/)).toBeTruthy();
+  const button =
+    kind === "role"
+      ? screen.getByRole("radio", { name: "Viewer" })
+      : screen.getByRole("button", { name: "Share" });
+  const press =
+    kind === "role"
+      ? new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+      : new MouseEvent("click", { bubbles: true, detail: kind === "double" ? 2 : 1 });
+  // Emulate a press that waited on the main thread while the address was appearing.
+  if (kind !== "double") Object.defineProperty(press, "timeStamp", { value: performance.now() });
+  await new Promise((resolve) => setTimeout(resolve, READ_ADDRESS_MS));
+  await act(async () => {
+    fireEvent(button, press);
+  });
+  expect(setPerson).not.toHaveBeenCalled();
+  expect(chips()).toContain(DANA);
+  expect(screen.getByText(/Check that this is the right Dana Finch/)).toBeTruthy();
+  add();
+  await waitFor(() => expect(order).toEqual([DANA]));
 });
 
 it("says that someone typed by name or address has access already", async () => {
