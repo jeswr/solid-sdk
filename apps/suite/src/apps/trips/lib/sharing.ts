@@ -101,7 +101,7 @@ export function sharedWithTrip(
 
 /** Changes who can view one document, for changes to a trip that have to change that too. */
 export interface TripAccess {
-  /** Let these people view it, besides those who can already. Nobody is let to edit it. */
+  /** Restore named editors on a trip only. Bookings and public links stay view-only. */
   give(url: string, readers: Readers): Promise<void>;
   /** Take away what these people have, and nobody else's. */
   take(url: string, readers: Readers): Promise<void>;
@@ -117,9 +117,13 @@ export function tripAccess(session: Session, given?: SharingAdapter): TripAccess
     async give(url, readers) {
       const files = adapter();
       const { people, general } = await files.load(url, signal());
-      for (const webId of readers.people)
-        if (!people.some((person) => person.webId === webId))
-          await files.setPerson(url, webId, "viewer");
+      const trip = childOf(new URL("trips/", session.storageUrl).href, url);
+      for (const webId of readers.people) {
+        const role = trip && readers.editors.includes(webId) ? "editor" : "viewer";
+        const before = people.find((person) => person.webId === webId);
+        if (!before || (role === "editor" && before.role === "viewer"))
+          await files.setPerson(url, webId, role);
+      }
       if (readers.link && general.mode === "restricted")
         await files.setGeneral(url, { mode: "link", role: "viewer" });
     },
@@ -158,10 +162,12 @@ export class TripSharingAdapter extends DependentSharingAdapter {
     private readonly store: Pick<TripsStore, "sharedElsewhere" | "prepareBookingShare">,
     private readonly files: SharingAdapter = new VerifiedWacSharingAdapter(session),
     /** Whether the owner put this booking on the trip on this page. */
-    added: (id: string) => boolean = () => false,
+    added: (id: string, tripId: string) => boolean = () => false,
   ) {
     const records = new Map(bookings.map((item) => [documentOf(item.id), item]));
-    const addedHere = new Set(bookings.flatMap(({ id }) => (added(id) ? [documentOf(id)] : [])));
+    const addedHere = new Set(
+      bookings.flatMap(({ id }) => (added(id, trip.id) ? [documentOf(id)] : [])),
+    );
     const folder = new URL("trips/", session.storageUrl).href;
     const kept = new URL("reservations/", folder).href;
     super(

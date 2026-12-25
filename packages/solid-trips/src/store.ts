@@ -144,7 +144,7 @@ export function sameDetails(a: Reservation, b: Reservation): boolean {
 const sameBooking = (a: Reservation, b: Reservation) =>
   a.id === b.id && a.modified === b.modified && sameDetails(a, b);
 /** A definite refusal: the request never ran (scope, unsupported) or a 4xx other than 408. */
-function definiteRefusal(error: unknown): boolean {
+function definiteRefusal(error: unknown): error is StorageError {
   if (!(error instanceof StorageError)) return false;
   if (error.code === "scope" || error.code === "unsupported") return true;
   return error.status !== null && error.status >= 400 && error.status < 500 && error.status !== 408;
@@ -241,7 +241,8 @@ export function createTripsStore(ports: StorePorts) {
         return await storage.create(container, null, { contentType: "text/turtle", exactUrl: at });
       } catch (error) {
         // Undo can use a new address. Retrying an offline creation must never make a second copy.
-        if (exact || !definiteRefusal(error)) throw error;
+        if (!definiteRefusal(error)) throw error;
+        if (exact && (error.status !== 409 || (await exists(at)))) throw error;
       }
     return storage.create(container, null, { contentType: "text/turtle" });
   }

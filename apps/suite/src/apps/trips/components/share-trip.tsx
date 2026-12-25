@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 /** Sharing a trip: the dialog, and what the trip's page says about who can open what is on it. */
@@ -38,7 +39,7 @@ export function ShareTrip({ trip, close }: { trip: Trip; close: () => void }) {
   // The dialog shares what it listed when it opened. Anything added since needs it opened again.
   const [{ own, apart, elsewhere, adapter }] = useState(() => {
     const found = sharingOf(trip, trips, reservations, store);
-    const own = sharedWithTrip(found, store, state.added);
+    const own = sharedWithTrip(found, store, (id) => state.added(id, trip.id));
     return {
       own,
       // Taking someone's access away covers these too.

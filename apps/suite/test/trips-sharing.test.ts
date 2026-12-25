@@ -360,3 +360,35 @@ it("checks the last booking before sharing the first and still allows access rem
   await adapter.setPerson(url, ANNA, null);
   for (const doc of [id, ...kit.trip(id).reservations]) expect(await kit.who(doc)).toEqual([]);
 });
+
+it("counts a booking as added by the owner only on the trip it was added to", async () => {
+  const kit = await tripsPod();
+  const first = await kit.make("Lisbon", [stay]);
+  const second = await kit.make("Porto", []);
+  const item = kit.booking("Casa Azul", first) as Reservation;
+  await kit.allow(second, ANNA, "editor");
+  await kit.state.lookAgain(second);
+  const adapter = new TripSharingAdapter(
+    kit.session,
+    { id: second },
+    [item],
+    kit.store,
+    undefined,
+    kit.state.added,
+  );
+  await adapter.load(documentOf(second), signal());
+  await adapter.setPerson(documentOf(second), BEN, "viewer");
+  expect(await kit.who(item.id)).toEqual([]);
+});
+it("upgrades only a trip's viewer on undo and never grants write access to a booking", async () => {
+  const kit = await tripsPod();
+  const first = await kit.make("Lisbon", [stay]);
+  const item = kit.booking("Casa Azul", first) as Reservation;
+  const access = tripAccess(kit.session);
+  await kit.allow(first, ANNA);
+  for (const id of [first, item.id])
+    await access.give(documentOf(id), { people: [ANNA], editors: [ANNA], link: false });
+  await kit.state.lookAgain(first);
+  expect(kit.store.readers(first)?.editors).toEqual([ANNA]);
+  expect(kit.store.readers(item.id)).toEqual({ people: [ANNA], editors: [], link: false });
+});

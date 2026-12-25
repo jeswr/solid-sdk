@@ -449,3 +449,18 @@ it("retires a spare when a different booking has no tickets at all", async () =>
   expect(await store.removeUnusedTickets([ticket.url])).toEqual([ticket.url]);
   await expect(original.head(ticket.url)).rejects.toMatchObject({ code: "not-found" });
 });
+
+it("uses another address only if a conflict means the server chooses the name and the first is absent", async () => {
+  const { store, storage, original } = await fixture();
+  const id = `${root}trips/reservations/first.ttl#it`;
+  const create = () => store.addReservation(flight, id, { exact: true });
+  const conflict = new StorageError("conflict", { url: id, method: "PUT", status: 409 });
+  storage.create = (at, body, options) =>
+    options?.exactUrl ? Promise.reject(conflict) : original.create(at, body, options);
+  expect((await create()).id).not.toEqual(id);
+  await original.create(`${root}trips/reservations/`, null, {
+    exactUrl: id.split("#")[0] as string,
+    contentType: "text/turtle",
+  });
+  await expect(create()).rejects.toBe(conflict);
+});

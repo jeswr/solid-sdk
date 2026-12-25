@@ -472,7 +472,11 @@ export function createTripsState(
     ),
   });
   /** The bookings that the person put on a trip on this page, which nobody else can have named. */
-  const addedHere = new Set<string>();
+  const addedHere = new Map<string, string>();
+  const addedTo = (id: string, tripId?: string) => {
+    const on = addedHere.get(actual(id));
+    return on !== undefined && (tripId === undefined || actual(on) === actual(tripId));
+  };
   /** Save bookings on a trip. `create` get a new document each; `link` have one already. */
   async function saveOn(
     snapshot: TripSnapshot,
@@ -487,12 +491,14 @@ export function createTripsState(
         added.push(
           await (item.id.startsWith("pending:")
             ? store.addReservation(bookingInput(item))
-            : // One that was deleted goes back where it was.
-              store.addReservation(bookingInput(item), item.id, { exact })),
+            : exact
+              ? store.addReservation(bookingInput(item), item.id, { exact })
+              : // One that was deleted goes back where it was.
+                store.addReservation(bookingInput(item), item.id)),
         );
       const saved = await store.saveTrip(onto(trip, [...link, ...added]));
       for (const [at, item] of create.entries()) moved(item.id, added[at]?.id as string);
-      for (const { id } of added) addedHere.add(id);
+      for (const { id } of added) addedHere.set(id, saved.id);
       return {
         ...snapshot,
         trips: snapshot.trips.map((entry) => (entry.id === saved.id ? saved : entry)),
@@ -940,7 +946,7 @@ export function createTripsState(
         );
         noteReaders(
           deletion,
-          kept.map(({ id }) => id),
+          kept.filter((item) => store.owns(item)).map(({ id }) => id),
         );
         await closeTo(saved.id, kept, trips);
         return {
@@ -1074,8 +1080,12 @@ export function createTripsState(
           if (deletion.undone) return snapshot;
           await store.deleteTrip(trip);
           noteReaders(deletion, [trip.id]);
+          // A trip's links alone don't say who put a booking on it. Editors may already
+          // have left. On a shareable store, only remove files we created for this trip here.
+          const privateStore = !access && !store.readers?.(trip.id)?.editors.length;
+          const eligible = trip.reservations.filter((id) => privateStore || addedTo(id, trip.id));
           const { free: doomed, unsure } = await unused(
-            ownedOnlyBy(snapshot, trip.id, trip.reservations),
+            ownedOnlyBy(snapshot, trip.id, eligible),
             deletion,
           );
           const kept = new Set<Reservation>(unsure);
@@ -1102,7 +1112,7 @@ export function createTripsState(
           );
           noteReaders(
             deletion,
-            left.map((item) => item.id),
+            left.filter((item) => store.owns(item)).map((item) => item.id),
           );
           await closeTo(trip.id, left, trips);
           return {
@@ -1205,7 +1215,7 @@ export function createTripsState(
       return refreshing;
     },
     /** Whether the person put this booking on a trip on this page. */
-    added: (id: string) => addedHere.has(actual(id)),
+    added: addedTo,
     /** Look again at who can open a trip and what is on it, after the Share dialog. */
     async lookAgain(tripId: string) {
       const trip = view.trips.find((entry) => is(entry, tripId));

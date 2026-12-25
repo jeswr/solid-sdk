@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 // What becomes of who can open a trip and its bookings when the trip changes.
 import { type Reservation, TripsPrivacyError } from "@jeswr/solid-trips";
@@ -504,4 +505,50 @@ it("changes nobody's access without a way to", async () => {
   plain.closeBookings(kit.id, kit.trip(kit.id).reservations);
   await plain.lookAgain(kit.id);
   expect(kit.calls).toEqual([]);
+});
+
+describe("editor access and deletion", () => {
+  it.each([
+    true,
+    false,
+  ])("keeps the owner's other booking even if an editor linked it (still editing %s)", async (editing) => {
+    const kit = await tripsPod();
+    const id = await kit.make("Lisbon", [stay]);
+    const other = await kit.store.addReservation(dinner);
+    await kit.allow(id, ANNA, "editor");
+    await kit.state.lookAgain(id);
+    const trip = kit.trip(id);
+    // As if saved by the editor, without the owner attaching the independent booking.
+    await kit.store.saveTrip({ ...trip, reservations: [...trip.reservations, other.id] });
+    if (!editing) await kit.allow(id, ANNA, null);
+    await kit.state.refresh();
+    expect(kit.booking("Marisol", id)).toBeDefined();
+    kit.calls.length = 0;
+    const undo = kit.state.removeTrip(id);
+    await kit.settle();
+    expect(kit.calls).not.toContain(`DELETE ${documentOf(other.id)}`);
+    expect((await kit.store.load()).reservations.find((item) => item.id === other.id)?.title).toBe(
+      "Marisol",
+    );
+    undo();
+    await kit.settle();
+    expect(kit.booking("Marisol", id)?.id).toEqual(other.id);
+    expect(await kit.who(other.id)).toEqual([]);
+  });
+  it("restores named editors on the trip, viewers on the booking and read-only link access", async () => {
+    const kit = await shared();
+    const item = kit.at("Casa Azul");
+    await kit.allow(kit.id, ANNA, "editor");
+    await kit.allow(kit.id, BEN);
+    await kit.open(kit.id);
+    await kit.state.lookAgain(kit.id);
+    const undo = kit.state.removeTrip(kit.id);
+    await kit.settle();
+    undo();
+    await kit.settle();
+    await kit.state.lookAgain(kit.id);
+    expect(kit.store.readers(kit.id)).toEqual({ people: [ANNA, BEN], editors: [ANNA], link: true });
+    expect(kit.store.readers(item.id)).toEqual({ people: [ANNA], editors: [], link: false });
+    expect(kit.failure).not.toHaveBeenCalled();
+  });
 });

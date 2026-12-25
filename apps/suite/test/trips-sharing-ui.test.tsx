@@ -1,6 +1,8 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
 // Sharing a trip from its page, and opening one that someone else shared.
+import { setGrants } from "@jeswr/pod-access/roles";
 import type { Reservation } from "@jeswr/solid-trips";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -163,18 +165,34 @@ it("offers to close a booking that people who can't open the trip can open", asy
 it("says when it can't tell who has access, and looks again", async () => {
   await kit.allow(id, ANNA);
   // A rule for anyone signed in, which Trips doesn't count as sharing with a person.
-  const rules = `${documentOf(id)}.acl`;
-  const before = await (await kit.pod.fetch(rules)).text();
-  const write = (body: string) =>
-    kit.pod.fetch(rules, { method: "PUT", headers: { "content-type": "text/turtle" }, body });
-  await write(
-    `${before}\n[] a <http://www.w3.org/ns/auth/acl#Authorization>; <http://www.w3.org/ns/auth/acl#agentClass> <http://www.w3.org/ns/auth/acl#AuthenticatedAgent>; <http://www.w3.org/ns/auth/acl#accessTo> <${documentOf(id)}>; <http://www.w3.org/ns/auth/acl#mode> <http://www.w3.org/ns/auth/acl#Read>.`,
-  );
+  const grant = async (authenticated: boolean) => {
+    const { fetch, webId, storageUrl: root } = kit.session;
+    const result = await setGrants(
+      [documentOf(id)],
+      [
+        { agent: { type: "webid", id: webId }, role: "manager", inherited: false, source: "" },
+        { agent: { type: "webid", id: ANNA }, role: "viewer", inherited: false, source: "" },
+        ...(authenticated
+          ? [
+              {
+                agent: { type: "authenticated" },
+                role: "viewer",
+                inherited: false,
+                source: "",
+              } as const,
+            ]
+          : []),
+      ],
+      { fetch, webId, root, kind: "resource", ownOnly: true },
+    );
+    expect(result.failed).toEqual([]);
+  };
+  await grant(true);
   await openOwn();
   expect(sharing()?.textContent).toContain("couldn't check who can open this trip");
   await press("See who has access");
   await press("Done");
-  await write(before);
+  await grant(false);
   await kit.allow(id, ANNA, null);
   await kit.allow(kit.trip(id).reservations[0] as string, ANNA, "editor");
   await press("Check again");

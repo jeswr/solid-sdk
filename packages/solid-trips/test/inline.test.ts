@@ -197,3 +197,20 @@ it("leaves private ticket names and addresses out of bookings inside a trip", as
   expect(body).not.toContain(ticket.url);
   expect((await parsed(body))?.inline?.[0]?.tickets).toBeUndefined();
 });
+
+it("requires fresh write permission and a strong version on every editor save", async () => {
+  for (const allow of ['user="read"', ""]) {
+    const mine = await pod({ allow });
+    await expect(
+      changeSharedTrip(mine.fetch, url, (now) => ({ ...now, notes: "Private draft" })),
+    ).rejects.toMatchObject({ status: 403 });
+    expect(mine.puts).toHaveLength(0);
+  }
+  for (const etag of ["*", "not-a-version"]) {
+    const mine = await pod({ etag });
+    await expect(
+      changeSharedTrip(mine.fetch, url, (now) => ({ ...now, name: "New" })),
+    ).rejects.toThrow("version");
+    expect(mine.puts).toHaveLength(0);
+  }
+});

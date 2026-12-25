@@ -171,10 +171,15 @@ export async function changeSharedTrip(
 ): Promise<void> {
   const http = refuseRedirects(fetch);
   for (let tries = 0; tries < 2; tries++) {
-    const { dataset, etag } = await get(fetch, url, signal, { "cache-control": "no-cache" });
-    if (!etag || etag.startsWith("W/"))
+    const { dataset, etag, headers } = await get(fetch, url, signal, {
+      "cache-control": "no-cache",
+    });
+    if (!etag || !/^"[\x21\x23-\x7e\x80-\xff]*"$/.test(etag))
       throw new Error("A version is required to change this trip safely");
     const now = tripIn(url, dataset);
+    // An editor may have become a viewer while offline, or between the two attempts.
+    if (wacAllowOf(headers)?.write !== true)
+      throw Object.assign(new Error("This trip is read-only"), { status: 403 });
     const next = change(now);
     if (next === now) return;
     const { graph } = prepareTrip({
