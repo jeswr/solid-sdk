@@ -3,7 +3,7 @@ import "./drive-ui-dom";
 import { expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  toast: Object.assign(vi.fn(), { error: vi.fn() }),
+  toast: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }),
   save: vi.fn(async (_blob: Blob, _name: string, _type?: string) => true),
 }));
 vi.mock("@jeswr/suite-ui", async (original) => ({
@@ -335,7 +335,9 @@ it("lets a viewer look, download and nothing else", async () => {
   expect(o.engine.setCharts).not.toHaveBeenCalled();
   expect(o.onOpen).not.toHaveBeenCalled();
   expect(o.box().querySelector(".sht-chart-corner")).toBeNull();
-  await expect(choose(o, "Edit chart")).rejects.toThrow("Missing Edit chart: Download as picture");
+  await expect(choose(o, "Edit chart")).rejects.toThrow(
+    "Missing Edit chart: Copy as picture,Download as picture",
+  );
   await press(o.box(), "Escape");
   expect(o.engine.focus).toHaveBeenCalled();
 });
@@ -484,6 +486,28 @@ it("downloads a chart as a picture, and says when it can't", async () => {
   await choose(o, "Download as picture");
   await vi.waitFor(() =>
     expect(mocks.save).toHaveBeenLastCalledWith(blob, "Chart.png", "image/png"),
+  );
+  // The browser is given the drawing to wait for, or says no.
+  const copied: Promise<Blob>[] = [];
+  const write = vi.fn(async ([item]: { data: Record<string, Promise<Blob>> }[]) => {
+    copied.push(item?.data["image/png"] as Promise<Blob>);
+  });
+  vi.stubGlobal(
+    "ClipboardItem",
+    class {
+      constructor(readonly data: Record<string, Promise<Blob>>) {}
+    },
+  );
+  vi.stubGlobal("navigator", { clipboard: { write } });
+  await choose(o, "Copy as picture");
+  await vi.waitFor(() => expect(mocks.toast.success).toHaveBeenCalledOnce());
+  expect(await copied[0]).toBe(blob);
+  write.mockRejectedValue(new Error("No"));
+  await choose(o, "Copy as picture");
+  await vi.waitFor(() =>
+    expect(mocks.toast.error).toHaveBeenCalledWith(
+      expect.stringContaining("didn't let Sheets copy"),
+    ),
   );
   context.mockReturnValue(null);
   blob = null;

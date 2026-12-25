@@ -238,6 +238,10 @@
 .sht-editor [data-u-comp="status-bar-statistic-picker"] {
   color: var(--foreground);
 }
+/* The rest of the page takes no presses while a menu is open; the other menus do. */
+.sht-menubar[data-open] {
+  pointer-events: auto;
+}
 .sht-menubar button {
   font-weight: 400;
 }
@@ -268,6 +272,16 @@
   color: var(--foreground-muted);
   font-size: var(--text-xs);
 }
+/* On a line of its own, below the name and the keys. */
+:has(> .sht-menu-reason) {
+  flex-wrap: wrap;
+}
+.sht-menu-reason {
+  flex-basis: 100%;
+  order: 1;
+  color: var(--foreground-muted);
+  font-size: var(--text-xs);
+}
 .sht-menu-section svg {
   margin-inline-start: auto;
 }
@@ -284,15 +298,6 @@
 [data-u-comp="sheets-filter-panel"] label[data-u-comp="checkbox"] ~ div a {
   position: relative;
   z-index: 1;
-}
-/* The engine draws a dollar whatever the money is. */
-.sht-univer [data-u-command="sheet.command.numfmt.set.currency"] > svg {
-  display: none;
-}
-.sht-univer [data-u-command="sheet.command.numfmt.set.currency"]::before {
-  content: var(--sht-currency) / "";
-  font-size: 17px;
-  line-height: 1;
 }
 .sht-editor {
   min-width: 0;
@@ -392,15 +397,23 @@
 :is(.ish-frame, .suite-shell)[data-app="sheets"] :is(.ish-main, .suite-main):has(.sht-editor) {
   overflow: hidden;
 }
+/* On a touch screen everything pressed is made 44px high, which cut off the name box and stretched
+   the engine's zoom slider. The bars have sizes of their own. */
+.sht-univer :is(a, button, input) {
+  min-height: 0;
+}
 @media (max-width: 639px) {
   :is(.ish-frame, .suite-shell)[data-app="sheets"],
   :is(.ish-frame, .suite-shell)[data-app="sheets"] :is(.ish-main, .suite-main) {
     min-width: 0;
     max-width: 100%;
   }
-  /* The header keeps Comments and Share beside the menu, so the spreadsheet's name can be read.
-     Menu, Insert, Comment does what the hidden button does. */
-  .sht-comment-buttons > :first-child {
+  /* The header keeps the menu, Comments and Share, so the spreadsheet's name can be read. The
+     toolbar and Insert, Comment do what the hidden button does; the bell is on every other page. */
+  .sht-comment-buttons > :not(:last-child),
+  .suite-shell[data-app="sheets"]:has(.sht-editor)
+    .suite-topbar-actions
+    ~ span:has(> .suite-shell-icon-button) {
     display: none;
   }
   .sht-list {
@@ -428,7 +441,11 @@
     display: none;
   }
   .sht-context {
-    gap: var(--space-1);
+    gap: 0;
+  }
+  /* "Untitled spreadsheet" just fits. */
+  .sht-title .suite-editable {
+    padding-inline-end: 0;
   }
   .sht-back {
     width: 24px;
@@ -448,27 +465,19 @@
     overflow: hidden;
     clip-path: inset(50%);
   }
-  /* Univer's compact preset hides the ribbon; File is the single overflow menu. */
-  .sht-univer [data-u-comp="formula-bar-actions"] {
-    width: 90px;
-  }
-  .sht-univer [data-u-comp="formula-bar-actions"] > * {
-    width: 30px;
-    height: 100%;
-  }
-  /* High enough for a finger: the name box, the tick and the cross are what a phone types with. */
+  /* Room for a finger: the engine's bar is made for a mouse. */
   .sht-univer [data-u-comp="formula-bar"] {
-    height: 40px;
+    height: 44px;
     min-width: 0;
     overflow: hidden;
     flex-wrap: nowrap;
   }
   .sht-univer [data-u-comp="formula-bar"] > :first-child {
-    width: 76px;
-    height: 40px;
-    flex: 0 0 76px;
+    width: 72px;
+    height: 44px;
+    flex: 0 0 72px;
   }
-  /* Its own size is for a taller bar: the name was cut off, and its arrow lay over the next tool. */
+  /* Its own size is for a wider bar: the name was cut off, and its arrow lay over the next tool. */
   .sht-univer [data-u-comp="formula-bar"] [data-u-comp="defined-name"] {
     width: 100%;
     padding-block: 0;
@@ -478,21 +487,18 @@
     min-height: 0;
   }
   .sht-univer [data-u-comp="formula-bar"] [data-u-comp="defined-name"] > :first-child {
+    min-height: 0;
     padding-inline-end: 22px;
+    line-height: 44px;
   }
   .sht-univer [data-u-comp="formula-bar"] > :nth-child(2) {
     min-width: 0;
     flex: 1;
   }
-  /* The words of the cell are drawn from the top of their box. */
-  .sht-univer [data-u-comp="formula-bar"] > :nth-child(2) > :last-child > :first-child {
-    padding-top: 6px;
-  }
-  .sht-univer
-    [data-u-comp="formula-bar"]
-    > :nth-child(2)
-    > :has([data-u-comp="formula-bar-actions"]) {
-    padding-block: 0;
+  /* The engine draws the text at the top of a bar made for a mouse. */
+  .sht-univer [data-u-comp="formula-bar"] :has(> * > * > [data-u-comp="formula-editor"]) {
+    box-sizing: border-box;
+    padding-block-start: 9px;
   }
   .sht-univer [data-u-comp="status-bar-statistic-picker"] {
     min-height: 40px;
@@ -504,6 +510,13 @@
   /* Its own width is that of a wider phone: the button that applies it was cut off. */
   [data-u-comp="sheets-filter-panel"] {
     max-width: calc(100vw - 16px);
+  }
+  .sht-univer [data-u-comp="formula-bar-actions"] {
+    width: 116px;
+  }
+  .sht-univer [data-u-comp="formula-bar-actions"] > span {
+    width: 38px;
+    height: 44px;
   }
   .sht-univer [data-u-comp="slide-tab-bar"] {
     overflow-x: auto;
@@ -875,35 +888,6 @@
   display: grid;
   gap: var(--space-3);
 }
-.sht-colours {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: var(--space-2);
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-.sht-colours legend {
-  margin-bottom: var(--space-2);
-  padding: 0;
-}
-.sht-colours button {
-  min-height: 40px;
-  border: 1px solid var(--border-strong, var(--border));
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  color: var(--foreground);
-  cursor: pointer;
-}
-/* A line through it: this one takes the colour away. */
-.sht-colours button[data-none] {
-  background: linear-gradient(
-    to top left,
-    transparent 48%,
-    var(--foreground-muted) 48% 52%,
-    transparent 52%
-  );
-}
 .sht-data-options .sht-sort-scope {
   display: grid;
   gap: var(--space-2);
@@ -928,71 +912,3 @@
 }
 
 /* AUTHORED-BY Codex GPT-6.1-Sol */
-.sht-history-dialog[data-slot="dialog-content"] {
-  width: min(1100px, calc(100vw - var(--space-6)));
-  max-width: 1100px;
-  align-content: start;
-  max-height: calc(100dvh - var(--space-6));
-  overflow: auto;
-}
-@media (min-width: 640px) {
-  .sht-history-dialog[data-slot="dialog-content"] {
-    top: 0;
-    right: 0;
-    left: auto;
-    height: 100dvh;
-    max-height: 100dvh;
-    translate: none;
-    transform: none;
-    border-radius: 0;
-  }
-}
-.sht-history-layout {
-  display: grid;
-  grid-template-columns: minmax(180px, 1fr) minmax(0, 3fr);
-  gap: var(--space-4);
-}
-.sht-version-list {
-  list-style: none;
-  padding: 0;
-  max-height: 50vh;
-  overflow: auto;
-}
-.sht-version-list button {
-  display: grid;
-  gap: var(--space-1);
-  width: 100%;
-  padding: var(--space-2);
-  text-align: left;
-  overflow-wrap: anywhere;
-  border-bottom: 1px solid var(--border);
-}
-.sht-version-list button[aria-current="true"] {
-  background: var(--muted);
-}
-.sht-version-grid {
-  height: 50vh;
-  min-height: 240px;
-}
-.sht-version-list button:hover {
-  background: var(--muted);
-}
-.sht-version-name {
-  display: grid;
-  gap: var(--space-2);
-  max-width: 28rem;
-}
-.sht-version-actions {
-  display: flex;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-  margin-block: var(--space-3);
-}
-@media (max-width: 639px) {
-  .sht-history-layout {
-    grid-template-columns: 1fr;
-  }
-  .sht-version-list {
-    max-height: 25vh;
-  }
-}

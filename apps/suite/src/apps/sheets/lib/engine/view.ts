@@ -77,7 +77,10 @@ export function gridView(
     },
     { passive: false },
   );
+  let disposed = false;
   const layout = (): GridLayout | undefined => {
+    // A grid being replaced goes before the drawings over it are told.
+    if (disposed) return undefined;
     const workbook = current();
     const area = canvas()?.parentElement;
     const render = injector.get(IRenderManagerService).getRenderUnitById(workbook.getId());
@@ -118,10 +121,25 @@ export function gridView(
       scroll: { left: main.viewportScrollX, top: main.viewportScrollY },
     };
   };
-  const stopTouch = scrollByTouch(container, { wheel }, ({ x, y }) => {
+  const onHeadings = ({ x, y }: { x: number; y: number }, now: GridLayout) =>
+    x < now.cells.left || y < now.cells.top;
+  const open = (at: { x: number; y: number }, first: { x: number; y: number }) => {
+    const now = layout();
+    if (!now || onHeadings(at, now)) return;
+    // The second tap chose its cell. On small cells the first may have been on the one beside it.
+    const range = current().getActiveSheet().getActiveRange()?.getRange();
+    if (!range) return;
+    const rect = cellsRect(range, now);
+    const { left, top } = onScreen(rect, now);
+    const x = first.x - left;
+    const y = first.y - top;
+    if (x >= 0 && y >= 0 && x <= rect.width * now.scale && y <= rect.height * now.scale)
+      current().startEditing();
+  };
+  const stopTouch = scrollByTouch(container, { wheel, open }, ({ x, y }) => {
     const now = layout();
     const range = current().getActiveSheet().getActiveRange()?.getRange();
-    if (!now || x < now.cells.left || y < now.cells.top) return true;
+    if (!now || onHeadings({ x, y }, now)) return true;
     if (!range) return false;
     const rect = cellsRect(range, now);
     const { left, top } = onScreen(rect, now);
@@ -149,6 +167,7 @@ export function gridView(
     },
     wheel,
     dispose() {
+      disposed = true;
       release();
       taken.disconnect();
       stopTouch();

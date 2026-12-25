@@ -12,9 +12,7 @@
   "entities": [
     {
       "name": "Download",
-      "typeIris": [
-        "https://schema.org/DataDownload"
-      ],
+      "typeIris": ["https://schema.org/DataDownload"],
       "subject": {
         "convention": "self"
       },
@@ -36,9 +34,7 @@
           "datatype": "http://www.w3.org/2001/XMLSchema#string",
           "minCount": 1,
           "maxCount": 1,
-          "in": [
-            "text/csv"
-          ],
+          "in": ["text/csv"],
           "guards": {
             "requiredFailClosed": true
           }
@@ -80,9 +76,7 @@
     },
     {
       "name": "Descriptor",
-      "typeIris": [
-        "https://schema.org/Dataset"
-      ],
+      "typeIris": ["https://schema.org/Dataset"],
       "subject": {
         "convention": "hash-it"
       },
@@ -113,9 +107,7 @@
     },
     {
       "name": "Column",
-      "typeIris": [
-        "https://schema.org/PropertyValue"
-      ],
+      "typeIris": ["https://schema.org/PropertyValue"],
       "subject": {
         "convention": "self"
       },
@@ -142,11 +134,7 @@
           "datatype": "http://www.w3.org/2001/XMLSchema#string",
           "minCount": 1,
           "maxCount": 1,
-          "in": [
-            "text",
-            "number",
-            "date-time"
-          ],
+          "in": ["text", "number", "date-time"],
           "guards": {
             "requiredFailClosed": true
           }
@@ -178,9 +166,7 @@
     },
     {
       "name": "Workbook",
-      "typeIris": [
-        "https://schema.org/SpreadsheetDigitalDocument"
-      ],
+      "typeIris": ["https://schema.org/SpreadsheetDigitalDocument"],
       "subject": {
         "convention": "hash-it"
       },

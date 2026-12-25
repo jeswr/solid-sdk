@@ -7,6 +7,7 @@ export {
   fileDelimiter,
   type ImportedCell,
   importTitle,
+  numberCells,
   readDelimited,
   readDelimitedText,
   tableCells,

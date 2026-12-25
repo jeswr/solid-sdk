@@ -6,6 +6,7 @@ import { Upload } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useRef } from "react";
 import { fileDelimiter, importTitle, readDelimitedText } from "../lib/csv/import";
+import { painted } from "../lib/pause";
 import { workbookHref } from "../lib/routes";
 import { csvImportFailure } from "../lib/univer-spike/csv";
 import { LIMITS, XlsxImportError } from "../lib/xlsx/common";
@@ -17,9 +18,10 @@ export function UploadSpreadsheet() {
   const service = useWorkbookService();
   const router = useRouter();
   const input = useRef<HTMLInputElement>(null);
+  const working = useRef(false);
   return (
     <>
-      <Button variant="outline" onClick={() => input.current?.click()}>
+      <Button variant="outline" onClick={() => working.current || input.current?.click()}>
         <Upload aria-hidden="true" size={18} />
         Upload
       </Button>
@@ -33,12 +35,16 @@ export function UploadSpreadsheet() {
         onChange={async (event) => {
           const file = event.currentTarget.files?.[0];
           event.currentTarget.value = "";
-          if (!file) return;
+          if (!file || working.current) return;
           const excel =
             /\.xlsx$/i.test(file.name) ||
             file.type === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
           const leftOut: string[] = [];
+          working.current = true;
+          // A large file takes seconds, and the page can do nothing else while it is read.
+          const progress = toast.loading(`Opening ${file.name}…`);
           try {
+            await painted();
             // Read as text, one of these would open as a sheet of nonsense.
             if (/\.(?:xls|xlsb|ods|numbers)$/i.test(file.name))
               throw new XlsxImportError(
@@ -72,6 +78,9 @@ export function UploadSpreadsheet() {
                   ? "Couldn't import this Excel file"
                   : (csvImportFailure(error) ?? "Couldn't import this CSV"),
             );
+          } finally {
+            working.current = false;
+            toast.dismiss(progress);
           }
         }}
       />

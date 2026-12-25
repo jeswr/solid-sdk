@@ -27,11 +27,13 @@ import type { SessionResourceGrant } from "@/shell/session/types";
 import type { WorkbookCollaboration } from "./collaboration/persistence";
 import type { DraftAnchor } from "./comments/anchors";
 import type { CellAnchor } from "./comments/selector";
-import type { CellLook, NumberFormat, SheetAction } from "./engine/commands";
+import type { DataTools } from "./data/contract";
+import type { CellLook } from "./engine/bar";
+import type { SheetAction, SheetChange } from "./engine/commands";
 import type { Speech } from "./engine/speaker";
 import type { Snapshot } from "./model/snapshot";
+import type { ShownSheet } from "./print/source";
 import type { StructuralEdit } from "./refs/model";
-import type { SummarySheet, SummarySource } from "./summary";
 
 export type { Snapshot, WorkbookMetadata };
 
@@ -345,16 +347,14 @@ export interface GridView {
 }
 
 export interface SheetEngine {
+  /** Quick inserts, clean-up, pivot tables, statistics and names. */
+  data?: DataTools;
   /** Open the native cell link editor (also edits/removes an existing link). */
   editLink?(): Promise<void>;
   /** What there is to sort around the selection, the best choice first; empty when nothing. */
   sortChoices?(): SortChoice[];
-  /** The table around the selected cell, without its totals; undefined where there is none. */
-  table?(): (SummarySource & { range: string }) | undefined;
-  /** Add a sheet with these cells after the one on screen, and show it. One undo step. */
-  addSheet?(name: string, cells: SummarySheet["cells"]): boolean;
-  /** Put today's date in the selected cell, written the way the reader writes dates. */
-  insertToday?(): boolean;
+  /** The table around the selected cell; undefined where there is none. */
+  table?(): { range: string } | undefined;
   /** The engine's own sort menus ask here instead of sorting. */
   onSortRequest?(listener: (request: SortRequest) => void): () => void;
   /** Sorts whole rows of the chosen cells. Totals at the bottom stay there. One undo step. */
@@ -366,12 +366,24 @@ export interface SheetEngine {
   }): SortResult;
   /** Put the keyboard back in the cells, for example after a menu closes. */
   focus?(): void;
+  /** The cells are on the page. The engine moves the keyboard itself just before, dropping keys. */
+  drawn?(): Promise<void>;
   /** Run one of the app menus' commands on the selection; false when editing is locked. */
   run?(action: SheetAction): Promise<boolean>;
-  /** Show the selected cells' numbers this way. */
-  setNumberFormat?(format: NumberFormat): Promise<boolean>;
-  /** Give the selected cells a colour or a size. */
-  setLook?(look: CellLook): Promise<boolean>;
+  /** Change the selection, or the sheet, to a chosen value. False when editing is locked. */
+  change?(change: SheetChange): Promise<boolean>;
+  /** Show the selected cells' numbers with this pattern; empty for none. */
+  setNumberFormat?(pattern: string): Promise<boolean>;
+  /** Put today's date or the time now in the selected cell. */
+  insertNow?(part: "date" | "time"): Promise<boolean>;
+  /** Show the next sheet, or the one before. */
+  stepSheet?(step: 1 | -1): void;
+  /** Select the whole rows or columns that the selection is in. */
+  selectWhole?(part: "rows" | "columns"): Promise<boolean>;
+  /** How the selected cells look now, for the toolbar and menus. */
+  look?(): CellLook;
+  /** Told when that may have changed. */
+  onLook?(listener: () => void): () => void;
   /** This person's own zoom, from 0.1 to 4. */
   setZoom?(ratio: number): Promise<boolean>;
   hasFilter?(): boolean;
@@ -400,12 +412,14 @@ export interface SheetEngine {
 
   /** App-owned chart metadata is retained beside the engine snapshot. */
   setCharts?(charts: import("./model/snapshot").JsonValue): void;
-  /** The live workbook with its charts: read it at once, and never keep or change it. */
+  /** The live workbook with its charts and comment anchors: read it at once, and never keep or change it. */
   peek?(): Snapshot;
-  /** A copy for a file, with the results that formulas wrote beside their own cells. Never save it. */
-  forFile?(): Snapshot;
   /** For drawing over the cells. */
   view?(): GridView;
+  /** The lasting names of a sheet's rows and columns, which co-editors share. */
+  axes?(sheetId: string): import("./collaboration/model").Axes | undefined;
+  /** A sheet cell by cell as it shows now, for printing. It follows the live workbook. */
+  shown?(sheetId: string): ShownSheet | undefined;
   /** Current rectangular selection, local to the active sheet. */
   selection?(): { sheetId: string; range: string };
   /** Includes background formula results, without scheduling another save. */
@@ -414,6 +428,8 @@ export interface SheetEngine {
   load(snapshot: Snapshot, workbookRevision?: string): void;
   /** The current workbook as a JSON-safe snapshot (passes `serializeSnapshot`). */
   snapshot(): Snapshot;
+  /** The workbook for a download: with the cells that one formula filled written out. */
+  exportSnapshot?(): Snapshot;
   /**
    * Fires after every mutation (cell edit, format, sheet add/rename/move/delete…). `elsewhere`
    * means only another person's edits arrived, which they save themselves.
@@ -421,9 +437,9 @@ export interface SheetEngine {
   onChange(listener: (origin?: "here" | "elsewhere") => void): () => void;
   /**
    * CSV of one sheet (default: the active sheet), cached formula results as values. Pass
-   * `escapeFormulas` for a file the user downloads (see `workbookToCsv`).
+   * `download` for a file the user downloads (see `workbookToCsv`).
    */
-  exportCsv(sheetId?: string, options?: { readonly escapeFormulas?: boolean }): string;
+  exportCsv(sheetId?: string, options?: { readonly download?: boolean }): string;
   activeSheet(): ActiveSheet;
   /**
    * Adds the cells of a comma, semicolon or tab separated file (see `readDelimited`), or
@@ -484,7 +500,7 @@ export interface MountEngineOptions {
   readonly readOnly?: boolean;
   readonly snapshot: Snapshot;
   readonly dark: boolean;
-  /** Narrow viewport (< 640 px): no ribbon toolbar; formula bar, grid and sheet tabs only. */
+  /** Narrow viewport (< 640 px): the engine leaves out what needs the room. */
   readonly compact: boolean;
   /** A link the user entered was refused: only web and email addresses are accepted. */
   readonly onLinkRefused?: () => void;

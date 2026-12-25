@@ -35,6 +35,7 @@ const headless = await vi.hoisted(async () => {
         type: core.CommandType.OPERATION,
         handler: () => true,
       });
+    univer.__getInjector().add(["typed-style", { useValue: { getDefaultStyle: () => ({}) } }]);
     return { univer, univerAPI: FUniver.newAPI(univer) };
   };
   const bridge = core.createIdentifier<{ getEditorDirty(): boolean }>("test.bridge");
@@ -64,6 +65,10 @@ vi.mock("@univerjs/presets", () => ({
 }));
 vi.mock("@univerjs/preset-sheets-core", () => ({
   UniverSheetsCorePreset: () => ({}),
+  SetDocInputStyleCommand: {
+    handler: (accessor: { get(token: string): unknown }) => accessor.get("typed-style"),
+  },
+  IShortcutService: "shortcuts",
   IEditorBridgeService: headless.bridge,
   ILayoutService: "layout",
   KeyCode: { F2: 113 },
@@ -357,6 +362,10 @@ it("keeps someone else's edit to itself, and does not mistake it for a change he
   theirs("Quito");
   expect(await said()).toEqual([]);
   expect(here).toHaveBeenLastCalledWith("Quito, A2");
+  // The same once leaving the cells has long been dealt with.
+  theirs("Cusco");
+  expect(await said()).toEqual([]);
+  expect(here).toHaveBeenLastCalledWith("Cusco, A2");
 });
 
 it("is silent for a chart or anything outside, and describes itself to who comes back", async () => {

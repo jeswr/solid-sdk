@@ -9,7 +9,7 @@ import type {
 } from "@univerjs/core";
 import { strToU8, zipSync } from "fflate";
 import { readCharts } from "../charts/spec";
-import type { Spilled } from "../engine/spilled";
+import { filledRanges } from "../data/spills";
 import { cellLinkUrls, linkPlainText } from "../hyperlinks";
 import type { Snapshot } from "../model/snapshot";
 import { chartXml, drawingXml, type PlacedChart } from "./charts";
@@ -32,6 +32,7 @@ import {
   VALIDATIONS,
   validationsXml,
 } from "./rules";
+import { renameSheetReferences } from "./sheet-refs";
 import { StyleSheetWriter, writeColor } from "./styles";
 
 interface SharedFormula {
@@ -48,7 +49,10 @@ interface SharedFormula {
  * cell is the top-left of the group, so those groups are written as shared formulas.
  * Other groups keep only their cached values.
  */
-function sharedFormulas(cellData: NonNullable<IWorksheetData["cellData"]>) {
+function sharedFormulas(
+  cellData: NonNullable<IWorksheetData["cellData"]>,
+  excelFormula: (formula: string) => string,
+) {
   const groups = new Map<
     string,
     {
@@ -82,7 +86,7 @@ function sharedFormulas(cellData: NonNullable<IWorksheetData["cellData"]>) {
       group.lastColumn = Math.max(group.lastColumn, column);
       if (cell.f) {
         group.masters += 1;
-        group.text = toExcelFormula(cell.f);
+        group.text = excelFormula(cell.f);
         group.row = row;
         group.column = column;
       }
@@ -142,10 +146,14 @@ function linksXml(cells: readonly [ref: string, cell: ICellData][]) {
 }
 
 /** What the engine's plugin of this name keeps in the workbook. */
-function resource<T>(workbook: IWorkbookData, name: string): Record<string, T> {
+function resource<T>(
+  workbook: IWorkbookData,
+  name: string,
+  change?: (key: string, value: unknown) => unknown,
+): Record<string, T> {
   const data = workbook.resources?.find((item) => item.name === name)?.data;
   try {
-    return (data && JSON.parse(data)) || {};
+    return (data && JSON.parse(data, change)) || {};
   } catch {
     return {};
   }
@@ -158,7 +166,10 @@ const columnWidth = (pixels: number) => Math.min(255, Math.max(0, (pixels - 5) /
 /** A link with no colour of its own looks like one in Excel too. */
 const LINK_LOOK: IStyleData = { cl: { rgb: `#${"0563c1"}` }, ul: { s: 1 } };
 
-/** What `cm="1"` on a cell means: its formula covers as many cells as its result needs. */
+/**
+ * What Excel needs beside a formula that fills many cells, or it shows the formula in braces and
+ * never lets it grow. Such a cell points here with its `cm` attribute.
+ */
 const DYNAMIC_ARRAYS = `<metadata xmlns="${MAIN}" xmlns:xda="http://schemas.microsoft.com/office/spreadsheetml/2017/dynamicarray"><metadataTypes count="1"><metadataType name="XLDAPR" minSupportedVersion="120000" copy="1" pasteAll="1" pasteValues="1" merge="1" splitFirst="1" rowColShift="1" clearFormats="1" clearComments="1" assign="1" coerce="1" cellMeta="1"/></metadataTypes><futureMetadata name="XLDAPR" count="1"><bk><extLst><ext uri="{bdbb8cdc-fa1e-496e-a857-3c3f30c029c3}"><xda:dynamicArrayProperties fDynamic="1" fCollapsed="0"/></ext></extLst></bk></futureMetadata><cellMetadata count="1"><bk><rc t="1" v="0"/></bk></cellMetadata></metadata>`;
 
 /** Write the supported workbook subset without loading the spreadsheet engine. */
@@ -170,6 +181,17 @@ export function writeXlsx(snapshot: Snapshot): Uint8Array {
     return sheet;
   });
   const names = sheetNames(sheets.map((sheet) => sheet.name ?? "Sheet"));
+  // A name that Excel can't have is another one in the file, so its formulas have to follow.
+  const renames = new Map(
+    sheets.flatMap(({ name = "Sheet" }, index): [string, string][] =>
+      name === names[index] ? [] : [[name.toLowerCase(), names[index] as string]],
+    ),
+  );
+  const renamed = (formula: string) => renameSheetReferences(formula, renames);
+  const excelFormula = (formula: string) => toExcelFormula(renamed(formula));
+  /** The formulas anywhere in a rule. */
+  const inRules = (key: string, value: unknown) =>
+    key !== "" && typeof value === "string" && value.startsWith("=") ? renamed(value) : value;
   const styles = new StyleSheetWriter();
   const parts: Record<string, Uint8Array> = {};
   const put = (name: string, body: string) => {
@@ -182,33 +204,32 @@ export function writeXlsx(snapshot: Snapshot): Uint8Array {
     if (!cell.p || style?.cl || !cellLinkUrls(cell).length) return styles.id(style);
     return styles.id({ ...style, ...LINK_LOOK });
   };
-  const conditional = resource<ConditionalFormat[]>(workbook, CONDITIONAL_FORMATS);
-  const validation = resource<ISheetDataValidationRule[]>(workbook, VALIDATIONS);
+  const conditional = resource<ConditionalFormat[]>(workbook, CONDITIONAL_FORMATS, inRules);
+  const validation = resource<ISheetDataValidationRule[]>(workbook, VALIDATIONS, inRules);
   const filters = resource<{ ref?: IRange }>(workbook, FILTERS);
   const chartSpecs = readCharts(snapshot).charts as PlacedChart[];
-  /** The cells that the result of a formula covers, by sheet, row and column (`SheetEngine.forFile`). */
-  const spills = (snapshot.spilled as { ranges?: Spilled["ranges"] } | undefined)?.ranges ?? {};
-  let dynamic = false;
   let chartCount = 0;
   let drawingCount = 0;
+  let dynamic = false;
+  const filled = filledRanges(snapshot);
   const overrides: string[] = [];
   function cellXml(
     cell: ICellData,
     row: number,
     column: number,
     shared: Map<string, SharedFormula>,
-    covers: IRange | undefined,
+    fills: IRange | undefined,
   ): string {
     const style = styleId(cell);
     const group = cell.si ? shared.get(cell.si) : undefined;
     let formula = "";
-    if (cell.f && covers) {
+    if (fills && cell.f) {
       dynamic = true;
-      formula = `<f t="array" ref="${rangeRef(covers)}">${xml(toExcelFormula(cell.f))}</f>`;
+      formula = `<f t="array" ref="${rangeRef(fills)}">${xml(excelFormula(cell.f))}</f>`;
     } else if (group && group.row === row && group.column === column)
       formula = `<f t="shared" ref="${group.ref}" si="${group.index}">${xml(group.text)}</f>`;
     else if (group) formula = `<f t="shared" si="${group.index}"/>`;
-    else if (cell.f) formula = `<f>${xml(toExcelFormula(cell.f))}</f>`;
+    else if (cell.f) formula = `<f>${xml(excelFormula(cell.f))}</f>`;
     let value = cell.v;
     // Univer rich text ends with "\r\n" and separates paragraphs with "\r".
     if (cell.p?.body) value = linkPlainText(cell.p.body.dataStream).replace(/\r/g, "\n");
@@ -233,7 +254,7 @@ export function writeXlsx(snapshot: Snapshot): Uint8Array {
         body = `<is><t xml:space="preserve">${xml(String(value).slice(0, 32_767))}</t></is>`;
       }
     }
-    return `<c r="${cellRef(row, column)}" s="${style}"${type}${cell.f && covers ? ' cm="1"' : ""}>${formula}${body}</c>`;
+    return `<c r="${cellRef(row, column)}" s="${style}"${type}${fills && cell.f ? ' cm="1"' : ""}>${formula}${body}</c>`;
   }
   // Excel can't open a workbook with no sheet on show.
   const firstShown = Math.max(
@@ -242,7 +263,13 @@ export function writeXlsx(snapshot: Snapshot): Uint8Array {
   );
   for (const [index, sheet] of sheets.entries()) {
     const id = workbook.sheetOrder[index] as string;
-    const shared = sharedFormulas(sheet.cellData ?? {});
+    const shared = sharedFormulas(sheet.cellData ?? {}, excelFormula);
+    const arrays = new Map(
+      (filled[workbook.sheetOrder[index] as string] ?? []).map((range) => [
+        cellRef(range.startRow, range.startColumn),
+        range,
+      ]),
+    );
     const columns = Object.entries(sheet.columnData ?? {})
       .filter(([, col]) => col.w != null || col.hd === 1)
       .map(
@@ -261,7 +288,7 @@ export function writeXlsx(snapshot: Snapshot): Uint8Array {
         const cells = Object.entries(sheet.cellData?.[Number(r)] ?? {})
           .sort(([a], [b]) => Number(a) - Number(b))
           .map(([c, cell]) =>
-            cellXml(cell, Number(r), Number(c), shared, spills[id]?.[Number(r)]?.[Number(c)]),
+            cellXml(cell, Number(r), Number(c), shared, arrays.get(cellRef(Number(r), Number(c)))),
           )
           .join("");
         return `<row r="${Number(r) + 1}"${height == null ? "" : ` ht="${Math.min(409, (height * 72) / 96)}" customHeight="1"`}${hiddenRow === 1 ? ' hidden="1"' : ""}>${cells}</row>`;
@@ -346,15 +373,10 @@ export function writeXlsx(snapshot: Snapshot): Uint8Array {
     );
   }
   put("xl/styles.xml", styles.xml(MAIN, xml));
-  if (dynamic) {
-    put("xl/metadata.xml", DYNAMIC_ARRAYS);
-    overrides.push(
-      '<Override PartName="/xl/metadata.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheetMetadata+xml"/>',
-    );
-  }
   const definedNames = namesXml(
     Object.values(resource<DefinedName>(workbook, NAMES)),
     workbook.sheetOrder,
+    excelFormula,
   );
   put(
     "xl/workbook.xml",
@@ -364,6 +386,12 @@ export function writeXlsx(snapshot: Snapshot): Uint8Array {
     "xl/_rels/workbook.xml.rels",
     `<Relationships xmlns="${PACKAGE_REL}">${sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="${REL}/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join("")}<Relationship Id="styles" Type="${REL}/styles" Target="styles.xml"/>${dynamic ? `<Relationship Id="metadata" Type="${REL}/sheetMetadata" Target="metadata.xml"/>` : ""}</Relationships>`,
   );
+  if (dynamic) {
+    put("xl/metadata.xml", DYNAMIC_ARRAYS);
+    overrides.push(
+      '<Override PartName="/xl/metadata.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheetMetadata+xml"/>',
+    );
+  }
   put(
     "_rels/.rels",
     `<Relationships xmlns="${PACKAGE_REL}"><Relationship Id="workbook" Type="${REL}/officeDocument" Target="xl/workbook.xml"/></Relationships>`,

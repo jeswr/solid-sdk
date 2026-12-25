@@ -3,7 +3,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
-import { CELL_INKS } from "@jeswr/solid-sheets";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { type ChartSpec, withCharts } from "../src/apps/sheets/lib/charts/spec";
 import type { Snapshot } from "../src/apps/sheets/lib/contract";
@@ -35,6 +34,7 @@ const mock = vi.hoisted(() => {
     save: () => data,
     getWorkbook: () => ({ getSnapshot: () => data }),
     getActiveSheet: () => ({
+      getSheet: () => ({ getColumnCount: () => 8 }),
       getSheetId: () => active,
       getSheetName: () => (data.sheets as Record<string, { name: string }>)[active]?.name,
       getActiveRange: () =>
@@ -80,10 +80,16 @@ const mock = vi.hoisted(() => {
     interceptCommand: vi.fn(() => ({ dispose: vi.fn() })),
     interceptAfterCommand: vi.fn(() => ({ dispose: vi.fn() })),
     intercept: vi.fn(() => ({ dispose: vi.fn() })),
+    getDefaultStyle: () => ({}),
+    getResources: () => data.resources,
+    getConfig: vi.fn(() => ({})),
+    setConfig: vi.fn(),
+    registerShortcut: vi.fn(() => ({ dispose: vi.fn() })),
     writeCellInterceptor: { intercept: vi.fn(() => vi.fn()) },
   };
   const commandService = {
     registerCommand: vi.fn(() => ({ dispose: vi.fn() })),
+    onCommandExecuted: vi.fn(() => ({ dispose: vi.fn() })),
     beforeCommandExecuted: vi.fn(() => ({ dispose: vi.fn() })),
     syncExecuteCommand: vi.fn((_id: string, _params: object) => true),
     executeCommand: vi.fn(async (_id: string, _params?: object) => true),
@@ -112,6 +118,12 @@ const mock = vi.hoisted(() => {
               ? clipboard
               : token === "selections"
                 ? {
+                    getCurrentSelections: () => [
+                      {
+                        range: { startRow: 1, endRow: 1, startColumn: 2, endColumn: 2 },
+                        primary: null,
+                      },
+                    ],
                     // biome-ignore lint/style/useNamingConvention: Univer observable
                     selectionChanged$: {
                       subscribe: (callback: () => void) => {
@@ -158,7 +170,12 @@ const mock = vi.hoisted(() => {
 });
 vi.mock("@univerjs/preset-sheets-core", () => ({
   UniverSheetsCorePreset: mock.preset,
+  SetDocInputStyleCommand: {
+    handler: (accessor: { get(token: string): unknown }) => accessor.get("typed-style"),
+  },
   ILayoutService: "layout",
+  IShortcutService: "shortcuts",
+  IEditorService: "editors",
   IEditorBridgeService: "editor-bridge",
   ISheetClipboardService: "clipboard",
   BaseFunction: class {},
@@ -430,7 +447,7 @@ describe("Univer engine adapter", () => {
     const engine = await mount();
     expect(mock.preset.mock.calls[0]?.[0]).toMatchObject({
       header: true,
-      toolbar: true,
+      toolbar: false,
       formulaBar: true,
       footer: { statisticBar: true },
     });
@@ -940,8 +957,12 @@ describe("importing delimited files and workbook sheets", () => {
       (engine.snapshot().sheets as Record<string, { cellData: unknown }>).data?.cellData;
     expect(cells()).toEqual({
       0: { 0: { v: "Item", t: 1 }, 1: { v: "Count", t: 1 }, 2: { v: "Paid", t: 1 } },
-      1: { 0: { v: "Pen", t: 1 }, 1: { v: "3", t: 1 }, 2: { v: 1, t: 3 } },
-      2: { 0: { v: "Ink", t: 1 }, 1: { v: "1.50", t: 1 }, 2: { v: 0, t: 3 } },
+      1: { 0: { v: "Pen", t: 1 }, 1: { v: 3, t: 2 }, 2: { v: 1, t: 3 } },
+      2: {
+        0: { v: "Ink", t: 1 },
+        1: { v: 1.5, t: 2, s: { n: { pattern: "0.00" } } },
+        2: { v: 0, t: 3 },
+      },
     });
     engine.importCsv("a,b\tc\n1,5\t2", { mode: "replace-active", delimiter: "\t" });
     expect(cells()).toEqual({
@@ -1150,6 +1171,7 @@ it.each([
   readOnly,
   dropped,
 }) => {
+  mock.commandService.beforeCommandExecuted.mockClear();
   const engine = await (await loadEngine())({} as HTMLElement, {
     snapshot: initial(),
     dark: false,
@@ -1157,13 +1179,38 @@ it.each([
     commentsLoading: true,
     readOnly,
   });
-  const [guard] = mock.commandService.beforeCommandExecuted.mock.lastCall as unknown as [
+  const guards = mock.commandService.beforeCommandExecuted.mock.calls as unknown as [
     (command: { id: string }) => void,
-  ];
-  const type = () => guard({ id: "sheet.command.set-range-values" });
+  ][];
+  const type = () => {
+    for (const [guard] of guards) guard({ id: "sheet.command.set-range-values" });
+  };
   if (dropped) expect(type).toThrow();
   else expect(type).not.toThrow();
   expect(mock.workbook.setEditable).toHaveBeenLastCalledWith(false);
+  engine.dispose();
+});
+
+it("hides the whole row of the selected cell", async () => {
+  const engine = await (await loadEngine())({} as HTMLElement, {
+    snapshot: initial(),
+    dark: false,
+    compact: true,
+  });
+  const before = mock.commandService.beforeCommandExecuted.mock.calls as unknown as [
+    (command: { id: string }) => void,
+  ][];
+  for (const [listener] of before) listener({ id: "sheet.command.set-rows-hidden" });
+  expect(mock.commandService.syncExecuteCommand).toHaveBeenLastCalledWith(
+    "sheet.operation.set-selections",
+    expect.objectContaining({
+      selections: [
+        expect.objectContaining({
+          range: { startRow: 1, endRow: 1, startColumn: 0, endColumn: 7, rangeType: 1 },
+        }),
+      ],
+    }),
+  );
   engine.dispose();
 });
 
@@ -1319,21 +1366,4 @@ it("goes straight to a new conditional format where a sheet has none to look thr
   await engine.run?.("conditionalFormatting");
   expect(mock.commandService.executeCommand).toHaveBeenLastCalledWith(panel, { value: 2 });
   mock.formats.length = 0;
-  // With no value of its own a ticked box became 100, which its own rule then refused.
-  await engine.run?.("tickBoxes");
-  const [, given] = mock.commandService.executeCommand.mock.lastCall ?? [];
-  expect(Object.keys((given as { rule: object }).rule)).toEqual([
-    "type",
-    "operator",
-    "formula1",
-    "formula2",
-  ]);
-  for (const [look, ...command] of [
-    [{ size: 18 }, "sheet.command.set-range-fontsize", { value: 18 }],
-    [{ text: CELL_INKS.Red }, "sheet.command.set-range-text-color", { value: CELL_INKS.Red }],
-    [{ text: null }, "sheet.command.reset-range-text-color"],
-  ] as const) {
-    await engine.setLook?.(look);
-    expect(mock.commandService.executeCommand).toHaveBeenLastCalledWith(...command);
-  }
 });
