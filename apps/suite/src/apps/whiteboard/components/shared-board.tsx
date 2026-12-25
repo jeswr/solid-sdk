@@ -105,7 +105,7 @@ export function SharedBoardView({
         const shown = showing.current;
         // Refused once, but nothing about this reader's access has changed.
         if (shown && "board" in shown && shown.access.canEdit === access.canEdit) return;
-        const kept = access.canEdit ? draft.read() : undefined;
+        const kept = access.canEdit ? draft.resume() : undefined;
         // With the version it was drawn on, so that saving notices anything newer.
         setOpened({
           board: kept ? { ...board, scene: kept.scene, etag: kept.etag } : board,

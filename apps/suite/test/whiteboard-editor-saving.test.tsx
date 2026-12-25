@@ -52,7 +52,8 @@ vi.mock("@/shell/app-frame", async () => {
   const { createElement } = await import("react");
   type Children = { children?: import("react").ReactNode };
   return {
-    AppFrame: ({ children }: Children) => createElement("main", null, children),
+    AppFrame: ({ children, sidebar }: Children & { sidebar?: import("react").ReactNode }) =>
+      createElement("main", null, sidebar, children),
     AppHeading: ({ children }: Children) => createElement("h1", null, children),
     AppSessionGuard: ({ children }: Children) => children,
   };
@@ -672,10 +673,30 @@ it.each([
   expect(drafts()).toEqual([]);
 });
 
+it("sends a board that was made just as the pod opened", async () => {
+  // It was too late to be found and too early to be sent, so it stayed in this browser.
+  const gone = "https://pod.example/whiteboards/gone.ttl";
+  localStorage.setItem(
+    `whiteboard.deleting.v1:${JSON.stringify([session.webId, session.storageUrl])}`,
+    JSON.stringify([{ id: gone, etag: null, descriptorEtag: null, at: 1 }]),
+  );
+  let look!: (error: Error) => void;
+  pod.read.mockReturnValueOnce(new Promise((_, reject) => (look = reject)));
+  pod.list.mockResolvedValue([]);
+  const settle = await newBoard();
+  expect(pod.create).not.toHaveBeenCalled();
+  await act(async () => look(new StorageError("not-found", { url: gone, method: "GET" })));
+  await vi.waitFor(() => expect(pod.create).toHaveBeenCalledOnce());
+  await settle();
+  await vi.waitFor(() => expect(document.querySelector(".wb-save")?.textContent).toBe("Saved"));
+});
+
 it("keeps a board's menu open when the board gets its address", async () => {
   // It used to close by itself, a moment after the page opened with a board still to be sent.
   pod.list.mockResolvedValue([]);
   const settle = await newBoard();
+  // It also said "Saved" from the start.
+  expect(document.querySelector(".wb-save")?.textContent).toBe("Unsaved changes");
   fireEvent.click(screen.getByRole("button", { name: "All boards" }));
   const menu = screen.getByRole("button", { name: "Actions for Fresh" });
   menu.focus();

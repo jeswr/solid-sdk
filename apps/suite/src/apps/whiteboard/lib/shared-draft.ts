@@ -18,6 +18,11 @@ export class SharedDraft {
   read(): Board | undefined {
     return this.drafts?.read().find(({ id }) => id === this.id);
   }
+  /** The same, for a board that is about to be drawn on. */
+  resume(): Board | undefined {
+    this.over = false;
+    return this.read();
+  }
   /** What is not in the pod yet, if anything. */
   get unsent(): Board | null {
     return this.board;

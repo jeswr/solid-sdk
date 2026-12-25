@@ -591,7 +591,9 @@ function withoutAround(e: SceneElement, shapes: Map<string, SceneElement>) {
   const around = ENDS.flatMap((end, i) => {
     const shape = shapes.get(bindingOf(e, end)?.elementId as string);
     if (!shape || !isFrameType(shape.type)) return [];
-    const [x, y] = points.at(i ? 0 : -1) as Point;
+    // Where the shape at the other end is now: the arrow is still where that was before it moved.
+    const other = shapes.get(bindingOf(e, ENDS[i ? 0 : 1] as End)?.elementId as string);
+    const [x, y] = other ? middle(elementBounds(other)) : (points.at(i ? 0 : -1) as Point);
     const { x: left, y: top, width, height } = elementBounds(shape);
     return x > left && x < left + width && y > top && y < top + height ? [shape.id] : [];
   });

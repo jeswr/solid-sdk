@@ -368,6 +368,10 @@ describe("a drawing on someone else's board that could not be sent", () => {
     draft.keep(board, true);
     expect(draft.unsent).toBeNull();
     expect(drafts.remove).toHaveBeenCalledTimes(2);
+    // It can be drawn on once more.
+    expect(draft.resume()).toBe(board);
+    draft.keep(board, true);
+    expect(draft.unsent).toBe(board);
   });
   it("is known to be at risk when it can't be kept, or not yet", () => {
     vi.useFakeTimers();

@@ -680,6 +680,41 @@ it("leaves an arrow's end on the section that its other end is in", () => {
       990, 50,
     ]);
 });
+it("knows by the shapes, not the old arrow, whether it is inside the section", () => {
+  const dragged = scene(
+    createElement("frame", 0, 0, 1000, 600, { id: "frame" }),
+    rectangle(1200, 0, 100, 100, { id: "a" }),
+    arrow(1195, 50, [[0, 0] as const, [-190, 0] as const], {
+      id: "arrow",
+      startBinding: { elementId: "a", focus: 0, gap: 5 },
+      endBinding: { elementId: "frame", focus: 0, gap: 5 },
+    }),
+  );
+  const into = moveElements(dragged, ["a"], -900, 0);
+  expect(absolutePoints(get(into, "arrow")).at(-1)).toEqual([1005, 50]);
+  // A section that takes its shape along, far enough to leave the old arrow behind.
+  const carried = scene(
+    createElement("frame", 0, 0, 1000, 600, { id: "frame" }),
+    rectangle(100, 0, 100, 100, { id: "a", frameId: "frame" }),
+    arrow(205, 50, [[0, 0] as const, [785, 0] as const], {
+      id: "arrow",
+      startBinding: { elementId: "a", focus: 0, gap: 5 },
+      endBinding: { elementId: "frame", focus: 0, gap: 10 },
+    }),
+  );
+  // A loose end is where the arrow has it.
+  const loose = scene(
+    createElement("frame", 0, 0, 1000, 600, { id: "frame" }),
+    arrow(205, 50, [[0, 0] as const, [785, 0] as const], {
+      id: "arrow",
+      endBinding: { elementId: "frame", focus: 0, gap: 10 },
+    }),
+  );
+  const nudged = moveElements(loose, ["frame"], 5, 0);
+  expect(absolutePoints(get(nudged, "arrow")).at(-1)).toEqual([990, 50]);
+  const along = moveElements(carried, ["frame", "a"], 400, 0);
+  expect(absolutePoints(get(along, "arrow")).at(-1)).toEqual([990, 50]);
+});
 it("keeps an arrow that Excalidraw attached to a web page or a section on it", () => {
   // The arrow used to stay behind, so the file showed it hanging in the air.
   const page = createElement("embeddable", 200, 0, 100, 100, { id: "page" });

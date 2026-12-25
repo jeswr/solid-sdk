@@ -2124,7 +2124,8 @@ export function BoardEditor({
   const header = (
     <EditorHeader
       title={board.title}
-      status={saveStatus}
+      // Until a new board has its address, nothing of it is in the pod.
+      status={board.descriptor ? saveStatus : "pending"}
       preferences={preferences}
       background={background}
       {...stable}
