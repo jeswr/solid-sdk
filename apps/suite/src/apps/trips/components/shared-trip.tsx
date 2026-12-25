@@ -3,6 +3,7 @@
 /** A trip in someone else's pod, to view, or to change if its owner lets you. Everything on the page but the frame is their text. */
 import {
   bookingName,
+  isInline,
   NotATripError,
   type Reservation,
   readSharedTrip,
@@ -126,7 +127,7 @@ export function SharedTripPage({
     nameAgreement(session, url, found.trip.name);
     rememberBookings(device, session.webId, listed, {
       url,
-      bookings: found.bookings.map(({ id }) => id),
+      bookings: found.bookings.flatMap(({ id }) => (isInline(found.trip.id, id) ? [] : [id])),
     });
   }, [session, url, found, owner]);
   const addresses = useMemo(

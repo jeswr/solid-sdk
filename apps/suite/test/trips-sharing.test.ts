@@ -314,5 +314,5 @@ it("counts a booking that anyone can open as open to a reader of the trip", asyn
   await kit.open(own.id);
   const { adapter, url } = await dialog(kit, id);
   await adapter.setPerson(url, BEN, "viewer");
-  expect(await kit.who(own.id)).toEqual([BEN, "link"]);
+  expect(await kit.who(own.id)).toEqual([ANNA, BEN, "link"]);
 });
