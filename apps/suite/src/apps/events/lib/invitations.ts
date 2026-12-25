@@ -24,6 +24,7 @@ import {
   repeatOf,
 } from "@jeswr/solid-events";
 
+import type { CalendarEntry } from "@/apps/calendar/state/add-to-calendar";
 import { dateLocale } from "@/lib/dates";
 import { nameList, period } from "./format";
 import { repeatText } from "./repeat-text";
@@ -321,7 +322,21 @@ function datesChange(
   const reach = (dates: Map<string, EventDate>) =>
     dates.size < AHEAD ? "9999" : ([...dates.keys()].at(-1) as string);
   const until = reach(was) < reach(is) ? reach(was) : reach(is);
-  const days = [...new Set([...was.keys(), ...is.keys()])].filter((one) => one <= until).sort();
+  // A host can pick a date beyond the preview. Include explicit exceptions out there without
+  // assuming anything about other dates past the end of either preview.
+  const only = new Set(
+    [...(before.skippedDates ?? []), ...(after.skippedDates ?? [])]
+      .map(dayKey)
+      .filter((one) => one > until),
+  );
+  if (only.size) {
+    const extra = (plan: Times) => eventDates(timesOf(plan), { from: now, skipped: true, only });
+    for (const date of extra(before)) was.set(date.day, date);
+    for (const date of extra(after)) is.set(date.day, date);
+  }
+  const days = [...new Set([...was.keys(), ...is.keys()])]
+    .filter((one) => one <= until || only.has(one))
+    .sort();
   const [off, on]: [EventDate[], EventDate[]] = [[], []];
   let [moved, others] = [false, false];
   for (const one of days) {
@@ -422,6 +437,10 @@ export interface Receipt {
   comment?: string;
   /** The event as it was when they answered. */
   plan?: Plan;
+  /** What Calendar last received. This can differ from the plan the guest answered. */
+  offered?: CalendarEntry;
+  /** Calendar has not yet handled this reply, or the host cancelled an accepted event. */
+  due?: boolean;
 }
 export function readReceipt(webId: string | undefined, url: string): Receipt | undefined {
   try {
@@ -440,6 +459,8 @@ export function readReceipt(webId: string | undefined, url: string): Receipt | u
         ? { additionalGuests: value.additionalGuests }
         : {}),
       ...parsePlan(value.plan),
+      ...parseOffered(value.offered),
+      ...(value.due === true && { due: true }),
     };
   } catch {
     return undefined;
@@ -453,7 +474,32 @@ function parsePlan(value: unknown): Pick<Receipt, "plan"> {
     plan: {
       startDate,
       endDate: dateFrom(row.endDate),
+      ...repetitionFrom(row),
       where: typeof row.where === "string" ? row.where : undefined,
+    },
+  };
+}
+/** Restore calendarEntry's dates and field order so reopening an unchanged series is a no-op. */
+function parseOffered(value: unknown): Pick<Receipt, "offered"> {
+  const row = value as Record<string, unknown> | null | undefined;
+  const start = dateFrom(row?.start);
+  if (!row || !start || typeof row.source !== "string" || typeof row.name !== "string") return {};
+  const timing = repetitionFrom(row);
+  if (row.repeats !== undefined && !repeatOf({ startDate: start, ...timing })) return {};
+  const { repeats, timeZone } = timing;
+  const exceptDate = Array.isArray(row.exceptDate)
+    ? row.exceptDate.flatMap((date) => dateFrom(date) ?? [])
+    : [];
+  return {
+    offered: {
+      source: row.source,
+      name: row.name,
+      start,
+      end: dateFrom(row.end),
+      location: typeof row.location === "string" ? row.location : undefined,
+      description: typeof row.description === "string" ? row.description : undefined,
+      repeats,
+      ...(repeats && { timeZone, exceptDate }),
     },
   };
 }
@@ -464,9 +510,31 @@ export function writeReceipt(
   event: Invitation,
 ): void {
   try {
-    localStorage.setItem(receiptKey(webId, url), JSON.stringify({ ...reply, plan: planOf(event) }));
+    const offered = readReceipt(webId, url)?.offered;
+    localStorage.setItem(
+      receiptKey(webId, url),
+      JSON.stringify({ ...reply, plan: planOf(event), offered, due: true }),
+    );
   } catch {
     /* The reply is already with the host. */
+  }
+}
+/** Calendar can acknowledge an existing reply without changing the plan the guest answered. */
+export function writeOffered(
+  webId: string,
+  url: string,
+  offered: CalendarEntry | undefined,
+  removed = false,
+): void {
+  const key = receiptKey(webId, url);
+  try {
+    const kept = JSON.parse(localStorage.getItem(key) ?? "null");
+    if (!kept) return;
+    // If the host calls it back on, the guest's yes still stands.
+    const due = removed && kept.response !== RSVP_RESPONSE.no;
+    localStorage.setItem(key, JSON.stringify({ ...kept, offered, due }));
+  } catch {
+    /* This device cannot keep a record of what Calendar received. */
   }
 }
 
@@ -520,29 +588,17 @@ export function keepAnswer(webId: string | undefined, reply: RsvpData, event: In
     /* Storage is optional. */
   }
 }
-/** How the event repeated when somebody answered. The receipt's own plan holds its first date. */
-function planAt(webId: string | undefined, address: string, plan: Plan | undefined) {
-  if (!plan) return undefined;
-  try {
-    const kept = JSON.parse(localStorage.getItem(receiptKey(webId, address)) as string);
-    return { ...plan, ...repetitionFrom(kept.plan) };
-  } catch {
-    // Taken from the device since.
-    return plan;
-  }
-}
 /** What changed since the person answered: for all dates, or else for one they answered alone. */
 export function changeSince(
-  webId: string | undefined,
+  _webId: string | undefined,
   { all, dates }: Answers,
   event: Invitation,
   now = new Date(),
 ): ReturnType<typeof changeText> {
-  const { url } = event;
-  const whole = changeText(planAt(webId, url, all?.plan), event, now);
+  const whole = changeText(all?.plan, event, now);
   if (whole) return whole;
   for (const [day, { plan }] of dates) {
-    const one = changeText(planAt(webId, dateAddress(url, day), plan), event, now, day);
+    const one = changeText(plan, event, now, day);
     if (one) return one;
   }
   return undefined;

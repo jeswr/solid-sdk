@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
-import { createEventsRepository, EVENT_STATUS, type EventData } from "@jeswr/solid-events";
+// AUTHORED-BY Codex GPT-6
+import { createEventsRepository, dayDate, EVENT_STATUS, type EventData } from "@jeswr/solid-events";
 import { toast } from "@jeswr/suite-ui";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { calendarIO } from "../../src/apps/calendar/lib/model";
@@ -188,6 +189,49 @@ async function entry() {
     }
   throw new Error("There is no entry");
 }
+it("updates a single calendar document for changes to just the rule, its zone or a skipped date", async () => {
+  const live = await save(
+    data({ repeats: "FREQ=WEEKLY;COUNT=4", timeZone: "Europe/London" }),
+    nobody,
+  );
+  expect((await entry()).said).toMatchObject({
+    timeZone: "Europe/London",
+    recurrence: { frequency: "WEEKLY", count: 4 },
+  });
+  const off = await save({ ...live, skippedDates: [dayDate("2027-01-08")] }, nobody, live);
+  expect((await entry()).said.recurrence?.exceptDate).toEqual([new Date("2027-01-08T19:00Z")]);
+  expect(
+    (await addEntries(session, calendars, undefined, [calendarEntry(off)])).entries[0]?.outcome,
+  ).toBe("unchanged");
+  const restored = await save({ ...off, skippedDates: [] }, nobody, off);
+  expect((await entry()).said.recurrence?.exceptDate).toEqual([]);
+  const fewer = await save({ ...restored, repeats: "FREQ=WEEKLY;COUNT=2" }, nobody, restored);
+  expect((await entry()).said.recurrence?.count).toBe(2);
+  const moved = await save({ ...fewer, timeZone: "Australia/Sydney" }, nobody, fewer);
+  expect((await entry()).said.timeZone).toBe("Australia/Sydney");
+  const { repeats: _rule, timeZone: _zone, skippedDates: _off, ...once } = moved;
+  await save(once, nobody, moved);
+  expect(await entries()).toHaveLength(1);
+  expect((await entry()).said.recurrence).toBeUndefined();
+  expect((await entry()).said.timeZone).toBeUndefined();
+});
+it("preserves a calendar-only recurrence edit on update and asks before removal", async () => {
+  const live = await save(
+    data({ repeats: "FREQ=MONTHLY;BYDAY=1FR", timeZone: "Europe/London" }),
+    nobody,
+  );
+  const mine = {
+    frequency: "DAILY",
+    interval: 2,
+    exceptDate: [new Date("2027-01-03T19:00Z")],
+  } as const;
+  await (await entry()).change({ recurrence: { ...mine, exceptDate: [...mine.exceptDate] } });
+  const edited = await save({ ...live, name: "New name", repeats: "FREQ=WEEKLY" }, nobody, live);
+  expect((await entry()).said).toMatchObject({ name: "New name", recurrence: mine });
+  await save({ ...edited, eventStatus: EVENT_STATUS.cancelled }, nobody, edited);
+  expect(await entries()).toHaveLength(1);
+  expect(info.mock.lastCall?.[0]).toContain("because you changed it there");
+});
 it("keeps what the person changed on the entry, and asks before taking such an entry out", async () => {
   const live = await save(data({ description: "Bring a coat" }), nobody);
   const moved = new Date("2027-01-01T18:30:00Z");

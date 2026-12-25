@@ -1,8 +1,9 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 import { encodeRef } from "../../../lib/refs";
-import { type CalendarEvent, calendarIO, exportICal } from "../lib/model";
+import { type CalendarEvent, calendarIO, exportICal, ruleFromICal } from "../lib/model";
 import type { CalendarAccount } from "./repository";
 import { addDays, type CalendarInfo, dateKey, localDate } from "./view";
 
@@ -16,6 +17,10 @@ export interface CalendarEntry {
   end?: Date | string | undefined;
   location?: string | undefined;
   description?: string | undefined;
+  /** An iCalendar rule for a timed series. Exceptions are the instants the dates would start. */
+  repeats?: string | undefined;
+  timeZone?: string | undefined;
+  exceptDate?: Date[] | undefined;
   /** What it said when the calendar last got it: what the person changed there since is kept. */
   was?: CalendarEntry | undefined;
 }
@@ -68,7 +73,19 @@ export function entryEvent(entry: CalendarEntry): CalendarEvent {
     typeof entry.end === "string"
       ? localDate(addDays(entry.end, 1))
       : entry.end && whole(entry.end);
-  return { ...shared, start, end: end && +end > +start ? end : new Date(+start + 3600000) };
+  return {
+    ...shared,
+    start,
+    end: end && +end > +start ? end : new Date(+start + 3600000),
+    ...(entry.repeats &&
+      entry.timeZone && {
+        timeZone: entry.timeZone,
+        recurrence: {
+          ...ruleFromICal(entry.repeats, entry.timeZone),
+          exceptDate: entry.exceptDate?.map(whole),
+        },
+      }),
+  };
 }
 
 export interface AddedEntry {
@@ -81,16 +98,39 @@ const COMPARED = ["name", "start", "end", "location", "description"] as const;
 type Compared = (typeof COMPARED)[number];
 const equal = (a: CalendarEvent, b: CalendarEvent, key: Compared) =>
   (a[key] ? String(a[key]) : "") === (b[key] ? String(b[key]) : "");
-const same = (a: CalendarEvent, b: CalendarEvent) => COMPARED.every((key) => equal(a, b, key));
+/** The pod stores sets in no particular order and may return an empty set for an absent field. */
+function series({ recurrence: rule, timeZone }: CalendarEvent) {
+  if (!rule) return timeZone;
+  const sorted = (values: readonly (string | number | Date)[] = []) =>
+    values.map((value) => (value instanceof Date ? +value : value)).sort();
+  return JSON.stringify([
+    timeZone,
+    rule.frequency,
+    rule.interval ?? 1,
+    rule.count,
+    rule.until,
+    sorted(rule.byDay),
+    sorted(rule.byMonthDay),
+    sorted(rule.byMonth),
+    sorted(rule.exceptDate),
+  ]);
+}
+const same = (a: CalendarEvent, b: CalendarEvent) =>
+  COMPARED.every((key) => equal(a, b, key)) && series(a) === series(b);
 
 /** `next`, but with what the person changed in the calendar since it said `was`. */
 function keepChanges(mine: CalendarEvent, was: CalendarEvent, next: CalendarEvent): CalendarEvent {
   const kept = { ...next };
   for (const key of ["name", "location", "description"] as const)
     if (!equal(mine, was, key)) Object.assign(kept, { [key]: mine[key] });
-  // One without the other could end before it starts.
-  if (!equal(mine, was, "start") || !equal(mine, was, "end"))
-    Object.assign(kept, { start: mine.start, end: mine.end });
+  // Keep a personal schedule together. Exceptions and weekdays refer to that start and zone.
+  if (!equal(mine, was, "start") || !equal(mine, was, "end") || series(mine) !== series(was))
+    Object.assign(kept, {
+      start: mine.start,
+      end: mine.end,
+      recurrence: mine.recurrence,
+      timeZone: mine.timeZone,
+    });
   return kept;
 }
 
@@ -159,6 +199,13 @@ export async function addEntries(
     }
     const item = await io.loadEvent(found.url);
     if (!item) throw new TypeError("The earlier entry is not a readable event");
+    // A series that became a single invitation loses its old rule. Other sources do not
+    // offer schedules and leave the person's own zone and recurrence alone.
+    if (!event.recurrence) {
+      if (entry.was?.repeats || ("repeats" in entry && item.data.recurrence))
+        Object.assign(event, { recurrence: undefined, timeZone: undefined });
+      else Object.assign(event, { recurrence: item.data.recurrence, timeZone: item.data.timeZone });
+    }
     if (entry.was) event = keepChanges(item.data, entryEvent(entry.was), event);
     const placed = { ...found, start: event.start };
     if (same(item.data, event)) return { ...placed, outcome: "unchanged" };

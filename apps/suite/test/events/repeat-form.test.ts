@@ -13,6 +13,7 @@ import {
   repeatFields,
   unfinishedRepeat,
 } from "../../src/apps/events/lib/forms";
+import { describeRepeat } from "../../src/apps/events/lib/repeat-text";
 
 const ZONE = "Europe/London";
 const owner = "https://host.example/me";
@@ -46,6 +47,12 @@ const read = (patch: Partial<RepeatFields>, end?: Date, zone = ZONE, from = star
     return error instanceof DateFieldError ? [error.field, error.message] : error;
   }
 };
+
+it("describes a monthly choice by the local clock before a zone has been chosen", () => {
+  expect(
+    describeRepeat({ every: "month", interval: 1, by: "weekday" }, start, undefined, true, "en-GB"),
+  ).toBe("Every month on the first Thursday");
+});
 
 it("shows each rule as the choice that says it, and reads the same rule back", () => {
   for (const [repeats, choice] of [
