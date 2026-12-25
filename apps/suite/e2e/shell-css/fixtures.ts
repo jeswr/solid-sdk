@@ -49,13 +49,25 @@ export async function accessible(page: Page) {
   expect(dimensions.scrollWidth).toBeLessThanOrEqual(dimensions.clientWidth);
 }
 
+/**
+ * Presses a shortcut until it has worked. The shell listens for its shortcuts a moment after it is
+ * drawn, and a fast machine presses the key before that.
+ */
+export async function pressShortcut(page: Page, key: string, worked: () => Promise<unknown>) {
+  await expect(async () => {
+    await page.keyboard.press(key);
+    await worked();
+  }).toPass({ timeout: 60_000 });
+}
+
 /** Traverse the real tab order, including in the CSS login form. */
 export async function tabTo(page: Page, target: Locator) {
   // axe and OIDC popups can leave another page foregrounded in Chromium.
   await page.bringToFront();
   await expect(target).toBeVisible();
   await expect(target).toBeEnabled();
-  for (let step = 0; step < 40; step++) {
+  // Home alone has some fifty stops once it has read what is in the pod.
+  for (let step = 0; step < 120; step++) {
     if (await target.evaluate((element) => element === document.activeElement)) return;
     await page.keyboard.press("Tab");
   }
