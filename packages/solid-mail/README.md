@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Codex (GPT-6.1 Sol) -->
+<!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
 
 # @jeswr/solid-mail
 
@@ -8,8 +9,8 @@
 > `@jeswr/model-runtime` (sst-ild.7 / sst-ild.4.7;
 > [design of record](../../decisions/0003-domain-model-codegen.md)).
 
-Browser-safe live RDF wrappers for `Message`, `Thread`, `Folder` and `Attachment`,
-plus `MailboxDataset`, `parseMailbox` and synchronous `serialiseToTurtle`. The API
+Browser-safe live RDF wrappers for `Message`, `Thread`, `Folder`, `Attachment` and
+`MailSettings`, plus `MailboxDataset`, `parseMailbox` and synchronous `serialiseToTurtle`. The API
 follows the model in `apps/suite/src/apps/mail/lib/model/`; Suite Mail and Pod Mail
 both use it.
 Storage I/O, operations, importing, paths, Type Index and HTML helpers stay in apps.
@@ -24,6 +25,8 @@ const message = mailbox.createMessage("https://alice.example/mail/messages/1.ttl
 message.subjectLine = "Hello";
 message.sender = "mailto:alice@example.org";
 message.to.add("mailto:bob@example.org");
+message.replyTo.add("mailto:team@example.org");
+message.snoozedUntil = new Date("2026-06-01T09:00:00Z");
 message.setRead(true);
 const turtle = serialiseToTurtle(mailbox);
 ```
@@ -35,8 +38,43 @@ Read state derives from `dateRead`. `Thread.markThread()` adds both
 Wrapping an attachment at its binary IRI never adds a type automatically.
 Decoded `bodyHtml` is inert data and must be sanitized before rendering.
 
-Pod data is untrusted, so IRI fields are scheme-checked. `sender`, `to`, `cc` and
-`bcc` hold `mailto:` or http(s) IRIs; `attachments`, `encoding`, `partOfThread`,
+## Mailbox 1.1.0
+
+Existing 1.0.0 documents need no migration. The new terms use
+`mail:` (`https://jeswr.org/ns/profiles/mail#`) and are exported in `MailProfile`.
+
+- `Message.snoozedUntil` holds an optional `Date` (`mail:snoozedUntil`, `xsd:dateTime`).
+  Assign `undefined` to clear it. It has no effect on read state or folder membership.
+- `Message.replyTo` is a live set of reply addresses (`mail:replyTo`) with the same
+  rules as `to`. It starts empty. `Message.inReplyTo` still links to a parent message
+  via `schema:replyToUrl`. The existing `Predicates.replyTo` constant remains
+  `sioc:reply_of`. Use `MailProfile.replyTo` for the address predicate.
+
+Keep one **settings document per account**. The app chooses its URL and uses that
+URL as the subject. This example saves and restores a work signature.
+
+```ts
+const url = "https://alice.example/mail/work/settings.ttl";
+const work = await parseMailbox("", url);
+const settings = work.createSettings(url);
+settings.signature = "Best wishes,\nAlice";
+const saved = serialiseToTurtle(work);
+const restored = await parseMailbox(saved, url);
+const signature = restored.findSettings(url)?.signature;
+```
+
+`settings(url)` wraps the subject without writing. `createSettings(url)` adds
+`rdf:type mail:MailSettings` and keeps existing values. `findSettings(url)`
+requires that explicit type. The optional `signature` is plain text
+(`mail:signature`, `xsd:string`) of up to 2,000 Unicode code points. It preserves
+line breaks, whitespace and the empty string. Assigning `undefined` or a longer
+string clears the field. Oversized stored text reads as `undefined` and stays in
+the document until edited. The model never appends a signature to a message.
+
+## Links and exports
+
+Pod data is untrusted, so IRI fields are scheme-checked. `sender`, `to`, `replyTo`,
+`cc` and `bcc` hold `mailto:` or http(s) IRIs. `attachments`, `encoding`, `partOfThread`,
 `inReplyTo`, `folderIris` and both `messageIris` sets hold http(s) IRIs only. No
 field admits an IRI with credentials. A stored value outside this policy
 (`javascript:`, `data:`, `file:`, `urn:` and so on) reads as absent and stays in the
@@ -44,7 +82,7 @@ document; writing one throws `TypeError`, and `delete`/`clear` still remove it.
 `isHttpIri` and `isAddressIri` are exported. An accepted IRI may still point outside
 the user's pod: check the origin before fetching it with credentials.
 
-The root and `/message`, `/thread`, `/folder`, `/attachment`, `/mailbox`,
+The root and `/message`, `/thread`, `/folder`, `/attachment`, `/settings`, `/mailbox`,
 `/serialise` and `/vocab` entries expose the corresponding model modules.
 Vocabulary exports retain the app's exact names and IRIs, including
 `http://schema.org/`, SIOC and Dublin Core. This module is the single source of the
@@ -53,12 +91,13 @@ lives there. solid-mail never depends on pod-connectors.
 
 ## Generated core and facade
 
-The model is a release of the Mailbox ontology made in
+The model is release 1.1.0 of the Mailbox ontology made in
 [Concord](https://github.com/standards-concord/standards-concord), copied into `codegen/concord/`
 and pinned in `codegen/concord.json` through
-[`@jeswr/concord-models`](../../tools/concord-models/README.md). It is an application profile: every
-class and property comes from schema.org, SIOC or Dublin Core, and the ontology says only which of
-them this package's files need, and in what form. To change the model, change it in Concord, pull
+[`@jeswr/concord-models`](../../tools/concord-models/README.md). The profile combines
+schema.org, SIOC and Dublin Core terms with the mail terms above. Concord derives
+`sh:maxLength 2000` from the `mail:SignatureText` datatype. The generated model
+enforces that bound on reads and writes. To change the model, change it in Concord, pull
 the release, then run `pnpm run codegen --update-lock`. Never edit `codegen/concord/`,
 `codegen/ontology.ttl` or `codegen/shapes.ttl`.
 
