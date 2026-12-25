@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 // The account's own profile has to stay readable by everyone. Apps read it without signing in to
 // find out where a person signs in, and a server reads it to check each request that says it comes
@@ -10,6 +11,7 @@ import type { DatasetCore, Term } from "@rdfjs/types";
 import { SetFrom, TermAs, TermFrom } from "@rdfjs/wrapper";
 import { AclResource } from "@solid/object";
 import { DataFactory, Store } from "n3";
+import { strongETag } from "@/lib/strong-etag";
 import { viewedTransport } from "../../../../lib/wac-view";
 import { readResource, serializeTurtle } from "../model/rdf";
 import { holdsProfile, profileOf } from "./profile-place";
@@ -208,7 +210,7 @@ async function documentOf(http: typeof globalThis.fetch, place: string) {
   if (!head.ok || !url) throw new Error("The access rules couldn't be found");
   try {
     const { dataset, etag, headers } = await readResource(http, url);
-    if (!etag || etag.startsWith("W/")) throw new Error("The access rules have no version");
+    if (!strongETag(etag)) throw new Error("The access rules have no version");
     return { url, dataset, etag, system: accessSystem(dataset, url, headers) };
   } catch (error) {
     if (error instanceof RdfFetchError && error.status === 404) return { url };
@@ -284,12 +286,17 @@ export async function profileReadable(
   const profile = profileOf(webId);
   if (!profile.startsWith(storageUrl)) return undefined;
   try {
-    const { ok, status } = await publicFetch(profile, {
-      credentials: "omit",
-      cache: "no-store",
-      referrerPolicy: "no-referrer",
-      headers: { accept: "text/turtle" },
-    });
+    const { ok, status, redirected } = await publicFetch(
+      assertWithinPodScope(storageUrl, profile),
+      {
+        credentials: "omit",
+        redirect: "error",
+        cache: "no-store",
+        referrerPolicy: "no-referrer",
+        headers: { accept: "text/turtle" },
+      },
+    );
+    if (redirected) return undefined;
     return ok ? true : status === 401 || status === 403 ? false : undefined;
   } catch {
     return undefined;

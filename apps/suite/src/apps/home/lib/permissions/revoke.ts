@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // Scoped WAC removal, owner lockout guard and CAS retry ported from
@@ -12,6 +13,8 @@ import { SetFrom, TermAs, TermFrom } from "@rdfjs/wrapper";
 import { AclResource } from "@solid/object";
 import { DataFactory, Store, Writer } from "n3";
 import { isomorphic } from "rdf-isomorphic";
+import { keepStorageListed } from "@/lib/shared/profile-storage";
+import { strongETag } from "@/lib/strong-etag";
 import { httpUrl, parseResource, readResource, serializeTurtle } from "../model/rdf";
 import { changeAcp, isAcr } from "./acp-rules";
 import { isGroupsFolderGrant } from "./groups-folder";
@@ -20,6 +23,7 @@ import {
   isProfileLine,
   isProfileRead,
   keepProfileReadable,
+  ProfileNotKeptError,
   passesToProfile,
   profileOf,
 } from "./public-profile";
@@ -864,7 +868,13 @@ async function changedWac(
 }
 export async function applyRevoke(
   plan: RevokePlan,
-  options: { fetch: typeof globalThis.fetch; storage: string; webId: string },
+  options: {
+    fetch: typeof globalThis.fetch;
+    storage: string;
+    webId: string;
+    /** The person confirmed that their profile can name the storage for sign-in. */
+    protectSignIn?: boolean;
+  },
 ): Promise<{ undo: RevokePlan }> {
   const http: typeof globalThis.fetch = (input, init) =>
     options.fetch(assertWithinPodScope(options.storage, String(input)), {
@@ -887,6 +897,24 @@ export async function applyRevoke(
   }
   const undo: RevokePlan = { changes: [], restore: [] };
   const { keepsProfile } = plan;
+  if (
+    options.protectSignIn !== undefined &&
+    keepsProfile === `${options.storage}profile/card#me` &&
+    plan.changes.some(
+      ({ resource, scope, subject, modes }) =>
+        resource === options.storage &&
+        scope === "resource" &&
+        subject.kind === "public" &&
+        modes.includes("read"),
+    )
+  ) {
+    if (!options.protectSignIn) throw new ProfileNotKeptError();
+    try {
+      await keepStorageListed(options.storage, options.webId, options.fetch);
+    } catch (cause) {
+      throw new ProfileNotKeptError(cause);
+    }
+  }
   const passed = keepsProfile
     ? plan.changes.filter((change) => passesToProfile(change, keepsProfile))
     : [];
@@ -905,7 +933,7 @@ export async function applyRevoke(
         const current = await readResource(http, url);
         const system = accessSystem(current.dataset, url, current.headers);
         if (system !== (isAcr(url) ? "acp" : "wac")) throw new UnsupportedAccessError();
-        if (!current.etag || current.etag.startsWith("W/")) throw new AclConflictError();
+        if (!strongETag(current.etag)) throw new AclConflictError();
         const inverse = plan.restore?.find((r) => r.source === url);
         // Everyone could do more with the profile than read it: that goes, and reading stays.
         const keepReadable =

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 import { readFileSync } from "node:fs";
 import type { ReactNode } from "react";
@@ -175,6 +176,20 @@ it("moves focus to the heading when a person's own page loses its last access", 
   show({ rows: [] });
   await view.render(page());
   expect(document.activeElement).toBe(view.host.querySelector("h1"));
+  await view.unmount();
+});
+
+it("tells the owner when a server rule leaves everything public, even without a public row", async () => {
+  show({ rows: [], openToAll: true });
+  const view = await mount(h(PermissionsPage));
+  const notice = "Your storage lets anyone read everything in it";
+  expect(view.host.querySelector('[role="status"].hm-permission-notice')?.textContent).toContain(
+    notice,
+  );
+  expect(view.host.textContent).not.toContain("Only you");
+  show({ openToAll: false });
+  await view.render(h(PermissionsPage));
+  expect(view.host.textContent).not.toContain(notice);
   await view.unmount();
 });
 

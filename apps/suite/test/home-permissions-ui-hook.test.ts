@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -189,6 +190,36 @@ it("clears completed removal markers after an external regrant so Revoke all inc
     expect.objectContaining({ subject: { kind: "agent", webId: bob.id } }),
   ]);
   expect(binding.rows).toEqual([]);
+});
+
+it.each([
+  "extension",
+  "solid",
+] as const)("passes the owner's choice about sign-in on %s", async (mode) => {
+  const root: AgentRow = {
+    key: "public",
+    id: "public",
+    kind: "public",
+    lines: bob.lines.map((line) => ({
+      ...line,
+      resources: line.resources.map((resource) => ({
+        ...resource,
+        url: ROOT,
+        source: `${ROOT}.acl`,
+        subject: { kind: "public" },
+      })),
+    })),
+  };
+  const account = { ...mocks.session, webId: `${ROOT}profile/card#me`, publicFetch: fetch };
+  mocks.session =
+    mode === "solid" ? { ...account, mode } : { ...account, mode, disconnect: async () => {} };
+  mocks.load.mockResolvedValue({ ...snapshot, rows: [root] });
+  await mount(h(Probe));
+  await act(() => binding.revoke("makePrivate", true));
+  expect(mocks.apply.mock.calls[0]?.[1]).toMatchObject({
+    protectSignIn: true,
+    webId: account.webId,
+  });
 });
 
 it("makePrivate revokes both pseudo-agent grants and preserves named people", async () => {

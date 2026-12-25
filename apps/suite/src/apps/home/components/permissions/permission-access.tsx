@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Fable 5.2
@@ -378,7 +379,27 @@ export function PermissionAccessRow({
     profile,
   );
   const account = alwaysExpanded ? undefined : accountLine(row);
-  const revokeAll = () => binding.revoke(pseudo ? "makePrivate" : { ...row, lines: active });
+  const hidesListing = (line: PermissionLine) =>
+    webId === `${storage}profile/card#me` &&
+    line.resources.some(
+      (r) => r.url === storage && !r.inherited && r.scope !== "members" && r.modes.includes("read"),
+    );
+  const storageNotice = " Your profile will show your storage address so you can sign in again.";
+  const listsStorage =
+    pseudo &&
+    [whole, ...binding.rows].some(
+      (r) =>
+        r.kind === "public" &&
+        r.lines.some((line) => !binding.removed[line.key] && hidesListing(line)),
+    );
+  if (listsStorage) allCopy.description += storageNotice;
+  const listsOne = confirm && confirm !== "all" && row.kind === "public" && hidesListing(confirm);
+  const justListing =
+    listsOne && confirm.resources.length === 1 && confirm.modes.every((mode) => mode === "read");
+  const revokeAll = () =>
+    listsStorage
+      ? binding.revoke("makePrivate", true)
+      : binding.revoke(pseudo ? "makePrivate" : { ...row, lines: active });
   const expand = (next: boolean) => {
     if (alwaysExpanded) return;
     setExpanded(next);
@@ -397,6 +418,7 @@ export function PermissionAccessRow({
     else if (line.item?.inChat) return;
     // Closing the profile can lock its owner out, so that is asked first.
     else if (isProfile(line)) open(line);
+    else if (row.kind === "public" && hidesListing(line)) open(line);
     // Its photos may have been shared on their own as well, which can't be told from here.
     else if (sharesPhotos(line)) open(line);
     // One document or room is what its name says; a folder's access covers more than one thing.
@@ -551,27 +573,32 @@ export function PermissionAccessRow({
               <AlertDialogTitle>
                 {closing
                   ? CLOSE_PROFILE.title
-                  : confirm && confirm !== "all"
-                    ? sharesPhotos(confirm)
-                      ? `Remove access to ${placesText([confirm], storage)}?`
-                      : `This changes access for everything in ${parentNames(confirm).join(", ")}`
-                    : allCopy.title}
+                  : justListing
+                    ? "Hide the list in your top folder?"
+                    : confirm && confirm !== "all"
+                      ? sharesPhotos(confirm) || listsOne
+                        ? `Remove access to ${placesText([confirm], storage)}?`
+                        : `This changes access for everything in ${parentNames(confirm).join(", ")}`
+                      : allCopy.title}
               </AlertDialogTitle>
               <AlertDialogDescription>
                 {closing
                   ? CLOSE_PROFILE.description
-                  : confirm && confirm !== "all"
-                    ? [
-                        `${consequence(confirm)}.`,
-                        row.kind === "public" && showsProfile({ ...row, lines: [confirm] }, webId)
-                          ? PROFILE_STAYS_PUBLIC
-                          : "",
-                        leftText(name, accessLeft(row, binding, confirm)),
-                        accountLine(row),
-                      ]
-                        .filter(Boolean)
-                        .join(" ")
-                    : allCopy.description}
+                  : justListing
+                    ? "This won't change who can open the files inside."
+                    : confirm && confirm !== "all"
+                      ? [
+                          `${consequence(confirm)}.`,
+                          row.kind === "public" && showsProfile({ ...row, lines: [confirm] }, webId)
+                            ? PROFILE_STAYS_PUBLIC
+                            : "",
+                          leftText(name, accessLeft(row, binding, confirm)),
+                          accountLine(row),
+                        ]
+                          .filter(Boolean)
+                          .join(" ")
+                      : allCopy.description}
+                {listsOne && storageNotice}
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
@@ -583,7 +610,8 @@ export function PermissionAccessRow({
                   if (confirm === "all") {
                     confirmedAll.current = true;
                     void revokeAll();
-                  } else if (confirm) void binding.revoke(confirm);
+                  } else if (listsOne) void binding.revoke(confirm, true);
+                  else if (confirm) void binding.revoke(confirm);
                 }}
               >
                 {closing ? CLOSE_PROFILE.close : "Remove access"}

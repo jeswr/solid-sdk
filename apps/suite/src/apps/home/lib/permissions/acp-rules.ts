@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 // Access rules on Community Solid Server with ACP. Each place has a document of its own (`.acr`),
 // and what the folders above give adds up with it. So the page shows both apart, and taking access
@@ -28,7 +29,7 @@ const exposed = (clause: Subject[]): Subject[] =>
 
 /** Whether these are rules that add up with those of the folders above, as on that server. */
 export const addsUp = (document: string, implementation?: PodImplementation): boolean =>
-  isAcr(document) && implementation !== "ess";
+  isAcr(document) && (implementation === undefined || implementation === "css");
 
 /** A document's rules, as the page shows them. */
 export function readAcpPolicy(

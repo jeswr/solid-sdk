@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Fable 5.2
@@ -724,7 +725,7 @@ export function usePermissions() {
   );
 
   const revoke = useCallback(
-    async (target: AgentRow | PermissionLine | "makePrivate") => {
+    async (target: AgentRow | PermissionLine | "makePrivate", protectSignIn = false) => {
       if (sessionCache.writing || !navigator.onLine) return;
       const current = stateRef.current;
       const line = typeof target !== "string" && "resources" in target ? target : undefined;
@@ -787,6 +788,7 @@ export function usePermissions() {
           fetch: session.fetch,
           storage: session.storageUrl,
           webId: session.webId,
+          ...(session.mode !== "demo" && { protectSignIn }),
         });
         const token = crypto.randomUUID();
         sessionCache.undos.set(token, undoEntry(result.undo, plan, session.storageUrl));

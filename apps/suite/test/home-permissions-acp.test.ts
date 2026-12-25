@@ -3,7 +3,10 @@
 // Permissions on Community Solid Server with ACP: a document for each place, and folders that add
 // to what is inside them.
 
+import { parseRdf } from "@jeswr/fetch-rdf";
+import { NS } from "@jeswr/suite-vocab";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { subjectOf } from "../src/apps/home/lib/model/rdf";
 import type { AgentRow } from "../src/apps/home/lib/permissions";
 import {
   AclConflictError,
@@ -11,6 +14,7 @@ import {
   LockoutError,
   loadPermissions,
   type PermissionsSnapshot,
+  ProfileNotKeptError,
   planRevoke,
   UnsupportedAccessError,
 } from "../src/apps/home/lib/permissions";
@@ -62,7 +66,14 @@ function pod(rules: Record<string, string>, above = 401) {
     "fetch",
     vi.fn(async () => new Response(null, { status: above })),
   );
-  const load = () => loadPermissions({ fetch, storage: ROOT, webId: OWNER, records: "skip" });
+  const load = (signal?: AbortSignal) =>
+    loadPermissions({
+      fetch,
+      storage: ROOT,
+      webId: OWNER,
+      records: "skip",
+      ...(signal && { signal }),
+    });
   const apply = (plan: Parameters<typeof applyRevoke>[0]) =>
     applyRevoke(plan, { fetch, storage: ROOT, webId: OWNER });
   return { docs, versions, fetch, load, apply };
@@ -121,6 +132,63 @@ describe("Permissions on an ACP pod", () => {
     expect(row(await it.load(), "public")).toBeUndefined();
   });
 
+  it.each([
+    true,
+    false,
+  ])("keeps sign-in working before making the top folder private (write allowed %s)", async (allowed) => {
+    const card = `${ROOT}profile/card`;
+    const it = pod({
+      [ROOT]: listing(ROOT, [card]),
+      [`${ROOT}.acr`]: acr(ROOT, [all, rule(EVERYONE)], [all]),
+      [card]: "",
+      [`${card}.acr`]: acr(card, [all, rule(EVERYONE)]),
+    });
+    const plan = planRevoke(await it.load(), "make-private", ROOT, OWNER);
+    const result = applyRevoke(plan, {
+      webId: OWNER,
+      storage: ROOT,
+      protectSignIn: true,
+      fetch: async (input, init) => {
+        if (!allowed && String(input) === card && init?.method === "PUT")
+          return new Response(null, { status: 403 });
+        const response = await it.fetch(input, init);
+        if (String(input) === ROOT)
+          response.headers.append("link", `<${NS.PIM}Storage>; rel="type"`);
+        return response;
+      },
+    });
+    if (!allowed) {
+      await expect(result).rejects.toBeInstanceOf(ProfileNotKeptError);
+      expect(it.versions.size).toBe(0);
+      return;
+    }
+    await result;
+    const current = await parseRdf(it.docs.get(card) as string, "text/turtle", { baseIRI: card });
+    expect(subjectOf(current, OWNER).iris(`${NS.PIM}storage`)).toEqual([ROOT]);
+    expect(places(await it.load(), "public")).toEqual([`${card} resource read`]);
+  });
+
+  it.each([
+    "*",
+    '"other", "older"',
+  ])("never writes an ACP rule against an ambiguous version %s", async (tag) => {
+    const it = pod({ [`${PAGE}.acr`]: acr(PAGE, [rule(EVERYONE)]) });
+    const plan = planRevoke(await it.load(), "make-private", ROOT, OWNER);
+    const writes: string[] = [];
+    await expect(
+      applyRevoke(plan, {
+        webId: OWNER,
+        storage: ROOT,
+        fetch: async (input, init) => {
+          if (init?.method === "PUT") writes.push(String(input));
+          const response = await it.fetch(input, init);
+          response.headers.set("etag", tag);
+          return response;
+        },
+      }),
+    ).rejects.toBeInstanceOf(AclConflictError);
+    expect(writes).toEqual([]);
+  });
   it("leaves reading when everyone could do more with the profile", async () => {
     const card = `${ROOT}profile/card`;
     const it = pod({
@@ -148,9 +216,36 @@ describe("Permissions on an ACP pod", () => {
   });
 
   it("says when the server lets everyone in, or when that can't be told", async () => {
-    expect((await pod({}, 404).load()).openToAll).toBe(true);
+    expect((await pod({}, 404).load(new AbortController().signal)).openToAll).toBe(true);
     const unknown = await pod({}, 500).load();
     expect(unknown.openToAll).toBeUndefined();
     expect(unknown.failures).toContainEqual({ url: ROOT, reason: "unreadable" });
+  });
+
+  it("handles a single principal even when the change doesn't repeat its clause", async () => {
+    const it = pod({ [`${PAGE}.acr`]: acr(PAGE, [rule(`<${BOB}>`)]) });
+    const plan = planRevoke(await it.load(), "all", ROOT, OWNER);
+    expect(plan.changes).toHaveLength(1);
+    for (const change of plan.changes) delete change.clause;
+    const { undo } = await it.apply(plan);
+    expect(row(await it.load(), "person")).toBeUndefined();
+    await it.apply(undo);
+    expect(places(await it.load(), "person")).toEqual([`${PAGE} resource read`]);
+  });
+
+  it("does not let a suffix override a different known server", async () => {
+    const it = pod({ [`${ROOT}.acr`]: acr(ROOT, [all, rule(EVERYONE)], [all]) });
+    const state = await loadPermissions({
+      fetch: it.fetch,
+      storage: ROOT,
+      webId: OWNER,
+      implementation: "nss",
+      records: "skip",
+    });
+    expect(places(state, "public")).toContain(`${ROOT} resource read`);
+    await expect(it.apply(planRevoke(state, "make-private", ROOT, OWNER))).rejects.toBeInstanceOf(
+      UnsupportedAccessError,
+    );
+    expect(it.versions.size).toBe(0);
   });
 });
