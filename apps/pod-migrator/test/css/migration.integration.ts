@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6
 import assert from "node:assert/strict";
 import { parseRdf } from "@jeswr/fetch-rdf";
@@ -226,6 +227,29 @@ describe.sequential("real CSS 7.2 migration security", () => {
     }
     return choices;
   }
+
+  it("moves a private 20 MiB video from ACP to WAC byte for byte", async () => {
+    const source = await target("acp");
+    const destination = await target("wac");
+    const video = Buffer.alloc(20 * 1024 * 1024, "a large file");
+    await putFixture(source.side, "film.mp4", video, "video/mp4");
+    const options = { source: source.side, target: destination.side };
+    const plan = await planMigration(options);
+    const choices = Object.fromEntries(plan.report.map((item) => [item.id, item.recommended]));
+    const result = await executeMigration(finalizePlan(plan, choices), options);
+    expect(result).toMatchObject({ failed: [], verified: true });
+    const url = `${destination.podRoot}film.mp4`;
+    expect(result.copied).toContain(url);
+    expect((await boundedFetch(url)).status).toBe(401);
+    for (const [side, path] of [
+      [destination.side, url],
+      [source.side, `${source.podRoot}film.mp4`],
+    ] as const) {
+      const response = await side.http.get(path);
+      expect(response.status).toBe(200);
+      expect(video.equals(Buffer.from(await response.arrayBuffer()))).toBe(true);
+    }
+  });
 
   it("distinguishes a refused mixed-dialect root from actual CSS Control loss", async () => {
     const destination = await target("acp");

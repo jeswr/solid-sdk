@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6
 import { normalizePodBase } from "@jeswr/guarded-fetch";
 import { createPodFetch } from "@jeswr/pod-export";
@@ -47,7 +48,8 @@ export function createPodHttp(opts: {
       if (init.ifMatch) headers["If-Match"] = init.ifMatch;
       return send(url, "PUT", {
         headers,
-        body: typeof body === "string" ? body : new Uint8Array(body),
+        // Authentication can replay a Blob without buffering a raw body (limited to 16 MiB).
+        body: typeof body === "string" ? body : new Blob([body]),
         signal: init.signal,
       });
     },

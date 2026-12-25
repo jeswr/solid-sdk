@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 // Moving from Inrupt PodSpaces to a pod on Community Solid Server, with the rules Inrupt's own
 // client writes and the answers the two servers give.
@@ -113,6 +114,33 @@ const may = async (pod: FakePod, path: string, agent?: string) =>
   [...(await pod.permissions(pod.root + path, agent ? { agent } : {}))].sort();
 
 describe("PodSpaces to Community Solid Server", () => {
+  it("sends a 20 MiB video as a replayable Blob, preserving its bytes and the next file", async () => {
+    const { source, target } = await journey({}, { "z.txt": "later" });
+    const video = Buffer.alloc(20 * 1024 * 1024 + 2, "0123456789abcdef").subarray(1, -1);
+    source.store(`${ROOT}a.mp4`, video, "video/mp4");
+    source.setAcl(`${ROOT}a.mp4`, "");
+    const original = target.fetch;
+    const uploads: Blob[] = [];
+    Object.assign(target, {
+      fetch: (async (input, init) => {
+        if (init?.method === "PUT" && String(input).endsWith(".mp4") && init.body) {
+          if (!(init.body instanceof Blob)) throw new TypeError("Cannot replay a raw upload");
+          if (init.body.size) uploads.push(init.body);
+        }
+        return original(input, init);
+      }) satisfies typeof fetch,
+    });
+    const sides = { source: source.side(), target: target.side() };
+    const plan = await planMigration(sides);
+    const result = await executeMigration(finalizePlan(plan, resolve(plan)), sides);
+    expect(result).toMatchObject({ failed: [], verified: true });
+    expect(uploads.map((body) => body.size)).toEqual([video.length]);
+    expect(video.equals(target.data.get(`${target.root}a.mp4`)?.bytes ?? new Uint8Array())).toBe(
+      true,
+    );
+    expect(result.copied).toContain(`${target.root}z.txt`);
+    expect(source.requests.every(({ method }) => ["GET", "HEAD"].includes(method))).toBe(true);
+  });
   it("carries every share that Inrupt's client wrote, and no more, without a question", async () => {
     const { source, target, plan, run } = await journey(
       {
@@ -585,7 +613,7 @@ describe("a pod that runs out of room", () => {
     let refused = 0;
     Object.assign(target, {
       fetch: (async (input, init) => {
-        if (init?.body instanceof Uint8Array && init.body.length > 100_000_000) {
+        if (init?.body instanceof Blob && init.body.size > 100_000_000) {
           refused += 1;
           throw new TypeError("Failed to fetch");
         }
@@ -608,8 +636,7 @@ describe("a pod that runs out of room", () => {
     const { fetch } = target;
     Object.assign(target, {
       fetch: (async (input, init) => {
-        if (init?.body instanceof Uint8Array && init.body.length)
-          throw new TypeError("Failed to fetch");
+        if (init?.body instanceof Blob && init.body.size) throw new TypeError("Failed to fetch");
         return fetch(input, init);
       }) satisfies typeof globalThis.fetch,
     });

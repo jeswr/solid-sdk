@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 // Somebody leaves Inrupt PodSpaces and takes their pod to solidcommunity.net. Everything goes
 // through the screens as they would do it, against stand-ins for both services under their real
@@ -18,7 +19,7 @@ import { ID_ORIGIN, LOGIN_ORIGIN, PodSpaces, STORAGE_ORIGIN } from "./podspaces.
 import { solidCommunity } from "./solidcommunity.js";
 import { APP_ORIGIN, type Stack, startStack } from "./stack.js";
 
-const POD_LIMIT = 1_000_000;
+const POD_LIMIT = 24 * 1024 * 1024;
 const SOLID = "http://www.w3.org/ns/solid/terms#";
 const service = new PodSpaces();
 let stack: Stack;
@@ -140,6 +141,7 @@ test("someone leaving PodSpaces takes everything to solidcommunity.net", async (
     "notes/10:30 call.txt": ["Ring the bank.\n", "text/plain"],
     "photos/garden.jpg": [photo, "image/jpeg"],
     "photos/kitchen.jpg": [photo.subarray(100), "image/jpeg"],
+    "photos/garden.mp4": [Buffer.alloc(20 * 1024 * 1024, "large-video"), "video/mp4"],
     "recipes/bread.txt": ["Flour, water, salt.\n", "text/plain"],
     "house move/budget.csv": ["item,cost\nvan,120\n", "text/csv"],
     "house move/lists/boxes.txt": ["Twelve boxes.\n", "text/plain"],
