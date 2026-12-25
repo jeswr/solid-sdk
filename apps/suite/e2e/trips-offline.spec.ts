@@ -243,3 +243,75 @@ for (const choice of ["Use mine", "Keep theirs"]) {
     ).toBeVisible();
   });
 }
+
+test("opening Trips in another tab while creation is awaiting a reply saves one trip", async ({
+  page,
+  context,
+}) => {
+  await disconnect(page);
+  await press(page, "New trip");
+  await field(page, "Trip name").fill("Railway weekend");
+  await field(page, "First day").fill("2035-09-05");
+  await field(page, "Last day").fill("2035-09-07");
+  await press(page, "Create trip");
+  await expect(page.getByRole("heading", { name: "Railway weekend", level: 1 })).toBeVisible();
+  await expect.poll(() => pending(page)).toBe(1);
+  await page.evaluate(() => {
+    const pod = window.__suiteDemoPod;
+    if (!pod) throw new Error("Missing fixture");
+    const send = pod.fetch;
+    const reply = new Promise<void>((resolve) =>
+      window.addEventListener("finish-trip-save", () => resolve(), { once: true }),
+    );
+    const wrapped: typeof fetch = async (input, init) => {
+      const request = new Request(input, init);
+      if (
+        request.method !== "PUT" ||
+        !/\/trips\/[^/]+\.ttl$/.test(request.url) ||
+        !(await request.clone().text()).includes("Railway weekend")
+      )
+        return send(request);
+      const result = await send(request);
+      if (result.ok) {
+        document.body.dataset.tripWritten = "yes";
+        await reply;
+      }
+      return result;
+    };
+    Object.assign(pod, { fetch: wrapped });
+  });
+  await context.setOffline(false);
+  await expect(page.locator("body")).toHaveAttribute("data-trip-written", "yes");
+  const second = await context.newPage();
+  try {
+    await seedDemoSession(second);
+    await second.goto("/trips");
+    await expect
+      .poll(() =>
+        second.evaluate(async () => {
+          const { pending } = await navigator.locks.query();
+          return pending?.some(({ name }) => name?.startsWith("suite-trips-changes:"));
+        }),
+      )
+      .toBe(true);
+  } finally {
+    await page.evaluate(() => void dispatchEvent(new Event("finish-trip-save")));
+  }
+  await caughtUp(page);
+  const links = second.getByRole("link", { name: "Railway weekend", exact: true });
+  await expect(links).toHaveCount(1);
+  await second.reload();
+  await expect(links).toHaveCount(1);
+  expect(
+    await second.evaluate(
+      () =>
+        window.__suiteDemoPod
+          ?.snapshot()
+          .resources.filter(
+            ([url, file]) =>
+              /\/trips\/[^/]+\.ttl$/.test(url) &&
+              new TextDecoder().decode(file.body).includes("Railway weekend"),
+          ).length,
+    ),
+  ).toBe(1);
+});

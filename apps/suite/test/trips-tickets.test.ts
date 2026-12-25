@@ -4,10 +4,18 @@ import { createRequire } from "node:module";
 import type { Reservation, Trip } from "@jeswr/solid-trips";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  changeText,
+  differences,
+  keptChanges,
+  replay,
+} from "../src/apps/trips/lib/data/offline-changes";
+import {
   TICKET_UPLOADS_PREFIX,
   ticketsWait,
   tripChangesKey,
 } from "../src/apps/trips/lib/data/offline-key";
+import { seenReaders } from "../src/apps/trips/lib/data/saved";
+import { sharedChanges } from "../src/apps/trips/lib/data/shared-changes";
 import {
   neededTickets,
   pendingTicket,
@@ -19,8 +27,12 @@ import {
   ticketCopies,
   ticketUploads,
 } from "../src/apps/trips/lib/data/tickets";
+import { TripSharingAdapter, tripAccess } from "../src/apps/trips/lib/sharing";
+import { createSharedTripState } from "../src/apps/trips/state/shared-trip-state";
 import { createTripTickets } from "../src/apps/trips/state/trip-tickets";
+import { createTripsState } from "../src/apps/trips/state/trips-state";
 import { DEVICE_DATABASES } from "../src/lib/session/device-databases";
+import { ANNA, BEN, documentOf, stay, tripsPod } from "./trips-pod";
 
 const { IDBFactory: Factory } = createRequire(
   new URL("../../../packages/solid-offline/package.json", import.meta.url),
@@ -362,4 +374,105 @@ describe("tickets added offline", () => {
     await expect(live.add(file)).rejects.toThrow("Not private");
     uploads.close();
   });
+});
+
+it("replays the owner's offline ticket without restoring an editor whose booking is still waiting", async () => {
+  const kit = await tripsPod();
+  const { webId, storageUrl } = kit.session;
+  const id = await kit.make("Lisbon", [stay]);
+  const url = documentOf(id);
+  const hotel = kit.booking("Casa Azul", id)!;
+  const signal = new AbortController().signal;
+  const sharing = new TripSharingAdapter(
+    kit.session,
+    kit.trip(id),
+    [hotel],
+    kit.store,
+    kit.files,
+    kit.state.added,
+  );
+  await sharing.load(url, signal);
+  await sharing.setPerson(url, ANNA, "editor");
+  await sharing.setPerson(url, BEN, "viewer");
+  await kit.state.lookAgain(id);
+  expect(await kit.who(hotel.id)).toEqual([ANNA, BEN]);
+  const { storage } = memory();
+  const waiting = keptChanges(storage, tripChangesKey(webId, storageUrl));
+  const uploads = ticketUploads(webId, storageUrl);
+  const spare = spareTickets(storage, webId, storageUrl);
+  const saved = kit.state.getSnapshot();
+  const editorMode = { keep: true, active: true, offline: false };
+  const edit = sharedChanges(storage, ANNA, "https://anna.example/", url, () => editorMode);
+  // Simulate the other account using only the roles currently in the demo pod.
+  const puts = vi.fn();
+  const guest: typeof fetch = async (input, init) => {
+    const request = new Request(input, init);
+    if (request.method === "PUT") puts();
+    const access = await kit.files.load(request.url, signal);
+    const person = access.people.find(({ webId }) => webId === ANNA);
+    if (!person) return new Response(null, { status: 403 });
+    const response = await kit.pod.fetch(request);
+    const headers = new Headers(response.headers);
+    headers.set("WAC-Allow", person.role === "editor" ? 'user="read write"' : 'user="read"');
+    return new Response(response.body, { status: response.status, headers });
+  };
+  const editor = createSharedTripState(guest, url, await edit.open(guest), kit.failure, edit);
+  expect(editor.getSnapshot().found.editable).toBe(true);
+  editorMode.offline = true;
+  editor.addBooking(id, {
+    kind: "TrainReservation",
+    title: "Overnight train",
+    reservationNumber: "WAIT42",
+  });
+  const queued = await uploads.add(new File(["%PDF-1.7 seat"], "Window seat.pdf"));
+  const reservations = saved.reservations.map((item) =>
+    item.id === hotel.id ? { ...item, tickets: [queued], reservationNumber: "ROOM97" } : item,
+  );
+  expect(
+    waiting.add(
+      saved,
+      { trips: saved.trips, reservations },
+      Date.now(),
+      seenReaders(saved, kit.store),
+    ),
+  ).toBe(true);
+  await sharing.setPerson(url, ANNA, null);
+  for (const document of [id, hotel.id]) expect(await kit.who(document)).toEqual([BEN]);
+  const owner = createTripsState(
+    kit.store,
+    await kit.store.load(),
+    kit.failure,
+    vi.fn(),
+    vi.fn(),
+    tripAccess(kit.session),
+    {
+      prepareTickets: (input) => uploads.prepare(input, kit.store, spare),
+    },
+  );
+  expect(
+    await replay(waiting, owner, signal, { readers: kit.store.readers, retainMissing: true }),
+  ).toEqual({ failed: [], gone: [], both: [] });
+  expect(waiting.read()).toBeUndefined();
+  editorMode.offline = false;
+  await editor.refresh();
+  expect(puts).not.toHaveBeenCalled();
+  const held = edit.changes.read()!;
+  expect(held.paused).toBe("access");
+  expect(differences(held.base, held.now).map(changeText).join(" ")).toContain("WAIT42");
+  const now = await kit.store.load();
+  expect(now.trips[0]?.reservations).toEqual([hotel.id]);
+  const room = now.reservations.find((item) => item.id === hotel.id)!;
+  expect(room.reservationNumber).toBe("ROOM97");
+  expect(room.tickets).toMatchObject([{ name: "Window seat" }]);
+  const file = room.tickets![0]!;
+  expect(await (await kit.store.readTicket(file.url)).text()).toBe("%PDF-1.7 seat");
+  const visible = await (await kit.pod.fetch(documentOf(room.id))).text();
+  expect(visible).toContain("ROOM97");
+  expect(visible).not.toMatch(/Window seat|ticketToken|pending-ticket:|\/tickets\//);
+  expect(await kit.who(file.url)).toEqual([]);
+  for (const document of [id, hotel.id]) expect(await kit.who(document)).toEqual([BEN]);
+  expect(kit.failure).not.toHaveBeenCalled();
+  editor.dispose();
+  owner.dispose();
+  uploads.close();
 });
