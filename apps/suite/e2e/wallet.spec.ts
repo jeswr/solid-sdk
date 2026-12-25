@@ -902,7 +902,7 @@ test.describe("touch", () => {
       ratio: 1,
     });
     await expect(form.getByLabel("Borrower number")).toBeInViewport({ ratio: 1 });
-    await expect(form).toBeFocused();
+    await expect(form.getByRole("heading", { name: "Add library card" })).toBeFocused();
     await page.setViewportSize({ width, height: 400 });
     const notes = form.getByLabel("Notes", { exact: true });
     await notes.fill("Keep this in view");
@@ -1224,7 +1224,12 @@ test("a valid printed number offers EAN and saves the chosen barcode", async ({ 
   await expect(form.getByLabel("What it holds")).toHaveValue("2633005550195");
   await expect(form.getByRole("img", { name: "EAN barcode" })).toBeVisible();
   await form.getByRole("button", { name: "Add to wallet" }).click();
+  // The sample Green Lane Market card has the very same EAN.
+  const warning = page.getByRole("alertdialog", { name: "Add another copy?" });
+  await expect(warning).toContainText("Green Lane Market");
+  await warning.getByRole("button", { name: "Add another", exact: true }).press("Enter");
   await expect(form).toBeHidden();
+  await expect(page).toHaveURL(/\/wallet\/?$/);
   await page.reload();
   await page.getByRole("button", { name: "Show the code for Green market loyalty card" }).click();
   await expect(page.getByRole("img", { name: /EAN barcode/ })).toBeVisible();

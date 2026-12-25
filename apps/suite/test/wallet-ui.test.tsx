@@ -1053,11 +1053,13 @@ it("leaves a scrolled picker at the start of the next step on a phone", async ()
   );
   expect(field("Borrower number")).toBeTruthy();
   expect(dialog.scrollTop).toBe(0);
-  expect(document.activeElement).toBe(dialog);
+  expect(document.activeElement).toBe(dialog.querySelector("h2"));
+  expect(focused()).toBe("Add library card");
   dialog.scrollTop = 329;
   await press("Change");
   expect(dialog.scrollTop).toBe(0);
-  expect(document.activeElement).toBe(dialog);
+  expect(document.activeElement).toBe(dialog.querySelector("h2"));
+  expect(focused()).toBe("What would you like to add?");
 });
 it("starts in the first box with a mouse and keyboard, and leaves a phone's keys down", async () => {
   await act(async () => root.render(<ItemForm type={ofType("loyalty")} close={vi.fn()} />));

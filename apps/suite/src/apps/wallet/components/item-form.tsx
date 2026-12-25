@@ -65,9 +65,9 @@ const conflicted = (error: unknown) =>
 
 /**
  * With a mouse and keyboard the first box is ready to type in. On a touch screen that would bring
- * up the keys over the Scan button, so there the dialog itself is read out first.
+ * up the keys over the Scan button, so there the dialog or the new heading is read out first.
  */
-function startForm(dialog: HTMLElement | null) {
+function startForm(dialog: HTMLElement | null, changedStep = false) {
   if (!dialog) return;
   // The same scroll container holds the picker and the form. Its old position can hide the
   // heading and the first field, even with focus on the dialog itself.
@@ -81,7 +81,10 @@ function startForm(dialog: HTMLElement | null) {
   const box =
     window.matchMedia("(pointer: fine)").matches &&
     dialog.querySelector<HTMLElement>(":not([hidden]) > form .wallet-first input");
-  (box || dialog).focus({ preventScroll: true });
+  // When the picker goes away the shell treats focus on the dialog itself as lost. The new
+  // heading gives a screen reader the next step's name and leaves Tab at the first control.
+  const heading = changedStep && dialog.querySelector<HTMLElement>("[data-form-title]");
+  (box || heading || dialog).focus({ preventScroll: true });
 }
 
 export function ItemForm({
@@ -175,7 +178,7 @@ export function ItemForm({
   useLayoutEffect(() => {
     if (opened.current === step) return;
     opened.current = step;
-    startForm(dialog.current);
+    startForm(dialog.current, true);
   }, [step]);
   // A second press can come before the first has drawn the button as busy.
   const saving = useRef(false);
@@ -234,7 +237,9 @@ export function ItemForm({
           closed?.();
         }}
       >
-        <DialogTitle>{title}</DialogTitle>
+        <DialogTitle tabIndex={-1} data-form-title>
+          {title}
+        </DialogTitle>
         <DialogDescription className={step === "import" ? "wallet-muted" : "wallet-sr"}>
           {step === "import"
             ? "A digital credential is a file its issuer signed. Wallet keeps the original and checks the signature whenever you open it."
