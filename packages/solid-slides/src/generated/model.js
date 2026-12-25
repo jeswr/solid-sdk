@@ -254,6 +254,14 @@ const manifest = {
           }
         },
         {
+          "name": "pointByPoint",
+          "predicate": "https://jeswr.org/ns/slides#pointByPoint",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#boolean",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
           "name": "secondBody",
           "predicate": "https://jeswr.org/ns/slides#secondBody",
           "kind": "literal",
@@ -327,6 +335,24 @@ const manifest = {
           "guards": {}
         },
         {
+          "name": "entrance",
+          "predicate": "https://jeswr.org/ns/slides#entrance",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "entranceClick",
+          "predicate": "https://jeswr.org/ns/slides#entranceClick",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#integer",
+          "maxCount": 1,
+          "guards": {
+            "minInclusive": 0
+          }
+        },
+        {
           "name": "fill",
           "predicate": "https://jeswr.org/ns/slides#fill",
           "kind": "literal",
@@ -337,6 +363,14 @@ const manifest = {
         {
           "name": "flip",
           "predicate": "https://jeswr.org/ns/slides#flip",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "group",
+          "predicate": "https://jeswr.org/ns/slides#group",
           "kind": "literal",
           "datatype": "http://www.w3.org/2001/XMLSchema#string",
           "maxCount": 1,
