@@ -156,8 +156,7 @@ describe("delivery plan", () => {
     expect(step.env.SHARD).toBe(`\${{ matrix.shard }}`);
     expect(step.run).toContain('args+=("--shard=$SHARD")');
     // The shard would split the second set too. Both halves of the live journeys carry theirs.
-    for (const row of shards([...wide, ...many, ...both]))
-      expect(row.second).toBeUndefined();
+    for (const row of shards([...wide, ...many, ...both])) expect(row.second).toBeUndefined();
   });
 
   it("runs a spec that reads a changed package when no page uses that package", () => {
