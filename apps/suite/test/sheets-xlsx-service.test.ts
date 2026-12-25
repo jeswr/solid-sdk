@@ -1,6 +1,9 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { expect, it, vi } from "vitest";
 import "./drive-ui-dom";
+import type { ChartSpec } from "../src/apps/sheets/lib/charts/spec";
+import type { Snapshot } from "../src/apps/sheets/lib/model/snapshot";
+import { writeXlsx } from "../src/apps/sheets/lib/xlsx";
 import { REL } from "../src/apps/sheets/lib/xlsx/common";
 import { harness } from "./sheets-workbook-helpers";
 import { bookXml, cellsXml, fixture, relationship, relsXml } from "./sheets-xlsx-fixtures";
@@ -28,4 +31,45 @@ it("creates and persists an imported Excel snapshot with every worksheet in orde
   await expect(
     h.service.createFromXlsx({ title: "Invalid", data: new Uint8Array([0]) }),
   ).rejects.toMatchObject({ name: "XlsxImportError" });
+});
+
+it("saves the names and charts of an imported workbook, and tells what was left out", async () => {
+  vi.stubGlobal("DOMParser", window.DOMParser);
+  const h = await harness();
+  const chart: ChartSpec = {
+    id: "c",
+    sheetId: "s",
+    type: "column",
+    range: "A1:B2",
+    title: "Sales",
+    legend: true,
+    series: "columns",
+  };
+  const data = writeXlsx({
+    id: "b",
+    name: "b",
+    sheetOrder: ["s"],
+    sheets: {
+      s: {
+        id: "s",
+        name: "Data",
+        rowCount: 9,
+        columnCount: 9,
+        cellData: { 1: { 0: { v: "Jan" }, 1: { v: 4 } } },
+      },
+    },
+    resources: [
+      {
+        name: "SHEET_DEFINED_NAME_PLUGIN",
+        data: JSON.stringify({ a: { name: "Rate", formulaOrRefString: "Data!$B$2" } }),
+      },
+    ],
+    charts: { version: 1, entries: [{ ...chart, range: "A2:B2" }] },
+  } as unknown as Snapshot);
+  const leftOut: string[] = [];
+  const { container } = await h.service.createFromXlsx({ title: "Charts", data, leftOut });
+  expect(leftOut).toEqual([]);
+  const { snapshot } = await h.service.open(container);
+  expect(snapshot.charts).toMatchObject({ entries: [{ title: "Sales", range: "A2:B2" }] });
+  expect(JSON.stringify(snapshot.resources)).toContain("Rate");
 });

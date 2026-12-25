@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.5
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   CSV_LIMITS,
   CSV_TOO_LARGE,
@@ -8,6 +8,7 @@ import {
   fileDelimiter,
   importTitle,
   readDelimited,
+  readDelimitedText,
   tableCells,
 } from "../src/apps/sheets/lib/csv";
 import {
@@ -70,6 +71,53 @@ describe("delimited import", () => {
     expect(cells[2]?.[1]).toEqual({ v: -2.5, t: 2 });
     expect(cells[2]?.[2]).toEqual({ v: 0, t: 3 });
     expect(cells[2]?.[6]).toEqual({ v: "", t: 1 });
+  });
+
+  it("reads amounts with pennies as numbers that still show them", () => {
+    // 4.50 used to be text, so a total of the column was 0.
+    const cells = tableCells(
+      readDelimited("Item,Price\nTea,4.50\nCake,12.25\nBread,-3.00\nMilk,\n"),
+    );
+    expect([1, 2, 3, 4].map((row) => cells[row]?.[1])).toEqual([
+      { v: 4.5, t: 2, s: { n: { pattern: "0.00" } } },
+      { v: 12.25, t: 2 },
+      { v: -3, t: 2, s: { n: { pattern: "0.00" } } },
+      { v: "", t: 1 },
+    ]);
+    // Versions, exponents and numbers too long to hold keep their text.
+    for (const column of [
+      "1.9\n1.10",
+      "1e5\n2e5",
+      "0.12345678901234567890\n0.10000000000000000000",
+    ])
+      expect(readDelimited(`Item\n${column}\n`).body).toEqual(["text"]);
+  });
+
+  it("reads the encodings that Excel saves", async () => {
+    // Accents and currency signs from Excel's plain CSV used to turn into question marks.
+    const read = (...bytes: number[]) => readDelimitedText(new Blob([new Uint8Array(bytes)]));
+    expect(await read(0x63, 0x61, 0x66, 0xe9, 0x2c, 0x80, 0x35)).toBe("café,€5");
+    expect(await read(0xff, 0xfe, 0xe9, 0x00)).toBe("é");
+    expect(await read(0xfe, 0xff, 0x00, 0xe9)).toBe("é");
+    expect(await read(0xc3, 0xa9)).toBe("é");
+  });
+
+  // One bad byte used to turn every accent of the file into two wrong letters.
+  it("reads a UTF-8 file with a bad byte in it as UTF-8", async () => {
+    const utf8 = (text: string) => [...new TextEncoder().encode(text)];
+    const read = (...bytes: number[]) => readDelimitedText(new Blob([new Uint8Array(bytes)]));
+    expect(await read(...utf8("Zoë,Kraków\nBob"), 0xff, ...utf8(",Łódź"))).toBe(
+      "Zoë,Kraków\nBob\ufffd,Łódź",
+    );
+    // Its first three bytes say that it is UTF-8.
+    expect(await read(0xef, 0xbb, 0xbf, 0x61, 0xe9)).toBe("a\ufffd");
+    expect(await read(...utf8("a\ufffdb"))).toBe("a\ufffdb");
+  });
+
+  it("refuses a file that is too large before it reads it", async () => {
+    const file = { size: 4 * CSV_IMPORT_LIMITS.text + 1, arrayBuffer: vi.fn() };
+    await expect(readDelimitedText(file as unknown as Blob)).rejects.toThrow(CSV_TOO_LARGE);
+    expect(file.arrayBuffer).not.toHaveBeenCalled();
   });
 
   it("types a first row that agrees with the rows below it and keeps blanks as text", () => {

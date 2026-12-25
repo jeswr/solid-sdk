@@ -28,6 +28,7 @@ import {
 } from "../../../drive/lib/sharing/verify";
 import { parseDocument } from "../model/document";
 import { docContainerUrls } from "../model/layout";
+import { DOCUMENT_BUDGET } from "../model/rdf-io";
 
 export const DOCUMENT_PARTS_DIFFER =
   "Some parts of this document are shared differently. Saving will make them match.";
@@ -205,10 +206,17 @@ async function ownPolicyParts(
  * sharing to an unrelated same-named folder. Refuse non-Docs files and out-of-folder
  * links. When no links are recorded, the tree walk must confirm the legacy layout.
  */
-async function checkCompanionLinks(session: SharingSession, resource: string, container: string) {
+export async function checkCompanionLinks(
+  session: SharingSession,
+  resource: string,
+  container: string,
+) {
   let links: (string | undefined)[];
   try {
-    const { dataset } = await fetchRdf(resource, { fetch: refuseRedirects(session.fetch) });
+    const { dataset } = await fetchRdf(resource, {
+      ...DOCUMENT_BUDGET,
+      fetch: refuseRedirects(session.fetch),
+    });
     const document = parseDocument(resource, dataset);
     if (!document) throw new SharingError(NOT_A_COMPANION);
     links = [document.updateLog, document.assets, document.comments];

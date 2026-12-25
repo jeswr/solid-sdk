@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { createContext, type ReactNode, useContext, useLayoutEffect, useMemo, useRef } from "react";
 import { isRetryableUndoError } from "../notifications/controller";
 import { useAccounts } from "../session/accounts-provider";
+import { HISTORY_TOAST } from "./toasts";
 
 export type ScopedUndoEntry = Omit<UndoEntry, "scope">;
 /** Shell-level actions (the notification tray) are undoable from any app. */
@@ -111,7 +112,11 @@ export function UndoProvider({ children }: { children: ReactNode }) {
         push(entry: UndoEntry) {
           if (!usable()) return "";
           const id = stack.push(entry);
+          // Ctrl+Z goes by age, and these messages are now older than this change.
+          for (const older of document.querySelectorAll<HTMLElement>("[data-sonner-toast]"))
+            older.dataset.undoOlder = "";
           const toastId = show("message", entry.label, {
+            className: HISTORY_TOAST,
             action: {
               label: "Undo",
               onClick: () => {

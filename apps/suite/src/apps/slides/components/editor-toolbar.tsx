@@ -38,20 +38,27 @@ import {
   Plus,
   Redo2,
   Strikethrough,
+  Table2,
+  Type,
   Undo2,
 } from "lucide-react";
-import { type ReactNode, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import type { Shape } from "../lib/objects";
 import {
+  insertTable,
   linkAddress,
   setLink,
   setTextStyle,
+  TABLE_ACTIONS,
   TEXT_STYLES,
   type TextStyle,
   textStyle,
 } from "../lib/text/formatting";
 import type { SlideActions } from "./filmstrip";
+import { ObjectTools, ShapeTool } from "./object-tools";
 import { shortcutKeys } from "./shortcut-keys";
 import { LayoutChoices, ThemeChoices } from "./slide-choices";
+import type { ObjectEditing } from "./use-objects";
 
 /** Pressing a toolbar button leaves the cursor where it is in the text. */
 const keepCursor = (event: { preventDefault: () => void }) => event.preventDefault();
@@ -184,7 +191,57 @@ const NOTHING = {
   link: false,
   bullets: false,
   numbers: false,
+  table: false,
 };
+/** Adds a table, and changes the one the cursor is in. */
+function TableTool({ editor }: { editor: Editor | null }) {
+  const inside =
+    useEditorState({
+      editor,
+      selector: ({ editor }) => !!editor && !editor.isDestroyed && editor.isActive("table"),
+    }) ?? false;
+  const face = (
+    <>
+      <Table2 aria-hidden="true" size={18} />
+      <span className="sld-tool-label">Table</span>
+    </>
+  );
+  if (!inside || !editor)
+    return (
+      <Button
+        variant="ghost"
+        size="sm"
+        className="sld-tool"
+        disabled={!editor}
+        onMouseDown={keepCursor}
+        onClick={() => editor && insertTable(editor)}
+      >
+        {face}
+      </Button>
+    );
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost" size="sm" className="sld-tool" data-active="">
+          {face}
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="start"
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          editor.commands.focus();
+        }}
+      >
+        {TABLE_ACTIONS.map(([label, run]) => (
+          <DropdownMenuItem key={label} onSelect={() => run(editor)}>
+            {label}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
 function TextTools({
   editor,
   linking,
@@ -207,10 +264,13 @@ function TextTools({
               link: editor.isActive("link"),
               bullets: editor.isActive("bulletList"),
               numbers: editor.isActive("orderedList"),
+              table: editor.isActive("table"),
             }
           : NOTHING,
     }) ?? NOTHING;
   const off = !editor;
+  // A cell holds lines of text: no headings, lists or quotes.
+  const lines = off || state.table;
   const run =
     (command: (chain: ReturnType<Editor["chain"]>) => ReturnType<Editor["chain"]>) => () =>
       editor && command(editor.chain().focus()).run();
@@ -218,7 +278,7 @@ function TextTools({
     <>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="sm" className="sld-tool sld-style" disabled={off}>
+          <Button variant="ghost" size="sm" className="sld-tool sld-style" disabled={lines}>
             <span className="sr-only">Text style: </span>
             {TEXT_STYLES[state.style]}
             <ChevronDown aria-hidden="true" size={14} />
@@ -295,7 +355,7 @@ function TextTools({
         keys="Ctrl Shift 8"
         icon={List}
         active={state.bullets}
-        disabled={off}
+        disabled={lines}
         onClick={run((chain) => chain.toggleBulletList())}
       />
       <Tool
@@ -303,7 +363,7 @@ function TextTools({
         keys="Ctrl Shift 7"
         icon={ListOrdered}
         active={state.numbers}
-        disabled={off}
+        disabled={lines}
         onClick={run((chain) => chain.toggleOrderedList())}
       />
     </>
@@ -327,6 +387,12 @@ export function EditorToolbar({
   onLinkPicture,
   onMarkdown,
   actions,
+  onTextBox,
+  onShape,
+  editing,
+  describing,
+  setDescribing,
+  onReplacePicture,
 }: {
   deck: Deck;
   slide: Slide | undefined;
@@ -344,7 +410,22 @@ export function EditorToolbar({
   onLinkPicture: () => void;
   onMarkdown: () => void;
   actions: SlideActions;
+  onTextBox: () => void;
+  onShape: (shape: Shape) => void;
+  /** What is chosen on the slide; the toolbar's tools are for that. */
+  editing: ObjectEditing;
+  describing: boolean;
+  setDescribing: (open: boolean) => void;
+  onReplacePicture: () => void;
 }) {
+  const bar = useRef<HTMLDivElement>(null);
+  const some = editing.chosen.length > 0;
+  const target = `${!!editing.writing}:${editing.chosen.map(({ id }) => id).join()}`;
+  // On a phone the tools for what is chosen come first in a row that may have been scrolled on.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: again for each new choice.
+  useEffect(() => {
+    if (some && bar.current) bar.current.scrollLeft = 0;
+  }, [some, target]);
   const [open, setOpen] = useState<"new" | "layout" | "theme">();
   const toggle = (name: "new" | "layout" | "theme") => (next: boolean) =>
     setOpen(next ? name : undefined);
@@ -357,7 +438,7 @@ export function EditorToolbar({
     run?.();
   };
   return (
-    <div className="sld-toolbar" role="toolbar" aria-label="Editing">
+    <div ref={bar} className="sld-toolbar" role="toolbar" aria-label="Editing">
       <Tool
         label="Undo"
         keys="Ctrl Z"
@@ -459,8 +540,36 @@ export function EditorToolbar({
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+      <Button
+        variant="ghost"
+        size="sm"
+        className="sld-tool"
+        disabled={!slide}
+        onMouseDown={keepCursor}
+        onClick={onTextBox}
+      >
+        <Type aria-hidden="true" size={18} />
+        <span className="sld-tool-label">Text box</span>
+      </Button>
+      <ShapeTool disabled={!slide} onChoose={onShape} />
+      {!some && <TableTool editor={editor} />}
       <Separator orientation="vertical" className="sld-divide" />
-      <TextTools editor={editor} linking={linking} setLinking={setLinking} />
+      {some ? (
+        <div className="sld-object-tools">
+          <ObjectTools
+            editing={editing}
+            theme={deck.theme}
+            describing={describing}
+            setDescribing={setDescribing}
+            onReplace={onReplacePicture}
+          />
+          {editing.writing && (
+            <TextTools editor={editor} linking={linking} setLinking={setLinking} />
+          )}
+        </div>
+      ) : (
+        <TextTools editor={editor} linking={linking} setLinking={setLinking} />
+      )}
       <Separator orientation="vertical" className="sld-divide" />
       <DropdownMenu>
         <DropdownMenuTrigger asChild>

@@ -55,7 +55,13 @@ import { useCopyDeck } from "./use-copy-deck";
 const nameOf = (deck: Pick<Deck, "name">) => deck.name.trim() || UNTITLED;
 const deckText = (deck: Deck) =>
   deck.slides
-    .flatMap(({ title, body, secondBody, notes }) => [title, body, secondBody, notes])
+    .flatMap(({ title, body, secondBody, notes, objects = [] }) => [
+      title,
+      body,
+      secondBody,
+      ...objects.map(({ text }) => text),
+      notes,
+    ])
     .filter(Boolean)
     .join(" · ");
 const slideCount = (deck: Deck) =>
@@ -116,12 +122,14 @@ function DeckCard({
   onOpen,
   onRename,
   onShare,
+  onDelete,
 }: {
   item: StoredDeck;
   now: number;
   onOpen: (url: string) => void;
   onRename: () => void;
   onShare: () => void;
+  onDelete: () => void;
 }) {
   const { store, repository } = useSlides();
   const { copying, copy } = useCopyDeck();
@@ -132,7 +140,7 @@ function DeckCard({
   const later = useRef<(() => void) | undefined>(undefined);
   const trigger = useRef<HTMLButtonElement>(null);
   return (
-    <article className="sld-card">
+    <article className="sld-card" data-deck={url}>
       <div className="sld-card-picture" aria-hidden="true" inert>
         {cover ? (
           <SlideCanvas slide={cover} deck={deck} mode="thumbnail" />
@@ -195,7 +203,10 @@ function DeckCard({
               <DropdownMenuItem
                 variant="destructive"
                 onSelect={() => {
-                  deleteWithUndo(store, url, name);
+                  later.current = () => {
+                    deleteWithUndo(store, url, name);
+                    onDelete();
+                  };
                 }}
               >
                 Delete
@@ -250,6 +261,7 @@ export function DeckLibrary({ onOpen }: { onOpen: (url: string) => void }) {
   const { decks, broken, store, repository, session, sharedKey, device } = useSlides();
   const now = useNow();
   const id = useId();
+  const root = useRef<HTMLDivElement>(null);
   const [sort, setSort] = useState<"recent" | "name">("recent");
   const [importing, setImporting] = useState(false);
   const [dialog, setDialog] = useState<{ kind: "rename" | "share"; url: string }>();
@@ -307,7 +319,7 @@ export function DeckLibrary({ onOpen }: { onOpen: (url: string) => void }) {
       )}
       {shown.length > 0 ? (
         <div className="sld-cards">
-          {shown.map((item) => (
+          {shown.map((item, at) => (
             <DeckCard
               key={item.url}
               item={item}
@@ -315,6 +327,19 @@ export function DeckLibrary({ onOpen }: { onOpen: (url: string) => void }) {
               onOpen={onOpen}
               onRename={() => setDialog({ kind: "rename", url: item.url })}
               onShare={() => setDialog({ kind: "share", url: item.url })}
+              onDelete={() => {
+                // On to the next card, or the one before; with none left, to starting a new one.
+                const next = (shown[at + 1] ?? shown[at - 1])?.url;
+                requestAnimationFrame(() =>
+                  (
+                    root.current?.querySelector<HTMLElement>(
+                      next
+                        ? `[data-deck="${CSS.escape(next)}"] h3 button`
+                        : ".sld-templates button",
+                    ) ?? undefined
+                  )?.focus(),
+                );
+              }}
             />
           ))}
         </div>
@@ -328,7 +353,7 @@ export function DeckLibrary({ onOpen }: { onOpen: (url: string) => void }) {
     </>
   );
   return (
-    <div className="sld-library">
+    <div ref={root} className="sld-library">
       <header>
         <AppHeading>Presentations</AppHeading>
         <SaveState quiet />

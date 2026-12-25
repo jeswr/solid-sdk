@@ -2,11 +2,12 @@
 "use client";
 /** Typing straight onto a slide: the title as plain text, the rest as formatted text. */
 import { type Editor, EditorContent, useEditor } from "@tiptap/react";
-import { type KeyboardEvent, useEffect, useRef } from "react";
+import { type KeyboardEvent, useContext, useEffect, useRef } from "react";
 import { changedBlocks, SlideText } from "../lib/text/document";
 import { slideTextExtensions } from "../lib/text/extensions";
 import { typeOverAll } from "../lib/text/formatting";
 import { DECK_FIELD, historyShortcut } from "../state/history";
+import { RefitContext } from "./slide-text";
 
 export function SlideTitleField({
   value,
@@ -56,6 +57,7 @@ export function SlideTextField({
   onEditor: (editor: Editor | null, focused: boolean) => void;
   onLink: () => void;
 }) {
+  const refit = useContext(RefitContext);
   const text = useRef<SlideText>(null);
   /** The Markdown this editor last read or wrote; anything else came from outside. */
   const known = useRef<string>(null);
@@ -119,7 +121,9 @@ export function SlideTextField({
           .setMeta("preventUpdate", true),
       );
     text.current.settle(editor.state.doc);
-  }, [editor, value]);
+    // The box measured the text before it was here.
+    refit();
+  }, [editor, value, refit]);
   return (
     <EditorContent
       editor={editor}

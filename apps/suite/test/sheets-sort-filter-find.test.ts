@@ -115,7 +115,11 @@ vi.mock("@univerjs/presets", () => ({
 vi.mock("@univerjs/preset-sheets-core", () => ({
   UniverSheetsCorePreset: () => ({}),
   ILayoutService: "layout",
-  BaseFunction: class {},
+  BaseFunction: headless.formula.BaseFunction,
+  FormulaDataModel: headless.formula.FormulaDataModel,
+  NumberValueObject: headless.formula.NumberValueObject,
+  functionDate: headless.formula.functionDate,
+  IDescriptionService: headless.formula.IDescriptionService,
 }));
 vi.mock("@univerjs/preset-sheets-data-validation", () => ({
   UniverSheetsDataValidationPreset: () => ({}),

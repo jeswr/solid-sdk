@@ -201,7 +201,7 @@ test("moves, nests and folds checklist items by keyboard, and undoes a move", as
 
 test("a pasted image and typed list are captured and survive a reload", async ({ page }) => {
   await page.goto("/notes");
-  await page.getByRole("textbox", { name: "Take a note", exact: true }).focus();
+  await page.getByRole("textbox", { name: "Take a note", exact: true }).click();
   await page.getByRole("textbox", { name: "Note title", exact: true }).fill("Shed");
   await page.getByRole("textbox", { name: "Note text", exact: true }).focus();
   await page.keyboard.type("- white paint");

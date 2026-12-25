@@ -16,6 +16,7 @@ import { act, click, deferred, h, mount } from "../drive-ui-dom";
 const fixtures = vi.hoisted(() => ({
   shared: [] as Record<string, unknown>[],
   collect: vi.fn(),
+  copyPictures: vi.fn(async (..._args: unknown[]) => 0),
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
 }));
 vi.mock("@/shell/app-frame", () => ({
@@ -58,6 +59,15 @@ vi.mock("next/navigation", async () => {
 // Menus open in their own layer, which this DOM can't lay out; their items are what is under test.
 vi.mock("@jeswr/suite-ui", async (original) => {
   const inline = ({ children }: { children?: ReactNode }) => h("div", null, children);
+  // What was chosen runs once the menu has closed and handed the focus back.
+  const content = ({
+    children,
+    onCloseAutoFocus,
+  }: {
+    children?: ReactNode;
+    onCloseAutoFocus?: (event: unknown) => void;
+  }) =>
+    h("div", null, children, h("button", { type: "button", onClick: onCloseAutoFocus }, "Close"));
   const none = () => null;
   const item = ({
     children,
@@ -71,9 +81,8 @@ vi.mock("@jeswr/suite-ui", async (original) => {
   return {
     ...(await original<typeof import("@jeswr/suite-ui")>()),
     toast: fixtures.toast,
-    ...Object.fromEntries(
-      ["", "Content", "Sub", "SubContent"].map((part) => [`DropdownMenu${part}`, inline]),
-    ),
+    ...Object.fromEntries(["", "Sub", "SubContent"].map((part) => [`DropdownMenu${part}`, inline])),
+    DropdownMenuContent: content,
     DropdownMenuTrigger: none,
     DropdownMenuSubTrigger: none,
     DropdownMenuItem: item,
@@ -82,6 +91,10 @@ vi.mock("@jeswr/suite-ui", async (original) => {
 vi.mock("../../src/apps/slides/lib/pptx", async (original) => ({
   ...(await original<typeof import("../../src/apps/slides/lib/pptx")>()),
   collectPptxImages: fixtures.collect,
+}));
+vi.mock("../../src/apps/slides/lib/copy", async (original) => ({
+  ...(await original<typeof import("../../src/apps/slides/lib/copy")>()),
+  copyPictures: fixtures.copyPictures,
 }));
 vi.mock("@/shell/sync/connection-state", () => ({ useConnectionState: () => "online" }));
 vi.mock("../../src/apps/slides/components/presenter", () => ({ Presenter: () => "presenting" }));
@@ -433,6 +446,67 @@ it("exports PowerPoint once at a time and warns about what it leaves out (review
   expect(fixtures.toast.warning).toHaveBeenCalledTimes(1);
   expect(download).toHaveBeenCalledTimes(2);
   download.mockRestore();
+  store.dispose();
+  await view.unmount();
+});
+
+it("prints each slide with its speaker notes, or the slides alone", async () => {
+  const print = vi.fn();
+  Object.assign(window, { print });
+  const { type, button } = await open();
+  await type("notes", "Say hello\n\nThen begin");
+  await click(button("Print with speaker notes"));
+  await click(button("Close"));
+  await vi.waitFor(() => expect(print).toHaveBeenCalledOnce());
+  const paper = () => document.querySelector<HTMLElement>(".sld-print-deck");
+  const notes = () =>
+    [...document.querySelectorAll(".sld-print-notes")].map((page) =>
+      [...page.querySelectorAll("p")].map((line) => line.textContent),
+    );
+  expect(paper()?.dataset.notes).toBe("");
+  // The deck's own ratio would put the notes on paper the shape of a slide.
+  expect(paper()?.dataset.ratio).toBeUndefined();
+  expect(notes()).toEqual([["Deck · 1 of 2", "Say hello\n\nThen begin"], ["Deck · 2 of 2"]]);
+  await act(async () => {
+    window.dispatchEvent(new Event("afterprint"));
+  });
+  expect(paper()).toBeNull();
+  await click(button("Print or save as PDFCtrl P"));
+  await click(button("Close"));
+  await vi.waitFor(() => expect(print).toHaveBeenCalledTimes(2));
+  expect(paper()?.dataset.ratio).toBe("16:9");
+  expect(notes()).toEqual([]);
+});
+
+// The copy used to go on showing the other presentation's picture files.
+it("gives a version kept as a copy its own pictures", async () => {
+  const { view, store } = await open();
+  const upload = `${container}3f0c1f9e-8a0b-4c6d-9e2f-0123456789ab-one.ttl-plot.png`;
+  const remote = stored();
+  const local = { ...remote.deck, slides: [{ ...newSlide("a"), image: upload }] };
+  const keep = async () => {
+    await act(async () => store.restore(JSON.stringify({ conflicts: [{ local, remote }] })));
+    const dialog = document.querySelector("[role='dialog']");
+    await click(
+      [...(dialog?.querySelectorAll("button") ?? [])].find(
+        (entry) => entry.textContent === "Keep mine as a copy",
+      ) as HTMLButtonElement,
+    );
+  };
+  await keep();
+  expect(store.getSnapshot().decks[0]?.deck.name).toBe("Deck (your copy)");
+  expect(fixtures.copyPictures).toHaveBeenCalledExactlyOnceWith(
+    expect.anything(),
+    url,
+    store.getSnapshot().decks[0]?.url,
+    [upload],
+  );
+  expect(fixtures.toast.warning).not.toHaveBeenCalled();
+  fixtures.copyPictures.mockResolvedValueOnce(1);
+  await keep();
+  expect(fixtures.toast.warning).toHaveBeenCalledExactlyOnceWith(
+    "1 picture couldn't be copied and may stop showing.",
+  );
   store.dispose();
   await view.unmount();
 });

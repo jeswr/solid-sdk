@@ -22,7 +22,7 @@ async function capture(page: Page, info: TestInfo, view: string) {
   await page.screenshot({ path: `${directory}/${info.project.name}-${view}.png`, fullPage: true });
 }
 async function accessible(page: Page) {
-  await expect(page).toHaveTitle("Mail · Solid Suite");
+  await expect(page).toHaveTitle(/^(.+ · )?Mail · Solid Suite$/);
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 }

@@ -13,6 +13,7 @@
  */
 import { CALENDAR_CACHE_PREFIX } from "@/apps/calendar/state/offline-cache";
 import { CONTACTS_CACHE_PREFIX, CONTACTS_OUTBOX_PREFIX } from "@/apps/contacts/state/offline-cache";
+import { DOCS_LIST_PREFIX } from "@/apps/docs/lib/list-cache";
 import { GET_STARTED_PREFIX } from "@/apps/home/state/get-started";
 import { HOME_TODAY_PREFIX } from "@/apps/home/state/today-copy";
 import {
@@ -142,6 +143,7 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
   { prefix: "suite.recent.v1.", owns: byId, atSignOut: "delete", copy: true },
   { prefix: "suite.recentSearches.v1.", owns: byId, atSignOut: "delete" },
   { prefix: "suite.docs.starred.v1.", owns: byId, atSignOut: "delete" },
+  { prefix: DOCS_LIST_PREFIX, owns: byJsonAccount, atSignOut: "delete", copy: true },
   { prefix: "suite.mail.account.v1.", owns: byId, atSignOut: "delete" },
   { prefix: "suite.mail.account:", owns: byJson, shared: true, atSignOut: "delete" },
   { prefix: "suite.notification-digest.v1.", owns: byId, atSignOut: "delete" },

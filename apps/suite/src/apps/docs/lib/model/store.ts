@@ -21,7 +21,8 @@ import {
 import { DOCUMENT_CLASS, NS, PREFIXES } from "@jeswr/solid-docs/vocab";
 import { wacAllowOf } from "@jeswr/storage-client";
 import { termsEqual } from "@jeswr/suite-vocab";
-import { Container, ContainerDataset } from "@solid/object";
+import { OptionalFrom } from "@rdfjs/wrapper";
+import { Container, ContainerDataset, type Resource } from "@solid/object";
 import { DataFactory, Store } from "n3";
 import { applyUpdate, Doc } from "yjs";
 import {
@@ -31,9 +32,18 @@ import {
   TitleConflictError,
 } from "./errors.js";
 import { DocumentReplacedError, sameIncarnation } from "./incarnation.js";
-import { nameFromUrl, REVALIDATE_HEADERS, readRdf, serializeTurtle, writeRdf } from "./rdf-io.js";
+import {
+  DOCUMENT_BUDGET,
+  nameFromUrl,
+  REVALIDATE_HEADERS,
+  readRdf,
+  serializeTurtle,
+  writeRdf,
+} from "./rdf-io.js";
 import { discoverRegistrations, ensureTypeRegistrations } from "./type-index.js";
 import { DocumentUpdateStore } from "./update-store.js";
+
+const POSIX = "http://www.w3.org/ns/posix/stat#";
 
 export interface StoredDocument {
   readOnly?: true;
@@ -49,6 +59,8 @@ export interface DocumentEntry {
   legacy: boolean;
   readOnly: boolean;
   modified: string | undefined;
+  /** The date and size its folder gave when the title was read: while they stay, so does the title. */
+  stamp?: string | undefined;
 }
 export interface Snapshot {
   body: string;
@@ -95,10 +107,24 @@ export interface CopyState {
   ) => Promise<void>;
 }
 
+/** Documents read at once for the list: browsers open about this many connections to a server. */
+const LIST_READS = 6;
+/** A file changed again within this time may keep its date, so its title is read once more. */
+const SETTLED = 10_000;
+
+/**
+ * The size of a file as the folder writes it, only to be compared. Community Solid Server writes
+ * it as text, which `Resource.size` refuses.
+ */
+const sizeText = (file: Resource) =>
+  OptionalFrom.subjectPredicate(file, `${POSIX}size`, (term) => term.value);
+
 /** All I/O uses the supplied account fetch; no auth globals or editor imports. */
 export class DocsStore {
   readonly container: string;
   readonly legacyContainer: string;
+  /** The open document as last read or written, to ask only whether it has changed since. */
+  private known: { document: StoredDocument; allow: boolean } | undefined;
   constructor(
     private readonly podRoot: string,
     private readonly webId: string,
@@ -133,18 +159,52 @@ export class DocsStore {
     }
   }
 
+  /**
+   * Read a document. One that was read or saved here before is sent again only if it changed:
+   * each save asks several times, and a long document took most of a second to read each time.
+   */
   async read(url: string): Promise<StoredDocument | undefined> {
     this.assertScope(url);
-    const { dataset, etag, response } = await readRdf(url, this.fetchImpl);
+    const known = this.known?.document.url === url ? this.known : undefined;
+    const etag = known?.document.etag;
+    if (!known || !etag) return this.remember(await this.load(url));
+    let unchanged: Response | undefined;
+    const asking: typeof fetch = async (input, init) => {
+      const headers = new Headers(init?.headers);
+      headers.set("if-none-match", etag);
+      const response = await this.fetchImpl(input, { ...init, headers });
+      if (response.status === 304) unchanged = response;
+      return response;
+    };
+    try {
+      return this.remember(await this.load(url, asking));
+    } catch (error) {
+      if (!unchanged) throw error;
+      const allow = wacAllowOf(unchanged.headers);
+      // The same words, but perhaps no longer the same rights to them.
+      if (!allow && known.allow) return this.remember(await this.load(url));
+      const { data } = known.document;
+      return { url, etag, data, ...(allow?.write === false && { readOnly: true }) };
+    }
+  }
+
+  private async load(url: string, fetchImpl = this.fetchImpl) {
+    const { dataset, etag, response } = await readRdf(url, fetchImpl, DOCUMENT_BUDGET);
     const data = parseDocument(url, dataset);
-    return data === undefined
-      ? undefined
-      : {
-          url,
-          etag,
-          data,
-          ...(wacAllowOf(response.headers)?.write === false && { readOnly: true }),
-        };
+    const allow = wacAllowOf(response.headers);
+    if (data === undefined) return undefined;
+    const document: StoredDocument = {
+      url,
+      etag,
+      data,
+      ...(allow?.write === false && { readOnly: true }),
+    };
+    return { document, allow: !!allow };
+  }
+
+  private remember(read: { document: StoredDocument; allow: boolean } | undefined) {
+    this.known = read;
+    return read?.document;
   }
 
   /** Claim only the version that was opened, preserving all existing RDF and history. */
@@ -164,7 +224,7 @@ export class DocsStore {
         throw new DocumentReplacedError();
       return remote;
     };
-    const { dataset, etag } = await readRdf(stored.url, this.fetchImpl);
+    const { dataset, etag } = await readRdf(stored.url, this.fetchImpl, DOCUMENT_BUDGET);
     if (etag !== stored.etag) {
       const data = parseDocument(stored.url, dataset);
       return joinClaim(data ? { url: stored.url, etag, data } : undefined);
@@ -193,7 +253,11 @@ export class DocsStore {
     instanceId ??= crypto.randomUUID();
     new DocumentDoc(`${stored.url}#it`, dataset, DataFactory).instanceId = instanceId;
     try {
-      const written = await writeRdf(stored.url, dataset, { etag, fetchImpl: this.fetchImpl });
+      const written = await writeRdf(stored.url, dataset, {
+        etag,
+        readBack: true,
+        fetchImpl: this.fetchImpl,
+      });
       return { ...stored, etag: written.etag, data: { ...stored.data, instanceId } };
     } catch (error) {
       if (!(error instanceof ResourceWriteError && error.status === 412)) throw error;
@@ -203,8 +267,13 @@ export class DocsStore {
     }
   }
 
-  /** Default location plus registered legacy location; legacy rows are read-only. */
-  async list(): Promise<DocumentEntry[]> {
+  /**
+   * Default location plus registered legacy location; legacy rows are read-only. A document's
+   * title is inside it, with its whole text, so one that has not changed since it was `listed`
+   * is not read again.
+   */
+  async list(listed: readonly DocumentEntry[] = []): Promise<DocumentEntry[]> {
+    const before = new Map(listed.map((entry) => [entry.url, entry]));
     const { dataset: profile } = await readRdf(this.webId, this.fetchImpl);
     const registrations = await discoverRegistrations(
       this.webId,
@@ -223,8 +292,10 @@ export class DocsStore {
     const out: DocumentEntry[] = [];
     for (const url of containers) {
       let listing: ContainerDataset;
+      let now: number;
       try {
-        const { dataset } = await readRdf(url, this.fetchImpl);
+        const { dataset, response } = await readRdf(url, this.fetchImpl);
+        now = Date.parse(response.headers.get("date") ?? "") || Date.now();
         listing = new ContainerDataset(dataset, DataFactory);
       } catch (e) {
         // Only a missing container proves absence. An inaccessible canonical
@@ -232,25 +303,42 @@ export class DocsStore {
         if (e instanceof RdfFetchError && e.status === 404) continue;
         throw e;
       }
-      for (const resource of listing.container?.contains ?? []) {
-        if (!isDirectChild(resource.id, url) || resource.isContainer) continue;
-        try {
-          const doc = await this.read(resource.id);
-          if (doc)
-            out.push({
-              url: doc.url,
-              name: resource.name,
-              title: doc.data.title,
-              isContainer: false,
-              // The document's own date: its file gets a new one when it comes back from Trash.
-              modified: doc.data.modified ?? resource.modified?.toISOString(),
-              legacy: url === this.legacyContainer,
-              readOnly: url === this.legacyContainer,
-            });
-        } catch {
-          // A single vanished, forbidden or malformed child must not hide the other rows.
+      const legacy = url === this.legacyContainer;
+      const waiting = [...(listing.container?.contains ?? [])].filter(
+        (resource) => isDirectChild(resource.id, url) && !resource.isContainer,
+      );
+      const read = async () => {
+        for (let resource = waiting.pop(); resource; resource = waiting.pop()) {
+          const { id, name, modified } = resource;
+          const stamp =
+            modified && now - modified.getTime() > SETTLED
+              ? `${modified.toISOString()} ${sizeText(resource) ?? ""}`
+              : undefined;
+          const same = before.get(id);
+          if (stamp && same?.stamp === stamp) {
+            out.push(same);
+            continue;
+          }
+          try {
+            const { document } = (await this.load(id)) ?? {};
+            if (document)
+              out.push({
+                url: id,
+                name,
+                title: document.data.title,
+                isContainer: false,
+                // The document's own date: its file gets a new one when it comes back from Trash.
+                modified: document.data.modified ?? modified?.toISOString(),
+                legacy,
+                readOnly: legacy,
+                stamp,
+              });
+          } catch {
+            // A single vanished, forbidden or malformed child must not hide the other rows.
+          }
         }
-      }
+      };
+      await Promise.all(Array.from({ length: LIST_READS }, read));
     }
     return out.sort((a, b) => a.name.localeCompare(b.name));
   }
@@ -322,6 +410,7 @@ export class DocsStore {
         });
         const { etag } = await writeRdf(url, dataset, {
           createOnly: true,
+          readBack: true,
           fetchImpl: this.fetchImpl,
           prefixes: PREFIXES,
         });
@@ -405,7 +494,13 @@ export class DocsStore {
           fetchImpl: this.fetchImpl,
           prefixes: PREFIXES,
         });
-        return { url: stored.url, etag, data: parseDocument(stored.url, dataset) as PodDocument };
+        const data = parseDocument(stored.url, dataset) as PodDocument;
+        // Whether the server names rights is known only once it has answered a read.
+        const allow = this.known?.document.url === stored.url && this.known.allow;
+        return this.remember({
+          document: { url: stored.url, etag, data },
+          allow,
+        }) as StoredDocument;
       } catch (error) {
         if (!(error instanceof ResourceWriteError && error.status === 412) || attempt >= 3)
           throw error;

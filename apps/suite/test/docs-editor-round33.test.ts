@@ -123,6 +123,8 @@ async function mountEditor(
     webId: "https://pod.test/profile#me",
     storageUrl: "https://pod.test/",
     fetch: fetchImpl,
+    // The open document also hears of others' comments.
+    subscribe: () => () => {},
   } as unknown as PodSession;
   const doc = initial
     ? prosemirrorJSONToYDoc(getSchema(baseExtensions(session.fetch)), initial)
@@ -139,6 +141,7 @@ async function mountEditor(
     capture: vi.fn(),
     flush: vi.fn(),
     change: vi.fn(),
+    draw: vi.fn(),
     forceSave: vi.fn(),
     ...(storedUrl ? { stored: { url: storedUrl } } : {}),
   } as unknown as DocumentPersistence;
@@ -209,7 +212,7 @@ it.each(
     if (format === "html")
       expect(view.body.querySelector("a")?.getAttribute("href")).toBe("https://example.org/guide");
     expect(document.querySelector('[role="dialog"]')).toBeNull();
-    expect(mocks.runtime?.change).toHaveBeenCalled();
+    expect(mocks.runtime?.draw).toHaveBeenCalled();
   } finally {
     await view.close();
   }
@@ -264,7 +267,7 @@ it.each(
     expect(view.body.textContent).toBe("BeforeAfter");
     expect(view.body.querySelector("strong")?.textContent).toBe("Before");
     expect(view.body.querySelector("a")?.getAttribute("href")).toBe("https://example.org/guide");
-    const json = vi.mocked(mocks.runtime?.change)?.mock.lastCall?.[1] as JSONContent;
+    const json = vi.mocked(mocks.runtime?.draw)?.mock.lastCall?.[0].toJSON() as JSONContent;
     expect(json.content?.slice(0, 3).map((node) => node.type)).toEqual([
       "paragraph",
       "image",
@@ -475,7 +478,7 @@ it("round45 view-only document bodies are keyboard focusable for outline navigat
       await vi.waitFor(() => expect(document.activeElement, label).toBe(view.body));
     }
     expect(view.body.textContent).toBe("PlanPlain legacy text");
-    expect(mocks.runtime?.change).not.toHaveBeenCalled();
+    expect(mocks.runtime?.draw).not.toHaveBeenCalled();
     await act(async () =>
       view.body.dispatchEvent(
         new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }),
@@ -639,7 +642,7 @@ it.each([
     expect(button.getAttribute("aria-pressed")).toBe("true");
     await act(async () => button.click());
     expect(button.getAttribute("aria-pressed")).toBe("false");
-    expect(mocks.runtime?.change).not.toHaveBeenCalled();
+    expect(mocks.runtime?.draw).not.toHaveBeenCalled();
   } finally {
     await view.close();
   }
@@ -749,7 +752,7 @@ it("round36 menu Find keeps typing focus and never edits the document", async ()
     });
     expect(input.value).toBe("settings");
     expect(view.body.textContent).toBe("");
-    expect(mocks.runtime?.change).not.toHaveBeenCalled();
+    expect(mocks.runtime?.draw).not.toHaveBeenCalled();
   } finally {
     await view.close();
   }
@@ -780,7 +783,7 @@ it.each([
       expect(document.activeElement?.closest('[role="dialog"]')).not.toBeNull(),
     );
     expect(view.body.textContent).toBe("");
-    expect(mocks.runtime?.change).not.toHaveBeenCalled();
+    expect(mocks.runtime?.draw).not.toHaveBeenCalled();
   } finally {
     await view.close();
   }
@@ -923,7 +926,7 @@ it.each([
     ],
   });
   try {
-    vi.mocked((mocks.runtime as DocumentPersistence).change).mockClear();
+    vi.mocked((mocks.runtime as DocumentPersistence).draw).mockClear();
     const checkbox = view.body.querySelector<HTMLInputElement>(
       'input[type="checkbox"]',
     ) as HTMLInputElement;
@@ -944,7 +947,7 @@ it.each([
       expect(mocks.runtime?.forceSave).toHaveBeenCalledOnce();
       expect(document.activeElement).toBe(checkbox);
     }
-    expect(mocks.runtime?.change).not.toHaveBeenCalled();
+    expect(mocks.runtime?.draw).not.toHaveBeenCalled();
   } finally {
     await view.close();
   }

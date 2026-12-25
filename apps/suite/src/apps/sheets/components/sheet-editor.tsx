@@ -53,9 +53,12 @@ import {
   WorkbookLinkError,
   WorkbookNotFoundError,
 } from "../lib/contract";
-import { fileDelimiter, importTitle } from "../lib/csv/import";
+import { fileDelimiter, importTitle, readDelimitedText } from "../lib/csv/import";
 import { loadEngine } from "../lib/engine";
-import { nameButtons } from "../lib/engine/names";
+import { easeLists } from "../lib/engine/lists";
+import { GRID_CELL, GRID_NOTE, nameButtons } from "../lib/engine/names";
+import { respoken } from "../lib/engine/speech";
+import { showCurrency } from "../lib/engine/toolbar";
 import { rememberWorkbook } from "../lib/opened-shared";
 import { pendingSaves } from "../lib/pending-saves";
 import { csvImportFailure } from "../lib/univer-spike/csv";
@@ -63,6 +66,8 @@ import { LIMITS, XlsxImportError } from "../lib/xlsx/common";
 import { useWorkbookService } from "../state/service";
 import { type CommentActions, WorkbookComments } from "./cell-comments";
 import type { ChartActions } from "./chart-workspace";
+import { tellLeftOut } from "./left-out";
+import { Preparing } from "./preparing";
 import { ShareWorkbook } from "./share-workbook";
 import { DataMenus, type MenuEntry } from "./sheet-data-menus";
 import { SheetsSidebar, workbookHref } from "./sheets-sidebar";
@@ -73,6 +78,7 @@ import {
   type ViewOnlyReason,
   workbookLoadCategory,
 } from "./sheets-states";
+import { SheetsShortcutHelp } from "./shortcut-help";
 import { trashWithUndo } from "./trash-actions";
 import "@univerjs/preset-sheets-sort/lib/index.css";
 import "@univerjs/preset-sheets-filter/lib/index.css";
@@ -182,7 +188,17 @@ function Grid({
   onAccess: (found: LogAccess) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
-  useEffect(() => (host.current ? nameButtons(host.current).dispose : undefined), []);
+  // Written to directly: drawing this component again for every cell would slow the arrow keys.
+  const spoken = useRef<HTMLDivElement>(null);
+  const here = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!host.current) return;
+    const { current } = host;
+    const eased = [nameButtons, easeLists, showCurrency].map((ease) => ease(current));
+    return () => {
+      for (const each of eased) each.dispose();
+    };
+  }, []);
   const service = useWorkbookService();
   const latestSnapshot = useRef({ snapshot, revision });
   latestSnapshot.current = { snapshot, revision };
@@ -321,6 +337,15 @@ function Grid({
         compact: matchMedia("(max-width: 639px)").matches,
         readOnly: viewOnly.current,
         commentsLoading: true,
+        speech: {
+          say: (text) => {
+            if (spoken.current)
+              spoken.current.textContent = respoken(spoken.current.textContent, text);
+          },
+          here: (text) => {
+            if (here.current) here.current.textContent = `${text}.`;
+          },
+        },
         onLinkRefused: () =>
           toast.error("That link can't be used. Enter a web address or an email address."),
       });
@@ -378,10 +403,19 @@ function Grid({
       data-undo-scope="native"
       data-editable={ready && !preparing && !(readOnly || locked || held)}
       aria-label="Spreadsheet grid"
-      aria-describedby="sht-grid-note"
     >
-      <p id="sht-grid-note" className="sr-only">
-        This grid is rendered by the spreadsheet engine. Screen reader cell navigation is limited.
+      {/* Assertive, so that each move replaces the last: polite would read out every cell passed. */}
+      <div ref={spoken} className="sr-only" aria-live="assertive" aria-atomic="true" />
+      <p className="sr-only">
+        <span id={GRID_CELL} ref={here} />{" "}
+        <span id={GRID_NOTE}>
+          Use the arrow keys, Tab and Enter to move between cells. The value and address of each
+          cell are read out.{" "}
+          {readOnly || locked || held
+            ? "You can read this spreadsheet but not change it."
+            : "Type to edit a cell."}{" "}
+          To leave the grid, press Escape and then Tab, or Shift and Tab to go back.
+        </span>
       </p>
       {localMirrorUnavailable && <p role="status">Offline edits won't be kept on this device.</p>}
       {skippedUpdates > 0 && (
@@ -415,11 +449,7 @@ function Grid({
         </div>
       )}
       {/* Without this, words typed now were thrown away, under an alert about protected ranges. */}
-      {ready && preparing && (
-        <div className="sht-grid-preparing" role="status">
-          Getting this spreadsheet ready to edit…
-        </div>
-      )}
+      {ready && preparing && <Preparing scroll={(by) => engineRef.current?.view?.().wheel(by)} />}
       <div className="sht-univer" ref={host} data-testid="univer-container" />
     </section>
   );
@@ -452,13 +482,6 @@ export function SheetEditor({ container }: { container: string }) {
   const chartsToggle = useRef<HTMLButtonElement>(null);
   const narrow = useMedia(NARROW);
   const phone = useMedia("(max-width: 639px)");
-  // Charts a workbook already has are shown when it opens, where there is room beside the grid.
-  const chartsOffered = useRef(false);
-  const offerCharts = useCallback((count: number) => {
-    if (count === 0 || chartsOffered.current) return;
-    chartsOffered.current = true;
-    if (!globalThis.matchMedia?.(NARROW).matches) setPanel((open) => open ?? "charts");
-  }, []);
   const [mode, setMode] = useState<"new-sheet" | "replace-active">("new-sheet");
   const [csvFile, setCsvFile] = useState<File>();
   const [importError, setImportError] = useState<string>();
@@ -655,7 +678,7 @@ export function SheetEditor({ container }: { container: string }) {
     action(async () => {
       if (!engine.current) return;
       const { writeXlsx } = await import("../lib/xlsx");
-      const data = writeXlsx(engine.current.snapshot());
+      const data = writeXlsx(engine.current.forFile?.() ?? engine.current.snapshot());
       saveFile(
         `${title}.xlsx`,
         [new Uint8Array(data)],
@@ -670,13 +693,15 @@ export function SheetEditor({ container }: { container: string }) {
       if (file.size > LIMITS.compressedBytes)
         throw new XlsxImportError("Excel files must be 50 MiB or smaller");
       const { readXlsx } = await import("../lib/xlsx");
-      const book = readXlsx(new Uint8Array(await file.arrayBuffer()), { title });
+      const leftOut: string[] = [];
+      const book = readXlsx(new Uint8Array(await file.arrayBuffer()), { title, leftOut });
       const result = engine.current?.importSheets?.(book);
-      if (result?.status === "imported")
+      if (result?.status === "imported") {
         toast.success(
           result.sheets === 1 ? "Imported 1 sheet" : `Imported ${result.sheets} sheets`,
         );
-      else
+        tellLeftOut([...leftOut, ...(result.leftOut ?? [])]);
+      } else
         toast.error(
           result?.reason === "read-only"
             ? "You need Write access to import an Excel file."
@@ -700,7 +725,7 @@ export function SheetEditor({ container }: { container: string }) {
   const importCsv = async (file: File) => {
     try {
       const delimiter = fileDelimiter(file.name, file.type);
-      const result = engine.current?.importCsv(await file.text(), {
+      const result = engine.current?.importCsv(await readDelimitedText(file), {
         mode,
         name: importTitle(file.name),
         ...(delimiter ? { delimiter } : {}),
@@ -900,6 +925,7 @@ export function SheetEditor({ container }: { container: string }) {
             view={view}
             insert={insert}
             compact={narrow}
+            history={phone}
             fileDisabled={!state.workbook || busy}
             fileTrigger={fileTrigger}
           />
@@ -991,6 +1017,7 @@ export function SheetEditor({ container }: { container: string }) {
           }}
         />
         <h1 className="sr-only">{title}</h1>
+        <SheetsShortcutHelp />
         <SheetsAccessNotice
           offline={offline}
           readOnly={state.readOnly}
@@ -1074,7 +1101,7 @@ export function SheetEditor({ container }: { container: string }) {
                     setPanel(undefined);
                     chartsToggle.current?.focus();
                   }}
-                  onCount={offerCharts}
+                  onOpen={() => setPanel("charts")}
                   actions={charts}
                 />
               </Suspense>
@@ -1224,7 +1251,7 @@ export function SheetEditor({ container }: { container: string }) {
                 : "Choose which version to keep. Your local changes stay here until you choose."}
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter>
+          <AlertDialogFooter className="sm:flex-wrap">
             <AlertDialogCancel
               ref={loadTheirVersion}
               disabled={busy}

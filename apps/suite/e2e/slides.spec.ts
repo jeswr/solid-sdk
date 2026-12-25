@@ -150,7 +150,6 @@ test("a PowerPoint file opens with its slides, notes and picture, and says what 
   const left = page.getByRole("dialog", { name: "Some items weren't imported" });
   await expect(left.getByRole("listitem")).toHaveText([
     "1 chart, on slide 2",
-    "1 table, on slide 2",
     "Animations, on slide 2",
     "Slide transitions, on slide 2",
   ]);
@@ -169,6 +168,7 @@ test("a PowerPoint file opens with its slides, notes and picture, and says what 
     .click();
   await expect(text(page).locator("ul ul li")).toHaveText("On foot");
   await expect(text(page).locator("ol li")).toHaveText(["First", "Second"]);
+  await expect(text(page).getByRole("row")).toHaveText(["PierLength", "North90 m"]);
   await strip(page).getByRole("button", { name: "Slide 3: The pier" }).click();
   await expect(page.getByRole("img", { name: "A long pier" })).toBeVisible();
   await page.getByRole("button", { name: "All presentations", exact: true }).click();
@@ -238,6 +238,114 @@ test("shrinks text that would run off the slide, the same when presenting", asyn
   expect(presenting.inside).toBe(true);
   expect(Math.abs(presenting.scale - editing.scale)).toBeLessThan(0.12);
 });
+test("a table is made, filled in, kept and presented", async ({ page }) => {
+  await blank(page);
+  await page.getByRole("button", { name: "New slide", exact: true }).click();
+  await page.keyboard.type("What it costs");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("So far:");
+  const tool = page.getByRole("button", { name: "Table", exact: true });
+  await tool.click();
+  const table = text(page).getByRole("table");
+  await expect(table.getByRole("columnheader")).toHaveCount(3);
+  for (const words of ["Item", "Who", "Cost", "Rope", "Ana", "40"]) {
+    await page.keyboard.type(words);
+    await page.keyboard.press("Tab");
+  }
+  const act = async (name: string) => {
+    await tool.click();
+    await page.getByRole("menuitem", { name, exact: true }).click();
+  };
+  await act("Delete row");
+  await expect(table.getByRole("row")).toHaveCount(2);
+  await table.getByText("Who").click();
+  await act("Delete column");
+  await expect(table.getByRole("row")).toHaveText(["ItemCost", "Rope40"]);
+  // Nothing follows the table, and there was once no way to write below it.
+  await table.getByText("40").click();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.type("Still to pay");
+  await expect(text(page).locator(":scope > p")).toHaveText(["So far:", "Still to pay"]);
+  await saved(page);
+  await accessible(page);
+  await page.reload();
+  await strip(page).getByRole("button", { name: "Slide 2: What it costs" }).click();
+  await expect(table.getByRole("row")).toHaveText(["ItemCost", "Rope40"]);
+  await page.getByRole("button", { name: "Present", exact: true }).click();
+  const shown = page.getByRole("dialog", { name: "Presentation", exact: true }).getByRole("table");
+  await expect(shown.getByRole("columnheader")).toHaveText(["Item", "Cost"]);
+  await expect(shown.getByRole("cell")).toHaveText(["Rope", "40"]);
+});
+test("a table pasted from a sheet or document stays a table", async ({ page }) => {
+  await blank(page);
+  await page.getByRole("button", { name: "New slide", exact: true }).click();
+  await text(page).click();
+  // It once arrived as "ItemCostRope40".
+  await text(page).evaluate((field) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData(
+      "text/html",
+      "<table><tr><td>Item</td><td>Cost</td></tr><tr><td><ul><li>Rope</li><li>Lamps</li></ul></td><td>40</td></tr></table>",
+    );
+    field.dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+    );
+  });
+  const rows = text(page).getByRole("row");
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(1).getByRole("cell")).toHaveText(["• Rope• Lamps", "40"]);
+});
+test("a long slide fits as soon as it is opened, and after undo", async ({ page }) => {
+  await page.goto("/slides");
+  await page.getByRole("button", { name: "Import", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Import a presentation" });
+  const points = Array.from({ length: 16 }, (_, at) => `- Point ${at + 1}`).join("\n");
+  await dialog
+    .getByLabel("Or paste Markdown", { exact: true })
+    .fill(`# First\n---\n# Everything at once\n${points}`);
+  await dialog.getByRole("button", { name: "Import", exact: true }).click();
+  await strip(page).getByRole("button", { name: "Slide 2: Everything at once" }).click();
+  await expect(text(page).locator("li")).toHaveCount(16);
+  const inside = () =>
+    page.evaluate(() => {
+      const region = document.querySelector(".sld-stage .sld-body") as HTMLElement;
+      return (
+        (region.querySelector(".sld-fit") as HTMLElement).offsetHeight <= region.offsetHeight + 1
+      );
+    });
+  // It once ran off the slide until someone typed in it.
+  await expect.poll(inside).toBe(true);
+  await text(page).click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press("Delete");
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(text(page).locator("li")).toHaveCount(16);
+  await expect.poll(inside).toBe(true);
+});
+for (const width of [375, 1280])
+  test(`clicking anywhere in the text box starts writing at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await blank(page);
+    await page.getByRole("button", { name: "New slide", exact: true }).click();
+    const box = await page.locator(".sld-stage .sld-body").boundingBox();
+    if (!box) throw new Error("The text box is not on screen.");
+    // Only the first line of the box once took the click.
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height * 0.85);
+    await expect(text(page)).toBeFocused();
+    await page.keyboard.type("Here");
+    await expect(text(page)).toHaveText("Here");
+  });
+test("prints the slides with what to say about each", async ({ page }) => {
+  await page.addInitScript(() => {
+    window.print = () => document.body.setAttribute("data-printed", "");
+  });
+  await blank(page);
+  await page.keyboard.type("Open day");
+  await page.getByLabel("Speaker notes", { exact: true }).fill("Say hello");
+  await choose(page, "File", "Print with speaker notes");
+  await expect(page.locator("body[data-printed]")).toBeAttached();
+  await expect(page.locator(".sld-print-notes")).toContainText("Say hello");
+});
 test("a picture is dropped or chosen, described, and still there after a reload", async ({
   page,
 }) => {
@@ -254,7 +362,7 @@ test("a picture is dropped or chosen, described, and still there after a reload"
   );
   await page.locator(".sld-editing").dispatchEvent("dragover", { dataTransfer: dropped });
   await page.locator(".sld-editing").dispatchEvent("drop", { dataTransfer: dropped });
-  const picture = page.locator(".sld-stage .sld-media img");
+  const picture = page.locator(".sld-editing .sld-object img");
   await expect(picture).toBeVisible();
   await page.getByLabel("Picture description", { exact: true }).fill("Four raised beds");
   await expect(page.getByRole("img", { name: "Four raised beds" })).toBeVisible();
@@ -515,7 +623,8 @@ test("an editor's change is saved to the owner's copy, and never over a newer on
   await saved(page);
   await page.reload();
   await expect(title(page)).toHaveValue("Open day in June");
-  // Bea saves meanwhile.
+  // Bea changes the same title meanwhile.
+  pod.body = pod.body.replace("Open day in June", "Open day in May");
   pod.version++;
   const writes = pod.writes.length;
   await title(page).fill("Open day in July");
@@ -525,6 +634,30 @@ test("an editor's change is saved to the owner's copy, and never over a newer on
   await conflict.getByRole("button", { name: "Keep mine as a copy", exact: true }).click();
   await expect(title(page)).toHaveValue("Open day in July");
   await expect(page.getByText(/shared this presentation/)).toHaveCount(0);
+});
+test("two people work on one presentation at once, and each sees what the other did", async ({
+  page,
+}) => {
+  const pod = await theirs(page, 'user="read write", public="read write"');
+  await page.goto(`/slides?deck=${encodeURIComponent(pod.url)}`);
+  await expect(title(page)).toHaveValue("Open day");
+  // Bea changes the second slide, and it shows here without a reload.
+  pod.body = pod.body.replace("By the gate", "By the pond");
+  pod.version++;
+  await page.evaluate(() => dispatchEvent(new Event("focus")));
+  await expect(strip(page).getByText("By the pond")).toBeVisible();
+  // Both change something before either has seen it. This used to ask which version to keep.
+  pod.body = pod.body.replace("By the pond", "By the oak");
+  pod.version++;
+  await title(page).fill("Open day in June");
+  await expect.poll(() => pod.writes.at(-1) ?? "").toContain("Open day in June");
+  expect(pod.writes.at(-1)).toContain("By the oak");
+  await expect(strip(page).getByText("By the oak")).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  // Undo takes back what was done here, and leaves Bea's words.
+  await page.getByRole("button", { name: /^Undo/ }).click();
+  await expect(title(page)).toHaveValue("Open day");
+  await expect(strip(page).getByText("By the oak")).toBeVisible();
 });
 test("a save the owner's pod refuses keeps the change, and offers it as a copy", async ({
   page,
@@ -556,9 +689,19 @@ test("a deleted presentation waits in Trash, and opens again once restored", asy
   await choose(page, "Options for Spring fair", "Delete");
   const deleted = page.getByText("Deleted “Spring fair”");
   await expect(deleted).toBeVisible();
-  // It moves once it can no longer be undone, and the message stays under a resting pointer.
+  // The keyboard goes on from the next presentation, not from the top of the page.
+  await expect(page.locator(":is([data-deck], [data-deck] *):focus")).toHaveCount(1);
+  const deleting = () =>
+    page.evaluate(() =>
+      Object.values(localStorage).some((value) => /trash\\?":\[\{/.test(String(value))),
+    );
+  await expect.poll(deleting).toBe(true);
+  // The message stays for as long as the pointer rests on it, and it can open under the pointer.
   await page.mouse.move(0, 0);
+  // It moves once it can no longer be undone.
   await expect(deleted).toBeHidden({ timeout: 20_000 });
+  // Loading another page while the file is moving stops it until Slides is opened again.
+  await expect.poll(deleting).toBe(false);
   const restore = page.getByRole("button", { name: "Restore: Spring fair", exact: true });
   await expect(async () => {
     await page.goto("/drive/trash");
@@ -566,6 +709,8 @@ test("a deleted presentation waits in Trash, and opens again once restored", asy
   }).toPass();
   await restore.click();
   await expect(page.getByText("Restored Spring fair")).toBeVisible();
+  // Nobody it was shared with before can open it, or its pictures, until it is shared again.
+  await expect(page.getByText("Only you can open it.", { exact: false })).toBeVisible();
   await page.goto("/slides");
   await page.getByRole("button", { name: "Spring fair", exact: true }).click();
   await expect(page.getByLabel("Presentation name", { exact: true })).toHaveValue("Spring fair");

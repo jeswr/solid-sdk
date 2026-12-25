@@ -44,9 +44,13 @@ nothing before it, builds a `PodIndex` in memory from the pod's listings and sma
 - at most 600 requests, eight at a time, with the top-level folders taking turns; apps' working
   data (`WORKING_DATA` in `pod-index.ts`) is neither read nor listed;
 - a folder of more than 1,000 entries is taken in part, never dropped;
-- the first 5,000 characters of each item's text are searched;
+- all of an item's text is searched, up to a million characters (some 400 pages), and a result shows
+  the passage that has the most of the words. Long texts are read a piece at a time, with pauses
+  for the page. What a document's earlier versions said is left out;
+- a document of up to 8 MB is read; those over 256 KB may take 48 MB together, and the next check
+  reads the ones that did not fit;
 - a spreadsheet's words are in `workbook.json`, not in RDF, so that file is read with the document
-  that names the spreadsheet (`workbook-text.ts`); one over 2 MB is found by its name only;
+  that names the spreadsheet (`workbook-text.ts`); one over 8 MB is found by its name only;
 - a search waits 400 ms, then answers with what is there and `indexing: true`; `runSearch` asks
   again until the index is ready. `partial: true` means some of the storage was not searched, and
   `emptySearchMessage` and `searchCoverageNote` word both.

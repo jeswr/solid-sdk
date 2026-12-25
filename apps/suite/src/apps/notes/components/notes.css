@@ -1036,6 +1036,12 @@ body:has(.notes-workspace) [data-slot="tooltip-content"] {
     flex-wrap: wrap;
   }
 }
+@media (max-width: 354px) {
+  /* The script (masonry.ts) keeps to one column here too: a card's buttons need the width. */
+  .notes-grid {
+    grid-template-columns: 1fr;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .notes-card {
     transition: none;

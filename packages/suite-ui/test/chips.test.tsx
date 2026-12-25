@@ -145,6 +145,25 @@ describe("Chip in an editor", () => {
     fireEvent.pointerEnter(chip, { pointerType: "mouse" });
     await waitFor(() => expect(card()).toBeTruthy());
   });
+  it("keeps its card until focus has reached the next control, so a dialog does not take it back", async () => {
+    render(
+      <>
+        <Chip reference={bob} href="/contacts" />
+        <button type="button">Next</button>
+      </>,
+    );
+    act(() => screen.getByRole("link", { name: "Bob" }).focus());
+    const card = await screen.findByRole("link", { name: "Open Bob" });
+    let shownOnArrival: boolean | undefined;
+    const next = screen.getByRole("button", { name: "Next" });
+    next.addEventListener("focus", () => {
+      shownOnArrival = card.isConnected;
+    });
+    act(() => next.focus());
+    expect(shownOnArrival).toBe(true);
+    await waitFor(() => expect(card.isConnected).toBe(false));
+    expect(document.activeElement).toBe(next);
+  });
   it("names the kind and leaves out an owner that isn't known", async () => {
     render(<Chip reference={event} />);
     fireEvent.focus(screen.getByRole("link", { name: "Launch" }));

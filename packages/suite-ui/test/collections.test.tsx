@@ -503,7 +503,8 @@ it.each([
   const grid = screen.getByRole("grid");
   const alpha = screen.getByRole("row", { name: "Alpha" });
   const widths = alpha.style.gridTemplateColumns;
-  const zone = screen.getByRole("region", { name: "Upload to Projects" });
+  const zone = document.querySelector(".su-drop-zone") as HTMLElement;
+  expect(screen.queryByRole("region")).toBeNull();
   const file = new File(["a"], "one.txt");
   if (source === "drop") {
     fireEvent.drop(zone, {

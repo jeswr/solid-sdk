@@ -37,6 +37,8 @@ export async function copyPictures(
   from: string,
   to: string,
   pictures: readonly string[],
+  /** Told the new files, once the slides show them. */
+  copied?: (pictures: readonly string[]) => void,
 ): Promise<number> {
   const deck = await store.whenSaved(to);
   if (deck === undefined) return pictures.length;
@@ -55,5 +57,6 @@ export async function copyPictures(
     }
   });
   store.replacePictures(deck, copies);
+  if (copies.size) copied?.([...copies.values()]);
   return pictures.length - copies.size;
 }

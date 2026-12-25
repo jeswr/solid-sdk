@@ -69,7 +69,7 @@ export function card(page: Page, title: string) {
 }
 
 export async function capture(page: Page, title: string, body: string) {
-  await page.getByRole("textbox", { name: "Take a note", exact: true }).focus();
+  await page.getByRole("textbox", { name: "Take a note", exact: true }).click();
   await page.getByRole("textbox", { name: "Note title", exact: true }).fill(title);
   await page.getByRole("textbox", { name: "Note text", exact: true }).fill(body);
   await page.getByRole("button", { name: "Close", exact: true }).click();

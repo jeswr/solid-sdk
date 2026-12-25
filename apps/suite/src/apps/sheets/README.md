@@ -13,15 +13,47 @@ The editor has one header (back, name, save state, comments, charts, Share), one
 1024 px the menus fold into one Menu button and the toolbar is hidden; every toolbar action is
 also in a menu. `components/sheet-data-menus.tsx` lists the entries and
 `lib/engine/commands.ts` maps each to a Univer command. An entry runs after its menu has
-closed and focus is back in the grid, so the command sees the person's selection. Charts and
-comments open in one side panel each, never both; on a phone the panel covers the grid.
+closed and focus is back in the grid, so the command sees the person's selection. The list of
+charts and comments open in one side panel each, never both; on a phone the panel covers the grid.
 `lib/engine/theme.ts` gives Univer the suite's colours.
+
+Charts lie on their sheet, over the cells (`components/chart-layer.tsx`). `engine.view()`
+(`lib/engine/view.ts`) says where the cells are on screen and lends an element between the
+engine's canvas and its cell editor and menus, and `engine.peek()` reads the live cells without
+copying the workbook. A chart's `place` in `workbook.json` is the cell under its corner, the
+offset into that cell, and its size; inserted and deleted rows and columns move it. A chart
+without a place (older workbooks) gets a free one beside its cells, which is saved only when
+somebody moves or sizes it: opening a workbook never writes. Charts scroll under frozen rows and
+columns, move by mouse, finger or arrow keys, resize from the corner or with Shift+arrows, and
+download as a PNG. Someone who can only view a workbook can download charts and no more. Deleting
+a chart offers Undo; Ctrl+Z on a chart takes back its last move or resize here, and is separate
+from the cells' undo. A drag of a finger scrolls the cells (`lib/engine/touch.ts`), except from
+the selected cells, where it extends the selection.
+
+The toolbar puts number formats and the filter in front and leaves out what the menus say better
+(`lib/engine/toolbar.ts`). It offers no protection of cells: whoever may edit the file may edit all
+of it. Its currency button uses the money of the reader's region, and typing a formula suggests the
+commonest functions first. Tab and Enter take the suggestion at once, also before the engine has
+drawn its list (`lib/engine/complete.ts`). Phones have Undo and Redo in the header row and the totals of the
+selected cells under the sheet, as wide screens do.
+
+Data → Summarise makes a sheet of totals from the table around the selected cell
+(`lib/summary/index.ts`): a row for each value of one column, optionally a column for each value of
+another, and the sum, average or number of rows. The totals are SUMIFS, AVERAGEIFS and COUNTIFS
+formulas, so they follow the cells and work in Excel. A value that appears later needs a new
+summary. One undo takes the sheet away.
 
 Univer holds what is typed in a cell until Enter or a press on another cell.
 `hooks/use-keep-typing.ts` puts it in the workbook, and starts saving it, as soon as a press or
 focus lands outside the grid, and when the tab is hidden or the editor closes. A reload or
 closed tab asks first while a save is outstanding. Escape still cancels. The header says "Not
 saved yet" while a cell holds such text.
+
+Dates typed or pasted as numbers are read in the order of the reader's language and region
+(`lib/engine/date-order.ts`): 12/01/2026 is 12 January in Britain and 1 December in the United
+States. A cell that already shows a date the other way round keeps its own order when edited, and a
+table pasted from Excel is read in the order its own formats show. A short date such as 25/12 gets
+this year; 15/20 stays as typed. DATEVALUE follows the same order.
 
 The Data menu sorts by a column, A–Z or Z–A, with an optional header row. The dialog starts on
 the whole table around the selection; "Only these cells" says that the cells beside them stay
@@ -61,8 +93,8 @@ cell, so it is not rewritten on every remote change. Workbook snapshots retain s
 save, reload and copy. CSV exports use link URL text instead of its label when the link
 covers the whole cell; a cell that mixes linked and unlinked text exports its visible text
 followed by the URLs in parentheses. CSV imports never
-evaluate formula-looking fields (see "Import, export and offline copies"). XLSX import/export keeps visible
-labels but omits hyperlink relationships, as documented in `lib/xlsx/README.md`.
+evaluate formula-looking fields (see "Import, export and offline copies"). XLSX import/export keeps
+safe web and mail links on text cells, as documented in `lib/xlsx/README.md`.
 Links come from `@univerjs/preset-sheets-hyper-link@1.2.0`; `pnpm run check:packages
 @univerjs/preset-sheets-hyper-link` passed on 2026-12-02 (first published 744 days earlier).
 
@@ -237,12 +269,14 @@ snapshot's revision permits replay from the mount; unknown, older or missing rev
 register the selector as written.
 A newer snapshot reload clears the log; CSV import retains it. Locally created drafts already
 track current coordinates and bypass rebasing. Registered anchors continue following edits. This lock cannot
-override view-only access. These anchors
+override view-only access. The cells can be scrolled while it holds (`components/preparing.tsx`).
+These anchors
 commit atomically with the guarded workbook snapshot; reloading a winning revision
 discards the losing client's transformations. Moving anchors never writes comment RDF.
 Deleted anchors and missing sheets display “Cell deleted”. Open drafts follow the
 same transforms and cannot be sent after their cell is deleted. Drafts stay out of
-the persisted map. Once creation succeeds, the draft clears and shows “Comment sent.”;
+the persisted map. Opening another form keeps what was typed in the first, for this visit
+("Continue reply"). Once creation succeeds, the draft clears and shows “Comment sent.”;
 a failed subsequent refresh retries only reading the comments.
 
 Solid does not provide verifiable authorship for an appended resource. As in Docs,
@@ -352,20 +386,21 @@ so each editor can choose hidden rows independently. A remote row/column inserti
 removal or move clears the affected sheet's local filter to avoid stale ranges and
 criteria; editors can reapply it against the updated structure.
 
-Charts (SHT-05) are app-owned SVGs in a scrollable strip below the grid. This avoids
-coupling their position and keyboard controls to Univer's canvas coordinates or its Pro
-chart plugin. The editor and chart renderer are lazy chunks; the list page loads neither.
-Insert chart uses the active selection. The chart editor supports column, bar, line, pie
+Charts (SHT-05) are app-owned SVGs, without Univer's Pro chart plugin. The editor and chart renderer are lazy chunks; the list page loads neither.
+Insert chart uses the active selection, or the whole table around a single cell, suggests a title
+from its headings and shows a sketch while the chart is edited. The chart editor supports column, bar, line, pie
 and scatter charts, an A1 range on the original sheet (optionally sheet-qualified),
-a title, legend, and series from rows or columns. Text edges are detected as headers;
+a title, legend, stacked columns or bars, and series from rows or columns. Axes have round numbers
+and gridlines, and pointing at a part shows its value. Date cells are labels, except in a scatter
+chart. Results that a formula writes beside its own cell are plotted too. Text edges are detected as headers;
 blank/non-numeric cells are gaps, and numeric text is accepted. Pie uses positive values
 from the first series; scatter pairs the first numeric series with each remaining series.
 A column with no numbers in it is left out of the series and the legend, a chart of cells with no
 numbers is refused with the reason, and axis names are shortened or skipped until they fit.
 Series colours use the shared `--chart-1` through `--chart-5` theme tokens. Each SVG has
-an accessible title and a series summary. The strip updates after cell edits and formula
+an accessible title and a series summary. Charts update after cell edits and formula
 results, and the editor uses native labelled keyboard controls.
-View-only workbooks still render the chart strip, but disable insert and edit controls
+View-only workbooks still show charts, but disable insert and edit controls
 and hide the chart editor. The engine also blocks chart changes, including source restoration
 from undo history, after write access is lost.
 
@@ -375,15 +410,16 @@ entries: [...] }`. Zod validates the collection and each entry on save/load; inv
 and reported as content-free console warnings. Legacy snapshots need no migration.
 Row/column mutations shift chart sources during forward edits, undo and redo, including charts
 created after a command. Deletions record the current source and its revision before each replay,
-including redo. Undo restores that range only while the revision is unchanged; manual sheet or
+including redo. Undo restores that range, and the chart's place if nobody has moved it since, only while the revision is unchanged; manual sheet or
 range edits increment the revision, while presentation edits preserve it. An open chart editor
 uses the live source on Apply unless its range field was changed. Fully deleted
 sources stay saved with `range: null` and show “Data range deleted”. Source validity is
 independent of the rendering budget: ranges above 10,000 cells remain saved and show
 “Range too large to chart” until reduced.
 Chart controls and the adapter also block chart changes while comments load.
-Charts follow the existing guarded autosave and conflict flow. XLSX import/export behavior
-is unchanged: charts are **not exported to XLSX**, and imported Excel charts are not read.
+Charts follow the existing guarded autosave and conflict flow. Excel downloads
+include charts, and an uploaded Excel file's charts are kept when this app can draw them the same
+way (`lib/xlsx/README.md`).
 
 
 Version history (SHT-13) stores immutable copies of `workbook.json` under the workbook's
@@ -406,8 +442,9 @@ capture at most once per 30 minutes. Failed saves retain their safety snapshot f
 Automatic capture failures allow the save to continue and retry capture on the next save;
 baseline conflicts still stop the save. After a captured version is acknowledged and the
 save has finished, cleanup runs in the background and conditionally deletes older automatic
-versions, keeping the newest 50 or, when fewer, the newest that fit in 512 MiB (each sidecar
-records its snapshot's size; an older sidecar without one is sized by a HEAD); the version the
+versions, keeping the newest 50 or, when fewer, the newest that fit in 512 MiB. Sidecars claim a
+snapshot's size; where the claims say that not all fit, a HEAD for each decides, and a claim counts
+only when the server gives no size. The version the
 same save just captured is never deleted, even when a skewed device clock dates it oldest.
 Naming a version protects it from cleanup and keeps it out of the budget. The account's own
 history lists the newest 5,000 sidecars by name (six reads at a time), so a named version
@@ -425,7 +462,8 @@ sidecar in the listing or on a second look, whose name and `Last-Modified` are b
 seven days old, deleted only against its strong ETag. A pod that reports no `Last-Modified`
 keeps them.
 
-File > Version history opens a side panel (a dialog on phones) with independent read-only engine previews.
+File > Version history opens a side panel (a dialog on phones) with independent read-only engine
+previews, charts included.
 Viewers can browse and copy into a new spreadsheet. Editors can name current or earlier
 versions, restore after confirmation, and delete a version (named ones are never cleaned
 up) after confirmation: its sidecar first against the listed ETag, so a rename elsewhere
@@ -438,10 +476,28 @@ transport as the shared workbook. Author metadata is a claim, not verified prove
 Drive’s **Open with Sheets** creates a new workbook from a pod CSV through
 `WorkbookService.createFromCsv`, the same reader used by Sheets’ CSV import.
 The source file stays untouched; its filename without `.csv` supplies the title.
+`/sheets/new?src=<address or ref>` makes a workbook from a CSV too. For an address outside the
+account's own storage it shows the address and requests nothing until Create spreadsheet is pressed.
 Drive bounds downloads to 50 MB and refuses redirects and URLs outside the active pod.
 In Drive, a workbook container appears as one Spreadsheet using its metadata title
 and opens in Sheets. Drive keeps recursive trash/delete, but hides folder rename/move
 because those operations cannot safely preserve the workbook’s title and editor scope.
+
+## Screen readers and the keyboard
+
+Univer draws the cells on a canvas, so the grid says what is selected through one live region.
+`lib/engine/speech.ts` holds the wording, `speaker.ts` reads the selection from the engine and
+speaks once it has been still for 120 ms, and `keyboard.ts` handles the way in and out. The
+region is assertive, so each move replaces the last; a polite one would read out every cell
+passed. Someone else's edits are not spoken.
+
+Tab moves between cells. Escape, when no cell is being edited, hands the next Tab or Shift+Tab to
+the page: forward to the charts and sheet tabs, back to the name box and toolbar. The sheet's
+canvas is the grid's one place in the Tab order, and the engine passes focus on from it to the
+hidden element that takes the typing. The engine also takes focus back from its own buttons;
+`keyboard.ts` stops that when they were reached by keyboard. Ctrl+Alt+Shift+C and
+Ctrl+Alt+Shift+R read the heading of the active cell's column and row. `names.ts` names the
+controls that Univer leaves without a name.
 
 ## Import, export and offline copies
 
@@ -455,11 +511,14 @@ record has semicolons and every comma sits between two digits (`1,5;2,5`, a head
 with decimal commas), semicolon is the delimiter. A column
 whose values are all canonically written numbers (`String(Number(v)) === v`) or lowercase
 `true`/`false` becomes number or boolean cells; a text header above such a column stays text.
-Everything else stays text, including dates, formula-looking fields, leading-zero identifiers
-and decimals with trailing zeroes. Imports accept what Excel import accepts: 2,000,000 cells, 100,000 rows, 16,384 columns and
+So does a column of amounts that all have the same decimals (`4.50`, `12.25`), whose zeros stay
+on show. Everything else stays text, including dates, formula-looking fields, leading-zero
+identifiers and a mix such as `1.9` and `1.10`. Imports accept what Excel import accepts: 2,000,000 cells, 100,000 rows, 16,384 columns and
 20 million characters (`DELIMITED_IMPORT_LIMITS`, from the xlsx `LIMITS` through
 `CSV_IMPORT_LIMITS`), and report "This file is too large to import…" beyond that. The csv
 library's own `CSV_LIMITS` (100,000 cells) still bound its other uses.
+Files that aren't UTF-8 are read as UTF-16 or Windows-1252; a few bad bytes in a UTF-8 file cost
+only those characters.
 The canonical per-sheet CSV projections are unchanged. Downloaded CSV files (File → Download
 as CSV and the all-sheets .zip) prefix text cells that start with `=`, `+`, `-`, `@`, tab or
 CR with `'`, so a spreadsheet application opening the file shows them as text instead of
@@ -474,7 +533,10 @@ rewritten to the new, quoted name (outside string literals), so they keep readin
 imported sheet rather than the open workbook's sheet of the old name. The merged workbook must
 stay within the Excel import limits (200 sheets, 2,000,000 filled cells); otherwise nothing
 is imported and the editor says which limit was reached, so "Download as Excel" always
-writes a file that can be imported again.
+writes a file that can be imported again. The file's names, conditional formatting, data
+validation, filters and charts come with its sheets (`lib/xlsx/combine.ts`); a name that already
+means something else here gets a number, in the new sheets' formulas too. As after Upload, a notice
+lists what was left out.
 
 File → Download all sheets as CSV (.zip) writes one CSV per sheet (`lib/csv/archive.ts`),
 named after the sheet with characters and device names that file systems refuse replaced,

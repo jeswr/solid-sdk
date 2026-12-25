@@ -151,8 +151,8 @@ export function ImportDialog({
         </div>
         {file ? (
           <p className="sld-muted">
-            Text, lists, speaker notes and one picture for each slide come in. Slides uses its own
-            colours, fonts and positions.
+            Text, lists, speaker notes and pictures come in. Slides uses its own colours and fonts,
+            and lays out slides that have at most one picture.
           </p>
         ) : (
           <div className="sld-field">

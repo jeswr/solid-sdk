@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import {
   CommandType,
   type ICellData,
@@ -33,14 +34,16 @@ import {
 
 /**
  * Grid and log cells match. A field cleared with null (a flattened link's `p`) is absent in
- * the grid, and a sanitised cell may list its top-level fields in another order.
+ * the grid, and a sanitised cell may list its top-level fields in another order. A formula's
+ * result is this grid's own to work out: the log may hold an older one, or none.
  */
 function sameCell(grid: ICellData | null | undefined, log: ICellData | null | undefined) {
+  const formula = log?.f || log?.si;
   const present = (cell: ICellData | null | undefined) =>
     cell &&
     JSON.stringify(
       Object.entries(cell)
-        .filter(([, value]) => value !== null)
+        .filter(([key, value]) => value !== null && !(formula && (key === "v" || key === "t")))
         .sort(([a], [b]) => (a < b ? -1 : 1)),
     );
   return present(grid) === present(log);
@@ -89,7 +92,13 @@ export class CollaborationBridge {
   private applying = false;
   private readonly previousHistory = new WeakMap<object, IUndoRedoItem | null | undefined>();
   private pending: (() => void)[] = [];
+  /** The command that made the pending changes, which commits them when it ends. */
+  private owner: string | undefined;
+  private leftover: ReturnType<typeof setTimeout> | undefined;
   private positions = new Map<string, Axes>();
+  private unitId: Snapshot[string] | undefined;
+  /** Whether a sheet may have been added that the log has not seen. */
+  private unchecked = true;
   private readonly cleanup: (() => void)[] = [];
 
   constructor(
@@ -106,7 +115,6 @@ export class CollaborationBridge {
       trackedOrigins: new Set([LOCAL_ORIGIN]),
       captureTimeout: 0,
     });
-    const unitId = () => this.read().id;
     const replay = commands.registerCommand({
       id: historyMutation,
       type: CommandType.MUTATION,
@@ -148,20 +156,29 @@ export class CollaborationBridge {
       if (this.applying || options?.fromCollab || !this.editable()) return;
       if (command.type === CommandType.MUTATION && !options?.fromFormula) {
         const params = command.params as MutationParams;
-        if (params?.unitId === unitId()) this.capture(command.id, params);
+        const before = this.pending.length;
+        if (params?.unitId === this.unitId) {
+          this.capture(command.id, params);
+          this.unchecked ||= !collaborative(command.id);
+        }
+        if (this.pending.length > before) this.owner = params.trigger;
       }
       if (command.type === CommandType.COMMAND) {
+        // A paste is one command of several mutations, and other commands (the formula bar's own)
+        // end between them. Only the paste's end commits, or its undo would cover half of it.
+        if (this.owner !== undefined && this.owner !== command.id) return this.later();
         const item = this.history.pitchTopUndoElement() || undefined;
         this.commit(item !== this.previousHistory.get(command) ? item : undefined);
-      } else if (
-        command.type === CommandType.MUTATION &&
-        !(command.params as MutationParams | undefined)?.trigger
-      )
-        this.commit();
+      } else if (command.type === CommandType.MUTATION) {
+        if ((command.params as MutationParams | undefined)?.trigger) return;
+        if (this.owner === undefined) this.commit();
+        else this.later();
+      }
     });
     this.cleanup.push(
       () => before.dispose(),
       () => after.dispose(),
+      () => clearTimeout(this.leftover),
     );
     const changed = (transaction: Y.Transaction) => {
       if (transaction.origin !== LOCAL_ORIGIN) this.reconcile();
@@ -172,6 +189,8 @@ export class CollaborationBridge {
   }
 
   reset(snapshot: Snapshot) {
+    this.unitId = snapshot.id;
+    this.unchecked = true;
     this.undo.clear();
     this.positions.clear();
     for (const [id, state] of sheetStates(this.doc)) {
@@ -227,7 +246,10 @@ export class CollaborationBridge {
   private captureCell(snapshot: IWorkbookData, subUnitId: string, r: number, c: number) {
     const state = sheetStates(this.doc).get(subUnitId);
     // Added sheets are snapshot-managed; their initial cells are seeded at commit.
-    if (!state) return;
+    if (!state) {
+      this.unchecked = true;
+      return;
+    }
     const position = this.positions.get(subUnitId) as Axes;
     const sheet = snapshot.sheets[subUnitId];
     const rowId = position.rowIds[r];
@@ -276,7 +298,10 @@ export class CollaborationBridge {
     }
     const state = sheetStates(this.doc).get(params.subUnitId);
     const position = this.positions.get(params.subUnitId) as Axes;
-    if (!state) return;
+    if (!state) {
+      this.unchecked = true;
+      return;
+    }
     if (id === SET_FORMAT || id === REMOVE_FORMAT) {
       const snapshot = this.read() as unknown as IWorkbookData;
       const ranges =
@@ -336,14 +361,26 @@ export class CollaborationBridge {
     }
   }
 
+  /** Commit all the same if the command that made the changes failed and never says it ended. */
+  private later() {
+    clearTimeout(this.leftover);
+    this.leftover = setTimeout(() => this.commit(), 0);
+  }
+
   private commit(item?: IUndoRedoItem | null) {
     const pending = this.pending;
     this.pending = [];
-    const snapshot = this.read();
-    const sheets = (snapshot as unknown as IWorkbookData).sheetOrder;
-    if (!pending.length && sheets.every((id) => sheetStates(this.doc).has(id))) {
-      return;
-    }
+    this.owner = undefined;
+    clearTimeout(this.leftover);
+    // Reading the workbook copies all of it, which would hold up every key press in a long sheet.
+    const snapshot = this.unchecked ? this.read() : undefined;
+    this.unchecked = false;
+    const added =
+      snapshot !== undefined &&
+      (snapshot as unknown as IWorkbookData).sheetOrder.some(
+        (id) => !sheetStates(this.doc).has(id),
+      );
+    if (!pending.length && !added) return;
     const previousUndo = this.undo.undoStack.at(-1);
     // Local edits go to Y before any seed: the seed's transaction reconciles the grid with
     // Y, and before them Y still holds cells this command cleared, such as a cross-sheet
@@ -354,10 +391,9 @@ export class CollaborationBridge {
         for (const operation of pending) operation();
       }, LOCAL_ORIGIN);
     const latestUndo = this.undo.undoStack.at(-1);
-    if (sheets.some((id) => !sheetStates(this.doc).has(id)))
-      this.doc.transact(() => seedSheets(this.doc, snapshot), SEED_ORIGIN);
+    if (added) this.doc.transact(() => seedSheets(this.doc, snapshot), SEED_ORIGIN);
     if (pending.length) {
-      if (item && item.unitID === snapshot.id) {
+      if (item && item.unitID === this.unitId) {
         const token: HistoryToken = {
           undo: latestUndo !== previousUndo ? latestUndo : undefined,
           redo: undefined,

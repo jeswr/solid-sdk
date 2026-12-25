@@ -94,6 +94,11 @@ A page fails its test on an uncaught error, or when its owner's own pod answers 
 those browsers. Run them with `--trace off`: a trace would hold the
 throwaway accounts' sign-in.
 
+`documents-together.spec.ts` puts two people in one document, spreadsheet, presentation and form at the same
+time, takes one of them offline or closes their tab, and takes their access away. The suite can't
+subscribe to this server's notifications (it answers 401), so an open item is looked at every 3
+seconds.
+
 `SUITE_E2E_PHONE=1` runs the same journeys on a phone's screen (390 by 844) with touch; they
 run nightly. Where the phone layout reaches something another way, such
 as Share in a menu, the journey takes that way under `PHONE` (`e2e/live/people.ts`).

@@ -266,10 +266,7 @@ test("directory traversal shows a loading state before dispatch", async ({ page 
         new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: transfer }),
       );
   });
-  await expect(page.getByRole("region", { name: "Upload to Project notes" })).toHaveAttribute(
-    "aria-busy",
-    "true",
-  );
+  await expect(page.locator(".su-drop-zone")).toHaveAttribute("aria-busy", "true");
   await expect(page.getByRole("button", { name: "Upload files" })).toBeDisabled();
   await screenshot(page, "drop-reading", info.project.name);
   await page.evaluate(() => (window as unknown as { finishDrop: () => void }).finishDrop());
