@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 import {
   formatAmount,
   isHeading,
@@ -40,7 +41,7 @@ export interface ShoppingItem {
 const KEYWORDS: readonly (readonly [Aisle, RegExp])[] = [
   [
     "Tins, jars and dry goods",
-    /\b(tins?|cans?|jars?|canned|tinned|dried (?:fruit|apricot|cranberr|mushroom|yeast)|stock|passata|pur[eé]e|paste|chopped tomato|plum tomato|coconut milk|coconut cream|(?:butter|kidney|black|cannellini|haricot|borlotti|baked|pinto) bean|chickpea|lentil|peanut butter|jam|honey|syrup|ketchup|mustard|mayonnaise|pesto|olives?|caper|cornflour|flour|sugar|yeast|baking powder|bicarbonate|baking soda|cocoa|chocolate|raisin|sultana|oats?|rice|pasta|spaghetti|penne|macaroni|lasagne|noodles?|couscous|quinoa|bulgur|breadcrumb|cereal|almond|walnut|pecan|cashew|peanut|pistachio|hazelnut|pine nut|seeds?|tahini|coffee|tea|wine|gelatine|desiccated)(?:e?s)?\b/,
+    /\b(tins?|cans?|jars?|canned|tinned|dried (?:fruit|apricot|cranberr|mushroom|yeast)|stock|passata|pur[eé]e|paste|chopped tomato|plum tomato|coconut milk|coconut cream|(?:butter|kidney|black|cannellini|haricot|borlotti|baked|pinto) bean|chickpea|lentil|peanut butter|jam|honey|syrup|ketchup|mustard|mayonnaise|pesto|olive(?![\s-]+oils?\b)|caper|cornflour|flour|sugar|yeast|baking powder|bicarbonate|baking soda|cocoa|chocolate|raisin|sultana|oats?|rice|pasta|spaghetti|penne|macaroni|lasagne|noodles?|couscous|quinoa|bulgur|breadcrumb|cereal|almond|walnut|pecan|cashew|peanut|pistachio|hazelnut|pine nut|seeds?|tahini|coffee|tea|wine|gelatine|desiccated)(?:e?s)?\b/,
   ],
   [
     "Herbs, spices and oils",
