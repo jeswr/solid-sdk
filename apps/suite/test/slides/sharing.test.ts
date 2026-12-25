@@ -16,7 +16,12 @@ vi.mock("../../src/shell/share/verified-wac-adapter", () => ({
   },
 }));
 
-import { DeckSharingAdapter, deckDrawings, deckImages } from "../../src/apps/slides/lib/sharing";
+import {
+  DeckSharingAdapter,
+  deckDrawings,
+  deckImages,
+  shareNewPictures,
+} from "../../src/apps/slides/lib/sharing";
 import { ShareError } from "../../src/shell/share/types";
 
 const deck = "https://pod.example/slides/one.ttl";
@@ -104,6 +109,23 @@ function shared(held: ReturnType<typeof files>) {
     held.adapter as never,
   );
 }
+// Until its owner opened Share again, a new picture was missing for everyone else.
+it("lets the presentation's readers see a picture as soon as it is added, and nobody else", async () => {
+  const secret = "https://pod.example/private/passport.png";
+  const held = files({ [deck]: [bob, cara] }, [deck]);
+  await shareNewPictures(session, deck, [upload, secret], held.adapter as never);
+  expect(held.people[upload]).toEqual([bob, cara]);
+  expect(held.links).toContain(upload);
+  expect(held.people[secret]).toBeUndefined();
+  // They may look, whatever they may do with the presentation.
+  expect(held.adapter.setPerson.mock.calls.map(([, , role]) => role)).toEqual(["viewer", "viewer"]);
+  const alone = files({});
+  await shareNewPictures(session, deck, [upload], alone.adapter as never);
+  expect(alone.adapter.setPerson).not.toHaveBeenCalled();
+  expect(alone.adapter.setGeneral).not.toHaveBeenCalled();
+  const plain = new DeckSharingAdapter(session, deck, newDeck("d", new Date(0)), undefined);
+  await expect(plain.load(deck, signal)).resolves.not.toHaveProperty("updateWarning");
+});
 // A replaced picture kept everyone who could read it, whoever was removed later.
 it("takes a removed person off the pictures that have left the presentation too", async () => {
   const held = files({ [deck]: [bob, cara], [upload]: [bob, cara], [former]: [bob, cara] });

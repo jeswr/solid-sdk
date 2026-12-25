@@ -1489,11 +1489,16 @@ export function useDriveActions() {
         if (said) return result;
         if (first && back.length === 1) {
           const name = entries.find(({ url }) => url === first.entry.url)?.name ?? first.entry.name;
-          toast.success(
+          const message =
             first.renamed && !documentApp({ url: first.url, kind: "file" }, session.storageUrl)
               ? `Restored as ${nameOf(first.url)}`
-              : `Restored ${name}`,
-          );
+              : `Restored ${name}`;
+          // A presentation's pictures were made private with it, so it doesn't come back shared.
+          if (first.entry.original.startsWith(new URL("slides/", session.storageUrl).href))
+            toast.success(message, {
+              description: "Only you can open it. Share it again to let others in.",
+            });
+          else toast.success(message);
         } else if (back.length > 1) toast.success(`Restored ${back.length} items`);
         return result;
       } catch (error) {
@@ -1561,6 +1566,25 @@ export function useDriveActions() {
         transfer.end();
         gone = result.done.map((entry) => entry.original);
         const done = result.done.filter((entry) => !along.has(entry.original));
+        const decks = done.filter(
+          ({ original }) => managedBy({ url: original }, session.storageUrl) === "slides",
+        );
+        if (decks.length > 0)
+          void import("./document-work")
+            .then(({ closeDeleted }) =>
+              closeDeleted(
+                session,
+                decks.map(({ original, name }) => ({ url: original, name })),
+              ),
+            )
+            .catch((error) =>
+              reportFailure(
+                error,
+                "People you shared the presentation with may still be able to open its pictures and comments",
+                client,
+                invalidate,
+              ),
+            );
         // A new file at the old URL must not inherit this history; it stays with the trashed copy.
         await followHistory(result.done.map((entry) => ({ from: entry.original, to: entry.url })));
         tellWarnings(result);

@@ -2,12 +2,62 @@
 import { createPodScopedFetch } from "@jeswr/guarded-fetch";
 import type { DeckRepository, StoredDeck } from "@jeswr/solid-slides";
 import type { PodSession } from "@/lib/session/pod-session";
+import { UNTITLED } from "../templates";
 
+/** What others may still be able to open of a deleted presentation. */
+export interface LeftOpen {
+  pictures: number;
+  comments: boolean;
+}
+/** Told what of a deleted presentation others may still open, and how to try again. */
+export type StillOpen = (
+  name: string,
+  left: LeftOpen,
+  retry: () => Promise<LeftOpen | undefined>,
+) => void;
+/** Makes the pictures and comments of a deleted presentation its owner's alone. */
+export async function closeDeckParts(
+  session: PodSession,
+  url: string,
+  name: string,
+  uploads: (deck: string) => Promise<readonly string[]>,
+  stillOpen: StillOpen,
+): Promise<void> {
+  const [{ closePictures }, { CommentAccess }] = await Promise.all([
+    import("./close-pictures"),
+    import("./comment-access"),
+  ]);
+  const closeAll = async (): Promise<LeftOpen | undefined> => {
+    const [pictures, comments] = await Promise.all([
+      // One at least when they can't even be listed.
+      uploads(url)
+        .then((listed) => closePictures(session, listed))
+        .then(
+          (open) => open.length,
+          () => 1,
+        ),
+      new CommentAccess(session, url).write(new Map()).then(
+        () => false,
+        () => true,
+      ),
+    ]);
+    return pictures || comments ? { pictures, comments } : undefined;
+  };
+  const left = await closeAll();
+  if (left) stillOpen(name, left, closeAll);
+}
 /**
  * Moves a presentation to Drive's Trash, where it can be restored or deleted for good. Its
- * pictures stay where they are, so a restored presentation still shows them.
+ * pictures and comments stay where they are, so a restored presentation still has them, but like
+ * the presentation only their owner can open them. A restored one is its owner's alone until it is
+ * shared again, which shares its pictures too.
  */
-export async function trashDeck(session: PodSession, { url, deck }: StoredDeck): Promise<void> {
+export async function trashDeck(
+  session: PodSession,
+  { url, deck }: StoredDeck,
+  uploads: (deck: string) => Promise<readonly string[]>,
+  stillOpen: StillOpen,
+): Promise<void> {
   // Drive's file operations load only when something is deleted.
   const [{ createSolidDriveClient, DriveError }, { trashItems }] = await Promise.all([
     import("../../../drive/lib/client/client"),
@@ -18,12 +68,15 @@ export async function trashDeck(session: PodSession, { url, deck }: StoredDeck):
     webId: session.webId,
     fetch: createPodScopedFetch(session.storageUrl, { fetch: session.fetch }),
   });
+  const closeRest = (name: string) => closeDeckParts(session, url, name, uploads, stillOpen);
   let item: Awaited<ReturnType<typeof client.stat>>;
   try {
     item = await client.stat(url);
   } catch (error) {
     // Already gone, such as when the page closed just after an earlier attempt.
-    if (error instanceof DriveError && error.kind === "not-found") return;
+    // What belongs to it may not have been closed yet.
+    if (error instanceof DriveError && error.kind === "not-found")
+      return closeRest(deck.name || UNTITLED);
     throw error;
   }
   const { done, failed } = await trashItems(
@@ -33,11 +86,19 @@ export async function trashDeck(session: PodSession, { url, deck }: StoredDeck):
     { webId: session.webId, now: new Date() },
   );
   if (failed.length || !done.length) throw new Error("The presentation wasn't moved to Trash");
+  await closeRest(deck.name || item.name);
 }
 
 /** The repository as the deck list uses it: what it deletes goes to Trash. */
-export function deletingToTrash(repository: DeckRepository, session: PodSession): DeckRepository {
+export function deletingToTrash(
+  repository: DeckRepository,
+  session: PodSession,
+  stillOpen: StillOpen,
+): DeckRepository {
   return Object.create(repository, {
-    remove: { value: (item: StoredDeck) => trashDeck(session, item) },
+    remove: {
+      value: (item: StoredDeck) =>
+        trashDeck(session, item, (deck) => repository.pictures(deck), stillOpen),
+    },
   });
 }

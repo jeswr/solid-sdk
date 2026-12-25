@@ -13,7 +13,7 @@
 
 <https://jeswr.org/ns/slides/shapes> a owl:Ontology ;
     rdfs:label "SHACL shapes derived from Slides"@en ;
-    dcterms:source <https://jeswr.org/ns/slides/0.1.0> .
+    dcterms:source <https://jeswr.org/ns/slides/1.0.0> .
 
 #################################################################
 ### Shapes
@@ -22,7 +22,11 @@
 slidessh:PresentationDigitalDocumentShape a sh:NodeShape ;
     sh:codeIdentifier "PresentationDigitalDocument" ;
     sh:name "Presentation digital document"@en ;
-    sh:property [ sh:codeIdentifier "aspectRatio" ;
+    sh:property [ sh:codeIdentifier "accentColour" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path slides:accentColour ] ,
+        [ sh:codeIdentifier "aspectRatio" ;
             sh:datatype xsd:string ;
             sh:in ( "16:9" "4:3" ) ;
             sh:maxCount 1 ;
@@ -37,6 +41,11 @@ slidessh:PresentationDigitalDocumentShape a sh:NodeShape ;
             sh:datatype xsd:string ;
             sh:maxCount 1 ;
             sh:path sdo:description ] ,
+        [ sh:codeIdentifier "fonts" ;
+            sh:datatype xsd:string ;
+            sh:in ( "modern" "editorial" "classic" "plain" "technical" ) ;
+            sh:maxCount 1 ;
+            sh:path slides:fonts ] ,
         [ sh:codeIdentifier "hasPart" ;
             sh:nodeKind sh:BlankNodeOrIRI ;
             sh:path sdo:hasPart ] ,
@@ -52,11 +61,245 @@ slidessh:PresentationDigitalDocumentShape a sh:NodeShape ;
             sh:path sdo:name ] ,
         [ sh:codeIdentifier "theme" ;
             sh:datatype xsd:string ;
-            sh:in ( "light" "dark" "contrast" "warm" ) ;
+            sh:in (
+                    "light"
+                    "dark"
+                    "contrast"
+                    "warm"
+                    "forest"
+                    "ocean"
+                    "berry"
+                    "slate"
+                    "citrus"
+                    "dusk"
+                ) ;
             sh:maxCount 1 ;
             sh:minCount 1 ;
-            sh:path slides:theme ] ;
+            sh:path slides:theme ] ,
+        [ sh:codeIdentifier "transition" ;
+            sh:datatype xsd:string ;
+            sh:in ( "fade" "slide" "rise" ) ;
+            sh:maxCount 1 ;
+            sh:path slides:transition ] ;
     sh:targetClass sdo:PresentationDigitalDocument .
+
+slidessh:SlideObjectShape a sh:NodeShape ;
+    sh:codeIdentifier "SlideObject" ;
+    sh:name "Slide object"@en ;
+    sh:property [ sh:codeIdentifier "behindText" ;
+            sh:datatype xsd:boolean ;
+            sh:maxCount 1 ;
+            sh:path slides:behindText ] ,
+        [ sh:codeIdentifier "description" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:description ] ,
+        [ sh:codeIdentifier "fill" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path slides:fill ] ,
+        [ sh:codeIdentifier "flip" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path slides:flip ] ,
+        [ sh:codeIdentifier "height" ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:minInclusive 0 ;
+            sh:or (
+                    [ sh:datatype xsd:decimal ]
+                    [ sh:datatype xsd:integer ]
+                    [ sh:datatype xsd:nonPositiveInteger ]
+                    [ sh:datatype xsd:negativeInteger ]
+                    [ sh:datatype xsd:long ]
+                    [ sh:datatype xsd:int ]
+                    [ sh:datatype xsd:short ]
+                    [ sh:datatype xsd:byte ]
+                    [ sh:datatype xsd:nonNegativeInteger ]
+                    [ sh:datatype xsd:unsignedLong ]
+                    [ sh:datatype xsd:unsignedInt ]
+                    [ sh:datatype xsd:unsignedShort ]
+                    [ sh:datatype xsd:unsignedByte ]
+                    [ sh:datatype xsd:positiveInteger ]
+                ) ;
+            sh:path slides:height ;
+            sh:pattern "^[+-]?([0-9]+(\\.0*)?|\\.0+)$" ] ,
+        [ sh:codeIdentifier "image" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path sdo:image ] ,
+        [ sh:codeIdentifier "position" ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:minInclusive 0 ;
+            sh:or (
+                    [ sh:datatype xsd:decimal ]
+                    [ sh:datatype xsd:integer ]
+                    [ sh:datatype xsd:nonPositiveInteger ]
+                    [ sh:datatype xsd:negativeInteger ]
+                    [ sh:datatype xsd:long ]
+                    [ sh:datatype xsd:int ]
+                    [ sh:datatype xsd:short ]
+                    [ sh:datatype xsd:byte ]
+                    [ sh:datatype xsd:nonNegativeInteger ]
+                    [ sh:datatype xsd:unsignedLong ]
+                    [ sh:datatype xsd:unsignedInt ]
+                    [ sh:datatype xsd:unsignedShort ]
+                    [ sh:datatype xsd:unsignedByte ]
+                    [ sh:datatype xsd:positiveInteger ]
+                ) ;
+            sh:path sdo:position ;
+            sh:pattern "^[+-]?([0-9]+(\\.0*)?|\\.0+)$" ] ,
+        [ sh:codeIdentifier "rotation" ;
+            sh:maxCount 1 ;
+            sh:minInclusive 0 ;
+            sh:or (
+                    [ sh:datatype xsd:decimal ]
+                    [ sh:datatype xsd:integer ]
+                    [ sh:datatype xsd:nonPositiveInteger ]
+                    [ sh:datatype xsd:negativeInteger ]
+                    [ sh:datatype xsd:long ]
+                    [ sh:datatype xsd:int ]
+                    [ sh:datatype xsd:short ]
+                    [ sh:datatype xsd:byte ]
+                    [ sh:datatype xsd:nonNegativeInteger ]
+                    [ sh:datatype xsd:unsignedLong ]
+                    [ sh:datatype xsd:unsignedInt ]
+                    [ sh:datatype xsd:unsignedShort ]
+                    [ sh:datatype xsd:unsignedByte ]
+                    [ sh:datatype xsd:positiveInteger ]
+                ) ;
+            sh:path slides:rotation ;
+            sh:pattern "^[+-]?([0-9]+(\\.0*)?|\\.0+)$" ] ,
+        [ sh:codeIdentifier "shape" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path slides:shape ] ,
+        [ sh:codeIdentifier "stroke" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path slides:stroke ] ,
+        [ sh:codeIdentifier "strokeWidth" ;
+            sh:maxCount 1 ;
+            sh:minInclusive 0 ;
+            sh:or (
+                    [ sh:datatype xsd:decimal ]
+                    [ sh:datatype xsd:integer ]
+                    [ sh:datatype xsd:nonPositiveInteger ]
+                    [ sh:datatype xsd:negativeInteger ]
+                    [ sh:datatype xsd:long ]
+                    [ sh:datatype xsd:int ]
+                    [ sh:datatype xsd:short ]
+                    [ sh:datatype xsd:byte ]
+                    [ sh:datatype xsd:nonNegativeInteger ]
+                    [ sh:datatype xsd:unsignedLong ]
+                    [ sh:datatype xsd:unsignedInt ]
+                    [ sh:datatype xsd:unsignedShort ]
+                    [ sh:datatype xsd:unsignedByte ]
+                    [ sh:datatype xsd:positiveInteger ]
+                ) ;
+            sh:path slides:strokeWidth ;
+            sh:pattern "^[+-]?([0-9]+(\\.0*)?|\\.0+)$" ] ,
+        [ sh:codeIdentifier "text" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:text ] ,
+        [ sh:codeIdentifier "textAlign" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path slides:textAlign ] ,
+        [ sh:codeIdentifier "textColour" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path slides:textColour ] ,
+        [ sh:codeIdentifier "textSize" ;
+            sh:maxCount 1 ;
+            sh:minInclusive 0 ;
+            sh:or (
+                    [ sh:datatype xsd:decimal ]
+                    [ sh:datatype xsd:integer ]
+                    [ sh:datatype xsd:nonPositiveInteger ]
+                    [ sh:datatype xsd:negativeInteger ]
+                    [ sh:datatype xsd:long ]
+                    [ sh:datatype xsd:int ]
+                    [ sh:datatype xsd:short ]
+                    [ sh:datatype xsd:byte ]
+                    [ sh:datatype xsd:nonNegativeInteger ]
+                    [ sh:datatype xsd:unsignedLong ]
+                    [ sh:datatype xsd:unsignedInt ]
+                    [ sh:datatype xsd:unsignedShort ]
+                    [ sh:datatype xsd:unsignedByte ]
+                    [ sh:datatype xsd:positiveInteger ]
+                ) ;
+            sh:path slides:textSize ;
+            sh:pattern "^[+-]?([0-9]+(\\.0*)?|\\.0+)$" ] ,
+        [ sh:codeIdentifier "width" ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:minInclusive 0 ;
+            sh:or (
+                    [ sh:datatype xsd:decimal ]
+                    [ sh:datatype xsd:integer ]
+                    [ sh:datatype xsd:nonPositiveInteger ]
+                    [ sh:datatype xsd:negativeInteger ]
+                    [ sh:datatype xsd:long ]
+                    [ sh:datatype xsd:int ]
+                    [ sh:datatype xsd:short ]
+                    [ sh:datatype xsd:byte ]
+                    [ sh:datatype xsd:nonNegativeInteger ]
+                    [ sh:datatype xsd:unsignedLong ]
+                    [ sh:datatype xsd:unsignedInt ]
+                    [ sh:datatype xsd:unsignedShort ]
+                    [ sh:datatype xsd:unsignedByte ]
+                    [ sh:datatype xsd:positiveInteger ]
+                ) ;
+            sh:path slides:width ;
+            sh:pattern "^[+-]?([0-9]+(\\.0*)?|\\.0+)$" ] ,
+        [ sh:codeIdentifier "x" ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:minInclusive -1000000 ;
+            sh:or (
+                    [ sh:datatype xsd:decimal ]
+                    [ sh:datatype xsd:integer ]
+                    [ sh:datatype xsd:nonPositiveInteger ]
+                    [ sh:datatype xsd:negativeInteger ]
+                    [ sh:datatype xsd:long ]
+                    [ sh:datatype xsd:int ]
+                    [ sh:datatype xsd:short ]
+                    [ sh:datatype xsd:byte ]
+                    [ sh:datatype xsd:nonNegativeInteger ]
+                    [ sh:datatype xsd:unsignedLong ]
+                    [ sh:datatype xsd:unsignedInt ]
+                    [ sh:datatype xsd:unsignedShort ]
+                    [ sh:datatype xsd:unsignedByte ]
+                    [ sh:datatype xsd:positiveInteger ]
+                ) ;
+            sh:path slides:x ;
+            sh:pattern "^[+-]?([0-9]+(\\.0*)?|\\.0+)$" ] ,
+        [ sh:codeIdentifier "y" ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:minInclusive -1000000 ;
+            sh:or (
+                    [ sh:datatype xsd:decimal ]
+                    [ sh:datatype xsd:integer ]
+                    [ sh:datatype xsd:nonPositiveInteger ]
+                    [ sh:datatype xsd:negativeInteger ]
+                    [ sh:datatype xsd:long ]
+                    [ sh:datatype xsd:int ]
+                    [ sh:datatype xsd:short ]
+                    [ sh:datatype xsd:byte ]
+                    [ sh:datatype xsd:nonNegativeInteger ]
+                    [ sh:datatype xsd:unsignedLong ]
+                    [ sh:datatype xsd:unsignedInt ]
+                    [ sh:datatype xsd:unsignedShort ]
+                    [ sh:datatype xsd:unsignedByte ]
+                    [ sh:datatype xsd:positiveInteger ]
+                ) ;
+            sh:path slides:y ;
+            sh:pattern "^[+-]?([0-9]+(\\.0*)?|\\.0+)$" ] ;
+    sh:targetClass slides:SlideObject .
 
 slidessh:SlideShape a sh:NodeShape ;
     sh:codeIdentifier "Slide" ;
@@ -65,6 +308,9 @@ slidessh:SlideShape a sh:NodeShape ;
             sh:maxCount 1 ;
             sh:nodeKind sh:BlankNodeOrIRI ;
             sh:path slides:drawing ] ,
+        [ sh:codeIdentifier "hasPart" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path sdo:hasPart ] ,
         [ sh:codeIdentifier "hidden" ;
             sh:datatype xsd:boolean ;
             sh:maxCount 1 ;

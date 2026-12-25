@@ -11,10 +11,12 @@ import {
   type DeckRepository,
   DeckVersionError,
   decodeDeck,
+  movePictures,
   renumber,
   type StoredDeck,
   serializeDeck,
 } from "@jeswr/solid-slides";
+import { mergeDecks } from "../lib/merge";
 import { DeckHistory } from "./history";
 export interface DeckConflict {
   url: string;
@@ -47,11 +49,15 @@ interface Removal {
 const SENT_LIMIT = 4;
 /** Retries from a version this store wrote itself before a mismatch counts as a conflict. */
 const OWN_VERSION_RETRIES = 2;
+/** Attempts at bringing in what others save while this store is saving. */
+const MERGE_ATTEMPTS = 5;
 /** Whether a pod turned a save away because of who is asking. */
 const turnedAway = (error: unknown) =>
   error instanceof Error &&
   "code" in error &&
   (error.code === "unauthenticated" || error.code === "forbidden");
+const isGone = (error: unknown) =>
+  error instanceof Error && "code" in error && error.code === "not-found";
 /** Deck-specific serial autosave; failed snapshots remain editable and retryable. */
 export class SlidesStore {
   private state: SlidesSnapshot;
@@ -66,6 +72,8 @@ export class SlidesStore {
   private exitSaving: Promise<void> | undefined;
   private trash = new Map<string, Removal>();
   private sent = new Map<string, Deck[]>();
+  /** What the pod last held, as far as this store knows: the version edits here started from. */
+  private bases = new Map<string, StoredDeck>();
   /** Creations not yet on the pod: they use temporary URLs until the pod names them. */
   private unsaved = new Set<string>();
   /**
@@ -86,6 +94,7 @@ export class SlidesStore {
     private persist: (value: string) => void = () => {},
     broken: BrokenDeck[] = [],
   ) {
+    for (const deck of decks) this.bases.set(deck.url, deck);
     this.state = {
       decks,
       broken,
@@ -269,6 +278,7 @@ export class SlidesStore {
       this.parked.delete(url);
       this.dirty.set(url, ++this.generation);
     } else if (this.dirty.has(url)) return;
+    this.bases.set(url, opened);
     this.history.delete(url);
     this.publish({
       decks: [
@@ -332,18 +342,25 @@ export class SlidesStore {
     for (let round = 0; round < 2 && !this.isSaved(url); round++) await this.flush();
     return this.isSaved(url) ? this.resolveUrl(url) : undefined;
   }
+  /** Saves everything done to a presentation so far; false if the pod doesn't have it all. */
+  async settle(url: string): Promise<boolean> {
+    const left = () => this.dirty.has(this.resolveUrl(url));
+    // The first round may join a save that started before the latest edit.
+    for (let round = 0; round < 2 && left(); round++) await this.flush();
+    return !left();
+  }
   /** Points slides at copies of the same pictures. Nothing changes to look at, so no undo step. */
   replacePictures(url: string, copies: ReadonlyMap<string, string>) {
     url = this.resolveUrl(url);
     const deck = this.state.decks.find((entry) => entry.url === url)?.deck;
     if (!deck || !copies.size) return;
-    this.apply(url, {
-      ...deck,
-      slides: deck.slides.map((slide) => ({
-        ...slide,
-        ...(slide.image ? { image: copies.get(slide.image) ?? slide.image } : {}),
-      })),
+    const moved = (from: Deck): Deck => ({
+      ...from,
+      slides: from.slides.map((slide) => movePictures(slide, copies)),
     });
+    // Undo and redo go back to the same copies, not to the pictures they were made from.
+    this.history.get(url)?.rebase(moved);
+    this.apply(url, moved(deck));
   }
   canUndoEdit(url: string): boolean {
     return this.history.get(this.resolveUrl(url))?.canUndo ?? false;
@@ -370,6 +387,33 @@ export class SlidesStore {
   }
   redoEdit(url: string) {
     return this.step(url, "redo");
+  }
+  /**
+   * Takes over what someone else, or this account on another device, has saved since. Edits not
+   * saved yet stay as they are: saving them brings the two together.
+   */
+  async refresh(url: string) {
+    url = this.resolveUrl(url);
+    const busy = () =>
+      this.dirty.has(url) ||
+      this.unsaved.has(url) ||
+      !!this.saving ||
+      this.state.conflicts.some((entry) => entry.url === url);
+    const shown = this.state.decks.find((entry) => entry.url === url);
+    if (!shown || busy()) return;
+    const remote = await this.repository.read(url);
+    const now = this.state.decks.find((entry) => entry.url === url);
+    if (busy() || now !== shown || remote.etag === shown.etag) return;
+    this.takeOver(url, remote, remote.deck, shown.deck);
+  }
+  /** Shows `deck`, which holds what the pod now has as `remote`, in place of `before`. */
+  private takeOver(url: string, remote: StoredDeck, deck: Deck, before: Deck) {
+    this.bases.set(url, remote);
+    // A step back over words that someone has written anew since would mix the two.
+    this.history.get(url)?.rebase((step) => mergeDecks(before, step, deck, true));
+    this.publish({
+      decks: this.state.decks.map((entry) => (entry.url === url ? { ...remote, deck } : entry)),
+    });
   }
   private apply(url: string, deck: Deck) {
     this.dirty.set(url, ++this.generation);
@@ -488,7 +532,21 @@ export class SlidesStore {
         }
         // Edits typed during the comparisons above are part of the local copy too: read the
         // deck again now, after the last await, so the conflict keeps them.
-        const local = this.state.decks.find((entry) => entry.url === url)?.deck ?? latest;
+        const shown = this.state.decks.find((entry) => entry.url === url);
+        const local = shown?.deck ?? latest;
+        const base = this.bases.get(url);
+        // Only a version that the edits are known to have started from can tell who changed what.
+        const merged =
+          shown && base?.etag === shown.etag && attempt < MERGE_ATTEMPTS
+            ? mergeDecks(base.deck, local, error.remote.deck)
+            : undefined;
+        if (merged) {
+          this.takeOver(url, error.remote, merged, local);
+          current = { ...error.remote, deck: merged };
+          version = this.dirty.get(url);
+          continue;
+        }
+        this.bases.set(url, error.remote);
         this.dirty.delete(url);
         // The pod's version replaces the deck on screen, so its earlier steps no longer apply.
         this.history.delete(url);
@@ -510,6 +568,7 @@ export class SlidesStore {
     }
   }
   private settleSaved(url: string, saved: StoredDeck, version: number | undefined) {
+    this.bases.set(saved.url, saved);
     if (url !== saved.url) {
       this.aliases.set(url, saved.url);
       const history = this.history.get(url);
@@ -586,8 +645,15 @@ export class SlidesStore {
         if (this.dirty.has(removed.item.url)) {
           const { deck } = removed.item;
           this.remember(removed.item.url, deck);
-          removed.item = { ...(await this.repository.save(removed.item, deck)), deck };
+          try {
+            removed.item = { ...(await this.repository.save(removed.item, deck)), deck };
+          } catch (error) {
+            // It is in Trash already if the page closed during an earlier attempt.
+            if (!isGone(error)) throw error;
+          }
           this.dirty.delete(removed.item.url);
+          // If the page closes now, the next visit has nothing to save before it carries on.
+          this.publish({});
         }
         await this.repository.remove(removed.item);
       }

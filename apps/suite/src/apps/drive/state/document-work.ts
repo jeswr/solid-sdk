@@ -85,12 +85,9 @@ export async function copyDocument(
     created: now,
     modified: now,
   });
+  const { movePictures, slidePictures } = await import("@jeswr/solid-slides");
   const { copyPictures, picturesToCopy } = await import("../../slides/lib/copy");
-  const pictures = picturesToCopy(
-    session,
-    url,
-    deck.slides.map((slide) => slide.image),
-  );
+  const pictures = picturesToCopy(session, url, deck.slides.flatMap(slidePictures));
   if (pictures.length === 0) return { url: copy.url, title: named, missing: 0 };
   let replaced: ReadonlyMap<string, string> = new Map();
   const missing = await copyPictures(
@@ -111,10 +108,7 @@ export async function copyDocument(
   if (replaced.size > 0)
     copy = await repository.save(copy, {
       ...copy.deck,
-      slides: copy.deck.slides.map((slide) => ({
-        ...slide,
-        ...(slide.image ? { image: replaced.get(slide.image) ?? slide.image } : {}),
-      })),
+      slides: copy.deck.slides.map((slide) => movePictures(slide, replaced)),
     });
   return { url: copy.url, title: named, missing };
 }
@@ -130,6 +124,23 @@ export async function createDocument(
   await repository.initialise({ deferRegistration: true });
   const { blankDeck } = await import("../../slides/lib/templates");
   return (await repository.create(blankDeck())).url;
+}
+
+/**
+ * A presentation's pictures and comments stay where they are when it goes to Trash. As when Slides
+ * deletes one, only their owner can open them from then on.
+ */
+export async function closeDeleted(
+  session: PodSession,
+  decks: readonly { url: string; name: string }[],
+): Promise<void> {
+  const [{ closeDeckParts }, { tellStillOpen }] = await Promise.all([
+    import("../../slides/lib/data/trash"),
+    import("../../slides/components/delete-deck"),
+  ]);
+  const uploads = async (deck: string) => (await slides(session)).pictures(deck);
+  for (const { url, name } of decks)
+    await closeDeckParts(session, url, name, uploads, tellStillOpen);
 }
 
 /**

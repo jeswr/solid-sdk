@@ -19,16 +19,19 @@ import { deviceWritesEnded } from "@/lib/session/device-storage";
 import { registerOpenCopy } from "@/lib/session/open-copies";
 import type { PodSession } from "@/lib/session/pod-session";
 import { onBeforeSignOut } from "@/shell/session/sign-out-cleanup";
+import { tellStillOpen } from "../components/delete-deck";
 import { SlideSessionContext } from "../components/slide-picture";
 import { seedSlides } from "../demo/sample";
 import { connectSlides } from "../lib/data/connect";
 import { deletingToTrash } from "../lib/data/trash";
+import { DeckVersions, keepingVersions } from "../lib/data/versions";
 import { createDraftStorage, type DraftStorage } from "./draft-storage";
 import { SlidesStore } from "./slides-store";
 
 interface Connection {
   store: SlidesStore;
   repository: DeckRepository;
+  versions: DeckVersions;
   session: PodSession;
   /** Where this device lists the presentations opened from other people (`shared-decks.ts`). */
   sharedKey: string;
@@ -37,7 +40,8 @@ interface Connection {
 }
 /** Slides is not ready yet, or couldn't be opened. */
 export interface SlidesOpening {
-  error: boolean;
+  /** Whether the pod turned the account away, or couldn't be reached. */
+  error: "forbidden" | "unreachable" | undefined;
   retry: () => void;
 }
 export const SlidesContext = createContext<Connection | null>(null);
@@ -66,7 +70,7 @@ export function SlidesProvider({
   const [attempt, setAttempt] = useState(0);
   const [opened, setConnection] = useState<Connection | null>(null);
   const connection = opened?.session === session ? opened : null;
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<SlidesOpening["error"]>();
   // biome-ignore lint/correctness/useExhaustiveDependencies: attempt is the explicit retry signal.
   useEffect(() => {
     if (!session) return;
@@ -92,7 +96,7 @@ export function SlidesProvider({
         /* Browser storage may be blocked. */
       }
     });
-    setError(false);
+    setError(undefined);
     void (async () => {
       const opened = await connectSlides(session);
       await opened.initialise({ deferRegistration: true });
@@ -113,8 +117,9 @@ export function SlidesProvider({
         return;
       }
       drafts = local;
+      const versions = new DeckVersions(session, opened.container);
       store = new SlidesStore(
-        deletingToTrash(opened, session),
+        keepingVersions(deletingToTrash(opened, session, tellStillOpen), versions),
         listing.decks,
         (message) => toast.error(message),
         // A save that fails after the person signed out and discarded the drafts must not put
@@ -126,9 +131,10 @@ export function SlidesProvider({
         listing.broken,
       );
       for (const value of saved) store.restore(value);
-      setConnection({ store, repository: opened, session, sharedKey, device });
-    })().catch(() => {
-      if (active) setError(true);
+      setConnection({ store, repository: opened, versions, session, sharedKey, device });
+    })().catch((failure: unknown) => {
+      const refused = failure instanceof Error && "code" in failure && failure.code === "forbidden";
+      if (active) setError(refused ? "forbidden" : "unreachable");
     });
     return () => {
       active = false;
@@ -143,7 +149,14 @@ export function SlidesProvider({
   useEffect(() => {
     if (!connection) return;
     // Leaving the page may cancel ordinary requests, so teardown sends its own keepalive save.
+    let staying: ReturnType<typeof setTimeout> | undefined;
     const flush = () => {
+      connection.versions.leaving = true;
+      clearTimeout(staying);
+      // The person may decide to stay, or come back to the page as it was.
+      staying = setTimeout(() => {
+        connection.versions.leaving = false;
+      }, 5000);
       void connection.store.flush(true, true);
     };
     // A hidden tab stays alive: its keepalive save queues behind any save in flight.

@@ -42,6 +42,7 @@ import {
   trashItems,
 } from "@/apps/drive/lib/operations/operations";
 import {
+  closeDeleted,
   copyDocument,
   createDocument,
   renameDocument,
@@ -49,6 +50,7 @@ import {
 } from "@/apps/drive/state/document-work";
 import { loadTitles, withTitles } from "@/apps/drive/state/documents";
 import { placeNewDocument } from "@/apps/drive/state/place-new";
+import { CommentAccess, commentsFolder } from "@/apps/slides/lib/data/comment-access";
 import { createDemoPod } from "@/lib/demo-pod/pod";
 import { DEMO_ROOT, DEMO_WEBID } from "@/lib/demo-pod/seed";
 import { buildDemoStory } from "@/lib/demo-pod/story";
@@ -152,6 +154,22 @@ describe("a document in a folder", () => {
     refused.clear();
     await pod.fetch(BRIEF, { method: "DELETE" });
     expect([...(await findPlaced(client, [file])).gone]).toEqual([url]);
+  });
+
+  // Deleting one in Drive used to leave its comments open to everybody it had been shared with.
+  it("closes a deleted presentation's comments, as Slides does", async () => {
+    const { pod, session } = await story();
+    const deck = await createDocument(session, "slides");
+    const comments = new CommentAccess(session, deck);
+    const friend = "https://bob.example/profile/card#me";
+    await comments.write(new Map([[friend, "commenter" as const]]));
+    const rules = async () =>
+      (await pod.fetch(`${commentsFolder(deck)}.acl`, { cache: "no-store" })).text();
+    expect(await rules()).toContain(friend);
+    await closeDeleted(session, [{ url: deck, name: "Plan" }]);
+    expect(await rules()).not.toContain(friend);
+    expect(await rules()).toContain(DEMO_WEBID);
+    expect(toast.error).not.toHaveBeenCalled();
   });
 
   it("still stands for the document after its folder, or the file itself, is moved or copied", async () => {

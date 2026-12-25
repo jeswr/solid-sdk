@@ -12,15 +12,17 @@
 #################################################################
 
 <https://jeswr.org/ns/slides> a owl:Ontology ;
-    owl:versionIRI <https://jeswr.org/ns/slides/0.1.0> ;
-    owl:versionInfo "0.1.0" ;
+    owl:versionIRI <https://jeswr.org/ns/slides/1.0.0> ;
+    owl:versionInfo "1.0.0" ;
+    owl:priorVersion <https://jeswr.org/ns/slides/0.2.0> ;
+    owl:incompatibleWith <https://jeswr.org/ns/slides/0.2.0> ;
     dcterms:title "Slides"@en ;
     dcterms:description "Presentations kept in a Solid pod: a deck, its slides and how they are laid out."@en ;
     dcterms:created "2026-12-23"^^xsd:date ;
-    dcterms:bibliographicCitation "Slides. Version 0.1.0. https://jeswr.org/ns/slides" ;
-    dcterms:issued "2026-12-23"^^xsd:date ;
+    dcterms:bibliographicCitation "Slides. Version 1.0.0. https://jeswr.org/ns/slides" ;
+    dcterms:issued "2026-12-24"^^xsd:date ;
     dcterms:license <https://creativecommons.org/licenses/by/4.0/> ;
-    dcterms:modified "2026-12-23"^^xsd:date ;
+    dcterms:modified "2026-12-24"^^xsd:date ;
     vann:preferredNamespacePrefix "slides" ;
     vann:preferredNamespaceUri "https://jeswr.org/ns/slides#"^^xsd:anyURI .
 
@@ -43,14 +45,23 @@ sdo:PresentationDigitalDocument a owl:Class ;
             owl:onProperty sdo:name ;
             owl:allValuesFrom xsd:string ] ,
         [ a owl:Restriction ;
+            owl:onProperty slides:accentColour ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
             owl:onProperty sdo:hasPart ;
             owl:allValuesFrom owl:Thing ] ,
         [ a owl:Restriction ;
             owl:onProperty slides:aspectRatio ;
             owl:allValuesFrom slides:AspectRatioValue ] ,
         [ a owl:Restriction ;
+            owl:onProperty slides:fonts ;
+            owl:allValuesFrom slides:FontsValue ] ,
+        [ a owl:Restriction ;
             owl:onProperty slides:theme ;
             owl:allValuesFrom slides:ThemeValue ] ,
+        [ a owl:Restriction ;
+            owl:onProperty slides:transition ;
+            owl:allValuesFrom slides:TransitionValue ] ,
         [ a owl:Restriction ;
             owl:onProperty dcterms:created ;
             owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
@@ -68,6 +79,15 @@ sdo:PresentationDigitalDocument a owl:Class ;
             owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
             owl:onProperty sdo:description ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty slides:accentColour ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty slides:fonts ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty slides:transition ;
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
 
 slides:Slide a owl:Class ;
@@ -91,6 +111,9 @@ slides:Slide a owl:Class ;
         [ a owl:Restriction ;
             owl:onProperty slides:speakerNotes ;
             owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:hasPart ;
+            owl:allValuesFrom owl:Thing ] ,
         [ a owl:Restriction ;
             owl:onProperty sdo:image ;
             owl:allValuesFrom owl:Thing ] ,
@@ -137,6 +160,121 @@ slides:Slide a owl:Class ;
     dcterms:created "2026-12-23"^^xsd:date ;
     dcterms:provenance "slides#1" .
 
+slides:SlideObject a owl:Class ;
+    rdfs:label "Slide object"@en ;
+    skos:definition "A picture, text box or shape placed anywhere on a slide. Its place in the order says what it covers."@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty slides:behindText ;
+            owl:allValuesFrom xsd:boolean ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:description ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:text ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty slides:fill ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty slides:flip ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty slides:shape ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty slides:stroke ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty slides:textAlign ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty slides:textColour ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:image ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty slides:height ;
+            owl:allValuesFrom slides:ExtentValue ] ,
+        [ a owl:Restriction ;
+            owl:onProperty slides:rotation ;
+            owl:allValuesFrom slides:ExtentValue ] ,
+        [ a owl:Restriction ;
+            owl:onProperty slides:strokeWidth ;
+            owl:allValuesFrom slides:ExtentValue ] ,
+        [ a owl:Restriction ;
+            owl:onProperty slides:textSize ;
+            owl:allValuesFrom slides:ExtentValue ] ,
+        [ a owl:Restriction ;
+            owl:onProperty slides:width ;
+            owl:allValuesFrom slides:ExtentValue ] ,
+        [ a owl:Restriction ;
+            owl:onProperty slides:x ;
+            owl:allValuesFrom slides:OffsetValue ] ,
+        [ a owl:Restriction ;
+            owl:onProperty slides:y ;
+            owl:allValuesFrom slides:OffsetValue ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:position ;
+            owl:allValuesFrom slides:PositionRange ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:position ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty slides:height ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty slides:width ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty slides:x ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty slides:y ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:description ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:image ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:text ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty slides:behindText ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty slides:fill ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty slides:flip ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty slides:rotation ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty slides:shape ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty slides:stroke ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty slides:strokeWidth ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty slides:textAlign ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty slides:textColour ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty slides:textSize ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/slides> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "slides#2" .
+
 #################################################################
 ### Object properties
 #################################################################
@@ -178,6 +316,15 @@ sdo:position a owl:DatatypeProperty ;
 sdo:text a owl:DatatypeProperty ;
     rdfs:label "text"@en .
 
+slides:accentColour a owl:DatatypeProperty ;
+    rdfs:label "accent colour"@en ;
+    skos:definition "The colour used in place of the theme's own for rules, bullets, links and section slides, written as a hash sign and six hexadecimal digits, such as #0f766e."@en ;
+    rdfs:domain sdo:PresentationDigitalDocument ;
+    rdfs:range xsd:string ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/slides> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "slides-after-020#1" .
+
 slides:aspectRatio a owl:DatatypeProperty ;
     rdfs:label "aspect ratio"@en ;
     skos:definition "The width of each slide compared with its height."@en ;
@@ -186,6 +333,51 @@ slides:aspectRatio a owl:DatatypeProperty ;
     rdfs:isDefinedBy <https://jeswr.org/ns/slides> ;
     dcterms:created "2026-12-23"^^xsd:date ;
     dcterms:provenance "slides#1" .
+
+slides:behindText a owl:DatatypeProperty ;
+    rdfs:label "behind text"@en ;
+    skos:definition "Whether the object is drawn behind the slide’s own title and text."@en ;
+    rdfs:domain slides:SlideObject ;
+    rdfs:range xsd:boolean ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/slides> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "slides#2" .
+
+slides:fill a owl:DatatypeProperty ;
+    rdfs:label "fill"@en ;
+    skos:definition "The colour inside the outline: a colour of the theme, or # and six hexadecimal digits."@en ;
+    rdfs:domain slides:SlideObject ;
+    rdfs:range xsd:string ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/slides> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "slides#2" .
+
+slides:flip a owl:DatatypeProperty ;
+    rdfs:label "flip"@en ;
+    skos:definition "Whether the outline is mirrored: horizontal, vertical or both."@en ;
+    rdfs:domain slides:SlideObject ;
+    rdfs:range xsd:string ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/slides> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "slides#2" .
+
+slides:fonts a owl:DatatypeProperty ;
+    rdfs:label "fonts"@en ;
+    skos:definition "The typefaces a presentation is shown in. Left out, it uses those of its theme."@en ;
+    rdfs:domain sdo:PresentationDigitalDocument ;
+    rdfs:range slides:FontsValue ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/slides> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "slides-after-020#1" .
+
+slides:height a owl:DatatypeProperty ;
+    rdfs:label "height"@en ;
+    skos:definition "How high the object is, where a slide is 960 wide."@en ;
+    rdfs:domain slides:SlideObject ;
+    rdfs:range slides:ExtentValue ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/slides> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "slides#2" .
 
 slides:hidden a owl:DatatypeProperty ;
     rdfs:label "hidden"@en ;
@@ -214,6 +406,15 @@ slides:layout a owl:DatatypeProperty ;
     dcterms:created "2026-12-23"^^xsd:date ;
     dcterms:provenance "slides#1" .
 
+slides:rotation a owl:DatatypeProperty ;
+    rdfs:label "rotation"@en ;
+    skos:definition "How far the object is turned clockwise about its centre, in degrees."@en ;
+    rdfs:domain slides:SlideObject ;
+    rdfs:range slides:ExtentValue ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/slides> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "slides#2" .
+
 slides:secondBody a owl:DatatypeProperty ;
     rdfs:label "second body"@en ;
     skos:definition "The text of the second column of a two-column slide."@en ;
@@ -222,6 +423,15 @@ slides:secondBody a owl:DatatypeProperty ;
     rdfs:isDefinedBy <https://jeswr.org/ns/slides> ;
     dcterms:created "2026-12-23"^^xsd:date ;
     dcterms:provenance "slides#1" .
+
+slides:shape a owl:DatatypeProperty ;
+    rdfs:label "shape"@en ;
+    skos:definition "The outline an object is drawn with, such as rectangle, ellipse, line or arrow."@en ;
+    rdfs:domain slides:SlideObject ;
+    rdfs:range xsd:string ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/slides> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "slides#2" .
 
 slides:speakerNotes a owl:DatatypeProperty ;
     rdfs:label "speaker notes"@en ;
@@ -232,6 +442,51 @@ slides:speakerNotes a owl:DatatypeProperty ;
     dcterms:created "2026-12-23"^^xsd:date ;
     dcterms:provenance "slides#1" .
 
+slides:stroke a owl:DatatypeProperty ;
+    rdfs:label "stroke"@en ;
+    skos:definition "The colour of the outline: a colour of the theme, or # and six hexadecimal digits."@en ;
+    rdfs:domain slides:SlideObject ;
+    rdfs:range xsd:string ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/slides> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "slides#2" .
+
+slides:strokeWidth a owl:DatatypeProperty ;
+    rdfs:label "stroke width"@en ;
+    skos:definition "How thick the outline is, where a slide is 960 wide."@en ;
+    rdfs:domain slides:SlideObject ;
+    rdfs:range slides:ExtentValue ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/slides> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "slides#2" .
+
+slides:textAlign a owl:DatatypeProperty ;
+    rdfs:label "text alignment"@en ;
+    skos:definition "Where the lines of the object’s text are set: start, center or end."@en ;
+    rdfs:domain slides:SlideObject ;
+    rdfs:range xsd:string ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/slides> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "slides#2" .
+
+slides:textColour a owl:DatatypeProperty ;
+    rdfs:label "text colour"@en ;
+    skos:definition "The colour of the object’s text: a colour of the theme, or # and six hexadecimal digits."@en ;
+    rdfs:domain slides:SlideObject ;
+    rdfs:range xsd:string ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/slides> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "slides#2" .
+
+slides:textSize a owl:DatatypeProperty ;
+    rdfs:label "text size"@en ;
+    skos:definition "The size of the object’s text, where a slide is 960 wide."@en ;
+    rdfs:domain slides:SlideObject ;
+    rdfs:range slides:ExtentValue ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/slides> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "slides#2" .
+
 slides:theme a owl:DatatypeProperty ;
     rdfs:label "theme"@en ;
     skos:definition "The colour scheme a presentation is shown in."@en ;
@@ -240,6 +495,42 @@ slides:theme a owl:DatatypeProperty ;
     rdfs:isDefinedBy <https://jeswr.org/ns/slides> ;
     dcterms:created "2026-12-23"^^xsd:date ;
     dcterms:provenance "slides#1" .
+
+slides:transition a owl:DatatypeProperty ;
+    rdfs:label "transition"@en ;
+    skos:definition "The movement between slides when presenting. Left out, slides change at once."@en ;
+    rdfs:domain sdo:PresentationDigitalDocument ;
+    rdfs:range slides:TransitionValue ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/slides> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "slides-after-020#1" .
+
+slides:width a owl:DatatypeProperty ;
+    rdfs:label "width"@en ;
+    skos:definition "How wide the object is, where a slide is 960 wide."@en ;
+    rdfs:domain slides:SlideObject ;
+    rdfs:range slides:ExtentValue ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/slides> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "slides#2" .
+
+slides:x a owl:DatatypeProperty ;
+    rdfs:label "left edge"@en ;
+    skos:definition "How far the left edge of the object is from the left of the slide, where a slide is 960 wide."@en ;
+    rdfs:domain slides:SlideObject ;
+    rdfs:range slides:OffsetValue ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/slides> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "slides#2" .
+
+slides:y a owl:DatatypeProperty ;
+    rdfs:label "top edge"@en ;
+    skos:definition "How far the top edge of the object is from the top of the slide, where a slide is 960 wide."@en ;
+    rdfs:domain slides:SlideObject ;
+    rdfs:range slides:OffsetValue ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/slides> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "slides#2" .
 
 #################################################################
 ### Annotation properties
@@ -278,6 +569,25 @@ slides:AspectRatioValue a rdfs:Datatype ;
     dcterms:created "2026-12-23"^^xsd:date ;
     dcterms:provenance "slides#1" .
 
+slides:ExtentValue a rdfs:Datatype ;
+    rdfs:label "extent"@en ;
+    skos:definition "A whole number that is not below zero."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:onDatatype xsd:integer ;
+            owl:withRestrictions ( [ xsd:minInclusive 0 ] ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/slides> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "slides#2" .
+
+slides:FontsValue a rdfs:Datatype ;
+    rdfs:label "presentation typefaces"@en ;
+    skos:definition "The pairs of typefaces, for headings and for text, a presentation can use."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:oneOf ( "modern" "editorial" "classic" "plain" "technical" ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/slides> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "slides-after-020#1" .
+
 slides:LayoutValue a rdfs:Datatype ;
     rdfs:label "slide layout"@en ;
     skos:definition "The arrangements a slide can use."@en ;
@@ -286,6 +596,16 @@ slides:LayoutValue a rdfs:Datatype ;
     rdfs:isDefinedBy <https://jeswr.org/ns/slides> ;
     dcterms:created "2026-12-23"^^xsd:date ;
     dcterms:provenance "slides#1" .
+
+slides:OffsetValue a rdfs:Datatype ;
+    rdfs:label "offset"@en ;
+    skos:definition "A whole number, below zero for a place outside the slide."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:onDatatype xsd:integer ;
+            owl:withRestrictions ( [ xsd:minInclusive -1000000 ] ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/slides> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "slides#2" .
 
 slides:PositionRange a rdfs:Datatype ;
     rdfs:label "position in order"@en ;
@@ -301,7 +621,27 @@ slides:ThemeValue a rdfs:Datatype ;
     rdfs:label "presentation theme"@en ;
     skos:definition "The colour schemes a presentation can use."@en ;
     owl:equivalentClass [ a rdfs:Datatype ;
-            owl:oneOf ( "light" "dark" "contrast" "warm" ) ] ;
+            owl:oneOf (
+                    "light"
+                    "dark"
+                    "contrast"
+                    "warm"
+                    "forest"
+                    "ocean"
+                    "berry"
+                    "slate"
+                    "citrus"
+                    "dusk"
+                ) ] ;
     rdfs:isDefinedBy <https://jeswr.org/ns/slides> ;
     dcterms:created "2026-12-23"^^xsd:date ;
     dcterms:provenance "slides#1" .
+
+slides:TransitionValue a rdfs:Datatype ;
+    rdfs:label "movement between slides"@en ;
+    skos:definition "How one slide gives way to the next when presenting."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:oneOf ( "fade" "slide" "rise" ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/slides> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "slides-after-020#1" .

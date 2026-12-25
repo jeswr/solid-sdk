@@ -1152,9 +1152,10 @@ it.each([
     else await actions.removeForever([entry]);
   });
   expect(mocks.toast.error).toHaveBeenCalledWith(warning.message);
-  expect(mocks.toast.success).toHaveBeenCalledWith(
+  // A second argument adds a line for presentations, whose pictures come back private.
+  expect(mocks.toast.success.mock.calls.map(([message]) => message)).toEqual([
     operation === "restore" ? "Restored A.txt" : "Deleted for ever",
-  );
+  ]);
   expect(drive.invalidate).toHaveBeenCalledWith(entry.url);
   await view.unmount();
   restore.mockRestore();

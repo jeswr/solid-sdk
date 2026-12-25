@@ -16,7 +16,7 @@ const mocks = vi.hoisted(() => ({
   session: null as { fetch: typeof fetch; storageUrl: string; webId: string } | null,
   mount: vi.fn<MountEngine>(),
   push: vi.fn(),
-  toast: { error: vi.fn(), success: vi.fn() },
+  toast: { error: vi.fn(), info: vi.fn(), success: vi.fn() },
 }));
 vi.mock("@/lib/session/pod-session", () => ({
   usePodSessionState: () => ({ status: "ready", session: mocks.session }),
@@ -197,10 +197,44 @@ describe("Excel import into an open workbook", () => {
       sheets: { sheet1: { name: "Data", cellData: { 0: { 0: { v: 42, t: 2 } } } } },
     });
     expect(mocks.toast.success).toHaveBeenCalledWith("Imported 1 sheet");
+    expect(mocks.toast.info).not.toHaveBeenCalled();
     engine.importSheets.mockReturnValueOnce({ status: "imported", sheets: 3 });
     await choose("Excel file to import as new sheets", excel());
     await vi.waitFor(() => expect(mocks.toast.success).toHaveBeenCalledWith("Imported 3 sheets"));
     expect(button("File").disabled).toBe(false);
+    await ui.unmount();
+  });
+
+  // Nothing used to say what the file held that isn't in the spreadsheet.
+  it("says what it left out, from the file and from adding it", async () => {
+    const { ui, engine } = await editor();
+    const body = cellsXml('<c r="A1"><v>42</v></c>').replace(
+      "</worksheet>",
+      '<sheetProtection sheet="1"/></worksheet>',
+    );
+    const file = new File([new Uint8Array(fixture({ "xl/worksheets/data.xml": body }))], "a.xlsx");
+    engine.importSheets.mockReturnValueOnce({ status: "imported", sheets: 1, leftOut: ["Charts"] });
+    await choose("Excel file to import as new sheets", file);
+    await vi.waitFor(() => expect(mocks.toast.info).toHaveBeenCalledOnce());
+    const [message, options] = mocks.toast.info.mock.lastCall as [
+      string,
+      { description: ReactNode },
+    ];
+    expect(message).toBe("Some of this Excel file was left out");
+    const list = await mount(h("div", {}, options.description));
+    expect([...document.querySelectorAll("li")].map((item) => item.textContent)).toEqual([
+      "Sheet protection: anyone who can edit can change every cell",
+      "Charts",
+    ]);
+    await list.unmount();
+    await ui.unmount();
+  });
+
+  it("reads a CSV in the encoding Excel saved it in", async () => {
+    const { ui, engine } = await editor();
+    await click(await menuItem("Import CSV"));
+    await choose("CSV file to import", new File([new Uint8Array([0x63, 0xe9])], "a.csv"));
+    expect(engine.importCsv.mock.lastCall?.[0]).toBe("cé");
     await ui.unmount();
   });
 

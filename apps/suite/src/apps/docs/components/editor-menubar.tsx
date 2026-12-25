@@ -298,7 +298,15 @@ export function EditorMenubar(props: EditorMenubarProps) {
     ),
     Insert: (
       <>
-        {commands(["Insert image", "Insert table", "Link", "Horizontal rule", "Checklist"])}
+        {commands([
+          "Insert image",
+          "Insert table",
+          "Link",
+          "Horizontal rule",
+          "Page break",
+          "Table of contents",
+          "Checklist",
+        ])}
         {props.addComment && (
           <>
             <DropdownMenuItem
