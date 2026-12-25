@@ -63,10 +63,11 @@ async function streamed(read: typeof fetch, signal = new AbortController().signa
 
 it("streams only beside a worker, and only in browsers it was tried in", () => {
   expect(canStream()).toBe(true);
-  for (const vendor of ["Apple Computer, Inc.", ""]) {
-    vi.stubGlobal("navigator", { serviceWorker: worker, vendor });
-    expect(canStream()).toBe(false);
-  }
+  // Firefox names no vendor.
+  vi.stubGlobal("navigator", { serviceWorker: worker, vendor: "" });
+  expect(canStream()).toBe(true);
+  vi.stubGlobal("navigator", { serviceWorker: worker, vendor: "Apple Computer, Inc." });
+  expect(canStream()).toBe(false);
   worker.controller = undefined;
   vi.stubGlobal("navigator", { serviceWorker: worker, vendor: "Google Inc." });
   expect(canStream()).toBe(false);

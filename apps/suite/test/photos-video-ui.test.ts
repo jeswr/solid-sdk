@@ -373,6 +373,21 @@ describe("a video that plays while it loads", () => {
     expect(player().src).toContain("/media-part/");
     await view.unmount();
   });
+  it("says that it can be played again once Retry is pressed", async () => {
+    // A slideshow used to leave a video four seconds after it failed, although it played again.
+    const { view: other } = await streaming();
+    await other.unmount();
+    const onUnplayable = vi.fn();
+    const view = await mount(h(VideoPlayer, { photo, onUnplayable }));
+    const player = () => view.host.querySelector("video") as HTMLVideoElement;
+    expect(onUnplayable).toHaveBeenLastCalledWith(false);
+    await act(() => player().dispatchEvent(new window.Event("loadedmetadata")));
+    await fail(player(), 2);
+    expect(onUnplayable).toHaveBeenLastCalledWith(true);
+    await click(getByRole(view.host, "button", { name: "Retry" }));
+    expect(onUnplayable).toHaveBeenLastCalledWith(false);
+    await view.unmount();
+  });
   it("keeps playing part by part when it stopped at two different places", async () => {
     const { player, view } = await streaming();
     for (const place of [500, 100]) {

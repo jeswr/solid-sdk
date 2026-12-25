@@ -27,9 +27,9 @@ interface Part {
   readonly body: ArrayBuffer;
 }
 
-/** Whether a worker is there to ask. The players of Safari and Firefox haven't been tried with one. */
+/** Whether a worker is there to ask. Safari's player hasn't been tried with one on a phone. */
 export function canStream(): boolean {
-  return Boolean(navigator.serviceWorker?.controller) && navigator.vendor === "Google Inc.";
+  return Boolean(navigator.serviceWorker?.controller) && !/^Apple/.test(navigator.vendor);
 }
 
 /** A part of a video, or nothing when the server didn't answer with exactly that. */

@@ -19,8 +19,8 @@ export function VideoPlayer({
   photo: LibraryPhoto;
   autoPlay?: boolean;
   onEnded?: () => void;
-  /** It can't be shown, or not without asking. */
-  onUnplayable?: () => void;
+  /** Whether it can't be shown, or not without asking. */
+  onUnplayable?: (unplayable: boolean) => void;
 }) {
   const media = useVideoUrl(photo.contentUrl);
   const source = useMediaSource();
@@ -60,7 +60,7 @@ export function VideoPlayer({
   const report = useRef(onUnplayable);
   report.current = onUnplayable;
   useEffect(() => {
-    if (unplayable) report.current?.();
+    report.current?.(unplayable);
   }, [unplayable]);
   return (
     <div className="pho-viewer">

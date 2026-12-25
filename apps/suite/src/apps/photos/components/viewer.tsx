@@ -216,7 +216,7 @@ export function Viewer({
                   photo={item}
                   autoPlay={playing}
                   {...(playing ? { onEnded: advance } : {})}
-                  onUnplayable={() => setReady(item.ref)}
+                  onUnplayable={(unplayable) => setReady(unplayable ? item.ref : undefined)}
                 />
               ) : (
                 <PhotoSlide
