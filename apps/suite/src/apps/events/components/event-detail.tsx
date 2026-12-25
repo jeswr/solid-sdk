@@ -66,7 +66,7 @@ import { dateLocale } from "@/lib/dates";
 import { calendarEntry } from "../lib/calendar";
 import { count, moment, nameList } from "../lib/format";
 import { guestListText } from "../lib/guest-list-text";
-import { planChange, planOf } from "../lib/invitations";
+import { dateOn, planChange, planOf } from "../lib/invitations";
 import { changeEmail, guestPage, invitationEmail, noteEmail } from "../lib/links";
 import { goingOn, replyOverview } from "../lib/overview";
 import { EventDeletionError, explain } from "../state/controller";
@@ -212,15 +212,7 @@ export function OrganiserDetail({
     return { first, coming: coming.length ? coming : [first] };
   }, [event, opened]);
   // A day picked before the event moved to others may be none of its dates any more.
-  const chosen = useMemo(
-    () =>
-      day === undefined
-        ? undefined
-        : eventDates(event, { most: Number.POSITIVE_INFINITY, skipped: true }).find(
-            (date) => date.day === day,
-          ),
-    [event, day],
-  );
+  const chosen = useMemo(() => (day ? dateOn(event, day) : undefined), [event, day]);
   const picked = dates && (chosen ?? dates.first);
   const shownEvent = picked ? onDate(event, picked) : event;
   const shownReplies = picked

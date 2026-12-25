@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 /** A guest and an event that repeats: picking a date, answering for it, and hearing of changes. */
 import {
   dayDate,
@@ -115,6 +116,17 @@ it("finds the date on a day, and the one to show first", () => {
   expect(dateOn(event, "nonsense")).toBeUndefined();
   expect(currentDay(event, now)).toBe("2027-01-14");
   expect(currentDay(event, new Date("2028-01-01"))).toBe("2027-02-11");
+  // The host and the guest still see the same called-off date if none went ahead.
+  expect(
+    currentDay(
+      {
+        ...event,
+        repeats: "FREQ=WEEKLY;COUNT=2",
+        skippedDates: [dayDate("2027-01-07"), dayDate("2027-01-14")],
+      },
+      now,
+    ),
+  ).toBe("2027-01-14");
   expect(currentDay({ startDate: event.startDate }, now)).toBeUndefined();
   // By the event's own clock: it is already Friday there.
   const far = { startDate: event.startDate, repeats: "FREQ=DAILY", timeZone: "Pacific/Auckland" };

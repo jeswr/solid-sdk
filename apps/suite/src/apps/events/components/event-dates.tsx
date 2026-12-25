@@ -1,30 +1,16 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 "use client";
-import {
-  type EventDate,
-  eventDates,
-  type Invitation,
-  nextDate,
-  repeatOf,
-} from "@jeswr/solid-events";
+import { type EventDate, eventDates, type Invitation, repeatOf } from "@jeswr/solid-events";
 import { Button } from "@jeswr/suite-ui";
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { moment } from "../lib/format";
+import { dateOn } from "../lib/invitations";
+
+export { firstDate } from "../lib/invitations";
 
 /** How many more dates each press of "More dates" shows. */
 const PAGE = 8;
-
-/** Which date of an event that repeats to show first: the one that is on or comes next, or the
- * last when all are over. Undefined for an event that doesn't repeat. */
-export function firstDate(event: Invitation, now = new Date()): EventDate | undefined {
-  if (!repeatOf(event)) return undefined;
-  const all = { most: Number.POSITIVE_INFINITY };
-  return (
-    nextDate(event, now) ??
-    eventDates(event, all).at(-1) ??
-    eventDates(event, { ...all, skipped: true }).at(-1)
-  );
-}
 
 /**
  * The coming dates of an event that repeats, one of which is picked. Those called off are among
@@ -62,9 +48,7 @@ export function EventDates({
     const dates = coming.slice(0, shown);
     // One that is over, or further on than those shown, can still be the one picked.
     if (day && !dates.some((date) => date.day === day)) {
-      const picked = eventDates(event, { most: Number.POSITIVE_INFINITY, skipped: true }).find(
-        (date) => date.day === day,
-      );
+      const picked = dateOn(event, day);
       if (picked) dates.push(picked);
       dates.sort((a, b) => +a.start - +b.start);
     }

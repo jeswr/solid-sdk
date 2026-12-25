@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 /**
  * Invitations that other people sent. They come from the inbox, where anyone may post, so all an
  * offer says (its sender, its text) is a claim: it gives an address to open and nothing else. The
@@ -8,7 +9,6 @@
 import { isWithinPodScope } from "@jeswr/guarded-fetch";
 import type { InboxNotification } from "@jeswr/pod-access/notify";
 import {
-  currentDate,
   dayDate,
   dayKey,
   EVENT_STATUS,
@@ -16,6 +16,8 @@ import {
   eventDates,
   eventDocumentUrl,
   type Invitation,
+  lastDate,
+  nextDate,
   onDate,
   RSVP_RESPONSE,
   type RsvpData,
@@ -141,14 +143,17 @@ export function dateOn(
     ? { ...found, end: new Date(+found.start + +endDate - +times.startDate) }
     : found;
 }
-/** The day of the date that is on or comes next, or of the last when all are over; undefined for
- * an event that doesn't repeat. */
+/** The date a host or guest sees first. If all were called off, show the last one crossed out. */
+export function firstDate(
+  event: Parameters<typeof eventDates>[0],
+  now = new Date(),
+): EventDate | undefined {
+  if (!repeatOf(event)) return undefined;
+  return nextDate(event, now) ?? lastDate(event) ?? lastDate(event, { skipped: true });
+}
+/** Its day according to the event's clock. */
 export function currentDay(event: Times, now = new Date()): string | undefined {
-  const times = timesOf(event);
-  if (!repeatOf(times)) return undefined;
-  const { startDate: from } = currentDate(times, now);
-  const { endDate: _end, ...starts } = times;
-  return eventDates(starts, { from, most: 1, skipped: true })[0]?.day;
+  return firstDate(timesOf(event), now)?.day;
 }
 /** The event as if it were on that date alone. */
 export function onlyOn(event: Invitation, date: EventDate): Invitation {

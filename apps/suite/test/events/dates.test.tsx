@@ -21,10 +21,10 @@ import { goingOn } from "../../src/apps/events/lib/overview";
 import { setDateLocale } from "../../src/lib/dates";
 import { act, click, deferred, h, mount } from "../drive-ui-dom";
 
-vi.mock("@jeswr/solid-events", async (original) => ({
-  ...(await original<typeof import("@jeswr/solid-events")>()),
-  readReplies: vi.fn(),
-}));
+vi.mock("@jeswr/solid-events", async (original) => {
+  const model = await original<typeof import("@jeswr/solid-events")>();
+  return { ...model, eventDates: vi.fn(model.eventDates), readReplies: vi.fn() };
+});
 const notices = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn() }));
 // Portals and pointer menus are suite-ui's own; these tests need what they contain.
 vi.mock("@jeswr/suite-ui", async (original) => {
@@ -164,6 +164,7 @@ it("has ended only when all its dates are over", () => {
   expect(statusOf(off, new Date("2027-01-04T12:00:00Z"))).toBe("Ended");
 });
 it("knows which date to show first", () => {
+  vi.mocked(eventDates).mockClear();
   expect(firstDate(event)?.day).toBe("2027-01-07");
   expect(firstDate({ ...event, skippedDates: [dayDate("2027-01-07")] })?.day).toBe("2027-01-14");
   const twice = { ...event, repeats: "FREQ=WEEKLY;COUNT=2" };
@@ -172,6 +173,9 @@ it("knows which date to show first", () => {
   expect(firstDate(none)?.day).toBe("2027-01-07");
   const { repeats: _, timeZone: __, ...once } = event;
   expect(firstDate(once)).toBeUndefined();
+  expect(vi.mocked(eventDates).mock.calls.some(([, options]) => options?.most === Infinity)).toBe(
+    false,
+  );
 });
 it("counts who comes to the date on a card", async () => {
   const card = async (now: string) => {
@@ -286,6 +290,7 @@ const opened = async (about?: Invitation) => {
 const going = (host: ParentNode) => host.querySelector(".ev-tally dd")?.textContent;
 
 it("shows the host the replies for the date picked, and copies that date's guest list", async () => {
+  vi.mocked(eventDates).mockClear();
   organise();
   const writeText = vi.fn().mockResolvedValue(undefined);
   vi.stubGlobal("navigator", { clipboard: { writeText } });
@@ -309,6 +314,9 @@ it("shows the host the replies for the date picked, and copies that date's guest
   expect(text).toContain("Can't go (1)\n- Cleo");
   await vi.waitFor(() =>
     expect(notices.success).toHaveBeenCalledWith("Guest list for Thursday 14 January copied"),
+  );
+  expect(vi.mocked(eventDates).mock.calls.some(([, options]) => options?.most === Infinity)).toBe(
+    false,
   );
 });
 it("describes dates, a move and a place change separately in the host's question", async () => {
