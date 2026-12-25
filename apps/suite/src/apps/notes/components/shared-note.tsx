@@ -117,6 +117,12 @@ function SharedNoteView({ reference, podRoot, account }: SharedNoteProps) {
   const shown =
     state && state.grant === grant && !("error" in state.result) ? state.result : undefined;
   const editing = !!account && !!grant && !!shown && !shown.note.readOnly;
+  /** What a look found, unless the reader has opened the note another way meanwhile. */
+  const settle = useCallback(
+    (result: NonNullable<typeof state>["result"]) =>
+      setState((current) => (current?.grant === grant ? { grant, result } : current)),
+    [grant],
+  );
   /** The note can't be read any more; asking again starts from the link. */
   const lose = useCallback(
     (why: NoteGone) => {
@@ -125,9 +131,9 @@ function SharedNoteView({ reference, podRoot, account }: SharedNoteProps) {
         why === "missing"
           ? new NoteLinkError("Its owner moved or deleted this note.")
           : new PrivateNoteError(grant ? "denied" : "private");
-      setState({ grant, result: { error } });
+      settle({ error });
     },
-    [grant],
+    [grant, settle],
   );
   // A note opened to read follows its writers too. An editor looks for itself.
   useLiveNote({
@@ -146,7 +152,7 @@ function SharedNoteView({ reference, podRoot, account }: SharedNoteProps) {
       if (at.etag !== null && at.etag === note.etag && !mayWrite) return false;
       const result = await readSharedNote(reference, podRoot, undefined, grant?.fetch);
       if (result.note.etag === note.etag && !mayWrite) return false;
-      setState((current) => (current?.grant === grant ? { grant, result } : current));
+      settle(result);
       return true;
     },
   });

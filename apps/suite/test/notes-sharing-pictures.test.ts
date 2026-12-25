@@ -134,7 +134,8 @@ it("leaves a picture with the people who also have it from another note", async 
   const one = await at.write("One", src);
   const two = await at.write("Two", src);
   const mine = await at.write("Not shared", src);
-  const notes = [one, two, mine, await at.write("No picture")];
+  const plain = await at.write("No picture");
+  const notes: PicturedNote[] = [one, two, mine, { url: plain.url, body: plain.body }];
   for (const who of [BOB, CAROL]) await at.share(one, who);
   await at.share(two, BOB);
   const adapter = await at.take(one, BOB, notes);
@@ -202,7 +203,11 @@ it("counts the pictures some people can't see yet", async () => {
   await at.share(note, BOB);
   const saved = await at.add(note, src);
   const adapter = new NoteSharingAdapter(
-    { url: saved.url, body: saved.body, revisions: [{ body: `<img src="${await at.picture()}">` }] },
+    {
+      url: saved.url,
+      body: saved.body,
+      revisions: [{ body: `<img src="${await at.picture()}">` }],
+    },
     at.session,
   );
   expect(adapter.unseenBy(await adapter.load(note.url, signal))).toBe(1);

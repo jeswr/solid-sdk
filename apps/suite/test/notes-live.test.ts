@@ -38,7 +38,11 @@ it("asks only the server that holds the note for its notices, never the reader's
   await expect(guarded("https://elsewhere.example/")).rejects.toThrow("the server that holds");
   await expect(guarded(`${HOME}inbox/`)).rejects.toThrow("the server that holds");
   // Both people keep their pod on one server.
-  const near = noticesFetch("https://pods.example/bob/notes/a.ttl", "https://pods.example/me/", http);
+  const near = noticesFetch(
+    "https://pods.example/bob/notes/a.ttl",
+    "https://pods.example/me/",
+    http,
+  );
   await expect(near("https://pods.example/me/inbox/")).rejects.toThrow("your own storage");
   await near("https://pods.example/.notifications/");
   const own = noticesFetch("https://pods.example/me/notes/a.ttl", "https://pods.example/me/", http);
@@ -50,10 +54,9 @@ it("asks only the server that holds the note for its notices, never the reader's
 function listening() {
   const http = vi.fn(async (input: unknown) =>
     String(input).endsWith("/.well-known/solid")
-      ? new Response(
-          `<https://bob.example/> a <http://www.w3.org/ns/pim/space#Storage>.`,
-          { headers: { "content-type": "text/turtle" } },
-        )
+      ? new Response(`<https://bob.example/> a <http://www.w3.org/ns/pim/space#Storage>.`, {
+          headers: { "content-type": "text/turtle" },
+        })
       : new Response(null, {
           headers: {
             link: [

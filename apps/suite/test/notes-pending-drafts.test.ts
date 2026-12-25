@@ -302,3 +302,16 @@ it("discards one draft and what it was recovered from, and leaves the others", (
   expect(saved).toHaveBeenCalledExactlyOnceWith(note.url);
   expect(persist).toHaveBeenLastCalledWith([{ ...entry, note: other }]);
 });
+
+it("keeps theirs in the history where the two texts can't be compared, or mine was a restore", () => {
+  const theirs = { ...note, body: "<table><tr><td>Theirs</td></tr></table>", etag: '"v2"' };
+  const restore = { ...draft, preserveCurrent: true };
+  const { pending } = fixture([{ note, draft: restore, status: "conflict" }]);
+  pending.resolve(theirs, true);
+  expect(pending.get(note.url)?.draft).toEqual(restore);
+  vi.stubGlobal("window", {});
+  const inBrowser = fixture([{ note, draft: restore, status: "conflict" }]).pending;
+  inBrowser.resolve(theirs, true);
+  vi.unstubAllGlobals();
+  expect(inBrowser.get(note.url)?.draft).toEqual(restore);
+});
