@@ -12,27 +12,23 @@ import { type PrincipalModes, readAccessModes, setGrants } from "@jeswr/pod-acce
 import { createMemoryCache } from "@jeswr/storage-capabilities/cache";
 import { createPodClient } from "@jeswr/storage-client";
 import { NS } from "@jeswr/suite-vocab";
-import type { DatasetCore } from "@rdfjs/types";
 import { DataFactory } from "n3";
 import { type FieldSpec, normaliseField } from "@/apps/home/lib/forms/field-types";
 import { saveFormEdits } from "@/apps/home/lib/forms/write";
-import { subjectOf } from "@/apps/home/lib/model/rdf";
+import { readResource, subjectOf } from "@/apps/home/lib/model/rdf";
 import { containerExists } from "@/lib/existing-container";
+import { serverConfirmsStorage } from "@/lib/session/server-storage";
 import type { PodSession } from "@/lib/session/types";
+import { strongETag } from "@/lib/strong-etag";
 import { refusalMessage, wacView } from "@/lib/wac-view";
 import { canHaveInbox, inboxChanged } from "./inbox-change";
+import { storageField as STORAGE } from "./profile-storage";
 
 const LDP_CONTAINS = "http://www.w3.org/ns/ldp#contains";
 const CONTAINER = '<http://www.w3.org/ns/ldp#BasicContainer>; rel="type"';
 const FIELD: FieldSpec = normaliseField({
   label: "Inbox",
   predicate: `${NS.LDP}inbox`,
-  kind: "url",
-  mode: "iri",
-});
-const STORAGE: FieldSpec = normaliseField({
-  label: "Storage",
-  predicate: `${NS.PIM}storage`,
   kind: "url",
   mode: "iri",
 });
@@ -57,15 +53,12 @@ export class InboxSetupError extends Error {
 }
 
 async function profileOf(session: PodSession, purpose: Purpose = "notices") {
+  if (!canHaveInbox(session)) throw new InboxSetupError("profile");
   const url = session.webId.split("#")[0] as string;
   const fetch = refuseRedirects(session.fetch);
-  const response = await fetch(url, { headers: { accept: "text/turtle" }, cache: "no-store" });
-  if (!response.ok) throw new Error(`Profile answered ${response.status}`);
-  const dataset: DatasetCore = await parseRdf(
-    await response.text(),
-    response.headers.get("content-type"),
-    { baseIRI: url },
-  );
+  const fresh = () =>
+    readResource((input, init) => fetch(input, { ...init, cache: "no-store" }), url);
+  const { dataset, etag } = await fresh();
   const person = subjectOf(dataset, session.webId);
   const named = person.iris(FIELD.predicate);
   if (named.length !== person.objects(FIELD.predicate).length) throw new InboxSetupError("other");
@@ -81,15 +74,22 @@ async function profileOf(session: PodSession, purpose: Purpose = "notices") {
     named,
     needsStorage,
     async name(value: string, field = FIELD) {
+      if (!strongETag(etag)) throw new InboxSetupError("profile");
       const saved = await saveFormEdits(
         url,
         dataset,
         session.webId,
         [field],
         { [field.id]: value },
-        { etag: response.headers.get("etag"), fetchImpl: fetch },
+        { etag, fetchImpl: fetch },
       );
       if (!saved.ok) throw new InboxSetupError(saved.reason === "forbidden" ? "profile" : "failed");
+      const after = subjectOf((await fresh()).dataset, session.webId);
+      if (
+        after.objects(field.predicate).length !== (value ? 1 : 0) ||
+        (value && after.iris(field.predicate)[0] !== value)
+      )
+        throw new InboxSetupError("failed");
     },
   };
 }
@@ -238,10 +238,11 @@ export async function inboxState(
 
 /** Make the inbox and name it in the profile. Call only when its owner asked for it. */
 export async function setUpInbox(session: PodSession, purpose: Purpose = "notices"): Promise<void> {
-  if (!canHaveInbox(session)) throw new InboxSetupError("profile");
   try {
     const profile = await profileOf(session, purpose);
     const url = inboxOf(session, profile.named);
+    if (profile.needsStorage && !(await serverConfirmsStorage(session.storageUrl, session.fetch)))
+      throw new InboxSetupError("profile");
     const made = await refuseRedirects(session.fetch)(url, {
       method: "PUT",
       headers: { "content-type": "text/turtle", "if-none-match": "*", link: CONTAINER },

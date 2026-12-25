@@ -3,7 +3,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import { type DatasetCore, parseRdf } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope, createPodScopedFetch, normalizePodBase } from "@jeswr/guarded-fetch";
-import { parseLinkHeaders } from "@jeswr/storage-capabilities";
 import { NS } from "@jeswr/suite-vocab";
 import {
   DatasetWrapper,
@@ -22,6 +21,7 @@ import { Agent } from "@solid/object";
 import { DataFactory } from "n3";
 
 import type { PodSession } from "../../../lib/session/pod-session";
+import { serverConfirmsStorage } from "../../../lib/session/server-storage";
 import { readRdfDocument } from "./rdf";
 
 export const AGENT = "https://jeswr.org/ns/agent#";
@@ -164,18 +164,10 @@ export async function discoverWorkspace(
       TermAs.term,
       TermFrom.itself,
     );
-    if (webId !== `${storage}profile/card#me` || stated.size)
-      throw new Error("Choose a storage for your agent");
-    const head = await createPodScopedFetch(storage, { fetch: io, maxRedirects: 0 })(storage, {
-      method: "HEAD",
-      cache: "no-store",
-    });
     if (
-      !head.ok ||
-      !parseLinkHeaders(head.headers.get("link"), storage, { onOverflow: "throw" }).some(
-        ({ context, rel, target }) =>
-          context === storage && rel.includes("type") && target === `${NS.PIM}Storage`,
-      )
+      webId !== `${storage}profile/card#me` ||
+      stated.size ||
+      !(await serverConfirmsStorage(storage, io))
     )
       throw new Error("Choose a storage for your agent");
   }

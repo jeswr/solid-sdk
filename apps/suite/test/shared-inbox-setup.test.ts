@@ -183,6 +183,85 @@ it.each([
   }
 });
 
+it.each([
+  "WAC",
+  "ACP",
+])("never uses an ambiguous version to list the inbox or storage (%s)", async (system) => {
+  for (const etag of ["*", '"old", "new"', 'W/"old"']) {
+    const world = await person();
+    vi.stubGlobal("fetch", world.stranger);
+    const send = system === "ACP" ? overAcp(world.session.fetch) : world.session.fetch;
+    const writes: string[] = [];
+    const session = {
+      ...world.session,
+      fetch: async (input, init) => {
+        if (String(input) === PROFILE && init?.method === "PUT") writes.push(PROFILE);
+        const response = await send(input, init);
+        if (String(input) === PROFILE) response.headers.set("etag", etag);
+        return response;
+      },
+      publicFetch: system === "ACP" ? overAcp(world.stranger) : world.stranger,
+    } as PodSession;
+    await expect(setUpInbox(session, "requests")).rejects.toBeInstanceOf(InboxSetupError);
+    expect(writes).toEqual([]);
+    expect((await notice(world.stranger)).ok).toBe(false);
+  }
+});
+
+it.each([
+  "WAC",
+  "ACP",
+])("closes a new inbox if the profile write didn't stick (%s)", async (system) => {
+  for (const missing of [1, 2]) {
+    const world = await person();
+    vi.stubGlobal("fetch", world.stranger);
+    let writes = 0;
+    const send = system === "ACP" ? overAcp(world.session.fetch) : world.session.fetch;
+    const session = {
+      ...world.session,
+      fetch: async (input, init) => {
+        if (String(input) === PROFILE && init?.method === "PUT" && ++writes === missing)
+          return new Response(null, { status: 205 });
+        return send(input, init);
+      },
+      publicFetch: system === "ACP" ? overAcp(world.stranger) : world.stranger,
+    } as PodSession;
+    await expect(setUpInbox(session, "requests")).rejects.toBeInstanceOf(InboxSetupError);
+    expect((await named(world)).inbox).toEqual([]);
+    expect((await notice(world.stranger)).ok).toBe(false);
+    expect(await profileStorage(world)).toEqual([]);
+  }
+});
+
+it.each([
+  "WAC",
+  "ACP",
+])("won't name storage that the server didn't confirm (%s)", async (system) => {
+  const world = await person();
+  vi.stubGlobal("fetch", world.stranger);
+  const send = system === "ACP" ? overAcp(world.session.fetch) : world.session.fetch;
+  const session = {
+    ...world.session,
+    fetch: async (input, init) => {
+      const response = await send(input, init);
+      if (String(input) === ROOT && init?.method === "HEAD") {
+        response.headers.set(
+          "link",
+          (response.headers.get("link") ?? "").replace(
+            NS.PIM + "Storage",
+            NS.LDP + "BasicContainer",
+          ),
+        );
+      }
+      return response;
+    },
+    publicFetch: system === "ACP" ? overAcp(world.stranger) : world.stranger,
+  } as PodSession;
+  await expect(setUpInbox(session, "requests")).rejects.toBeInstanceOf(InboxSetupError);
+  expect(await profileStorage(world)).toEqual([]);
+  expect((await notice(world.stranger)).ok).toBe(false);
+});
+
 it("does not replace an address that points to another storage", async () => {
   const world = await person();
   const other = "https://other.example/pod/";
@@ -268,6 +347,15 @@ it("needs a profile in the account's own storage", async () => {
   const elsewhere = { ...session, webId: "https://id.example/alice#me" } as PodSession;
   expect(canHaveInbox(elsewhere)).toBe(false);
   await expect(setUpInbox(elsewhere)).rejects.toMatchObject({ problem: "profile" });
+  const fetch = vi.fn<typeof globalThis.fetch>();
+  for (const path of ["../bob/", "%2e%2e/bob/", "sibling%2f"]) {
+    const escaped = { ...session, fetch, webId: `${ROOT}${path}profile/card#me` };
+    expect(canHaveInbox(escaped)).toBe(false);
+    await expect(setUpInbox(escaped, "requests")).rejects.toMatchObject({ problem: "profile" });
+    await expect(inboxState(escaped, "requests")).rejects.toMatchObject({ problem: "profile" });
+    await expect(turnOffInbox(escaped)).rejects.toMatchObject({ problem: "profile" });
+  }
+  expect(fetch).not.toHaveBeenCalled();
 });
 
 it.each([
