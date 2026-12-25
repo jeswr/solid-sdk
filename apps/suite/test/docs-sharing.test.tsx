@@ -332,6 +332,12 @@ it.each([
   vi.mocked(loadSharing).mockRejectedValue(error);
   render(<Harness title="" />);
   await enabled();
+  const label = document.querySelector(".docs-shared-with");
+  expect(label?.textContent).toContain("Unknown");
+  expect(label?.getAttribute("data-shared")).toBe("unknown");
+  expect(await screen.findByRole("button", { name: "Share", description: "Sharing Unknown" })).toBe(
+    header(),
+  );
   // A detached invoking element must not break close-focus restoration.
   vi.spyOn(document, "activeElement", "get").mockReturnValue(null);
   act(() => sharing.open());

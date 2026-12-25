@@ -4,13 +4,13 @@
 
 import { isRoleError } from "@jeswr/pod-access/roles";
 import { Button } from "@jeswr/suite-ui";
-import { Share2, Users } from "lucide-react";
+import { CircleHelp, Share2, Users } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import type { SharingSession } from "../../drive/lib/sharing/adapter";
 import { Hint } from "../components/common";
 import { ShareDocument } from "../components/share-document";
 import { checkDocumentSharing } from "../lib/sharing/document-sharing";
-import { sharedWith } from "./use-shared-label";
+import { SHARED_UNKNOWN, sharedWith } from "./use-shared-label";
 
 const OWNER_REASON = "Only the owner can change sharing.";
 
@@ -65,7 +65,7 @@ export function useDocumentSharing(
               snapshot.canManage ? undefined : (snapshot.readOnly ?? OWNER_REASON),
               snapshot.shared,
             ),
-          (error: unknown) => resolved(permissionFailureReason(error)),
+          (error: unknown) => resolved(permissionFailureReason(error), SHARED_UNKNOWN),
         );
       check();
     }
@@ -87,10 +87,10 @@ export function useDocumentSharing(
     origin.current = document.activeElement as HTMLElement | null;
     setShown(true);
   };
-  const shared =
-    access?.session === session && access.resource === resource
-      ? sharedWith(access.shared)
-      : undefined;
+  const checked =
+    access?.session === session && access.resource === resource ? access.shared : undefined;
+  const unknown = checked === SHARED_UNKNOWN;
+  const shared = unknown ? SHARED_UNKNOWN : sharedWith(checked);
   const reasonId = useId();
   const sharedId = useId();
   const button = (
@@ -114,9 +114,18 @@ export function useDocumentSharing(
     button: (
       <>
         {shared && (
-          <span id={sharedId} className="docs-shared-with" data-shared title={`Shared: ${shared}`}>
-            <Users size={14} aria-hidden="true" />
-            <span className="su-sr-only">Shared:</span> {shared}
+          <span
+            id={sharedId}
+            className="docs-shared-with"
+            data-shared={unknown ? "unknown" : true}
+            title={unknown ? "Sharing unknown" : `Shared: ${shared}`}
+          >
+            {unknown ? (
+              <CircleHelp size={14} aria-hidden="true" />
+            ) : (
+              <Users size={14} aria-hidden="true" />
+            )}
+            <span className="su-sr-only">{unknown ? "Sharing" : "Shared:"}</span> {shared}
           </span>
         )}
         <Hint text={disabledReason}>{button}</Hint>
