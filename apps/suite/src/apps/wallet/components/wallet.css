@@ -439,6 +439,14 @@
   color: var(--destructive);
   margin-left: auto;
 }
+.wallet-archive-choice {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-2);
+}
+.wallet-archive-choice > p {
+  margin: 0;
+}
 .wallet-reminder {
   flex-basis: 100%;
   order: 1;

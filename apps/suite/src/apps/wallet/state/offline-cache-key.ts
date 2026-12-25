@@ -5,6 +5,11 @@ export const WALLET_CACHE_PREFIX = "suite.wallet.cache.v1.";
 export const walletCacheKey = (webId: string, storageUrl: string) =>
   `${WALLET_CACHE_PREFIX}${webId}\u0000${storageUrl}`;
 
+/** A view setting, separate from keeping a readable copy of the cards. */
+export const WALLET_ARCHIVE_PREFIX = "suite.wallet.archive.v1.";
+export const walletArchiveKey = (webId: string, storageUrl: string) =>
+  `${WALLET_ARCHIVE_PREFIX}${webId}\u0000${storageUrl}`;
+
 export const WALLET_FILES_PREFIX = "suite.wallet.files.v1:";
 export const walletFilesDatabase = (key: string) =>
   WALLET_FILES_PREFIX + JSON.stringify(key.slice(WALLET_CACHE_PREFIX.length).split("\u0000"));

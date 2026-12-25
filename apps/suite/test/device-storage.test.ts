@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // @vitest-environment jsdom
 import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -9,7 +10,7 @@ import { contactsCacheKey } from "../src/apps/contacts/state/offline-cache";
 import { readTodayCopy, saveTodayCopy } from "../src/apps/home/state/today-copy";
 import { HOME_TODAY_PREFIX } from "../src/apps/home/state/today-copy-key";
 import { CACHE_PREFIX as TASKS_CACHE_PREFIX } from "../src/apps/tasks/state/offline-cache-key";
-import { walletCacheKey } from "../src/apps/wallet/state/offline-cache-key";
+import { walletArchiveKey, walletCacheKey } from "../src/apps/wallet/state/offline-cache-key";
 import {
   DEVICE_DATABASES,
   discardCopies,
@@ -224,6 +225,15 @@ describe("purging and counting", () => {
     localStorage.setItem(`suite.recentSearches.v1.${alice.id}`, "[]");
     purgeDeviceKeys(alice, [{ webId: alice.webId, storageUrl: alice.storageUrl }]);
     expect(Object.keys(localStorage)).toEqual([`suite.notes.labels.${alice.webId}`]);
+  });
+
+  it("clears the Wallet archive only for the signed-out account and storage", () => {
+    const now = walletArchiveKey(alice.webId, alice.storageUrl);
+    const other = walletArchiveKey(alice.webId, "https://other.example/");
+    const theirs = walletArchiveKey(bob.webId, alice.storageUrl);
+    for (const id of [now, other, theirs]) localStorage.setItem(id, "[]");
+    purgeDeviceKeys(alice, [{ webId: alice.webId, storageUrl: "https://other.example/" }]);
+    expect(Object.keys(localStorage).sort()).toEqual([other, theirs].sort());
   });
 
   // One person's two storages: signing out of one used to leave its cards for the other's sake.

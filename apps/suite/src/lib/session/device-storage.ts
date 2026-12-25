@@ -31,7 +31,11 @@ import {
   CACHE_PREFIX as TASKS_CACHE_PREFIX,
 } from "@/apps/tasks/state/offline-cache-key";
 import { SAVED_TRIPS_PREFIX } from "@/apps/trips/lib/data/saved";
-import { removeWalletCopy, WALLET_CACHE_PREFIX } from "@/apps/wallet/state/offline-cache-key";
+import {
+  removeWalletCopy,
+  WALLET_ARCHIVE_PREFIX,
+  WALLET_CACHE_PREFIX,
+} from "@/apps/wallet/state/offline-cache-key";
 import { AGREEMENTS_PREFIX, forgetAgreements } from "@/lib/other-pods/agreements";
 import type { SuiteAccount } from "@/shell/session/types";
 
@@ -219,6 +223,12 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
     atSignOut: "delete",
     copy: "offline",
     remove: removeWalletCopy,
+  },
+  {
+    prefix: WALLET_ARCHIVE_PREFIX,
+    owns: byWebId,
+    shared: "storage",
+    atSignOut: "delete",
   },
   {
     prefix: HOME_TODAY_PREFIX,

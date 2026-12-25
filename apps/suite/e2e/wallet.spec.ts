@@ -1271,3 +1271,49 @@ test("keeps a draft when switching to a credential, pasting text and going back"
   await prompt.getByRole("button", { name: "Discard", exact: true }).press("Enter");
   await expect(credential).toBeVisible();
 });
+
+test("archives a membership on this device and returns it to Wallet offline", async ({
+  page,
+  context,
+}) => {
+  const card = page.getByRole("button", { name: "Willow gym", exact: true });
+  const detail = page.getByRole("dialog", { name: "Willow gym", exact: true });
+  const archive = page.locator(".wallet-archive");
+  const summary = archive.locator("summary");
+  await card.press("Enter");
+  const move = detail.getByRole("button", { name: "Archive on this device" });
+  await expect(move).toHaveAccessibleDescription(/expiry alerts.*sign out/i);
+  await move.press("Enter");
+  await expect(detail.getByRole("button", { name: "Return to Wallet" })).toBeVisible();
+  await expect(detail).toContainText("In Archive on this device");
+  await axe(page);
+  await page.keyboard.press("Escape");
+  await expect(summary).toBeFocused();
+  await expect(summary).toHaveText("Archive (1)");
+  await expect(card).toBeHidden();
+  await page.reload();
+  await expect(summary).toBeVisible();
+  await expect(card).toBeHidden();
+  await page.goto("/wallet?q=Willow");
+  await expect(archive.getByRole("button", { name: "Willow gym", exact: true })).toBeVisible();
+  await page.goto("/wallet");
+  await expect(summary).toBeVisible();
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.ready;
+  });
+  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+  await context.setOffline(true);
+  await page.reload();
+  await expect(summary).toBeVisible();
+  await summary.press("Enter");
+  await card.press("Enter");
+  await detail.getByRole("button", { name: "Return to Wallet" }).press("Enter");
+  await expect(move).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(card).toBeFocused();
+  await expect(summary).toHaveCount(0);
+  await context.setOffline(false);
+  await page.reload();
+  await expect(card).toBeVisible();
+  await expect(summary).toHaveCount(0);
+});

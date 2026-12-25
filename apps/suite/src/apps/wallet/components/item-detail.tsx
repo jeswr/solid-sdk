@@ -13,6 +13,8 @@ import {
 } from "@jeswr/suite-ui";
 import { OnlineGate } from "@jeswr/suite-ui/sync";
 import {
+  Archive,
+  ArchiveRestore,
   Copy,
   Eye,
   EyeOff,
@@ -22,7 +24,7 @@ import {
   Trash2,
   TriangleAlert,
 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { AddToCalendar } from "@/apps/calendar/components/add-to-calendar";
 import { ticketEntry } from "../lib/calendar-entry";
 import { type CodedItem, showsCode } from "../lib/card-code";
@@ -49,6 +51,7 @@ export function ItemDetail({
   renew,
   remove,
   show,
+  archive,
   onChecked,
   focusCard,
   cameFrom,
@@ -60,6 +63,7 @@ export function ItemDetail({
   renew: () => void;
   remove: () => void;
   show: () => void;
+  archive?: { archived: boolean; change: (next: boolean) => boolean };
   onChecked: (state: CredentialCheck["state"]) => void;
   focusCard: () => void;
   /** Back from the form this opened ("edit" or "renew"): the keyboard carries on from its button. */
@@ -75,6 +79,8 @@ export function ItemDetail({
   const editButton = useRef<HTMLButtonElement>(null);
   const renewButton = useRef<HTMLButtonElement>(null);
   const [visible, setVisible] = useState(!type.secret);
+  const hint = useId();
+  const [archiveError, setArchiveError] = useState(false);
   const entry = ticketEntry(item);
   const locked = snapshot.busy.includes(item.url);
   const now = new Date();
@@ -267,6 +273,35 @@ export function ItemDetail({
               {item.credential &&
                 " The attached credential stays in your Drive, in the wallet folder."}
             </p>
+          )}
+          {archive && (
+            <div className="wallet-archive-choice">
+              <Button
+                variant="outline"
+                aria-describedby={hint}
+                disabled={locked}
+                onClick={() => {
+                  if (!locked) setArchiveError(!archive.change(!archive.archived));
+                }}
+              >
+                {archive.archived ? (
+                  <ArchiveRestore aria-hidden="true" />
+                ) : (
+                  <Archive aria-hidden="true" />
+                )}
+                {archive.archived ? "Return to Wallet" : "Archive on this device"}
+              </Button>
+              <p id={hint} role="status" className="wallet-muted">
+                {archive.archived
+                  ? "In Archive on this device until you sign out. Your pod still has the card."
+                  : "Hide this card and its Wallet expiry alerts here until you sign out. Your pod keeps the card."}
+              </p>
+              {archiveError && (
+                <p role="alert">
+                  Couldn't change the archive. Check this device's storage and try again.
+                </p>
+              )}
+            </div>
           )}
         </div>
       </DialogContent>

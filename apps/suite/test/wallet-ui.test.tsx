@@ -1911,3 +1911,48 @@ it("keeps an unsaved ordinary card until the switch to a credential is confirmed
   expect(document.querySelector(".wallet-picker")).not.toBeNull();
   expect(close).not.toHaveBeenCalled();
 });
+
+it("archives locally, silences the list alert, finds the card and brings it back", async () => {
+  const card = cardOf("gym", { name: "Gym", kind: "membership", expires: day(2) });
+  const save = vi.fn();
+  state.repository.save = save;
+  await holding(card);
+  const alerts = () => document.querySelector('[aria-label="Expiring soon"]');
+  const archive = () => document.querySelector<HTMLDetailsElement>(".wallet-archive");
+  expect(alerts()?.textContent).toContain("Gym");
+  await press("Gym");
+  await press("Archive on this device");
+  await press("Close");
+  await vi.waitFor(() => expect(focused()).toBe("Archive (1)"));
+  expect(alerts()).toBeNull();
+  expect(archive()?.open).toBe(false);
+  await act(async () => window.history.replaceState(null, "", "/wallet?q=gym"));
+  expect(archive()?.open).toBe(true);
+  expect(archive()?.querySelector("article h2")?.textContent).toBe("Gym");
+  await press("Gym");
+  await press("Return to Wallet");
+  await press("Close");
+  await vi.waitFor(() => expect(focused()).toBe("Gym"));
+  expect(archive()).toBeNull();
+  await act(async () => window.history.replaceState(null, "", "/wallet"));
+  expect(alerts()?.textContent).toContain("Gym");
+  expect(save).not.toHaveBeenCalled();
+  expect(state.repository.remove).not.toHaveBeenCalled();
+});
+it("reports a failed archive without hiding the card", async () => {
+  await holding(passport);
+  await press(passport.name);
+  const write = vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
+    throw new Error("blocked");
+  });
+  try {
+    await press("Archive on this device");
+    expect(document.querySelector('[role="dialog"] [role="alert"]')?.textContent).toContain(
+      "Couldn't change the archive",
+    );
+    expect(button("Archive on this device")).toBeDefined();
+    expect(document.querySelector(".wallet-archive")).toBeNull();
+  } finally {
+    write.mockRestore();
+  }
+});
