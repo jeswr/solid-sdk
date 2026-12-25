@@ -23,8 +23,8 @@ export default defineConfig({
   outputDir: "../../artifacts/playwright/live",
   // Each worker is a different person with their own pod, so files never share data.
   // With ACP one save asks for the rules many times over, and a third person on one machine
-  // makes a deletion in Drive take 40 seconds instead of 13.
-  workers: ACP ? 2 : 3,
+  // makes a deletion in Drive take 40 seconds instead of 13. WebKit is as slow with three.
+  workers: ACP || LIVE_BROWSER === "webkit" ? 2 : 3,
   timeout: 90_000,
   expect: { ...base.expect, timeout: 20_000 },
   projects: [{ name: "desktop", use: { viewport: { width: 1280, height: 900 } } }],
