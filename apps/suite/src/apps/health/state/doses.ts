@@ -10,6 +10,7 @@ import {
   logDoses,
   medicationOf,
   removeDose,
+  sameAnswer,
 } from "../lib/data/doses";
 import { loadDosesFor } from "../lib/data/opening";
 import type { ClinicalRecord } from "../lib/data/records";
@@ -32,7 +33,7 @@ const keyOf = (dose: Pick<DoseRecord, "statement" | "scheduledAt" | "iri">) =>
 export function useDoses() {
   const { store, session, clock, mutate, opening, device } = useHealth();
   const { entries, offline, keep, discard, sentDoses, sending } = device;
-  const local = useMemo(() => {
+  const copies = useMemo(() => {
     const pending = new Map<string, { dose: DoseRecord; entry: PendingDose }>();
     for (const entry of entries)
       if (entry.type === "dose") {
@@ -52,6 +53,15 @@ export function useDoses() {
   const state = useHealthResource(loader, never);
   const [edits, setEdits] = useState<Edit[]>([]);
   const loaded = state.status === "ready" || state.status === "empty" ? state.data : null;
+  // A lost reply or a failed storage removal can leave a local copy of an
+  // answer that is already on the pod. Its Undo must reach the pod too.
+  const local = useMemo(() => {
+    if (!copies.size || !loaded) return copies;
+    const waiting = new Map(copies);
+    for (const dose of loaded.records) waiting.delete(dose.iri);
+    if (sentDoses !== loaded.sentDoses) for (const dose of sentDoses) waiting.delete(dose.iri);
+    return waiting;
+  }, [copies, loaded, sentDoses]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a fresh read retires finished edits
   useEffect(() => {
     setEdits((current) =>
@@ -127,15 +137,15 @@ export function useDoses() {
   );
   const undo = useCallback(
     async (dose: DoseRecord) => {
-      const pending = local.get(dose.iri);
-      if (pending && !sending) return discard(pending.entry);
+      const pending = copies.get(dose.iri);
+      if (pending && !sending && local.has(dose.iri)) return discard(pending.entry);
       return apply(keyOf(dose), null, async () => {
         // A transfer already in flight finishes first on the same write queue.
         await removeDose(store, dose);
-        if (pending) discard(pending.entry);
+        if (pending && sameAnswer(pending.dose, dose)) discard(pending.entry);
       });
     },
-    [store, apply, local, discard, sending],
+    [store, apply, copies, local, discard, sending],
   );
   return { status: state.status, doses, log, undo, local };
 }

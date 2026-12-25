@@ -3,13 +3,19 @@
 // AUTHORED-BY Claude Opus 5.6
 import { useState } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
+import {
+  forgetEntry,
+  keepEntry,
+  type PendingReading,
+  waiting,
+} from "../src/apps/health/lib/browser/pending";
 import { loadMetric, type MetricId } from "../src/apps/health/lib/data/metrics";
 import { loadRecords, saveRecord } from "../src/apps/health/lib/data/records";
 import { createHealthDataStore } from "../src/apps/health/lib/data/store";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { countUnsavedKeys } from "../src/lib/session/device-storage";
 import type { PodSession } from "../src/lib/session/pod-session";
-import { act, click, h, mount } from "./drive-ui-dom";
+import { act, click, deferred, h, mount } from "./drive-ui-dom";
 import { withoutHealthSample } from "./health-no-sample";
 import { control } from "./health-ui-harness";
 
@@ -27,6 +33,7 @@ const { toast } = await import("@jeswr/suite-ui");
 const { RecordsView } = await import("../src/apps/health/components/records-view");
 const { MedicationToday } = await import("../src/apps/health/components/medication-today");
 const { HealthProvider, useHealth } = await import("../src/apps/health/state/health-context");
+const { useDeviceLog } = await import("../src/apps/health/state/device-log");
 const ROOT = "https://form.health.test/";
 const OWNER = `${ROOT}profile#me`;
 let context: ReturnType<typeof useHealth>;
@@ -196,6 +203,40 @@ it("asks about an unreachable dose without also giving a failure toast over the 
   unavailable = false;
   await click(control("Cancel", document.querySelector('[role="alertdialog"]') as HTMLElement));
   expect(countUnsavedKeys([OWNER])).toEqual({});
+});
+
+it("doesn't start or loop uploads for an account that just signed out", async () => {
+  const { session, store } = await setup();
+  const entry: PendingReading = {
+    id: crypto.randomUUID(),
+    type: "reading",
+    at: new Date().toISOString(),
+    parts: [{ kind: "steps", value: 12 }],
+    note: "",
+  };
+  keepEntry(session, entry);
+  const inactive = { ...session, active: () => false };
+  const resume = deferred<void>();
+  const started = vi.fn();
+  async function write<T>(task: () => Promise<T>): Promise<T> {
+    started();
+    await resume.promise;
+    return task();
+  }
+  function OldView() {
+    const device = useDeviceLog(inactive, store, true, write);
+    return h("p", null, device.entries.length);
+  }
+  const view = await mount(h(OldView));
+  try {
+    await eventually(() => expect(view.host.textContent).toBe("0"));
+    expect(started).not.toHaveBeenCalled();
+    expect(waiting(session).entries).toHaveLength(1);
+  } finally {
+    await view.unmount();
+    resume.resolve();
+    forgetEntry(session, entry);
+  }
 });
 
 it("asks before keeping a private reading here, survives a reload, then sends it once", async () => {

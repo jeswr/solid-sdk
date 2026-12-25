@@ -70,6 +70,10 @@ export function useDeviceLog(
   const live = useRef(false);
   const refresh = useCallback(() => {
     if (!live.current) return;
+    if (session.active?.() === false) {
+      setList(none);
+      return;
+    }
     try {
       setList(waiting(session));
     } catch {
@@ -140,7 +144,8 @@ export function useDeviceLog(
   );
   const send = useCallback(
     async (retry: boolean) => {
-      if (!ready || !live.current || busy.current || offline) return;
+      if (!ready || !live.current || busy.current || offline || session.active?.() === false)
+        return;
       const batch = list.entries.filter((entry) => retry || !tried.current.has(entry.id));
       if (!batch.length) return;
       busy.current = true;

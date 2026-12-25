@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { beforeEach, expect, it, vi } from "vitest";
+import { keepEntry, waiting } from "../src/apps/health/lib/browser/pending";
 import type { DiaryEntry } from "../src/apps/health/lib/data/diary";
 import { doseRange, loadDoses, logDoses } from "../src/apps/health/lib/data/doses";
 import { createGoalStore } from "../src/apps/health/lib/data/goals";
@@ -262,6 +263,35 @@ it("keeps a dose offline only by choice and shows that it has yet to reach the p
     await connection(true);
     Reflect.deleteProperty(navigator, "onLine");
   }
+});
+
+it("undoes a dose on the pod even if its local receipt couldn't be cleared", async () => {
+  const { session, store, add } = await setup();
+  await add("medications", "pill");
+  const dose = {
+    id: `dose-${crypto.randomUUID()}`,
+    statement: `${ROOT}health/medications/pill.ttl#it`,
+    outcome: "taken" as const,
+    at: new Date(),
+    scheduledAt: shift(new Date(), 0),
+  };
+  await logDoses(store, OWNER, [dose]);
+  // A prior upload went through, then the prescription changed before the retry.
+  keepEntry(session, {
+    ...dose,
+    type: "dose",
+    name: "Example pill",
+    etag: '"previous"',
+    at: dose.at.toISOString(),
+    scheduledAt: dose.scheduledAt.toISOString(),
+  });
+  const view = await mount(h(HealthProvider, { session, children: h(MedicationToday) }));
+  await eventually(() => button("Undo Example pill", view.host));
+  expect(view.host.textContent).not.toContain("Waiting to send");
+  await click(button("Undo Example pill", view.host));
+  await eventually(() => expect(waiting(session).entries).toEqual([]));
+  await eventually(async () => expect(await loadDoses(store, doseRange(new Date()))).toEqual([]));
+  await eventually(() => button("Taken Example pill", view.host));
 });
 
 it.each([
