@@ -605,7 +605,7 @@ function PreviewHeader({
 }) {
   const actions = useDriveActions();
   const ui = useDriveUi();
-  const starred = actions.starred.has(item.url);
+  const starred = actions.isStarred(item);
   const docs = useOpenWithDocs(item);
   const sheets = useOpenWithSheets(item);
   const slides = useOpenWithSlides(item);

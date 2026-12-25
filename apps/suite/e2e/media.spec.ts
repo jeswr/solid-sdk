@@ -555,13 +555,13 @@ test("Ctrl+Z right after a deletion brings back what was deleted last", async ({
 test("search finds what is on the shelf while typing, without its accents", async ({ page }) => {
   await open(page);
   await expect(shelf(page).getByRole("listitem")).toHaveCount(26, opened);
-  const box = page.getByRole("searchbox", { name: "Search Media" });
+  const box = page.getByRole("combobox", { name: "Search Media" });
   if (!(await box.isVisible()))
     await page.getByRole("button", { name: "Search Media" }).first().click();
   await box.pressSequentially("ines tav");
   await page
-    .getByRole("list", { name: "Matches in Media" })
-    .getByRole("link", { name: /Rua das Flores/ })
+    .getByRole("group", { name: "Matches in Media" })
+    .getByRole("option", { name: /Rua das Flores/ })
     .click(opened);
   await expect(page.getByRole("heading", { level: 1, name: "Rua das Flores" })).toBeVisible(opened);
   await open(page);

@@ -952,3 +952,25 @@ describe("reading the inbox Shared with me lists", () => {
     ).rejects.toThrow();
   });
 });
+
+it("keeps the name and day an item was shared under once it has been opened", () => {
+  // Opening used to turn "Launch plan, 1 hour ago" into "plan.ttl, just now", at the top.
+  const shared = item({ source: "inbox", name: "Launch plan", sharedAt: "2026-01-02" });
+  const opened = item({ sharedAt: "2026-03-01" });
+  const newer = item({ url: "https://a.example/b", name: "Other", sharedAt: "2026-02-01" });
+  for (const lists of [
+    [[shared, newer], [opened]],
+    [[opened], [newer, shared]],
+  ])
+    expect(mergeSharedItems(...lists).map(({ name, sharedAt }) => [name, sharedAt])).toEqual([
+      ["Other", "2026-02-01"],
+      ["Launch plan", "2026-01-02"],
+    ]);
+  // An app that found no title says so, which is no better than what the sharer called it.
+  const untitled = item({ name: "Untitled document" });
+  expect(mergeSharedItems([shared], [untitled])[0]?.name).toBe("Launch plan");
+  expect(mergeSharedItems([untitled])[0]?.name).toBe("Untitled document");
+  // A share without a date still says when it was last seen.
+  const { sharedAt: _none, ...undated } = shared;
+  expect(mergeSharedItems([undated], [opened])[0]?.sharedAt).toBe("2026-03-01");
+});

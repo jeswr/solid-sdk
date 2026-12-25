@@ -33,7 +33,11 @@ export async function copyPictures(
     store,
     repository,
     session,
-  }: { store: SlidesStore; repository: DeckRepository; session: PodSession },
+  }: {
+    store: Pick<SlidesStore, "whenSaved" | "replacePictures">;
+    repository: DeckRepository;
+    session: PodSession;
+  },
   from: string,
   to: string,
   pictures: readonly string[],

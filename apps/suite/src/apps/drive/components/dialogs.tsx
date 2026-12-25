@@ -37,6 +37,8 @@ import {
   type FormEvent,
   Fragment,
   type KeyboardEvent,
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useId,
@@ -45,6 +47,8 @@ import {
 } from "react";
 import { type DriveItem, nameOf, parentOf } from "../lib/client/client";
 import { isWorkbookLike } from "../lib/client/workbook";
+import { managedBy } from "../lib/documents/rules";
+import { wholeOf } from "../lib/documents/trashed";
 import { formatFileSize } from "../lib/files";
 import { getMoveValidity } from "../lib/list";
 import { extensionChange, isHidden, validateName } from "../lib/operations/operations";
@@ -52,10 +56,14 @@ import type { TrashEntry } from "../lib/operations/trash-index";
 import { formatModified, formatSize, friendlyType } from "../lib/view/view";
 import { useAccessLabel } from "../state/access";
 import { useDrive } from "../state/drive-context";
+import { useFolderFinder } from "../state/folder-finder";
 import { useDriveRules } from "../state/rules";
 import { captureDriveFocusRemoval, hrefFor, useDriveActions, useDriveUi } from "../state/ui";
 
 import { DriveShareDialog } from "./drive-share";
+import { FolderResults, folderOptionId } from "./folder-results";
+
+const ShareManaged = lazy(() => import("./share-managed"));
 
 export function DriveDialogs() {
   const { dialog, closeDialog, restoreDialogFocus } = useDriveUi();
@@ -66,6 +74,9 @@ export function DriveDialogs() {
     dialog?.kind === "share" && !rules.canShare(dialog.item)
       ? rules.whyNotShare(dialog.item)
       : undefined;
+  // A document is shared with its comments and pictures, which its app knows about.
+  const keeper = dialog?.kind === "share" ? managedBy(dialog.item, session.storageUrl) : undefined;
+  const managed = keeper === "sheets" ? undefined : keeper;
   useEffect(() => {
     if (!refused) return;
     toast(refused);
@@ -83,7 +94,7 @@ export function DriveDialogs() {
       />
       <MoveDialog
         key={`move-${dialog?.id}`}
-        open={dialog?.kind === "move"}
+        open={dialog?.kind === "move" || dialog?.kind === "place"}
         onOpenChange={onOpenChange}
       />
       <TrashConfirmDialog
@@ -95,7 +106,23 @@ export function DriveDialogs() {
         }
         onOpenChange={onOpenChange}
       />
-      {dialog?.kind === "share" && !refused && (
+      {dialog?.kind === "share" && !refused && managed && (
+        <Suspense>
+          <ShareManaged
+            key={dialog.id}
+            app={managed}
+            url={dialog.item.url}
+            title={dialog.item.name}
+            session={session}
+            onClose={() => {
+              closeDialog();
+              invalidate(dialog.item.url);
+            }}
+            onCloseAutoFocus={restoreDialogFocus}
+          />
+        </Suspense>
+      )}
+      {dialog?.kind === "share" && !refused && !managed && (
         <DriveShareDialog
           key={dialog.id}
           item={dialog.item}
@@ -138,7 +165,7 @@ function NameDialog({
     setValue(initial);
     setError(undefined);
     // A name typed in the listing only needs the question about its type.
-    const change = typed && rename ? extensionChange(rename.name, typed) : undefined;
+    const change = typed && rename && !rename.app ? extensionChange(rename.name, typed) : undefined;
     setConfirmExt(change);
     if (change) return;
     // Select the stem so typing replaces the name but keeps the extension (§2.9).
@@ -146,7 +173,7 @@ function NameDialog({
       const element = input.current;
       if (!element) return;
       element.focus();
-      const dot = rename?.kind === "file" ? initial.lastIndexOf(".") : -1;
+      const dot = rename?.kind === "file" && !rename.app ? initial.lastIndexOf(".") : -1;
       element.setSelectionRange(0, dot > 0 ? dot : initial.length);
     });
   }, [open, initial, typed, rename]);
@@ -174,14 +201,16 @@ function NameDialog({
 
   const onSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    const problem = validateName(value);
+    // A document's title isn't a file's name.
+    const problem = rename?.app && value.trim() ? undefined : validateName(value);
     if (problem) {
       setError(problem);
       return;
     }
     const name = value.trim();
     if (rename && name === rename.name) return closeDialog();
-    const change = rename?.kind === "file" ? extensionChange(rename.name, name) : undefined;
+    const change =
+      rename?.kind === "file" && !rename.app ? extensionChange(rename.name, name) : undefined;
     if (change?.from) {
       setConfirmExt(change);
       return;
@@ -264,6 +293,13 @@ function NameDialog({
   );
 }
 
+/** `url` and the folders above it, up to `root`, which must hold it. */
+function foldersDownTo(root: string, url: string): string[] {
+  const folders = [url];
+  for (let at = url; at !== root; folders.unshift(at)) at = parentOf(at) ?? root;
+  return folders;
+}
+
 interface TreeNode {
   url: string;
   name: string;
@@ -280,7 +316,19 @@ function MoveDialog({
   const { dialog, closeDialog, restoreDialogFocus } = useDriveUi();
   const { client, driveRoot } = useDrive();
   const actions = useDriveActions();
-  const items = dialog?.kind === "move" ? dialog.items : [];
+  const items = dialog?.kind === "move" || dialog?.kind === "place" ? dialog.items : [];
+  /** Documents stay where they are, and the folder shows them too. */
+  const placing = dialog?.kind === "place";
+  // Where they are now, which is where looking for another place starts.
+  const parents = new Set(items.map((item) => parentOf(item.url)));
+  const [parent] = parents;
+  const start =
+    driveRoot && parent?.startsWith(driveRoot) && parents.size === 1 ? parent : driveRoot;
+  const startAt = useRef(start);
+  startAt.current = start;
+  const [query, setQuery] = useState("");
+  const finder = useFolderFinder(client, open ? driveRoot : undefined, query);
+  const finding = query.trim() !== "";
   const [nodes, setNodes] = useState<Record<string, TreeNode[] | "loading" | "error">>({});
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [target, setTarget] = useState(driveRoot);
@@ -290,6 +338,7 @@ function MoveDialog({
   const [nameError, setNameError] = useState<string>();
   const nameId = useId();
   const nameInput = useRef<HTMLInputElement>(null);
+  const findInput = useRef<HTMLInputElement>(null);
   const tree = useRef<HTMLDivElement>(null);
   const treeId = useId();
   const generation = useRef(0);
@@ -323,12 +372,15 @@ function MoveDialog({
   useEffect(() => {
     if (!open || !driveRoot) return;
     const request = ++generation.current;
+    const first = startAt.current ?? driveRoot;
+    const above = foldersDownTo(driveRoot, first);
     setNodes({});
-    setExpanded(new Set([driveRoot]));
-    setTarget(driveRoot);
+    setExpanded(new Set(above));
+    setTarget(first);
+    setQuery("");
     setNewName(undefined);
     setNameError(undefined);
-    void readNodes(driveRoot, request);
+    for (const url of above) void readNodes(url, request);
     return () => {
       ++generation.current;
     };
@@ -336,6 +388,7 @@ function MoveDialog({
 
   const validity = (url: string): { valid: true } | { valid: false; reason: string } => {
     if (items.length === 0) return { valid: false, reason: "none" };
+    if (placing) return { valid: true };
     if (items.every((item) => parentOf(item.url) === url))
       return { valid: false, reason: "same-parent" };
     try {
@@ -350,7 +403,9 @@ function MoveDialog({
       return { valid: false, reason: "unsupported" };
     }
   };
-  const targetValidity = target ? validity(target) : undefined;
+  // A folder chosen for other words, and no longer in sight, isn't where to move to.
+  const inSight = !finding || finder.found.some((folder) => folder.url === target);
+  const targetValidity = target && inSight ? validity(target) : undefined;
   const canMove = targetValidity?.valid === true;
 
   const focusTarget = (url: string) => {
@@ -370,6 +425,39 @@ function MoveDialog({
     });
   };
 
+  /** Back to the tree, opened at the folder that was found. */
+  const showInTree = (url: string | undefined) => {
+    setQuery("");
+    if (!driveRoot || !url) return;
+    const above = foldersDownTo(driveRoot, url).slice(0, -1);
+    for (const folder of above) load(folder);
+    setExpanded((current) => new Set([...current, ...above]));
+  };
+  const onFindKey = (event: KeyboardEvent) => {
+    if (!finding) return;
+    const at = finder.found.findIndex((folder) => folder.url === target);
+    const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
+    if (step) {
+      event.preventDefault();
+      const next = finder.found[Math.min(Math.max(at + step, 0), finder.found.length - 1)];
+      if (next) setTarget(next.url);
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      // The first press chooses what was found; the next one moves there.
+      if (at < 0)
+        setTarget(finder.found.find((folder) => validity(folder.url).valid)?.url ?? target);
+      else if (canMove && !busy) submit();
+    }
+  };
+
+  // The folder to start from shows once those above it are read; the arrow keys go on from there.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each folder that is read can bring it
+  useEffect(() => {
+    const row = document.activeElement;
+    if (!target || !tree.current?.contains(row) || !row?.hasAttribute("data-node")) return;
+    tree.current.querySelector<HTMLElement>(`[data-node="${CSS.escape(target)}"]`)?.focus();
+  }, [nodes]);
+
   const visibleOrder = (): string[] => {
     if (!driveRoot) return [];
     const out: string[] = [];
@@ -384,6 +472,11 @@ function MoveDialog({
   };
 
   const onTreeKey = (event: KeyboardEvent) => {
+    if (event.key.length === 1 && event.key !== " " && !event.ctrlKey && !event.metaKey) {
+      // Typing in the tree looks for a folder: the letter goes to the field.
+      findInput.current?.focus();
+      return;
+    }
     const order = visibleOrder();
     if (!target) return;
     const index = order.indexOf(target);
@@ -435,7 +528,7 @@ function MoveDialog({
             if (event.target !== event.currentTarget) return;
             if (event.key === "Enter" && canMove) {
               event.preventDefault();
-              void submit();
+              submit();
             }
           }}
         >
@@ -487,6 +580,7 @@ function MoveDialog({
   };
 
   const startNaming = () => {
+    if (finding) showInTree(target);
     setNewName("");
     setNameError(undefined);
     requestAnimationFrame(() => nameInput.current?.focus());
@@ -514,11 +608,11 @@ function MoveDialog({
     focusTarget(url);
   };
 
-  const submit = async () => {
+  const submit = () => {
     if (!target || !canMove) return;
-    setBusy(true);
-    await actions.move(items, target);
-    setBusy(false);
+    // A message counts the files and can stop the move, so nobody has to wait in here for it.
+    if (placing) void actions.place(items, target);
+    else void actions.move(items, target);
     closeDialog();
   };
 
@@ -526,25 +620,72 @@ function MoveDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         className="drv-dialog-md"
+        onOpenAutoFocus={(event) => {
+          // Not the field: on a phone that would cover the folders with a keyboard.
+          const row = tree.current?.querySelector<HTMLElement>("[data-node]");
+          if (!row) return;
+          event.preventDefault();
+          row.focus();
+        }}
         onCloseAutoFocus={restoreDialogFocus}
         onEscapeKeyDown={(event) => {
-          if (newName === undefined) return;
-          // Closes the name's field, not the whole dialog.
+          if (newName === undefined && !finding) return;
+          // Closes the name's field or the search, not the whole dialog.
           event.preventDefault();
-          stopNaming();
+          if (newName === undefined) showInTree(target);
+          else stopNaming();
         }}
       >
-        <DialogHeader>
+        <DialogHeader className="drv-dialog-head">
           <DialogTitle>
-            Move {items.length === 1 ? `"${items[0]?.name}"` : `${items.length} items`}
+            {placing ? "Add" : "Move"}{" "}
+            {items.length === 1
+              ? `"${items[0]?.name}"`
+              : `${items.length} ${placing ? "documents" : "items"}`}
+            {placing ? " to a folder" : ""}
           </DialogTitle>
           <DialogDescription>
-            {target
+            {target && inSight
               ? `To ${target === driveRoot ? "My Drive" : nameOf(target)}`
               : "Choose a folder"}
           </DialogDescription>
         </DialogHeader>
-        {driveRoot ? (
+        {driveRoot && newName === undefined ? (
+          <Input
+            ref={findInput}
+            type="search"
+            role="combobox"
+            value={query}
+            placeholder="Find a folder"
+            aria-label="Find a folder"
+            autoComplete="off"
+            aria-expanded={finding}
+            aria-controls={finding ? `${treeId}-found` : undefined}
+            aria-activedescendant={
+              finding && finder.found.some((folder) => folder.url === target)
+                ? folderOptionId(
+                    `${treeId}-found`,
+                    finder.found.findIndex((folder) => folder.url === target),
+                  )
+                : undefined
+            }
+            onChange={(event) => {
+              if (event.target.value.trim()) setQuery(event.target.value);
+              else showInTree(target);
+            }}
+            onKeyDown={onFindKey}
+          />
+        ) : null}
+        {driveRoot && finding ? (
+          <FolderResults
+            id={`${treeId}-found`}
+            query={query}
+            finder={finder}
+            target={target}
+            isValid={(url) => validity(url).valid}
+            onChoose={setTarget}
+          />
+        ) : driveRoot ? (
           <div
             ref={tree}
             role="tree"
@@ -613,8 +754,8 @@ function MoveDialog({
           <Button type="button" variant="ghost" onClick={closeDialog}>
             Cancel
           </Button>
-          <Button type="button" disabled={!canMove || busy} onClick={() => void submit()}>
-            Move
+          <Button type="button" disabled={!canMove || busy} onClick={submit}>
+            {placing ? "Add" : "Move"}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -699,7 +840,7 @@ function TrashConfirmDialog({
               const deleted =
                 dialog?.kind === "delete-source"
                   ? actions.removeSourcesForever(dialog.items)
-                  : actions.removeForever(entries as TrashEntry[]);
+                  : actions.removeForever(wholeOf(entries as readonly TrashEntry[]));
               void deleted.then((result) => {
                 removal.urls = result?.done.map((entry) => entry.url) ?? [];
                 settleRemovalFocus(removal);

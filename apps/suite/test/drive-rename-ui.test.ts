@@ -397,6 +397,56 @@ describe("a message while items are copied, moved or deleted", () => {
     expect(mocks.toast.dismiss).toHaveBeenCalledWith("t1");
   });
 
+  // The row is gone at once, so nothing said that a slow server was still being asked.
+  it("says that a deletion or a restore is still going on, from its first request", async () => {
+    mocks.toast.loading.mockReturnValue("t1");
+    await mount(tree([A]));
+    const asked = deferred<never>();
+    mocks.client.stat.mockReturnValueOnce(asked.promise);
+    const restoring = vi.spyOn(operations, "restoreItems").mockReturnValueOnce(asked.promise);
+    vi.useFakeTimers();
+    try {
+      const entry = { url: `${ROOT}.trash/A.txt`, original: A.url, name: "A.txt" };
+      const both = Promise.all([
+        actions.trash([A]),
+        actions.restore([entry as Parameters<typeof actions.restore>[0][number]]),
+      ]);
+      expect(told()).toEqual([]);
+      await act(async () => vi.advanceTimersByTime(1000));
+      expect(told()).toEqual(["Deleting A.txt…", "Restoring A.txt…"]);
+      // Half of a restore is no state to stop in.
+      expect(mocks.toast.loading.mock.calls.map(([, { action }]) => action?.label)).toEqual([
+        "Cancel",
+        undefined,
+      ]);
+      asked.reject(new Error("no"));
+      await act(async () => void (await both));
+      expect(mocks.toast.dismiss).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+      restoring.mockRestore();
+    }
+  });
+
+  it("stops a deletion while the server still hasn't answered", async () => {
+    mocks.toast.loading.mockReturnValue("t1");
+    await mount(tree([A]));
+    mocks.client.stat.mockReturnValueOnce(new Promise(() => {}));
+    vi.useFakeTimers();
+    try {
+      const deleting = actions.trash([A]);
+      await act(async () => vi.advanceTimersByTime(1000));
+      expect(at(A)).toBeNull();
+      await cancel();
+      await act(async () => void (await deleting));
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(mocks.toast).toHaveBeenCalledWith("Nothing was deleted");
+    expect(mocks.toast.error).not.toHaveBeenCalled();
+    expect(at(A)).not.toBeNull();
+  });
+
   it("can't be stopped once originals are being removed", async () => {
     mocks.client.list.mockResolvedValue([]);
     await mount(tree([F]));

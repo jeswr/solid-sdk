@@ -55,6 +55,8 @@ const MAX_ITEMS = 100;
 const WORKING_DATA = [
   /(?:^|\/)\./u,
   /\.(?:acl|acr|meta)$/u,
+  // Where Drive shows a document in a folder. The document itself is found by its title.
+  /\.shortcut\.ttl$/u,
   /^(?:agent|apps|groups|inbox|integrations|profile|settings)\//u,
   /^private\/pkg\//u,
   /^chat\/rooms\/[^/]+\/members\//u,
@@ -90,6 +92,7 @@ interface IndexedItem extends Item {
   contentType: string | null;
 }
 
+/** How editors write the characters that mean something in HTML. */
 const ENTITIES: Readonly<Record<string, string>> = {
   amp: "&",
   lt: "<",

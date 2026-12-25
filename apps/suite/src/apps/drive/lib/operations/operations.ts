@@ -41,6 +41,8 @@ import { containerData, containsGraph, relocate, sameGraph } from "../client/rdf
 import { DriveOperationInProgressError } from "../client/source-operations";
 import { mayChange } from "../documents/rules";
 import { guessContentType } from "../files";
+import { isShortcut } from "../files/paths";
+import { matchesWords, queryWords } from "../find/match";
 import { folderGuard } from "../offline/guards";
 import { isNetworkFailure } from "../offline/network";
 import { keepBothName, normalizeUploadName } from "../upload";
@@ -85,9 +87,7 @@ export class TrashIndexWarning extends Error {
     readonly url: string,
     override readonly cause: unknown,
   ) {
-    super(
-      "The Trash index could not be read or saved. Open Trash to reconcile any completed changes.",
-    );
+    super("Drive couldn't save its list of what's in Trash. Open Trash to see what's there now.");
     this.name = "TrashIndexWarning";
   }
 }
@@ -1474,7 +1474,11 @@ async function restoreEntriesUnlocked(
       const target =
         restoredLocation ??
         (occupied && !merge
-          ? childUrl(parentOf(entry.original) as string, restoredName(entry.name), folder)
+          ? childUrl(
+              parentOf(entry.original) as string,
+              restoredName(nameOf(entry.original)),
+              folder,
+            )
           : entry.original);
       return {
         entry,
@@ -1916,7 +1920,8 @@ export async function recentFiles(
     const next: { url: string; depth: number }[] = [];
     for (const { url, depth, items } of listings) {
       for (const item of items) {
-        if (isHidden(item) || seen.has(item.url)) continue;
+        // The document that a shortcut stands for is found where its app keeps it.
+        if (isHidden(item) || isShortcut(item.url) || seen.has(item.url)) continue;
         seen.add(item.url);
         if (item.kind === "folder" && !item.workbook) {
           if (depth + 1 <= maxDepth) next.push({ url: item.url, depth: depth + 1 });
@@ -1932,15 +1937,23 @@ export async function recentFiles(
     .slice(0, options.limit ?? 50);
 }
 
+interface NameSearchOptions extends ScanOptions {
+  readonly limit?: number;
+  /** Hears of every file and folder the scan meets, whatever its name. */
+  readonly onItem?: (item: DriveItem & { folder: string }) => void;
+  /** Told when there are more folders, or more matches, than one search takes. */
+  readonly onPartial?: () => void;
+}
+
 /** Name search within the Drive tree (local scan; 04-drive §4.10). */
 export async function searchByName(
   client: DriveClient,
   root: string,
   query: string,
-  options: ScanOptions & { limit?: number } = {},
+  options: NameSearchOptions = {},
 ): Promise<(DriveItem & { folder: string })[]> {
-  const needle = query.trim().toLocaleLowerCase();
-  if (!needle) return [];
+  const words = queryWords(query);
+  if (words.length === 0) return [];
   const out: (DriveItem & { folder: string })[] = [];
   const missing = new Set<string>();
   const frontier = [root];
@@ -1957,13 +1970,17 @@ export async function searchByName(
     );
     for (const { url, items } of listings) {
       for (const item of items) {
-        if (isHidden(item)) continue;
+        if (isHidden(item) || isShortcut(item.url)) continue;
         if (item.kind === "folder" && !item.workbook) frontier.push(item.url);
-        if (item.name.toLocaleLowerCase().includes(needle)) out.push({ ...item, folder: url });
+        options.onItem?.({ ...item, folder: url });
+        if (matchesWords(item.name, words)) out.push({ ...item, folder: url });
       }
     }
   }
-  return out.filter((item) => !missing.has(item.url)).slice(0, options.limit ?? 100);
+  const limit = options.limit ?? 100;
+  const found = out.filter((item) => !missing.has(item.url));
+  if (frontier.length > 0 || found.length > limit) options.onPartial?.();
+  return found.slice(0, limit);
 }
 
 export interface TreeSurvey {
@@ -2018,7 +2035,7 @@ export async function surveyTree(
         if (item.kind === "folder") frontier.push({ url: item.url, hidden });
         else {
           bytes += item.size ?? 0;
-          if (!hidden && item.modified)
+          if (!hidden && item.modified && !isShortcut(item.url))
             recent.push({ ...item, folder: url, modified: item.modified });
         }
       }

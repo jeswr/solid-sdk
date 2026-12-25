@@ -15,7 +15,8 @@ export function usePhotosSearchItems(state: ReturnType<typeof usePhotos>) {
   const [searching, setSearching] = useState(false);
   useEffect(() => {
     const focused = ({ target }: FocusEvent) => {
-      if (target instanceof HTMLInputElement && target.type === "search") setSearching(true);
+      if (target instanceof HTMLElement && target.matches("input[data-global-search]"))
+        setSearching(true);
     };
     document.addEventListener("focusin", focused);
     return () => document.removeEventListener("focusin", focused);

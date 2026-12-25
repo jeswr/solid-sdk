@@ -72,10 +72,10 @@ test("typing in the search box lists artists, albums, playlists and songs at onc
   await loaded(page);
   if ((page.viewportSize()?.width ?? 0) < 768)
     await page.getByRole("button", { name: "Search in Music", exact: true }).click();
-  const box = page.getByRole("searchbox").first();
+  const box = page.getByRole("combobox", { name: "Search in Music" });
   await box.click();
   await box.pressSequentially("so");
-  const found = page.getByRole("list", { name: "Matches in Music" }).getByRole("link");
+  const found = page.getByRole("group", { name: "Matches in Music" }).getByRole("option");
   await expect(found.first()).toContainText("Sol Anara");
   await expect(found.nth(1)).toContainText("Soft Horizons");
   await box.fill("deep");

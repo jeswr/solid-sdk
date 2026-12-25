@@ -474,6 +474,25 @@ export function latestSharedEntries<T extends { url: string }>(
   return [...latest.values()].sort((a, b) => Date.parse(date(b) ?? "") - Date.parse(date(a) ?? ""));
 }
 
+/** What the apps call something whose title they couldn't find. */
+const UNTITLED = /^Untitled(?: |$)/;
+
+/** A title an app gave outranks an unverified one from the inbox, and any title a file's name. */
+function mergedName(previous: SharedItem, item: SharedItem): string {
+  const [first, second] =
+    previous.source === "inbox" && item.source !== "inbox" ? [item, previous] : [previous, item];
+  const { name } = first;
+  return name.trim() && name !== sharedItemName(first.url) && !UNTITLED.test(name)
+    ? name
+    : second.name || name;
+}
+
+/** Opening an item is not sharing it again: the day it was shared stays, where that is known. */
+function mergedDate(previous: SharedItem, item: SharedItem): string | undefined {
+  const [first, second] = previous.source === "opened" ? [item, previous] : [previous, item];
+  return first.sharedAt || second.sharedAt;
+}
+
 /** Newest metadata wins conflicts; fill missing fields and inferred names/apps from richer sources. */
 export function mergeSharedItems(...sources: readonly (readonly SharedItem[])[]): SharedItem[] {
   const entries = sources.flat().filter((item) => isSharedItemUrl(item.url));
@@ -490,15 +509,7 @@ export function mergeSharedItems(...sources: readonly (readonly SharedItem[])[])
     merged.set(item.url, {
       ...item,
       ...previous,
-      // Local app/open metadata outranks every unverified inbox title, regardless of date.
-      name:
-        previous.source === "inbox" && item.source !== "inbox"
-          ? item.name
-          : previous.source !== "inbox" && item.source === "inbox"
-            ? previous.name
-            : previous.name.trim() && previous.name !== sharedItemName(previous.url)
-              ? previous.name
-              : item.name || previous.name,
+      name: mergedName(previous, item),
       source: previous.source === "inbox" ? item.source : previous.source,
       fromAnotherPod: previous.fromAnotherPod || item.fromAnotherPod,
       ...(previous.announced || item.announced ? { announced: true } : {}),
@@ -506,11 +517,11 @@ export function mergeSharedItems(...sources: readonly (readonly SharedItem[])[])
         ? { app: item.app, kind: item.kind }
         : {}),
       sharedBy: previous.sharedBy || item.sharedBy,
-      sharedAt: previous.sharedAt || item.sharedAt,
+      sharedAt: mergedDate(previous, item),
       role: previous.role || item.role,
     });
   }
-  return [...merged.values()];
+  return [...merged.values()].sort((a, b) => timestamp(b.sharedAt) - timestamp(a.sharedAt));
 }
 
 /** Same key scheme as Tasks' per-account Shared with me list. Storage belongs to the app. */

@@ -36,7 +36,6 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { decodeRef, encodeRef } from "@/lib/refs";
-import { useRoutePathname } from "@/lib/route-params";
 import { refusalMessage } from "@/lib/wac-view";
 import { AppHeading } from "@/shell/app-frame";
 import { photoOpened } from "../lib/browser/last-viewed";

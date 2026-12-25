@@ -103,6 +103,11 @@ export interface DriveItem {
   readonly workbookUnknown?: true;
   /** A document another suite app made: it opens there, and `name` is its title. */
   readonly app?: DocumentApp;
+  /**
+   * This file only stands for a document, which is at this address: `app`, `name` and `modified`
+   * are the document's, `url` is the file that puts it in this folder.
+   */
+  readonly target?: string;
   /** That document's first words, when reading its title gave them. */
   readonly excerpt?: string;
   readonly contentType?: string;
@@ -2332,8 +2337,11 @@ export function createSolidDriveClient(options: {
           };
         }
         await verifyAccess?.(access.looks.recent());
-        await archiveContainers?.(JSON.stringify(containers));
-        await verifyAccess?.(access.looks.recent());
+        // A file on its own has no folder whose rules would have to be found again.
+        if (Object.keys(containers).length > 0) {
+          await archiveContainers?.(JSON.stringify(containers));
+          await verifyAccess?.(access.looks.recent());
+        }
         await write(
           policyArchiveOf(to) as string,
           JSON.stringify(archive),
@@ -3260,6 +3268,7 @@ export function createSolidDriveClient(options: {
           return work(scoped);
         },
         scopes.get(this),
+        { waits: true },
       );
     },
     write(url, ...args) {
@@ -3331,6 +3340,7 @@ export function createSolidDriveClient(options: {
           return copy(from, to, policy, held, scopeFor(this), opts);
         },
         scopes.get(this),
+        { made: [to], waits: true, signal: opts?.watch?.signal },
       );
     },
     move(from, to, ...args) {
@@ -3342,6 +3352,7 @@ export function createSolidDriveClient(options: {
           return move(from, to, args[0], args[1], held, scopeFor(this));
         },
         scopes.get(this),
+        { made: [to], waits: true, signal: args[1]?.watch?.signal },
       );
     },
     remove(url, opts) {
@@ -3355,6 +3366,7 @@ export function createSolidDriveClient(options: {
           for (const check of scope) check.binding.retire(url);
         },
         scopes.get(this),
+        { waits: true },
       );
     },
     recheckDeletions: (onRecheck) => deletion.recheck(storageUrl, onRecheck),

@@ -15,6 +15,37 @@ export type StillOpen = (
   left: LeftOpen,
   retry: () => Promise<LeftOpen | undefined>,
 ) => void;
+/** Makes the pictures and comments of a deleted presentation its owner's alone. */
+export async function closeDeckParts(
+  session: PodSession,
+  url: string,
+  name: string,
+  uploads: (deck: string) => Promise<readonly string[]>,
+  stillOpen: StillOpen,
+): Promise<void> {
+  const [{ closePictures }, { CommentAccess }] = await Promise.all([
+    import("./close-pictures"),
+    import("./comment-access"),
+  ]);
+  const closeAll = async (): Promise<LeftOpen | undefined> => {
+    const [pictures, comments] = await Promise.all([
+      // One at least when they can't even be listed.
+      uploads(url)
+        .then((listed) => closePictures(session, listed))
+        .then(
+          (open) => open.length,
+          () => 1,
+        ),
+      new CommentAccess(session, url).write(new Map()).then(
+        () => false,
+        () => true,
+      ),
+    ]);
+    return pictures || comments ? { pictures, comments } : undefined;
+  };
+  const left = await closeAll();
+  if (left) stillOpen(name, left, closeAll);
+}
 /**
  * Moves a presentation to Drive's Trash, where it can be restored or deleted for good. Its
  * pictures and comments stay where they are, so a restored presentation still has them, but like
@@ -37,30 +68,7 @@ export async function trashDeck(
     webId: session.webId,
     fetch: createPodScopedFetch(session.storageUrl, { fetch: session.fetch }),
   });
-  const [{ closePictures }, { CommentAccess }] = await Promise.all([
-    import("./close-pictures"),
-    import("./comment-access"),
-  ]);
-  const closeAll = async (): Promise<LeftOpen | undefined> => {
-    const [pictures, comments] = await Promise.all([
-      // One at least when they can't even be listed.
-      uploads(url)
-        .then((listed) => closePictures(session, listed))
-        .then(
-          (open) => open.length,
-          () => 1,
-        ),
-      new CommentAccess(session, url).write(new Map()).then(
-        () => false,
-        () => true,
-      ),
-    ]);
-    return pictures || comments ? { pictures, comments } : undefined;
-  };
-  const closeRest = async (name: string) => {
-    const left = await closeAll();
-    if (left) stillOpen(name, left, closeAll);
-  };
+  const closeRest = (name: string) => closeDeckParts(session, url, name, uploads, stillOpen);
   let item: Awaited<ReturnType<typeof client.stat>>;
   try {
     item = await client.stat(url);

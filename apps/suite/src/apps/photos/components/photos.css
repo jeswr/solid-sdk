@@ -372,6 +372,12 @@
     opacity: 1;
   }
 }
+/* Nothing can hover on a touch screen: until something is being selected, a tap there opens the photo. */
+@media (hover: none) {
+  .pho-tile .pho-select:not([data-visible="true"]) {
+    pointer-events: none;
+  }
+}
 .pho-tile-caption {
   position: absolute;
   inset: auto 0 0;

@@ -43,6 +43,21 @@ describe("describing a document", () => {
     ).values();
     expect(item?.body).toBe("Ferries");
   });
+  // A note's words were shown as "Bob&#39;s".
+  it("reads the characters that editors write as codes", () => {
+    const [item] = describeDocument(
+      url,
+      facts(
+        [`${url}#it`, `${NS.DCT}title`, "Tea"],
+        [
+          `${url}#it`,
+          `${NS.SCHEMA}text`,
+          "<p>Bob&#39;s&nbsp;tea &amp;amp; &lt;b&gt; &quot;x&quot;</p>",
+        ],
+      ),
+    ).values();
+    expect(item?.body).toBe(`Bob's tea &amp; <b> "x"`);
+  });
   it("takes the main item's best name and all of the document's words", () => {
     const items = describeDocument(
       url,
@@ -142,6 +157,7 @@ describe("the pod index", () => {
       ".well-known/x",
       "drive/.acl",
       "drive/a.csv.acl",
+      "drive/Trip/Lisbon plan.shortcut.ttl",
       "settings/prefs.ttl",
       "groups/team.ttl",
       "wallet/credentials/a.json",
