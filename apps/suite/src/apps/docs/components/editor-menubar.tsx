@@ -76,6 +76,8 @@ export function SpacingItems({
 
 export interface EditorMenubarProps extends Partial<VersionMenuProps> {
   editor: Editor;
+  /** The footnote that is being written: what is chosen here is for it. */
+  note?: Editor | null;
   actions: EditorAction[];
   mac: boolean;
   online: boolean;
@@ -119,9 +121,10 @@ export function openMenuAfter(current: string | null, label: string, expanded: b
 
 /** Radix owns menu/submenu navigation and typeahead; this adds menubar traversal. */
 export function EditorMenubar(props: EditorMenubarProps) {
-  const { editor, actions, mac, readOnly, resolveSuggestions: resolveAll } = props;
+  const { note, actions, mac, readOnly, resolveSuggestions: resolveAll } = props;
+  const editor = note ?? props.editor;
   const canReview = useEditorState({
-    editor,
+    editor: props.editor,
     selector: ({ editor: current }) => !!suggestionAt(current.state),
   });
   const shareReasonId = useId();
@@ -159,7 +162,8 @@ export function EditorMenubar(props: EditorMenubarProps) {
   );
   const command = (label: string) => {
     const action = actions.find((action) => action.label === label);
-    if (!action) return null;
+    // What a footnote can't have stays in its place, and can't be chosen.
+    if (!action) return props.note ? item(label, () => {}, "", true) : null;
     return item(
       label,
       action.run,
@@ -170,7 +174,9 @@ export function EditorMenubar(props: EditorMenubarProps) {
   const commands = (labels: string[]) => labels.map(command);
   const sub = (label: string, children: ReactNode) => (
     <DropdownMenuSub>
-      <DropdownMenuSubTrigger disabled={readOnly}>{label}</DropdownMenuSubTrigger>
+      <DropdownMenuSubTrigger disabled={readOnly || (!!note && label !== "Text")}>
+        {label}
+      </DropdownMenuSubTrigger>
       <DropdownMenuSubContent className="docs-editor-menu">{children}</DropdownMenuSubContent>
     </DropdownMenuSub>
   );
@@ -319,12 +325,13 @@ export function EditorMenubar(props: EditorMenubarProps) {
           "Horizontal rule",
           "Page break",
           "Table of contents",
+          "Footnote",
           "Checklist",
         ])}
         {props.addComment && (
           <>
             <DropdownMenuItem
-              disabled={!!props.commentReason}
+              disabled={!!props.commentReason || !!note}
               title={props.commentReason}
               aria-describedby={props.commentReason ? commentReasonId : undefined}
               onSelect={choose(props.addComment)}
@@ -390,7 +397,7 @@ export function EditorMenubar(props: EditorMenubarProps) {
             <DropdownMenuSeparator />
             {item(
               "Review current suggestion",
-              () => editor.view.dom.dispatchEvent(new Event("docs-review-suggestion")),
+              () => props.editor.view.dom.dispatchEvent(new Event("docs-review-suggestion")),
               "Mod+Alt+Shift+A",
               !canReview,
             )}

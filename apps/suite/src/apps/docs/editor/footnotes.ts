@@ -81,6 +81,8 @@ function notesIn(part: Fragment, document: Doc | null): Notes {
   });
   return notes;
 }
+/** Whether a part of a document has footnotes. */
+export const signed = (part: Fragment) => Object.keys(notesIn(part, null)).length > 0;
 const linkOf = (node: Node | null | undefined) =>
   footnoteId(node?.marks.find((mark) => mark.type.name === "link")?.attrs.href);
 
@@ -107,7 +109,19 @@ class FootnoteSerializer extends DOMSerializer {
   }
 }
 export const footnoteSerializer = (editor: Editor) =>
-  new FootnoteSerializer(editor.schema, footnoteStorage(editor).document);
+  new FootnoteSerializer(editor.schema, footnoteStorage(editor)?.document ?? null);
+
+/** The words of a part of the text, a line for each block, without the signs in it. */
+export function textWithoutSigns(editor: Editor, from: number, to: number): string {
+  const signs = (footnoteKey.getState(editor.state)?.signs ?? []).filter(
+    (sign) => sign.from >= from && sign.from < to,
+  );
+  const starts = [from, ...signs.map((sign) => sign.from + 1)];
+  const ends = [...signs.map((sign) => sign.from), to];
+  return starts
+    .map((start, index) => editor.state.doc.textBetween(start, ends[index] as number, "\n", "\n"))
+    .join("");
+}
 
 /** The words of a copied part with `[1]` for each sign and the notes after them. */
 export function copiedText(part: Fragment, separator: string, document: Doc | null): string {
@@ -252,9 +266,7 @@ export const Footnotes = Extension.create<{ document: Doc | null }, FootnoteStor
           },
           clipboardSerializer: new FootnoteSerializer(this.editor.schema, document),
           clipboardTextSerializer: (slice) =>
-            Object.keys(notesIn(slice.content, document)).length
-              ? copiedText(slice.content, "\n\n", document)
-              : "",
+            signed(slice.content) ? copiedText(slice.content, "\n\n", document) : "",
           handleClick: (view, _position, event) => {
             const sign =
               event.target instanceof Element &&
@@ -269,6 +281,14 @@ export const Footnotes = Extension.create<{ document: Doc | null }, FootnoteStor
     ];
   },
 });
+
+/** Ctrl+Alt+F, as in Google Docs. With Shift it goes to the note beside the caret, and back. */
+export function footnoteShortcut(event: KeyboardEvent): "insert" | "go" | null {
+  // Windows reports AltGr as Ctrl+Alt, and AltGr+F types a character on some keyboards.
+  if (event.code !== "KeyF" || !event.altKey || event.getModifierState("AltGraph")) return null;
+  if (!event.ctrlKey && !event.metaKey) return null;
+  return event.shiftKey ? "go" : "insert";
+}
 
 /** The sign beside the caret, or the first one in the selection. */
 export function footnoteAtCaret(editor: Editor): string | undefined {
