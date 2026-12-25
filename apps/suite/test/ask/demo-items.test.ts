@@ -12,7 +12,7 @@ const now = new Date("2026-12-23T12:00:00Z");
 let reading: PodReading;
 const progress = vi.fn();
 beforeAll(async () => {
-  // The apps date their samples by the clock, which must be the day the questions are asked.
+  // Trips fills the demo pod when it opens, by the clock. Unset, these answers changed at midnight.
   vi.useFakeTimers({ now, toFake: ["Date"] });
   const pod = createDemoPod({ root: DEMO_ROOT, snapshot: await buildDemoStory(now.getTime()) });
   const session = {
@@ -29,7 +29,9 @@ beforeAll(async () => {
     timeZone: "Europe/London",
   });
 }, 120_000);
-afterAll(() => vi.useRealTimers());
+afterAll(() => {
+  vi.useRealTimers();
+});
 const all = (kind: PodItem["kind"]) => reading.items.filter((item) => item.kind === kind);
 const ask = (question: string) =>
   answerQuestion(question, reading.items, {

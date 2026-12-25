@@ -2,12 +2,25 @@
 // AUTHORED-BY Claude Opus 5.6
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { longDay, storyDates } from "../src/lib/demo-pod/story/facts";
 import { seedDemoSession } from "./demo-session";
 
 // Ask answers from the story that the demo pod tells, so it needs all of it.
 // Dates in an answer follow the reader's language, so the reader here is British.
 test.use({ storageState: { cookies: [], origins: [] }, locale: "en-GB" });
 test.beforeEach(({ page }) => seedDemoSession(page, { story: true }));
+
+/** The day of the flight, which the story keeps two to three weeks ahead of today. */
+const flightDay = () => storyDates(Date.now()).lisbon.start;
+
+/** The name of the month that many months ago. */
+const monthName = (ago: number) => {
+  const today = new Date();
+  return new Date(Date.UTC(today.getFullYear(), today.getMonth() - ago, 15)).toLocaleDateString(
+    "en-GB",
+    { month: "long", timeZone: "UTC" },
+  );
+};
 
 const box = (page: Page) => page.getByRole("textbox", { name: "Your question", exact: true });
 const answer = (page: Page) => page.getByRole("region", { name: "Answer", exact: true });
@@ -41,7 +54,9 @@ test("answers from the pod in a sentence, with sources that open in their apps",
   await expect(page.getByRole("switch")).toHaveCount(0);
 
   await ask(page, "When do we fly to Lisbon?");
-  await expect(answer(page)).toContainText(/You fly .*to Lisbon on Friday 8 January.* at 09:30/);
+  await expect(answer(page)).toContainText(
+    new RegExp(`You fly .*to Lisbon on ${longDay(flightDay())}.* at 09:30`),
+  );
   await expect(answer(page)).toContainText("EX4Q8R");
   await expect(answer(page)).toContainText("Understood as:");
   await accessible(page);
@@ -141,38 +156,46 @@ for (const [device, viewport] of [
   ["a phone", { width: 375, height: 740 }],
 ] as const)
   test(`goes on from one question to the next on ${device}`, async ({ page, context }) => {
+    const last = monthName(1);
+    const before = monthName(2);
     // Each question used to stand alone, so "And the month before?" had no answer.
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     await page.setViewportSize(viewport);
     await page.goto("/ask");
     await expect(box(page)).toBeVisible({ timeout: 45_000 });
     await ask(page, "How much did I spend on groceries last month?");
-    await expect(answer(page)).toContainText(/You spent £[\d.]+ on groceries in November/);
+    await expect(answer(page)).toContainText(
+      new RegExp(`You spent £[\\d.]+ on groceries in ${last}`),
+    );
     // The question is selected, so the next one is typed over it.
     await page.keyboard.type("And the month before?");
     await page.keyboard.press("Enter");
-    const october = "How much did I spend on groceries in October?";
-    await expect(answer(page).getByText(october, { exact: true })).toBeVisible();
-    await expect(answer(page)).toContainText(/You spent £[\d.]+ on groceries in October/);
+    const earlier = `How much did I spend on groceries in ${before}?`;
+    await expect(answer(page).getByText(earlier, { exact: true })).toBeVisible();
+    await expect(answer(page)).toContainText(
+      new RegExp(`You spent £[\\d.]+ on groceries in ${before}`),
+    );
     await page.getByRole("button", { name: "Copy the answer" }).click();
     await expect(page.getByText("Answer copied", { exact: true })).toBeVisible();
     expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(
-      /^You spent £[\d.]+ on groceries in October/,
+      new RegExp(`^You spent £[\\d.]+ on groceries in ${before}`),
     );
     await accessible(page);
 
     await page.getByRole("button", { name: "Clear the question" }).click();
     await page.keyboard.type("What about eating out?");
     await page.keyboard.press("Enter");
-    await expect(answer(page)).toContainText(/on eating out in October/);
+    await expect(answer(page)).toContainText(new RegExp(`on eating out in ${before}`));
     // Back goes through the questions, and a reload keeps the one on the page.
     await page.goBack();
-    await expect(box(page)).toHaveValue(october);
-    await expect(answer(page)).toContainText(/on groceries in October/);
+    await expect(box(page)).toHaveValue(earlier);
+    await expect(answer(page)).toContainText(new RegExp(`on groceries in ${before}`));
     await page.reload();
-    await expect(answer(page)).toContainText(/on groceries in October/, { timeout: 45_000 });
+    await expect(answer(page)).toContainText(new RegExp(`on groceries in ${before}`), {
+      timeout: 45_000,
+    });
     await page.goBack();
-    await expect(answer(page)).toContainText(/on groceries in November/);
+    await expect(answer(page)).toContainText(new RegExp(`on groceries in ${last}`));
     await page.goBack();
     await expect(page.getByRole("region", { name: "Questions to try" })).toBeVisible();
     await expect(box(page)).toHaveValue("");
@@ -185,8 +208,12 @@ test.describe("a reader in the United States", () => {
     await page.goto("/ask");
     await expect(box(page)).toBeVisible({ timeout: 45_000 });
     await ask(page, "When do we fly to Lisbon?");
-    await expect(answer(page)).toContainText(/to Lisbon on Friday, January 8.* at 9:30\sAM/);
-    await expect(page.getByText(/Jan 8, 9:30\sAM/).first()).toBeVisible();
+    const day = (month: "long" | "short") =>
+      new Date(`${flightDay()}T12:00:00Z`).toLocaleDateString("en-US", { month, day: "numeric" });
+    await expect(answer(page)).toContainText(
+      new RegExp(`to Lisbon on Friday, ${day("long")}.* at 9:30\\sAM`),
+    );
+    await expect(page.getByText(new RegExp(`${day("short")}, 9:30\\sAM`)).first()).toBeVisible();
     await expect(page.getByText("09:30")).toHaveCount(0);
   });
 });
