@@ -74,6 +74,7 @@ import {
 import { sharedBoardFiles } from "../lib/shared-board";
 import { COPY_GAP } from "../lib/shared-draft";
 import { canShare } from "../lib/sharing";
+import type { StillOpen } from "../lib/trash";
 import { UNDO_MS } from "../lib/undo-time";
 import type { Arrival, BoardAutosave } from "../state/autosave";
 import { mergeBoardFields } from "../state/board-fields";
@@ -98,6 +99,26 @@ const onlyOnce = <T,>(id: string, run: () => Promise<T>): Promise<T> =>
   typeof navigator !== "undefined" && navigator.locks
     ? (navigator.locks.request(`whiteboard-new:${id}`, run) as Promise<T>)
     : run();
+/** Part of a deleted board couldn't be made private; the person can try again. */
+const tellStillOpen =
+  (name: string): StillOpen =>
+  (retry) =>
+    void toast.error(`People who could open ${name} may still be able to open its drawing.`, {
+      duration: Number.POSITIVE_INFINITY,
+      action: {
+        label: "Try again",
+        onClick: () =>
+          void retry().then(
+            (now) => {
+              if (now === "open") tellStillOpen(name)(retry);
+              else if (now === "back")
+                toast("The board was restored. Its Share window says who can open it.");
+              else toast.success("Only you can open its drawing now");
+            },
+            () => tellStillOpen(name)(retry),
+          ),
+      },
+    });
 const isMissing = (error: unknown) => error instanceof StorageError && error.code === "not-found";
 function SessionGate() {
   const state = usePodSessionState();
@@ -134,7 +155,7 @@ function Boards({ session }: { session: PodSession }) {
     [attempt, setAttempt] = useState(0),
     [query, setQuery] = useState(searchInAddress),
     [naming, setNaming] = useState(false),
-    [sharing, setSharing] = useState(false);
+    [sharing, setSharing] = useState<string | null>(null);
   // The open board's name and menus go in the shell's top bar, leaving the page to the canvas.
   const [headerSlot, setHeaderSlot] = useState<HTMLElement | null>(null);
   const show = useCallback((id: string | null, how: "push" | "replace" = "push") => {
@@ -142,6 +163,9 @@ function Boards({ session }: { session: PodSession }) {
     showInAddress(id, how);
     setQuery(searchInAddress());
   }, []);
+  // Going somewhere else closes the share dialog.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when another board or the list is shown.
+  useEffect(() => setSharing(null), [selected]);
   // A link followed on this page, such as a search result, changes only the address.
   const linked = useSearchParams()?.get("board") ?? null;
   // biome-ignore lint/correctness/useExhaustiveDependencies: read the address again when it changes
@@ -507,7 +531,9 @@ function Boards({ session }: { session: PodSession }) {
           const due = found && deletions?.due(found);
           if (due) finishDeleting.current(opened, found, due.at);
           else {
-            // Gone already, or changed since by someone who wants it.
+            // Gone already, or changed since by someone who wants it. One that went to Trash as the
+            // page closed may still be open to the people it was shared with.
+            if (!found) void opened.closeTrashed?.(id, tellStillOpen("the board")).catch(() => {});
             deletions?.remove(id);
             deleting.current.delete(id);
           }
@@ -703,7 +729,8 @@ function Boards({ session }: { session: PodSession }) {
     setBoards((current) => current.filter((b) => b.id !== board.id));
     if (selected === board.id) show(null, "replace");
     let undone = false;
-    toast(`Deleted “${board.title}”`, {
+    const recoverable = repository.goesToTrash(board);
+    toast(recoverable ? `“${board.title}” moved to Trash` : `Deleted “${board.title}”`, {
       duration: UNDO_MS,
       action: {
         label: "Undo",
@@ -711,7 +738,13 @@ function Boards({ session }: { session: PodSession }) {
           if (undone) return;
           undone = true;
           // The message stays up for as long as the pointer rests on it.
-          if (!removals.current.has(id)) return create(local.title, local.scene);
+          if (!removals.current.has(id)) {
+            if (!recoverable) create(local.title, local.scene);
+            // One that couldn't be moved is back on the list.
+            else if (!latest.current.some((b) => b.id === id))
+              toast(`“${board.title}” is already in Trash. You can restore it from Drive.`);
+            return;
+          }
           clearTimeout(timer);
           removals.current.delete(id);
           deleting.current.delete(id);
@@ -746,7 +779,7 @@ function Boards({ session }: { session: PodSession }) {
     const timer = setTimeout(go, UNDO_MS);
     removals.current.set(id, go);
   };
-  /** Deletes a board's files, and puts it back on the list when that can't be done. */
+  /** Moves a board to Trash, or deletes its files, and puts it back on the list when that can't be done. */
   const erase = (
     pod: WhiteboardRepository,
     board: Board,
@@ -757,7 +790,7 @@ function Boards({ session }: { session: PodSession }) {
     void task(async () => {
       const saved = writer ? mergeBoardFields(board, await writer.finish(), "canvas") : board;
       try {
-        await pod.remove(saved);
+        await pod.remove(saved, tellStillOpen(`“${board.title}”`));
       } catch (error) {
         // A board that is already gone is what this deletion asked for: succeed quietly.
         if (!isMissing(error)) {
@@ -861,6 +894,8 @@ function Boards({ session }: { session: PodSession }) {
     () => (selected ? sharedBoardFiles(selected, session.storageUrl) : null),
     [selected, session.storageUrl],
   );
+  /** A board that was looked for and isn't in the pod. Its page stays, with the way back to the rest. */
+  const [absent, setAbsent] = useState<string | null>(null);
   const missing = selected !== null && !open && !shared && boot === "ready";
   useEffect(() => {
     if (!missing || !repository) return;
@@ -870,10 +905,12 @@ function Boards({ session }: { session: PodSession }) {
       toast.error(message);
       show(null, "replace");
     };
-    const gone = "That board isn't in your pod any more.";
+    const gone = () => {
+      if (active) setAbsent(selected);
+    };
     // Back to the address a board had before the pod gave it one.
     const address = addresses.current.get(selected) ?? boardUrlIn(repository.container, selected);
-    if (!address) return leave(gone);
+    if (!address) return gone();
     if (address !== selected) return show(address, "replace");
     // Back to a board that was just deleted. Undo is how to have it again.
     if (deleting.current.has(address)) return leave("You deleted that board.");
@@ -882,7 +919,7 @@ function Boards({ session }: { session: PodSession }) {
       (found) => {
         if (active) setBoards((current) => [...current.filter((b) => b.id !== found.id), found]);
       },
-      (error) => leave(isMissing(error) ? gone : "This board couldn't be opened. Try again."),
+      (error) => (isMissing(error) ? gone() : leave("This board couldn't be opened. Try again.")),
     );
     return () => {
       active = false;
@@ -891,6 +928,7 @@ function Boards({ session }: { session: PodSession }) {
   const picturesLost =
     conflicted !== null &&
     missingPictures((dirty.current.get(conflicted.id) ?? conflicted).scene).length > 0;
+  const toShare = sharing === null ? undefined : boards.find((b) => b.id === sharing);
   const recent = recentBoards(boards);
   /** Someone else's board may hold a comment that its owner's pod has not taken. */
   const leaveTo = (go: () => void) => {
@@ -905,7 +943,7 @@ function Boards({ session }: { session: PodSession }) {
         New board
       </Button>
       <nav aria-label="Boards">
-        <BoardLink id={null} current={!open && !query} onOpen={leave}>
+        <BoardLink id={null} current={selected === null && !query} onOpen={leave}>
           <LayoutGrid size={16} aria-hidden="true" />
           <span>All boards</span>
         </BoardLink>
@@ -924,7 +962,7 @@ function Boards({ session }: { session: PodSession }) {
     setQuery(words);
   };
   const watch = useCallback(
-    (check: () => void) => {
+    (check: () => unknown) => {
       const stop = reloadOnChange(
         session,
         async () => check(),
@@ -980,7 +1018,7 @@ function Boards({ session }: { session: PodSession }) {
         joined={joined.current.get(firstIds.current.get(board.id) ?? "")}
         onShare={
           repository && canShare(board) && session.mode !== "extension"
-            ? () => setSharing(true)
+            ? () => setSharing(board.id)
             : undefined
         }
         onRename={
@@ -995,6 +1033,24 @@ function Boards({ session }: { session: PodSession }) {
         versions={versions}
         remarks={remarks}
       />
+    );
+  else if (missing && absent === selected)
+    content = (
+      <div className="wb-page">
+        <AppHeading>Board not found</AppHeading>
+        <EmptyState
+          headingLevel={2}
+          title="This board isn't here"
+          body="It may have been deleted, or it belongs to another account."
+          primaryAction={
+            <Button asChild>
+              <BoardLink id={null} onOpen={leave}>
+                See all boards
+              </BoardLink>
+            </Button>
+          }
+        />
+      </div>
     );
   else if (missing || (selected !== null && boot === "loading"))
     content = (
@@ -1024,6 +1080,7 @@ function Boards({ session }: { session: PodSession }) {
               onNew={() => setNaming(true)}
               onCreate={create}
               onRename={rename}
+              onShare={session.mode === "extension" ? undefined : (b) => setSharing(b.id)}
               onDelete={remove}
             />
             {boot === "error" && (
@@ -1074,9 +1131,9 @@ function Boards({ session }: { session: PodSession }) {
           </p>
         )}
         {content}
-        {sharing && board && (
+        {toShare && (
           <Suspense>
-            <ShareBoard board={board} session={session} onClose={() => setSharing(false)} />
+            <ShareBoard board={toShare} session={session} onClose={() => setSharing(null)} />
           </Suspense>
         )}
         {naming && (

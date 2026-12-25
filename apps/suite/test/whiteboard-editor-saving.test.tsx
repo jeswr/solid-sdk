@@ -21,6 +21,7 @@ import { activateDraftOwner, BoardDrafts, PICTURE_ROOM } from "../src/apps/white
 import { BoardCanvasError } from "../src/apps/whiteboard/lib/drawing-io";
 import type { Board, BoardAccess } from "../src/apps/whiteboard/lib/repository";
 import { leavingNeedsWarning } from "../src/shell/lib/leave-warning";
+import { ShortcutsProvider } from "../src/shell/shortcuts/provider";
 
 const session = vi.hoisted(() => ({
   webId: "https://pod.example/me",
@@ -34,6 +35,7 @@ const pod = vi.hoisted(() => ({
   save: vi.fn(async (saved: object, scene: object) => ({ ...saved, scene })),
   rename: vi.fn(),
   remove: vi.fn(),
+  goesToTrash: (): boolean => false,
   versions: { folderOf: () => null, saved: vi.fn() },
   unreadable: [],
   truncated: false,
@@ -419,9 +421,12 @@ it("opens the board in the address, follows Back, and says when a board is gone"
   expect(screen.getByRole("heading", { name: "Whiteboards" })).toBeTruthy();
   history.replaceState(null, "", "/?board=https%3A%2F%2Fpod.example%2Fgone.ttl");
   await act(async () => void fireEvent.popState(window));
-  expect(location.search).toBe("");
-  expect(screen.getByText("That board isn't in your pod any more.")).toBeTruthy();
+  // It used to be a passing message over the list.
+  expect(screen.getByText("This board isn't here")).toBeTruthy();
   expect(pod.read).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("link", { name: "See all boards" }));
+  expect(location.search).toBe("");
+  expect(screen.getByRole("heading", { name: "Whiteboards" })).toBeTruthy();
 });
 
 it("opens another board, or the list, when a link is followed while a board is open", async () => {
@@ -459,10 +464,81 @@ it("opens a linked board the list leaves out, and tells a missing one from one i
   expect(canvas()).toBeTruthy();
   pod.read.mockRejectedValueOnce(new StorageError("not-found", { method: "GET", url: "x" }));
   await link("Gone");
-  expect(screen.getAllByText("That board isn't in your pod any more.")).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Board not found" })).toBeTruthy();
+  expect(screen.queryByRole("article")).toBeNull();
+  // The sidebar leads back too.
+  fireEvent.click(screen.getByRole("link", { name: "All boards" }));
+  expect(screen.getByRole("heading", { name: "Whiteboards" })).toBeTruthy();
   pod.read.mockRejectedValueOnce(new Error("offline"));
   await link("Unread");
   expect(screen.getByText("This board couldn't be opened. Try again.")).toBeTruthy();
+});
+
+it("offers the suite's actions on a board's menu, in the suite's order", async () => {
+  const plan = {
+    ...stored("Plan", emptyScene()),
+    blob: "https://pod.example/whiteboards/Plan.excalidraw",
+  };
+  pod.list.mockResolvedValue([plan]);
+  Object.assign(session, { fetch: async () => new Response(null, { status: 404 }) });
+  onTestFinished(() => void Reflect.deleteProperty(session, "fetch"));
+  vi.stubGlobal("matchMedia", () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+  const copied = vi.fn(async (_text: string) => {});
+  vi.stubGlobal("navigator", Object.assign(window.navigator, { clipboard: { writeText: copied } }));
+  render(
+    <ShortcutsProvider>
+      <WhiteboardApp />
+    </ShortcutsProvider>,
+  );
+  await act(async () => {});
+  const menu = () =>
+    fireEvent.keyDown(screen.getByRole("button", { name: "Actions for Plan" }), { key: "Enter" });
+  menu();
+  expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+    "Open",
+    "Share",
+    "Copy link",
+    "Download",
+    "Rename",
+    "Make a copy",
+    "Delete",
+  ]);
+  await act(async () => void fireEvent.click(screen.getByRole("menuitem", { name: "Copy link" })));
+  expect(copied).toHaveBeenCalledWith(
+    `${location.origin}/whiteboard?board=${encodeURIComponent(plan.id)}`,
+  );
+  menu();
+  // The dialog an open board has.
+  fireEvent.click(screen.getByRole("menuitem", { name: "Share" }));
+  const dialog = await screen.findByRole("dialog", undefined, { timeout: 10_000 });
+  expect(dialog.textContent).toContain("Plan");
+  fireEvent.keyDown(dialog, { key: "Escape" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  menu();
+  fireEvent.click(screen.getByRole("menuitem", { name: "Open" }));
+  expect(canvas()).toBeTruthy();
+});
+
+it("starts a new board with C on the list, and leaves C to the open board", async () => {
+  const plan = stored("Plan", emptyScene());
+  pod.list.mockResolvedValue([plan]);
+  render(
+    <ShortcutsProvider>
+      <WhiteboardApp />
+    </ShortcutsProvider>,
+  );
+  await act(async () => {});
+  fireEvent.click(screen.getByRole("button", { name: "Open Plan" }));
+  fireEvent.keyDown(document.body, { key: "c" });
+  expect(screen.queryByLabelText("Board name")).toBeNull();
+  history.replaceState(null, "", "/");
+  await act(async () => void fireEvent.popState(window));
+  fireEvent.keyDown(document.body, { key: "c" });
+  expect(screen.getByLabelText("Board name")).toBeTruthy();
 });
 
 const newBoard = async () => {

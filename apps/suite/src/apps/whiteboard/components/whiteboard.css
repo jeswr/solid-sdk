@@ -1532,6 +1532,25 @@
     min-height: 44px;
   }
 }
+.wb-arrived {
+  fill: none;
+  stroke: var(--wb-guide);
+  opacity: 0;
+  animation: wb-arrived-fade 2s ease-in;
+}
+@keyframes wb-arrived-fade {
+  0%,
+  40% {
+    opacity: 1;
+  }
+}
+/* Without the fade the outline is simply taken away. */
+@media (prefers-reduced-motion: reduce) {
+  .wb-arrived {
+    opacity: 1;
+    animation: none;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .wb-card {
     transition: none;

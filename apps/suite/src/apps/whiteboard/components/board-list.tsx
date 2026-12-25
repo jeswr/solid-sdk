@@ -8,16 +8,37 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
   EmptyState,
   IconButton,
   toast,
 } from "@jeswr/suite-ui";
-import { Copy, Ellipsis, Pencil, Plus, Trash2, Upload, X } from "lucide-react";
+import {
+  Copy,
+  Download,
+  Ellipsis,
+  Link2,
+  Pencil,
+  Plus,
+  Presentation,
+  Share2,
+  Trash2,
+  Upload,
+  X,
+} from "lucide-react";
 import { memo, useMemo, useRef, useState } from "react";
+import { isShortcutLayerTarget } from "@/shell/lib/shortcuts";
+import { useShortcut } from "@/shell/shortcuts/provider";
+import { boardLink } from "../lib/address";
 import { boardUpdated, recentBoards, searchBoards, shapeCount, updatedLabel } from "../lib/boards";
 import { withoutComments } from "../lib/comments";
 import type { Board } from "../lib/repository";
+import { canShare } from "../lib/sharing";
+import { BOARD_FILES, saveBoardFile } from "./board-file";
 import { NameDialog } from "./name-dialog";
 
 const BoardThumbnail = memo(function BoardThumbnail({ scene }: { scene: Scene }) {
@@ -29,6 +50,26 @@ const BoardThumbnail = memo(function BoardThumbnail({ scene }: { scene: Scene })
   // biome-ignore lint/performance/noImgElement: a local generated SVG thumbnail needs no image optimiser or network request.
   return <img alt="" src={src} draggable={false} />;
 });
+/** Inside the frame, where the suite's shortcuts are. An open board has none of this: C comments. */
+function NewBoardKey({ onNew }: { onNew: () => void }) {
+  useShortcut({
+    id: "whiteboard.new",
+    keys: "c",
+    label: "New board",
+    group: "Whiteboard",
+    run: onNew,
+    when: () => !isShortcutLayerTarget(document.activeElement),
+  });
+  return null;
+}
+function copyLink(board: Board) {
+  void Promise.resolve()
+    .then(() => navigator.clipboard.writeText(boardLink(board.descriptor)))
+    .then(
+      () => toast.success("Link copied"),
+      () => toast.error("Couldn't copy the link."),
+    );
+}
 function summary(board: Board): string {
   const count = shapeCount(board.scene);
   const updated = boardUpdated(board);
@@ -47,6 +88,7 @@ export function BoardList({
   onNew,
   onCreate,
   onRename,
+  onShare,
   onDelete,
 }: {
   boards: Board[];
@@ -60,6 +102,8 @@ export function BoardList({
   onNew: () => void;
   onCreate: (title: string, scene: Scene, open?: boolean) => void;
   onRename: (board: Board, title: string) => void;
+  /** Absent where nothing can be shared from here. */
+  onShare?: ((board: Board) => void) | undefined;
   onDelete: (board: Board) => void;
 }) {
   const [naming, setNaming] = useState<Board | null>(null);
@@ -67,6 +111,7 @@ export function BoardList({
   const upload = useRef<HTMLInputElement>(null);
   return (
     <>
+      <NewBoardKey onNew={onNew} />
       <div className="wb-list-actions">
         <Button className="wb-desktop-new suite-in-sidebar" onClick={onNew}>
           <Plus size={18} aria-hidden="true" />
@@ -158,6 +203,39 @@ export function BoardList({
                     </IconButton>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
+                    <DropdownMenuItem onSelect={() => onOpen(board)}>
+                      <Presentation size={16} aria-hidden="true" />
+                      Open
+                    </DropdownMenuItem>
+                    {onShare && (
+                      <DropdownMenuItem
+                        disabled={!ready || !canShare(board)}
+                        onSelect={() => onShare(board)}
+                      >
+                        <Share2 size={16} aria-hidden="true" />
+                        Share
+                      </DropdownMenuItem>
+                    )}
+                    <DropdownMenuItem disabled={!board.descriptor} onSelect={() => copyLink(board)}>
+                      <Link2 size={16} aria-hidden="true" />
+                      Copy link
+                    </DropdownMenuItem>
+                    <DropdownMenuSub>
+                      <DropdownMenuSubTrigger disabled={!!board.awaiting?.length}>
+                        <Download size={16} aria-hidden="true" />
+                        Download
+                      </DropdownMenuSubTrigger>
+                      <DropdownMenuSubContent>
+                        {BOARD_FILES.map((file) => (
+                          <DropdownMenuItem
+                            key={file.extension}
+                            onSelect={() => void saveBoardFile(board, file)}
+                          >
+                            {file.label}
+                          </DropdownMenuItem>
+                        ))}
+                      </DropdownMenuSubContent>
+                    </DropdownMenuSub>
                     <DropdownMenuItem
                       disabled={!ready || !board.descriptor}
                       onSelect={() => setNaming(board)}
@@ -173,9 +251,11 @@ export function BoardList({
                       }
                     >
                       <Copy size={16} aria-hidden="true" />
-                      Duplicate
+                      Make a copy
                     </DropdownMenuItem>
+                    <DropdownMenuSeparator />
                     <DropdownMenuItem
+                      variant="destructive"
                       disabled={!ready || !board.descriptor}
                       onSelect={() => onDelete(board)}
                     >

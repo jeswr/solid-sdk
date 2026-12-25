@@ -326,13 +326,15 @@ export class DrawingIO implements DrawingAccess {
       descriptorText: ttl,
     };
   }
+  /** The version of the board's own file that this board was read from. */
+  protected async descriptorVersion(board: Board): Promise<string> {
+    return board.descriptorEtag
+      ? validator(board.descriptorEtag)
+      : this.matchingVersion(board.descriptor, board.descriptorText);
+  }
   async remove(board: Board): Promise<void> {
     // Delete the descriptor first; an orphan blob is preferable to a broken visible board.
-    await this.storage.delete(board.descriptor, {
-      ifMatch: board.descriptorEtag
-        ? validator(board.descriptorEtag)
-        : await this.matchingVersion(board.descriptor, board.descriptorText),
-    });
+    await this.storage.delete(board.descriptor, { ifMatch: await this.descriptorVersion(board) });
     try {
       if (
         (await this.storage.parentOf(board.blob)) === this.container &&

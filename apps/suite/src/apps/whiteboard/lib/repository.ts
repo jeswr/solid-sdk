@@ -16,6 +16,7 @@ import { drawingDemoTransport } from "../demo/transport";
 import type { Board } from "./drawing-io";
 import { DrawingIO, isBoardEntry } from "./drawing-io";
 import { BoardRemarks, remarksOf } from "./remarks";
+import type { StillOpen } from "./trash";
 import { BoardVersions } from "./versions";
 
 export type { Board } from "./drawing-io";
@@ -40,7 +41,24 @@ export class WhiteboardRepository extends DrawingIO {
   readonly versions = new BoardVersions(this.storage);
   /** Takes away the access that people had to the comments beside a board. */
   closeRemarks: ((descriptor: string) => Promise<void>) | undefined;
-  override async remove(board: Board): Promise<void> {
+  /** Moves a board to Drive's Trash. Absent where there is none. */
+  toTrash: ((board: Board, version: string, stillOpen: StillOpen) => Promise<void>) | undefined;
+  /** Closes what a board that is in Trash left in its place, if that was not done yet. */
+  closeTrashed: ((descriptor: string, stillOpen: StillOpen) => Promise<void>) | undefined;
+  /**
+   * Whether a deleted board can be restored from Trash. Drive has to know a board from its address,
+   * so one in another folder, or on storage that names files itself, is deleted for good.
+   */
+  goesToTrash(board: Pick<Board, "descriptor" | "blob">): boolean {
+    return (
+      this.toTrash !== undefined &&
+      this.versions.folderOf(board) !== null &&
+      new URL(".", board.descriptor).href === new URL("whiteboards/", this.storage.root).href
+    );
+  }
+  override async remove(board: Board, stillOpen: StillOpen = () => {}): Promise<void> {
+    if (this.toTrash && this.goesToTrash(board))
+      return this.toTrash(board, await this.descriptorVersion(board), stillOpen);
     await super.remove(board);
     // First, so that nobody is still let into the folder if it can't be cleared away.
     if (this.versions.folderOf(board)) await this.closeRemarks?.(board.descriptor);
@@ -165,6 +183,12 @@ export async function openWhiteboards(session: PodSession) {
   const repository = await prepareWhiteboards(client.storage, index, { deferRegistration: true });
   repository.closeRemarks = (descriptor) =>
     new BoardRemarks(remarksOf(descriptor), wacView(freshFetch, session.storageUrl)).close();
+  // Drive's file operations load only when something is deleted.
+  if (client.storage.protocol === "solid" && client.storage.root === session.storageUrl) {
+    repository.toTrash = async (...args) => (await import("./trash")).trashBoard(session, ...args);
+    repository.closeTrashed = async (...args) =>
+      (await import("./trash")).closeBoardParts(session, ...args);
+  }
   return repository;
 }
 export function isConflict(error: unknown): boolean {

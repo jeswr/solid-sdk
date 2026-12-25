@@ -81,10 +81,10 @@ test("demo boards, drawing, undo, exports and persistence are accessible", async
   await page.reload();
   await expect(page.getByRole("button", { name: /A bright idea at/ })).toHaveCount(1);
 });
-test("board duplicate, rename, delete with undo and mobile canvas", async ({ page }) => {
+test("board copy, rename, delete with undo and mobile canvas", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 900 });
   await page.goto("/whiteboard");
-  await boardAction(page, "Garden beds", "Duplicate");
+  await boardAction(page, "Garden beds", "Make a copy");
   // A copy can be renamed once it has its address in the pod.
   await expect(page.getByRole("article", { name: "Garden beds — copy" })).not.toContainText(
     "Saving new board",
@@ -97,6 +97,52 @@ test("board duplicate, rename, delete with undo and mobile canvas", async ({ pag
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(page.getByRole("article", { name: "Garden copy", exact: true })).toBeVisible();
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+});
+
+test("the list lists its own shortcuts, and C makes a new board there", async ({ page }) => {
+  await page.goto("/whiteboard");
+  await expect(page.getByRole("article", { name: "Garden beds", exact: true })).toBeVisible();
+  await page.keyboard.press("?");
+  const help = page.getByRole("dialog", { name: "Keyboard shortcuts" });
+  await expect(help.getByRole("table", { name: "Whiteboard" })).toContainText("New board");
+  await page.keyboard.press("Escape");
+  await expect(help).toBeHidden();
+  await page.keyboard.press("c");
+  const name = page.getByLabel("Board name", { exact: true });
+  await expect(name).toBeVisible();
+  // Typed in a box, C is only a letter.
+  await name.fill("");
+  await name.press("c");
+  await expect(name).toHaveValue("c");
+});
+
+test("a board's menu shares it, copies its link and downloads it", async ({ page }) => {
+  await page.goto("/whiteboard");
+  await page.getByRole("button", { name: "Actions for Garden beds", exact: true }).click();
+  await expect(page.getByRole("menuitem")).toHaveText([
+    "Open",
+    "Share",
+    "Copy link",
+    "Download",
+    "Rename",
+    "Make a copy",
+    "Delete",
+  ]);
+  await page.getByRole("menuitem", { name: "Download", exact: true }).press("ArrowRight");
+  const saved = page.waitForEvent("download");
+  await page.getByRole("menuitem", { name: "Drawing (SVG)", exact: true }).click();
+  expect((await saved).suggestedFilename()).toBe("Garden beds.svg");
+  await boardAction(page, "Garden beds", "Share");
+  await expect(page.getByRole("dialog", { name: /Garden beds/ })).toBeVisible();
+});
+
+test("a link to a board that isn't there says so and leads back", async ({ page }) => {
+  // It used to be a passing message over the list.
+  await page.goto("/whiteboard?board=https%3A%2F%2Fnobody.example%2Fgone");
+  await expect(page.getByRole("heading", { name: "Board not found" })).toBeVisible();
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await page.getByRole("link", { name: "See all boards", exact: true }).click();
+  await expect(page.getByRole("article", { name: "Garden beds", exact: true })).toBeVisible();
 });
 
 for (const width of [375, 768, 1280]) {
@@ -688,7 +734,7 @@ test("a deleted comment comes back with Undo, and files leave comments out", asy
   expect(file).toContain("rectangle");
   expect(file).not.toContain("Not for the client");
   await page.goto("/whiteboard");
-  await boardAction(page, "Private talk", "Duplicate");
+  await boardAction(page, "Private talk", "Make a copy");
   await page.getByRole("button", { name: "Open Private talk — copy", exact: true }).click();
   await expect(shape(page, /rectangle at/)).toHaveCount(1);
   await expect(pin(page, /^Comment by/)).toHaveCount(0);
@@ -846,7 +892,7 @@ test("the map shows the whole board and goes where it is pressed", async ({ page
   await expect(map).toBeVisible();
 });
 
-test("a deleted board comes back as the same board, and goes for good if it is not asked for", async ({
+test("a deleted board comes back as the same board, and goes to Trash if it is not asked for", async ({
   page,
 }) => {
   await boardWithBox(page, "Second thoughts");

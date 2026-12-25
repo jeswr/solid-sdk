@@ -15,6 +15,7 @@ import {
   type DraftStorage,
 } from "../src/apps/whiteboard/lib/drafts";
 import type { Board } from "../src/apps/whiteboard/lib/repository";
+import type { StillOpen } from "../src/apps/whiteboard/lib/trash";
 import { BoardAutosave } from "../src/apps/whiteboard/state/autosave";
 import { closeOpenCopies } from "../src/lib/session/open-copies";
 
@@ -57,6 +58,7 @@ const repo = vi.hoisted(() => ({
   save: vi.fn(),
   rename: vi.fn(),
   remove: vi.fn(),
+  goesToTrash: (): boolean => false,
   versions: { folderOf: () => null, saved: vi.fn() },
   unreadable: [],
   truncated: false,
@@ -65,7 +67,7 @@ const repo = vi.hoisted(() => ({
 // A deleted board's files go at once here: the wait for Undo has its own test in a browser.
 vi.mock("../src/apps/whiteboard/lib/undo-time", () => ({ UNDO_MS: 0 }));
 const notices = vi.hoisted(() =>
-  Object.assign(vi.fn(), { error: vi.fn(), warning: vi.fn(), dismiss: vi.fn() }),
+  Object.assign(vi.fn(), { error: vi.fn(), warning: vi.fn(), success: vi.fn(), dismiss: vi.fn() }),
 );
 vi.mock("@jeswr/suite-ui", () =>
   Object.fromEntries([
@@ -85,6 +87,10 @@ vi.mock("@jeswr/suite-ui", () =>
       "DropdownMenu",
       "DropdownMenuContent",
       "DropdownMenuItem",
+      "DropdownMenuSeparator",
+      "DropdownMenuSub",
+      "DropdownMenuSubContent",
+      "DropdownMenuSubTrigger",
       "DropdownMenuTrigger",
       "ContextMenu",
       "ContextMenuContent",
@@ -453,6 +459,43 @@ it("brings a deleted board back as it was, and makes a copy once its files have 
   await vi.waitFor(() => expect(repo.create).toHaveBeenCalled());
 });
 
+it("says that a board went to Trash, and where to find it once Undo has passed", async () => {
+  const { render } = await mount();
+  const goes = vi.spyOn(repo, "goesToTrash").mockReturnValue(true);
+  type Told = [string, { action: { onClick: () => void } }];
+  try {
+    listOf(render()).onDelete(board);
+    const [message, options] = notices.mock.lastCall as unknown as Told;
+    expect(message).toBe(`“${board.title}” moved to Trash`);
+    await vi.waitFor(() => expect(repo.remove).toHaveBeenCalledOnce());
+    render();
+    options.action.onClick();
+    // It used to make a second board, while the first one can be restored.
+    expect(repo.create).not.toHaveBeenCalled();
+    expect(notices.mock.lastCall?.[0]).toContain("already in Trash");
+    // Someone may still open its drawing: said until it is closed.
+    const stillOpen = repo.remove.mock.lastCall?.[1] as StillOpen;
+    for (const [answer, notice, words] of [
+      ["open", notices.error, "may still be able to open"],
+      ["back", notices, "restored"],
+      ["closed", notices.success, "Only you"],
+    ] as const) {
+      stillOpen(async () => answer);
+      const [, again] = notices.error.mock.lastCall as unknown as Told;
+      notice.mockClear();
+      again.action.onClick();
+      await vi.waitFor(() => expect(notice.mock.lastCall?.[0]).toContain(words));
+    }
+    stillOpen(() => Promise.reject(new Error("offline")));
+    const [, again] = notices.error.mock.lastCall as unknown as Told;
+    notices.error.mockClear();
+    again.action.onClick();
+    await vi.waitFor(() => expect(notices.error).toHaveBeenCalledOnce());
+  } finally {
+    goes.mockRestore();
+  }
+});
+
 describe("a deletion that an earlier page announced", () => {
   const Deleting = `whiteboard.deleting.v1:${JSON.stringify([pod.webId, pod.storageUrl])}`;
   const { id, etag, descriptorEtag } = board;
@@ -564,7 +607,9 @@ it("keeps a writer registered when Strict Mode re-registers it before the first 
   editor.onBack();
   repo.remove.mockResolvedValueOnce(undefined);
   listOf(render()).onDelete(board);
-  await vi.waitFor(() => expect(repo.remove).toHaveBeenCalledWith({ ...board, etag: '"writer"' }));
+  await vi.waitFor(() =>
+    expect(repo.remove).toHaveBeenCalledWith({ ...board, etag: '"writer"' }, expect.any(Function)),
+  );
   expect(finish).toHaveBeenCalledOnce();
   second?.();
 });
@@ -625,7 +670,9 @@ it("removes a retired writer without removing a newer registration for the same 
   editor.onBack();
   repo.remove.mockResolvedValueOnce(undefined);
   (find(render(), BoardList).props.onDelete as (b: Board) => void)(board);
-  await vi.waitFor(() => expect(repo.remove).toHaveBeenCalledWith({ ...board, etag: '"fresh"' }));
+  await vi.waitFor(() =>
+    expect(repo.remove).toHaveBeenCalledWith({ ...board, etag: '"fresh"' }, expect.any(Function)),
+  );
   expect(staleFinish).not.toHaveBeenCalled();
   expect(freshFinish).toHaveBeenCalledOnce();
   unregisterFresh?.();

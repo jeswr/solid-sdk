@@ -845,7 +845,8 @@ async function runTrash(
   const entries = items.map((item) => {
     const slot = `${trash}${crypto.randomUUID()}/`;
     // What another app made is listed by its title, but keeps its own file name in the slot.
-    const file = item.workbook || item.app ? nameOf(item.url) : item.name;
+    const file =
+      item.workbook || item.app || isBoardOriginal(client, item.url) ? nameOf(item.url) : item.name;
     const to = childUrl(slot, file, item.kind === "folder");
     return {
       url: to,
@@ -987,7 +988,7 @@ function slotOf(driveRoot: string, entry: Pick<TrashEntry, "url">): string {
 function validateOriginal(client: DriveClient, driveRoot: string, entry: TrashEntry): void {
   try {
     const original = new URL(entry.original);
-    // Docs, Sheets and Slides keep their resources beside Drive, in the same pod.
+    // Docs, Sheets, Slides and Whiteboard keep their resources beside Drive, in the same pod.
     const docs = new URL("docs/", client.storageUrl).href;
     const documentPath = entry.original.slice(docs.length);
     const docsItem = entry.original.startsWith(docs) && /^[^/]+(?:\.ttl|\/)$/.test(documentPath);
@@ -1005,7 +1006,8 @@ function validateOriginal(client: DriveClient, driveRoot: string, entry: TrashEn
         !mayChange(entry.original, { storageUrl: client.storageUrl, driveRoot }) &&
         !docsItem &&
         !sheetsItem &&
-        !slidesItem) ||
+        !slidesItem &&
+        !isBoardOriginal(client, entry.original)) ||
       entry.original === driveRoot ||
       entry.original.startsWith(trashFolderOf(driveRoot)) ||
       /%2f|%5c/i.test(original.pathname) ||
@@ -1768,6 +1770,38 @@ async function shownPictures(
   }
 }
 
+/** A board of Whiteboard's: `whiteboards/<id>.ttl`, with its drawing and more beside it. */
+function isBoardOriginal(client: DriveClient, original: string): boolean {
+  const boards = new URL("whiteboards/", client.storageUrl).href;
+  return original.startsWith(boards) && /^[^/]+\.ttl$/.test(original.slice(boards.length));
+}
+
+/**
+ * The drawing, earlier versions and comments of a board stay in its folder while it is in Trash.
+ * They go before the board does, so that one that can't be removed keeps its row to try again from.
+ */
+async function removeBoardParts(
+  client: DriveClient,
+  driveRoot: string,
+  { url, original }: TrashEntry,
+  deleted: readonly TrashEntry[],
+): Promise<void> {
+  if (!isBoardOriginal(client, original) || (await exists(client, original))) return;
+  // A move that stopped half way leaves a row too, beside that of the board itself.
+  const index = await client.readRdf(indexUrlOf(driveRoot));
+  for (const other of index ? trashEntries(trashIndexFrom(index.dataset)) : [])
+    if (
+      other.original === original &&
+      other.url !== url &&
+      !deleted.some((entry) => entry.url === other.url) &&
+      (await exists(client, other.url))
+    )
+      return;
+  const stem = original.slice(0, -".ttl".length);
+  for (const ending of [".excalidraw", ".excalidraw.json", ".versions/", ".comments/"])
+    await removeTrashItem(client, `${stem}${ending}`);
+}
+
 async function deleteForeverUnlocked(
   client: DriveClient,
   driveRoot: string,
@@ -1780,6 +1814,7 @@ async function deleteForeverUnlocked(
       await requireTrashEntry(client, driveRoot, entry);
       const archive = await capturePolicyArchive(client, entry.url);
       client.bindRecoveryPolicy?.(entry.url, archive);
+      await removeBoardParts(client, driveRoot, entry, result.done);
       await removeTrashItem(client, entry.url, entry.etag, entry.verifyHeaders);
       await removeRecoveryMarker(client, driveRoot, entry);
       await removePolicyArchive(client, entry.url, archive);

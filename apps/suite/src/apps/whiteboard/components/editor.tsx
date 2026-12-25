@@ -91,6 +91,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
+import { arrivedShapes } from "../lib/arrivals";
 import { PASTED_TEXT, pickShapes, shapesFromText, shapesToText } from "../lib/clipboard";
 import {
   type BoardThread,
@@ -176,6 +177,7 @@ import {
   styleOf,
   stylesFor,
 } from "../state/style";
+import { ArrivalMarks } from "./arrival-marks";
 import { BoardMap } from "./board-map";
 import { BoardMarks } from "./board-marks";
 import { BoardMenu } from "./board-menu";
@@ -603,7 +605,7 @@ export function BoardEditor({
   }, [lasting]);
   // Another person's or tab's version of the board, when nothing here is waiting to be saved.
   useEffect(
-    () => watch?.(() => void writer.refresh().catch((e) => callbacks.current.onFailed?.(e))),
+    () => watch?.(() => writer.refresh().catch((e) => callbacks.current.onFailed?.(e))),
     [watch, writer],
   );
   useLayoutEffect(() => {
@@ -749,10 +751,15 @@ export function BoardEditor({
   refused.current = forget;
   useEffect(() => {
     if (!remarks) return;
+    /** Whether the look under way found a comment that the board doesn't have. */
+    let news = false;
     const sender = new RemarkPost(
       remarks,
       {
-        found: (found) => listen.current(found),
+        found: (found) => {
+          news = true;
+          listen.current(found);
+        },
         late: () =>
           toast.warning(
             "Your comment isn't sent yet. Keep the board open and it will be tried again.",
@@ -767,8 +774,12 @@ export function BoardEditor({
       },
     );
     post.current = sender;
-    const look = () => void sender.look().catch(() => {});
-    look();
+    const look = async () => {
+      news = false;
+      await sender.look().catch(() => {});
+      return news;
+    };
+    void look();
     const stop = lookOften(look);
     const stopWarning = warnBeforeLeaving(() => sender.unsent, { save: () => sender.settle() });
     return () => {
@@ -805,6 +816,7 @@ export function BoardEditor({
     if (gesture.current) held.current.push(run);
     else run();
   };
+  const [arrived, setArrived] = useState<readonly string[]>([]);
   arrive.current = () =>
     whenStill(() => {
       const waiting = arrivals.current.splice(0);
@@ -824,6 +836,8 @@ export function BoardEditor({
       setState(next);
       const live = new Set(next.present.elements.map((e) => e.id));
       setSelection((chosen) => chosen.filter((id) => live.has(id)));
+      const marks = arrivedShapes(waiting);
+      if (marks.length) setArrived(marks);
       // An answer shows in the open conversation, whose box the message would cover on a phone.
       const drawn = waiting.some(
         ({ base, theirs }) => !isSameScene(withoutComments(base), withoutComments(theirs)),
@@ -2314,6 +2328,12 @@ export function BoardEditor({
                     area={area}
                   />
                   <BoardMarks elements={scene.elements} area={area} zoom={view.zoom} />
+                  <ArrivalMarks
+                    arrived={arrived}
+                    elements={scene.elements}
+                    area={area}
+                    zoom={view.zoom}
+                  />
                   <SelectionFrame
                     scene={scene}
                     selected={selected}
