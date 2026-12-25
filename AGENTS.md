@@ -66,9 +66,9 @@ not import further packages outside the phased package plan or explicit maintain
    because dist is not committed and workspace `.d.ts` resolution needs built output. CI has two
    workflows. `checks.yml` runs on a pull request: only what the change can break, nearest first, on
    a fixed number of machines (`scripts/check-plan.mjs`; its summary says what it left out).
-   `gate.yml` runs everything each night and by hand, and nothing runs on a push to `main`, so a red
-   nightly run is fixed before other work. In `gate.yml` each heavy test suite has its own runner
-   and `rest` takes every other package; a package moved into a heavy shard must be
+   `gate.yml` runs everything each night and by hand. A push to `main` runs only deployments and the
+   golden-data check, so a red nightly run is fixed before other work. In `gate.yml` each heavy test
+   suite has its own runner and `rest` takes every other package; a package moved into a heavy shard must be
    excluded from `rest` in the same change. roborev
    reviews every commit (`.roborev.toml`: codex / gpt-5.6-sol, min severity low); read verdicts
    and address findings.

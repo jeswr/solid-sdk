@@ -10,8 +10,8 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, globSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
-import { browserSpecs } from "./browser-specs.mjs";
-import { NATIVE_ROOT_FILES, SMOKE, VISUAL_INPUTS } from "./gate-plan.mjs";
+import { browserSpecs, everySpec } from "./browser-specs.mjs";
+import { SMOKE, VISUAL_INPUTS } from "./gate-plan.mjs";
 import { suiteTests } from "./suite-tests.mjs";
 
 const SUITE = "@jeswr/app-suite";
@@ -19,8 +19,20 @@ const REFERENCE = "@jeswr/agent-reference";
 const EXPLORER = "@jeswr/app-agent-explorer";
 /** Tested in whole parts of gate.yml instead. */
 const ELSEWHERE = new Set([SUITE, REFERENCE, EXPLORER]);
-/** Documents and pictures: no check but the root ones reads them. */
-const UNCHECKED = /\.mdx?$|\/__screenshots__\/|\/screenshots\//;
+/** Documents and pictures that no check but the root ones reads. Some apps' tests read others. */
+const UNCHECKED =
+  /(^|\/)(README|CHANGELOG|SKILL|AGENTS|CLAUDE)\.md$|^(?!packages\/|apps\/(?!suite\/)).*\.mdx?$|\/__screenshots__\/|\/screenshots\//;
+/** Root files that every package is installed, built or checked with. */
+const EVERY_PACKAGE = [
+  "package.json",
+  "pnpm-lock.yaml",
+  "pnpm-workspace.yaml",
+  "tsconfig.base.json",
+  "turbo.json",
+  ".npmrc",
+  ".github/workflows/checks.yml",
+  ".github/actions/setup/action.yml",
+];
 
 /** Seconds of tests a runner takes. Machines start in about a minute, so less is not faster. */
 const SECONDS_PER_RUNNER = 110;
@@ -82,6 +94,31 @@ export function touchedPackages(files, packages) {
   return { changed, users: new Set(users.map(({ name }) => name)) };
 }
 
+/** Every package that needs one of `names`, directly or through others, and those themselves. */
+export function reachedPackages(names, packages) {
+  const reached = new Set(names);
+  for (let before = -1; before !== reached.size; ) {
+    before = reached.size;
+    for (const { name, needs } of packages)
+      if (needs.some((need) => reached.has(need))) reached.add(name);
+  }
+  return reached;
+}
+
+/** One spec of each app in turn, so that the first few cover as many apps as possible. */
+function acrossApps(specs) {
+  const turns = new Map();
+  const turn = (spec) => {
+    const app = /^e2e\/([a-z]+)/.exec(spec)?.[1] ?? "";
+    turns.set(app, (turns.get(app) ?? 0) + 1);
+    return turns.get(app);
+  };
+  return specs
+    .map((spec) => ({ spec, turn: turn(spec) }))
+    .sort((a, b) => a.turn - b.turn)
+    .map(({ spec }) => spec);
+}
+
 /** `items` in at most `runners` groups of about equal `seconds`, the slowest placed first. */
 export function share(items, seconds, runners, perRunner = SECONDS_PER_RUNNER) {
   const total = items.reduce((sum, item) => sum + seconds(item), 0);
@@ -111,19 +148,15 @@ export function plan(files, root = process.cwd()) {
   const packages = workspace(root);
   const checked = files.filter((file) => !UNCHECKED.test(file));
   const { changed, users } = touchedPackages(files, packages);
-  const suiteNeeds = new Set([SUITE]);
-  for (let grew = true; grew; ) {
-    grew = false;
-    for (const { name, needs } of packages)
-      if (suiteNeeds.has(name))
-        for (const need of needs)
-          if (!suiteNeeds.has(need) && packages.some((other) => other.name === need)) {
-            suiteNeeds.add(need);
-            grew = true;
-          }
-  }
-  const rootFiles = checked.some((file) => NATIVE_ROOT_FILES.includes(file));
-  const suite = rootFiles || [...changed].some((name) => suiteNeeds.has(name));
+  const everyPackage = checked.some((file) => EVERY_PACKAGE.includes(file));
+  const affected = everyPackage
+    ? new Set(packages.map(({ name }) => name))
+    : reachedPackages(changed, packages);
+  // The Suite's tests also read files of projects that it does not depend on.
+  const reached = checked.length > 0 ? suiteTests(checked, root) : { tests: [] };
+  const browser = checked.length > 0 ? browserSpecs(checked, root) : { all: false, specs: [] };
+  const pages = affected.has(SUITE) || browser.all || browser.specs.length > 0;
+  const suite = pages || reached.tests.length > 0;
 
   // Unit tests of the Suite.
   const { files: recorded } = JSON.parse(
@@ -131,11 +164,12 @@ export function plan(files, root = process.cwd()) {
   );
   // Four workers share a runner; loading a test's modules takes longer than most tests.
   const seconds = (test) => ((recorded[test] ?? 3) * 1.5 + 4) / 3.5;
-  const reached = suite ? suiteTests(checked, root) : { tests: [] };
-  const tests = withinBudget(reached, seconds);
+  let tests = withinBudget(reached, seconds);
   const whole = tests.length === reached.tests.length;
   // Every test that reaches a changed file runs, so its coverage is complete.
   const covered = whole ? checked.filter((file) => /^apps\/suite\/src\/.*\.tsx?$/.test(file)) : [];
+  // The coverage of a file that no test reaches still has to be looked at: any test will do.
+  if (covered.length > 0 && tests.length === 0) tests = ["test/drive-container-versions.test.ts"];
   const unit = (tests.length > 0 ? share(tests, seconds, UNIT_RUNNERS) : []).map(
     (group, index, all) => ({
       name: `${index + 1}`,
@@ -144,8 +178,18 @@ export function plan(files, root = process.cwd()) {
     }),
   );
 
-  // Packages and other apps: the changed ones and their direct users.
-  const other = [...changed, ...users].filter((name) => !ELSEWHERE.has(name));
+  // Packages and other apps: the changed ones and their direct users, then a few of the rest
+  // when a file that all of them are built with changed.
+  const near = [...changed, ...users].filter((name) => !ELSEWHERE.has(name));
+  let room = PACKAGE_RUNNERS * SECONDS_PER_RUNNER;
+  const sample = everyPackage
+    ? [...affected].filter((name) => {
+        if (ELSEWHERE.has(name) || near.includes(name)) return false;
+        room -= packageSeconds(name);
+        return room >= 0;
+      })
+    : [];
+  const other = [...near, ...sample];
   const packageRows = (other.length > 0 ? share(other, packageSeconds, PACKAGE_RUNNERS) : []).map(
     (group, index) => ({
       name: `${index + 1}`,
@@ -155,12 +199,19 @@ export function plan(files, root = process.cwd()) {
   );
 
   // Browser scenarios of the apps that changed, and the smoke files.
-  const browser = suite ? browserSpecs(checked, root) : { all: false, specs: [] };
   const named = new Set(
     checked.map((file) => /^apps\/suite\/(e2e\/.*\.spec\.ts)$/.exec(file)?.[1]).filter(Boolean),
   );
-  const specs = suite
-    ? [...new Set([...browser.specs.filter((spec) => named.has(spec)), ...SMOKE, ...browser.specs])]
+  const own = browser.specs.filter((spec) => named.has(spec));
+  const specs = pages
+    ? [
+        ...new Set([
+          ...own,
+          ...SMOKE,
+          ...browser.specs,
+          ...(browser.all ? acrossApps(everySpec(root)) : []),
+        ]),
+      ]
     : [];
   const run = specs.slice(0, BROWSER_RUNNERS * SPECS_PER_RUNNER);
   const browserRows = (
@@ -171,7 +222,8 @@ export function plan(files, root = process.cwd()) {
     specs: group.join(" "),
   }));
   // The apps that changed on a phone too; when everything did, the nightly run does that.
-  const phone = browser.all ? [] : browser.specs.slice(0, SPECS_PER_RUNNER);
+  const phones = [...new Set([...own, ...(browser.all ? [] : browser.specs)])];
+  const phone = phones.slice(0, SPECS_PER_RUNNER);
   if (run.length > 0 && phone.length > 0)
     browserRows.push({ name: "phone", project: "375-light", specs: phone.join(" ") });
 
@@ -184,10 +236,25 @@ export function plan(files, root = process.cwd()) {
     changed.has("@jeswr/app-notification-relay") && "relay-",
     changed.has("@jeswr/app-pod-migrator") && "migrator-live$",
     under(...VISUAL_INPUTS) && "suite-visual$",
-    under("apps/suite/e2e/live/") && "suite-live$",
+    under("apps/suite/e2e/live/", "apps/suite/playwright.live.") && "suite-live$",
+    under("apps/suite/e2e/shell-css/", "apps/suite/playwright.css.") && "shell-css-1280-light$",
     under("scripts/test-tasks-css.mjs") && "tasks-css$",
-    under("apps/suite/scripts/", "apps/suite/src/lib/native/") && "suite-native$",
+    under(
+      "apps/suite/scripts/",
+      "apps/suite/src/lib/native/",
+      "apps/suite/next.config.",
+      "apps/suite/e2e/phone/",
+      "apps/suite/playwright.phone.",
+    ) && "suite-native$",
   ].filter(Boolean);
+
+  const later = [...affected].filter(
+    (name) =>
+      name !== SUITE &&
+      !other.includes(name) &&
+      !(name === REFERENCE && changed.has(name)) &&
+      !(name === EXPLORER && changed.has(name)),
+  );
 
   return {
     unit,
@@ -197,9 +264,26 @@ export function plan(files, root = process.cwd()) {
     suite,
     parts: parts.length > 0 ? `^(${parts.join("|")})` : "",
     left: [
-      ...(whole ? [] : [`${reached.tests.length - tests.length} of the Suite's unit test files`]),
+      ...(whole
+        ? []
+        : [
+            `${reached.tests.length - tests.length} of the Suite's unit test files that it reaches`,
+          ]),
       ...(specs.length > run.length
-        ? [`${specs.length - run.length} of the Suite's browser spec files`]
+        ? [`${specs.length - run.length} of the Suite's browser spec files that it reaches`]
+        : []),
+      ...(browser.all
+        ? ["every browser spec file at phone size"]
+        : phones.length > phone.length
+          ? [`${phones.length - phone.length} browser spec files at phone size`]
+          : []),
+      ...(suite
+        ? ["the Suite's other sizes and themes, its journeys on real servers and its phone build"]
+        : []),
+      ...(later.length > 0
+        ? [
+            `${later.length} packages and apps that use the change through others: ${later.sort().join(", ")}`,
+          ]
         : []),
     ],
     counts: { tests: tests.length, specs: run.length, packages: other.length },
@@ -228,7 +312,7 @@ function main() {
   console.log(outputs.join("\n"));
   const summary = [
     `${files.length} files changed: ${counts.tests} unit test files and ${counts.specs} browser spec files of the Suite, ${counts.packages} packages.`,
-    ...left.map((what) => `Left to the nightly run: ${what}, the furthest from this change.`),
+    ...left.map((what) => `Left to the nightly run: ${what}.`),
   ].join("\n\n");
   console.log(summary);
   if (process.env.GITHUB_OUTPUT)

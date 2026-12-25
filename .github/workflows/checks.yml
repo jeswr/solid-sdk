@@ -59,9 +59,13 @@ jobs:
       - *checkout
       - uses: ./.github/actions/setup
       - run: pnpm run lint:root
+      # Projects with a Biome configuration that isn't nested lint themselves, in `packages`.
       - name: Lint what changed
         run: |
-          git diff --name-only --diff-filter=d HEAD^1 HEAD -- '*.ts' '*.tsx' '*.mts' '*.js' '*.mjs' '*.json' '*.css' > "$RUNNER_TEMP/changed"
+          if ! git diff --quiet HEAD^1 HEAD -- biome.json; then
+            pnpm exec turbo run lint --only --concurrency=4
+          fi
+          git diff --name-only --diff-filter=d HEAD^1 HEAD -- '*.ts' '*.tsx' '*.mts' '*.js' '*.mjs' '*.json' '*.css' ':!apps/extension' ':!apps/access-manager' > "$RUNNER_TEMP/changed"
           if [ -s "$RUNNER_TEMP/changed" ]; then
             xargs -a "$RUNNER_TEMP/changed" -d '\n' pnpm exec biome check --no-errors-on-unmatched
           fi
@@ -88,9 +92,11 @@ jobs:
       - name: Install the agent daemon's Chromium
         if: matrix.browser
         run: pnpm --filter @jeswr/app-agent-daemon exec playwright install chromium
-      - name: Build, check the types and test
+      - name: Lint, build, check the types and test
         run: |
           read -ra filters <<< "$FILTER"
+          # `--only`: the root job runs the root checks that `lint` waits for elsewhere.
+          pnpm exec turbo run lint --only "${filters[@]}" --concurrency=3
           pnpm exec turbo run typecheck test "${filters[@]}" --concurrency=3
 
   suite-types:

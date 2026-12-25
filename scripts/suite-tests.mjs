@@ -107,7 +107,9 @@ function readGraph(root) {
     if (path.startsWith("@/")) return find(posix.join(SUITE, "src", path.slice(2)));
     if (path.startsWith(".")) {
       const base = posix.join(posix.dirname(from), path);
-      return find(base) ?? base;
+      // Another project's file is not in the graph, only named by it.
+      const beside = [".ts", ".tsx", ".mjs", ".js"].map((end) => base + end);
+      return find(base) ?? beside.find((file) => existsSync(join(root, file))) ?? base;
     }
     return undefined;
   };
@@ -141,7 +143,13 @@ function readGraph(root) {
     if (path.startsWith(`${SUITE}/test/`))
       for (const [, quoted] of text.matchAll(QUOTED)) {
         const local = quoted.replace(/^(?:\.\.?\/)+/, "");
-        for (const base of [posix.join(SUITE, local), local, posix.join(SUITE, "test", local)])
+        for (const base of [
+          posix.join(SUITE, local),
+          local,
+          posix.join(SUITE, "test", local),
+          posix.join(posix.dirname(path), quoted),
+          posix.join(SUITE, quoted),
+        ])
           if (existsSync(join(root, base))) add(base);
       }
     // A name imported and then exported again is also passed on.
@@ -208,6 +216,9 @@ export function suiteTests(changed, root = process.cwd()) {
       reach(folder);
       reach(`${folder}*`);
     }
+    // A package's manifest or build settings can change anything it holds.
+    if (/^packages\/[^/]+\/[^/]+$/.test(path))
+      for (const source of files.keys()) if (source.startsWith(`${folder}src/`)) reach(source);
   }
   // Nearest first, so that `steps` counts the imports between a test and the change.
   for (let next = 0; next < queue.length; next++) {

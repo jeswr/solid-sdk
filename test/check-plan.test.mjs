@@ -110,7 +110,13 @@ describe("the plan of a pull request", () => {
     expect(packages.length).toBeLessThanOrEqual(6);
     expect(browser.length).toBeLessThanOrEqual(4);
     expect(covered).toEqual([]);
-    expect(left).toHaveLength(2);
+    expect(left.map((what) => what.replace(/^\d+ /, "").slice(0, 28))).toEqual([
+      "of the Suite's unit test fil",
+      "of the Suite's browser spec ",
+      "every browser spec file at p",
+      "the Suite's other sizes and ",
+      "packages and apps that use t",
+    ]);
     for (const { specs } of browser)
       for (const spec of specs.split(" "))
         expect(existsSync(join(repository, "apps/suite", spec)), spec).toBe(true);
@@ -128,6 +134,59 @@ describe("the plan of a pull request", () => {
     expect(plan(["packages/agent-reference/src/index.ts"], repository).parts).toContain(
       "agent-reference-",
     );
+  });
+
+  it("runs the specs of many apps, and says what is left, when the shell changes", () => {
+    const { browser, counts, left } = plan(["apps/suite/src/shell/env.ts"], repository);
+    expect(counts.specs).toBe(36);
+    const apps = new Set(
+      browser.flatMap(({ specs }) => specs.split(" ").map((spec) => spec.split(/[/.-]/)[1])),
+    );
+    expect(apps.size).toBeGreaterThan(15);
+    expect(left.join()).toContain("browser spec files that it reaches");
+  });
+
+  it("runs a sample of everything for a root file that all of it is built with", () => {
+    for (const file of ["tsconfig.base.json", "pnpm-lock.yaml", ".github/workflows/checks.yml"]) {
+      const { packages, suite, left } = plan([file], repository);
+      expect(suite, file).toBe(true);
+      expect(packages, file).toHaveLength(6);
+      expect(left.join(), file).toContain("packages and apps that use the change through others");
+    }
+  });
+
+  it("looks at the coverage of a new file that no test reaches", () => {
+    const { unit, covered } = plan(
+      ["apps/suite/src/apps/insights/lib/not-tested-yet.ts"],
+      repository,
+    );
+    expect(covered).toHaveLength(1);
+    expect(unit).toHaveLength(1);
+    expect(existsSync(join(repository, "apps/suite", unit[0].tests))).toBe(true);
+  });
+
+  it("runs the Suite's tests that read another project's files", () => {
+    for (const file of [
+      "apps/issues/next.config.ts",
+      "apps/mobile/test/vectors/routes.json",
+      "scripts/vercel-apps.json",
+    ])
+      expect(plan([file], repository), file).toMatchObject({
+        suite: true,
+        browser: expect.anything(),
+      });
+    expect(plan(["packages/agent-registry/src/index.ts"], repository).counts.specs).toBeGreaterThan(
+      10,
+    );
+  });
+
+  it("counts a package's manifest as a change to all it holds, and an edited spec on a phone", () => {
+    expect(plan(["packages/fetch-rdf/package.json"], repository).counts.tests).toBeGreaterThan(300);
+    const { browser } = plan(
+      ["apps/suite/src/apps/tasks/tasks-app.tsx", "apps/suite/e2e/tasks/tasks-reminders.spec.ts"],
+      repository,
+    );
+    expect(browser.find(({ name }) => name === "phone").specs).toContain("tasks-reminders");
   });
 
   it("tests a changed package and those that use it directly", () => {
