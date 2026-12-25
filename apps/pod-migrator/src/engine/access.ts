@@ -136,7 +136,7 @@ export async function isOwnLock(
   system: AccessSystem,
   dialect: AcpDialect,
 ): Promise<boolean> {
-  const policy = ownerPolicy(side.ownerWebId);
+  const policy = ownerPolicy(side.ownerWebId, resource.endsWith("/"));
   const written =
     system === "wac"
       ? await writeWac(policy, resource, document.url)

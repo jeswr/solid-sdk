@@ -91,7 +91,8 @@ Data crosses from source to target only as bytes plus a content type. No header,
    - *Lock.* Create missing parents top down. Empty source folders also move. Immediately
      after creating a folder, write an
      owner-only ACL/ACR on it (owner gets Read, Write, Control on the container and its members;
-     nothing else). Before writing any resource directly into a target container that already
+     nothing else). Read back the exact lock and pin its access document and version before
+     adding contents. Before writing any resource directly into a target container that already
      existed before the migration, first create it empty, lock it owner-only, then write its
      content.
    - *Copy.* Create each new resource's empty placeholder with its content type and
@@ -190,6 +191,13 @@ Data crosses from source to target only as bytes plus a content type. No header,
 Cancel is available at every step. A cancel during execute stops after the in-flight request;
 everything already copied stays owner-only or at its final, never-wider state, and the report
 lists what was and wasn't done. The run log is kept in `sessionStorage` so a reload can show it.
+
+The execution record covers folders and files. It records an intent before creation or
+sharing, so a missing response never authorizes a blind repeat. A new plan inspects the
+actual resource and access document. Empty creations waiting for their lock can receive one
+conditionally. Otherwise only the app's exact owner lock with an unchanged recorded version
+can be finished automatically. A folder containing unrelated items keeps its rules. A change
+of access-document address or version invalidates the earlier decision.
 
 ## 3. Neutral model
 

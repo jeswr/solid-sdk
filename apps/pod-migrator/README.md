@@ -75,7 +75,7 @@ The options ask “Are you leaving this service?”. A pod or WebID under `inrup
 
 A new pod is not empty: solidcommunity.net starts one with `public/`, `inbox/`, `settings/`, `profile/` and a README. No choice opens a file to more people than before. For each clash the plan suggests:
 
-- a folder that is there: copy into it. It keeps its own rules and each file gets its own. If more people can look into it, the plan says that they will see the names.
+- a folder that is there keeps its own rules and each file gets its own. If more people can look into it, the plan says that they will see the names. A folder left private by a stopped move can finish sharing when the move record matches its lock and no unrelated child would be exposed.
 - a folder where others could change or add things, such as `inbox/`: the old one goes to a new `inbox-from-old-pod/` next to it. Nothing is asked.
 - a file with other content: keep both, the old one as `README-from-old-pod`.
 - the same file, as after a move that stopped: it is not copied again. With links updated, a copy that leads to `b-from-old-pod.ttl` where the old file leads to `b.ttl` counts as the same, so that running a move again copies nothing twice.

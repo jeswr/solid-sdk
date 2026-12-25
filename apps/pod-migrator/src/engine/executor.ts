@@ -3,7 +3,7 @@
 import { extractMediaType } from "@jeswr/fetch-rdf";
 import { Group } from "@solid/object";
 import { DataFactory } from "n3";
-import { readAccess, writeAccess } from "./access.js";
+import { isOwnLock, readAccess, writeAccess } from "./access.js";
 import { movedContent, SourceChanged } from "./content.js";
 import { RUN_RECORD, reasons, refusedFile } from "./places.js";
 import {
@@ -31,6 +31,7 @@ import {
   requireRepresentation,
   requireStored,
 } from "./rdf.js";
+import type { MoveRow } from "./record.js";
 import { contentHash, ResourceReadError, readResourceBytes } from "./resource-body.js";
 import { AccessInventory, assertSpecificAccess, targetAccessLinks } from "./target-access.js";
 import type {
@@ -125,6 +126,28 @@ export async function executeMigration(
   let targetInventory = new AccessInventory();
   const aclEtags = new Map<string, string>();
   const copies = new Map<string, { hash: string; contentType: string }>();
+  const receipts = new Map<string, MoveRow>();
+  async function record(
+    entry: (typeof active)[number],
+    stage: MoveRow["stage"],
+    extra?: Partial<MoveRow>,
+  ) {
+    if (!state.journal) return;
+    const { sourceUrl, targetUrl } = entry.state.resource;
+    const previous = receipts.get(sourceUrl) ?? state.journal.previous.get(sourceUrl);
+    const row: MoveRow = {
+      ...(stage !== "creating" && previous?.targetUrl === targetUrl ? previous : {}),
+      sourceUrl,
+      targetUrl,
+      stage,
+      sourceVersion: entry.state.sourceVersion,
+      acl: aclUrls.get(targetUrl),
+      aclEtag: aclEtags.get(targetUrl),
+      ...extra,
+    };
+    await state.journal.put(row);
+    receipts.set(sourceUrl, row);
+  }
   async function verifyContent(url: string) {
     const copy = copies.get(url);
     if (!copy) return;
@@ -218,6 +241,7 @@ export async function executeMigration(
     url: string,
     policy: EffectivePolicy,
     mergeDocument?: AccessDocument,
+    locking = false,
   ): Promise<void> {
     const acl = aclUrls.get(url);
     if (!acl) throw new TypeError("Target has no discoverable ACL link");
@@ -232,23 +256,21 @@ export async function executeMigration(
     const document = await readAccess(state.target, url, state.targetSystem, undefined, acl, true);
     await assertSpecificAccess(url, acl, targetInventory, document);
     let etag = aclEtags.get(url);
+    if (written.has(url) && !document)
+      throw new TypeError("Target access document disappeared after write");
+    if (etag && document?.etag !== etag)
+      throw new TypeError("Target access document changed after write");
     if (!etag && document) {
-      // CSS PUT replies (201 and 205) have no ETag. Recover it from the
-      // negotiated ACL read, after checking our previous write still holds.
-      const previous = written.get(url);
+      // Only a newly materialised, exact owner lock can be adopted on creation.
+      // Never adopt a new validator for a document that changed since review.
       if (
-        previous &&
-        (["resource", "members"] as const).some(
-          (scope) =>
-            !policiesEqual(scopePolicy(previous, scope), scopePolicy(document.policy, scope)),
-        )
+        !locking ||
+        !(await isOwnLock(state.target, url, document, state.targetSystem, state.dialect))
       )
         throw new TypeError("Target access document changed after write");
       etag = document.etag ?? undefined;
       if (!etag) throw new TypeError("Safe access writes require an ETag");
     }
-    if (written.has(url) && !document)
-      throw new TypeError("Target access document disappeared after write");
     const response = await writeAccess(
       state.target,
       url,
@@ -265,6 +287,32 @@ export async function executeMigration(
     result.aclWritten.push(acl);
     written.set(url, policy);
     log("info", `Wrote access controls for ${url}`);
+  }
+  async function lock(entry: (typeof active)[number], etag?: string) {
+    const url = entry.state.resource.targetUrl;
+    await record(entry, "locking", { etag });
+    await writeAcl(url, ownerPolicy(state.target.ownerWebId, url.endsWith("/")), undefined, true);
+    // CSS does not return an ETag on PUT. Pin the version of the exact owner
+    // lock before sending any bytes or creating a child in this folder.
+    const actual = await readAccess(
+      state.target,
+      url,
+      state.targetSystem,
+      undefined,
+      undefined,
+      true,
+    );
+    if (!actual) throw new TypeError("Target access document disappeared after write");
+    if (
+      actual.url !== aclUrls.get(url) ||
+      (aclEtags.has(url) && actual.etag !== aclEtags.get(url)) ||
+      !(await isOwnLock(state.target, url, actual, state.targetSystem, state.dialect))
+    )
+      throw new TypeError("Target access document changed after write");
+    if (!actual.etag) throw new TypeError("Safe access writes require an ETag");
+    aclEtags.set(url, actual.etag);
+    if (entry.opens && url.endsWith("/")) waiting.add(url);
+    await record(entry, "locked");
   }
   try {
     checkCancel();
@@ -364,6 +412,11 @@ export async function executeMigration(
       const doc = targetDocs.get(current);
       if (entry.decision === "merge" && doc?.etag !== entry.state.targetDocument?.etag)
         throw new TypeError("Root access document changed after review");
+      if (
+        doc?.etag !== entry.state.targetDocument?.etag ||
+        doc?.url !== entry.state.targetDocument?.url
+      )
+        throw new TypeError("Target access document changed after review");
       if (doc?.etag) aclEtags.set(current, doc.etag);
     }
     for (const folder of keptFolders) {
@@ -447,6 +500,7 @@ export async function executeMigration(
       checkCancel();
       current = entry.state.resource.targetUrl;
       if (!entry.state.exists) {
+        await record(entry, "creating");
         const response = requireStored(
           await state.target.http.put(current, "", {
             contentType: "text/turtle",
@@ -461,8 +515,8 @@ export async function executeMigration(
           targetInventory.set(current, acl);
           aclUrls.set(current, acl);
         }
-        await writeAcl(current, ownerPolicy(state.target.ownerWebId, true));
       }
+      if (!entry.state.exists || entry.state.needsLock) await lock(entry);
       created = undefined;
       progress("lock", index + 1, containers.length, current);
     };
@@ -491,6 +545,7 @@ export async function executeMigration(
       checkCancel();
       let etag = entry.state.targetEtag;
       if (!entry.state.exists) {
+        await record(entry, "creating", { hash, contentType });
         const placeholder = requireStored(
           await state.target.http.put(current, new Uint8Array(), { contentType, ifNoneMatch: "*" }),
         );
@@ -508,12 +563,13 @@ export async function executeMigration(
           targetInventory.set(current, acl);
           aclUrls.set(current, acl);
         }
-        await writeAcl(current, ownerPolicy(state.target.ownerWebId));
       }
+      if (!entry.state.exists || entry.state.needsLock) await lock(entry, etag);
       if (!etag) throw new TypeError("Safe content writes require an ETag");
       checkCancel();
+      await record(entry, "copying", { hash, contentType, etag });
       filling = true;
-      requireStored(
+      const filled = requireStored(
         await state.target.http
           .put(current, bytes, { contentType, ifMatch: etag })
           .catch((error: unknown) => {
@@ -525,6 +581,7 @@ export async function executeMigration(
       copies.set(current, { hash, contentType });
       result.copied.push(current);
       if (entry.opens && getsSharing(entry)) waiting.add(current);
+      await record(entry, "copied", { etag: filled.headers.get("etag") ?? undefined });
       log("info", `Copied ${current}`);
       progress("copy", index + 1, files.length, current);
     };
@@ -616,12 +673,14 @@ export async function executeMigration(
       }
       // Do not open a changed file to anyone, even before the final check.
       if (entry.opens) await verifyContent(current);
+      await record(entry, "sharing");
       await writeAcl(
         current,
         policy,
         entry.decision === "merge" ? entry.state.targetDocument : undefined,
       );
       waiting.delete(current);
+      await record(entry, "shared");
       progress("grant", index + 1, grants.length, current);
     };
     for (const [index, entry] of grants.entries())
@@ -659,6 +718,7 @@ export async function executeMigration(
           throw new TypeError("Access verification failed");
       }
       await verifyContent(current);
+      if (!waiting.has(current)) await record(entry, "verified");
       progress("verify", index + 1, arrived.length, current);
     }
     current = state.target.root;

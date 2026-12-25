@@ -1,0 +1,224 @@
+// AUTHORED-BY GPT-6.3 Astra
+import { expect, it } from "vitest";
+import {
+  createPodHttp,
+  executeMigration,
+  finalizePlan,
+  type Progress,
+  planMigration,
+} from "../../src/engine/index.js";
+import type { MoveRow } from "../../src/engine/record.js";
+import { FakePod } from "./fake-pod.js";
+import { acl, grant, policy, resolve, stranger } from "./helpers.js";
+
+const folders = ["public/", "one/"] as const;
+async function example(writeEtags = false) {
+  const source = new FakePod("https://old.example/pod/", "acp", "https://ids.example/old", "ess");
+  const target = new FakePod("https://new.example/pod/", "wac");
+  target.writeEtags = writeEtags;
+  await source.initialize(await acl(source, source.root));
+  await target.initialize(await acl(target, target.root));
+  for (const folder of folders) {
+    const here = source.root + folder;
+    const who = folder === "one/" ? [[{ kind: "agent" as const, webId: stranger }]] : undefined;
+    const controls = policy(grant(who), grant(who, { appliesTo: "members" }));
+    source.store(here, "", "text/turtle");
+    source.setAcl(here, await acl(source, here, controls));
+    source.store(`${here}file`, "content");
+  }
+  const previous = new Map<string, MoveRow>();
+  const journal = {
+    previous,
+    put: async (row: MoveRow) => {
+      previous.set(row.sourceUrl, structuredClone(row));
+    },
+  };
+  const sides = { source: source.side(), target: target.side(), leaving: true, journal };
+  const run = async (onProgress?: (p: Progress) => void, signal?: AbortSignal) => {
+    const plan = await planMigration(sides);
+    return executeMigration(finalizePlan(plan, resolve(plan)), { ...sides, onProgress, signal });
+  };
+  const stop = async () => {
+    const stop = new AbortController();
+    const result = await run((p) => {
+      if (p.phase === "copy" && p.done === p.total) stop.abort();
+    }, stop.signal);
+    expect(result.cancelled).toBe(true);
+    expect(result.copied).toHaveLength(2);
+    return result;
+  };
+  async function check() {
+    for (const folder of folders)
+      for (const suffix of ["", "file"]) {
+        const path = target.root + folder + suffix;
+        expect(await target.permissions(path), path).toEqual(
+          folder === "public/" ? new Set(["read"]) : new Set(),
+        );
+        expect(await target.permissions(path, { agent: stranger }), path).toEqual(
+          new Set(["read"]),
+        );
+        if (suffix) expect(new TextDecoder().decode(target.data.get(path)?.bytes)).toBe("content");
+      }
+    expect(source.requests.every((r) => ["GET", "HEAD"].includes(r.method))).toBe(true);
+  }
+  return { source, target, sides, previous, run, stop, check };
+}
+
+it("can close the tab after every delivered request and resume without a broader permission at any write", async () => {
+  const attempt = async (cut: number) => {
+    const { source, target, sides, check, run } = await example();
+    const stop = new AbortController();
+    const history: string[] = [];
+    const violations: string[] = [];
+    let running = false;
+    target.afterWrite = async () => {
+      for (const url of target.data.keys()) {
+        if (url === target.root) continue;
+        const path = url.slice(target.root.length);
+        for (const identity of [
+          {},
+          { agent: "https://people.example/other" },
+          { agent: stranger },
+        ]) {
+          const rights = await target.permissions(url, identity);
+          for (const right of rights)
+            if (right !== "read" || (!path.startsWith("public/") && identity.agent !== stranger))
+              violations.push(`${path} ${right} ${identity.agent}`);
+        }
+      }
+    };
+    for (const [side, pod] of [
+      [sides.source, source],
+      [sides.target, target],
+    ] as const) {
+      side.http = createPodHttp({
+        root: pod.root,
+        fetch: async (input, init) => {
+          stop.signal.throwIfAborted();
+          const response = await pod.fetch(input, init);
+          if (running) {
+            history.push(`${init?.method} ${input}`);
+            if (history.length === cut) {
+              // The server acted. No acknowledgement reaches this tab, and it can
+              // make no further requests or update the row from the response.
+              stop.abort();
+              stop.signal.throwIfAborted();
+            }
+          }
+          return response;
+        },
+      });
+    }
+    const plan = await planMigration(sides);
+    running = true;
+    const result = await executeMigration(finalizePlan(plan, resolve(plan)), {
+      ...sides,
+      signal: stop.signal,
+    });
+    if (cut) {
+      expect(result.cancelled).toBe(true);
+      sides.source = source.side();
+      sides.target = target.side();
+      const resumed = await run();
+      expect(resumed).toMatchObject({ verified: true, failed: [] });
+      expect(resumed.stillPrivate).toBeUndefined();
+    } else expect(result.verified).toBe(true);
+    expect(violations).toEqual([]);
+    await check();
+    expect([...target.data.keys()].sort()).toEqual(
+      [
+        target.root,
+        ...folders.flatMap((folder) => [target.root + folder, `${target.root}${folder}file`]),
+      ].sort(),
+    );
+    return history;
+  };
+  const history = await attempt(0);
+  expect(history.length).toBeGreaterThan(30);
+  for (const [index, request] of history.entries()) {
+    try {
+      await attempt(index + 1);
+    } catch (cause) {
+      throw new Error(`Closing during request ${index + 1}, ${request}`, { cause });
+    }
+  }
+}, 120000);
+
+it.each([
+  false,
+  true,
+])("finishes both public and individual folder sharing after Stop (PUT ETags %s)", async (tags) => {
+  const { target, stop, run, check, previous } = await example(tags);
+  const first = await stop();
+  expect(first.unshared?.slice().sort()).toEqual(
+    folders.flatMap((f) => [target.root + f, `${target.root + f}file`]).sort(),
+  );
+  expect(previous.size).toBe(4);
+  expect([...previous.values()].every((row) => row.aclEtag)).toBe(true);
+  const writes = target.requests.length;
+  const next = await run();
+  expect(next).toMatchObject({ copied: [], failed: [], verified: true });
+  expect(next.stillPrivate).toBeUndefined();
+  expect(
+    target.requests
+      .slice(writes)
+      .filter((r) => r.method === "PUT")
+      .map((r) => r.url)
+      .sort(),
+  ).toEqual(
+    folders
+      .flatMap((f) => [target.acl(target.root + f), target.acl(`${target.root + f}file`)])
+      .sort(),
+  );
+  expect(next.unshared).toBeUndefined();
+  await check();
+});
+
+it("finishes the folders also for a stopped run that supplied only pending paths", async () => {
+  const { sides, stop, check } = await example();
+  const first = await stop();
+  const plan = await planMigration({ ...sides, journal: undefined, unshared: first.unshared });
+  const next = await executeMigration(finalizePlan(plan, resolve(plan)), sides);
+  expect(next).toMatchObject({ verified: true, failed: [] });
+  expect(next.stillPrivate).toBeUndefined();
+  await check();
+});
+
+it("preserves identical-looking rules with new versions and reports only private items", async () => {
+  const { target, stop, run } = await example();
+  await stop();
+  const changed = [`${target.root}public/`, `${target.root}one/file`];
+  for (const url of changed) target.setAcl(url, await acl(target, url));
+  const opened = `${target.root}one/`;
+  target.setAcl(opened, await acl(target, opened, policy(grant())));
+  const preserved = [...changed, opened].map((url) => target.access.get(target.acl(url)));
+  const result = await run();
+  expect(result.stillPrivate?.sort()).toEqual([...changed].sort());
+  expect([...changed, opened].map((url) => target.access.get(target.acl(url)))).toEqual(preserved);
+  expect(await target.permissions(`${target.root}public/file`)).toEqual(new Set(["read"]));
+});
+
+it("does not give inherited access to an unrelated child added during a pause", async () => {
+  const { target, stop, run } = await example();
+  await stop();
+  const folder = `${target.root}public/`;
+  target.store(`${folder}mine`, "private");
+  const before = target.access.get(target.acl(folder));
+  const result = await run();
+  expect(result.stillPrivate).toEqual([folder]);
+  expect(target.access.get(target.acl(folder))).toBe(before);
+  expect(await target.permissions(`${folder}mine`)).toEqual(new Set());
+  expect(await target.permissions(`${folder}file`)).toEqual(new Set(["read"]));
+});
+
+it("refuses an edited lock before filling the file even when the PUT response had no tag", async () => {
+  const { target, run } = await example();
+  const file = `${target.root}one/file`;
+  target.afterWrite = async (url) => {
+    if (url === target.acl(file)) target.setAcl(file, await acl(target, file, policy(grant())));
+  };
+  const result = await run();
+  expect(result.verified).toBe(false);
+  expect(result.failed[0]?.error).toContain("changed after write");
+  expect(target.data.get(file)?.bytes.length).toBe(0);
+});

@@ -210,6 +210,12 @@ export const kindWords: Record<ReportKind, KindWords> = {
 
 /** What to say about something that needs no answer. */
 export function noteWords({ kind, id }: Pick<ReportItem, "kind" | "id">): KindWords {
+  if (kind === "target-exists" && id.endsWith(":resume"))
+    return {
+      title: "Folders still waiting to be shared",
+      about:
+        "Your earlier move stopped before sharing these folders. This move can finish sharing them if their rules stay the same.",
+    };
   if (kind === "resource-unreadable")
     return {
       title: "Files that can’t be read",

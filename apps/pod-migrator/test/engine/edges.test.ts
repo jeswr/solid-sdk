@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY GPT-6.1 Sol
 // AUTHORED-BY Codex GPT-6
 import { DataFactory, Store, Writer } from "n3";
@@ -9,6 +10,7 @@ import {
   finalizePlan,
   planMigration,
 } from "../../src/engine/index.js";
+import { MAX_ITEMS } from "../../src/engine/inventory-limit.js";
 import { assertNotWider, ownerPolicy, unionPolicies } from "../../src/engine/policy.js";
 import { serialize } from "../../src/engine/rdf.js";
 import { writeAcp } from "../../src/engine/systems/acp.js";
@@ -100,21 +102,29 @@ describe("adversarial transport, metadata and planning edges", () => {
     const { source, target } = await pods();
     const dataset = new Store();
     const root = new RdfNode(source.root, dataset, DataFactory);
-    for (let i = 0; i < 10000; i++)
+    for (let i = 0; i < MAX_ITEMS; i++)
       root.add("http://www.w3.org/ns/ldp#contains", `${source.root}f${i}`);
     const turtle = await serialize(dataset);
+    let heads = 0;
     const side = {
       root: source.root,
       ownerWebId: source.owner,
       http: createPodHttp({
         root: source.root,
-        fetch: async (_url, init) =>
-          init?.method === "HEAD"
-            ? new Response()
-            : new Response(turtle, { headers: { "content-type": "text/turtle" } }),
+        fetch: async (_url, init) => {
+          if (init?.method === "HEAD") {
+            heads++;
+            return new Response();
+          }
+          return new Response(turtle, { headers: { "content-type": "text/turtle" } });
+        },
       }),
     };
-    await expect(planMigration({ source: side, target: target.side() })).rejects.toThrow("10000");
+    await expect(planMigration({ source: side, target: target.side() })).rejects.toThrow(
+      String(MAX_ITEMS),
+    );
+    expect(heads).toBe(1);
+    expect(target.requests).toEqual([]);
   }, 30000);
   it("handles untyped/unknown-size files and non-Error read failures", async () => {
     const { source, target } = await pods();

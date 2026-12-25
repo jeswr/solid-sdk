@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import { useState } from "react";
 import type { Registration } from "../auth/account.js";
@@ -129,8 +130,7 @@ export function StillPrivate({ urls, root }: { urls: readonly string[]; root: st
     <details open>
       <summary>Still private in your new pod ({urls.length.toLocaleString()})</summary>
       <p className="muted">
-        These were there before this move, so their sharing was not changed. In the old pod other
-        people could open them. Share them again if you want that.
+        Only you can open these in the new pod. Check who should have access before you share them.
       </p>
       <ul>
         {urls.slice(0, 200).map((url) => (

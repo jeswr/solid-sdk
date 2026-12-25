@@ -28,6 +28,7 @@ import {
   unionPolicies,
 } from "./policy.js";
 import { aclLink, links, parent, parse, requireOk } from "./rdf.js";
+import type { MoveJournal } from "./record.js";
 import { ResourceReadError, readResourceBytes } from "./resource-body.js";
 import { linkedDocuments } from "./rewrite.js";
 import { type AcpDialect, isPolicyTooComplex } from "./systems/acp.js";
@@ -66,8 +67,11 @@ export interface ResourceState {
   sharing?: "again" | "ask";
   /** An interrupted run left it empty, with this app's own rules, so it gets its sharing too. */
   leftover: boolean;
+  /** A create may have succeeded before an owner lock could be written. */
+  needsLock?: boolean;
 }
 export interface PlanState {
+  journal?: MoveJournal;
   sourceSystem: MigrationPlan["sourceSystem"];
   targetSystem: MigrationPlan["targetSystem"];
   source: PodSide;
@@ -187,6 +191,7 @@ async function buildPlan(opts: {
   leaving?: boolean;
   /** Copies in the new pod that a run recorded in this browser made, and did not get to share. */
   unshared?: readonly string[];
+  journal?: MoveJournal;
   signal?: AbortSignal;
   onProgress?: (p: Progress) => void;
 }): Promise<MigrationPlan> {
@@ -281,8 +286,10 @@ async function buildPlan(opts: {
         );
     },
     onSkipAuxiliary: skippedAuxiliary,
-    onProgress: ({ current, ...progress }) =>
-      opts.onProgress?.({ phase: "crawl", ...progress, current: current && names.real(current) }),
+    onProgress: ({ current, ...progress }) => {
+      if (progress.total > MAX_ITEMS) throw new InventoryLimitError("old");
+      opts.onProgress?.({ phase: "crawl", ...progress, current: current && names.real(current) });
+    },
   });
   const listed = inventory.resources
     .map((item) => ({ ...item, url: names.real(item.url) }))
@@ -676,6 +683,18 @@ async function buildPlan(opts: {
   const states: ResourceState[] = [];
   const dialect = target.implementation === "ess" ? "ess" : "css";
   const recorded = new Set(opts.unshared);
+  // Sharing a folder also shares its listing. An extra child at the destination
+  // is not covered by this plan's proof, even if its name looks familiar.
+  const otherChildren = new Set<string>();
+  const parents = new Set([...present].map((url) => parent(url, target.root)));
+  for (const url of present) {
+    if (folders.has(url)) continue;
+    let ancestor = parent(url, target.root);
+    while (ancestor !== undefined && !otherChildren.has(ancestor)) {
+      otherChildren.add(ancestor);
+      ancestor = parent(ancestor, target.root);
+    }
+  }
   const unshared: string[] = [];
   const owned = ownerPolicy(target.ownerWebId);
   const sourceRules = new Map<string, string>();
@@ -732,8 +751,6 @@ async function buildPlan(opts: {
     const noWider = exists && admits(sourceEffective, targetEffective, proof);
     const wider = exists && resource.kind === "container" && !noWider;
     const widerFolder = wider ? { widerFolder: true as const } : {};
-    // Never written, so nothing about its own or its members' translation is left to decide.
-    const kept = exists && resource.kind === "container" && resource.targetUrl !== target.root;
     let targetUnreadable = hasError(resource.targetUrl, target.root, targetErrors);
     const targetAcl = targetInventory.get(resource.targetUrl);
     if (targetAcl) {
@@ -753,7 +770,54 @@ async function buildPlan(opts: {
       protectedAuxiliaries.has(resource.targetUrl) ||
       isProfileDocument(target.ownerWebId, resource.targetUrl);
     const keepBoth = resource.besideUrl !== undefined && !targetUnreadable;
-    if (resource.already)
+    const targetPrivate =
+      exists && !guarded && !targetUnreadable && admits(owned, targetEffective, proof);
+    const targetDocument = targetDocs.get(resource.targetUrl);
+    const previous = opts.journal?.previous.get(resource.sourceUrl);
+    const receipt = previous?.targetUrl === resource.targetUrl ? previous : undefined;
+    const untouched =
+      !receipt ||
+      ((!receipt.acl || receipt.acl === targetAcl) &&
+        (!receipt.aclEtag || receipt.aclEtag === targetDocument?.etag));
+    const waiting = receipt
+      ? receipt.stage !== "shared" && receipt.stage !== "verified"
+      : recorded.has(resource.targetUrl);
+    const locked =
+      targetPrivate &&
+      untouched &&
+      !!targetDocument?.etag &&
+      (resource.kind === "container" || targetHead.headers.has("etag")) &&
+      (await isOwnLock(target, resource.targetUrl, targetDocument, targetSystem, dialect));
+    const needsLock =
+      targetPrivate &&
+      untouched &&
+      !targetDocument &&
+      (receipt?.stage === "creating" || receipt?.stage === "locking") &&
+      (!receipt.etag || receipt.etag === targetHead.headers.get("etag")) &&
+      (resource.kind === "container"
+        ? !parents.has(resource.targetUrl)
+        : targetHead.headers.get("content-length") === "0");
+    const resumeFolder =
+      resource.kind === "container" &&
+      (locked || needsLock) &&
+      waiting &&
+      !otherChildren.has(resource.targetUrl);
+    const kept =
+      exists &&
+      resource.kind === "container" &&
+      resource.targetUrl !== target.root &&
+      !resumeFolder;
+    if (resumeFolder)
+      report.push(
+        reportItem(
+          "target-exists",
+          resource.sourceUrl,
+          "This folder is waiting for its sharing from an earlier move.",
+          ["acknowledge"],
+          "resume",
+        ),
+      );
+    else if (resource.already)
       report.push(
         reportItem(
           "target-exists",
@@ -840,20 +904,11 @@ async function buildPlan(opts: {
           ),
         );
     }
-    const targetPrivate =
-      exists && !guarded && !targetUnreadable && admits(owned, targetEffective, proof);
-    const targetDocument = targetDocs.get(resource.targetUrl);
-    const locked =
-      targetPrivate &&
-      targetDocument !== undefined &&
-      targetDocument.etag !== null &&
-      targetHead.headers.has("etag") &&
-      resource.kind === "resource" &&
-      (await isOwnLock(target, resource.targetUrl, targetDocument, targetSystem, dialect));
-    let sharing: ResourceState["sharing"];
+    let sharing: ResourceState["sharing"] = resumeFolder ? "again" : undefined;
     // Rules somebody else wrote are never replaced. A file without its own can be given some.
     if (
       resource.already &&
+      untouched &&
       targetPrivate &&
       targetHead.headers.has("etag") &&
       (locked || !targetDocument)
@@ -866,7 +921,7 @@ async function buildPlan(opts: {
       );
       const { policy } = translatePolicy(sourceEffective, targetSystem, context, widest);
       if (!admits(owned, policy, context)) {
-        sharing = locked && recorded.has(resource.targetUrl) ? "again" : "ask";
+        sharing = (locked || needsLock) && waiting ? "again" : "ask";
         if (sharing === "ask") unshared.push(resource.sourceUrl);
       }
     }
@@ -883,7 +938,8 @@ async function buildPlan(opts: {
       widerFolder: wider,
       targetPrivate,
       ...(sharing ? { sharing } : {}),
-      leftover: locked && empty.has(resource.sourceUrl),
+      needsLock,
+      leftover: (locked || needsLock) && empty.has(resource.sourceUrl),
       targetEtag: targetHead.headers.get("etag") ?? undefined,
       targetUnreadable,
     });
@@ -948,6 +1004,7 @@ async function buildPlan(opts: {
     },
   };
   plans.set(plan, {
+    journal: opts.journal,
     sourceSystem,
     targetSystem,
     source,
@@ -989,6 +1046,8 @@ export async function planMigration(opts: Parameters<typeof buildPlan>[0]): Prom
 function atNewAddress(state: PlanState, url: string): Partial<ResourceState> {
   return {
     exists: false,
+    needsLock: false,
+    leftover: false,
     targetPrivate: false,
     targetDocument: state.targetDocuments.get(url),
     targetEffective: effectivePolicy(
@@ -1049,7 +1108,6 @@ function* review(
     const existingDecision = decisions.get(`target-exists:${resource.sourceUrl}`);
     // An existing container is never written, like the skipped root: only its contents are active.
     // Unlike "skip" this does not cascade; every descendant is still proven against its policies.
-    const kept = existingDecision === "per-resource" && resource.kind === "container";
     const leftOut = isUnder(resource.sourceUrl, leaveOut);
     const translationContext: TranslationContext = {
       resourceUrl: resource.sourceUrl,
@@ -1116,6 +1174,10 @@ function* review(
         (resourceState.sharing === "ask" &&
           resolutions[shareAgainId(state.source.root)] === "per-resource"));
     const replaces = existingDecision === "overwrite";
+    const kept =
+      (existingDecision === "per-resource" || resourceState.sharing === "again") &&
+      resource.kind === "container" &&
+      !shareOnly;
     const finishes = replaces && lacksSharing && resourceState.leftover;
     const skip = kept || isOut || (resource.already === true && !shareOnly);
     if (!skip) {
