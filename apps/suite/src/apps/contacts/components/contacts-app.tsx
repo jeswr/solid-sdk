@@ -139,14 +139,23 @@ function ContactsChrome({ children }: { children: ReactNode }) {
       forget();
       run?.();
     };
+    // Back can come before the page has caught up with the search it leaves, which would then stay
+    // in the box: nothing else would tell that the address changed.
+    const back = () => {
+      forget();
+      const q = new URLSearchParams(window.location.search).get("q") ?? "";
+      if (q === written.current) return;
+      written.current = q;
+      setTyped(undefined);
+    };
     addEventListener("click", write, true);
     addEventListener("keydown", write, true);
-    addEventListener("popstate", forget);
+    addEventListener("popstate", back);
     return () => {
       forget();
       removeEventListener("click", write, true);
       removeEventListener("keydown", write, true);
-      removeEventListener("popstate", forget);
+      removeEventListener("popstate", back);
     };
   }, [forget]);
   useEffect(() => {
@@ -313,7 +322,7 @@ function ContactsChrome({ children }: { children: ReactNode }) {
       unwritten.current = undefined;
       const query = withQuery(text);
       returnPath.current = basePath + query;
-      router.replace(pathname + query, { scroll: false });
+      window.history.replaceState(null, "", pathname + query);
     };
     unwritten.current = write;
     pause.current = setTimeout(write, 400);
@@ -336,7 +345,14 @@ function ContactsChrome({ children }: { children: ReactNode }) {
           const again = q && q === entered.current;
           entered.current = q;
           if (again && bestMatch.current) open(bestMatch.current);
-          else router.push(basePath + withQuery(q));
+          else {
+            const href = basePath + withQuery(q);
+            // Going to another search of the same list through the router asks the server for the
+            // page, and on a label the address book then loads again.
+            if (basePath !== pathname) router.push(href);
+            else if (href !== pathname + window.location.search)
+              window.history.pushState(null, "", href);
+          }
         },
       }}
       details={wide ? detail : undefined}

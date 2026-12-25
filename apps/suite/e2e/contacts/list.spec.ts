@@ -8,6 +8,7 @@ import { editSavedPod, savedText } from "../demo-storage";
 import {
   accessible,
   cardAction,
+  contactCount,
   expectNoSearch,
   navigateContacts as navigation,
   openSidebar,
@@ -84,6 +85,52 @@ test("labels filter the current list and search highlights matching text", async
   await search(page, "doesnotexist987");
   await expect(page.getByRole("heading", { name: "No matches", exact: true })).toBeVisible();
   await accessible(page);
+});
+
+// Searching used to ask the server for the page again. Inside a label that started Contacts afresh:
+// the list was replaced by "Loading contacts" and every contact was read again.
+test("searching inside a label doesn't load the address book again", async ({ page }) => {
+  await open(page);
+  await navigation(page, /^Family/);
+  await expect(contactCount(page)).toHaveText("14 contacts");
+  const label = new URL(page.url()).pathname;
+  await page.evaluate(() => {
+    const seen = window as unknown as { loadedAgain: boolean };
+    seen.loadedAgain = false;
+    new MutationObserver(() => {
+      if (document.querySelector('[aria-label="Loading contacts"]')) seen.loadedAgain = true;
+    }).observe(document.body, { childList: true, subtree: true, attributes: true });
+  });
+  const asked: string[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.pathname === label && url.searchParams.has("q")) asked.push(url.search);
+  });
+  const matches = (query: string, count: number) =>
+    expect(contactCount(page)).toHaveText(
+      `${count} contact${count === 1 ? "" : "s"} matching “${query}”`,
+    );
+  await search(page, "ada");
+  await matches("ada", 1);
+  await search(page, "no-such-contact-987");
+  await matches("no-such-contact-987", 0);
+  // Each search is a step to go back to.
+  await page.goBack();
+  await matches("ada", 1);
+  await page.goBack();
+  await expect(contactCount(page)).toHaveText("14 contacts");
+  // Without Enter the address follows by itself. Phones search from a sheet, only with Enter.
+  const box = page.getByRole("combobox", { name: "Search Contacts", exact: true });
+  if (await box.isVisible()) {
+    await box.fill("ada");
+    await expect(page).toHaveURL(/[?]q=ada$/);
+    await matches("ada", 1);
+  }
+  await page.waitForLoadState("networkidle");
+  expect(asked).toEqual([]);
+  expect(
+    await page.evaluate(() => (window as unknown as { loadedAgain: boolean }).loadedAgain),
+  ).toBe(false);
 });
 
 test("an unknown label shows a not-found state with a link back to All contacts", async ({

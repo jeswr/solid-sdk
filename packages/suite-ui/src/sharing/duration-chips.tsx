@@ -1,11 +1,13 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { en } from "@jeswr/suite-i18n";
 import { useT } from "@jeswr/suite-i18n/react";
 
 import { RadioGroup } from "radix-ui";
 import { useId } from "react";
+import { useArrowChoice } from "../lib/arrow-choice.js";
 import type { DisabledReason } from "./role-select.js";
 
 export type SharingDuration = "until-revoked" | "day" | "month" | "year" | "custom";
@@ -36,6 +38,7 @@ export function DurationChips({
 }: DurationChipsProps) {
   const t = useT();
   const id = useId();
+  const choice = useArrowChoice();
   return (
     <fieldset
       className="su-fieldset su-stack"
@@ -45,6 +48,7 @@ export function DurationChips({
     >
       <legend className="su-label">{t("sharing.duration")}</legend>
       <RadioGroup.Root
+        {...choice}
         className="su-wrap"
         value={value}
         disabled={disabled}
