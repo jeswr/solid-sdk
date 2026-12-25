@@ -64,7 +64,7 @@ const stay = (event: BeforeUnloadEvent) => {
 };
 let running = 0;
 /** The list looks finished while a change runs, so closing the page part way asks first. */
-function hold(by: 1 | -1) {
+export function hold(by: 1 | -1) {
   running += by;
   if (typeof window === "undefined") return;
   if (running > 0) window.addEventListener("beforeunload", stay);
@@ -72,6 +72,10 @@ function hold(by: 1 | -1) {
 }
 
 class Leaving {
+  /** The rows that show a document in folders, by the document's address. */
+  readonly standIns = new Map<string, Set<string>>();
+  /** Settles once what belongs to deleted presentations is closed, which restoring waits for. */
+  closing: Promise<void> = Promise.resolve();
   /** By address: the version that was sent away, and whether the change is still being made. */
   #items: ReadonlyMap<string, { version: string; busy: boolean }> = new Map();
   readonly #listeners = new Set<() => void>();

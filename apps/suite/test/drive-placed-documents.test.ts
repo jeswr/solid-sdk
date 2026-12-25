@@ -50,7 +50,9 @@ import {
 } from "@/apps/drive/state/document-work";
 import { loadTitles, withTitles } from "@/apps/drive/state/documents";
 import { placeNewDocument } from "@/apps/drive/state/place-new";
+import { startZipDownload } from "@/apps/drive/state/zip-downloads";
 import { CommentAccess, commentsFolder } from "@/apps/slides/lib/data/comment-access";
+import type { StillOpen } from "@/apps/slides/lib/data/trash";
 import { createDemoPod } from "@/lib/demo-pod/pod";
 import { DEMO_ROOT, DEMO_WEBID } from "@/lib/demo-pod/seed";
 import { buildDemoStory } from "@/lib/demo-pod/story";
@@ -172,6 +174,32 @@ describe("a document in a folder", () => {
     expect(toast.error).not.toHaveBeenCalled();
   });
 
+  // "Try again" stays on the page, and used to close a presentation that was back and shared again.
+  it("leaves a presentation alone that was restored before the second attempt", async () => {
+    const { session } = await story();
+    const deck = await createDocument(session, "slides");
+    const { closeDeckParts } = await import("@/apps/slides/lib/data/trash");
+    const stillOpen = vi.fn();
+    const unlisted = () => Promise.reject(new Error("offline"));
+    await closeDeckParts(session, deck, "Plan", unlisted, stillOpen);
+    const [name, left, retry] = stillOpen.mock.calls[0] as Parameters<StillOpen>;
+    expect([name, left]).toEqual(["Plan", { pictures: 1, comments: false }]);
+    expect(await retry()).toBe("back");
+    await session.fetch(deck, { method: "DELETE" });
+    expect(await retry()).toEqual({ pictures: 1, comments: false });
+  });
+
+  it("is refused as a download of its own, instead of saving an empty ZIP", async () => {
+    const { client } = await story();
+    const folder = await createFolder(client, DRIVE, "Trip");
+    await placeDocument(client, folder, { url: BRIEF, title: "Brief" });
+    const trip: DriveItem = { url: folder, name: "Trip", kind: "folder" };
+    expect(await startZipDownload(client, [trip])).toMatchObject({
+      status: "failed",
+      error: "There's only a document in here. Download it from its own app.",
+    });
+  });
+
   it("still stands for the document after its folder, or the file itself, is moved or copied", async () => {
     // The file names itself by its first address, and used to turn into a raw file.
     const { client } = await story();
@@ -282,6 +310,7 @@ describe("what Drive's menu does to a document", () => {
       encodeRef(at("drive/a.txt")),
       encodeRef(at("drive/.trash/")),
       "%%",
+      encodeRef(at("drive/%2Etrash/")),
     ]) {
       toast.error.mockClear();
       await placeNewDocument(session, ref, BRIEF);

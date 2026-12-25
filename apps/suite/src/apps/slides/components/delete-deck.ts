@@ -7,7 +7,7 @@ import type { SlidesStore } from "../state/slides-store";
 export function tellStillOpen(
   name: string,
   { pictures, comments }: LeftOpen,
-  retry: () => Promise<LeftOpen | undefined>,
+  retry: () => Promise<LeftOpen | "back" | undefined>,
 ) {
   const parts = [
     ...(pictures ? [pictures === 1 ? "a picture from it" : `${pictures} pictures from it`] : []),
@@ -20,10 +20,15 @@ export function tellStillOpen(
       action: {
         label: "Try again",
         onClick: () =>
-          void retry().then((left) => {
-            if (left) tellStillOpen(name, left, retry);
-            else toast.success(`Only you can open what belongs to “${name}” now`);
-          }),
+          void retry().then(
+            (left) => {
+              if (left === "back")
+                toast(`“${name}” was restored. Its Share window says who can open it.`);
+              else if (left) tellStillOpen(name, left, retry);
+              else toast.success(`Only you can open what belongs to “${name}” now`);
+            },
+            () => tellStillOpen(name, { pictures, comments }, retry),
+          ),
       },
     },
   );

@@ -13,7 +13,8 @@ export interface LeftOpen {
 export type StillOpen = (
   name: string,
   left: LeftOpen,
-  retry: () => Promise<LeftOpen | undefined>,
+  /** Answers "back" when the presentation was restored meanwhile: what is shared now is meant. */
+  retry: () => Promise<LeftOpen | "back" | undefined>,
 ) => void;
 /** Makes the pictures and comments of a deleted presentation its owner's alone. */
 export async function closeDeckParts(
@@ -44,7 +45,11 @@ export async function closeDeckParts(
     return pictures || comments ? { pictures, comments } : undefined;
   };
   const left = await closeAll();
-  if (left) stillOpen(name, left, closeAll);
+  if (!left) return;
+  stillOpen(name, left, async () => {
+    const { ok } = await session.fetch(url, { method: "HEAD", cache: "no-store" });
+    return ok ? "back" : closeAll();
+  });
 }
 /**
  * Moves a presentation to Drive's Trash, where it can be restored or deleted for good. Its

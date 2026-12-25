@@ -217,3 +217,41 @@ test("Drive shows its folders as they were without a connection", async ({ page 
     await page.context().setOffline(false);
   }
 });
+
+test("Drive keeps a presentation in a folder: started there, renamed, deleted and taken back", async ({
+  page,
+}) => {
+  test.slow();
+  await page.goto("/drive/my");
+  await page.getByRole("button", { name: "New folder", exact: true }).first().click();
+  await page.getByRole("dialog", { name: "New folder" }).getByRole("textbox").fill("Talks");
+  await page.keyboard.press("Enter");
+  await expect(row(page, "Talks")).toBeVisible({ timeout: 30_000 });
+  await row(page, "Talks").press("Enter");
+  await expect(page.getByRole("heading", { name: "Talks", exact: true })).toBeVisible();
+  const folder = page.url();
+
+  await page.getByRole("button", { name: "New", exact: true }).first().click();
+  await page.getByRole("menuitem", { name: "Presentation" }).click();
+  await expect(page).toHaveURL(/\/slides\//, { timeout: 30_000 });
+  await settled(page);
+  await page.goto(folder);
+  await menu(page, "Untitled presentation", /^Rename/);
+  await page.getByRole("textbox", { name: /name/i }).fill("Seed swap");
+  await page.keyboard.press("Enter");
+  await expect(said(page, "Renamed to Seed swap")).toBeVisible({ timeout: 30_000 });
+  await expect(row(page, "Seed swap")).toBeVisible();
+
+  await row(page, "Seed swap").focus();
+  await page.keyboard.press("Delete");
+  await expect(row(page, "Seed swap")).toHaveCount(0, { timeout: 2_000 });
+  await expect(said(page, "Deleted 'Seed swap'")).toBeVisible({ timeout: 30_000 });
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(row(page, "Seed swap")).toBeVisible({ timeout: 30_000 });
+
+  await settled(page);
+  await page.goto("/slides");
+  await expect(page.getByText("Seed swap", { exact: true }).first()).toBeVisible();
+  await page.goto(folder);
+  await expect(row(page, "Seed swap")).toBeVisible();
+});
