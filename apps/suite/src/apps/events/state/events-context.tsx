@@ -3,6 +3,7 @@
 "use client";
 import { createEventsRepository } from "@jeswr/solid-events";
 import { Button, toast } from "@jeswr/suite-ui";
+import { DataFactory } from "n3";
 import {
   createContext,
   type ReactNode,
@@ -16,6 +17,7 @@ import {
 import { reloadOnChange } from "@/lib/pod-reloads";
 import type { PodSession } from "@/lib/session/pod-session";
 import { useDateRefresh } from "@/lib/use-date-format";
+import { Opening } from "../components/opening";
 import { ensureEventsSample } from "../demo/sample";
 import { EventsController, explain } from "./controller";
 import { ownCalendar } from "./own-calendar";
@@ -36,6 +38,7 @@ export function EventsProvider({
         storageRoot: session.storageUrl,
         owner: session.webId,
         demo: session.mode === "demo",
+        factory: DataFactory,
         onAccessRemoved: () =>
           toast.warning(
             "Other people had access to this draft. Drafts are private, so their access was removed.",
@@ -115,12 +118,14 @@ export function EventsProvider({
   return (
     <Context value={{ session, controller }}>
       {bootError ? (
-        <div className="ev-page" role="alert">
-          <p>Couldn't prepare your events.</p>
-          <Button type="button" onClick={() => setAttempt((n) => n + 1)}>
-            Try again
-          </Button>
-        </div>
+        <Opening>
+          <div role="alert">
+            <p>Couldn't prepare your events.</p>
+            <Button type="button" onClick={() => setAttempt((n) => n + 1)}>
+              Try again
+            </Button>
+          </div>
+        </Opening>
       ) : (
         children
       )}

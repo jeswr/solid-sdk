@@ -1,7 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 // 06-tasks §8: `a` adds to the focused row's section, `s` opens the section picker and `v`
 // the project picker, all from the focused row.
-import { useSyncExternalStore } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { TasksCache } from "../../src/apps/tasks/state/tasks-cache";
 import { act, h, key, mount } from "../drive-ui-dom";
@@ -29,16 +28,15 @@ for (const name of [
 ] as const)
   vi.stubGlobal(name, window[name]);
 vi.stubGlobal("matchMedia", () => Object.assign(new EventTarget(), { matches: false }));
-vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
-  useTasks: () => ({
-    ...useSyncExternalStore(cache.subscribe, cache.getSnapshot),
+vi.mock("../../src/apps/tasks/state/tasks-context", async () => ({
+  ...(await import("./tasks-context-mock")).tasksContext(() => ({
     cache,
     inboxUrl: cache.inboxUrl,
     createTask: cache.createTask.bind(cache),
     updateTask: cache.updateTask.bind(cache),
     deleteTask: cache.deleteTask.bind(cache),
     addSection: cache.addSection,
-  }),
+  })),
 }));
 
 import { TaskList } from "../../src/apps/tasks/components/task-list";
@@ -118,4 +116,37 @@ it("leaves the menu alone when the submenu is missing or disabled", () => {
   expect(openMoveSubmenu("section", root)).toBe(false);
   expect(openMoveSubmenu("project", root)).toBe(false);
   expect(openMoveSubmenu("project")).toBe(false);
+});
+
+it("sets a priority, copies the link and duplicates from the row's menu, and previews notes", async () => {
+  const writeText = vi.fn(async () => {});
+  vi.stubGlobal("location", window.location);
+  vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+  const [stored] = cache.getSnapshot().tasks[cache.inboxUrl]?.items ?? [];
+  if (!stored) throw new Error("Missing task");
+  await cache.updateTask(stored, (task) => {
+    task.description = "**Ring** the shop first\nthen pay";
+  });
+  await mount(h(Listing));
+  expect(row("Plain").querySelector(".tsk-row-note")?.textContent).toBe("Ring the shop first");
+  const choose = async (text: string) => {
+    const item = [...document.querySelectorAll<HTMLElement>('[role^="menuitem"]')].find(
+      (item) => item.textContent === text,
+    );
+    if (!item) throw new Error(`Missing ${text}`);
+    await key(item, "Enter");
+    await frames();
+  };
+  await key(row("Plain"), "F10", true);
+  await choose("Priority…");
+  await choose("P2");
+  await act(() => vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([])));
+  expect(cache.getSnapshot().views[0]?.priority).toBe(2);
+  await key(row("Plain"), "F10", true);
+  await choose("Copy link");
+  expect(writeText).toHaveBeenCalledWith(expect.stringContaining("/tasks/inbox?task="));
+  await key(row("Plain"), "F10", true);
+  await choose("Duplicate");
+  await act(() => vi.waitFor(() => expect(cache.getSnapshot().views).toHaveLength(2)));
+  expect(cache.getSnapshot().views[1]).toMatchObject({ title: "Plain", priority: 2 });
 });

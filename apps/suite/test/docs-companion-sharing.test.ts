@@ -685,7 +685,10 @@ it("decides the Share button from the entry point and companion root without wal
   for (let index = 0; index < 20; index++)
     await env.pod.fetch(`${layout.updateLog}${index}.bin`, { method: "PUT", body: "" });
   env.fetch.mockClear();
-  expect(await checkDocumentSharing(env.session, DOC)).toEqual({ canManage: true });
+  expect(await checkDocumentSharing(env.session, DOC)).toEqual({
+    canManage: true,
+    shared: "—",
+  });
   const urls = env.fetch.mock.calls.map(([url]) => String(url));
   expect(urls.some((url) => url.startsWith(layout.updateLog))).toBe(false);
   expect(await checkDocumentSharing({ ...env.session, webId: BOB }, DOC)).toMatchObject({

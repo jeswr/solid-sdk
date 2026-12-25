@@ -27,6 +27,13 @@ Only an unreadable primary container fails a normal load. For duplicate checking
 whose read-back fails are unconfirmed, never rolled back. Delete failed empty reservations
 only conditionally under their observed ETag.
 
+Lists live in `media/lists/`, one file each; the order for what is next is `media/lists/up-next`.
+Edits are operations (`src/lists.ts`): after a 412 the list is read again and the same edits
+are applied to it, so never write a whole list over the stored one. Sort by position when
+reading and tolerate repeated positions. "Progress not past the total" and "a season counts
+episodes" are advice: pass the entry as it was to `validateEntry(entry, before)` to refuse
+only a change that breaks them.
+
 CSV parsers are pure, bounded and indexed. Letterboxd identity ignores diary URLs; keep
 separate dated rewatches and treat undated summaries as the same work. Invalid Goodreads
 dates must not drop books. Strict UTF-8 decoding falls back to Windows-1252 with a notice.

@@ -493,6 +493,11 @@ Shell close buttons, shortcuts and sheet dismissal update that controlled state;
 the saved details preference is ignored. Explicitly opened app details take priority
 over the sidebar sheet on narrow viewports.
 
+A long form on a phone keeps its Save row in view, above the keyboard, when that row has the
+`data-form-actions` attribute: `<div data-form-actions>`, or `<DialogFooter data-form-actions>`.
+Put `autoFocus` on the field that people fill first. The app sets `--keyboard-inset` on `<html>` to
+the height that the keyboard covers; without it the row sticks to the bottom of the page.
+
 Supply rich details through `ShellFrame.details.children`, for example:
 
 ```tsx

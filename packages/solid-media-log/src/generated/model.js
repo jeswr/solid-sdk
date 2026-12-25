@@ -21,6 +21,111 @@ const manifest = {
   },
   "entities": [
     {
+      "name": "MediaListItem",
+      "typeIris": [
+        "http://schema.org/ListItem"
+      ],
+      "subject": {
+        "convention": "self"
+      },
+      "fields": [
+        {
+          "name": "description",
+          "predicate": "http://schema.org/description",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "item",
+          "predicate": "http://schema.org/item",
+          "kind": "iri",
+          "minCount": 1,
+          "maxCount": 1,
+          "guards": {
+            "iriScheme": "http-https",
+            "iriPattern": "http-https",
+            "requiredFailClosed": true
+          }
+        },
+        {
+          "name": "name",
+          "predicate": "http://schema.org/name",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "position",
+          "predicate": "http://schema.org/position",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#integer",
+          "minCount": 1,
+          "maxCount": 1,
+          "guards": {
+            "requiredFailClosed": true,
+            "minInclusive": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "MediaList",
+      "typeIris": [
+        "https://jeswr.org/ns/media-log#List"
+      ],
+      "subject": {
+        "convention": "self"
+      },
+      "fields": [
+        {
+          "name": "title",
+          "predicate": "http://purl.org/dc/terms/title",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "minCount": 1,
+          "maxCount": 1,
+          "guards": {
+            "requiredFailClosed": true,
+            "minLength": 1,
+            "nonBlank": true
+          }
+        },
+        {
+          "name": "description",
+          "predicate": "http://schema.org/description",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "items",
+          "predicate": "http://schema.org/itemListElement",
+          "kind": "iri",
+          "collection": "set",
+          "guards": {}
+        },
+        {
+          "name": "listPurpose",
+          "predicate": "https://jeswr.org/ns/media-log#listPurpose",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "minCount": 1,
+          "maxCount": 1,
+          "in": [
+            "collection",
+            "up-next"
+          ],
+          "guards": {
+            "requiredFailClosed": true
+          }
+        }
+      ]
+    },
+    {
       "name": "MediaLog",
       "kind": "composite",
       "root": "entry",
@@ -31,6 +136,49 @@ const manifest = {
             "https://jeswr.org/ns/media-log#LogEntry"
           ],
           "fragment": "it",
+          "invariants": [
+            {
+              "shape": "https://jeswr.org/ns/media-log/shapes#b4a18f32d8873251b23002201b74810455669e8b4930f445b820d82a79ef70c9-LogEntry-progress-rule",
+              "severity": "Warning",
+              "expression": {
+                "op": "compare",
+                "path": "https://jeswr.org/ns/media-log#progress",
+                "relation": "lessThanOrEquals",
+                "other": "https://jeswr.org/ns/media-log#progressTotal"
+              },
+              "message": "The page or episode reached should not be past the last one."
+            },
+            {
+              "shape": "https://jeswr.org/ns/media-log/shapes#LogEntryShape-when-season-progressUnit",
+              "severity": "Warning",
+              "expression": {
+                "op": "or",
+                "expressions": [
+                  {
+                    "op": "values",
+                    "path": "https://jeswr.org/ns/media-log#season",
+                    "max": 0
+                  },
+                  {
+                    "op": "values",
+                    "path": "https://jeswr.org/ns/media-log#progressUnit",
+                    "where": {
+                      "terms": [
+                        {
+                          "kind": "literal",
+                          "value": "episode",
+                          "datatype": "http://www.w3.org/2001/XMLSchema#string"
+                        }
+                      ]
+                    },
+                    "every": true,
+                    "min": 1
+                  }
+                ]
+              },
+              "message": "An entry with a season should count its progress in episodes."
+            }
+          ],
           "fields": [
             {
               "name": "finished",
@@ -76,6 +224,22 @@ const manifest = {
               }
             },
             {
+              "name": "added",
+              "predicate": "https://jeswr.org/ns/media-log#added",
+              "kind": "literal",
+              "datatype": "http://www.w3.org/2001/XMLSchema#dateTime",
+              "maxCount": 1,
+              "guards": {}
+            },
+            {
+              "name": "privateNote",
+              "predicate": "https://jeswr.org/ns/media-log#privateNote",
+              "kind": "literal",
+              "datatype": "http://www.w3.org/2001/XMLSchema#string",
+              "maxCount": 1,
+              "guards": {}
+            },
+            {
               "name": "progress",
               "predicate": "https://jeswr.org/ns/media-log#progress",
               "kind": "literal",
@@ -83,6 +247,16 @@ const manifest = {
               "maxCount": 1,
               "guards": {
                 "minInclusive": 0
+              }
+            },
+            {
+              "name": "progressTotal",
+              "predicate": "https://jeswr.org/ns/media-log#progressTotal",
+              "kind": "literal",
+              "datatype": "http://www.w3.org/2001/XMLSchema#integer",
+              "maxCount": 1,
+              "guards": {
+                "minInclusive": 1
               }
             },
             {
@@ -100,6 +274,16 @@ const manifest = {
             {
               "name": "repeatCount",
               "predicate": "https://jeswr.org/ns/media-log#repeatCount",
+              "kind": "literal",
+              "datatype": "http://www.w3.org/2001/XMLSchema#integer",
+              "maxCount": 1,
+              "guards": {
+                "minInclusive": 0
+              }
+            },
+            {
+              "name": "season",
+              "predicate": "https://jeswr.org/ns/media-log#season",
               "kind": "literal",
               "datatype": "http://www.w3.org/2001/XMLSchema#integer",
               "maxCount": 1,
@@ -341,6 +525,22 @@ const nodeViewsManifest = {
           }
         },
         {
+          "name": "added",
+          "predicate": "https://jeswr.org/ns/media-log#added",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#dateTime",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "privateNote",
+          "predicate": "https://jeswr.org/ns/media-log#privateNote",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
           "name": "progress",
           "predicate": "https://jeswr.org/ns/media-log#progress",
           "kind": "literal",
@@ -348,6 +548,16 @@ const nodeViewsManifest = {
           "maxCount": 1,
           "guards": {
             "minInclusive": 0
+          }
+        },
+        {
+          "name": "progressTotal",
+          "predicate": "https://jeswr.org/ns/media-log#progressTotal",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#integer",
+          "maxCount": 1,
+          "guards": {
+            "minInclusive": 1
           }
         },
         {
@@ -365,6 +575,16 @@ const nodeViewsManifest = {
         {
           "name": "repeatCount",
           "predicate": "https://jeswr.org/ns/media-log#repeatCount",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#integer",
+          "maxCount": 1,
+          "guards": {
+            "minInclusive": 0
+          }
+        },
+        {
+          "name": "season",
+          "predicate": "https://jeswr.org/ns/media-log#season",
           "kind": "literal",
           "datatype": "http://www.w3.org/2001/XMLSchema#integer",
           "maxCount": 1,

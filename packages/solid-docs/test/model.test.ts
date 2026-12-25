@@ -13,6 +13,7 @@ import {
   RevisionDoc,
 } from "../src/index.js";
 import { docContainerUrls, isDirectChild, toSlug } from "../src/layout.js";
+import { MAX_HISTORY_LENGTH } from "../src/revision-policy.js";
 import { serializeTurtle } from "../src/serialize.js";
 import { turtleToStore } from "./helpers.js";
 
@@ -145,6 +146,17 @@ describe("revision retention", () => {
     expect(result.find((r) => r.label)?.label).toBe("Preserve");
     expect(result.at(-1)?.wasRevisionOf).toBeUndefined();
     expect(prior.at(-1)?.wasRevisionOf).toBeUndefined();
+  });
+  // Restoring an old version of a very long text dropped the only copy of the text it replaced.
+  it("keeps the two newest entries of a very long text, and no more than fit", () => {
+    const long = "x".repeat(MAX_HISTORY_LENGTH);
+    const prior = [1, 2, 3].map((n) => ({ ...revision(10 - n, n * 20), body: `${n}${long}` }));
+    const result = applyRevisionPolicy(URL_DOC, prior, { ...snapshot, body: `0${long}` });
+    expect(result.map((r) => r.body[0])).toEqual(["0", "1"]);
+    expect(result[0]?.wasRevisionOf).toBe(result[1]?.id);
+    expect(result[1]?.wasRevisionOf).toBeUndefined();
+    const short = prior.map((r, index) => (index === 0 ? { ...r, body: "short" } : r));
+    expect(applyRevisionPolicy(URL_DOC, short, { ...snapshot, body: "new" })).toHaveLength(2);
   });
   it("allocates unique revision IDs beyond the JavaScript safe integer limit", () => {
     const huge = revision(0, 10, "Keep me");

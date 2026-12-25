@@ -1,6 +1,7 @@
 {
   "name": "@jeswr/openclaw-memory-solid",
   "version": "0.1.0",
+  "securityCritical": true,
   "description": "An OpenClaw memory-slot plugin that stores an agent's memory in the user's Solid pod (RDF-native, owner-owned, portable, cross-agent) via @jeswr/solid-memory — a pure adapter core + a thin OpenClaw kind:\"memory\" wrapper.",
   "type": "module",
   "license": "MIT",

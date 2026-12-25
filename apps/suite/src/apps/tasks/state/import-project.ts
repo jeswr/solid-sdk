@@ -16,7 +16,7 @@ export interface ProjectImportState {
 /** Setup uses the same project and tracker paths as the composer; tasks share one bounded batch. */
 export async function importProject(
   cache: TasksCache,
-  draft: ProjectImportDraft,
+  draft: ProjectImportDraft<unknown>,
   title: string,
   signal: AbortSignal,
   onProgress: (completed: number) => void,

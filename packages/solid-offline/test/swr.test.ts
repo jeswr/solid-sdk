@@ -563,3 +563,11 @@ describe('negative and uncacheable edges', () => {
     expect(await h.meta.get('https://pod/a accept=text/turtle')).toBeUndefined();
   });
 });
+
+it('answers a miss from the network when the orphan bytes cannot be deleted', async () => {
+  const h = await harness([() => turtleResponse('fresh', { etag: '"e1"' })]);
+  h.cache.delete = () => Promise.reject(new Error('cache locked'));
+  const result = await handleFetch(makeGet('https://pod/a'), h.deps);
+  expect(result.source).toBe('network-miss-store');
+  expect(await result.response.text()).toBe('fresh');
+});

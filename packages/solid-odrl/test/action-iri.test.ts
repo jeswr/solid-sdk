@@ -61,22 +61,33 @@ it("reads only the listed extension action IRIs in rules and duties", async () =
   };
   const turtle = await policyToTurtle(input);
   const dataset = await parseRdf(turtle, "text/turtle");
-  const defaults = { id: input.id, type: input.type, permissions: [standardRule] };
-  expect(await parsePolicy(turtle)).toEqual(defaults);
-  expect(policyFromRdf(dataset)).toEqual(defaults);
+  // A prohibition on an action nobody listed cannot be applied, so nothing is read.
+  expect(await parsePolicy(turtle)).toBeUndefined();
+  expect(policyFromRdf(dataset)).toBeUndefined();
+  expect(policyFromRdf(dataset, { allowedActionIris: [allowed] })).toBeUndefined();
 
+  const readable = await policyToTurtle({
+    ...input,
+    prohibitions: input.prohibitions?.slice(0, 1),
+  });
   const options = { allowedActionIris: [allowed] };
+  // An unlisted permission grants nothing; an unlisted duty stays, never to be fulfilled.
+  const unmet = {
+    action: unlisted,
+    constraints: [{ leftOperand: "recipient", operator: "isPartOf", rightOperand: [] }],
+  };
   const optedIn = {
-    ...defaults,
+    id: input.id,
+    type: input.type,
     permissions: [
-      { ...standardRule, duties: [{ action: allowed }] },
+      { ...standardRule, duties: [{ action: allowed }, unmet] },
       { type: "permission", action: allowed },
     ],
     prohibitions: [{ type: "prohibition", action: allowed }],
-    obligations: [{ action: allowed }],
+    obligations: [{ action: allowed }, unmet],
   };
-  expect(await parsePolicy(turtle, "text/turtle", undefined, options)).toEqual(optedIn);
-  expect(policyFromRdf(dataset, options)).toEqual(optedIn);
+  expect(await parsePolicy(readable, "text/turtle", undefined, options)).toEqual(optedIn);
+  expect(policyFromRdf(await parseRdf(readable, "text/turtle"), options)).toEqual(optedIn);
 });
 
 it.each([

@@ -3,7 +3,6 @@
 import { EmptyState, LoadingSkeleton } from "@jeswr/suite-ui";
 import { Album, Search } from "lucide-react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
 import { useMemo } from "react";
 import { encodeRef } from "@/lib/refs";
 import { AppHeading } from "@/shell/app-frame";
@@ -11,12 +10,13 @@ import { recentAlbums } from "../lib/data/collections";
 import { searchPhotos, searchSuggestions } from "../lib/data/search";
 import { usePhotos } from "../state/photos-context";
 import { usePlaceNames } from "../state/places";
+import { usePageAddress } from "./address";
 import { PhotoCollection } from "./collections";
 import { LibraryState } from "./library-state";
 
 export function SearchScreen() {
   const state = usePhotos();
-  const query = (useSearchParams().get("q") ?? "").trim();
+  const query = (usePageAddress().search.get("q") ?? "").trim();
   const { status, places } = usePlaceNames(state.session, state.photos);
   const { photos, albums, favourites } = state;
   const found = useMemo(

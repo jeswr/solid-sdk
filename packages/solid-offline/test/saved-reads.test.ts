@@ -1,12 +1,14 @@
 // AUTHORED-BY Claude Opus 5.6
 /** What a phone shows when it opens without a network: the last answer to everything it read. */
+import type { NotificationsClient, Subscription } from '@jeswr/pod-notifications';
 import { createSolidBackend } from '@jeswr/storage-client/solid';
 import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { cacheProvenance } from '../src/cache-policy.js';
 import { MetadataStore } from '../src/metadata-store.js';
 import { createPageCache, type PageCache } from '../src/page-cache.js';
-import { READ_BACK_MS } from '../src/saved-reads.js';
+import { createSavedReads, READ_BACK_MS, type SavedReadsOptions } from '../src/saved-reads.js';
+import { failedBody } from './mocks.js';
 
 vi.mock('@jeswr/storage-client', async (original) => ({
   ...(await original<typeof import('@jeswr/storage-client')>()),
@@ -27,8 +29,7 @@ afterEach(() => {
 });
 
 /** A pod by address, and a phone that opens it with or without a network. */
-function phone() {
-  const idb = new IDBFactory();
+function phone(idb = new IDBFactory()) {
   const pod = new Map<string, { body: string; status?: number; headers?: HeadersInit }>();
   let at = 1;
   const state = { savedOnly: false, online: true, outdated: vi.fn() };
@@ -50,9 +51,10 @@ function phone() {
       headers: found.headers ?? { etag: `"${found.body}"`, 'content-type': 'text/turtle' },
     });
   });
-  const open = (after?: PageCache) => {
+  const open = (after?: PageCache, notificationsClient?: NotificationsClient) => {
     const cache = createPageCache({
       ...(after && { after }),
+      ...(notificationsClient && { notificationsClient }),
       webId,
       storageRoot: root,
       fetch,
@@ -357,6 +359,66 @@ it('keeps answering from the network when the device cannot save', async () => {
   await vi.advanceTimersByTimeAsync(READ_BACK_MS);
   await cache.start();
   await expect(h.away().fetch(url)).rejects.toThrow('Load failed');
+});
+
+it('works from the network alone when the device refuses its storage', async () => {
+  const refused = {
+    open: () => {
+      throw new DOMException('Blocked', 'SecurityError');
+    },
+  } as unknown as IDBFactory;
+  const h = phone(refused);
+  h.pod.set(url, { body: 'note' });
+  const subscription = { on: () => () => {}, close: async () => {} } as unknown as Subscription;
+  const cache = h.open(undefined, {
+    subscribe: async () => subscription,
+  } as unknown as NotificationsClient);
+  await cache.start();
+  await cache.start();
+  expect(await (await cache.fetch(url, fresh)).text()).toBe('note');
+  expect((await cache.fetch(url, { method: 'PUT', body: 'x' })).ok).toBe(true);
+  expect((await cache.fetch(url, { method: 'DELETE' })).ok).toBe(true);
+  const rested = vi.fn();
+  cache.retire(1, rested);
+  await vi.advanceTimersByTimeAsync(READ_BACK_MS);
+  expect(rested).toHaveBeenCalled();
+  // Alone, it can't tell whether the folder is there, so that is a lost connection too.
+  const make = { method: 'PUT', headers: { 'if-none-match': '*' }, body: '' };
+  await expect(h.away().fetch(`${root}forms/`, make)).rejects.toThrow(TypeError);
+});
+
+it('takes only a link to access rules for one, and an answer that broke off for no answer', async () => {
+  const h = phone();
+  h.pod.set(url, { body: 'note', headers: { link: '<one.meta>; rel="describedby"' } });
+  const cache = h.open();
+  await cache.fetch(url, fresh);
+  await h.kept(1);
+  h.fetch.mockResolvedValueOnce(new Response(null, { status: 201 }));
+  h.fetch.mockResolvedValueOnce(new Response(failedBody(), { status: 503 }));
+  await cache.fetch(url, { method: 'PUT', body: 'x' });
+  await vi.waitFor(async () => {
+    await vi.advanceTimersByTimeAsync(READ_BACK_MS);
+    expect(h.fetch).toHaveBeenCalledTimes(3);
+  });
+  const away = h.away();
+  expect(await (await away.fetch(url)).text()).toBe('note');
+  // Nothing it said was about access, so the first change is sent without asking again.
+  h.back();
+  expect((await away.fetch(url, { method: 'PUT', body: 'y' })).ok).toBe(true);
+  expect(h.fetch).toHaveBeenCalledOnce();
+});
+
+it('takes no more notice of changes once it is closed', async () => {
+  const open = vi.fn(async () => {
+    throw new Error('Unused');
+  });
+  const reads = createSavedReads({ open } as unknown as SavedReadsOptions);
+  reads.changed(url);
+  expect(open).toHaveBeenCalledOnce();
+  reads.close();
+  reads.changed(url);
+  reads.deleted(url);
+  expect(open).toHaveBeenCalledOnce();
 });
 
 it('forgets everything at sign-out', async () => {
@@ -767,7 +829,28 @@ it('drops the shared copy when reading back finds a refusal', async () => {
   await vi.waitFor(async () => {
     await vi.advanceTimersByTimeAsync(READ_BACK_MS);
     expect(await h.shared()).toEqual([]);
+    // The check of the shared copy finds it too: wait for the reading back as well.
+    const heads = (await h.rows()).filter(({ method }) => method === 'HEAD');
+    expect(heads.map(({ status }) => status)).toEqual([403]);
   });
+});
+
+it('keeps an answer to be read back when the network fails at that moment', async () => {
+  const h = phone();
+  h.pod.set(url, { body: 'old' });
+  const cache = h.open();
+  await cache.fetch(url, fresh);
+  await h.kept(1);
+  await cache.fetch(url, { method: 'PUT', body: 'new' });
+  await vi.waitFor(async () => expect((await h.rows())[0]?.due).toBe(true));
+  h.fetch.mockClear();
+  h.fetch.mockRejectedValue(new TypeError('Load failed'));
+  await vi.waitFor(async () => {
+    await vi.advanceTimersByTimeAsync(READ_BACK_MS);
+    expect(h.fetch).toHaveBeenCalled();
+  });
+  await vi.waitFor(() => expect(h.fetch.mock.settledResults[0]?.type).toBe('rejected'));
+  expect((await h.rows())[0]).toMatchObject({ due: true, status: 200 });
 });
 
 it('hears of what a closed app was still saving, and rests until something is tried again', async () => {
@@ -860,6 +943,23 @@ it.each([
   if (changed) await expect(saved).rejects.toThrow(TypeError);
   else expect((await saved).ok).toBe(true);
   expect(h.state.outdated).toHaveBeenCalledTimes(changed ? 1 : 0);
+});
+
+it('asks again before the first change when the server could not be asked on starting', async () => {
+  const h = await guarded();
+  h.back();
+  const answer = h.fetch.getMockImplementation() as typeof globalThis.fetch;
+  h.fetch.mockImplementation(async () => new Response(null, { status: 503 }));
+  await h.away.start();
+  await vi.waitFor(() =>
+    expect(h.fetch.mock.calls.map(([input]) => (input as Request).url)).toContain(
+      `${h.folder}.rules`,
+    ),
+  );
+  await expect(h.away.compared()).rejects.toThrow(TypeError);
+  h.fetch.mockImplementation(answer);
+  expect((await h.away.fetch(url, { method: 'PUT', body: 'x' })).ok).toBe(true);
+  expect(h.state.outdated).not.toHaveBeenCalled();
 });
 
 it('compares what an earlier cache of the same session said, before the first change', async () => {

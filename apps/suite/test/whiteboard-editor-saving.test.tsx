@@ -1,11 +1,22 @@
 // AUTHORED-BY Claude Opus 5.6
 import { createRequire } from "node:module";
-import { addElement, emptyScene, imageReference, rectangle } from "@jeswr/excalidraw-scene";
+import {
+  addElement,
+  emptyScene,
+  imageReference,
+  rectangle,
+  serializeScene,
+} from "@jeswr/excalidraw-scene";
+import { serializeScene as describeScene } from "@jeswr/solid-drawing";
 import { StorageError } from "@jeswr/storage-client";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import "./drive-ui-dom";
+// After the page above: menus and dialogs look for one as they load.
+import { Toaster } from "@jeswr/suite-ui";
 import { BoardEditor } from "../src/apps/whiteboard/components/editor";
+import { SharedBoardView } from "../src/apps/whiteboard/components/shared-board";
 import { WhiteboardApp } from "../src/apps/whiteboard/components/whiteboard-app";
+import { reply, startThread } from "../src/apps/whiteboard/lib/comments";
 import { activateDraftOwner, BoardDrafts, PICTURE_ROOM } from "../src/apps/whiteboard/lib/drafts";
 import { BoardCanvasError } from "../src/apps/whiteboard/lib/drawing-io";
 import type { Board, BoardAccess } from "../src/apps/whiteboard/lib/repository";
@@ -13,6 +24,7 @@ import { leavingNeedsWarning } from "../src/shell/lib/leave-warning";
 
 const session = vi.hoisted(() => ({
   webId: "https://pod.example/me",
+  subscribe: () => () => {},
   storageUrl: "https://pod.example/",
   mode: "solid",
 }));
@@ -22,6 +34,7 @@ const pod = vi.hoisted(() => ({
   save: vi.fn(async (saved: object, scene: object) => ({ ...saved, scene })),
   rename: vi.fn(),
   remove: vi.fn(),
+  versions: { folderOf: () => null, saved: vi.fn() },
   unreadable: [],
   truncated: false,
   registration: { state: "registered" },
@@ -39,7 +52,8 @@ vi.mock("@/shell/app-frame", async () => {
   const { createElement } = await import("react");
   type Children = { children?: import("react").ReactNode };
   return {
-    AppFrame: ({ children }: Children) => createElement("main", null, children),
+    AppFrame: ({ children, sidebar }: Children & { sidebar?: import("react").ReactNode }) =>
+      createElement("main", null, sidebar, children),
     AppHeading: ({ children }: Children) => createElement("h1", null, children),
     AppSessionGuard: ({ children }: Children) => children,
   };
@@ -51,7 +65,7 @@ vi.mock("@/lib/session/pod-session", () => ({
   usePodSessionState: () => ({ status: "ready", session }),
 }));
 
-const { act, cleanup, fireEvent, render, screen } = createRequire(
+const { act, cleanup, fireEvent, render, screen, within } = createRequire(
   new URL("../../../packages/suite-ui/package.json", import.meta.url),
 )(
   "@testing-library/react",
@@ -95,6 +109,71 @@ it("saves a draft once, not again each time saving changes the draft's state", a
   for (const hasDraft of [false, true, false]) rerender(editor(hasDraft));
   await new Promise((resolve) => setTimeout(resolve, 1000));
   expect(save).toHaveBeenCalledTimes(1);
+});
+
+it("tells the app what someone else's drawing has replaced, for the board's history", async () => {
+  const theirs = { ...board, etag: '"2"', scene: emptyScene() };
+  const replaced = vi.fn();
+  let check = () => {};
+  render(
+    <BoardEditor
+      board={{ ...board, etag: '"1"' }}
+      repository={{ save: vi.fn(), version: async () => '"2"', read: async () => theirs, replaced }}
+      onBack={() => {}}
+      onChange={() => {}}
+      retain={() => {}}
+      onCopy={() => {}}
+      hasDraft={false}
+      watch={(look) => {
+        check = look;
+        return () => {};
+      }}
+    />,
+  );
+  await act(async () => check());
+  await vi.waitFor(() => expect(replaced).toHaveBeenCalledTimes(1));
+  const [, before, now] = replaced.mock.calls[0] as [Board, Board["scene"], Board["scene"]];
+  expect([before.elements.length, now.elements.length]).toEqual([1, 0]);
+});
+
+it("lets an answer show in the open conversation without a message over it", async () => {
+  // The message once covered the box for the answer on a phone.
+  const place = { id: "t", x: 5, y: 5, resolved: false };
+  const asked = startThread(board.scene, place, session.webId, "Why here?");
+  const version = vi.fn(async () => '"1"');
+  const read = vi.fn();
+  let check = () => {};
+  render(
+    <>
+      <Toaster />
+      <BoardEditor
+        board={{ ...board, scene: asked, etag: '"1"' }}
+        repository={{ save: vi.fn(), version, read }}
+        onBack={() => {}}
+        onChange={() => {}}
+        retain={() => {}}
+        onCopy={() => {}}
+        hasDraft={false}
+        watch={(look) => {
+          check = look;
+          return () => {};
+        }}
+      />
+    </>,
+  );
+  const arrives = async (etag: string, scene: Board["scene"]) => {
+    version.mockResolvedValue(etag);
+    read.mockResolvedValue({ ...board, etag, scene });
+    await act(async () => check());
+  };
+  fireEvent.click(screen.getByRole("button", { name: "Comments (1)" }));
+  const list = screen.getByRole("region", { name: "Comments on this board" });
+  fireEvent.click(within(list).getByRole("button", { name: /Why here/ }));
+  await arrives('"2"', reply(asked, "t", session.webId, "It faces south"));
+  expect(await screen.findByText("It faces south")).toBeTruthy();
+  expect(screen.queryByText("New changes were added to this board.")).toBeNull();
+  await arrives('"3"', emptyScene());
+  expect(await screen.findByText("New changes were added to this board.")).toBeTruthy();
 });
 
 it("keeps the selection and undo history when a new board gets its address in the pod", () => {
@@ -200,6 +279,52 @@ it("keeps an open board open while other boards kept in this browser are still b
   expect(shapes()).toBe(0);
 });
 
+it("joins what another tab saved for the same new board, instead of making a second one", async () => {
+  // Each tab used to make its own copy of a board that had not reached the pod yet.
+  const id = "ef7bfa01-b3e3-41a7-88b0-3d444432258d";
+  const at = (scene: Board["scene"]) => ({ ...stored(id, scene), title: "Offline" });
+  const here = addElement(emptyScene(), rectangle(0, 0, 10, 10, { id: "here" }));
+  const there = addElement(emptyScene(), rectangle(50, 0, 10, 10, { id: "there" }));
+  activateDraftOwner(localStorage, session.webId);
+  new BoardDrafts(localStorage, session.webId, session.storageUrl).write({
+    ...at(here),
+    id: `local:${id}`,
+    descriptor: "",
+  });
+  pod.create.mockReset().mockResolvedValue(at(there));
+  pod.save.mockClear();
+  history.replaceState(null, "", `/?board=local%3A${id}`);
+  render(<WhiteboardApp />);
+  await act(async () => {});
+  await vi.waitFor(() => expect(shapes()).toBe(2));
+  expect(pod.create).toHaveBeenCalledTimes(1);
+  expect(pod.create.mock.calls[0]?.[2]).toBe(id);
+  await vi.waitFor(
+    () =>
+      expect(
+        (pod.save.mock.lastCall?.[1] as Board["scene"] | undefined)?.elements
+          .map((e) => e.id)
+          .sort(),
+      ).toEqual(["here", "there"]),
+    { timeout: 3000 },
+  );
+});
+
+it("opens a new board from the address it had before it was saved", async () => {
+  const id = "ef7bfa01-b3e3-41a7-88b0-3d444432258d";
+  onTestFinished(() => void pod.read.mockReset());
+  pod.list.mockResolvedValueOnce([stored(id, emptyScene())]);
+  pod.read.mockResolvedValueOnce(stored(id, emptyScene()));
+  history.replaceState(null, "", `/?board=local%3A${id}`);
+  render(<WhiteboardApp />);
+  await act(async () => {});
+  await act(async () => {});
+  expect(canvas()).toBeTruthy();
+  expect(new URLSearchParams(location.search).get("board")).toBe(
+    `https://pod.example/whiteboards/${id}.ttl`,
+  );
+});
+
 it("offers a new board when the canvas a board names can't be saved to", async () => {
   const onCopy = vi.fn();
   const onChange = vi.fn();
@@ -279,10 +404,15 @@ it("renames twice in a row without the second meeting the first as someone else'
 });
 
 it("opens the board in the address, follows Back, and says when a board is gone", async () => {
-  pod.list.mockResolvedValue([stored("Plan", emptyScene())]);
+  // It is read by itself, so it opens without waiting for a long list.
+  let listed = (_boards: object[]) => {};
+  pod.list.mockReturnValue(new Promise((resolve) => (listed = resolve)));
+  pod.read.mockResolvedValueOnce(stored("Plan", emptyScene()));
   history.replaceState(null, "", "/?board=https%3A%2F%2Fpod.example%2Fwhiteboards%2FPlan.ttl");
   render(<WhiteboardApp />);
   await act(async () => {});
+  expect(canvas()).toBeTruthy();
+  await act(async () => listed([stored("Plan", emptyScene())]));
   expect(canvas()).toBeTruthy();
   history.replaceState(null, "", "/");
   await act(async () => void fireEvent.popState(window));
@@ -291,7 +421,7 @@ it("opens the board in the address, follows Back, and says when a board is gone"
   await act(async () => void fireEvent.popState(window));
   expect(location.search).toBe("");
   expect(screen.getByText("That board isn't in your pod any more.")).toBeTruthy();
-  expect(pod.read).not.toHaveBeenCalled();
+  expect(pod.read).toHaveBeenCalledTimes(1);
 });
 
 it("opens another board, or the list, when a link is followed while a board is open", async () => {
@@ -543,6 +673,41 @@ it.each([
   expect(drafts()).toEqual([]);
 });
 
+it("sends a board that was made just as the pod opened", async () => {
+  // It was too late to be found and too early to be sent, so it stayed in this browser.
+  const gone = "https://pod.example/whiteboards/gone.ttl";
+  localStorage.setItem(
+    `whiteboard.deleting.v1:${JSON.stringify([session.webId, session.storageUrl])}`,
+    JSON.stringify([{ id: gone, etag: null, descriptorEtag: null, at: 1 }]),
+  );
+  let look!: (error: Error) => void;
+  pod.read.mockReturnValueOnce(new Promise((_, reject) => (look = reject)));
+  pod.list.mockResolvedValue([]);
+  const settle = await newBoard();
+  expect(pod.create).not.toHaveBeenCalled();
+  await act(async () => look(new StorageError("not-found", { url: gone, method: "GET" })));
+  await vi.waitFor(() => expect(pod.create).toHaveBeenCalledOnce());
+  await settle();
+  await vi.waitFor(() => expect(document.querySelector(".wb-save")?.textContent).toBe("Saved"));
+});
+
+it("keeps a board's menu open when the board gets its address", async () => {
+  // It used to close by itself, a moment after the page opened with a board still to be sent.
+  pod.list.mockResolvedValue([]);
+  const settle = await newBoard();
+  // It also said "Saved" from the start.
+  expect(document.querySelector(".wb-save")?.textContent).toBe("Unsaved changes");
+  fireEvent.click(screen.getByRole("button", { name: "All boards" }));
+  const menu = screen.getByRole("button", { name: "Actions for Fresh" });
+  menu.focus();
+  fireEvent.keyDown(menu, { key: "Enter" });
+  const remove = screen.getByRole("menuitem", { name: "Delete" });
+  expect(remove.getAttribute("aria-disabled")).toBe("true");
+  await settle();
+  expect(screen.getByRole("menuitem", { name: "Delete" })).toBe(remove);
+  expect(remove.getAttribute("aria-disabled")).toBeNull();
+});
+
 it("keeps strokes on a new board in this browser when sending them fails", async () => {
   pod.list.mockResolvedValue([]);
   const settle = await newBoard();
@@ -618,4 +783,149 @@ it("deletes at once, names the board and can undo", async () => {
   expect(screen.getByText("Deleted “Plan”")).toBeTruthy();
   await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Undo" })));
   expect(screen.getByRole("article", { name: "Plan" })).toBeTruthy();
+});
+
+it("sends the last edit to someone else's board before letting go of their pod", async () => {
+  const id = "https://bob.example/whiteboards/b1.ttl";
+  const files = [id, id.replace(".ttl", ".excalidraw")] as const;
+  const description = describeScene(id, { sceneDocument: files[1], title: "Bob’s plan" } as never);
+  const order: string[] = [];
+  const signedIn = (async (url: RequestInfo | URL, init: RequestInit = {}) => {
+    if (init.method === "PUT") {
+      order.push("saved");
+      return new Response(null, { status: 204, headers: { etag: '"2"' } });
+    }
+    return String(url) === id
+      ? new Response(await description, { headers: { "content-type": "text/turtle" } })
+      : new Response(serializeScene(board.scene), {
+          headers: { etag: '"1"', "wac-allow": 'user="read write"' },
+        });
+  }) as typeof fetch;
+  // Bob has shared it with this person alone.
+  vi.stubGlobal("fetch", async () => new Response("no", { status: 401 }));
+  const other = {
+    ...session,
+    fetch: signedIn,
+    grantResource: async () => ({ revoke: () => order.push("let go") }),
+  } as unknown as Parameters<typeof SharedBoardView>[0]["session"];
+  const { unmount } = render(
+    <SharedBoardView
+      files={files}
+      session={other}
+      headerSlot={null}
+      onBack={() => {}}
+      onOpened={() => {}}
+      onCopy={() => {}}
+    />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: /with (my|your) account/i }));
+  await screen.findByRole("application", { name: "Whiteboard canvas" });
+  expect(shapes()).toBe(1);
+  draw();
+  expect(shapes()).toBe(2);
+  unmount();
+  await vi.waitFor(() => expect(order).toContain("let go"));
+  // The board, its canvas and the folder of comments.
+  expect(order).toEqual(["saved", "let go", "let go", "let go"]);
+});
+
+it.each([
+  ["takes the board away", 403, "isn’t shared with you any more"],
+  ["only lets it be read", 200, "You can no longer change this board"],
+])("closes an open board when its owner %s, and offers the last edit", async (_, status, says) => {
+  // The board used to stay open, saying again and again that it could not be saved.
+  const id = "https://bob.example/whiteboards/b1.ttl";
+  const files = [id, id.replace(".ttl", ".excalidraw")] as const;
+  const description = describeScene(id, { sceneDocument: files[1], title: "Bob’s plan" } as never);
+  let over = false;
+  let asked = 0;
+  const signedIn = (async (url: RequestInfo | URL, init: RequestInit = {}) => {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    if (over && String(url) === id) asked++;
+    if (over && (init.method === "PUT" || status === 403))
+      return new Response("no", { status: 403 });
+    if (String(url).endsWith("/")) return new Response("no", { status: 403 });
+    return String(url) === id
+      ? new Response(await description, { headers: { "content-type": "text/turtle" } })
+      : new Response(serializeScene(board.scene), {
+          headers: { etag: '"1"', "wac-allow": over ? 'user="read"' : 'user="read write"' },
+        });
+  }) as typeof fetch;
+  vi.stubGlobal("fetch", async () => new Response("no", { status: 401 }));
+  const [onOpened, onCopy] = [vi.fn(), vi.fn()];
+  render(
+    <SharedBoardView
+      files={files}
+      session={
+        { ...session, fetch: signedIn, grantResource: async () => ({ revoke() {} }) } as never
+      }
+      headerSlot={null}
+      onBack={() => {}}
+      onOpened={onOpened}
+      onCopy={onCopy}
+    />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: /with (my|your) account/i }));
+  await screen.findByRole("application", { name: "Whiteboard canvas" });
+  expect(onOpened).toHaveBeenLastCalledWith(id, "Bob’s plan");
+  over = true;
+  draw();
+  expect(await screen.findByText(new RegExp(says), {}, { timeout: 5000 })).toBeTruthy();
+  await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 200))));
+  // The closing editor's last try to save once brought the board back, to be drawn on until the pod
+  // had been asked again.
+  expect(asked).toBe(1);
+  expect(screen.queryByRole("button", { name: /^Rectangle/ })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Keep them as my own board" }));
+  const [title, scene] = onCopy.mock.calls[0] as [string, Board["scene"]];
+  expect([title, scene.elements.length]).toEqual(["Bob’s plan — copy", 2]);
+});
+
+it("can only be looked at when its owner lets anyone read it, and is never saved", async () => {
+  const id = "https://bob.example/whiteboards/b1.ttl";
+  const files = [id, id.replace(".ttl", ".excalidraw")] as const;
+  const description = describeScene(id, { sceneDocument: files[1], title: "Bob’s plan" } as never);
+  const http = vi.fn(async (url: RequestInfo | URL, _init?: RequestInit) =>
+    String(url) === id
+      ? new Response(await description, { headers: { "content-type": "text/turtle" } })
+      : new Response(serializeScene(board.scene), {
+          headers: { etag: '"1"', "wac-allow": 'user="read", public="read"' },
+        }),
+  );
+  vi.stubGlobal("fetch", http);
+  render(
+    <SharedBoardView
+      files={files}
+      session={{ ...session, fetch: vi.fn() } as never}
+      headerSlot={null}
+      onBack={() => {}}
+      onOpened={() => {}}
+      onCopy={() => {}}
+    />,
+  );
+  await screen.findByRole("application", { name: "Whiteboard canvas" });
+  draw();
+  expect(shapes()).toBe(1);
+  expect(screen.queryByRole("button", { name: "Rectangle" })).toBeNull();
+  expect(http.mock.calls.every(([, init]) => (init?.method ?? "GET") !== "PUT")).toBe(true);
+});
+
+it("styles what a tool will draw, not what was chosen before it", () => {
+  // The pen's colour used to go to the shape that was still selected.
+  render(
+    <BoardEditor
+      board={board}
+      repository={{ save: vi.fn() } as unknown as BoardAccess}
+      onBack={() => {}}
+      onChange={() => {}}
+      retain={() => {}}
+      onCopy={() => {}}
+      hasDraft={false}
+    />,
+  );
+  draw();
+  expect(screen.getByLabelText("Shape height")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Pen (P)" }));
+  expect(screen.queryByLabelText("Shape height")).toBeNull();
+  expect(screen.queryByRole("group", { name: "Fill colour" })).toBeNull();
 });

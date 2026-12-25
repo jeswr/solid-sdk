@@ -1,14 +1,13 @@
 // AUTHORED-BY Claude Fable 5
 //
 // Bounded, progressive storage walk for the grant dashboard. BFS over the
-// container tree via @solid/object's ContainerDataset (never a bespoke LDP
+// container tree via @solid/object's Container (never a bespoke LDP
 // parse), yielding each node AS IT IS DISCOVERED (async generator) so the UI
 // paints progressively. Reads each node's EFFECTIVE ACL, memoising ACL
 // documents by URL so an inherited subtree costs one read, not one per child.
 
+import { containedResources } from "@jeswr/ldp-container";
 import type { DatasetCore } from "@rdfjs/types";
-import { ContainerDataset } from "@solid/object";
-import { DataFactory } from "n3";
 import { type AclEntry, type EffectiveAcl, NoAclFoundError, readEffectiveAcl } from "./acl.js";
 import { readRdf, type SolidFetch } from "./http.js";
 import { tryRead } from "./rdf.js";
@@ -39,12 +38,13 @@ export function isAclDoc(url: string): boolean {
   return url.endsWith(".acl") || url.endsWith(".acl/");
 }
 
-/** List one container's members via the typed ContainerDataset wrapper. */
-export function containerMembers(dataset: DatasetCore): { url: string; isContainer: boolean }[] {
-  const container = new ContainerDataset(dataset, DataFactory).container;
-  if (!container) return [];
+/** List one container's members via the typed Container wrapper. */
+export function containerMembers(
+  dataset: DatasetCore,
+  containerUrl: string,
+): { url: string; isContainer: boolean }[] {
   const members: { url: string; isContainer: boolean }[] = [];
-  for (const resource of tryRead(() => [...container.contains]) ?? []) {
+  for (const resource of tryRead(() => containedResources(dataset, containerUrl)) ?? []) {
     const url = resource.id;
     if (typeof url !== "string" || isAclDoc(url)) continue;
     members.push({
@@ -122,7 +122,7 @@ export async function* walkStorage(
       try {
         const read = await readRdf(node.url, fetchFn);
         if (read) {
-          for (const member of containerMembers(read.dataset)) {
+          for (const member of containerMembers(read.dataset, read.url)) {
             queue.push({ url: member.url, depth: node.depth + 1, isContainer: member.isContainer });
           }
         }

@@ -10,7 +10,7 @@
 
 import { DataFactory, Parser, Writer } from "n3";
 import { describe, expect, it } from "vitest";
-import { escapeIri, isHttpIri, safeHttpIri, safeIri } from "../src/index.js";
+import { escapeIri, isHttpIri, safeHttpIri, safeIri, serialize } from "../src/index.js";
 
 // The full Turtle IRIREF-forbidden set as a detection regex, used to assert that
 // a helper's returned value can never inject when written inside `<…>`.
@@ -348,5 +348,30 @@ describe("isHttpIri — lexical safety predicate", () => {
     } else {
       throw new Error("expected isHttpIri to narrow");
     }
+  });
+});
+
+// AUTHORED-BY Claude Opus 5.6
+describe("half of a surrogate pair", () => {
+  // The serialiser refuses these, so a helper that let one through failed the whole write.
+  it.each([
+    "https://pod.example/\ud800",
+    "https://pod.example/\udc00/x",
+    "https://pod.example/\udc00\ud800",
+  ])("is refused by every checking helper: %j", (value) => {
+    expect(safeHttpIri(value)).toBeUndefined();
+    expect(safeIri(value)).toBeUndefined();
+    expect(isHttpIri(value)).toBe(false);
+  });
+
+  it("does not affect whole characters outside the basic plane", async () => {
+    const value = "https://pod.example/\u{1f600}";
+    expect(safeHttpIri(value)).toBe(value);
+    expect(safeIri(value)).toBe(value);
+    expect(isHttpIri(value)).toBe(true);
+    const { namedNode, literal, quad } = DataFactory;
+    await expect(
+      serialize([quad(namedNode(value), namedNode("https://p.example/p"), literal("x"))]),
+    ).resolves.toContain("\\U0001f600");
   });
 });

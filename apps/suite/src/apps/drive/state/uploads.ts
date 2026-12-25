@@ -25,6 +25,7 @@ import { unconfirmedIdentityMessage } from "../lib/client/commit";
 import { type ConflictChoice, childUrl, uploadFile } from "../lib/operations/operations";
 import { largeUploadWarning, normalizeUploadName } from "../lib/upload";
 import type { DroppedFile } from "./dropped-files";
+import { leavingOf } from "./leaving";
 
 export type UploadStatus = "queued" | "uploading" | "done" | "conflict" | "failed" | "skipped";
 export type UploadChoice = ConflictChoice | "upload";
@@ -47,6 +48,8 @@ export interface UploadTask {
   readonly warning?: string | undefined;
   readonly conflictTarget?: DriveItem | undefined;
   readonly missingReplacement?: boolean | undefined;
+  /** What the person chose about a name that was taken. */
+  readonly choice?: UploadChoice | undefined;
 }
 
 export interface UploadQueue {
@@ -234,6 +237,7 @@ export function useUploadQueue(
         job.policy = automatic ?? "fail";
         patch(id, {
           status: automatic ? "queued" : "conflict",
+          choice: automatic,
           conflictTarget: job.target,
           missingReplacement: job.conflictSeen && !job.target,
         });
@@ -258,6 +262,7 @@ export function useUploadQueue(
             job.contentType,
           );
           forgetJob(job);
+          if (item) leavingOf(client).back([item.url]);
           patch(
             id,
             item
@@ -393,7 +398,7 @@ export function useUploadQueue(
         ) {
           if (applyToAll) job.batch.choices.set(group, choice);
           job.policy = choice;
-          job.task = { ...job.task, status: "queued" };
+          job.task = { ...job.task, status: "queued", choice };
           job.onChange?.(job.task);
         }
       }
@@ -413,7 +418,12 @@ export function useUploadQueue(
       job.batch = job.batch.retry;
       job.policy = "confirm";
       job.target = undefined;
-      patch(id, { status: "queued", error: undefined, conflictTarget: undefined });
+      patch(id, {
+        status: "queued",
+        error: undefined,
+        conflictTarget: undefined,
+        choice: undefined,
+      });
       pump();
     },
     [patch, pump],

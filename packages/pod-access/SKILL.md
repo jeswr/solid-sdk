@@ -37,7 +37,7 @@ supplied owner WebID may have any modes; groups, public/authenticated agents, ot
 non-owner grants must refuse. Unsupported models report that fact. ACP requires a trusted CSS/ESS dialect. Keep
 unsupported matcher forms, partial ACR management, parser complexity and missing/unreadable documents closed.
 Policies above `storage.root` are never examined: reaching the caller-supplied root requires its HEAD to
-advertise `rel="type"` pim:Storage, else `not-storage-root`. Read access documents through `storage.read` and
+advertise `rel="type"` pim:Storage, else `not-storage-root`. On CSS ACP, folders above the pod still pass rules in: without `signedInAbove: (root, signal) => auth.accessAboveStorage?.(root, { signal })` (pod-auth; never a session `fetch`) one for every signed-in account goes unseen and `private: true` can be wrong (README). Read access documents through `storage.read` and
 the roles 1 MiB bounded reader; refuse targets equal to the resource only after URL normalisation. Preserve 100%
 coverage and document read-time races; this check neither locks policies nor proves caller write access.
 
@@ -160,9 +160,8 @@ with remote contexts refused.
 
 `createInboxReader({ fetch, pinningFetch?, clock?, maxItems?, onTruncated?, remember? })` wraps the
 client reader (`remember` pages unread children across listings). `inbox(webId)` returns the owner's inbox or null (LWS too). `list(inboxUrl, { signal? })`
-returns `InboxNotification[]` newest first, undated last, deterministic URL ties. Reuse the shared
-pure scope/parser/ordering helpers and discovery cache; never import the Node transport into the
-client entry. Fetch at most maxItems children (default 50, maximum 500; sidecars excluded), six
+returns `InboxNotification[]` newest first by the server's date (`received`), else the sender's, never later than now
+(`inboxNotificationDate`); undated last. Never import the Node transport into the client entry. Fetch at most maxItems children (default 50, maximum 500; sidecars excluded), six
 requests at a time; refuse foreign/outside/nested/query/fragment/encoded-slash members and skip
 unreadable ones. Container 404 and parse failures return []; 401/403 and other container failures
 reject; aborts reject with AbortError and start no further requests. `listPage` adds the complete
@@ -180,7 +179,8 @@ Pass the session `webId` to readers: it partitions the shared ten-minute discove
 `createInboxManager({ webId, storageRoots, fetch, pinningFetch?, clock?, maxItems? })` returns null
 unless the discovered inbox is strictly below a trusted active storage root (from the authenticated
 session, never notification RDF) and has no query. It exposes `inboxUrl`, `list()`, `listPage()`,
-`markRead(url)` and `dismiss(url)`. `read` comes from an exactly named listed
+`markRead(url)`, `dismiss(url)`, and `findOld({ isRead })` with `clear(urls)`: read assignments
+and mentions over 90 days old, in the suite's own words, and nothing else; confirm first. `read` comes from an exactly named listed
 `<notification>.read.ttl` sidecar, whatever its content (never fetch it; legacy actorless markers
 work). Read state is advisory, since a sender can create its own sidecar even claiming the owner as
 actor, and must never gate security decisions. Hide reserved sidecars, keep ordinary `%` names;
@@ -298,7 +298,7 @@ Finishing a half-applied approval refuses with exported `ApprovalRevokedError` w
 record or receipt says it was revoked; the check runs before the first target and before each
 later one. A finish racing a revoke can still re-apply one target: revoke again afterwards.
 
-`request()` (typed `AccessRequestError` codes) and `denyUnreadable` are detailed in README; `decide()` cannot yet approve single-resource requests.
+`request()` (typed `AccessRequestError` codes), `denyUnreadable`, `deny()` (use it to deny: it also works where no approval can) and what is never approvable are detailed in README; a request with no declared class for a URL in the owner's storage grants exactly that URL (`resources.ts`), plus the owner app's `companions`.
 
 `listRequests` display fields and class approval rules are in [request and notification details](references/requests-and-notifications.md).
 

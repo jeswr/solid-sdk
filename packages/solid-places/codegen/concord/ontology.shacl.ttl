@@ -13,7 +13,7 @@
 
 <https://jeswr.org/ns/places/shapes> a owl:Ontology ;
     rdfs:label "SHACL shapes derived from Places"@en ;
-    dcterms:source <https://jeswr.org/ns/places/0.1.0> .
+    dcterms:source <https://jeswr.org/ns/places/0.2.0> .
 
 #################################################################
 ### Shapes
@@ -115,6 +115,10 @@ placessh:PlaceShape a sh:NodeShape ;
             sh:datatype xsd:string ;
             sh:maxCount 1 ;
             sh:path schema:identifier ] ,
+        [ sh:codeIdentifier "importKey" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path places:importKey ] ,
         [ sh:codeIdentifier "latitude" ;
             sh:datatype xsd:double ;
             sh:maxCount 1 ;
@@ -122,6 +126,9 @@ placessh:PlaceShape a sh:NodeShape ;
             sh:minCount 1 ;
             sh:minInclusive -90 ;
             sh:path schema:latitude ] ,
+        [ sh:codeIdentifier "list" ;
+            sh:datatype xsd:string ;
+            sh:path places:list ] ,
         [ sh:codeIdentifier "longitude" ;
             sh:datatype xsd:double ;
             sh:maxCount 1 ;

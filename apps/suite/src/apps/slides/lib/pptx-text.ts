@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 /** Slide text as the paragraphs a PowerPoint text box holds, read with the editor's own parser. */
 import { BODY_SIZE, type Box, fitScale } from "./design";
-import { parseSlideMarkdown, type TextNode } from "./text/markdown";
+import { parseSlideMarkdown, shownTable, type TextNode } from "./text/markdown";
 
 export interface PptxRun {
   text: string;
@@ -23,9 +23,26 @@ export interface PptxParagraph {
   scale: number;
   heading?: 1 | 2 | 3;
   quote?: boolean;
+  /** A line across the slide; it has no text. */
+  rule?: boolean;
   /** A block of code, already set at its own scale. */
   code?: boolean;
 }
+
+export type BlockNote = "heading-1" | "heading-2" | "heading-3" | "quote" | "rule";
+/**
+ * PowerPoint has no headings, quotes or rules inside a text box. Export notes them beside the
+ * paragraph, in the place the format keeps for an app's own notes, so that import finds them again.
+ */
+export const blockNote = (name: BlockNote) => `solid-slides:${name}`;
+/** The same for something placed on a slide: PowerPoint keeps the size its text was fitted to. */
+export const placedNote = (textSize: number) => `solid-slides:placed-${textSize}`;
+/** Beside it, on the slide's own picture once that was moved from where its layout puts it. */
+export const OWN_PICTURE_NOTE = "solid-slides:own-picture";
+export const readPlacedNote = (uri: string): number | undefined => {
+  const size = /^solid-slides:placed-(\d{1,3})$/.exec(uri)?.[1];
+  return size === undefined ? undefined : Number(size);
+};
 
 const HEADING_SCALE = { 1: 1.45, 2: 1.25, 3: 1.08 } as const;
 const QUOTE_SCALE = 1.2;
@@ -54,7 +71,7 @@ const lines = (text: string, run: Partial<PptxRun> = {}): PptxRun[] =>
       { ...run, text: line },
     ]);
 
-/** Markdown the editor doesn't model, such as a table: its words, line by line. */
+/** Markdown the editor doesn't model, such as raw HTML: its words, line by line. */
 function verbatim(source: string): PptxParagraph[] {
   return source.split("\n").flatMap((line) => {
     const item = /^(\s*)[-*+]\s+(?:\[[ xX]\]\s+)?(.*)$/.exec(line);
@@ -64,7 +81,7 @@ function verbatim(source: string): PptxParagraph[] {
       .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
       .replace(/(\*\*|__|~~|`)(?=\S)(.+?)(?<=\S)\1/g, "$2")
       .trim();
-    // The dashes between a table's heading and its rows are not text.
+    // The dashes under a table's heading are not text.
     if (!text || /^[|:\s-]+$/.test(text)) return [];
     return [
       {
@@ -115,7 +132,7 @@ function paragraphs(node: TextNode, level: number, quote: boolean): PptxParagrap
       });
     }
     case "horizontalRule":
-      return [{ ...base, runs: [] }];
+      return [{ ...base, rule: true, runs: [] }];
     default:
       return verbatim(node.attrs?.source as string);
   }
@@ -133,8 +150,41 @@ const children = (node: TextNode, level: number, quote: boolean, nested = level)
     ),
   );
 
-export function markdownParagraphs(markdown: string): PptxParagraph[] {
-  return parseSlideMarkdown(markdown).blocks.flatMap(({ node }) => paragraphs(node, 0, false));
+export interface PptxCell {
+  paragraph: PptxParagraph;
+  align?: "center" | "right";
+}
+/** Rows of cells, the first of them the heading. */
+export interface PptxTable {
+  rows: PptxCell[][];
+}
+/** Text and the tables between it, in order: a text box in PowerPoint can't hold a table. */
+export type PptxPart = PptxParagraph[] | PptxTable;
+export const isPptxTable = (part: PptxPart): part is PptxTable => "rows" in part;
+function pptxTable(node: TextNode): PptxTable {
+  return {
+    rows: (node.content as TextNode[]).map((row, at) =>
+      (row.content as TextNode[]).map(({ content, attrs }) => ({
+        paragraph: {
+          runs: runs(content?.[0]?.content).map((run) => (at ? run : { ...run, bold: true })),
+          level: 0,
+          scale: TABLE_SCALE,
+        },
+        ...(attrs?.align ? { align: attrs.align as "center" | "right" } : {}),
+      })),
+    ),
+  };
+}
+export function markdownParts(markdown: string): PptxPart[] {
+  const parts: PptxPart[] = [];
+  for (const { node, raw } of parseSlideMarkdown(markdown).blocks) {
+    const last = parts.at(-1);
+    const table = node.type === "table" ? node : shownTable(raw);
+    if (table) parts.push(pptxTable(table));
+    else if (last && !isPptxTable(last)) last.push(...paragraphs(node, 0, false));
+    else parts.push(paragraphs(node, 0, false));
+  }
+  return parts;
 }
 /** Text with no formatting of its own: a title, or speaker notes. */
 export function plainParagraphs(text: string): PptxParagraph[] {
@@ -153,6 +203,87 @@ export const LINE_HEIGHT = 1.4;
 const letterWidth = (text: string) =>
   [...text].reduce((total, char) => total + (char > "\u2e7f" ? 1 : 0.53), 0);
 
+/** How a table is set, as on the slide: the size of its text, and the space around it in a cell. */
+const TABLE_SCALE = 0.84;
+export const TABLE_LINE = 1.35;
+export const CELL_X = 0.6 * TABLE_SCALE;
+export const CELL_Y = 0.36 * TABLE_SCALE;
+/** The gap between a table and the text beside it, as a share of the text size. */
+export const PART_GAP = 0.62;
+/** Each column's share of the width, by its longest text, so that short ones don't waste any. */
+export function columnShares({ rows }: PptxTable): number[] {
+  const lengths = (rows[0] as PptxCell[]).map((_, column) =>
+    Math.min(
+      32,
+      Math.max(
+        5,
+        ...rows.map((cells) => letterWidth(words((cells[column] as PptxCell).paragraph))),
+      ),
+    ),
+  );
+  const total = lengths.reduce((sum, length) => sum + length, 0);
+  return lengths.map((length) => length / total);
+}
+const words = ({ runs }: PptxParagraph) => runs.map(({ text }) => text).join("");
+/** The height of some paragraphs in a box of one width, at a text size of `size`. */
+function textHeight(
+  paragraphs: readonly PptxParagraph[],
+  width: number,
+  size: number,
+  lineHeight: number,
+): number {
+  let height = 0;
+  paragraphs.forEach((paragraph, index) => {
+    const em = size * paragraph.scale;
+    const room = width - (paragraph.level + (paragraph.marker ? 1 : 0)) * INDENT * size;
+    const rows = [0];
+    for (const { text, lineBreak } of paragraph.runs)
+      if (lineBreak) rows.push(0);
+      else rows[rows.length - 1] = (rows.at(-1) as number) + letterWidth(text) * em;
+    for (const row of rows)
+      height += Math.max(1, Math.ceil(row / Math.max(room, em))) * em * lineHeight;
+    if (index) height += paragraphGap(paragraph) * em;
+  });
+  return height;
+}
+/** How high each row of a table is, at a text size of `size`. */
+export function rowHeights(table: PptxTable, width: number, size: number): number[] {
+  const shares = columnShares(table);
+  return table.rows.map(
+    (cells) =>
+      2 * CELL_Y * size +
+      Math.max(
+        ...cells.map(({ paragraph }, at) =>
+          textHeight(
+            [paragraph],
+            width * (shares[at] as number) - 2 * CELL_X * size,
+            size,
+            TABLE_LINE,
+          ),
+        ),
+      ),
+  );
+}
+/** The height of each part, one under the other, at a text size of `size`. */
+export const partHeights = (parts: readonly PptxPart[], width: number, size: number) =>
+  parts.map((part) =>
+    isPptxTable(part)
+      ? rowHeights(part, width, size).reduce((sum, height) => sum + height, 0)
+      : textHeight(part, width, size, LINE_HEIGHT),
+  );
+/** As `pptxFit`, for text with tables in it. */
+export const partsFit = (
+  parts: readonly PptxPart[],
+  box: Pick<Box, "w" | "h">,
+  size: number,
+): number =>
+  fitScale(
+    (scale) =>
+      partHeights(parts, box.w, size * scale).reduce((sum, height) => sum + height, 0) +
+        (parts.length - 1) * PART_GAP * size * scale <=
+      box.h,
+  );
+
 /**
  * How much smaller text must be set to stay inside its box, estimated from its length: a file
  * can't be measured, and PowerPoint only fits text to its box again once someone edits it.
@@ -163,19 +294,5 @@ export function pptxFit(
   size: number = BODY_SIZE.content,
   lineHeight: number = LINE_HEIGHT,
 ): number {
-  return fitScale((scale) => {
-    let height = 0;
-    paragraphs.forEach((paragraph, index) => {
-      const em = size * scale * paragraph.scale;
-      const width = box.w - (paragraph.level + (paragraph.marker ? 1 : 0)) * INDENT * size * scale;
-      const rows = [0];
-      for (const { text, lineBreak } of paragraph.runs)
-        if (lineBreak) rows.push(0);
-        else rows[rows.length - 1] = (rows.at(-1) as number) + letterWidth(text) * em;
-      for (const row of rows)
-        height += Math.max(1, Math.ceil(row / Math.max(width, em))) * em * lineHeight;
-      if (index) height += paragraphGap(paragraph) * em;
-    });
-    return height <= box.h;
-  });
+  return fitScale((scale) => textHeight(paragraphs, box.w, size * scale, lineHeight) <= box.h);
 }

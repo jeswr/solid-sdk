@@ -11,6 +11,8 @@ const seam = vi.hoisted(() => ({
   updatePublic: vi.fn(),
   savePage: vi.fn(),
   outdated: [] as string[],
+  closed: [] as string[],
+  reopen: vi.fn(async () => true),
   pending: 0,
 }));
 vi.mock("../src/apps/publish/state/publish-context", () => ({
@@ -18,10 +20,11 @@ vi.mock("../src/apps/publish/state/publish-context", () => ({
     workspace: {
       reorder: seam.reorder,
       updatePublic: seam.updatePublic,
+      reopen: seam.reopen,
       savePage: seam.savePage,
     },
     repository: { publicUrl: () => "https://pod.example/public/sites/site/" },
-    snapshot: { sites: [], outdated: seam.outdated, pending: seam.pending },
+    snapshot: { sites: [], outdated: seam.outdated, closed: seam.closed, pending: seam.pending },
     session: { displayName: "Writer" },
   }),
 }));
@@ -93,6 +96,12 @@ it.each([
   ["nothing when readers see everything", { publicUrl: true }, null, null],
   ["progress while it updates", { publicUrl: true, outdated: true, pending: 1 }, "Updating", null],
   ["a retry", { publicUrl: true, outdated: true }, "haven't reached", "Update now"],
+  [
+    "to open a site that was made private elsewhere",
+    { publicUrl: true, closed: true },
+    "Readers can't open this site",
+    "Make it public again",
+  ],
   ["to make it private", { publicUrl: false }, "didn't finish", "Make it private"],
 ])("offers %s", async (_name, state, notice, action) => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -126,7 +135,16 @@ it.each([
       modified: at,
     },
   };
-  const { outdated = false, pending = 0 } = state as { outdated?: boolean; pending?: number };
+  const {
+    outdated = false,
+    closed = false,
+    pending = 0,
+  } = state as {
+    outdated?: boolean;
+    closed?: boolean;
+    pending?: number;
+  };
+  seam.closed.splice(0, seam.closed.length, ...(closed ? [site.url] : []));
   seam.outdated.splice(0, seam.outdated.length, ...(outdated ? [site.url] : []));
   seam.pending = pending;
   const host = document.createElement("div");
@@ -141,8 +159,82 @@ it.each([
     expect(button?.textContent ?? null).toBe(action);
     await act(async () => button?.click());
     if (action === "Update now") expect(seam.updatePublic).toHaveBeenLastCalledWith(site.url);
+    if (closed) expect(seam.reopen).toHaveBeenLastCalledWith(site.url);
     if (action === "Make it private")
       expect(seam.savePage).toHaveBeenLastCalledWith(site.url, page.url, page.data, "unpublish");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
+// It used to move to "Drafts: Only you can see these" while readers could still open it.
+it("keeps a page out of the drafts until readers can't open it", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const at = new Date();
+  const site: StoredSite = {
+    url: "https://pod.example/publish/site/site.ttl",
+    etag: '"1"',
+    data: {
+      name: "Site",
+      description: "",
+      author: "Writer",
+      theme: "paper",
+      inLanguage: "en",
+      created: at,
+      modified: at,
+      publicUrl: "https://pod.example/public/sites/site/",
+    },
+  };
+  const page: StoredPage = {
+    url: "https://pod.example/publish/site/pages/a.ttl",
+    etag: '"1"',
+    data: {
+      title: "A",
+      slug: "a",
+      kind: "post",
+      position: 0,
+      status: "published",
+      published: at,
+      body: "",
+      summary: "",
+      modified: at,
+    },
+  };
+  const draft: StoredPage = { ...page, data: { ...page.data, status: "draft" } };
+  let finish = (_worked: boolean) => {};
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const draw = (one: StoredPage) =>
+    act(async () => root.render(<SiteView site={site} pages={[one]} />));
+  seam.savePage.mockImplementation(() => {
+    void draw(draft);
+    return new Promise<boolean>((resolve) => {
+      finish = resolve;
+    });
+  });
+  const item = async (name: string) => {
+    const found = [...document.querySelectorAll<HTMLElement>("[role=menuitem], button")].find(
+      (one) => one.textContent === name,
+    );
+    await act(async () => found?.click());
+  };
+  try {
+    await draw(page);
+    const more = host.querySelector<HTMLButtonElement>('button[aria-label="More for A"]');
+    await act(async () => {
+      more?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    await item("Unpublish");
+    await item("Unpublish");
+    expect(seam.savePage).toHaveBeenCalled();
+    await draw(draft);
+    expect(host.textContent).toContain("Unpublishing…");
+    expect(host.textContent).not.toContain("Only you can see");
+    await act(async () => finish(true));
+    expect(host.textContent).not.toContain("Unpublishing…");
+    expect(host.textContent).toContain("Only you can see these");
   } finally {
     await act(async () => root.unmount());
     host.remove();

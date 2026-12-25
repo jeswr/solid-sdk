@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+export { linkParts, type TextPart } from "./links";
 export {
   type QuotedText,
   type QuoteOptions,

@@ -65,9 +65,8 @@ function folderOf(pathname: string): string | undefined {
 }
 
 const NEW_DOCUMENTS = [
-  { app: "docs", label: "Document", href: "/docs/new" },
-  { app: "sheets", label: "Spreadsheet", href: "/sheets/new" },
-  { app: "slides", label: "Presentation", href: "/slides" },
+  { app: "sheets", label: "Spreadsheet" },
+  { app: "slides", label: "Presentation" },
 ] as const;
 
 export function NewMenu({
@@ -81,6 +80,7 @@ export function NewMenu({
 }) {
   const ui = useDriveUi();
   const { driveRoot } = useDrive();
+  const actions = useDriveActions();
   const folder = ui.currentFolder ?? driveRoot;
   return (
     <DropdownMenu
@@ -115,11 +115,22 @@ export function NewMenu({
           <FolderUp aria-hidden="true" size={16} /> Folder upload
         </DropdownMenuItem>
         <DropdownMenuSeparator />
-        {NEW_DOCUMENTS.map(({ app, label, href }) => (
-          <DropdownMenuItem key={app} asChild>
-            <Link href={href}>
-              <SmallAppIcon app={app} size={20} /> {label}
-            </Link>
+        {/* Docs saves a document once something is written, and puts it in this folder then. */}
+        <DropdownMenuItem asChild>
+          <Link
+            href={
+              ui.currentFolder ? `/docs/new?folder=${encodeRef(ui.currentFolder)}` : "/docs/new"
+            }
+          >
+            <SmallAppIcon app="docs" size={20} /> Document
+          </Link>
+        </DropdownMenuItem>
+        {NEW_DOCUMENTS.map(({ app, label }) => (
+          <DropdownMenuItem
+            key={app}
+            onSelect={() => void actions.createDocument(app, ui.currentFolder)}
+          >
+            <SmallAppIcon app={app} size={20} /> {label}
           </DropdownMenuItem>
         ))}
       </DropdownMenuContent>
@@ -162,7 +173,7 @@ export function DriveSidebar({
       if (driveRoot) void actions.move(items, driveRoot);
     },
     "/drive/starred": (items) => {
-      const plain = items.filter((item) => !actions.starred.has(item.url));
+      const plain = items.filter((item) => !actions.isStarred(item));
       if (plain.length > 0) actions.toggleStar(plain);
     },
     "/drive/trash": (items) => void actions.trash(items),

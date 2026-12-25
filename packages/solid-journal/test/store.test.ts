@@ -5,7 +5,12 @@ import { createPodClient, type PodClient, StorageError } from "@jeswr/storage-cl
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { beforeEach, expect, it, vi } from "vitest";
 import { entryEntity } from "../src/model.js";
-import { JournalPrivacyError, protectJournal, verifyJournalResource } from "../src/privacy.js";
+import {
+  JournalPhotoLeftError,
+  JournalPrivacyError,
+  protectJournal,
+  verifyJournalResource,
+} from "../src/privacy.js";
 import { createJournalStore, openJournal, validatePhoto } from "../src/store.js";
 
 vi.mock("../src/privacy.js", async (original) => ({
@@ -152,6 +157,89 @@ it("round-trips and conditionally edits/deletes entries, preserving date order o
   await store.remove(next);
   expect(await store.list()).toHaveLength(2);
   await expect(store.remove({ ...next, url: `${root}elsewhere.ttl` })).rejects.toThrow();
+});
+it("reports entries as they arrive, the last written first, once the folder is checked", async () => {
+  let now = Date.parse("2026-11-20T10:00:00Z");
+  const storage = createMemoryStorage({ root, protocol: "solid", clock: () => now });
+  const store = createJournalStore(storage, null, owner, vi.fn());
+  await store.initialize();
+  for (const text of ["First", "Second", "Third"]) {
+    now += 60_000;
+    await store.save({ ...data, text });
+  }
+  const reads = vi.spyOn(storage, "readRdf");
+  const counts: number[] = [];
+  await store.list({ onProgress: (soFar) => counts.push(soFar().length) });
+  expect(counts).toEqual([1, 2, 3]);
+  const [first] = reads.mock.calls;
+  expect((await store.read(first?.[0] as string)).text).toBe("Third");
+
+  // Opening reads ahead: a listing that joins late starts with what is already there.
+  await store.initialize({ opening: true });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const late: number[] = [];
+  await store.list({ onProgress: (soFar) => late.push(soFar().length) });
+  expect(late).toEqual([3]);
+
+  // A folder that fails its check says nothing about what it holds.
+  vi.mocked(protectJournal).mockRejectedValueOnce(new JournalPrivacyError("shared"));
+  const never = vi.fn();
+  await expect(store.list({ onProgress: never })).rejects.toThrow("shared");
+  expect(never).not.toHaveBeenCalled();
+});
+it("reads only the entries written since it last listed them, when asked", async () => {
+  let now = Date.parse("2026-11-20T10:00:00Z");
+  const storage = createMemoryStorage({ root, protocol: "solid", clock: () => now });
+  const store = createJournalStore(storage, null, owner, vi.fn());
+  await store.initialize();
+  const kept = await store.save({ ...data, text: "Kept" });
+  const edited = await store.save({ ...data, text: "Edited" });
+  const removed = await store.save({ ...data, text: "Removed" });
+  await store.list();
+  now += 60_000;
+  await store.save({ ...data, text: "Edited again" }, edited);
+  await store.remove(removed);
+  const reads = vi.spyOn(storage, "readRdf");
+  const texts = async (options = {}) => (await store.list(options)).map(({ text }) => text).sort();
+  expect(await texts({ onlyChanged: true })).toEqual(["Edited again", "Kept"]);
+  expect(reads.mock.calls.map(([url]) => url)).toEqual([edited.url]);
+  // Without being asked, everything is read and checked again.
+  reads.mockClear();
+  await texts();
+  expect(reads.mock.calls.map(([url]) => url)).toContain(kept.url);
+
+  // Something written within the same second as its listing could change again unseen, and a
+  // folder that gives no times can't say what changed.
+  now = Date.now();
+  await store.save({ ...data, text: "Just now" }, (await store.list())[0]);
+  await store.list();
+  reads.mockClear();
+  await store.list({ onlyChanged: true });
+  expect(reads).toHaveBeenCalledTimes(1);
+  const { listAll } = storage;
+  vi.spyOn(storage, "listAll").mockImplementation(async function* (...args) {
+    for await (const item of listAll(...args)) yield { ...item, modified: null };
+  });
+  await store.list();
+  reads.mockClear();
+  await store.list({ onlyChanged: true });
+  expect(reads).toHaveBeenCalledTimes(2);
+});
+it("shares policy reads between the photos of one page, and not for long", async () => {
+  const { store } = fixture();
+  await store.initialize();
+  const url = await store.attach(new Blob(["photo"], { type: "image/png" }));
+  vi.mocked(verifyJournalResource).mockClear();
+  const now = vi.spyOn(Date, "now").mockReturnValue(1000);
+  await store.photo(url);
+  await store.photo(url);
+  now.mockReturnValue(60_000);
+  await store.photo(url);
+  now.mockRestore();
+  const sweeps = vi.mocked(verifyJournalResource).mock.calls.map((call) => call[4]);
+  expect(sweeps[0]).toBeDefined();
+  expect(sweeps[1]).toBe(sweeps[0]);
+  expect(sweeps[2]).not.toBe(sweeps[0]);
 });
 it("rejects invalid records, empty placeholder races, missing validators and partial list failures", async () => {
   const { storage, store } = fixture();
@@ -438,10 +526,7 @@ it("refuses an untyped attachment even if cancelling its unread body fails", asy
   expect(blob).not.toHaveBeenCalled();
 });
 // sst-6ih2 (C-7): a new photo is confirmed private after the write, and removed if it is not.
-it.each([
-  [true, 0],
-  [false, 1],
-])("confirms an attached photo is private after writing it (response ETag: %s)", async (tagged, left) => {
+async function unconfirmed(tagged: boolean) {
   const { storage, store } = fixture();
   await store.initialize();
   const create = storage.create.bind(storage);
@@ -449,22 +534,64 @@ it.each([
     const made = await create(...args);
     return tagged ? made : { ...made, etag: null, etagSource: "follow-up" };
   });
-  vi.mocked(verifyJournalResource).mockRejectedValueOnce(new JournalPrivacyError("shared"));
-  await expect(store.attach(new Blob(["photo"], { type: "image/png" }))).rejects.toThrow("shared");
+  const failure = new JournalPrivacyError("shared");
+  vi.mocked(verifyJournalResource).mockRejectedValueOnce(failure);
+  return {
+    storage,
+    failure,
+    attach: () => store.attach(new Blob(["photo"], { type: "image/png" })),
+    left: async () =>
+      (await storage.list(store.container)).items.filter((item) => item.url.endsWith(".png")),
+  };
+}
+// Without an ETag in the response, the photo used to stay in the pod and nothing said so.
+it.each([
+  true,
+  false,
+])("removes a new photo that is not private (response ETag: %s)", async (tagged) => {
+  const { storage, attach, left } = await unconfirmed(tagged);
+  await expect(attach()).rejects.toThrow("shared");
   expect(verifyJournalResource).toHaveBeenCalledWith(
     storage,
     expect.stringMatching(/\.png$/),
     owner,
     undefined,
   );
-  const listed = await storage.list(store.container);
-  expect(listed.items.filter((item) => item.url.endsWith(".png"))).toHaveLength(left);
+  expect(await left()).toHaveLength(0);
 });
-it("keeps the original privacy failure when removing an unconfirmed photo fails", async () => {
-  const { storage, store } = fixture();
+it("keeps the privacy failure when the photo is gone already", async () => {
+  const { storage, attach, failure } = await unconfirmed(true);
+  vi.spyOn(storage, "delete").mockRejectedValueOnce(
+    new StorageError("not-found", { url: root, method: "DELETE" }),
+  );
+  await expect(attach()).rejects.toBe(failure);
+});
+it.each([
+  "refused",
+  "unversioned",
+])("says where a photo is that could not be removed again (%s)", async (how) => {
+  const { storage, attach, left, failure } = await unconfirmed(how === "refused");
+  if (how === "refused") vi.spyOn(storage, "delete").mockRejectedValueOnce(new Error("offline"));
+  else {
+    const head = storage.head.bind(storage);
+    vi.spyOn(storage, "head").mockImplementationOnce(async (...args) => ({
+      ...(await head(...args)),
+      etag: null,
+    }));
+  }
+  const error = await attach().catch((cause) => cause);
+  const [photo] = await left();
+  expect(error).toBeInstanceOf(JournalPhotoLeftError);
+  expect(error).toMatchObject({ url: photo?.url, cause: failure });
+  expect(error.message).toContain(`still in your pod`);
+  expect(error.message).toContain(photo?.url);
+});
+it("lists and reads an entry of only a photo, without words", async () => {
+  const { store } = fixture();
   await store.initialize();
-  vi.spyOn(storage, "delete").mockRejectedValueOnce(new Error("offline"));
-  const failure = new JournalPrivacyError("shared");
-  vi.mocked(verifyJournalResource).mockRejectedValueOnce(failure);
-  await expect(store.attach(new Blob(["photo"], { type: "image/png" }))).rejects.toBe(failure);
+  const image = await store.attach(new Blob(["photo"], { type: "image/png" }));
+  const saved = await store.save({ created: data.created, text: "", images: [image] });
+  expect(saved).toMatchObject({ text: "", images: [image] });
+  expect(await store.read(saved.url)).toMatchObject({ text: "", images: [image] });
+  expect((await store.list())[0]).toMatchObject({ text: "", images: [image] });
 });

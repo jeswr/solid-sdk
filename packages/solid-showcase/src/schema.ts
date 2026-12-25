@@ -98,9 +98,9 @@ export const registeredAppSchema = z.object({
     .optional(),
   /**
    * Authenticated pod API routes this app serves (app-relative paths). Declaring any
-   * makes the deploy env matrix require `{envPrefix}_TRUST_FORWARDED_HEADERS` on the
-   * app's project — behind a proxy the proof's bound URL must be computed from the
-   * public host, or every authenticated call fails.
+   * makes the deploy env matrix list `{envPrefix}_PUBLIC_ORIGIN` on the
+   * app's project — callers' proofs are made for the public address, which an app
+   * behind a proxy cannot know by itself.
    */
   podRoutes: z.array(z.string().regex(ABSOLUTE_PATH)).optional(),
 });
@@ -194,7 +194,7 @@ export const complianceLensSchema = z.object({
 export const deployConfigSchema = z.object({
   /** Use-case slug — drives cookie prefix + generated names. */
   slug: z.string().regex(LOWER_SLUG),
-  /** Env-var prefix — drives `{envPrefix}_TRUST_FORWARDED_HEADERS` etc. */
+  /** Env-var prefix — drives `{envPrefix}_PUBLIC_ORIGIN` etc. */
   envPrefix: z.string().regex(ENV_VAR_NAME),
 });
 

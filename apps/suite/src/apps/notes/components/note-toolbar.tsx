@@ -12,6 +12,7 @@ import {
   ArrowDown,
   ArrowUp,
   Bold,
+  Camera,
   Heading,
   ImagePlus,
   IndentDecrease,
@@ -44,17 +45,19 @@ interface Tool {
 }
 
 /** Whether the window is a phone's, where the toolbar has room for a handful of buttons. */
-export function useNarrowWindow() {
-  const [narrow, setNarrow] = useState(false);
+export const useNarrowWindow = () => useMedia("(max-width: 639px)");
+
+function useMedia(query: string) {
+  const [matches, setMatches] = useState(false);
   useEffect(() => {
     if (typeof matchMedia !== "function") return;
-    const media = matchMedia("(max-width: 639px)");
-    const update = () => setNarrow(media.matches);
+    const media = matchMedia(query);
+    const update = () => setMatches(media.matches);
     update();
     media.addEventListener("change", update);
     return () => media.removeEventListener("change", update);
-  }, []);
-  return narrow;
+  }, [query]);
+  return matches;
 }
 
 function moveFocus(event: KeyboardEvent<HTMLElement>) {
@@ -79,17 +82,23 @@ function moveFocus(event: KeyboardEvent<HTMLElement>) {
 export function NoteToolbar({
   editor,
   onImage,
+  onCamera,
   onImageAlt,
   onLink,
   announce,
 }: {
   editor: Editor;
-  onImage: () => void;
-  onImageAlt: () => void;
+  /** Absent where pictures can't be added. */
+  onImage?: () => void;
+  /** Takes a photo, on a phone or tablet. */
+  onCamera?: () => void;
+  onImageAlt?: () => void;
   onLink: () => void;
   announce: (message: string) => void;
 }) {
   const narrow = useNarrowWindow();
+  // A computer's file dialog has no camera to open.
+  const handheld = useMedia("(pointer: coarse)");
   // Buttons follow the caret and undo history, which change without the note's text changing.
   const [, redraw] = useReducer((count: number) => count + 1, 0);
   useEffect(() => {
@@ -165,7 +174,12 @@ export function NoteToolbar({
       },
     ],
     [
-      { id: "image", label: "Add image", icon: ImagePlus, first: true, run: onImage },
+      ...(onImage
+        ? [{ id: "image", label: "Add image", icon: ImagePlus, first: true, run: onImage }]
+        : []),
+      ...(onCamera && handheld
+        ? [{ id: "camera", label: "Take a photo", icon: Camera, first: true, run: onCamera }]
+        : []),
       {
         id: "link",
         label: "Link",
@@ -194,7 +208,9 @@ export function NoteToolbar({
   // These only make sense for what is selected, so they appear with it.
   const imageTools: Tool[] = editor.isActive("image")
     ? [
-        { id: "image-alt", label: "Edit alt text", icon: Pencil, run: onImageAlt },
+        ...(onImageAlt
+          ? [{ id: "image-alt", label: "Edit alt text", icon: Pencil, run: onImageAlt }]
+          : []),
         {
           id: "image-remove",
           label: "Remove image",

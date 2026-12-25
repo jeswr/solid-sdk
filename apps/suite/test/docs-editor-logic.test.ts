@@ -52,7 +52,7 @@ describe("Docs editor decisions", () => {
           expect(saveStatus(state, localState, online, 0, 0)).toBe(
             !online
               ? `Offline. ${local[localState]}`
-              : localState === "saved"
+              : localState === "saved" || (state === "saving" && localState === "saving")
                 ? remote[state]
                 : local[localState],
           );
@@ -60,8 +60,17 @@ describe("Docs editor decisions", () => {
       }
     }
   });
+  it("says that a refused change is kept here, and still says so when the device is offline", () => {
+    expect(saveStatus("failed", "saved", true, 0, 0, false, true)).toBe(
+      "Not saved. Kept on this device",
+    );
+    expect(saveStatus("failed", "saving", true, 0, 0, false, true)).toBe("Saving on this device…");
+    expect(saveStatus("failed", "saved", false, 0, 0, false, true)).toBe(
+      "Offline. Saved on this device",
+    );
+  });
   it("filters slash commands and requires a valid boundary", () => {
-    expect(filterSlash(" TAB ")).toEqual(["Table"]);
+    expect(filterSlash(" TAB ")).toEqual(["Table", "Table of contents"]);
     expect(filterSlash("")).toEqual(slashItems);
     expect(filterSlash("unknown")).toEqual([]);
     expect(slashQuery("/head")).toEqual({ query: "head", length: 5 });
@@ -98,6 +107,10 @@ describe("Docs editor decisions", () => {
       }),
     ).toBe("Title");
     expect(deriveTitle({ type: "doc" })).toBe("Untitled document");
+    const cell = { type: "tableHeader", content: [paragraph("Column 1")] };
+    const table = { type: "table", content: [{ type: "tableRow", content: [cell] }] };
+    expect(deriveTitle({ type: "doc", content: [table] })).toBe("Untitled document");
+    expect(deriveTitle({ type: "doc", content: [table, paragraph("Prices")] })).toBe("Prices");
     expect(
       deriveTitle({
         type: "doc",

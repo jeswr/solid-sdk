@@ -38,7 +38,7 @@ import { ProjectError } from "./project-error";
 import { ProjectForbidden } from "./project-forbidden";
 
 export function ProjectView({
-  projectUrl,
+  projectUrl: address,
   inbox = false,
 }: {
   projectUrl?: string | undefined;
@@ -52,6 +52,8 @@ export function ProjectView({
   const viewId = useRoutePathname();
   const params = useSearchParams();
   const router = useRouter();
+  // A project opened while it was being created keeps this view when it gets its own address.
+  const projectUrl = address && tasks.cache.addressOf(address);
   const url = inbox ? tasks.inboxUrl : projectUrl;
   const project = tasks.projects.find((project) => project.url === url);
   const load = url ? tasks.tasks[url] : undefined;
@@ -132,11 +134,7 @@ export function ProjectView({
               )
             }
             title={inbox ? "Your Inbox is empty" : "No tasks yet"}
-            body={
-              inbox
-                ? "Add anything you need to do. Press q anywhere to add a task."
-                : `Add the first task to ${title}`
-            }
+            body={inbox ? "Add anything you need to do." : `Add the first task to ${title}`}
             primaryAction={
               <Button className="tsk-empty-add" onClick={() => focusAddTask()}>
                 Add task

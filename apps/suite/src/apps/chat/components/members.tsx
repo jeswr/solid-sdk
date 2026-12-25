@@ -18,6 +18,7 @@ import type { Room } from "../lib/client";
 import { ChatModelError } from "../lib/model";
 import { attachmentLabel } from "../lib/text";
 import { useChatActions } from "../state/chat-context";
+import { type DescribeOpenings, useWhoElse } from "./who-else";
 
 /** Whether `actor` may take `member` off the room's list: its creator, in a named v2 room. */
 export function canRemoveMember(room: Room, actor: string, member: string): boolean {
@@ -99,15 +100,16 @@ function ConfirmAction({
   );
 }
 
-const REMOVE_FAILURES: Record<string, string> = {
-  "access-unverified":
-    "Removed from the member list, but couldn't confirm their access was removed. Check access from Add people.",
-  "access-elsewhere":
-    "Removed from the member list, but they can still open this room: a folder it is in is shared with them or with everyone. Change who can open that folder in Permissions.",
+const removeMemberFailure = (failure: unknown, whoElse: DescribeOpenings): string => {
+  const code = failure instanceof ChatModelError ? failure.code : undefined;
+  if (code === "access-unverified")
+    return "Removed from the member list, but couldn't confirm their access was removed. Check access from Add people.";
+  if (code === "list-changed")
+    return "Removed. Someone you didn't add is on the member list too: press Check access in the conversation to see who.";
+  if (code === "access-elsewhere")
+    return `Removed from the member list, but they can still open this room: ${whoElse(failure)}. Change that in Permissions.`;
+  return "Couldn't remove this person. Try again.";
 };
-const removeMemberFailure = (failure: unknown): string =>
-  (failure instanceof ChatModelError && REMOVE_FAILURES[failure.code]) ||
-  "Couldn't remove this person. Try again.";
 /**
  * The creator's Remove control for one member, named for them (`name` is plain text). The person
  * loses access to the room; what they already posted stays in its history.
@@ -127,6 +129,7 @@ export function RemoveMember({
   onRemoved?: () => void;
 }) {
   const actions = useChatActions();
+  const whoElse = useWhoElse();
   return (
     <ConfirmAction
       label={label ?? "Remove"}
@@ -136,7 +139,7 @@ export function RemoveMember({
       description="They will no longer be able to read or post here. Messages and files they already shared stay in the room; you can delete their files from the Files list."
       run={() => actions.removeMembers(room.url, [webId]).then(onRemoved)}
       done="Removed from this room"
-      failed={removeMemberFailure}
+      failed={(failure) => removeMemberFailure(failure, whoElse)}
     />
   );
 }

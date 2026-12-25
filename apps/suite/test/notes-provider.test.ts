@@ -5,14 +5,18 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { writeRdf } from "../src/apps/docs/lib/model/rdf-io";
 import { privateAcl } from "../src/apps/drive/lib/client/access";
 import { NoteMoveBlockedError, NoteMoveCleanupError } from "../src/apps/notes/lib/model/errors";
-import type { StoredNote } from "../src/apps/notes/lib/model/store";
+import { createNotesStore, type StoredNote } from "../src/apps/notes/lib/model/store";
 import { NoteSharingAdapter } from "../src/apps/notes/lib/sharing";
+import { taskListHtml } from "../src/apps/notes/lib/ui/capture";
+import { checklistItems } from "../src/apps/notes/lib/ui/checklist";
 import { getPendingDrafts } from "../src/apps/notes/state/draft-registry";
 import { NotesProvider, useNotesContext } from "../src/apps/notes/state/notes-context";
+import { picturesShared, sharePictureOnceSaved } from "../src/apps/notes/state/share-pictures";
 import { useNoteDraft } from "../src/apps/notes/state/use-note-draft";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { encodeRef } from "../src/lib/refs";
 import type { PodSession } from "../src/lib/session/pod-session";
+import { VerifiedWacSharingAdapter } from "../src/shell/share/verified-wac-adapter";
 import { act, click, deferred, h, mount } from "./drive-ui-dom";
 
 const navigation = vi.hoisted(() => ({
@@ -112,21 +116,71 @@ it("exposes discovered collaborators for search and refreshes them after sharing
     adapter = new NoteSharingAdapter(note, s.value.session);
     await adapter.load(url, new AbortController().signal);
     await adapter.setPerson(url, bob, "viewer");
-    s.value.refreshSharing();
+    // Nothing asks about a note until its card is near the window or a filter needs them all.
+    expect(s.value.sharingPending).toBe(false);
+    s.value.wantAllSharing(true);
   });
   await vi.waitFor(() => {
+    expect(s.value.sharingPending).toBe(false);
     expect(s.value.sharedNotes[url]).toBe(true);
     expect(s.value.collaborators[url]).toEqual([bob]);
   });
   await act(async () => {
     await adapter.setPerson(url, bob, null);
-    s.value.refreshSharing();
+    s.value.refreshSharing(url);
   });
   await vi.waitFor(() => {
     expect(s.value.sharedNotes[url]).toBe(false);
     expect(s.value.collaborators[url]).toEqual([]);
   });
 });
+
+const shopping = [1, 2, 3].map((n) => ({ text: `Item ${n}`, checked: false }));
+
+it("saves quick ticks on a card together, each shown at once", async () => {
+  const s = await fixture();
+  let note!: StoredNote;
+  await act(async () => {
+    note = await s.value.create({ title: "Shop", body: taskListHtml(shopping) }, false, "default");
+  });
+  s.fetchImpl.mockClear();
+  await act(() => s.value.toggleItem(note, 0));
+  await act(() => s.value.toggleItem(note, 2));
+  const ticks = () => checklistItems(s.value.notes[0]?.body as string).map((item) => item.checked);
+  expect(ticks()).toEqual([true, false, true]);
+  expect(s.fetchImpl).not.toHaveBeenCalled();
+  await vi.waitFor(() => expect(getPendingDrafts(s.value.session.webId).all()).toEqual([]), 3000);
+  expect(s.fetchImpl.mock.calls.filter(([, init]) => init?.method === "PUT")).toHaveLength(1);
+  expect(ticks()).toEqual([true, false, true]);
+  const stored = await s.value.store.read(note.url);
+  expect(checklistItems(stored?.body as string).map((item) => item.checked)).toEqual([
+    true,
+    false,
+    true,
+  ]);
+});
+
+it("keeps ticks a poor connection refused, says so, and saves them again by itself", async () => {
+  const s = await fixture();
+  let note!: StoredNote;
+  await act(async () => {
+    note = await s.value.create({ title: "Shop", body: taskListHtml(shopping) }, false, "default");
+  });
+  const answer = s.fetchImpl.getMockImplementation() as typeof fetch;
+  s.fetchImpl.mockImplementation(async (input, init) => {
+    if (init?.method === "PUT") throw new TypeError("Failed to fetch");
+    return answer(input, init);
+  });
+  await act(() => s.value.toggleItem(note, 1));
+  expect(s.value.unsaved(note.url)).toBeUndefined();
+  await vi.waitFor(() => expect(s.value.unsaved(note.url)).toBe("failed"), 3000);
+  expect(checklistItems(s.value.notes[0]?.body as string)[1]?.checked).toBe(true);
+  s.fetchImpl.mockImplementation(answer);
+  await vi.waitFor(() => expect(s.value.unsaved(note.url)).toBeUndefined(), 6000);
+  await vi.waitFor(() => expect(getPendingDrafts(s.value.session.webId).all()).toEqual([]), 2000);
+  const stored = await s.value.store.read(note.url);
+  expect(checklistItems(stored?.body as string)[1]?.checked).toBe(true);
+}, 15_000);
 
 it("keeps acknowledged text and ETags while the provider's list refresh is deferred", async () => {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-11T12:00:00Z") });
@@ -626,4 +680,77 @@ it("gives what was lent to the copy a failed move left at a suffixed name", asyn
     expect(storedPrefs().pinned).toEqual([note.url, copy]);
     await s.ui.unmount();
   }
+});
+
+// Another person's note is saved by the same drafts as one's own. Once saved it stood in the
+// main list as if it were one's own, where nothing could be done with it.
+it("lists no one else's note that was changed here", async () => {
+  const s = await fixture();
+  await act(async () => {
+    await s.value.create({ title: "Mine" }, false, "default");
+  });
+  const pending = getPendingDrafts(s.value.session.webId);
+  const mine = s.value.notes[0] as StoredNote;
+  const theirs = { ...mine, url: "https://bob.example/notes/shop.ttl", title: "Bob's" };
+  const save = async (note: StoredNote) => ({ ...note, title: "Changed", etag: '"2"' });
+  const draft = { title: "Changed", body: "", labels: [] };
+  await act(async () => {
+    pending.change(theirs, draft, async () => save(theirs));
+    await pending.flush(theirs, async () => save(theirs));
+  });
+  expect(s.value.notes.map(({ title }) => title)).toEqual(["Mine"]);
+  await act(async () => {
+    pending.change(mine, draft, async () => save(mine));
+    await pending.flush(mine, async () => save(mine));
+  });
+  expect(s.value.notes.map(({ title }) => title)).toEqual(["Changed"]);
+});
+
+it("closes a picture taken out of a shared note, also one that an earlier page left open", async () => {
+  const s = await fixture();
+  const bob = "https://bob.example/profile/card#me";
+  const { store, session } = s.value;
+  const access = async (src: string) => {
+    const { people } = await new VerifiedWacSharingAdapter(session).load(
+      src,
+      new AbortController().signal,
+    );
+    return people.map((person) => person.webId).filter((webId) => webId !== session.webId);
+  };
+  let note!: StoredNote;
+  let src!: string;
+  await act(async () => {
+    note = await s.value.create({ title: "Patio", body: "<p>Plan</p>" }, false, "default");
+    const adapter = new NoteSharingAdapter(note, session);
+    await adapter.load(note.url, new AbortController().signal);
+    await adapter.setPerson(note.url, bob, "viewer");
+    src = await store.uploadImage(new Blob(["x"], { type: "image/png" }));
+    sharePictureOnceSaved(note.url, src, session);
+    note = await store.save(note, { body: `<img src="${src}">` }, note.etag);
+    await picturesShared(note.url);
+  });
+  expect(await access(src)).toEqual([bob]);
+  await act(async () => {
+    note = await store.save(note, { body: "<p>Plan</p>" }, note.etag);
+    await picturesShared(note.url);
+  });
+  expect(await access(src)).toEqual([]);
+  // The page went away between a save and the closing: the next one does it.
+  await act(async () => {
+    note = await store.save(note, { body: `<img src="${src}">` }, note.etag);
+    await picturesShared(note.url);
+    await s.ui.unmount();
+    note = await createNotesStore({
+      fetch: session.fetch,
+      podRoot: session.storageUrl,
+      webId: session.webId,
+    }).save(note, { body: "<p>Plan</p>" }, note.etag);
+  });
+  expect(await access(src)).toEqual([bob]);
+  localStorage.setItem(
+    `suite.notes.picture-access.v1:${session.webId}`,
+    JSON.stringify([{ note: note.url, picture: src, want: "close", at: 1 }]),
+  );
+  await mount(s.render());
+  await vi.waitFor(async () => expect(await access(src)).toEqual([]));
 });

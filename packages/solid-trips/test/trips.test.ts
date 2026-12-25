@@ -55,6 +55,38 @@ describe("generated graph facade", () => {
     const input = { kind, fromAddress: "1 Main Road", toAddress: "2 High Street" };
     expect(parseReservations(buildReservation(`${root}manual`, input))).toMatchObject([input]);
   });
+  it.each(reservationKinds)("keeps the notes and the price of %s", (kind) => {
+    const input = { kind, notes: "Gate closes early\nSeat 12A", price: 1249.5, currency: "EUR" };
+    expect(parseReservations(buildReservation(`${root}manual`, input))).toMatchObject([input]);
+  });
+  it("writes a price only with its currency, and reads no other", async () => {
+    const kind = "EventReservation";
+    for (const input of [
+      { price: 12 },
+      { currency: "EUR" },
+      { price: -1, currency: "EUR" },
+      { price: Number.NaN, currency: "EUR" },
+      { price: 12, currency: "euro" },
+    ])
+      expect(() => buildReservation(`${root}manual`, { kind, ...input })).toThrow("price");
+    expect(parseReservations(buildReservation(root, { kind, price: 0, currency: "GBP" }))).toEqual([
+      expect.objectContaining({ price: 0, currency: "GBP" }),
+    ]);
+    const body = await serializeReservation(`${root}a`, { kind, price: 12, currency: "EUR" });
+    const [read] = parseReservations(
+      await parseRdf(body.replace('"EUR"', '"euro"'), "text/turtle", { baseIRI: `${root}a` }),
+    );
+    expect(read).toBeDefined();
+    expect(read).not.toHaveProperty("price");
+    expect(read).not.toHaveProperty("currency");
+  });
+  it("keeps a trip's checklist apart from its notes", async () => {
+    const listed = { ...trip, notes: "Bring cash", checklist: "- [ ] Passport\n- [x] Charger" };
+    const body = await serializeTrip(listed);
+    expect(
+      parseTrip(trip.id, await parseRdf(body, "text/turtle", { baseIRI: trip.id })),
+    ).toMatchObject({ notes: listed.notes, checklist: listed.checklist });
+  });
   it("uses the first flight to detect a return home even after an earlier train", () => {
     const bookings = [
       booking("train", "2026-12-01", { kind: "TrainReservation" }),

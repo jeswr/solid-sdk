@@ -11,6 +11,7 @@ import {
   warmStorage,
 } from '../src/warm-transport.js';
 import { resolveBudget } from '../src/warmer.js';
+import { failedBody } from './mocks.js';
 
 const root = 'https://pod.example/';
 afterEach(() => {
@@ -123,4 +124,14 @@ describe('warmStorage', () => {
     abort.abort();
     await expect(starting).rejects.toThrow('Warming session stopped');
   });
+});
+
+it('refuses a late response whose body has already failed', async () => {
+  const session = new WorkerWarmSession(root, 1_000, 't');
+  await expect(
+    session.fetch(new Request(`${root}a`), async () => {
+      session.close();
+      return new Response(failedBody());
+    }),
+  ).rejects.toThrow('Warming session closed');
 });

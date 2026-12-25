@@ -1,23 +1,28 @@
 // AUTHORED-BY Claude Opus 5.6
 /** Health's records, readings, workouts and doses, as Health itself reads them. */
 import type { PodDue, PodFact, PodItem } from "@jeswr/pod-ask";
+import { parseMeal, parseSymptom } from "@jeswr/solid-health-diary";
 import { NS } from "@jeswr/suite-vocab";
 import { DataFactory } from "n3";
+import { packageDataset } from "@/apps/health/lib/data/diary";
 import { scheduledDoses } from "@/apps/health/lib/data/doses";
-import { CATALOGUE, type MetricId, sleepDays } from "@/apps/health/lib/data/metrics";
+import { CATALOGUE, type MetricId, oneSourceADay, valueIn } from "@/apps/health/lib/data/metrics";
 import {
   type ClinicalKind,
   type ClinicalRecord,
   clinicalRecord,
 } from "@/apps/health/lib/data/records";
-import { metresOf, secondsOf } from "@/apps/health/lib/data/workout-stats";
+import { unitsIn } from "@/apps/health/lib/data/unit-settings";
+import { countedWorkouts, metresOf, secondsOf } from "@/apps/health/lib/data/workout-stats";
 import { shift } from "@/apps/health/lib/diary-time";
+import { localeUnits, splitOf, unitOf } from "@/apps/health/lib/display-units";
 import { type DoseRecord, doses } from "@/apps/health/lib/model/doses";
 import { METRICS, type MetricKind, measurements } from "@/apps/health/lib/model/metrics";
 import { HealthDocument } from "@/apps/health/lib/model/model";
 import { records } from "@/apps/health/lib/model/records";
 import { workouts } from "@/apps/health/lib/model/workouts";
 import { createBucketer } from "@/apps/health/lib/stats/buckets";
+import { dateLocale } from "@/lib/dates";
 import { encodeRef } from "@/lib/refs";
 import { fact, isoOf, item, type PodSource, typedSubjects } from "./source";
 
@@ -26,6 +31,7 @@ const TYPES = {
   medications: "medication",
   immunisations: "immunisation",
 } as const satisfies Record<ClinicalKind, string>;
+/** As Health keeps them. */
 const UNITS: Record<MetricId, string> = {
   steps: "steps",
   heartRate: "bpm",
@@ -37,6 +43,8 @@ const UNITS: Record<MetricId, string> = {
   oxygen: "%",
   height: "cm",
 };
+/** What Health writes for the codes of units. */
+const WRITTEN: Record<string, string> = { Cel: "°C", "[degF]": "°F" };
 const EVER = { start: new Date(0), end: new Date(8.64e15) };
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const dated = (label: string, value: string | undefined) =>
@@ -149,7 +157,19 @@ export function health(source: PodSource): PodItem[] {
     ),
   );
 
-  const effort = read((document) => workouts(document)).map((workout) => {
+  // As Health shows them: by what somebody chose there, or else by their language.
+  const shown = {
+    ...localeUnits(dateLocale()),
+    ...source
+      .kept(["health"])
+      .flatMap(({ url, dataset }) =>
+        dataset && source.path(url) === "health/units.ttl"
+          ? [unitsIn(new URL(".", url).href, new HealthDocument(dataset, DataFactory))]
+          : [],
+      )[0],
+  };
+  // A watch and a phone may both have recorded a workout, which happened once.
+  const effort = countedWorkouts(read((document) => workouts(document))).map((workout) => {
     const metres = metresOf(workout);
     const seconds = secondsOf(workout);
     return item({
@@ -164,6 +184,7 @@ export function health(source: PodSource): PodItem[] {
       effort: {
         ...(metres === null ? {} : { metres }),
         ...(seconds === null ? {} : { seconds }),
+        ...(metres === null ? {} : { unit: shown.distance }),
       },
     });
   });
@@ -178,14 +199,11 @@ export function health(source: PodSource): PodItem[] {
     const [first] = found;
     if (!first) return [];
     let values: { at: string; value: number; second?: number }[];
-    if (METRICS[kind].sum) {
-      const nights = kind === "sleep" ? sleepDays(found, timeZone) : undefined;
-      const dayOf = createBucketer({ period: "day", timeZone });
+    const unit = unitOf(kind, shown);
+    if (kind === "steps" || kind === "sleep") {
       const days = new Map<string, number>();
-      for (const entry of found) {
-        const day = nights?.get(entry) ?? dayOf(entry.at.getTime());
-        days.set(day, (days.get(day) ?? 0) + entry.value);
-      }
+      for (const [{ value }, day] of oneSourceADay(found, kind, timeZone).counted)
+        days.set(day, (days.get(day) ?? 0) + value);
       values = [...days]
         .sort(([a], [b]) => a.localeCompare(b))
         .map(([at, value]) => ({ at, value }));
@@ -193,7 +211,9 @@ export function health(source: PodSource): PodItem[] {
       const seconds = new Map(
         (other ? all(other) : []).map(({ at, value }) => [at.getTime(), value]),
       );
-      values = found.map(({ at, value }) => {
+      const smaller = splitOf(unit)?.unit ?? unit;
+      values = found.map(({ at, value: kept }) => {
+        const value = smaller ? valueIn(kind, kept, smaller) : kept;
         const second = seconds.get(at.getTime());
         return { at: at.toISOString(), value, ...(second === undefined ? {} : { second }) };
       });
@@ -206,11 +226,68 @@ export function health(source: PodSource): PodItem[] {
         href: `/health/m/${id}`,
         title: label,
         facts: fact("type", "reading"),
-        readings: { unit: UNITS[id], daily: METRICS[kind].sum, values },
+        readings: {
+          unit: unit ? (WRITTEN[unit] ?? unit) : UNITS[id],
+          daily: METRICS[kind].sum,
+          values,
+        },
       }),
     ];
   });
-  return [...clinical, ...effort, ...measured];
+  return [...clinical, ...effort, ...measured, ...diary(source)];
+}
+
+/** Health keeps when a meal was, not which one: its hour says that. */
+function mealAt(at: Date, timeZone: string): string {
+  const hour = Number(
+    new Intl.DateTimeFormat("en-GB", { hour: "2-digit", hourCycle: "h23", timeZone }).format(at),
+  );
+  if (hour < 4 || hour >= 22) return "Snack";
+  return hour < 11 ? "Breakfast" : hour < 16 ? "Lunch" : "Dinner";
+}
+/** The food diary: one item for each meal, and one for each time that something was wrong. */
+function diary(source: PodSource): PodItem[] {
+  const { timeZone } = source;
+  const dayOf = createBucketer({ period: "day", timeZone });
+  return source.kept(["health"]).flatMap(({ url, dataset, modified }) => {
+    if (!dataset || !source.path(url).startsWith("health/diary/")) return [];
+    const compatible = packageDataset(dataset);
+    const base = (at: Date) =>
+      ({
+        url: `${url}#it`,
+        kind: "other",
+        app: "health",
+        href: `/health/diary?date=${dayOf(at.getTime())}`,
+        date: isoOf(at),
+        modified,
+      }) as const;
+    const meal = parseMeal(url, compatible);
+    if (meal)
+      return [
+        item({
+          ...base(meal.startTime),
+          title: meal.items.map(({ name }) => name).join(", "),
+          text: meal.note,
+          group: mealAt(meal.startTime, timeZone),
+          facts: fact("type", "food diary"),
+        }),
+      ];
+    const symptom = parseSymptom(url, compatible);
+    if (!symptom) return [];
+    const { onset, note, severity } = symptom;
+    const name = symptom.symptomType.replaceAll("-", " ");
+    return [
+      item({
+        ...base(onset),
+        title: `${name.slice(0, 1).toUpperCase()}${name.slice(1)}`,
+        text: note,
+        facts: [
+          ...fact("type", "symptom"),
+          ...fact("severity", severity === undefined ? undefined : `${severity} out of 10`),
+        ],
+      }),
+    ];
+  });
 }
 const isHealth = (type: string) =>
   type.startsWith(NS.HEALTH) ||

@@ -2,12 +2,15 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
 import type { Slide } from "@jeswr/solid-slides";
+/** What a key does. `#4` is slide 4, chosen from the list or typed as a number and Enter. */
 export function presentationStep(
   key: string,
   current: number,
   length: number,
 ): number | "exit" | "black" | undefined {
   if (key === "Escape") return "exit";
+  const chosen = /^#(\d{1,5})$/.exec(key);
+  if (chosen) return Math.min(Math.max(0, length - 1), Math.max(0, Number(chosen[1]) - 1));
   if (key === "b" || key === "B" || key === ".") return "black";
   if (key === "Home") return 0;
   if (key === "End") return Math.max(0, length - 1);
@@ -21,6 +24,19 @@ export function startingSlide(slides: readonly Slide[], selected: string | undef
   const at = slides.findIndex((slide) => slide.id === selected);
   const before = visibleSlides(slides.slice(0, Math.max(0, at))).length;
   return Math.min(before, Math.max(0, visibleSlides(slides).length - 1));
+}
+/**
+ * Where a slide is now that others may have added, moved or deleted some. If it is gone, the next
+ * of the slides there were in `order` that is still there, or else the one before.
+ */
+export function placeOf(
+  slides: readonly Pick<Slide, "id">[],
+  { id, order }: { id: string | undefined; order: readonly string[] },
+): number {
+  const find = (wanted: string | undefined) => slides.findIndex((slide) => slide.id === wanted);
+  const old = order.indexOf(id ?? "");
+  const near = [id, ...order.slice(old + 1), ...order.slice(0, Math.max(0, old)).reverse()];
+  return Math.max(0, find(near.find((wanted) => find(wanted) >= 0)));
 }
 /** How far a finger must travel, mostly sideways, to turn the page. */
 const SWIPE = 48;
@@ -44,6 +60,47 @@ export function isPresenterCommand(value: unknown): value is { key: string } {
     presentationStep(value.key, 0, 1) !== undefined
   );
 }
+/**
+ * Collects the digits typed while presenting, so that a number and Enter goes to that slide.
+ * Gives the key to act on, or nothing while a number is being typed.
+ */
+export function slideNumberKeys(): (key: string) => string | undefined {
+  let typed = "";
+  return (key) => {
+    if (/^\d$/.test(key)) {
+      typed = `${typed}${key}`.slice(-5);
+      return;
+    }
+    // On some keyboards digits are typed with Shift.
+    if (key === "Shift" || key === "CapsLock") return;
+    const number = typed;
+    typed = "";
+    return key === "Enter" && number ? `#${number}` : key;
+  };
+}
+/** A place on the slide, as fractions of its width and height. */
+export interface LaserPoint {
+  x: number;
+  y: number;
+}
+/** Where on a slide the pointer is; null beside it. */
+export function laserAt(
+  slide: Pick<DOMRect, "left" | "top" | "width" | "height">,
+  at: { clientX: number; clientY: number },
+): LaserPoint | null {
+  const x = (at.clientX - slide.left) / slide.width;
+  const y = (at.clientY - slide.top) / slide.height;
+  return x >= 0 && x <= 1 && y >= 0 && y <= 1 ? { x, y } : null;
+}
+/** The pointer's place as sent by presenter view; undefined if the message is something else. */
+export function readLaser(value: unknown): LaserPoint | null | undefined {
+  if (typeof value !== "object" || value === null || !("laser" in value)) return;
+  const point = value.laser;
+  if (typeof point !== "object" || point === null) return null;
+  const { x, y } = point as Partial<LaserPoint>;
+  const inside = (part: unknown) => typeof part === "number" && part >= 0 && part <= 1;
+  return inside(x) && inside(y) ? { x: x as number, y: y as number } : null;
+}
 const ACTIVATES =
   "button, a[href], input, select, textarea, summary, [contenteditable=''], [contenteditable='true'], [role='button'], [role='checkbox'], [role='switch'], [role='option'], [role='menuitem'], [role='tab']";
 const EDITS = "input, select, textarea, [contenteditable=''], [contenteditable='true']";
@@ -54,6 +111,19 @@ const EDITS = "input, select, textarea, [contenteditable=''], [contenteditable='
 export function keepsKey(key: string, target: EventTarget | null): boolean {
   if (typeof Element === "undefined" || !(target instanceof Element)) return false;
   return Boolean(target.closest(key === " " || key === "Enter" ? ACTIVATES : EDITS));
+}
+/**
+ * What a key pressed while presenting means, or nothing if it is for the control in use. `numbered`
+ * is from `slideNumberKeys`: a number and Enter goes to that slide even when a button, such as the
+ * one for the next slide, was pressed before.
+ */
+export function presentingKey(
+  numbered: (key: string) => string | undefined,
+  { key, target }: Pick<KeyboardEvent, "key" | "target">,
+): string | undefined {
+  if (keepsKey("1", target)) return;
+  const meant = numbered(key);
+  return meant === key && keepsKey(key, target) ? undefined : meant;
 }
 /** The presenter window's channel, from its `?presenter=` query; null in a normal window. */
 export function presenterChannel(search: string): string | null {

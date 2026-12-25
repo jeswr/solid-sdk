@@ -2,7 +2,7 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button } from "@jeswr/suite-ui";
-import { Plus, Table2, Users } from "lucide-react";
+import { Plus, Table2, Trash2, Users } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 
@@ -25,6 +25,10 @@ export function SheetsSidebar() {
         <Link className="sht-nav" href="/shared?app=sheets">
           <Users aria-hidden="true" size={18} />
           Shared with me
+        </Link>
+        <Link className="sht-nav" href="/drive/trash">
+          <Trash2 aria-hidden="true" size={18} />
+          Trash
         </Link>
       </nav>
     </div>

@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { Checkbox, Popover, PopoverContent, PopoverTrigger } from "@jeswr/suite-ui";
+import { Button, Checkbox, Popover, PopoverContent, PopoverTrigger } from "@jeswr/suite-ui";
 import { Circle } from "lucide-react";
 import Link from "next/link";
 import { useId } from "react";
@@ -63,7 +63,7 @@ export function DayTasks({ tasks, day, limit }: { tasks: DueTask[]; day: string;
   );
 }
 /** Said only when something is missing; the tasks themselves are in the calendar. */
-export function TasksNotice({ state }: { state: DueTasksState }) {
+export function TasksNotice({ state, retry }: { state: DueTasksState; retry: () => void }) {
   const text =
     state.status === "error"
       ? "Couldn't load your tasks, so the ones due are not shown."
@@ -71,9 +71,12 @@ export function TasksNotice({ state }: { state: DueTasksState }) {
         ? "Some task lists couldn't be read, so some tasks may be missing."
         : "";
   return text ? (
-    <p className="cal-warning" role="status">
-      {text}
-    </p>
+    <div className="cal-warning" role="status">
+      <p>{text}</p>
+      <Button variant="ghost" onClick={retry}>
+        Retry
+      </Button>
+    </div>
   ) : null;
 }
 

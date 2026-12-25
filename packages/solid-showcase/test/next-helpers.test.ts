@@ -84,21 +84,23 @@ test("envMatrix lists every zone URL var on the shell project", () => {
   }
 });
 
-test("envMatrix includes *_TRUST_FORWARDED_HEADERS for exactly the pod-route apps", () => {
+test("envMatrix includes *_PUBLIC_ORIGIN for exactly the pod-route apps", () => {
   const matrix = envMatrix(exampleWalkthrough);
-  const trust = matrix.find((spec) => spec.name === "TRAILS_TRUST_FORWARDED_HEADERS");
-  expect(trust).toBeDefined();
-  expect(trust?.value).toBe("1");
+  const origin = matrix.find((spec) => spec.name === "TRAILS_PUBLIC_ORIGIN");
+  expect(origin).toBeDefined();
+  // Deploy-specific, so there is no fixed value; and no header trust is asked for.
+  expect(origin?.value).toBeUndefined();
+  expect(matrix.some((spec) => spec.name.endsWith("_TRUST_FORWARDED_HEADERS"))).toBe(false);
   // vault and permits declare podRoutes; outfitter/atlas/advisory do not.
-  expect(trust?.apps.sort()).toEqual(["permits", "vault"]);
+  expect(origin?.apps.sort()).toEqual(["permits", "vault"]);
 });
 
-test("envMatrix omits the trust-headers var when no app declares pod routes", () => {
+test("envMatrix omits the public origin when no app declares pod routes", () => {
   const doc = structuredClone(exampleWalkthrough);
   for (const app of Object.values(doc.registry.apps)) {
     app.podRoutes = undefined;
   }
-  expect(envMatrix(doc).some((spec) => spec.name.endsWith("_TRUST_FORWARDED_HEADERS"))).toBe(false);
+  expect(envMatrix(doc).some((spec) => spec.name.endsWith("_PUBLIC_ORIGIN"))).toBe(false);
 });
 
 test("appVercelJson pins the framework, turbo build filter, and turbo-ignore", () => {

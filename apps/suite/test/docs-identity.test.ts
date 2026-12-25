@@ -114,7 +114,7 @@ it.each([
   expect(imported.skipped).toEqual(
     format === "DOCX"
       ? [
-          { label: "Footnotes", count: 1 },
+          { label: "Footnotes moved to the end", count: 1, kept: true },
           { label: "Some formatting may differ from the original", count: 1 },
         ]
       : [],

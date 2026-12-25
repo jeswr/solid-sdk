@@ -1,17 +1,45 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 import type { DatasetCore } from "@jeswr/fetch-rdf";
-import { build, compileForm, formToShapes, parse, serialize, validate } from "@jeswr/shacl-forms";
+import {
+  build,
+  compileForm,
+  formToShapes,
+  parse,
+  serialize,
+  validate as validateShape,
+} from "@jeswr/shacl-forms";
 import { isAuxiliaryResource, type StorageClient, StorageError } from "@jeswr/storage-client";
-import type { Store } from "n3";
+import { Store } from "n3";
 import { isomorphic } from "rdf-isomorphic";
 import { mapConcurrent } from "@/lib/parallel";
 import type { Answer } from "../answers";
-import { answersFolder } from "../form-url";
-import { atAddress, type FormModel, type FormValues, formFrom, storable } from "../questions";
-import { addEnvelope, readEnvelope } from "./envelope";
+import { fileName, MAX_FILE_BYTES } from "../files";
+import { answersFolder, fileOwner } from "../form-url";
+import {
+  atAddress,
+  type FormModel,
+  type FormValues,
+  formFrom,
+  otherField,
+  rightAnswers,
+  shapeOf,
+  storable,
+  withRight,
+} from "../questions";
+import { addEnvelope, addFileName, readEnvelope, readFileName } from "./envelope";
+import { addExtras, addRightAnswers, readRightAnswers } from "./extras";
 
-export { validate };
+export const validate = (form: FormModel, values: FormValues) =>
+  validateShape(shapeOf(form), values);
+
+/** The whole document a form is kept in. */
+function documentOf(form: FormModel): Store {
+  const whole = storable(form);
+  const graph = formToShapes(shapeOf(whole));
+  addExtras(graph, whole);
+  return graph;
+}
 
 export interface StoredForm {
   /** The document the form is kept in. */
@@ -19,6 +47,11 @@ export interface StoredForm {
   etag: string | null;
   modified: Date | null;
   model: FormModel;
+  /**
+   * A quiz has its right answers in a document of their own, which only the author can open. This
+   * is that document as it was read.
+   */
+  key?: { etag: string | null; graph: DatasetCore };
 }
 export interface ReceivedAnswers {
   answers: Answer[];
@@ -27,6 +60,8 @@ export interface ReceivedAnswers {
   /** Which part of everything received this is, newest first, starting at 0. */
   page: number;
   pages: number;
+  /** When the newest document arrived, whether or not it can be read. */
+  newest: Date | undefined;
   /** How many answers there are on all pages, before any is read. */
   total: number;
 }
@@ -51,11 +86,17 @@ export class FormChangedError extends Error {
 export const MAX_ANSWER_BYTES = 128 * 1024;
 export const ANSWERS_PER_PAGE = 500;
 const MAX_LISTED = 50_000;
+/** Files are sent before the answer they belong to, so one without an answer may still get it. */
+const FILE_WAITS_MS = 86_400_000;
 const MAX_LISTING_BYTES = 8 * 1024 * 1024;
 const MAX_FORM_BYTES = 1024 * 1024;
 /** Browsers refuse a request that outlives its page when its body is larger than this. */
 const MAX_KEEPALIVE_BYTES = 60 * 1024;
 
+/** Two writes met: the document is not, or no longer, what the writer took it for. */
+const clash = (error: unknown) =>
+  error instanceof StorageError &&
+  (error.code === "precondition-failed" || error.code === "conflict");
 const missing = (error: unknown) => error instanceof StorageError && error.code === "not-found";
 /** Delete a document, or a folder and everything in it. One that is already gone is fine. */
 export async function discard(storage: StorageClient, url: string, recursive = false) {
@@ -71,14 +112,25 @@ const interrupted = (error: unknown) =>
   error instanceof StorageError &&
   ["network", "unauthenticated", "server", "rate-limited"].includes(error.code);
 
+/** The name of a document in the answers folder. Anyone chose it, so it may not even decode. */
+function nameOf(url: string): string {
+  const name = url.slice(url.lastIndexOf("/") + 1).replace(/\.ttl$/, "");
+  try {
+    return decodeURIComponent(name);
+  } catch {
+    return name;
+  }
+}
+
 /**
  * The form as it reads answers. A choice reworded, or a limit tightened, after people answered must
  * not make their answers disappear, so only each question's kind of value is held to.
  */
-export function readingModel(form: FormModel): FormModel {
+export function readingModel(form: FormModel) {
+  const shape = shapeOf(form);
   const loose = {
-    ...form,
-    fields: form.fields
+    ...shape,
+    fields: shape.fields
       .filter((field) => field.kind !== "node")
       .map((field) => {
         const {
@@ -102,15 +154,31 @@ export function readingModel(form: FormModel): FormModel {
   return compileForm(formToShapes(loose), form.shape);
 }
 
+/**
+ * What else to read: words written beside "Other" while a question offered that, which it no longer
+ * does. Apart from the form, so that a long form stays within what one shape can hold.
+ */
+function onceOther(form: FormModel) {
+  const taken = new Set(form.fields.map(({ path }) => path));
+  const fields = form.fields
+    .filter(({ kind, other }) => !other && ["choice", "text", "multiline"].includes(kind))
+    .map(otherField)
+    .filter(({ path }) => !taken.has(path));
+  if (!fields.length) return undefined;
+  return compileForm(formToShapes({ ...shapeOf(form), fields }), form.shape);
+}
+
 /** Put one answer into words the author's app can read back, addressed to one form. */
 export async function writeAnswer(
   form: FormModel,
   subject: string,
   values: FormValues,
   sender?: string,
+  files: ReadonlyMap<string, string> = new Map(),
 ): Promise<{ graph: Store; body: string }> {
-  const graph = build(form, subject, values);
+  const graph = build(shapeOf(form), subject, values);
   addEnvelope(graph, subject, { form: form.shape, sender });
+  for (const [url, name] of files) addFileName(graph, url, name);
   return { graph, body: await serialize(graph) };
 }
 
@@ -120,13 +188,22 @@ export interface FormsStore {
   read(url: string): Promise<StoredForm>;
   create(draft: FormModel, name?: string): Promise<StoredForm>;
   save(stored: StoredForm, model: FormModel, keepalive?: boolean): Promise<StoredForm>;
+  /**
+   * What time the storage says it is: the form is written again as it is, and the storage notes
+   * when. Null when it doesn't say.
+   */
+  storageTime(stored: StoredForm): Promise<Date | null>;
   /** Deletes the form and every answer to it. Close it first. */
   remove(stored: StoredForm): Promise<void>;
   /** How many answers are in the folder, without reading them. */
   count(form: FormModel): Promise<number>;
+  /** When each answer in the folder arrived, newest first, without reading them. */
+  arrivals(form: FormModel): Promise<(Date | undefined)[]>;
   /** One page of answers, newest first. A page past the end gives the last one. */
   answers(form: FormModel, page?: number): Promise<ReceivedAnswers>;
   deleteAnswers(urls: readonly string[], form: FormModel): Promise<void>;
+  /** A file that came with an answer. It can be anything, whatever its name says. */
+  file(url: string, form: FormModel, options?: { maxBytes?: number }): Promise<Blob>;
   /** Keep the person's own copy of an answer they sent, in a folder only they can open. */
   keepCopy(form: FormModel, values: FormValues): Promise<void>;
 }
@@ -136,6 +213,8 @@ export function createFormsStore(options: {
   formsFolder: string;
   /** Resolves with the person's own folder for copies once it is known to be theirs alone. */
   copiesFolder: () => Promise<string>;
+  /** The same for the right answers to their quizzes. */
+  keysFolder: () => Promise<string>;
 }): FormsStore {
   const { storage, formsFolder } = options;
   /** The last thing this tab tried to save, to recognise its own save after a lost reply. */
@@ -144,10 +223,47 @@ export function createFormsStore(options: {
   const read = new Map<string, { dataset: DatasetCore; stamp: string }>();
   const same = (graph: Store, dataset: DatasetCore) => isomorphic([...graph], [...dataset]);
 
+  /** Where a quiz keeps its right answers: the same name, in a folder that is never opened. */
+  const keyUrl = (url: string) =>
+    new URL(`marks/${url.slice(formsFolder.length)}`, formsFolder).href;
+  const readKey = async (url: string): Promise<StoredForm["key"] | "unread"> => {
+    try {
+      const { etag, dataset } = await storage.readRdf(keyUrl(url), {
+        maxBytes: MAX_FORM_BYTES,
+        revalidate: true,
+      });
+      return { etag, graph: dataset };
+    } catch (error) {
+      // Right answers that can't be read must not take the form away with them.
+      if (interrupted(error)) throw error;
+      return missing(error) ? undefined : "unread";
+    }
+  };
   const readForm = async (url: string) => {
     const result = await storage.readRdf(url, { maxBytes: MAX_FORM_BYTES, revalidate: true });
     const model = formFrom(result.dataset, `${url}#form`);
-    return { stored: { url, etag: result.etag, modified: null, model }, dataset: result.dataset };
+    const found = model.quiz && (await readKey(url));
+    // A form that shows people their marks holds the right answers itself.
+    if (model.quiz && found === "unread" && !model.fields.some((one) => rightAnswers(one).length))
+      model.quiz = { ...model.quiz, unread: true };
+    const key = found === "unread" ? undefined : found;
+    const right =
+      key &&
+      readRightAnswers(
+        key.graph,
+        keyUrl(url),
+        model.fields.map(({ path }) => path),
+      );
+    const stored: StoredForm = {
+      url,
+      etag: result.etag,
+      modified: null,
+      model: right
+        ? { ...model, fields: model.fields.map((one) => withRight(one, right.get(one.path))) }
+        : model,
+      ...(key ? { key } : {}),
+    };
+    return { stored, dataset: result.dataset };
   };
   const put = async (url: string, etag: string | null, body: string, keepalive: boolean) => {
     if (!etag) throw new Error("This form has no version to save over");
@@ -156,6 +272,69 @@ export function createFormsStore(options: {
       ifMatch: etag,
       keepalive: keepalive && new TextEncoder().encode(body).byteLength <= MAX_KEEPALIVE_BYTES,
     });
+  };
+  /**
+   * Write over what was read, unless somebody else has changed it since. Resolves with whether it
+   * was written or was there already.
+   */
+  const putOver = async (url: string, etag: string | null, graph: Store, keepalive: boolean) => {
+    const body = await serialize(graph);
+    const previous = attempts.get(url);
+    attempts.set(url, graph);
+    try {
+      await put(url, etag, body, keepalive);
+    } catch (error) {
+      if (!clash(error)) throw error;
+      const latest = await storage.readRdf(url, { maxBytes: MAX_FORM_BYTES, revalidate: true });
+      if (same(graph, latest.dataset)) return true;
+      // Only this tab's own earlier save, whose reply was lost, may be written over.
+      if (!previous || !same(previous, latest.dataset)) return false;
+      await put(url, latest.etag, body, keepalive);
+    }
+    return true;
+  };
+  /** Save a quiz's right answers beside the form, and take them away with the quiz. */
+  const saveKey = async (
+    { url, key, model: before }: Pick<StoredForm, "url" | "key"> & Partial<StoredForm>,
+    model: FormModel,
+    keepalive = false,
+  ): Promise<boolean> => {
+    const at = keyUrl(url);
+    if (model.quiz?.unread) return true;
+    if (!model.quiz) {
+      if (key) await discard(storage, at);
+      // Turning the quiz off is how to start again when they can't be read.
+      else if (before?.quiz?.unread) await discard(storage, at).catch(() => {});
+      return true;
+    }
+    const graph = new Store();
+    addRightAnswers(graph, at, storable(model));
+    if (key ? same(graph, key.graph) : !graph.size) return true;
+    if (key) return putOver(at, key.etag, graph, keepalive);
+    const folder = await options.keysFolder();
+    const body = await serialize(graph);
+    const create = async () => {
+      await storage.create(folder, body, {
+        name: at.slice(folder.length),
+        contentType: "text/turtle",
+        keepalive,
+      });
+      attempts.set(at, graph);
+      return true;
+    };
+    try {
+      return await create();
+    } catch (error) {
+      if (!clash(error)) throw error;
+      // Its own, from a save whose reply was lost or from before the quiz was turned off.
+      const left = await readKey(url);
+      if (left === "unread") {
+        // Nobody can use what is there, and here are the right answers to put in its place.
+        await discard(storage, at);
+        return create();
+      }
+      return !!left && (same(graph, left.graph) || putOver(at, left.etag, graph, keepalive));
+    }
   };
   const listAnswers = async (form: FormModel) => {
     const folder = answersFolder(form.shape);
@@ -182,7 +361,9 @@ export function createFormsStore(options: {
       // The folder is made when the form is first opened.
       if (!missing(error)) throw error;
     }
-    return entries.sort((a, b) => Number(b.sent ?? 0) - Number(a.sent ?? 0));
+    entries.sort((a, b) => Number(b.sent ?? 0) - Number(a.sent ?? 0));
+    const files = entries.filter(({ url }) => fileOwner(url));
+    return { answers: entries.filter(({ url }) => !fileOwner(url)), files };
   };
 
   return {
@@ -206,8 +387,7 @@ export function createFormsStore(options: {
     read: async (url) => (await readForm(url)).stored,
     async create(draft, name = crypto.randomUUID()) {
       let url = new URL(`${name}.ttl`, formsFolder).href;
-      const graphAt = (address: string) =>
-        formToShapes(storable(atAddress(draft, `${address}#form`)));
+      const graphAt = (address: string) => documentOf(atAddress(draft, `${address}#form`));
       let graph = graphAt(url);
       if (storage.protocol === "solid") {
         try {
@@ -226,33 +406,33 @@ export function createFormsStore(options: {
         graph = graphAt(url);
         await put(url, reserved.etag, await serialize(graph), false);
       }
+      await saveKey({ url }, draft);
       const { stored, dataset } = await readForm(url);
       if (!same(graph, dataset)) throw new Error("The form was not saved as it was written");
       return { ...stored, modified: new Date() };
     },
     async save(stored, model, keepalive = false) {
       const { url } = stored;
-      const graph = formToShapes(storable(model));
-      const body = await serialize(graph);
-      const previous = attempts.get(url);
-      attempts.set(url, graph);
-      try {
-        await put(url, stored.etag, body, keepalive);
-      } catch (error) {
-        if (!(error instanceof StorageError && error.code === "precondition-failed")) throw error;
-        const latest = await readForm(url);
-        if (!same(graph, latest.dataset)) {
-          // Only this tab's own earlier save, whose reply was lost, may be written over.
-          if (!previous || !same(previous, latest.dataset))
-            throw new FormChangedError(latest.stored);
-          await put(url, latest.stored.etag, body, keepalive);
-        }
-      }
+      const graph = documentOf(model);
+      const form = putOver(url, stored.etag, graph, keepalive);
+      // On the way out there is no time to wait for one before the other.
+      const key = keepalive ? saveKey(stored, model, true) : undefined;
+      key?.catch(() => {});
+      if (!(await form) || !(await (key ?? saveKey(stored, model))))
+        throw new FormChangedError((await readForm(url)).stored);
       const { stored: saved, dataset } = await readForm(url);
       if (!same(graph, dataset)) throw new FormChangedError(saved);
       // This save is known to have arrived. A later clash is with somebody else.
       attempts.delete(url);
+      attempts.delete(keyUrl(url));
       return { ...saved, modified: new Date() };
+    },
+    async storageTime({ url, etag, model }) {
+      await put(url, etag, await serialize(documentOf(model)), false);
+      let time: Date | null = null;
+      for await (const entry of storage.listAll(formsFolder, { revalidate: true }))
+        if (entry.url === url) time = entry.modified;
+      return time;
     },
     async remove({ url, model }) {
       let folder: string | undefined;
@@ -262,15 +442,23 @@ export function createFormsStore(options: {
         // A form that could never be opened has no answers.
       }
       if (folder) await discard(storage, folder, true);
+      if (model.quiz) await discard(storage, keyUrl(url));
       await discard(storage, url);
     },
-    count: async (form) => (await listAnswers(form)).length,
+    count: async (form) => (await listAnswers(form)).answers.length,
+    arrivals: async (form) => (await listAnswers(form)).answers.map(({ sent }) => sent),
     async answers(form, asked = 0) {
-      const listed = await listAnswers(form);
+      const { answers: listed, files } = await listAnswers(form);
+      const filesOf = Map.groupBy(files, ({ url }) => fileOwner(url));
       const model = readingModel(form);
+      const once = onceOther(form);
       const tooLarge = ({ size }: { size: number }) => size > MAX_ANSWER_BYTES;
       // Things too large to be answers are known without reading them, and take no answer's place.
       const unreadable = listed.filter(tooLarge).map(({ url }) => url);
+      const owners = new Set(listed.map(({ url }) => nameOf(url)));
+      const waited = Date.now() - FILE_WAITS_MS;
+      for (const { url, sent } of files)
+        if (!owners.has(fileOwner(url) as string) && Number(sent) < waited) unreadable.push(url);
       const possible = listed.filter((entry) => !tooLarge(entry));
       const pages = Math.max(1, Math.ceil(possible.length / ANSWERS_PER_PAGE));
       const page = Math.min(asked, pages - 1);
@@ -285,7 +473,23 @@ export function createFormsStore(options: {
               read.set(url, { dataset, stamp });
             }
             const { subject, sender } = readEnvelope(dataset, form.shape);
-            const answer = { urls: [url], sent, sender, values: parse(model, subject, dataset) };
+            const values = {
+              ...(once && parse(once, subject, dataset)),
+              ...parse(model, subject, dataset),
+            };
+            // Everything that came with it, also what it doesn't mention, goes when it is deleted.
+            const own = filesOf.get(nameOf(subject.split("#")[0] as string));
+            const answer = {
+              urls: [url],
+              sent,
+              sender,
+              values,
+              ...(own && {
+                files: new Map(
+                  own.map((file) => [file.url, fileName(readFileName(dataset, file.url) ?? "")]),
+                ),
+              }),
+            };
             return { subject, answer };
           } catch (error) {
             // One document that makes the storage fail must not hide the other answers.
@@ -307,7 +511,14 @@ export function createFormsStore(options: {
         if (twin) twin.urls.push(...answer.urls);
         else found.set(id, answer);
       }
-      return { answers: [...found.values()], unreadable, page, pages, total: possible.length };
+      return {
+        answers: [...found.values()],
+        unreadable,
+        page,
+        pages,
+        total: possible.length,
+        newest: listed[0]?.sent,
+      };
     },
     async deleteAnswers(urls, form) {
       const folder = answersFolder(form.shape);
@@ -317,6 +528,12 @@ export function createFormsStore(options: {
         await discard(storage, url);
         read.delete(url);
       });
+    },
+    async file(url, form, { maxBytes = 5 * MAX_FILE_BYTES } = {}) {
+      if (!url.startsWith(answersFolder(form.shape)))
+        throw new Error("Not a file sent to this form");
+      // The answer page sends less than this, but anyone can send more in some other way.
+      return (await storage.read(url, { maxBytes })).blob();
     },
     async keepCopy(form, values) {
       const folder = await options.copiesFolder();

@@ -3,6 +3,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
+  act,
   cleanup,
   render,
   screen,
@@ -163,9 +164,54 @@ it("keeps quiet about collaboration until a live connection drops", () => {
   // How others' changes arrive is a hover away on the save status, for whoever wonders.
   view.rerender(<SaveIndicator state="saved" status="Saved" detail={collabHint("poll")} />);
   expect(screen.getByRole("status").title).toBe(
-    "Saved. Other people's changes are merged in about every 30 seconds.",
+    "Saved. Other people's changes appear within a few seconds.",
   );
   expect(new Set((["live", "reconnecting", "updates", "poll"] as const).map(collabHint)).size).toBe(
-    4,
+    3,
   );
+});
+
+it("speaks of saving only when it stops and when it is well again", () => {
+  const at = (props: Omit<Parameters<typeof SaveIndicator>[0], "status"> & { status?: string }) => (
+    <SaveIndicator status="Saved to your pod · just now" {...props} />
+  );
+  const view = render(at({ state: "saved" }));
+  const news = () => view.container.querySelector("[aria-live=polite]")?.textContent;
+  expect(screen.getByRole("status").getAttribute("aria-live")).toBe("off");
+  for (const state of ["saving", "saved", "saving", "saved"] as const) {
+    view.rerender(at({ state }));
+    expect(news()).toBe("");
+  }
+  view.rerender(at({ state: "retrying", status: "Couldn't save. Trying again" }));
+  expect(news()).toBe("Couldn't save. Trying again");
+  view.rerender(at({ state: "saving", status: "Saving…" }));
+  expect(news()).toBe("Couldn't save. Trying again");
+  view.rerender(at({ state: "saved" }));
+  expect(news()).toBe("Saved to your pod");
+  view.rerender(at({ state: "saved", offline: true, status: "Offline. Saved on this device" }));
+  expect(news()).toBe("You're offline");
+  view.rerender(at({ state: "saving", status: "Saving…" }));
+  expect(news()).toBe("You're offline");
+  view.rerender(at({ state: "saved" }));
+  expect(news()).toBe("Back online. Saved to your pod");
+  // The first save after "online" may come before the connection does.
+  const retrying = { state: "retrying", status: "Couldn't save. Trying again" } as const;
+  view.rerender(at({ state: "saved", offline: true, status: "Offline. Saved on this device" }));
+  view.rerender(at(retrying));
+  act(() => vi.advanceTimersByTime(4000));
+  expect(news()).toBe("You're offline");
+  view.rerender(at({ state: "saved" }));
+  act(() => vi.advanceTimersByTime(4000));
+  expect(news()).toBe("Back online. Saved to your pod");
+  // One that lasts is told.
+  view.rerender(at({ state: "saved", offline: true, status: "Offline. Saved on this device" }));
+  view.rerender(at(retrying));
+  act(() => vi.advanceTimersByTime(4000));
+  view.rerender(at({ state: "saving", status: "Saving…" }));
+  view.rerender(at(retrying));
+  expect(news()).toBe("You're offline");
+  act(() => vi.advanceTimersByTime(1000));
+  expect(news()).toBe("Couldn't save. Trying again");
+  view.rerender(at({ state: "saved" }));
+  expect(news()).toBe("Saved to your pod");
 });

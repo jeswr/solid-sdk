@@ -25,6 +25,7 @@
 
 import type { DatasetCore } from "@rdfjs/types";
 import { parseCredentialRdf } from "./credential.js";
+import { dateTimeInstant } from "./datetime.js";
 import { isAbsoluteIri } from "./iri.js";
 import { VC_CREDENTIAL, VC_CREDENTIAL_SUBJECT, VC_ISSUER, XSD } from "./vocab.js";
 import { type CredentialNode, wrapVc } from "./wrappers.js";
@@ -53,21 +54,6 @@ export type ValidCredentialResult =
       };
     }
   | { readonly valid: false; readonly error: string };
-
-/**
- * The XSD `dateTime` lexical space (structural): an optional leading `-`, a
- * ≥4-digit year, month, day, `T`, `hh:mm:ss`, an optional fractional second, and
- * an optional `Z` / `±hh:mm` timezone. We additionally require the value to parse
- * to a real instant (`Date.parse` non-NaN) so an in-range-shape-but-impossible
- * date (e.g. month 13) is still rejected.
- */
-const XSD_DATETIME_RE = /^-?\d{4,}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})?$/;
-
-/** Whether a string is a structurally well-formed `xsd:dateTime`. */
-function isXsdDateTime(value: string): boolean {
-  if (!XSD_DATETIME_RE.test(value)) return false;
-  return !Number.isNaN(Date.parse(value));
-}
 
 function reject(error: string): ValidCredentialResult {
   return { valid: false, error };
@@ -116,7 +102,7 @@ function readOptionalDateTime(
       }`,
     };
   }
-  if (!isXsdDateTime(term.value)) {
+  if (dateTimeInstant(term.value) === undefined) {
     return {
       ok: false,
       error: `credential ${field} "${term.value}" is not a well-formed xsd:dateTime`,

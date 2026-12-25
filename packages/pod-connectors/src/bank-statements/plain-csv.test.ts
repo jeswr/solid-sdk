@@ -370,3 +370,112 @@ describe("known bank layouts", () => {
     expect(parseBankCsv(MONZO)[0]?.day).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   });
 });
+
+describe("which way money went", () => {
+  const ways = (text: string) => {
+    const { rows, doubt, bySign } = readPlainCsv(text);
+    return { amounts: (rows ?? []).map(({ amount }) => amount), doubt, bySign };
+  };
+  const file = (amount: string, column: string, ...rows: readonly string[]) =>
+    [`Date,Description,${amount},${column}`, ...rows.map((row) => `2026-07-13,Shop,${row}`)].join(
+      "\n",
+    );
+
+  it.each([
+    ["Direction", "Debit", "Credit"],
+    ["Direction", "D", "C"],
+    ["", "S", "H"],
+    ["Richting", "Af", "Bij"],
+  ])("is told by a column called “%s” with %s and %s", (name, out, into) => {
+    // Every amount used to come in as money received.
+    expect(ways(file("Amount (GBP)", name, `5.00,${out}`, `100.00,${into}`))).toEqual({
+      amounts: ["-5.00", "100.00"],
+      doubt: undefined,
+      bySign: false,
+    });
+  });
+  it.each([
+    ["Direct Debit", "Direct Credit"],
+    ["Paid out", "Paid in"],
+    ["Purchase", "Payment received"],
+  ])("is taken from %s and %s, with a word of doubt", (out, into) => {
+    expect(ways(file("Amount (GBP)", "Kind", `5.00,${out}`, `100.00,${into}`))).toEqual({
+      amounts: ["-5.00", "100.00"],
+      doubt: "Kind",
+      bySign: false,
+    });
+  });
+  it("is in doubt when one word is on every row, or one letter", () => {
+    expect(ways(file("Amount (GBP)", "Card", "5.00,Debit", "6.00,Debit"))).toMatchObject({
+      amounts: ["-5.00", "-6.00"],
+      doubt: "Card",
+    });
+    expect(ways(file("Amount (GBP)", "Way", "5.00,D"))).toMatchObject({
+      amounts: ["5.00"],
+      doubt: "Way",
+    });
+  });
+  it("is in doubt when letters stand under a name that says nothing about it", () => {
+    expect(ways(file("Amount (GBP)", "Class", "5.00,S", "100.00,H"))).toMatchObject({
+      amounts: ["-5.00", "100.00"],
+      doubt: "Class",
+    });
+  });
+  it("is in doubt when a purchase has no minus and a payment has one", () => {
+    expect(ways(file("Amount (GBP)", "Type", "5.00,Purchase", "-100.00,Payment"))).toMatchObject({
+      amounts: ["5.00", "-100.00"],
+      doubt: "Type",
+    });
+  });
+  it("passes over long texts and rows that end early", () => {
+    const long = "credit ".repeat(30);
+    expect(ways(file("Amount (GBP)", "Kind", `5.00,${long}`, "6.00"))).toMatchObject({
+      amounts: ["5.00", "6.00"],
+      doubt: undefined,
+    });
+    expect(ways(file("Amount", "Type", "-5.00", "6.00,Debit")).doubt).toBe("Type");
+    expect(ways(file("Amount (GBP)", "Kind", "-5.00", "6.00,Purchase")).doubt).toBe("Kind");
+  });
+  it("is in doubt when only some rows say", () => {
+    expect(ways(file("Amount (GBP)", "Kind", "5.00,Debit", "6.00,Fee"))).toMatchObject({
+      amounts: ["5.00", "6.00"],
+      doubt: "Kind",
+    });
+  });
+  it("is left to the signs, with a word of doubt when words of both kinds go against them", () => {
+    const signs = (...rows: readonly string[]) => ways(file("Amount (GBP)", "Kind", ...rows));
+    expect(signs("-5.00,Debit", "100.00,Credit")).toMatchObject({
+      amounts: ["-5.00", "100.00"],
+      doubt: undefined,
+      bySign: true,
+    });
+    expect(signs("5.00,Debit", "-100.00,Credit")).toMatchObject({
+      amounts: ["5.00", "-100.00"],
+      doubt: "Kind",
+    });
+    // One word is the kind of the card.
+    expect(signs("-5.00,Debit", "100.00,Debit").doubt).toBeUndefined();
+  });
+  it("is in doubt when a column of directions goes against the signs", () => {
+    const named = (...rows: readonly string[]) => ways(file("Amount", "Type", ...rows)).doubt;
+    expect(named("-5.00,Debit", "100.00,Credit", "0.00,Debit")).toBeUndefined();
+    expect(named("5.00,Debit", "-100.00,Credit")).toBe("Type");
+    expect(named("+5.00,Debit", "+100.00,Credit")).toBeUndefined();
+  });
+  it("is in doubt when a debit or a credit column has a minus here and there", () => {
+    const columns = (...rows: readonly string[]) => ways(file("Debit", "Credit", ...rows)).doubt;
+    expect(columns("5.00,", "-3.00,")).toBe("Debit");
+    expect(columns("5.00,", ",-100.00")).toBe("Credit");
+    expect(columns("-5.00,", "-3.00,", ",100.00")).toBeUndefined();
+  });
+  it("only looks at the signs when nothing else says", () => {
+    expect(ways("Date,Description,Amount\n2026-07-13,Shop,5.00")).toEqual({
+      amounts: ["5.00"],
+      doubt: undefined,
+      bySign: true,
+    });
+    expect(
+      ways(file("Amount (GBP)", "Note", `5.00,${"debit ".repeat(100)}`)).doubt,
+    ).toBeUndefined();
+  });
+});

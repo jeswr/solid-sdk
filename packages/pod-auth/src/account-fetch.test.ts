@@ -754,3 +754,36 @@ test("a selector's subject must match the session's", async () => {
     "unavailable",
   );
 });
+
+// Used to pass the caller's signal to the refresh grant: the rotated refresh token was lost and the
+// next refresh signed the person out.
+test("aborting an extra-origin request does not cut off a rotating refresh", async () => {
+  const f = fixture();
+  await f.auth.login();
+  const scoped = f.auth.fetchFor(f.account, { extraResourceOrigins: [relay] });
+  const answer = Promise.withResolvers<void>();
+  const rotated = Promise.withResolvers<void>();
+  f.transport.mockImplementation(async (input, init) => {
+    const request = new Request(input, init);
+    const { signal } = request;
+    const response = await f.op.fetch(request);
+    if (request.url === `${f.op.issuer}token`) {
+      rotated.resolve();
+      const lost = new Promise<never>((_, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      });
+      await Promise.race([answer.promise, lost]);
+    }
+    return response;
+  });
+  vi.spyOn(Date, "now").mockReturnValue(Date.now() + 3_600_000);
+  const controller = new AbortController();
+  const result = scoped(path, { method: "PUT", body: "{}", signal: controller.signal });
+  await rotated.promise;
+  controller.abort(new Error("stop"));
+  await expect(result).rejects.toThrow("stop");
+  expect(authenticated(f.op.requests, path)).toEqual([]);
+  answer.resolve();
+  expect((await scoped(path, { method: "PUT", body: "{}" })).status).toBe(200);
+  expect(f.op.stats).toMatchObject({ refreshes: 1, reuse: 0, authorizations: 1 });
+});

@@ -26,7 +26,7 @@ import {
   recordsKey,
 } from "./acl.js";
 import { acpRecords } from "./acp-records.js";
-import { decide, previewDecision } from "./approval.js";
+import { decide, deny, previewDecision } from "./approval.js";
 import { UnsupportedAccessModelError } from "./errors.js";
 import { agentUrl } from "./http.js";
 import { listRequests } from "./listing.js";
@@ -135,6 +135,36 @@ function intercept(
 }
 
 describe("ACP approval and sealed owner records", () => {
+  it("approves one file asked for by its address, with what its app adds, on ACP", async () => {
+    const pod = await acpPod();
+    const report = `${POD}docs/report.ttl`;
+    pod.delete(`${report}.acl`);
+    pod.seed(`${POD}docs/pictures/a.png`, "");
+    pod.seed(
+      REQUEST,
+      accessRequestTurtle(REQUEST)
+        .replaceAll(`<${CONTACTS_CLASS}>`, `<${report}>`)
+        .replace(/accm:dataClass <[^>]*> ;/, ""),
+    );
+    const settings = {
+      ...options(pod),
+      companions: async () => [{ url: `${POD}docs/pictures/`, role: "viewer" as const }],
+    };
+    const expected = await previewDecision({ id: REQUEST }, { approve: true }, settings);
+    expect(expected).toMatchObject({ model: "acp", dataTypes: [report] });
+    await decide({ id: REQUEST }, { approve: true }, { ...settings, expected });
+    for (const url of [report, `${POD}docs/pictures/`]) {
+      const { grants } = await readGrants(url, {
+        fetch: pod.fetch,
+        root: POD,
+        kind: url.endsWith("/") ? "folder" : "resource",
+      });
+      expect(grants).toContainEqual(
+        expect.objectContaining({ agent: { type: "webid", id: REQUESTER }, role: "viewer" }),
+      );
+    }
+    expect(pod.has(`${ALICE}.acr`)).toBe(false);
+  });
   it("approves, seals before recording, preserves control, and replays additively", async () => {
     for (const relation of ["acl", `${ACP}accessControl`]) {
       const pod = await acpPod(relation);
@@ -371,6 +401,61 @@ describe("ACP approval and sealed owner records", () => {
       );
       expect(writes(pod)).toEqual([]);
     }
+  });
+
+  /** Alice's storage under a host root whose rules she can't read, as Community Solid Server has it. */
+  async function sharedRoot(fault: (method: string, url: string) => Response | undefined) {
+    const pod = await acpPod();
+    const storage = `${POD}alice/`;
+    const id = `${storage}inbox/r.ttl`;
+    pod.seed(`${storage}.acr`, await turtle(acr(storage)));
+    pod.seed(id, accessRequestTurtle(id));
+    pod.seed(`${storage}contacts/x.ttl`, "");
+    intercept(pod, fault);
+    const settings = { ...options(pod), fetch: pod.fetch, storage };
+    return { pod, id, storage, settings };
+  }
+
+  it("denies by deleting where the rules above the storage can't be read, and nothing can be approved", async () => {
+    for (const status of [401, 403]) {
+      const { pod, id, settings } = await sharedRoot((method, url) =>
+        method === "GET" && url === `${POD}.acr` ? new Response(null, { status }) : undefined,
+      );
+      await expect(decide({ id }, { approve: false }, settings)).rejects.toThrow("unreadable at");
+      expect(writes(pod).filter(({ url }) => url.endsWith(".acr"))).toEqual([]);
+      expect(await deny({ id }, settings)).toEqual({
+        status: "denied",
+        notified: false,
+        expiryEnforced: false,
+      });
+      expect(pod.has(id)).toBe(false);
+      // Nothing is left to record: a second denial finds nothing to deny.
+      await expect(deny({ id }, settings)).rejects.toThrow();
+    }
+  });
+
+  it("keeps the request while the rules above the storage only fail for now", async () => {
+    for (const status of [429, 500, 503])
+      for (const place of [`GET ${POD}.acr`, `HEAD ${POD}`]) {
+        const { pod, id, settings } = await sharedRoot((method, url) =>
+          `${method} ${url}` === place ? new Response(null, { status }) : undefined,
+        );
+        await expect(deny({ id }, settings)).rejects.toThrow("try again");
+        expect(pod.has(id)).toBe(true);
+      }
+  });
+
+  it("denies by deleting where the records folder says nothing about its rules", async () => {
+    const pod = await acpPod();
+    await seedRecords(pod);
+    intercept(pod, (method, url) =>
+      method === "HEAD" && url === RECORDS ? new Response(null) : undefined,
+    );
+    await expect(decide({ id: REQUEST }, { approve: false }, options(pod))).rejects.toThrow(
+      UnsupportedAccessModelError,
+    );
+    expect((await deny({ id: REQUEST }, options(pod))).status).toBe("denied");
+    expect(pod.has(REQUEST)).toBe(false);
   });
 
   it("makes strict ancestor advertisements opt-in without changing roles discovery", async () => {

@@ -677,8 +677,12 @@ it("confirms an adopted image and a document stored without an ETag by policy al
       lost = true;
       throw new Error("Lost upload");
     }
-    if (init?.method === "PUT" && String(url).endsWith("birds.ttl"))
-      return new Response(null, { status: response.status });
+    // Neither the write nor a read of it names its version.
+    if (response.ok && String(url).endsWith("birds.ttl"))
+      return new Response(init?.method === "PUT" ? null : response.body, {
+        status: response.status,
+        headers: { "content-type": "text/turtle" },
+      });
     return response;
   });
   await expect(f.convert(note, "copy", f.dependencies)).rejects.toThrow("Lost upload");
@@ -909,12 +913,16 @@ it.each([
   f.dependencies.confirmPrivateWrite.mockResolvedValue(false);
   f.http.mockImplementation(async (url, init) => {
     const response = await f.pod.fetch(url, init);
-    if (String(url) !== `${ROOT}docs/birds.ttl` || init?.method !== "PUT") return response;
-    // The write answers without its own strong validator; a HEAD would still offer one, but it
-    // may name a later write by someone else.
-    return new Response(null, {
+    if (String(url) !== `${ROOT}docs/birds.ttl` || !response.ok) return response;
+    if (init?.method === "PUT")
+      return new Response(null, {
+        status: response.status,
+        headers: kind === "no" ? {} : { etag: 'W/"weak"' },
+      });
+    // Reading it back gives no version either, so nothing says which write a deletion would hit.
+    return new Response(response.body, {
       status: response.status,
-      headers: kind === "no" ? {} : { etag: 'W/"weak"' },
+      headers: { "content-type": "text/turtle" },
     });
   });
   const error = await f.convert(note, "copy", f.dependencies).catch((e) => e);
@@ -922,6 +930,28 @@ it.each([
   expect(error.left).toBe(`${ROOT}docs/birds.ttl`);
   expect(documentDeletes(f)).toEqual([]);
   expect(f.documents()).toHaveLength(1);
+});
+
+it.each([
+  ["takes back an unconfirmed copy whose version is only known from reading it", false],
+  ["leaves an unconfirmed copy that someone else has written since", true],
+])("%s", async (_, replaced) => {
+  const f = await fixture();
+  f.dependencies.confirmPrivateWrite.mockResolvedValue(false);
+  f.http.mockImplementation(async (url, init) => {
+    const response = await f.pod.fetch(url, init);
+    if (String(url) !== `${ROOT}docs/birds.ttl` || !response.ok) return response;
+    if (init?.method === "PUT") return new Response(null, { status: response.status });
+    if (!replaced || (init?.method ?? "GET") !== "GET") return response;
+    return new Response(`${await response.text()}\n# Someone else's`, {
+      status: response.status,
+      headers: response.headers,
+    });
+  });
+  const error = await f.convert(note, "copy", f.dependencies).catch((e) => e);
+  expect(error).toBeInstanceOf(CopyToDocsPrivacyError);
+  expect(error.left).toBe(replaced ? `${ROOT}docs/birds.ttl` : undefined);
+  expect(documentDeletes(f)).toHaveLength(replaced ? 0 : 1);
 });
 
 // sst-37f3: a note shared with specific people goes where nobody new can read it.

@@ -26,6 +26,7 @@ import {
   parseNote,
   type StoredNote,
 } from "../src/apps/notes/lib/model";
+import type { NoteCopy } from "../src/apps/notes/lib/offline/copies";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { mockFetch, privateIndexPolicy } from "./docs/helpers";
 
@@ -188,7 +189,78 @@ describe("notes store", () => {
     await expect(s.store.create()).rejects.toBeInstanceOf(ResourceWriteError);
   });
 
-  it("lists with four concurrent reads, skipping unreadable and non-document children", async () => {
+  it("reads only the notes that changed when it lists a folder again", async () => {
+    const s = await fixture();
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
+    try {
+      const kept: NoteCopy[] = [];
+      const copies = {
+        load: vi.fn(async () => kept),
+        save: vi.fn((changed: readonly NoteCopy[], removed: readonly string[]) => {
+          for (const copy of changed) kept.push(structuredClone(copy));
+          for (const url of removed)
+            kept.splice(
+              kept.findIndex((copy) => copy.url === url),
+              1,
+            );
+        }),
+        flush: vi.fn(),
+        drop: vi.fn(),
+      };
+      const reads = () => {
+        const urls = s.calls.flatMap(({ url, method }) =>
+          method === "GET" && url.endsWith(".ttl") ? [url.slice(ROOT.length)] : [],
+        );
+        s.calls.length = 0;
+        return urls.sort();
+      };
+      const options = { ...s.options, copies };
+      const store = createNotesStore(options);
+      const one = await store.create({ title: "One" });
+      await store.create({ title: "Two" });
+      await store.create({ title: "Three" });
+      reads();
+      // Just changed: the folder's coarse time can't tell the next change from this one.
+      await store.list("active");
+      await store.list("active");
+      expect(reads()).toEqual([
+        "one.ttl",
+        "one.ttl",
+        "three.ttl",
+        "three.ttl",
+        "two.ttl",
+        "two.ttl",
+      ]);
+      vi.advanceTimersByTime(120_000);
+      const first = await store.list("active");
+      expect(reads()).toHaveLength(3);
+      const again = await store.list("active");
+      expect(reads()).toEqual([]);
+      expect(again).toEqual(first);
+      expect(again[0]).toBe(first[0]);
+      // Another opening, on this device's copies.
+      const reopened = createNotesStore(options);
+      expect((await reopened.list("active")).map((note) => note.title)).toEqual(
+        first.map((note) => note.title),
+      );
+      expect(reads()).toEqual([]);
+      const other = createNotesStore({ ...s.options, fetch: s.pod.fetch });
+      const latest = (await other.read(one.url)) as StoredNote;
+      const moved = await other.save(latest, { body: "Changed" }, latest.etag);
+      await other.trash((await other.list("active")).find((n) => n.title === "Two") as StoredNote);
+      const changed = await reopened.list("active");
+      expect(reads()).toEqual(["one.ttl"]);
+      expect(changed.map(({ title, body, etag }) => [title, body, etag])).toEqual([
+        ["One", "Changed", moved.etag],
+        ["Three", "", expect.any(String)],
+      ]);
+      expect(kept.map((copy) => copy.note.title).sort()).toEqual(["One", "Three"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("lists with eight concurrent reads, skipping unreadable and non-document children", async () => {
     const s = await fixture();
     expect(await s.store.list("active")).toEqual([]);
     const notes = await Promise.all(
@@ -210,7 +282,7 @@ describe("notes store", () => {
     });
     const listed = await s.store.list("active");
     expect(listed).toHaveLength(7);
-    expect(max).toBe(4);
+    expect(max).toBe(8);
     expect(await s.store.read(`${ROOT}foreign.ttl`)).toBeUndefined();
     s.intercept(async (url) => (url === ROOT ? new Response(null, { status: 403 }) : undefined));
     await expect(s.store.list("active")).rejects.toMatchObject({ status: 403 });
@@ -248,6 +320,281 @@ describe("notes store", () => {
     expect(s.calls).toHaveLength(1);
   });
 
+  it("lists notes from a server that writes their size as text, and reads each once", async () => {
+    // Community Solid Server does. The size counts only once a note is over a minute old.
+    const s = await fixture();
+    const note = await s.store.create({ title: "Shop", body: "<p>Milk</p>" });
+    const listing = `<${ROOT}> <http://www.w3.org/ns/ldp#contains> <${note.url}>.
+<${note.url}> <http://purl.org/dc/terms/modified>
+    "2020-01-01T00:00:00Z"^^<http://www.w3.org/2001/XMLSchema#dateTime>;
+  <http://www.w3.org/ns/posix/stat#size> "1046".`;
+    let reads = 0;
+    s.intercept(async (url) => {
+      if (url === note.url) reads++;
+      return url === ROOT
+        ? new Response(listing, { headers: { "content-type": "text/turtle" } })
+        : undefined;
+    });
+    expect((await s.store.list("active")).map(({ title }) => title)).toEqual(["Shop"]);
+    expect((await s.store.list("active")).map(({ title }) => title)).toEqual(["Shop"]);
+    expect(reads).toBe(1);
+  });
+
+  it("keeps both changes when a note was changed elsewhere, unless they are to the same words", async () => {
+    const s = await fixture();
+    const start = await s.store.create({ title: "Shop", body: "<p>Milk</p>", labels: ["home"] });
+    const theirs = await s.store.save(
+      start,
+      { title: "Shopping", labels: ["home", "food"] },
+      start.etag,
+    );
+    const mine = await s.store.save(start, { body: "<p>Oats</p>" }, start.etag);
+    expect(mine).toMatchObject({
+      title: "Shopping",
+      body: "<p>Oats</p>",
+      labels: ["home", "food"],
+    });
+    expect(mine.etag).not.toBe(theirs.etag);
+    expect(await s.store.read(start.url)).toMatchObject({ title: "Shopping", body: "<p>Oats</p>" });
+    // The version before the merge stays in the note's history.
+    await expect(s.store.save(start, { title: "Food" }, start.etag)).rejects.toBeInstanceOf(
+      NoteConflictError,
+    );
+    await s.store.trash(mine);
+    await expect(s.store.save(start, { labels: [] }, start.etag)).rejects.toThrow();
+  });
+
+  it("leaves two different reminders to the person, and takes one that both chose", async () => {
+    const s = await fixture();
+    const reminder = "2027-01-01T08:00:00.000Z";
+    const start = await s.store.create({ title: "Bins", body: "" });
+    const theirs = await s.store.save(start, { reminder, repeat: "weekly" }, start.etag);
+    for (const change of [{ reminder: null }, { reminder, repeat: "daily" as const }, { reminder }])
+      await expect(s.store.save(start, change, start.etag)).rejects.toBeInstanceOf(
+        NoteConflictError,
+      );
+    expect(
+      await s.store.save(start, { title: "Out", reminder, repeat: "weekly" }, start.etag),
+    ).toMatchObject({ title: "Out", reminder, repeat: "weekly" });
+    const off = await s.store.save(theirs, { reminder: null }, 'W/"x"').catch(() => undefined);
+    expect(off).toBeUndefined();
+    const latest = (await s.store.read(start.url)) as StoredNote;
+    await s.store.save(latest, { reminder: null }, latest.etag);
+    // Both took the reminder away.
+    const gone = await s.store.save(latest, { reminder: null, title: "Done" }, latest.etag);
+    expect(gone).toMatchObject({ title: "Done" });
+    expect(gone.reminder).toBeUndefined();
+    const once = await s.store.save(gone, { reminder }, gone.etag);
+    await s.store.save(once, { reminder, repeat: "monthly" }, once.etag);
+    // Only how often it repeats was changed, on both sides.
+    for (const repeat of ["daily", null] as const)
+      await expect(s.store.save(once, { reminder, repeat }, once.etag)).rejects.toBeInstanceOf(
+        NoteConflictError,
+      );
+  });
+
+  // The list used to come back without the notes it couldn't read, so a connection lost at the
+  // wrong moment showed an account with notes as one that had none.
+  it("fails a list whose notes the lost connection kept back, and leaves out unreadable ones", async () => {
+    const s = await fixture();
+    const kept = await s.store.create({ title: "Kept", body: "" });
+    s.intercept(async (url) => {
+      if (url === kept.url) throw new TypeError("Failed to fetch");
+      return undefined;
+    });
+    await expect(s.store.list("active")).rejects.toThrow();
+    s.intercept(async (url) =>
+      url === kept.url ? new Response(null, { status: 403 }) : undefined,
+    );
+    expect(await s.store.list("active")).toEqual([]);
+  });
+
+  it("reads each note again when the folder doesn't say when it changed", async () => {
+    const s = await fixture();
+    const kept = await s.store.create({ title: "Kept", body: "" });
+    const { Container } = await import("@solid/object");
+    const { LiteralFrom, NamedNodeAs, NamedNodeFrom, OptionalAs, SetFrom, TermWrapper } =
+      await import("@rdfjs/wrapper");
+    for (const dated of [false, true]) {
+      const dataset = new Store();
+      const container = new Container(ROOT, dataset, DataFactory);
+      container.type.add("http://www.w3.org/ns/ldp#BasicContainer");
+      SetFrom.subjectPredicate(
+        container,
+        "http://www.w3.org/ns/ldp#contains",
+        NamedNodeAs.string,
+        NamedNodeFrom.string,
+      ).add(kept.url);
+      if (dated)
+        OptionalAs.object(
+          new TermWrapper(kept.url, dataset, DataFactory),
+          "http://purl.org/dc/terms/modified",
+          new Date("2026-01-01T00:00:00Z"),
+          LiteralFrom.dateTime,
+        );
+      const body = await serializeTurtle(dataset);
+      s.intercept(async (url) =>
+        url === ROOT
+          ? new Response(body, { headers: { "content-type": "text/turtle" } })
+          : undefined,
+      );
+      const reads = async () => {
+        s.calls.length = 0;
+        expect((await s.store.list("active")).map((note) => note.title)).toEqual(["Kept"]);
+        return s.calls.filter(({ url }) => url === kept.url).length;
+      };
+      expect(await reads()).toBe(1);
+      expect(await reads()).toBe(dated ? 0 : 1);
+    }
+  });
+
+  it("says so when the note went while it was being changed", async () => {
+    const s = await fixture();
+    const start = await s.store.create({ title: "Shop", body: "" });
+    const answers: [Response, object][] = [
+      [new Response(null, { status: 404 }), { name: "NoteConflictError" }],
+      [new Response(null, { status: 500 }), { status: 500 }],
+      // Something else is at the address now.
+      [
+        new Response("", { headers: { "content-type": "text/turtle", etag: '"x"' } }),
+        { name: "NoteConflictError" },
+      ],
+    ];
+    for (const [answer, failure] of answers) {
+      s.intercept(async (url, init) => {
+        if (url !== start.url) return undefined;
+        return init?.method === "PUT" ? new Response(null, { status: 412 }) : answer;
+      });
+      await expect(s.store.save(start, { title: "Food" }, start.etag)).rejects.toMatchObject(
+        failure,
+      );
+    }
+  });
+
+  it("does not take its own save, whose answer was lost, for someone else's change", async () => {
+    const s = await fixture();
+    const start = await s.store.create({ title: "Shop", body: "<p>Milk</p>" });
+    s.intercept(async (url, init) => {
+      if (url !== start.url || init?.method !== "PUT") return undefined;
+      await s.pod.fetch(url, init);
+      throw new TypeError("Failed to fetch");
+    });
+    await expect(s.store.save(start, { body: "<p>Milk and b</p>" }, start.etag)).rejects.toThrow();
+    s.intercept(async () => undefined);
+    const saved = await s.store.save(start, { body: "<p>Milk and bread</p>" }, start.etag);
+    expect(saved.body).toBe("<p>Milk and bread</p>");
+  });
+
+  // Community Solid Server names no version after a write. The second change to a note was then
+  // refused for want of one, again at every retry, and the note could not be archived either.
+  it("goes on changing a note on a server that names no version after a write", async () => {
+    const s = await fixture();
+    const unnamed: Intercept = async (url, init) => {
+      if (init?.method !== "PUT") return undefined;
+      const { status } = await s.pod.fetch(url, init);
+      return new Response(null, { status });
+    };
+    s.intercept(unnamed);
+    let note = await s.store.create({ title: "Shop", body: "<p>Milk</p><p>Oats</p>" });
+    note = await s.store.save(note, { body: "<p>Milk</p><p>Rye</p>" }, note.etag);
+    note = await s.store.save(note, { title: "Shopping" }, note.etag);
+    expect(note.etag).toBe((await s.store.read(note.url))?.etag);
+    // Someone else saves before the note is read back: theirs is not taken for ours.
+    s.intercept(async (url, init) => {
+      const answer = await unnamed(url, init);
+      if (answer && url === note.url) {
+        s.intercept(async () => undefined);
+        const latest = (await s.store.read(url)) as StoredNote;
+        await s.store.save(latest, { title: "Groceries" }, latest.etag);
+        s.intercept(unnamed);
+      }
+      return answer;
+    });
+    note = await s.store.save(note, { labels: ["food"] }, note.etag);
+    expect(note.etag).toBeNull();
+    s.intercept(unnamed);
+    note = await s.store.save(note, { body: "<p>Milk</p><p>Rye bread</p>" }, note.etag);
+    expect(note).toMatchObject({
+      title: "Groceries",
+      body: "<p>Milk</p><p>Rye bread</p>",
+      labels: ["food"],
+    });
+    // Reading back can fail: the note is saved all the same.
+    s.intercept(async (url, init) =>
+      url !== note.url
+        ? undefined
+        : ((await unnamed(url, init)) ?? new Response(null, { status: 500 })),
+    );
+    const unread = await s.store.save(note, { title: "Food" }, note.etag);
+    expect(unread).toMatchObject({ title: "Food", etag: null });
+    s.intercept(unnamed);
+    note = await s.store.save(unread, { labels: [] }, unread.etag);
+    expect((await s.store.archive(note)).location).toBe("archived");
+  });
+
+  // The Community Solid Server answers a PUT without an ETag. Every edit of a note just written,
+  // and every second edit of any note, then failed with "Couldn't save" until a reload.
+  it("goes on saving and moving a note when the server doesn't say its version", async () => {
+    const s = await fixture();
+    s.intercept(async (url, init) => {
+      if (init?.method !== "PUT") return undefined;
+      const { status } = await s.pod.fetch(url, init);
+      return new Response(null, { status });
+    });
+    let note = await s.store.create({ title: "Shop", body: "<p>Milk</p>" });
+    note = await s.store.save(note, { body: "<p>Milk and bread</p>" }, note.etag);
+    note = await s.store.save(note, { title: "Market" }, note.etag);
+    expect(note).toMatchObject({ title: "Market", body: "<p>Milk and bread</p>" });
+    const once = await s.store.createOnce({ title: "Seeds" }, "0123456789ab");
+    expect(once.etag).toBeTruthy();
+    expect((await s.store.archive(note)).etag).toBeTruthy();
+  });
+
+  it("asks for the version again at the next save when nobody answered", async () => {
+    const s = await fixture();
+    let answering = false;
+    s.intercept(async (url, init) => {
+      if (!url.endsWith("shop.ttl")) return undefined;
+      if (init?.method === "PUT")
+        return new Response(null, { status: (await s.pod.fetch(url, init)).status });
+      if (!answering) throw new TypeError("Failed to fetch");
+      return undefined;
+    });
+    const note = await s.store.create({ title: "Shop", body: "<p>Milk</p>" });
+    expect(note.etag).toBeNull();
+    await expect(s.store.save(note, { title: "Market" }, null)).rejects.toThrow();
+    answering = true;
+    expect(await s.store.save(note, { title: "Market" }, null)).toMatchObject({
+      title: "Market",
+      body: "<p>Milk</p>",
+    });
+  });
+
+  it("merges again when the note keeps changing, and gives up in the end", async () => {
+    const s = await fixture();
+    const start = await s.store.create({ title: "Shop", body: "<p>Milk</p>" });
+    let busy = 1;
+    const other = createNotesStore({ ...s.options, fetch: s.pod.fetch });
+    const race = async (url: string, init: RequestInit | undefined) => {
+      if (url !== start.url || init?.method !== "PUT" || busy === 0) return undefined;
+      busy--;
+      const latest = (await other.read(start.url)) as StoredNote;
+      await other.save(latest, { labels: [...latest.labels, `L${busy}`] }, latest.etag);
+      return undefined;
+    };
+    s.intercept(race);
+    await s.store.save(start, { body: "<p>Oats</p>" }, start.etag);
+    busy = 2;
+    await s.store.save(start, { title: "Shopping" }, start.etag);
+    const latest = await other.read(start.url);
+    expect(latest).toMatchObject({ title: "Shopping", body: "<p>Oats</p>" });
+    expect(latest?.labels.length).toBeGreaterThan(1);
+    busy = 20;
+    await expect(s.store.save(start, { labels: ["Mine"] }, start.etag)).rejects.toBeInstanceOf(
+      NoteConflictError,
+    );
+  });
+
   it("saves conditionally, preserves labels/timestamps, caps history across many saves and reports conflicts", async () => {
     const s = await fixture();
     let note = await s.store.create({ body: "first", labels: ["home"] });
@@ -266,10 +613,10 @@ describe("notes store", () => {
       readOnly: false,
       localGeneration: expect.any(Number),
     });
-    await expect(s.store.save(original, { title: "Stale" }, original.etag)).rejects.toBeInstanceOf(
-      NoteConflictError,
-    );
-    await expect(s.store.save(note, {}, null)).rejects.toBeInstanceOf(ConcurrencyValidatorError);
+    await expect(
+      s.store.save(original, { body: "Stale", preserveCurrent: true }, original.etag),
+    ).rejects.toBeInstanceOf(NoteConflictError);
+    await expect(s.store.save(note, {}, 'W/"x"')).rejects.toBeInstanceOf(ConcurrencyValidatorError);
     expect(new NoteConflictError(note.url)).toMatchObject({
       name: "NoteConflictError",
       url: note.url,

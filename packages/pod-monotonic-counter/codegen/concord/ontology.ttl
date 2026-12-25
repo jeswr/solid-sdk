@@ -1,0 +1,155 @@
+@prefix counter: <https://jeswr.org/ns/profiles/counter#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix sdo: <http://schema.org/> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix vann: <http://purl.org/vocab/vann/> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+#################################################################
+### Ontology
+#################################################################
+
+<https://jeswr.org/ns/profiles/counter> a owl:Ontology ;
+    owl:versionIRI <https://jeswr.org/ns/profiles/counter/1.0.0> ;
+    owl:versionInfo "1.0.0" ;
+    owl:priorVersion <https://jeswr.org/ns/profiles/counter/0.1.0> ;
+    owl:incompatibleWith <https://jeswr.org/ns/profiles/counter/0.1.0> ;
+    dcterms:title "Counters that only go up"@en ;
+    dcterms:description "A number kept in a Solid pod that may only go up, one step at a time, with a digest of what it counts, who last raised it and when. The terms come from schema.org, Dublin Core and the Solid Agent vocabulary. This says which of them a file that follows this profile has, and in what form. The package that uses it also checks that each change adds exactly one."@en ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:bibliographicCitation "Counters that only go up. Version 1.0.0. https://jeswr.org/ns/profiles/counter" ;
+    dcterms:issued "2026-12-24"^^xsd:date ;
+    dcterms:license <https://creativecommons.org/licenses/by/4.0/> ;
+    dcterms:modified "2026-12-24"^^xsd:date ;
+    dcterms:type <http://www.w3.org/ns/dx/prof/Profile> ;
+    vann:preferredNamespacePrefix "counter" ;
+    vann:preferredNamespaceUri "https://jeswr.org/ns/profiles/counter#"^^xsd:anyURI .
+
+#################################################################
+### Classes
+#################################################################
+
+sdo:DigitalDocument a owl:Class ;
+    rdfs:label "Counter"@en .
+
+counter:DigitalDocument-rules a owl:Class ;
+    rdfs:label "DigitalDocument in this profile"@en ;
+    rdfs:comment "Any DigitalDocument as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf sdo:DigitalDocument ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:modified ;
+            owl:allValuesFrom xsd:dateTimeStamp ] ,
+        _:b0 ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:position ;
+            owl:allValuesFrom counter:Count ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/agent#digest> ;
+            owl:allValuesFrom counter:NonBlankText ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:contributor ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:modified ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:position ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/agent#digest> ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/counter> ;
+    sh:targetClass sdo:DigitalDocument .
+
+#################################################################
+### Object properties
+#################################################################
+
+dcterms:contributor a owl:ObjectProperty ;
+    rdfs:label "contributor"@en .
+
+#################################################################
+### Datatype properties
+#################################################################
+
+dcterms:modified a owl:DatatypeProperty ;
+    rdfs:label "modified"@en .
+
+sdo:position a owl:DatatypeProperty ;
+    rdfs:label "position"@en .
+
+<https://jeswr.org/ns/agent#digest> a owl:DatatypeProperty ;
+    rdfs:label "digest"@en .
+
+#################################################################
+### Annotation properties
+#################################################################
+
+dcterms:bibliographicCitation a owl:AnnotationProperty .
+
+dcterms:created a owl:AnnotationProperty .
+
+dcterms:creator a owl:AnnotationProperty .
+
+dcterms:description a owl:AnnotationProperty .
+
+dcterms:issued a owl:AnnotationProperty .
+
+dcterms:license a owl:AnnotationProperty .
+
+dcterms:provenance a owl:AnnotationProperty .
+
+dcterms:title a owl:AnnotationProperty .
+
+dcterms:type a owl:AnnotationProperty .
+
+vann:preferredNamespacePrefix a owl:AnnotationProperty .
+
+vann:preferredNamespaceUri a owl:AnnotationProperty .
+
+skos:definition a owl:AnnotationProperty .
+
+sh:nodeKind a owl:AnnotationProperty .
+
+sh:targetClass a owl:AnnotationProperty .
+
+#################################################################
+### Datatypes
+#################################################################
+
+counter:Count a rdfs:Datatype ;
+    rdfs:label "count"@en ;
+    skos:definition "A whole number from 1 to 9,007,199,254,740,991, the largest that JavaScript can count to exactly."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:onDatatype xsd:integer ;
+            owl:withRestrictions ( [ xsd:minInclusive 1 ] [ xsd:maxInclusive 9007199254740991 ] ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/counter> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "counters-that-only-go-up#1" .
+
+counter:NonBlankText a rdfs:Datatype ;
+    rdfs:label "non-blank text"@en ;
+    skos:definition "Text with at least one visible character."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:onDatatype xsd:string ;
+            owl:withRestrictions ( [ xsd:pattern "[\\s\\S]*\\S[\\s\\S]*" ] ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/counter> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "counters-that-only-go-up#1" .
+
+#################################################################
+### General axioms
+#################################################################
+
+[ a owl:Axiom ;
+    owl:annotatedProperty rdfs:subClassOf ;
+    owl:annotatedSource counter:DigitalDocument-rules ;
+    owl:annotatedTarget _:b0 ;
+    sh:nodeKind sh:IRI ] .
+
+_:b0 a owl:Restriction ;
+    owl:onProperty dcterms:contributor ;
+    owl:allValuesFrom owl:Thing .

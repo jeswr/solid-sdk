@@ -6,12 +6,14 @@
 // the signed VerifiableCredential (data model + the embedded proof). Suite-agnostic
 // via the ProofSuite seam; the bundled DataIntegritySuite is the default.
 
+import { uncoveredMember, withoutEmptyMembers } from "./coverage.js";
 import {
   buildAgentAuthorizationCredential,
   buildBoundAgentAuthorizationCredential,
   credentialToRdf,
   normalizeCredentialSubjects,
 } from "./credential.js";
+import { dateTimeInstant } from "./datetime.js";
 import { DataIntegritySuite, type ProofSuite } from "./proof.js";
 import type {
   AgentAuthorization,
@@ -44,6 +46,11 @@ export interface IssueInput {
  *
  * `validFrom` defaults to `now` (the `created` time, or wall-clock) when the caller
  * omitted it — so an issued credential always carries an issuance instant.
+ *
+ * The returned credential holds only what was signed: a `null` or an empty list, which RDF
+ * cannot state, is left out. Throws on a member the proof would not cover (an unknown
+ * top-level member, a type that is not an IRI) and on a validity bound that is not an
+ * `xsd:dateTime`, since `verifyCredential` refuses both.
  */
 export async function issue(input: IssueInput): Promise<VerifiableCredential> {
   const suite = input.suite ?? new DataIntegritySuite("eddsa-rdfc-2022");
@@ -56,11 +63,24 @@ export async function issue(input: IssueInput): Promise<VerifiableCredential> {
   // a present relative id → throws) so the RETURNED signed VC agrees byte-for-byte
   // with the blank-node graph the proof is computed over — never returning a
   // whitespace-only id that JSON-LD would read as a present relative `@id`.
-  const credential: Credential = normalizeCredentialSubjects({
-    ...input.credential,
-    id: input.credential.id ?? `urn:uuid:${globalThis.crypto.randomUUID()}`,
-    validFrom: input.credential.validFrom ?? created.toISOString(),
-  });
+  const credential: Credential = withoutEmptyMembers(
+    normalizeCredentialSubjects({
+      ...input.credential,
+      id: input.credential.id ?? `urn:uuid:${globalThis.crypto.randomUUID()}`,
+      validFrom: input.credential.validFrom ?? created.toISOString(),
+    }),
+  );
+  const uncovered = uncoveredMember(credential);
+  if (uncovered !== undefined) {
+    throw new Error(`@jeswr/solid-vc: refusing to issue: ${uncovered}`);
+  }
+  for (const bound of ["validFrom", "validUntil"] as const) {
+    if (credential[bound] !== undefined && dateTimeInstant(credential[bound]) === undefined) {
+      throw new Error(
+        `@jeswr/solid-vc: refusing to issue: ${bound} ${JSON.stringify(credential[bound])} is not an xsd:dateTime`,
+      );
+    }
+  }
 
   const documentQuads = credentialToRdf(credential);
   const proof = await suite.sign(documentQuads, {

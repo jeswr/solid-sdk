@@ -4,6 +4,7 @@ import { checkSize, scanCsv } from "./csv";
 import { normalizeTimeZone, parseDue, zoneFormatter } from "./dates";
 import {
   MAX_TODOIST_TIME_ZONES,
+  type TodoistDue,
   TodoistImportError,
   type TodoistImportOptions,
   type TodoistProjectDraft,
@@ -25,6 +26,7 @@ const supportedColumns = new Set([
   "TIMEZONE",
   "DURATION",
   "DURATION_UNIT",
+  "DEADLINE",
 ]);
 /** Parse a bounded Todoist template into local drafts, with no IO or identity resolution. */
 export function parseTodoistCsv(input: string, options: TodoistImportOptions): TodoistProjectDraft {
@@ -32,6 +34,7 @@ export function parseTodoistCsv(input: string, options: TodoistImportOptions): T
   scanCsv(input);
   // Validate options only after all input limits; never consult the host's default zone.
   const defaultZone = options?.defaultTimeZone;
+  const keepUnreadDates = options?.keepUnreadDates ?? false;
   const formats = new Map<string, Intl.DateTimeFormat>();
   formatterFor(defaultZone, 1);
   const sections: TodoistSectionDraft[] = [];
@@ -57,8 +60,11 @@ export function parseTodoistCsv(input: string, options: TodoistImportOptions): T
     }
     orderKey++;
     if (cells.length !== headers.length) throw new TodoistImportError("INVALID_CSV", line);
+    // An export separates its sections with blank rows and starts with one of view settings.
+    if (cells.every((cell) => cell === "")) return;
     const get = (name: string) => cells[columns.get(name) ?? -1] ?? "";
     const type = get("TYPE");
+    if (type === "meta") return;
     if (type !== "section" && type !== "task" && type !== "note") {
       warnings.push({ code: "UNKNOWN_TYPE", line });
       return;
@@ -87,7 +93,7 @@ export function parseTodoistCsv(input: string, options: TodoistImportOptions): T
     if (!title) throw new TodoistImportError("INVALID_CSV", line);
     const indentText = get("INDENT");
     const indent = indentText === "" ? 1 : Number(indentText);
-    if (!["", "1", "2", "3", "4"].includes(indentText) || indent > parents.length + 1)
+    if (!["", "1", "2", "3", "4", "5"].includes(indentText) || indent > parents.length + 1)
       throw new TodoistImportError("INVALID_INDENT", line);
     const priorityText = get("PRIORITY");
     if (!["", "1", "2", "3", "4"].includes(priorityText))
@@ -107,6 +113,7 @@ export function parseTodoistCsv(input: string, options: TodoistImportOptions): T
       author: get("AUTHOR"),
       responsible: get("RESPONSIBLE"),
       dateLang: get("DATE_LANG"),
+      ...(get("DEADLINE") ? { deadline: get("DEADLINE") } : {}),
       comments: [],
       ...duration(get("DURATION"), get("DURATION_UNIT"), line),
       ...deadline(get("DATE"), get("TIMEZONE") || defaultZone, line),
@@ -139,7 +146,14 @@ export function parseTodoistCsv(input: string, options: TodoistImportOptions): T
   ): Pick<TodoistTaskDraft, "due" | "dueText"> {
     const format = formatterFor(zone, line);
     if (value === "") return {};
-    const due = parseDue(value, zone, format, line);
+    // A date and time typed into Todoist has a space where a template has a "T".
+    const iso = keepUnreadDates ? value.replace(/^(\d{4}-\d{2}-\d{2}) (?=\d)/, "$1T") : value;
+    let due: TodoistDue | undefined;
+    try {
+      due = parseDue(iso, zone, format, line);
+    } catch (error) {
+      if (!keepUnreadDates) throw error;
+    }
     if (due) return { due };
     warnings.push({ code: "UNPARSED_DATE", line });
     return { dueText: value };
@@ -147,7 +161,7 @@ export function parseTodoistCsv(input: string, options: TodoistImportOptions): T
 }
 
 function duration(amount: string, unit: string, line: number): Pick<TodoistTaskDraft, "duration"> {
-  if (amount === "" && (unit === "" || unit === "None")) return {};
+  if ((amount === "" || amount === "None") && (unit === "" || unit === "None")) return {};
   const value = Number(amount);
   if (
     /^\d+(?:\.\d+)?$/.exec(amount)?.[0] !== amount ||

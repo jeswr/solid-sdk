@@ -153,7 +153,8 @@ it("Undo keeps the source and recovery copy when the destination PUT omits its v
       demoDiscovery(SOURCE, fetch),
     ),
   ).rejects.toThrow();
-  expect(files.get(SOURCE)?.body).toBe("original");
+  // The copy was read back and is right; the source changed since, so it stays as it is now.
+  expect(files.get(SOURCE)?.body).toBe("other");
   expect(files.get(TARGET)?.body).toBe("original");
   expect(
     fetch.mock.calls.some(([url, init]) => String(url) === TARGET && init?.method === "DELETE"),

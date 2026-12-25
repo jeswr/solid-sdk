@@ -284,6 +284,43 @@ describe("people validation", () => {
     expect(found("bram.example/")).toBe(1);
     expect(found("example.com")).toBe(0);
   });
+  it("finds people by name first, then by the part of an address that is theirs", () => {
+    const at = (id: string, displayName: string) => ({
+      webId: `https://${id}/profile/card#me`,
+      displayName,
+    });
+    render(
+      <Picker
+        people={[
+          at("ana.pod.example", "Ana Vale"),
+          at("pod.example/carlos", "C. Ruiz"),
+          at("oscar.pod.example", "Oscar Lind"),
+          at("cg.pod.example", "Carol Green"),
+        ]}
+        useProfile={() => ({ loading: false })}
+      />,
+    );
+    const input = screen.getByRole("combobox");
+    const found = (query: string) => {
+      fireEvent.change(input, { target: { value: query } });
+      return screen
+        .queryAllByRole("option")
+        .map((option) => option.querySelector("strong")?.textContent);
+    };
+    // Every address here ends in "/profile/card#me".
+    expect(found("Car")).toEqual(["Carol Green", "Oscar Lind", "C. Ruiz"]);
+    expect(found("green")).toEqual(["Carol Green"]);
+    expect(found("cg")).toEqual(["Carol Green"]);
+    expect(found("profile")).toEqual([]);
+    expect(found("https://ana.pod.example/profile/card#me")).toEqual(["Ana Vale"]);
+  });
+  it("says who was chosen, not that they were added", () => {
+    render(<Picker />);
+    const input = screen.getByRole("combobox");
+    fireEvent.change(input, { target: { value: "bram" } });
+    fireEvent.click(screen.getByRole("option"));
+    expect(screen.getByRole("status").textContent).toBe("Bram Kerst chosen");
+  });
   it("updates search results when a filtered contact's profile resolves or changes", () => {
     const updates = new Map<string, (profile: SharingProfile) => void>();
     function useLiveProfile(webId: string) {

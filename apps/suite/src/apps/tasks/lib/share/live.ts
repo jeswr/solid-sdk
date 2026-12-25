@@ -5,7 +5,7 @@
  * without a reload. Each project watches two topics only, its tracker and its task folder: on
  * Solid servers every topic is a subscription and a socket of its own, so watching each task
  * resource would open one socket per task. Edits to an existing task's content reach the list
- * through the background poll of shared projects (`TasksCache.pollShared`).
+ * through the polls of shared projects (`TasksCache.pollOpen` and `pollShared`).
  *
  * Only projects inside the signed-in account's own storage are watched, and only change hints
  * inside that storage are passed on. The discovery and subscription requests may reach any URL

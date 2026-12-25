@@ -1,8 +1,10 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, type TestInfo, test } from "@playwright/test";
+import { historySettled } from "./history";
 
 const directory = fileURLToPath(new URL("../../../artifacts/screens/DS-03/", import.meta.url));
 async function accessible(page: Page) {
@@ -190,6 +192,7 @@ test("checkbox and keyboard reorder persist in the fixture; desktop and mobile p
   await page.getByRole("button", { name: "Move Docs up" }).focus();
   await page.keyboard.press("Enter");
   await page.keyboard.press("Escape");
+  await historySettled(page);
   await page.reload();
   await page.getByRole("button", { name: "Apps", exact: true }).click();
   await page.getByRole("button", { name: "Customise rail", exact: true }).click();

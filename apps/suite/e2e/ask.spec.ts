@@ -15,6 +15,14 @@ const flightDay = (options: Intl.DateTimeFormatOptions, locale = "en-GB") =>
   new Date(`${storyDates(Date.now()).lisbon.start}T12:00:00Z`)
     .toLocaleDateString(locale, { timeZone: "UTC", ...options })
     .replace(locale === "en-GB" ? "," : "", "");
+/** The name of the month that many months ago. */
+const monthName = (ago: number) => {
+  const today = new Date();
+  return new Date(Date.UTC(today.getFullYear(), today.getMonth() - ago, 15)).toLocaleDateString(
+    "en-GB",
+    { month: "long", timeZone: "UTC" },
+  );
+};
 const inFull = { weekday: "long", day: "numeric", month: "long" } as const;
 
 const box = (page: Page) => page.getByRole("textbox", { name: "Your question", exact: true });
@@ -151,38 +159,46 @@ for (const [device, viewport] of [
   ["a phone", { width: 375, height: 740 }],
 ] as const)
   test(`goes on from one question to the next on ${device}`, async ({ page, context }) => {
+    const last = monthName(1);
+    const before = monthName(2);
     // Each question used to stand alone, so "And the month before?" had no answer.
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     await page.setViewportSize(viewport);
     await page.goto("/ask");
     await expect(box(page)).toBeVisible({ timeout: 45_000 });
     await ask(page, "How much did I spend on groceries last month?");
-    await expect(answer(page)).toContainText(/You spent £[\d.]+ on groceries in November/);
+    await expect(answer(page)).toContainText(
+      new RegExp(`You spent £[\\d.]+ on groceries in ${last}`),
+    );
     // The question is selected, so the next one is typed over it.
     await page.keyboard.type("And the month before?");
     await page.keyboard.press("Enter");
-    const october = "How much did I spend on groceries in October?";
-    await expect(answer(page).getByText(october, { exact: true })).toBeVisible();
-    await expect(answer(page)).toContainText(/You spent £[\d.]+ on groceries in October/);
+    const earlier = `How much did I spend on groceries in ${before}?`;
+    await expect(answer(page).getByText(earlier, { exact: true })).toBeVisible();
+    await expect(answer(page)).toContainText(
+      new RegExp(`You spent £[\\d.]+ on groceries in ${before}`),
+    );
     await page.getByRole("button", { name: "Copy the answer" }).click();
     await expect(page.getByText("Answer copied", { exact: true })).toBeVisible();
     expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(
-      /^You spent £[\d.]+ on groceries in October/,
+      new RegExp(`^You spent £[\\d.]+ on groceries in ${before}`),
     );
     await accessible(page);
 
     await page.getByRole("button", { name: "Clear the question" }).click();
     await page.keyboard.type("What about eating out?");
     await page.keyboard.press("Enter");
-    await expect(answer(page)).toContainText(/on eating out in October/);
+    await expect(answer(page)).toContainText(new RegExp(`on eating out in ${before}`));
     // Back goes through the questions, and a reload keeps the one on the page.
     await page.goBack();
-    await expect(box(page)).toHaveValue(october);
-    await expect(answer(page)).toContainText(/on groceries in October/);
+    await expect(box(page)).toHaveValue(earlier);
+    await expect(answer(page)).toContainText(new RegExp(`on groceries in ${before}`));
     await page.reload();
-    await expect(answer(page)).toContainText(/on groceries in October/, { timeout: 45_000 });
+    await expect(answer(page)).toContainText(new RegExp(`on groceries in ${before}`), {
+      timeout: 45_000,
+    });
     await page.goBack();
-    await expect(answer(page)).toContainText(/on groceries in November/);
+    await expect(answer(page)).toContainText(new RegExp(`on groceries in ${last}`));
     await page.goBack();
     await expect(page.getByRole("region", { name: "Questions to try" })).toBeVisible();
     await expect(box(page)).toHaveValue("");

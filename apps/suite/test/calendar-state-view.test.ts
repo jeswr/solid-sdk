@@ -10,12 +10,14 @@ import {
   addMonths,
   agendaGroups,
   browserWeekStart,
+  type CalendarInfo,
   calendarColour,
   calendarHref,
   dateKey,
   defaultWeekStart,
   eventDateRange,
   eventTime,
+  forgetCalendar,
   isView,
   localDate,
   newEventTimes,
@@ -32,6 +34,8 @@ import {
   reconcileOccurrence,
   recurrenceSummary,
   reminderSummary,
+  remindsOf,
+  setReminding,
   spansDays,
   stepDate,
   storedPreferences,
@@ -242,6 +246,25 @@ it("formats absolute and signed reminder offsets, including multi-unit and zero 
   expect(reminderSummary({ triggerTime: new Date(2026, 10, 1, 9) })).toContain("09:00");
 });
 
+it("keeps which calendars remind the person, and forgets one that leaves the list", () => {
+  const prefs = (raw: object) => readPreferences(JSON.stringify(raw), 1);
+  const none = prefs({ hidden: ["a", 1], reminders: ["a", 2, "b"] });
+  expect(none).toMatchObject({ hidden: ["a"], reminders: ["a", "b"] });
+  expect(prefs({ reminders: "a" })).not.toHaveProperty("reminders");
+  const on = setReminding(setReminding(prefs({}), "a", true), "b", true);
+  expect(on.reminders).toEqual(["a", "b"]);
+  expect(setReminding(on, "a", true).reminders).toEqual(["b", "a"]);
+  expect(forgetCalendar({ ...on, hidden: ["a", "c"] }, "a")).toMatchObject({
+    hidden: ["c"],
+    reminders: ["b"],
+  });
+  expect(setReminding(setReminding(on, "a", false), "b", false)).not.toHaveProperty("reminders");
+  const calendar = { url: "a" } as CalendarInfo;
+  expect(remindsOf(prefs({}), calendar)).toBe(true);
+  const theirs = { ...calendar, shared: { host: "x" } } as CalendarInfo;
+  expect(remindsOf(prefs({}), theirs)).toBe(false);
+  expect(remindsOf(on, theirs)).toBe(true);
+});
 it("checks palette and chip text contrast using the suite's own WCAG colour evaluator", async () => {
   const { contrast }: { contrast: (foreground: string, background: string) => number } =
     await import(new URL("../../../scripts/contrast.mjs", import.meta.url).href);
@@ -335,8 +358,10 @@ describe("phone and new-event helpers", () => {
     expect(storedPreferences({ ...base, hidden: [] })).toBe('{"hidden":[],"view":"week"}');
     const chosen = storedPreferences({ ...base, hidden: [], weekStartChosen: true });
     expect(readPreferences(chosen, 1)).toEqual({ ...base, weekStartChosen: true });
+    // Chosen on purpose, it stays even where the browser would say the same.
+    expect(readPreferences(chosen, 0)).toEqual({ ...base, weekStartChosen: true });
     // Stored by an earlier version that always wrote it: follows the browser again.
-    expect(readPreferences(chosen, 0)).toEqual(base);
+    expect(readPreferences('{"hidden":[],"view":"week","weekStart":0}', 0)).toEqual(base);
   });
   it("starts a new event at the next full hour today and at 09:00 on another day", () => {
     const now = new Date(2026, 11, 23, 18, 20);

@@ -65,7 +65,7 @@ const focusAround = (section: HTMLElement | null) =>
 
 type Known = Awaited<ReturnType<Awaited<ReturnType<typeof setup>>["inboxState"]>> | "failed";
 const STATE: Record<Exclude<Known, "off">, string> = {
-  on: "People's apps can leave you a notice when they share something. Only you can read them.",
+  on: "People's apps can leave you a notice when they share something, ask you for access or answer you. Only you can read them. While this is off, requests that are waiting aren't shown.",
   other:
     "Another app set up an inbox for you, in a way of its own, so it can only be changed there.",
   failed: "Couldn't check whether notices are on.",
@@ -146,9 +146,11 @@ export function InboxSetting({ session }: { session: PodSession }) {
 /** Asks, in one press, whether other people may leave notices. Shown only while they can't. */
 export function InboxOffer({
   session,
+  title = "Hear when something is shared with you",
   onDismiss,
 }: {
   session: PodSession;
+  title?: string;
   onDismiss?: () => void;
 }) {
   const [busy, setBusy] = useState(false);
@@ -170,10 +172,11 @@ export function InboxOffer({
   };
   return (
     <section ref={section} className="shared-offer" aria-labelledby="shared-offer-title">
-      <h2 id="shared-offer-title">Hear when something is shared with you</h2>
+      <h2 id="shared-offer-title">{title}</h2>
       <p>
-        Let other people's apps leave you a notice. It makes an inbox in your storage that anyone
-        can add to and only you can read. You can turn it off in Settings.
+        Let other people's apps leave you a notice, also when they ask you for access or answer you.
+        It makes an inbox in your storage that anyone can add to and only you can read. You can turn
+        it off in Settings.
       </p>
       {problem ? <p role="alert">{problem}</p> : null}
       <div className="shared-offer-actions">

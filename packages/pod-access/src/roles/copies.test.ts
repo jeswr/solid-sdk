@@ -455,13 +455,16 @@ describe("removeCopiedGrants", () => {
     expect(result.failed.map((f) => f.url)).toEqual([sub]);
   });
 
-  it("counts a listing describing another container first as incomplete", async () => {
+  it("reads the folder's own members when the listing describes another container first", async () => {
     const { mem, options } = setup();
+    await shareWithCarol(options, file);
+    await removeGrant([folder], bobRef, { ...options, kind: "folder" });
     mem.put(
       folder,
       `<${root}other/> <http://www.w3.org/ns/ldp#contains> <${folder}b.ttl>.\n${listing("a.ttl")}`,
     );
-    expect((await removeCopiedGrants(folder, bobRef, options)).incomplete).toBe(true);
+    const result = await removeCopiedGrants(folder, bobRef, options);
+    expect(result).toMatchObject({ removed: [file], incomplete: false });
   });
 
   it("treats copies from a folder ACL that is gone as stale once nothing reaches the agent", async () => {

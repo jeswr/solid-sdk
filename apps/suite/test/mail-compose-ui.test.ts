@@ -3,14 +3,19 @@ import { createRequire } from "node:module";
 import type AxeBuilder from "@axe-core/playwright";
 import type { ComponentProps, ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { MailClient } from "../src/apps/mail/lib/client";
+import { MAILTO_LIMIT, MailClient } from "../src/apps/mail/lib/client";
 import { documentOf, MailError, type SavedDraft } from "../src/apps/mail/lib/model";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
-import { encodeRef } from "../src/lib/refs";
+import { decodeRef, encodeRef } from "../src/lib/refs";
+import type { PodSession } from "../src/lib/session/pod-session";
 import { act, click, deferred, h, mount } from "./drive-ui-dom";
 
 const mocks = vi.hoisted(() => ({
-  session: { mode: "demo" as "demo" | "solid" | "extension" },
+  session: {
+    mode: "demo" as "demo" | "solid" | "extension",
+    storageUrl: "https://mail.example/",
+    subscribe: () => () => undefined,
+  },
   params: new URLSearchParams(),
   router: { push: vi.fn(), replace: vi.fn() },
   invalidate: vi.fn(),
@@ -38,6 +43,7 @@ vi.mock("../src/apps/mail/state/mail-context", () => ({
 }));
 
 import { AUTOSAVE_MS, ComposePage } from "../src/apps/mail/components/compose";
+import { MAX_SIGNATURE, readSignature, saveSignature } from "../src/apps/mail/state/signature";
 import { leaveBy } from "../src/shell/lib/leave-warning";
 
 const requireSuite = createRequire(new URL("../package.json", import.meta.url));
@@ -47,7 +53,13 @@ const axe = createRequire(requireSuite.resolve("@axe-core/playwright"))("axe-cor
     options: Parameters<AxeBuilder["options"]>[0],
   ): ReturnType<AxeBuilder["analyze"]>;
 };
-const fields = { to: ["bob@example.org"], cc: [], subject: "Garden rota", text: "Water Thursday?" };
+const fields = {
+  to: ["bob@example.org"],
+  cc: [],
+  bcc: [],
+  subject: "Garden rota",
+  text: "Water Thursday?",
+};
 let client: MailClient;
 beforeEach(() => {
   vi.clearAllMocks();
@@ -652,5 +664,61 @@ it("asks before leaving what isn't an address yet, which no save keeps", async (
   await fill(view.host, "To", "bob@example.org");
   await act(async () => leaveBy(go, load));
   await vi.waitFor(() => expect(go).toHaveBeenCalledOnce());
+  await view.unmount();
+});
+
+it("opens a new message with the signature, the cursor above it, and saves none for it alone", async () => {
+  vi.useFakeTimers();
+  try {
+    const owner = mocks.session as unknown as PodSession;
+    expect(saveSignature(owner, "Mira Vale\nAllotment 12\n")).toBe(true);
+    mocks.params.set("to", "bob@example.org");
+    const view = await mount(h(ComposePage));
+    const message = control(view.host, "Message") as HTMLTextAreaElement;
+    expect(message.value).toBe("\n\n-- \nMira Vale\nAllotment 12");
+    expect([document.activeElement, message.selectionStart]).toEqual([message, 0]);
+    const save = vi.spyOn(client, "saveDraft");
+    await act(() => vi.advanceTimersByTimeAsync(AUTOSAVE_MS * 2));
+    expect(save).not.toHaveBeenCalled();
+    await view.unmount();
+    // A saved draft goes on above it as well, and doesn't get it twice.
+    vi.useRealTimers();
+    const { iri } = await client.saveDraft("personal", { ...fields, text: `Hi${message.value}` });
+    mocks.params = new URLSearchParams({ draft: encodeRef(iri) });
+    const again = await mount(h(ComposePage));
+    const draft = () => control(again.host, "Message") as HTMLTextAreaElement;
+    await vi.waitFor(() => expect(draft().value).toBe(`Hi${message.value}`));
+    expect(draft().selectionStart).toBe(2);
+    await again.unmount();
+    // Emptied, it leaves nothing behind.
+    saveSignature(owner, "  ");
+    expect(readSignature(owner)).toBe("");
+    expect(localStorage.length).toBe(0);
+    expect(MAX_SIGNATURE).toBeLessThan(MAILTO_LIMIT);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+it("keeps Bcc out of the way until it is asked for, and sends to nobody else but them", async () => {
+  mocks.session.mode = "solid";
+  const saved = await client.saveDraft("personal", { ...fields, bcc: ["cara@example.org"] });
+  mocks.params.set("draft", encodeRef(saved.iri));
+  const stored = await mount(h(ComposePage));
+  await vi.waitFor(() => expect(control(stored.host, "Bcc").value).toBe("cara@example.org"));
+  // Emptying it doesn't take the field away from under the person.
+  await fill(stored.host, "Bcc", "");
+  expect(control(stored.host, "Bcc").value).toBe("");
+  await stored.unmount();
+  mocks.params = new URLSearchParams();
+  const view = await mount(h(ComposePage));
+  expect(() => control(view.host, "Bcc")).toThrow();
+  await act(() => button(view.host, "Add Bcc").click());
+  expect(document.activeElement).toBe(control(view.host, "Bcc"));
+  await fill(view.host, "Bcc", "dee@example.org");
+  await act(() => button(view.host, "Save draft").click());
+  await vi.waitFor(() => expect(mocks.router.replace).toHaveBeenCalled());
+  const url = new URL(mocks.router.replace.mock.lastCall?.[0] as string, "https://suite.example");
+  const draft = await client.draft(decodeRef(url.searchParams.get("draft")!)!);
+  expect(draft).toMatchObject({ to: [], cc: [], bcc: ["dee@example.org"] });
   await view.unmount();
 });

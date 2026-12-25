@@ -10,6 +10,7 @@ import type { EndpointCapture } from "../lib/client/access";
 import { DriveError, type DriveItem } from "../lib/client/client";
 import { discoveryOptions, type ResourceAssertion } from "../lib/client/commit";
 import { isOwnStorage } from "../lib/client/ownership";
+import { isCheckedTag } from "../lib/client/server-gaps";
 import { textGuard } from "../lib/offline/guards";
 import { isNetworkFailure } from "../lib/offline/network";
 import { useDrive } from "../state/drive-context";
@@ -284,6 +285,12 @@ export function TextPreview({
             onChange={(event) => setDraft(event.target.value)}
           />
           {disabledReason ? <p id={`${label}-reason`}>{disabledReason}</p> : null}
+          {strong && isCheckedTag(etag) ? (
+            <p>
+              Your storage can't hold a file still while it is saved. Drive checks for other changes
+              just before saving, so avoid editing this file in two places at the same time.
+            </p>
+          ) : null}
           {changed || error ? (
             <p role="alert">{changed ? "This file changed since you opened it" : error}</p>
           ) : null}

@@ -157,6 +157,7 @@ describe("request() with a session", () => {
       dataTypes: [TARGET],
       declaredDataTypes: [],
       targets: [TARGET],
+      resources: [TARGET],
       modesByTarget: { [TARGET]: ["read"] },
       modes: ["read"],
       modesByType: { [TARGET]: ["read"] },
@@ -182,13 +183,15 @@ describe("request() with a session", () => {
     });
     expect(entry).not.toHaveProperty("message");
     const owner = { fetch: pod.fetch, webId: OWNER, storage: POD };
-    // Approval resolves data types through the owner's Type Index only; a single-resource
-    // request is listed and can be denied, but not yet approved through decide().
-    await expect(
-      previewDecision({ id: `${INBOX}posted-1.ttl` }, { approve: true }, owner),
-    ).rejects.toThrow("owner registration");
+    // Approving would share that one document (sst-c88c); denying shares nothing.
+    const preview = await previewDecision({ id: `${INBOX}posted-1.ttl` }, { approve: true }, owner);
+    expect(preview.targets).toEqual([
+      { url: TARGET, role: "editor", modes: ["append", "read", "write"], dataTypes: [TARGET] },
+    ]);
+    const acl = pod.body(`${TARGET}.acl`);
     const denied = await decide({ id: `${INBOX}posted-1.ttl` }, { approve: false }, owner);
     expect(denied.status).toBe("denied");
+    expect(pod.body(`${TARGET}.acl`)).toBe(acl);
   });
 
   it("finds the owner from the target storage's description, even when the target is forbidden", async () => {

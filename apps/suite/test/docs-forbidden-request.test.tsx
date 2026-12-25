@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // AUTHORED-BY Claude Opus 5.5
-// sst-cfb6: a 403 on a document offers Request access only with the accessRequests capability.
+// sst-cfb6: a 403 on a document offers Request access unless the accessRequests capability is off.
 import { CapabilityProvider } from "@jeswr/suite-ui/sync";
 import { createElement, type ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -53,14 +53,14 @@ function show(capabilities: Record<string, boolean>, error: unknown = forbidden(
   );
 }
 
-it("keeps the 403 view unchanged while access requests are off", () => {
-  show({});
+it("keeps the 403 view unchanged while access requests are switched off", () => {
+  show({ accessRequests: false });
   expect(screen.getByText("You don't have access to this")).toBeTruthy();
   expect(screen.queryByRole("form", { name: "Request access" })).toBeNull();
 });
 
-it("offers the request form on a 403 with the accessRequests capability", () => {
-  show({ accessRequests: true });
+it("offers the request form on a 403", () => {
+  show({});
   expect(screen.getByRole("form", { name: "Request access" })).toBeTruthy();
 });
 
@@ -70,10 +70,10 @@ it("never offers it for other failures", () => {
 });
 
 it("builds request props with the session's credential-free fetch and the capability", async () => {
-  const off = accessRequestProps(session, resource, {});
+  const off = accessRequestProps(session, resource, { accessRequests: false });
   expect(off).toMatchObject({ url: resource, caps: { accessRequests: false } });
   expect(off.adapter).toBeInstanceOf(WacSharingAdapter);
-  expect(accessRequestProps(session, resource, { accessRequests: true }).caps).toEqual({
+  expect(accessRequestProps(session, resource, {}).caps).toEqual({
     accessRequests: true,
     grantPurpose: false,
     managerRole: false,

@@ -3,7 +3,7 @@
 import { createSuiteI18n, type en, type Translator } from "@jeswr/suite-i18n";
 import type { AppSlug } from "@jeswr/suite-ui";
 import { settingsPages } from "../settings/sections";
-import type { AppDefinition } from "./registry";
+import type { AppDefinition, CreateLink } from "./registry";
 
 export interface SearchPlace {
   id: string;
@@ -105,6 +105,16 @@ export function searchPlaces(
     ),
   ];
 }
+
+/** What can be made, such as a presentation, found by the same words as in the palette. */
+export const searchCreates = (links: readonly CreateLink[]): SearchPlace[] =>
+  links.map(({ id, label, href, app, words }) => ({
+    id: `create:${id}`,
+    names: [label, label],
+    href,
+    app,
+    words: `create ${words ?? ""}`,
+  }));
 
 /** Lower-case words without accents, so "sante" finds "Santé". */
 const wordsOf = (text: string) =>

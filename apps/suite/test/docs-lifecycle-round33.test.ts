@@ -11,6 +11,7 @@ import { applyUpdate, encodeStateAsUpdate } from "yjs";
 import { baseExtensions } from "../src/apps/docs/editor/extensions";
 import { DocumentPersistence, loadDocumentContent } from "../src/apps/docs/editor/persistence";
 import { useDocument } from "../src/apps/docs/hooks/use-document";
+import { buildDocument, writeRdf } from "../src/apps/docs/lib/model";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_NAME, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
 import type { PodSession } from "../src/lib/session/pod-session";
@@ -339,6 +340,52 @@ it("uses the read-only snapshot without claiming the log or writing as a viewer"
   expect(
     read.mock.calls.every(([, init]) => !init?.method || ["GET", "HEAD"].includes(init.method)),
   ).toBe(true);
+});
+
+// A reader used to see the document as it was when opened, until the page was loaded again.
+it("shows a reader what the writers save, in the document that is on the screen", async () => {
+  const { session } = await fixture();
+  const url = `${DEMO_ROOT}docs/launch.ttl`;
+  let answer = true;
+  const viewer = new DocumentPersistence(
+    {
+      ...session,
+      fetch: async (input, init) => {
+        if (!answer) throw new TypeError("Failed to fetch");
+        const response = await session.fetch(input, init);
+        if (String(input) === url) response.headers.set("WAC-Allow", 'user="read",public=""');
+        return response;
+      },
+    },
+    undefined,
+    {},
+  );
+  runtimes.push(viewer);
+  await viewer.open(url);
+  const { doc } = viewer;
+  const shown = () => JSON.stringify(yDocToProsemirrorJSON(doc));
+  const before = shown();
+  const written = vi.fn();
+  doc.on("update", written);
+  await viewer.reconnect();
+  expect(written).not.toHaveBeenCalled();
+  const held = await viewer.store.read(url);
+  if (!held) throw new Error("No document");
+  const { data, etag } = held;
+  await writeRdf(
+    url,
+    buildDocument(url, { ...data, title: "Launch plan B", body: "<p>Written by Ada</p>" }),
+    { fetchImpl: session.fetch, etag },
+  );
+  answer = false;
+  await viewer.reconnect();
+  expect(shown()).toBe(before);
+  answer = true;
+  await viewer.reconnect();
+  expect(viewer.title).toBe("Launch plan B");
+  expect(viewer.doc).toBe(doc);
+  expect(shown()).toContain("Written by Ada");
+  expect(shown()).not.toBe(before);
 });
 
 it("copies a pending title when Write disappears during title conflict resolution", async () => {

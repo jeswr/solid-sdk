@@ -5,15 +5,23 @@
 import { CheckIcon, ChevronRightIcon, CircleIcon } from "lucide-react";
 import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui";
 import type * as React from "react";
+import { type BackLayerProps, useBackLayerRoot } from "../../lib/back-layer.js";
 import { DensityProvider, useDensity } from "../../lib/density.js";
 import { InertOutside } from "../../lib/inert-outside.js";
 import { screenEdges } from "../../lib/screen-edges.js";
 import { cn } from "../../lib/utils.js";
 
-function DropdownMenu({ ...props }: React.ComponentProps<typeof DropdownMenuPrimitive.Root>) {
+function DropdownMenu({
+  open,
+  defaultOpen,
+  onOpenChange,
+  backLayer,
+  ...props
+}: React.ComponentProps<typeof DropdownMenuPrimitive.Root> & BackLayerProps) {
+  const layer = useBackLayerRoot({ open, defaultOpen, onOpenChange, backLayer });
   return (
     <DensityProvider>
-      <DropdownMenuPrimitive.Root data-slot="dropdown-menu" {...props} />
+      <DropdownMenuPrimitive.Root data-slot="dropdown-menu" {...props} {...layer} />
     </DensityProvider>
   );
 }

@@ -2,6 +2,7 @@
 "use client";
 import { Button } from "@jeswr/suite-ui";
 import { Check, CloudOff, LoaderCircle, TriangleAlert } from "lucide-react";
+import { useState } from "react";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { useSlides } from "../state/slides-context";
 
@@ -17,12 +18,25 @@ export function SaveState({ quiet = false }: { quiet?: boolean }) {
       : pending
         ? (["saving", "Saving…"] as const)
         : (["saved", "Saved"] as const);
+  // Trouble is spoken, and so is being safe again after it; ordinary saving is only shown, or a
+  // screen reader would say it at every pause in typing.
+  const trouble = state === "offline" || state === "failed";
+  const [before, setBefore] = useState(state);
+  const [troubled, setTroubled] = useState(trouble);
+  if (state !== before) {
+    setBefore(state);
+    if (trouble) setTroubled(true);
+    else if (before === "saved") setTroubled(false);
+  }
   const Icon = { offline: CloudOff, failed: TriangleAlert, saving: LoaderCircle, saved: Check }[
     state
   ];
   return (
     <div className="sld-save" data-state={state}>
-      <p role="status">
+      <p role="status" className="sr-only">
+        {(trouble || (troubled && state === "saved")) && text}
+      </p>
+      <p aria-hidden={trouble || troubled || undefined}>
         {!(quiet && (state === "saved" || state === "saving")) && (
           <>
             <Icon aria-hidden="true" size={15} />

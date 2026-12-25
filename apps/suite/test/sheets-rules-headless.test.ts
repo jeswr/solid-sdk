@@ -34,11 +34,14 @@ const headless = await vi.hoisted(async () => {
     univer.registerPlugin(validation.UniverDataValidationPlugin);
     univer.registerPlugin(sheetsValidation.UniverSheetsDataValidationPlugin);
     univer.registerPlugin(formatting.UniverSheetsConditionalFormattingPlugin);
+    univer.__getInjector().add(["typed-style", { useValue: { getDefaultStyle: () => ({}) } }]);
     return { univer, univerAPI: FUniver.newAPI(univer) };
   };
   return {
     core,
+    formula,
     sheets,
+    sheetsFormula,
     sheetsValidation,
     formatting,
     create,
@@ -63,11 +66,21 @@ vi.mock("@univerjs/presets", () => ({
 }));
 vi.mock("@univerjs/preset-sheets-core", () => ({
   UniverSheetsCorePreset: () => ({}),
+  SetDocInputStyleCommand: {
+    handler: (accessor: { get(token: string): unknown }) => accessor.get("typed-style"),
+  },
   ILayoutService: "layout",
-  BaseFunction: class {},
+  IShortcutService: "shortcuts",
+  IEditorService: "editors",
+  BaseFunction: headless.formula.BaseFunction,
+  FormulaDataModel: headless.formula.FormulaDataModel,
+  NumberValueObject: headless.formula.NumberValueObject,
+  functionDate: headless.formula.functionDate,
+  IDescriptionService: headless.formula.IDescriptionService,
 }));
 vi.mock("@univerjs/preset-sheets-data-validation", () => ({
   UniverSheetsDataValidationPreset: () => ({}),
+  SheetDataValidationModel: headless.sheetsValidation.SheetDataValidationModel,
 }));
 vi.mock("@univerjs/preset-sheets-conditional-formatting", () => ({
   UniverSheetsConditionalFormattingPreset: () => ({}),
@@ -1904,6 +1917,21 @@ it.each([
     expect(engine.snapshot()).toEqual(saved);
   } finally {
     draft?.dispose();
+    engine.dispose();
+  }
+});
+
+it("shows a sheet's cells for printing as they are now", async () => {
+  const engine = await mountUniver({} as HTMLElement, {
+    snapshot: snapshot("Header,Value\nA,1"),
+    dark: false,
+    compact: true,
+  });
+  try {
+    expect(engine.shown?.("data")).toMatchObject({ id: "data", used: { row: 1, column: 1 } });
+    expect(engine.shown?.("data")?.cell(1, 0)?.data.v).toBe("A");
+    expect(engine.shown?.("gone")).toBeUndefined();
+  } finally {
     engine.dispose();
   }
 });

@@ -9,7 +9,7 @@ import {
   safeFrom,
 } from "../src/apps/photos/lib/data/collections";
 import { changePhoto, type LibraryPhoto } from "../src/apps/photos/lib/data/library";
-import { searchPhotos, searchSuggestions } from "../src/apps/photos/lib/data/search";
+import { searchOffers, searchPhotos, searchSuggestions } from "../src/apps/photos/lib/data/search";
 import cities from "../src/apps/photos/lib/geo/cities.json";
 import { placeNamer } from "../src/apps/photos/lib/geo/places";
 import { encodeRef } from "../src/lib/refs";
@@ -93,6 +93,23 @@ describe("search suggestions", () => {
       ["Keywords", ["sea", "dog", "cat"]],
     ]);
     expect(searchPhotos(more, [], "undated")).toEqual([undated]);
+  });
+  it("offers the search box each search once, with what it is, and all of them", () => {
+    const many = Array.from({ length: 12 }, (_, month) =>
+      photo(`${month}`, `2026-${String(month + 1).padStart(2, "0")}-01`, {
+        keywords: [`word${month}`, "ghent"],
+      }),
+    );
+    const offers = searchOffers(many, {
+      albums: [],
+      places: new Map([["1", { key: "BE:Gent", name: "Ghent" }]]),
+    });
+    const named = (kind: string) =>
+      offers.filter((offer) => offer.kind === kind).map(({ label }) => label);
+    expect(named("Place")).toEqual(["Ghent"]);
+    expect(named("Keyword")).toHaveLength(12);
+    expect(named("Keyword")).not.toContain("ghent");
+    expect(named("Month")).toHaveLength(12);
   });
 });
 

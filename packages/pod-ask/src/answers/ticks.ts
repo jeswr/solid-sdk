@@ -4,7 +4,7 @@ import type { Entry } from "../corpus.js";
 import type { PodCheck } from "../items.js";
 import { amountOf, capital, clean, listed, quote, result, titleOf } from "../phrases.js";
 import { stem, stemmed, stems } from "../words.js";
-import { type Answerer, during } from "./common.js";
+import { type Answerer, during, STILL_TO_DO } from "./common.js";
 
 /** What people do with the things on a list. "To pack" is about a list called "Packing". */
 const ACTS =
@@ -64,7 +64,7 @@ export const ticks: Answerer = ({ corpus, reading, claims }) => {
     );
 
   // "Have I packed my passport?", "Is the gate mended?": one line of a list.
-  if (/^(?:have|has|did|is|are|was|were|do i still)\b/u.test(full) && kept.length) {
+  if (/^(?:have|has|did|is|are|was|were|do (?:i|we) still)\b/u.test(full) && kept.length) {
     const has = (text: string, terms: readonly string[]) => {
       const words = new Set(stems(text));
       return terms.every((term) => words.has(term));
@@ -103,7 +103,7 @@ export const ticks: Answerer = ({ corpus, reading, claims }) => {
       const same = found.every(({ check }) => check.done === first.check.done);
       return result(
         "fact",
-        `${same ? (first.check.done ? "Yes. " : "Not yet. ") : ""}${found
+        `${same ? (STILL_TO_DO.test(full) ? (first.check.done ? "No. " : "Yes. ") : first.check.done ? "Yes. " : "Not yet. ") : ""}${found
           .map(
             ({ entry, check }) =>
               `${quote(check.text, 120)} is ${check.done ? "ticked" : "not ticked"} in ${quote(titleOf(entry.item), 80)}`,
@@ -125,7 +125,13 @@ export const ticks: Answerer = ({ corpus, reading, claims }) => {
     );
   const wantsLeft =
     unticked || (full.search(LEFT) >= 0 && !/\b(?:ticked|crossed|checked) off\b/u.test(full));
-  const wantsDone = !wantsLeft && full.search(DONE) >= 0;
+  const wantsDone =
+    !wantsLeft &&
+    (full.search(DONE) >= 0 ||
+      // "What have I packed?" is not all that is on the list.
+      /^(?:what|which)(?: \p{L}+)? have (?:i|we) (?:packed|bought|got|booked|collected)\b/u.test(
+        full,
+      ));
   if (!wantsLeft && !wantsDone) return undefined;
   // The list has to be the one that is meant: named by an act, by the word "list", or in full.
   const named =

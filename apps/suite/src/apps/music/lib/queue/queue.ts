@@ -20,7 +20,13 @@ export type QueueAction<T extends QueueEntry = QueueEntry> =
   | { readonly type: "skip" | "ended" }
   | { readonly type: "previous"; readonly elapsedSeconds: number }
   | { readonly type: "repeat"; readonly mode: RepeatMode }
-  | { readonly type: "shuffle"; readonly enabled: boolean; readonly seed: number };
+  | {
+      readonly type: "shuffle";
+      readonly enabled: boolean;
+      readonly seed: number;
+      /** What two entries in a row should not share, such as their artist. */
+      readonly apart?: (entry: T) => unknown;
+    };
 
 function repeatMode(value: unknown): value is RepeatMode {
   return value === "off" || value === "all" || value === "one";
@@ -88,6 +94,18 @@ export function withoutEntries<T extends QueueEntry>(
     currentId,
     unshuffledOrder: state.unshuffledOrder?.filter((id) => !ids.has(id)) ?? null,
   };
+}
+
+/** Chance puts songs by one artist in a row, which sounds anything but random. */
+function spread<T>(entries: T[], apart: (entry: T) => unknown): void {
+  for (let i = 1; i < entries.length; i++) {
+    const last = apart(entries[i - 1] as T);
+    if (apart(entries[i] as T) !== last) continue;
+    const other = entries.findIndex((entry, place) => place > i && apart(entry) !== last);
+    // Only this artist is left.
+    if (other < 0) return;
+    [entries[i], entries[other]] = [entries[other] as T, entries[i] as T];
+  }
 }
 
 /** Pure reducer. On every navigation action the playback adapter must seek to zero. */
@@ -179,7 +197,9 @@ export function reducePlayQueue<T extends QueueEntry>(
         const j = Math.floor((seed / 0x100000000) * (i + 1));
         [others[i], others[j]] = [others[j] as T, others[i] as T];
       }
-      if (current >= 0) others.splice(current, 0, entries[current] as T);
+      // The current entry comes first: any that ended up before it would never be played.
+      if (current >= 0) others.unshift(entries[current] as T);
+      if (action.apart) spread(others, action.apart);
       return { ...state, entries: others, unshuffledOrder: entries.map((entry) => entry.id) };
     }
     default:

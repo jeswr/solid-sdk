@@ -273,3 +273,101 @@ it("stops deleting after a refused DELETE and keeps the log readable", async () 
   expect(text(reader)).toContain("Edit 12");
   await reader.destroy();
 });
+
+// AUTHORED-BY Claude Opus 5.6
+it("folds the log while the owner's screen stays open, and loses nothing on anyone else's", async () => {
+  // It was folded only at opening, so a workbook left open listed every edit of the session.
+  WorkbookCollaboration.compactAfter = Number.POSITIVE_INFINITY;
+  const { log, members, open, pod, book } = await longLog(0);
+  const owner = await open();
+  const guest = new WorkbookCollaboration(log, pod.fetch, false, undefined, undefined, {
+    workbook: book.container,
+    currency: async () => "current",
+    foreign: true,
+  });
+  await guest.open(book.snapshot);
+  WorkbookCollaboration.compactAfter = 5;
+  for (let index = 0; index < 5; index++) {
+    edit(owner, `Mine ${index}`);
+    await owner.flush();
+    await guest.sync();
+    edit(guest, `Theirs ${index}`);
+    await guest.flush();
+    if (index < 4) await owner.sync();
+  }
+  // Never by a guest, whose log it is not.
+  await guest.sync();
+  const before = await members();
+  expect(before.length).toBeGreaterThan(10);
+  // The guest's screen has listed another edit, and reads it only once it has been folded.
+  const third = await open();
+  edit(third, "Last");
+  await third.destroy();
+  const last = (await members()).find((url) => !before.includes(url)) as string;
+  let folded = false;
+  const { store } = guest.provider;
+  const read = store.readUpdate;
+  store.readUpdate = async (url) => {
+    if (url === last && !folded) {
+      folded = true;
+      await owner.sync();
+      await (owner as unknown as { compaction: Promise<void> }).compaction;
+    }
+    return read(url);
+  };
+  await guest.sync();
+  expect(folded).toBe(true);
+  expect(await members()).toHaveLength(2);
+  expect(text(guest)).toContain("Last");
+  expect(text(guest)).toBe(text(owner));
+  // Both go on, and an opening reads what each of them wrote.
+  edit(guest, "After");
+  await guest.destroy();
+  await owner.sync();
+  expect(text(owner)).toContain("After");
+  await owner.destroy();
+  const reader = await open(true);
+  expect(text(reader)).toContain("After");
+  await reader.destroy();
+});
+
+it("goes on syncing when the merged member is refused, and tries again only after more edits", async () => {
+  const { log, members, open, setHook } = await longLog(1);
+  WorkbookCollaboration.compactAfter = Number.POSITIVE_INFINITY;
+  const owner = await open();
+  WorkbookCollaboration.compactAfter = 5;
+  const store = owner.provider;
+  let attempts = 0;
+  const persist = store.persistFullState.bind(store);
+  store.persistFullState = async () => {
+    attempts++;
+    throw new Error("Refused");
+  };
+  const typed = async (count: number) => {
+    for (let index = 0; index < count; index++) {
+      edit(owner, `More ${index}`);
+      await owner.flush();
+    }
+  };
+  await typed(10);
+  await owner.sync();
+  await owner.sync();
+  expect(attempts).toBe(1);
+  expect((await members()).length).toBeGreaterThan(10);
+  store.persistFullState = persist;
+  // Members that can't be deleted stay, and the merged one is there beside them.
+  let deletes = 0;
+  setHook((call) => {
+    if (call.method !== "DELETE" || !call.url.startsWith(log)) return undefined;
+    deletes++;
+    return new Response(null, { status: 403 });
+  });
+  await typed(10);
+  await owner.sync();
+  await owner.destroy();
+  expect(deletes).toBeGreaterThan(0);
+  expect((await members()).length).toBeGreaterThan(20);
+  const reader = await open(true);
+  expect(text(reader)).toContain("More 9");
+  await reader.destroy();
+});

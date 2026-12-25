@@ -226,4 +226,23 @@ it("keeps each account's drafts apart", () => {
   const mine = reviewDraftsFor("me");
   expect(reviewDraftsFor("me")).toBe(mine);
   expect(reviewDraftsFor("someone else")).not.toBe(mine);
+  expect(reviewDraftsFor("me", "privateNote")).not.toBe(mine);
+});
+
+it("keeps a private note apart from the review", async () => {
+  const item = record({ review: "For all", privateNote: "Old" });
+  const change = vi.fn(async () => {});
+  const drafts = new ReviewDrafts("privateNote");
+  drafts.open({
+    records: () => [item],
+    loaded: () => true,
+    offline: () => false,
+    change,
+    onUnsaved: vi.fn(),
+  });
+  drafts.focus(item);
+  expect(drafts.find(item)?.text).toBe("Old");
+  drafts.type(item, "A present from Sam");
+  await drafts.leave(item);
+  expect(change).toHaveBeenCalledExactlyOnceWith(item, { privateNote: "A present from Sam" });
 });

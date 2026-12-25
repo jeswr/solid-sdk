@@ -202,3 +202,16 @@ describe("what Health has", () => {
     expect(passageOf(weight, clock).text).toContain("Latest: 73.4 kg, Wed 23 Dec, 07:08");
   });
 });
+
+it("does not repeat the title of a note that begins with it", () => {
+  const note = {
+    url: "https://pod.example/boiler",
+    kind: "document" as const,
+    app: "drive",
+    title: "Boiler",
+    text: "# Boiler\n\nIf it stops, look at the dial first.",
+  };
+  const clock = { now: new Date("2026-12-23T12:00:00Z") };
+  expect(sourceLine(note, clock)).toBe("If it stops, look at the dial first.");
+  expect(sourceLine({ ...note, text: "# Boiler" }, clock)).toBe("");
+});

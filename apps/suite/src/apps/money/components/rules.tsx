@@ -331,6 +331,7 @@ export function RulesScreen() {
               </p>
             )}
             <CategorySelect
+              canAdd
               label="File under"
               value={draft.category}
               onChange={(category) => setDraft({ ...draft, category })}

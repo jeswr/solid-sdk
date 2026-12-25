@@ -5,6 +5,7 @@ import { useDateLocale } from "@jeswr/suite-i18n/react";
 import * as Popover from "@radix-ui/react-popover";
 import { CalendarDays } from "lucide-react";
 import { useEffect, useId, useState } from "react";
+import { useBackLayerRoot } from "../lib/back-layer.js";
 import { Calendar } from "./calendar.js";
 import { type DateTimeValue, formatDateTime, localDate, valueDate } from "./date-value.js";
 import { useLocalTimeZone } from "./use-local-time-zone.js";
@@ -37,6 +38,10 @@ export function DatePickerPopover({
   useEffect(() => {
     if (disabled) setOpen(false);
   }, [disabled]);
+  const layer = useBackLayerRoot({
+    open: open && !disabled,
+    onOpenChange: (next) => setOpen(next && !disabled),
+  });
   const [clock] = useState(() => today ?? new Date());
   const [emptyAllDay, setEmptyAllDay] = useState(true);
   const [time, setTime] = useState("09:00");
@@ -59,7 +64,7 @@ export function DatePickerPopover({
   return (
     <div className="suite-date-stack">
       <span id={`${id}-label`}>{label}</span>
-      <Popover.Root open={open && !disabled} onOpenChange={(next) => setOpen(next && !disabled)}>
+      <Popover.Root {...layer}>
         <Popover.Trigger asChild>
           <button
             type="button"

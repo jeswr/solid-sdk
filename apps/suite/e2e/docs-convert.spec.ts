@@ -7,6 +7,8 @@ import { openArrayBuffer } from "mammoth/lib/zipfile.js";
 import { seedDemoSession } from "./demo-session";
 
 async function audit(page: Page) {
+  // A new document gets its own address once it is saved, and its title a moment later.
+  await expect(page).toHaveTitle(/\S/);
   const results = await new AxeBuilder({ page }).analyze();
   expect(
     results.violations.filter((item) => ["serious", "critical"].includes(item.impact ?? "")),
@@ -48,13 +50,11 @@ test.beforeEach(async ({ page }) => {
   await seedDemoSession(page);
 });
 
-test("DOCX import keeps headings, lists, tables and an image and reports its footnote", async ({
-  page,
-}) => {
+test("DOCX import keeps headings, lists, tables, an image and its footnote", async ({ page }) => {
   await upload(page, fileURLToPath(new URL("./fixtures/docs-import.docx", import.meta.url)));
-  const skipped = page.getByRole("dialog", { name: "Some items weren't imported", exact: true });
+  const skipped = page.getByRole("dialog", { name: "Document imported", exact: true });
   await expect(skipped).toBeVisible();
-  await expect(skipped).toContainText("Footnotes (1) weren't imported");
+  await expect(skipped).toContainText("Footnotes moved to the end (1)");
   await audit(page);
   await skipped.getByRole("button", { name: "Open document", exact: true }).click();
   const body = page.getByRole("textbox", { name: "Document body", exact: true });
@@ -62,7 +62,10 @@ test("DOCX import keeps headings, lists, tables and an image and reports its foo
   await expect(body.locator("ul")).toContainText("Prepare launch");
   await expect(body.locator("table")).toContainText("Alice");
   await expect(body.getByRole("img", { name: "Fixture image", exact: true })).toBeVisible();
-  await expect(body).not.toContainText("This footnote must be reported");
+  // The footnote used to be dropped; it now follows the text, under its own heading.
+  await expect(body).toContainText("Source[1]");
+  await expect(body).toContainText("Notes");
+  await expect(body.locator("ol")).toContainText("This footnote must be reported");
   await audit(page);
 });
 
@@ -171,12 +174,13 @@ test("PDF document (.pdf) offers help and the print stylesheet hides the shell",
   }));
   expect(widths.page).toBeCloseTo(widths.parent ?? 0, 0);
   await page.emulateMedia({ media: "screen" });
+  await expect(page).toHaveURL(/\/docs\/d\//);
   await audit(page);
 });
 
 test("Georgia 14pt red text persists across reload and downloads as native Word formatting", async ({
   page,
-}) => {
+}, info) => {
   await page.goto("/docs/new");
   const title = page.getByRole("textbox", { name: "Document title", exact: true });
   await title.fill("Styled document");
@@ -221,7 +225,9 @@ test("Georgia 14pt red text persists across reload and downloads as native Word 
   const run = body.locator("span").filter({ hasText: "Portable styled words" }).first();
   await expect(run).toHaveCSS("font-family", "Georgia, serif");
   await expect(run).toHaveCSS("font-size", "18.6667px");
-  await expect(run).toHaveCSS("color", `rgb${"("}192, 0, 0)`);
+  // On a dark page the same red is shown lighter; the file below must still hold the one chosen.
+  if (info.project.use.colorScheme !== "dark")
+    await expect(run).toHaveCSS("color", `rgb${"("}192, 0, 0)`);
   const result = await readDownload(page, "Microsoft Word (.docx)");
   const zip = await openArrayBuffer(Uint8Array.from(result.bytes).buffer);
   const xml = await zip.read("word/document.xml", "utf-8");

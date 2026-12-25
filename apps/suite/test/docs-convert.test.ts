@@ -37,6 +37,23 @@ async function xml(json: JSONContent, image = noImage) {
   };
 }
 describe("DOCX mapping rows", () => {
+  it("leaves a gap between paragraphs and shades a table's header cells", async () => {
+    // Word used to show a document's paragraphs as one solid block.
+    const cell = (type: string): JSONContent => ({ type, content: [p("cell")] });
+    const { body, styles } = await xml(
+      doc(p("One"), {
+        type: "table",
+        content: [
+          { type: "tableRow", content: [cell("tableHeader")] },
+          { type: "tableRow", content: [cell("tableCell")] },
+        ],
+      }),
+    );
+    expect(styles).toMatch(
+      /<w:pPrDefault>[\s\S]*w:after="120"[\s\S]*w:line="276"[\s\S]*<\/w:pPrDefault>/,
+    );
+    expect(body.match(/<w:shd [^>]*w:fill="F2F2F2"/g)).toHaveLength(1);
+  });
   it("emits one A4 section, 1in margins, serif defaults and three heading styles", async () => {
     const { body, styles, zip } = await xml(
       doc(
@@ -177,7 +194,7 @@ describe("DOCX mapping rows", () => {
       'w:fill="F2F2F2"',
       'w:val="20"',
       "<w:keepLines/>",
-      'w:sz="48"',
+      'w:sz="6"',
       ">kept<",
     ])
       expect(body).toContain(value);
@@ -216,6 +233,34 @@ describe("DOCX mapping rows", () => {
       (await xml(doc({ type: "image", attrs: { alt: "offline" } }, { type: "image" }))).body,
     ).toContain("[Image unavailable: offline]");
   });
+  it("keeps the widths somebody gave a table's columns", async () => {
+    // Every download used to make the columns equal again.
+    const table = (...cells: [span: number, widths: (number | null)[] | null][]): JSONContent => ({
+      type: "table",
+      content: [
+        {
+          type: "tableRow",
+          content: cells.map(([colspan, colwidth]) => ({
+            type: "tableCell",
+            attrs: { colspan, colwidth },
+            content: [p("cell")],
+          })),
+        },
+      ],
+    });
+    const grid = async (content: JSONContent) =>
+      [...(await xml(doc(content))).body.matchAll(/<w:gridCol w:w="(\d+)"/g)].map((match) =>
+        Number(match[1]),
+      );
+    expect(await grid(table([1, [100]], [2, [200, 50]]))).toEqual([1500, 3000, 750]);
+    // A column nobody set takes the rest of the page, and a wide table is made to fit it.
+    expect(await grid(table([1, [100]], [1, null]))).toEqual([1500, 7526]);
+    const wide = await grid(table([1, [900]], [1, [300]], [1, null]));
+    expect(wide.reduce((sum, width) => sum + width, 0)).toBeLessThanOrEqual(9027);
+    expect((wide[0] as number) / (wide[1] as number)).toBeCloseTo(3, 1);
+    const { body } = await xml(doc(table([1, null], [1, null]), { type: "table" }));
+    expect(body).toContain('w:type="pct"');
+  });
   it("maps table width, header rows, cell borders, column and row spans", async () => {
     const { body } = await xml(
       doc({
@@ -237,7 +282,8 @@ describe("DOCX mapping rows", () => {
       "<w:tblHeader/>",
       '<w:gridSpan w:val="2"',
       'w:val="restart"',
-      'w:sz="32"',
+      // Eighths of a point: the lines used to be 4 points thick.
+      'w:sz="4"',
     ])
       expect(body).toContain(value);
   });
@@ -446,10 +492,14 @@ describe("imports and Markdown", () => {
     expect(result.html).toContain("<ul>");
     expect(result.html).toContain("<table>");
     expect(result.html).toContain('src="https://pod.test/docs/plan/assets/image.png"');
-    expect(result.html).not.toContain("This footnote");
+    // The note is kept, under a heading at the end.
+    expect(result.html).toMatch(
+      /Source<sup>.*\[1\].*<hr \/><p><strong>Notes<\/strong><\/p><ol><li><p>This footnote/,
+    );
+    expect(result.html).not.toContain("↑");
     expect(result.html).not.toContain("footnote-ref");
     expect(result.skipped).toEqual([
-      { label: "Footnotes", count: 1 },
+      { label: "Footnotes moved to the end", count: 1, kept: true },
       { label: "Some formatting may differ from the original", count: 1 },
     ]);
     expect(progress.mock.calls.map(([value]) => value)).toEqual([
@@ -460,16 +510,18 @@ describe("imports and Markdown", () => {
     expect(DOCX_STYLE_MAP).toContain("p[style-name='Heading 6'] => h3:fresh");
   });
   it("counts and strips unsupported XML, including alternate namespace prefixes", () => {
-    const source = `<x:document xmlns:x="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:z="other"><x:body><z:ins/><x:p><x:ins><x:r><x:t>unaccepted</x:t></x:r></x:ins><x:del/><x:moveFrom/><x:moveTo/><x:txbxContent><x:p/></x:txbxContent><x:footnoteReference x:id="1"/><x:footnoteReference x:id="2"/><x:endnoteReference/><x:commentReference/><x:commentRangeStart/><x:commentRangeEnd/><x:r><x:t>kept</x:t></x:r></x:p></x:body></x:document>`;
+    const source = `<x:document xmlns:x="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:z="other"><x:body><z:ins/><x:p><x:ins><x:r><x:t>inserted</x:t></x:r></x:ins><x:del><x:r><x:delText>removed</x:delText></x:r></x:del><x:moveFrom/><x:moveTo/><x:txbxContent><x:p/></x:txbxContent><x:footnoteReference x:id="1"/><x:footnoteReference x:id="2"/><x:endnoteReference/><x:commentReference/><x:commentRangeStart/><x:commentRangeEnd/><x:r><x:t>kept</x:t></x:r></x:p></x:body></x:document>`;
     const result = stripUnsupported(source);
     expect(result.skipped).toEqual([
-      { label: "Tracked changes", count: 4 },
-      { label: "Text boxes", count: 1 },
-      { label: "Footnotes", count: 2 },
-      { label: "Endnotes", count: 1 },
+      { label: "Tracked changes accepted", count: 4, kept: true },
+      { label: "Text boxes moved into the text", count: 1, kept: true },
+      { label: "Footnotes moved to the end", count: 2, kept: true },
+      { label: "Endnotes moved to the end", count: 1, kept: true },
       { label: "Comments", count: 1 },
     ]);
-    expect(result.xml).not.toContain("unaccepted");
+    // A tracked insertion is part of the document until somebody rejects it.
+    expect(result.xml).toContain(">inserted<");
+    expect(result.xml).not.toContain("removed");
     expect(result.xml).toContain("<z:ins/>");
     expect(result.xml).toContain(">kept<");
     expect(() => stripUnsupported("not XML")).toThrow();

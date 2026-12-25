@@ -43,19 +43,46 @@ export function attachmentLabel(href: string): string {
   return name.replace(UNSEEN, "").replace(/^[0-9a-f]{8}-(?=.)/, "") || "file";
 }
 
-/** The distinct files a message's text links to inside its room. */
-export function attachmentLinks(text: string, room: string): string[] {
+function allLinks(text: string): string[] {
   const found: string[] = [];
   for (const block of parseMessageText(text)) {
     if (block.type === "paragraph" || block.type === "quote") links(block.children, found);
     else if (block.type === "list") for (const item of block.items) links(item, found);
   }
-  return [...new Set(found.filter((href) => isAttachmentLink(href, room)))];
+  return [...new Set(found)];
+}
+/** The distinct files a message's text links to inside its room. */
+export function attachmentLinks(text: string, room: string): string[] {
+  return allLinks(text).filter((href) => isAttachmentLink(href, room));
+}
+
+/** The other web addresses a message's text links to, once each; never a file of the room. */
+export function messageLinks(text: string, room: string): string[] {
+  return allLinks(text).filter((href) => !isAttachmentLink(href, room));
 }
 
 /** Raster image files shown inside a message. SVG is left out: it can carry script. */
 export function isImageAttachment(href: string): boolean {
   return /\.(?:avif|gif|jpe?g|png|webp)$/i.test(new URL(href).pathname);
+}
+
+export type AttachmentKind = "picture" | "voice" | "audio" | "video" | "file";
+/** The name Chat gives a voice message (see `voiceFileName`), with its day and time. */
+const VOICE = /^Voice message \d{4}-\d{2}-\d{2} \d{2}\.\d{2}\.(?:webm|m4a|ogg)$/;
+/**
+ * How a file is offered in a conversation, going by its name. What the pod says it is decides, once
+ * it is read, whether it is really shown or played.
+ */
+export function attachmentKind(href: string): AttachmentKind {
+  if (VOICE.test(attachmentLabel(href))) return "voice";
+  if (isImageAttachment(href)) return "picture";
+  const { pathname } = new URL(href);
+  if (/\.(?:aac|flac|m4a|mp3|og[ag]|opus|wav|weba)$/i.test(pathname)) return "audio";
+  return /\.(?:m4v|mov|mp4|ogv|webm)$/i.test(pathname) ? "video" : "file";
+}
+/** What to call a file in a line of text: a voice message needs no file name. */
+export function attachmentTitle(href: string): string {
+  return attachmentKind(href) === "voice" ? "Voice message" : attachmentLabel(href);
 }
 
 /** The attachment a line consists of, or undefined when it holds anything else. */

@@ -1,7 +1,9 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import "./drive-ui-dom";
+import { BackLayerProvider } from "@jeswr/suite-ui";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { openSharedLayer, watchLayers } from "../src/shell/lib/back-layer";
 import { AccountsContext } from "../src/shell/session/accounts-context";
 import { SuiteShell } from "../src/shell/suite-shell";
 import { act, click, h, mount } from "./drive-ui-dom";
@@ -30,12 +32,14 @@ vi.mock("../src/shell/sync/shell-sync-sheet", () => ({ ShellSyncSheet: () => nul
 vi.mock("../src/welcome/walkthrough", () => ({ WalkthroughDock: () => null }));
 vi.mock("@jeswr/suite-ui/sync", () => ({ OfflinePill: () => null }));
 
+/** Where the shell lets Back close what is open. */
+const BACK_SCREENS = "(max-width: 1023px), (pointer: coarse)";
 beforeEach(() => {
   localStorage.clear();
   route.pathname = "/mail/inbox";
   route.desktop = false;
   vi.spyOn(window, "matchMedia").mockImplementation((media) => ({
-    matches: media === "(min-width: 1024px)" && route.desktop,
+    matches: media === (route.desktop ? "(min-width: 1024px)" : BACK_SCREENS),
     media,
     addEventListener() {},
     removeEventListener() {},
@@ -69,7 +73,8 @@ function tree(
 
 it("closes the narrow drawer with Back, and stays on the page", async () => {
   window.history.pushState({ page: "inbox" }, "", "/mail/inbox");
-  const view = await mount(tree());
+  watchLayers();
+  const view = await mount(h(BackLayerProvider, { value: openSharedLayer }, tree()));
   await click(view.host.querySelector('[aria-label="Toggle sidebar"]') as HTMLElement);
   expect(document.querySelector('[role="dialog"]')).not.toBeNull();
   await vi.waitFor(() => expect(window.history.state).toHaveProperty("suiteLayer"));

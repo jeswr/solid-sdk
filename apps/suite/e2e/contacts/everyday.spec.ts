@@ -86,7 +86,7 @@ test("several contacts are labelled and deleted at once, and each can be undone"
 
 test("jumping to a letter scrolls to it and focuses its first contact", async ({ page }) => {
   await openContacts(page);
-  await page.getByRole("button", { name: "Jump to a letter", exact: true }).click();
+  await page.getByRole("button", { name: "A–Z: jump to a letter", exact: true }).click();
   await accessible(page);
   await page.getByRole("button", { name: "M", exact: true }).click();
   await expect(contactRow(page, "Mira Quill")).toBeInViewport();

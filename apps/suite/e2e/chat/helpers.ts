@@ -4,7 +4,7 @@ import { expect, type Page } from "@playwright/test";
 import { seedDemoSession } from "../demo-session";
 
 /** A fresh demo pod, the demo account remembered, Chat open and clipboard writes observable. */
-export async function resetChatDemo(page: Page) {
+export async function resetChatDemo(page: Page, { story = false } = {}) {
   await page.route("**/__chat-test-reset", (route) =>
     route.fulfill({
       contentType: "text/html",
@@ -23,9 +23,13 @@ export async function resetChatDemo(page: Page) {
     });
   });
   await page.unroute("**/__chat-test-reset");
-  await seedDemoSession(page);
+  await seedDemoSession(page, { story });
   await page.goto("/chat");
-  await expect(page.getByRole("heading", { name: "Chat", level: 1, exact: true })).toBeVisible();
+  // With conversations there, a wide screen opens the latest one; the story takes a while to write.
+  const ready = story
+    ? page.locator(".chat-room-link").first()
+    : page.getByRole("heading", { name: "Chat", level: 1, exact: true });
+  await expect(ready).toBeVisible({ timeout: 20_000 });
   // Observe clipboard writes without requiring a platform clipboard in CI.
   await page.addInitScript(() => {
     Object.defineProperty(navigator, "clipboard", {
@@ -50,9 +54,30 @@ export async function createRoom(page: Page, name = "Book club") {
 export async function send(page: Page, text: string) {
   const composer = page.getByRole("textbox", { name: "Message", exact: true });
   await composer.fill(text);
-  await composer.press("Enter");
-  const article = page.getByRole("article").filter({ hasText: text });
+  // On a phone Enter starts a new line, as in any messenger.
+  await page.locator(".chat-room").getByRole("button", { name: "Send message" }).click();
+  const article = page
+    .getByRole("article")
+    .filter({ has: page.locator(".chat-message-text", { hasText: text }) });
   await expect(article).toBeVisible();
   await expect(article.getByText("Sending…", { exact: true })).toBeHidden();
   return article;
+}
+
+/** Below this width a conversation takes the whole screen, with its own way back to the list. */
+export const onPhone = (page: Page) => (page.viewportSize()?.width ?? 1280) < 768;
+/** Opens the details: on a phone by the conversation's name, elsewhere by the frame's button. */
+export const detailsToggle = (page: Page) =>
+  onPhone(page)
+    ? page.locator(".chat-room-header").getByRole("heading", { level: 1 }).getByRole("button")
+    : page.getByRole("button", { name: "Toggle details pane", exact: true });
+export const toggleDetails = (page: Page) => detailsToggle(page).click();
+/** How many are in the room: pictures in a list, or on a phone a line under the name. */
+export const memberCount = (page: Page, count: string) =>
+  onPhone(page)
+    ? page.locator(".chat-room-heading").getByText(count, { exact: true })
+    : page.getByRole("list", { name: count, exact: true });
+export async function backToList(page: Page) {
+  await page.getByRole("link", { name: "Back to conversations", exact: true }).click();
+  await expect(page.getByRole("link", { name: "New conversation", exact: true })).toBeVisible();
 }

@@ -14,14 +14,14 @@ import {
   removeTimer,
 } from "../lib/kitchen";
 import { useDevice } from "../state/device";
-import { useRecipes } from "../state/recipes-context";
+import { useRecipeReader } from "../state/recipes-context";
 import { prepareSound, syncAlarms, watchAlarms } from "./alarm";
 
 const parse = (stored: unknown) => parseKitchen(stored);
 /** Cooking progress and timers: on this device, so that they survive a reload mid-recipe. */
 export function useKitchen(): [Kitchen, (change: (kitchen: Kitchen) => Kitchen) => void] {
-  const { session } = useRecipes();
-  return useDevice(session.webId, "kitchen", parse);
+  const { webId } = useRecipeReader();
+  return useDevice(webId, "kitchen", parse);
 }
 /** Keep the alarms in step with the timers. Once, at the top of the app. */
 export function useAlarms() {

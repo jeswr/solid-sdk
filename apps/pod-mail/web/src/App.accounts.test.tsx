@@ -16,12 +16,6 @@ const seams = vi.hoisted(() => ({
   discover: vi.fn(),
   inbox: vi.fn(),
   lifecycle: vi.fn(),
-  // The storages the sign-in core has verified for an account (auth/pod-auth.test.ts covers it).
-  storages: vi.fn(),
-}));
-vi.mock("./auth/pod-auth", async (original) => ({
-  ...(await original<typeof import("./auth/pod-auth")>()),
-  verifiedStorages: seams.storages,
 }));
 vi.mock("@jeswr/fetch-rdf", () => ({ fetchRdf: seams.profile }));
 vi.mock("./mailbox-discovery", async (original) => ({
@@ -54,14 +48,19 @@ const found = (root: string): DiscoveredMailbox => ({
   source: "type-index",
 });
 
-function mount(fake = fakePodAuth(), signedIn = identity) {
+function mount(fake = fakePodAuth(), signedIn = identity, claimed: string[] = []) {
   fake.auth.restore.mockResolvedValue(signedIn);
   render(
     <SessionProvider
       appName="Pod Mail"
       getPodAuth={() => Promise.resolve(fake.auth)}
       auth={fake.auth}
-      readProfile={async (webId) => ({ webId, name: "Mail user", storages: [], oidcIssuers: [] })}
+      readProfile={async (webId) => ({
+        webId,
+        name: "Mail user",
+        storages: claimed,
+        oidcIssuers: [],
+      })}
     >
       <ThemeProvider>
         <App />
@@ -75,9 +74,6 @@ beforeEach(() => {
   for (const seam of Object.values(seams)) seam.mockReset();
   seams.profile.mockResolvedValue({ dataset: [] });
   seams.discover.mockImplementation(async (_webId: string, root: string) => found(root));
-  seams.storages.mockImplementation(async (webId: string) =>
-    webId === BOB ? [BOB_ROOT] : [POD_ROOT],
-  );
 });
 afterEach(cleanup);
 
@@ -112,7 +108,6 @@ it("mounts a fresh inbox for the second account and never shows it the first one
     // Bob's verified storages, never Alice's.
     [BOB_ROOT],
   );
-  expect(seams.storages).toHaveBeenLastCalledWith(BOB);
 });
 
 it("drops the first account's discovery when it resolves after the switch", async () => {
@@ -163,10 +158,12 @@ it("reports a failed lookup in plain words, without the error's own text", async
 
 it("offers the session fetch for a Type Index on every storage verified for the account, and only those", async () => {
   const second = "https://second.example/alice/";
-  seams.storages.mockResolvedValue([POD_ROOT, second]);
-  const fake = mount();
+  // The public profile also claims a storage the core never verified: it is not passed on.
+  const fake = mount(fakePodAuth(), { ...identity, storages: [POD_ROOT, second] }, [
+    POD_ROOT,
+    "https://claimed.example/alice/",
+  ]);
   await screen.findByTestId("inbox");
-  expect(seams.storages).toHaveBeenCalledWith(WEB_ID);
   expect(seams.discover).toHaveBeenLastCalledWith(
     WEB_ID,
     POD_ROOT,
@@ -178,8 +175,8 @@ it("offers the session fetch for a Type Index on every storage verified for the 
 });
 
 it("offers the session fetch nowhere when the core verified no storage, the pod root included", async () => {
-  seams.storages.mockResolvedValue([]);
-  const fake = mount();
+  // The pod root is then only what the public profile claims.
+  const fake = mount(fakePodAuth(), { ...identity, storages: [] }, [POD_ROOT]);
   await screen.findByTestId("inbox");
   expect(seams.discover).toHaveBeenLastCalledWith(
     WEB_ID,

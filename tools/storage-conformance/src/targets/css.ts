@@ -1,9 +1,10 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -119,26 +120,28 @@ export async function seedCssAccount(base: string, transport: typeof fetch = fet
     password: { create: string };
     account: { pod: string; clientCredentials: string };
   };
-  await json(control.password.create, { email: `${name}@example.com`, password: randomUUID() });
+  const login = { email: `${name}@example.com`, password: randomUUID() };
+  await json(control.password.create, login);
   await json(control.account.pod, { name });
   const credentials = await json(control.account.clientCredentials, { name: "conformance", webId });
   assert(
     typeof credentials.id === "string" && typeof credentials.secret === "string",
     "Missing client credentials",
   );
-  return { root, webId, clientId: credentials.id, clientSecret: credentials.secret };
+  return { root, webId, clientId: credentials.id, clientSecret: credentials.secret, ...login };
 }
 
 /**
  * File-backed CSS in this process, a free loopback port and disposable data directory.
  * `config` selects the server's access-control configuration; the default is WAC. The ACP
  * variant (`@css:config/file-acp.json`) keeps CSS's own owner-only ACP defaults and has no
- * WAC root ACL to seed.
+ * WAC root ACL to seed. `rootAcr` is what the server's operator put in the access document of the
+ * folder above every pod (Turtle, relative to the server's root); by default there is none.
  */
 export function createCssTarget(
   name: string,
   config: string,
-  options: { acp?: boolean } = {},
+  options: { acp?: boolean; rootAcr?: string } = {},
 ): ConformanceTarget {
   return {
     name,
@@ -167,6 +170,7 @@ export function createCssTarget(
         return stopping;
       };
       try {
+        if (options.rootAcr) await writeFile(join(directory, ".acr"), options.rootAcr);
         const port = await freePort();
         const base = `http://localhost:${port}/`;
         moduleStatePromise ??= moduleState();

@@ -5,10 +5,22 @@
 import { htmlChipRefs, notifySavedChips, notifySavedHtml } from "@jeswr/suite-sdk/chips";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { usePodSessionState } from "@/lib/session/pod-session";
+import { mergeNotes } from "../lib/merge";
 import { NoteConflictError } from "../lib/model/errors";
-import type { NotesStore, StoredNote } from "../lib/model/store";
+import type { NoteChanges, NotesStore, StoredNote } from "../lib/model/store";
 import type { DraftRegistry } from "./draft-registry";
 import type { NoteDraft, PendingDrafts } from "./pending-drafts";
+
+/** Longest that somebody typing without a pause keeps their words from the others, in ms. */
+const TOGETHER_WAIT = 3000;
+
+/** Somebody else's change (or one from another device) that came in while the note was open. */
+export interface NoteArrival {
+  /** Counts up, so that each one is noticed. */
+  count: number;
+  /** Who made it, where the note says. */
+  by?: string | undefined;
+}
 
 /** The shared registry owns the writer; this hook only owns the visible draft and debounce. */
 export function useNoteDraft(
@@ -17,11 +29,29 @@ export function useNoteDraft(
   /** Told about each acknowledged save, and each note recovered from an older draft. */
   onSaved: (saved: StoredNote) => unknown,
   pending: PendingDrafts & Partial<Pick<DraftRegistry, "recover">>,
+  /** Makes a note of a draft another tab left behind; in this note's own store when absent. */
+  recoverAs?: (input: NoteChanges) => Promise<StoredNote>,
+  /** Other people have this note open or may: they don't wait for a pause in the typing. */
+  together = false,
 ) {
   const sessionState = usePodSessionState();
   const session = sessionState.status === "ready" ? sessionState.session : undefined;
   const baseline = useRef(pending.get(note.url)?.note ?? note);
   const superseded = useRef(new Set<string | null>());
+  const [arrival, setArrival] = useState<NoteArrival>({ count: 0 });
+  /** This person is choosing between two versions, so what comes is no surprise. */
+  const choosing = useRef(false);
+  const arrived = useCallback((saved: StoredNote, value: Pick<NoteDraft, "title" | "body">) => {
+    const { title, body } = current.current;
+    if (choosing.current || (value.title === title && value.body === body)) return;
+    // Within ten minutes a note keeps one entry of its history, so its writer is not always told.
+    const newest = saved.revisions[0];
+    const known = baseline.current.revisions.some((revision) => revision.id === newest?.id);
+    setArrival(({ count }) => ({
+      count: count + 1,
+      by: known ? undefined : newest?.attributedTo,
+    }));
+  }, []);
   const adopt = useCallback((saved: StoredNote) => {
     if (baseline.current.etag !== saved.etag) superseded.current.add(baseline.current.etag);
     baseline.current = saved;
@@ -33,6 +63,8 @@ export function useNoteDraft(
   const current = useRef(draft);
   const callback = useRef(onSaved);
   callback.current = onSaved;
+  const recovery = useRef(recoverAs);
+  recovery.current = recoverAs;
   const [status, setStatus] = useState<"saved" | "saving" | "failed" | "conflict" | "read-only">(
     pending.get(note.url)?.status ?? "saved",
   );
@@ -50,12 +82,13 @@ export function useNoteDraft(
         note.localGeneration < baseline.current.localGeneration)
     )
       return;
-    adopt(note);
     const value = { title: note.title, body: note.body, labels: note.labels };
+    arrived(note, value);
+    adopt(note);
     current.current = value;
     setDraft(value);
     setModified(note.modified ?? note.created);
-  }, [note, pending, adopt]);
+  }, [note, pending, adopt, arrived]);
   const save = useCallback<NotesStore["save"]>(
     async (note, changes: Parameters<NotesStore["save"]>[1] & Partial<NoteDraft>, etag) => {
       // The record of restored mentions belongs to the draft, not to the stored note.
@@ -66,10 +99,15 @@ export function useNoteDraft(
       // never deliver mention notifications for them from this user's session. A mention typed
       // after the restore, in the same unsaved draft, is new and is still delivered; a restore
       // whose old mentions are not on record delivers nothing.
+      // What was sent, not what came back: the save may have taken in another person's mentions.
       if (!input.preserveCurrent)
-        void notifySavedHtml(session, saved.url, note.body, saved.body, saved.title).catch(
-          () => {},
-        );
+        void notifySavedHtml(
+          session,
+          saved.url,
+          note.body,
+          input.body ?? note.body,
+          saved.title,
+        ).catch(() => {});
       else if (restoredMentions)
         void notifySavedChips(
           session,
@@ -94,6 +132,7 @@ export function useNoteDraft(
       if (url !== note.url) return;
       const entry = pending.get(url);
       if (saved) {
+        arrived(saved, entry?.draft ?? saved);
         adopt(saved);
         setModified(saved.modified);
         void callback.current(saved);
@@ -109,9 +148,9 @@ export function useNoteDraft(
     });
     setStatus(pending.get(note.url)?.status ?? "saved");
     if (!baseline.current.readOnly && pending.get(note.url)?.status !== "read-only")
-      void pending.recover?.(baseline.current, async (input) => {
-        const recovered = await store.create(input);
-        void callback.current(recovered);
+      void pending.recover?.(baseline.current, async (input = {}) => {
+        const recovered = await (recovery.current?.(input) ?? store.create(input));
+        if (!recovery.current) void callback.current(recovered);
         return recovered;
       });
     return () => {
@@ -120,12 +159,25 @@ export function useNoteDraft(
       // This writer stays alive after unmount and uses each acknowledged ETag in order.
       void flush().catch(() => {});
     };
-  }, [pending, flush, note.url, store, adopt]);
-  const change = (patch: Partial<NoteDraft>) => {
+  }, [pending, flush, note.url, store, adopt, arrived]);
+  /**
+   * `shown` is the text an editor held before this edit. When a save has just brought in someone
+   * else's words and the editor doesn't show them yet, they are kept beside the edit: sent as it
+   * is, the edit would say that they were deleted. Where both changed the same words, those being
+   * typed stay, and everything else of the other person's does too.
+   */
+  const change = (patch: Partial<NoteDraft>, shown?: string) => {
     if (note.readOnly || status === "read-only") return;
+    const latest = current.current;
+    const body =
+      patch.body !== undefined && shown !== undefined && shown !== latest.body
+        ? mergeNotes({ ...latest, body: shown }, { ...latest, body: patch.body }, latest, true)
+            ?.body
+        : undefined;
     const next = {
-      ...current.current,
+      ...latest,
       ...patch,
+      ...(body === undefined ? {} : { body }),
       labels: [...(patch.labels ?? current.current.labels)],
     };
     // A restore records who the restored version already mentions; later edits keep the record.
@@ -134,13 +186,26 @@ export function useNoteDraft(
     pending.change(baseline.current, next, save);
   };
   // A failed write waits for Retry or reconnect; edits restart the debounce.
+  const waitingSince = useRef<number>(undefined);
   // biome-ignore lint/correctness/useExhaustiveDependencies: every draft edit restarts the debounce
   useEffect(() => {
-    if (note.readOnly || status !== "saving") return;
-    const timer = setTimeout(() => void flush().catch(() => {}), 800);
+    if (note.readOnly || status !== "saving") {
+      waitingSince.current = undefined;
+      return;
+    }
+    waitingSince.current ??= Date.now();
+    const left = together ? waitingSince.current + TOGETHER_WAIT - Date.now() : 800;
+    const timer = setTimeout(
+      () => {
+        waitingSince.current = undefined;
+        void flush().catch(() => {});
+      },
+      Math.max(0, Math.min(800, left)),
+    );
     return () => clearTimeout(timer);
-  }, [draft, status, flush, note.readOnly]);
+  }, [draft, status, flush, note.readOnly, together]);
   const resolve = async (keepMine: boolean) => {
+    choosing.current = true;
     try {
       const latest = await store.read(baseline.current.url);
       if (!latest) throw new Error("Missing note");
@@ -153,6 +218,8 @@ export function useNoteDraft(
           ? "conflict"
           : "failed",
       );
+    } finally {
+      choosing.current = false;
     }
   };
   // Non-draft actions run after flush while the editor is locked. Adopt their
@@ -169,6 +236,7 @@ export function useNoteDraft(
     accept,
     status,
     modified,
+    arrival,
     viewOnly: note.readOnly || status === "read-only",
   };
 }

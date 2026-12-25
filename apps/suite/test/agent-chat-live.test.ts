@@ -12,9 +12,12 @@ import {
   shownProposalDigest,
   type Transmission,
 } from "@jeswr/agent-model";
+import { serialize } from "@jeswr/rdf-serialize";
+import { Store } from "n3";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { type AgentClient, createAgentClient } from "../src/apps/agent/lib/client";
 import { AgentWorkspaceProvider } from "../src/apps/agent/lib/hooks";
+import { AGENT, metadataNode } from "../src/apps/agent/lib/paths";
 import { loadedRecords, readProposals, readTurns } from "../src/apps/agent/lib/readers";
 import { demoApprovalKey } from "../src/apps/agent/lib/seed";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
@@ -36,6 +39,7 @@ vi.mock("../src/apps/agent/components/approval-key-setup-sheet", () => ({
 vi.mock("../src/apps/agent/lib/conversation", async (original) => ({
   ...(await original<typeof import("../src/apps/agent/lib/conversation")>()),
   replyPollDelay: () => 30,
+  progressPollDelay: () => 30,
 }));
 const signing = vi.hoisted(() => ({ terms: undefined as string | undefined }));
 vi.mock("../src/apps/agent/lib/sign", async (original) => ({
@@ -275,6 +279,44 @@ it.each([
   await until(() => f.state()?.startsWith("Approved."));
   await f.outcome(proposal, status);
   await until(() => f.state() === words);
+  await f.view.unmount();
+});
+
+it("shows an answer while it is being written, and stops asking once it is there", async () => {
+  const f = await fixture();
+  await f.type("How is my week?");
+  await f.press("Send message");
+  await until(async () => (await f.turns()).at(-1)?.role === "owner");
+  const answering = (await f.turns()).at(-1)?.id as string;
+  const { progress } = f.agent.paths;
+  const say = async (step: string, text?: string) => {
+    const store = new Store();
+    const node = metadataNode(store, progress);
+    node.setIri(`${AGENT}answering`, answering);
+    node.setText(`${AGENT}step`, step);
+    node.setText(`${AGENT}partialReply`, text);
+    const body = await serialize([...store], { format: "text/turtle" });
+    const now = await f.agent.graph(progress).catch(() => undefined);
+    if (now?.etag) await f.agent.replace(progress, body, now.etag);
+    else await f.agent.create(progress, body);
+  };
+  const shown = () => f.view.host.querySelector("[data-writing] .agent-chat-text")?.textContent;
+  const status = () => f.view.host.querySelector(".agent-typing")?.getAttribute("aria-label");
+  await until(() => status() === "Your agent is thinking");
+  await say("looking");
+  await until(() => status() === "Looking through your pod");
+  await say("writing", "You have two");
+  await until(() => shown() === "You have two");
+  await say("writing", "You have two meetings");
+  await until(() => shown() === "You have two meetings");
+  await f.draft("agenda");
+  await until(() => f.card());
+  expect(shown()).toBeUndefined();
+  expect(status()).toBeUndefined();
+  await quiet(f.requests);
+  f.requests.length = 0;
+  await wait(300);
+  expect(f.requests.filter(({ url }) => url === progress)).toEqual([]);
   await f.view.unmount();
 });
 

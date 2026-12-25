@@ -7,7 +7,7 @@ import Link from "next/link";
 import { AppHeading } from "@/shell/app-frame";
 import type { DomainItem } from "../lib/model/discovery";
 import { isSettingsFile, sortItems } from "../lib/model/discovery";
-import { PROFILE_PUBLIC } from "../lib/permissions/view";
+import { PROFILE_PUBLIC } from "../lib/permissions/profile-place";
 import {
   asOfTime,
   firstName,

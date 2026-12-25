@@ -115,7 +115,7 @@ it.each([
   mocks.scan.mockReturnValueOnce(first.promise);
   await mount(h(NotesSidebar));
   await open();
-  expect(text()).toContain("Checking all notes and images…");
+  expect(text()).toContain("Checking every note and document in your pod…");
   expect(button("Scan again").disabled).toBe(true);
   await click(button("Close"));
   await closed();
@@ -234,11 +234,11 @@ it("reports images kept because the storage gives them no version tag", async ()
   );
 });
 
-it("says why images added in the last day were kept, and surfaces the cause of a blocked scan", async () => {
+it("says why images added in the last month were kept, and surfaces the cause of a blocked scan", async () => {
   mocks.scan.mockResolvedValueOnce({ ...plan, recent: 2 });
   await mount(h(NotesSidebar));
   await open();
-  expect(text()).toContain("2 images added or changed in the last day were kept.");
+  expect(text()).toContain("2 images added or changed in the last 30 days were kept.");
   const { ImageCleanupBlockedError } = await import("../src/apps/notes/lib/image-cleanup");
   mocks.scan.mockRejectedValueOnce(
     new ImageCleanupBlockedError("A note could not be read. Check or remove notes/stray.txt."),

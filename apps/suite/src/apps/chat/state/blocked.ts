@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AddressSet, addressKey } from "@/lib/chat-blocked";
 import { PrivateContainerError } from "@/lib/private-container";
 import type { ChatClient } from "../lib/client";
 import type { BlockedPerson } from "../lib/model";
@@ -116,7 +117,12 @@ export function useBlockedPeople(client: ChatClient, local: ChatLocalState): Blo
     };
   }, [client, local, storageUrl, update]);
   const set = useCallback(
-    (webId: string, blocked: boolean) => {
+    (address: string, blocked: boolean) => {
+      // The list may spell the address another way than what names the person here.
+      const webId = blocked
+        ? address
+        : (shown(latest.current).find((person) => addressKey(person.webId) === addressKey(address))
+            ?.webId ?? address);
       writes.current++;
       const change = { webId, blocked, at: new Date().toISOString() };
       const settled = () => latest.current.changes.filter((other) => other !== change);
@@ -172,7 +178,7 @@ export function useBlockedPeople(client: ChatClient, local: ChatLocalState): Blo
   );
   const people = useMemo(() => shown(current), [current]);
   const key = JSON.stringify(people.map(({ webId }) => webId));
-  const ids = useMemo(() => new Set(JSON.parse(key) as string[]), [key]);
+  const ids = useMemo(() => new AddressSet(JSON.parse(key) as string[]), [key]);
   // One still on its way isn't "on this device only" yet.
   const here = useMemo(() => {
     const moving = new Set(current.changes.map(({ webId }) => webId));

@@ -42,7 +42,8 @@ metadata. The full chat UI is a deliberate follow-up (see below).
   that already existed is verified, never rewritten: if anyone else holds any mode on it, or the
   check cannot decide, the store throws `NotOwnerOnlyError` and writes nothing. A passed check is
   trusted for `OWNER_ONLY_TTL_MS` (one minute) and then read again.
-  Rooms are registered in the private Type Index only.
+  Rooms are registered in the private Type Index only, and only once `@jeswr/pod-access` shows that
+  index to be the owner's alone; otherwise `TypeIndexNotPrivateError` is thrown and no room is made.
 - **Federation metadata** (`clientid.jsonld`). The Client Identifier Document publishes the
   `fedapp:` block — `fedapp:App` over the `social` sector, `fedapp:produces` `pc:ChatRoom` +
   `as:Note`, `fedapp:consumes` those plus `wf:Task` (actionable messages) — so a federation registry

@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
-/** Money, Wallet, Photos, Media, Music, and anything else that says what it is called. */
+/** Money, Wallet, Photos, Media, and anything else that says what it is called. */
 import type { PodItem } from "@jeswr/pod-ask";
 import { parseMediaLog } from "@jeswr/solid-media-log";
 import {
@@ -19,6 +19,7 @@ import { currentBalanceOf } from "@/apps/money/lib/data/accounts";
 import { portionsOf } from "@/apps/money/lib/data/splits";
 import { readBudget } from "@/apps/money/lib/model/budget";
 import { encodeRef } from "@/lib/refs";
+import { isMusic } from "./music";
 import type { ItemReader } from "./plans";
 import {
   dayOf,
@@ -163,6 +164,7 @@ export function money(source: PodSource): PodItem[] {
               ...fact("type", "budget"),
               ...fact("budget", pounds(planned, amount.currency)),
               ...fact("left", pounds(left, amount.currency)),
+              ...fact("part of", labelOf(categories.get(categoryId)?.parent)),
             ],
             modified,
           }),
@@ -294,34 +296,33 @@ class Named extends TermWrapper {
       `${NS.RDFS}comment`,
     );
   }
-  get artist() {
-    return this.#text(`${NS.SCHEMA}byArtist`, "http://schema.org/byArtist");
-  }
 }
-const OWN_PAGES = new Set(["health", "music", "forms", "publish", "whiteboard", "insights"]);
+const OWN_PAGES = new Set(["health", "forms", "publish", "whiteboard", "insights"]);
 /** A thing no app above knows: found by its name, and opened where its folder says. */
 export const named: ItemReader = ({ url, dataset, modified }, source) => {
   const path = source.path(url);
-  // The owner's profile, and the column descriptions that Sheets keeps beside each table.
-  if (url === documentOf(source.owner.webId) || /^sheets\//.test(path)) return [];
+  // The owner's profile, the column descriptions that Sheets keeps beside each table, and the foods
+  // of a meal.
+  if (
+    url === documentOf(source.owner.webId) ||
+    /^(?:sheets|health\/diary)\//.test(path) ||
+    isMusic(path)
+  )
+    return [];
   const folder = path.split("/", 1).join();
-  return [...typedSubjects(dataset)].flatMap(([subject, types]) => {
+  return [...typedSubjects(dataset)].flatMap(([subject]) => {
     const thing = new Named(subject, dataset, DataFactory);
     const { name } = thing;
-    const music =
-      [...types].some((type) => type === `${NS.SCHEMA}MusicRecording`) &&
-      /^(?:music|integrations)$/.test(folder);
     if (!name || !subject.startsWith(url)) return [];
-    const app = music ? "music" : OWN_PAGES.has(folder) ? folder : "drive";
+    const app = OWN_PAGES.has(folder) ? folder : "drive";
     return [
       item({
         url: subject,
-        kind: music ? "media" : "other",
+        kind: "other",
         app,
         href: app === "drive" ? driveHref(url) : `/${app}`,
         title: name,
         text: thing.description,
-        facts: [...fact("type", music ? "song" : ""), ...fact("by", thing.artist)],
         modified,
       }),
     ];

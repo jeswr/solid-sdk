@@ -3,7 +3,7 @@
 import { LoadingSkeleton } from "@jeswr/suite-ui";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect } from "react";
-import { calendarEntryHref, useDefaultView } from "../state/default-view";
+import { calendarEntryHref, useEntryView } from "../state/default-view";
 
 /**
  * `/calendar`: opens the default view chosen in Calendar settings, keeping a requested date.
@@ -12,7 +12,7 @@ import { calendarEntryHref, useDefaultView } from "../state/default-view";
 export function CalendarIndexRedirect() {
   const router = useRouter();
   const date = useSearchParams().get("d");
-  const [view] = useDefaultView();
+  const view = useEntryView();
   useEffect(() => {
     router.replace(calendarEntryHref(view, date));
   }, [router, date, view]);

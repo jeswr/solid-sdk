@@ -8,8 +8,8 @@ import { type ComponentProps, useEffect, useRef, useState } from "react";
 import { useRoutePathname } from "@/lib/route-params";
 import { readerLocale } from "../../lib/format/locale";
 import { filterDateRange, presetRange, rangeDays } from "../../lib/views/date-ranges";
-import { dateFromDayKey, localDayKey, shortDayLabel } from "../../lib/views/days";
-import { compareDue, taskDayKey } from "../../lib/views/today";
+import { addDays, dateFromDayKey, localDayKey, shortDayLabel } from "../../lib/views/days";
+import { compareDue, taskDayKey, todayGroups } from "../../lib/views/today";
 import { shiftWeek, weekStrip } from "../../lib/views/upcoming";
 import { useNow } from "../../state/clock";
 import { useTasksPreferences } from "../../state/preferences";
@@ -20,6 +20,7 @@ import { useDropTarget } from "../dnd/use-task-drag";
 import { CrossProjectView } from "./cross-project-view";
 import { DateRangeControl, useTaskDateRange } from "./date-range-control";
 import { GroupedTasks } from "./grouped-tasks";
+import { OverdueGroup } from "./overdue-group";
 import { ViewGroup } from "./view-group";
 
 /**
@@ -74,18 +75,33 @@ export function UpcomingView() {
   const { range, change, weekStart } = useTaskDateRange("upcoming", now);
   const start = dateFromDayKey(range.from);
   const views = useSearchedViews();
-  const strip = weekStrip(start, views, now).filter((day) => day.dayKey <= range.to);
   const rows = filterDateRange(views, range, "upcoming").sort(compareDue);
+  const todayKey = localDayKey(now);
+  const tomorrowKey = localDayKey(addDays(now, 1));
+  // Late tasks still need doing, so a plan that includes today starts with them.
+  const overdue =
+    range.from <= todayKey && range.to >= todayKey ? todayGroups(views, now).overdue : [];
+  // Each late task is listed once: in that group, not again under a day already past.
+  const listed = overdue.length
+    ? rows.filter((task) => (taskDayKey(task) as string) >= todayKey)
+    : rows;
+  const strip = weekStrip(start, listed, now).filter((day) => day.dayKey <= range.to);
   const days = rangeDays(range).map((dayKey) => ({
     dayKey,
-    label: shortDayLabel(dateFromDayKey(dayKey)),
-    tasks: rows.filter((task) => taskDayKey(task) === dayKey),
+    label: [
+      dayKey === todayKey ? "Today" : dayKey === tomorrowKey ? "Tomorrow" : undefined,
+      shortDayLabel(dateFromDayKey(dayKey)),
+    ]
+      .filter(Boolean)
+      .join(" · "),
+    tasks: listed.filter((task) => taskDayKey(task) === dayKey),
   }));
   const shift = (direction: -1 | 1) =>
     change({
       from: localDayKey(shiftWeek(start, direction)),
       to: localDayKey(shiftWeek(dateFromDayKey(range.to), direction)),
     });
+  const heading = useRef<HTMLHeadingElement>(null);
   const root = useRef<HTMLDivElement>(null);
   const stripRoot = useRef<HTMLDivElement>(null);
   const project =
@@ -106,7 +122,8 @@ export function UpcomingView() {
   return (
     <CrossProjectView
       title="Upcoming"
-      rows={rows}
+      headingRef={heading}
+      rows={[...overdue, ...listed]}
       emptyTitle=""
       emptyIcon={<CalendarRange aria-hidden="true" />}
       toolbar={
@@ -165,7 +182,8 @@ export function UpcomingView() {
         </nav>
       }
     >
-      <GroupedTasks rows={rows}>
+      <GroupedTasks rows={[...overdue, ...listed]}>
+        <OverdueGroup rows={overdue} heading={heading} />
         <div ref={root}>
           {days.map((day) => (
             <ViewGroup

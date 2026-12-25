@@ -16,14 +16,26 @@ const entrySchema = z.object({
   version: z.literal(1),
   id: z.string().regex(/^[A-Za-z0-9-]{8,64}$/),
   webId: z.string(),
+  /**
+   * The storage the note was written for: it is never sent to another one. Absent from notes that
+   * wait since before Notes kept it, which are sent nowhere until the person says so.
+   */
+  podRoot: z.string().optional(),
   input: noteDraftSchema.pick({ title: true, body: true, labels: true }),
   pinned: z.boolean(),
   colour: NoteColour,
   queuedAt: z.string(),
   error: z.string().optional(),
+  /** Pictures this device keeps for the note (`pictures.ts`); `src` once the pod has one. */
+  pictures: z
+    .array(z.object({ id: z.string(), alt: z.string(), src: z.string().optional() }))
+    .optional(),
+  /** How often its pictures got no answer although the pod gave one to something else. */
+  tries: z.number().optional(),
 });
 export type QueuedCapture = z.infer<typeof entrySchema>;
 export type CaptureInput = QueuedCapture["input"];
+export type QueuedPicture = NonNullable<QueuedCapture["pictures"]>[number];
 
 /** One key per capture, so tabs adding captures at once never overwrite each other. */
 const entryKey = (webId: string, id: string) => `${CAPTURE_QUEUE_PREFIX}${webId}\u0000${id}`;
@@ -86,7 +98,7 @@ export function removeQueuedCapture(storage: QueueStorage, entry: QueuedCapture)
 }
 
 /** Rewrite an entry that is still queued; one discarded meanwhile stays discarded. */
-function update(storage: QueueStorage, entry: QueuedCapture): void {
+export function updateQueuedCapture(storage: QueueStorage, entry: QueuedCapture): void {
   try {
     if (stillQueued(storage, entry))
       storage.setItem(entryKey(entry.webId, entry.id), JSON.stringify(entry));
@@ -103,12 +115,14 @@ function stillQueued(storage: QueueStorage, entry: QueuedCapture): boolean {
   }
 }
 
+/** After this many, a note whose pictures get no answer waits for the person. */
+export const PICTURE_TRIES = 5;
 const FAILED = "This note couldn't be added to your pod.";
 
 export interface DrainResult {
   created: number;
   failed: number;
-  /** True when the pod could not be reached; the remaining captures wait for the next try. */
+  /** True when something got no answer; what still waits is sent at the next try. */
   stopped: boolean;
 }
 
@@ -117,17 +131,26 @@ export interface DrainResult {
  * pod stops the drain and leaves every capture waiting, however long the outage lasts: it is not
  * the capture's fault, and `unreachable` must match only the fetch's own rejection, so one capture
  * cannot hold the others back. Any other failure marks that capture and continues with the next.
+ *
+ * A server that cuts off a picture it finds too large gives no answer either. When that happens to
+ * a capture with pictures to send and the pod does answer (`answers`), the next captures are sent
+ * all the same, and the capture is marked after {@link PICTURE_TRIES} such tries.
  */
 export async function drainCaptureQueue(options: {
   storage: QueueStorage;
   webId: string;
+  /** The storage `create` writes to. Only notes written for it are sent. */
+  podRoot: string;
   create: (entry: QueuedCapture) => Promise<unknown>;
   unreachable: (error: unknown) => boolean;
+  /** Asks the pod for something small. */
+  answers?: () => Promise<boolean>;
   /** Also retry captures that failed before; otherwise they wait for the person to ask. */
   retryFailed?: boolean;
 }): Promise<DrainResult> {
   const result: DrainResult = { created: 0, failed: 0, stopped: false };
   for (const entry of listQueuedCaptures(options.storage, options.webId)) {
+    if (entry.podRoot !== options.podRoot) continue;
     if (entry.error !== undefined && !options.retryFailed) continue;
     // Discarded (here or in another tab) after the list was read: never create it.
     if (!stillQueued(options.storage, entry)) continue;
@@ -137,12 +160,20 @@ export async function drainCaptureQueue(options: {
       result.created++;
     } catch (error) {
       if (options.unreachable(error)) {
-        // A retry the person asked for goes back to waiting.
-        if (entry.error !== undefined) update(options.storage, { ...entry, error: undefined });
-        result.stopped = true;
-        break;
+        const picture = entry.pictures?.some(({ src }) => src === undefined);
+        const blamed = !!picture && !!(await options.answers?.());
+        const tries = (entry.tries ?? 0) + (blamed ? 1 : 0);
+        if (!blamed || tries < PICTURE_TRIES) {
+          // A retry the person asked for goes back to waiting.
+          if (blamed || entry.error !== undefined)
+            updateQueuedCapture(options.storage, { ...entry, tries, error: undefined });
+          result.stopped = true;
+          if (blamed) continue;
+          break;
+        }
+        entry.tries = tries;
       }
-      update(options.storage, { ...entry, error: FAILED });
+      updateQueuedCapture(options.storage, { ...entry, error: FAILED });
       result.failed++;
     }
   }
@@ -151,10 +182,13 @@ export async function drainCaptureQueue(options: {
 
 /** A disabled card for the grid while the capture waits on this device. */
 export function queuedCaptureNote(entry: QueuedCapture, activeContainer: string): StoredNote {
+  const pictures = entry.pictures?.length ?? 0;
   return {
     url: `${activeContainer}${QUEUED_NOTE_PREFIX}${entry.id}.ttl`,
     title: entry.input.title,
-    body: entry.input.body,
+    body:
+      entry.input.body +
+      (pictures ? `<p>${pictures === 1 ? "1 picture" : `${pictures} pictures`}</p>` : ""),
     labels: [...entry.input.labels],
     created: entry.queuedAt,
     modified: entry.queuedAt,

@@ -41,7 +41,7 @@
 
 import { escapeIri, safeIri } from "@jeswr/rdf-serialize";
 import type { Quad } from "@rdfjs/types";
-import { constraintSatisfied, evaluate } from "./evaluate.js";
+import { constraintStatus, evaluate, type RuleSide } from "./evaluate.js";
 import { actionIri, inferDatatype, isIriValued } from "./policy.js";
 import type {
   ActiveDuty,
@@ -214,17 +214,20 @@ function pickSourceRule(
       rule.target === descriptor.target &&
       effectiveAssignee(rule, policy) === descriptor.assignee,
   );
+  const side: RuleSide = descriptor.type === "prohibition" ? "prohibition" : "permission";
   const satisfied = shapeMatches.find((rule) =>
-    (rule.constraints ?? []).every((c) => constraintSatisfied(c, request, now, options)),
+    (rule.constraints ?? []).every(
+      (c) => constraintStatus(c, request, now, options, side) === true,
+    ),
   );
   return satisfied ?? shapeMatches[0];
 }
 
 /**
  * The purpose IRI(s) the request asserts. `attributes.purpose` may be a single
- * string OR an array (the evaluator satisfies a `purpose` constraint — e.g.
- * `isAnyOf` — from a multi-valued request attribute), so ALL asserted string
- * purposes are recorded; non-string members (a stray number) are dropped.
+ * string OR an array (a `purpose` constraint is evaluated against every member), so
+ * ALL asserted string purposes are recorded; non-string members (a stray number) are
+ * dropped.
  */
 function requestPurposes(request: RequestContext): string[] {
   const p = request.attributes?.purpose;

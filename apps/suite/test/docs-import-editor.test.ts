@@ -70,13 +70,22 @@ describe("imports through the real editor schema", () => {
       result.json.content
         ?.filter((node) => node.type !== "paragraph" || node.content?.length)
         .map((node) => node.type),
-    ).toEqual(["heading", "bulletList", "table", "image", "paragraph"]);
+    ).toEqual([
+      "heading",
+      "bulletList",
+      "table",
+      "image",
+      "paragraph",
+      "horizontalRule",
+      "paragraph",
+      "orderedList",
+    ]);
     expect(result.json.content?.find((node) => node.type === "image")?.attrs).toMatchObject({
       src: "https://pod.test/docs/fixture/assets/pixel.png",
       alt: "Fixture image",
     });
     expect(result.skipped).toEqual([
-      { label: "Footnotes", count: 1 },
+      { label: "Footnotes moved to the end", count: 1, kept: true },
       { label: "Some formatting may differ from the original", count: 1 },
     ]);
     expect(upload).toHaveBeenCalledTimes(1);

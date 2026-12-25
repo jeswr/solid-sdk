@@ -3,6 +3,7 @@ import {
   addQuestion,
   type FieldDescriptor,
   type FormModel,
+  literal,
   newForm,
   newQuestion,
   type QuestionType,
@@ -13,6 +14,9 @@ const choices = (...values: string[]) => ({
   options: values.map((value) => ({ value, termType: "Literal" as const })),
 });
 const required = { minCount: 1 };
+const planets = {
+  options: [{ ...literal("Mercury"), right: true as const }, literal("Venus"), literal("Mars")],
+};
 
 /** Build a form from its questions. Ids are made here so that every copy asks its own questions. */
 export function buildForm(
@@ -46,23 +50,30 @@ export const templates: readonly FormTemplate[] = [
     about: "Who is coming, and what they need",
     build(shape) {
       const group = `${shape.split("#")[0]}#section-needs`;
-      return {
-        ...buildForm(
-          shape,
-          { label: "Event RSVP", description: "Let us know if you can make it." },
+      const form = buildForm(
+        shape,
+        { label: "Event RSVP", description: "Let us know if you can make it." },
+        [
+          ["choice", "Can you come?", { ...required, ...choices("Yes", "No", "Not sure yet") }],
+          ["text", "Your name", required],
+          ["integer", "How many of you?", { group, minInclusive: 1, maxInclusive: 20 }],
           [
-            ["text", "Your name", required],
-            ["choice", "Can you come?", { ...required, ...choices("Yes", "No", "Not sure yet") }],
-            ["integer", "How many of you?", { minInclusive: 1, maxInclusive: 20 }],
-            [
-              "choices",
-              "Anything you don't eat?",
-              { group, ...choices("Meat", "Fish", "Dairy", "Gluten", "Nuts") },
-            ],
-            ["multiline", "Anything else we should know?", { group }],
+            "choices",
+            "Anything you don't eat?",
+            { group, other: true, ...choices("Meat", "Fish", "Dairy", "Gluten", "Nuts") },
           ],
-        ),
-        groups: [{ iri: group, label: "Food and access", order: 0 }],
+          ["multiline", "Anything else we should know?", { group }],
+        ],
+      );
+      // Someone who can't come isn't asked what they eat.
+      const when = {
+        question: form.fields[0]?.path as string,
+        answers: ["Yes", "Not sure yet"],
+      };
+      return {
+        ...form,
+        thanks: "Thanks for letting us know!",
+        groups: [{ iri: group, label: "If you're coming", order: 0, when }],
       };
     },
   },
@@ -77,6 +88,20 @@ export const templates: readonly FormTemplate[] = [
         ["multiline", "What should we change?"],
         ["boolean", "Would you come again?"],
       ]),
+  },
+  {
+    id: "quiz",
+    name: "Quiz",
+    about: "Questions with right answers, marked for you",
+    build(shape) {
+      const form = buildForm(shape, { label: "Quiz", description: "How much do you know?" }, [
+        ["text", "Your name", required],
+        ["choice", "Which planet is closest to the sun?", planets],
+        ["boolean", "Sound travels faster than light.", { right: ["false"] }],
+        ["integer", "How many minutes are there in two hours?", { right: ["120"], marks: 2 }],
+      ]);
+      return { ...form, quiz: { shown: true } };
+    },
   },
   {
     id: "signup",

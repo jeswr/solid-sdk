@@ -81,7 +81,7 @@ export interface PodGuardOptions {
    * the handler a request whose URL differs from the PUBLIC URL the caller
    * minted its proof against (e.g. Next.js strips the app's `basePath`) — remap
    * it here. Defaults to the request URL as-is. The HOST portion is still
-   * governed by the verifier's own `trustForwardedHeaders` reconstruction.
+   * governed by the verifier's own `publicOrigin` / `trustForwardedHeaders`.
    */
   readonly publicRequestUrl?: (request: Request) => string;
 }
@@ -210,6 +210,7 @@ export function createPodRouteGuard(options: PodGuardOptions): PodRouteGuard {
       trustedIssuers: config.trustedOidcIssuers,
       allowInsecureLoopback: config.allowInsecureLoopback === true,
       trustForwardedHeaders: config.trustForwardedHeaders === true,
+      ...(config.publicOrigin !== undefined && { publicOrigin: config.publicOrigin }),
       ...(options.replayStore !== undefined && { replayStore: options.replayStore }),
     });
     return verifier;
@@ -230,9 +231,16 @@ export function createPodRouteGuard(options: PodGuardOptions): PodRouteGuard {
         "allowInsecureLoopback is set but a trusted issuer is not loopback (dev flag in a real deployment)",
       );
     }
+    let apiVerifier: DpopApiVerifier;
+    try {
+      apiVerifier = getVerifier();
+    } catch {
+      // Name the setting only: the answer is public, and the value may hold a password.
+      return notConfigured("publicOrigin must be an https origin without a path or credentials");
+    }
     return verifyApiRequest(
       { headers: request.headers, method: request.method, url: publicRequestUrl(request) },
-      { verifier: getVerifier(), rateLimiter },
+      { verifier: apiVerifier, rateLimiter },
     );
   }
 

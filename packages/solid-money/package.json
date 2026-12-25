@@ -1,6 +1,7 @@
 {
   "name": "@jeswr/solid-money",
   "version": "0.1.0",
+  "securityCritical": false,
   "description": "Generated finance RDF model with exact decimal amounts for Solid money applications",
   "type": "module",
   "license": "MIT",

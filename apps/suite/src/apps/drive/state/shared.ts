@@ -2,6 +2,7 @@
 "use client";
 import { latestSharedEntries } from "@jeswr/suite-sdk/shared";
 import { useCallback } from "react";
+import { nameAgreement } from "@/lib/other-pods/agreements";
 import { isAnnouncedLocation } from "@/lib/shared/announced";
 import { clearHiddenSharedForAccount } from "@/lib/shared/hidden";
 import type { DriveItem } from "../lib/client/client";
@@ -32,6 +33,7 @@ export function useRecordSharedOpen() {
     (item: DriveItem) => {
       if (isOwnStorage(item.url, session.storageUrl)) return;
       clearHiddenSharedForAccount(session.webId, item.url);
+      nameAgreement(session, item.url, item.name);
       const entry = {
         url: item.url,
         name: item.name,
@@ -48,6 +50,6 @@ export function useRecordSharedOpen() {
         openedShared: latestShared([...current.openedShared, entry]),
       }));
     },
-    [session.storageUrl, session.webId, updatePrefs],
+    [session, updatePrefs],
   );
 }

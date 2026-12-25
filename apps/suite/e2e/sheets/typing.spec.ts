@@ -129,6 +129,8 @@ test("Escape still cancels, and a half-typed formula stays as it was typed", asy
 test("a suggested function can be clicked while typing a formula", async ({ page }) => {
   await typed(page, "=SU");
   await page.getByText("SUM", { exact: true }).first().click();
+  // The function is in, and the caret inside its bracket, once the help for it shows.
+  await expect(page.getByText("SUM(", { exact: false }).last()).toBeVisible();
   await page.keyboard.type("1,2)");
   await page.keyboard.press("Enter");
   await expect.poll(() => csv(page)).toBe("3");

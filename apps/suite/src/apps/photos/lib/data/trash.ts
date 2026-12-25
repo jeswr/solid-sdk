@@ -11,7 +11,7 @@ import {
   restorePhoto as restore,
   trashPhoto as trash,
 } from "../model";
-import { children, collect, type Failure, requireEtag, statusOf } from "./shared";
+import { children, collect, type Failure, requireEtag, statusOf, WRITES_AT_ONCE } from "./shared";
 
 async function readTrash(io: PhotoStorage, url: string) {
   const { dataset, etag } = await io.read(url);
@@ -102,14 +102,24 @@ export function resumeTrash(io: PhotoStorage, url: string) {
  * Deletes these trash records and their photos for good, and nothing else that is in the trash.
  * One that is no longer there was restored or deleted meanwhile, and is left out of both lists.
  */
-export async function purgePhotos(io: PhotoStorage, urls: readonly string[]) {
+export async function purgePhotos(
+  io: PhotoStorage,
+  urls: readonly string[],
+  progress: () => void = () => {},
+) {
   const purged: string[] = [];
   const failures: Failure[] = [];
-  for (const url of urls) {
-    const outcome = await purgePhoto(io, url);
-    if (outcome.ok) purged.push(url);
-    else if (statusOf(outcome.error) !== 404 && statusOf(outcome.error) !== 410)
-      failures.push({ url, error: outcome.error });
-  }
+  await collect(
+    urls,
+    async (url) => {
+      const outcome = await purgePhoto(io, url);
+      if (outcome.ok) purged.push(url);
+      else if (statusOf(outcome.error) !== 404 && statusOf(outcome.error) !== 410)
+        failures.push({ url, error: outcome.error });
+      progress();
+      return [];
+    },
+    WRITES_AT_ONCE,
+  );
   return { purged, failures };
 }

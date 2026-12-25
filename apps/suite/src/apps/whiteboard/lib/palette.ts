@@ -4,6 +4,7 @@ import {
   SCENE_BACKGROUNDS,
   SCENE_BLACK,
   SCENE_FILLS,
+  SCENE_HIGHLIGHTS,
   SCENE_NOTE_FILL,
   SCENE_PALETTE,
 } from "@jeswr/excalidraw-scene";
@@ -12,6 +13,7 @@ import {
 export const INK = SCENE_PALETTE[0].hex;
 export const STROKES = SCENE_PALETTE;
 export const FILLS = SCENE_FILLS;
+export const HIGHLIGHTS = SCENE_HIGHLIGHTS;
 export const NOTE_FILL = SCENE_NOTE_FILL;
 export const BLACK = SCENE_BLACK;
 export const BACKGROUNDS = SCENE_BACKGROUNDS;

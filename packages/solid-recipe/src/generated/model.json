@@ -51,10 +51,70 @@
           }
         },
         {
+          "name": "fridayAlso",
+          "predicate": "https://jeswr.org/ns/recipe#fridayAlso",
+          "kind": "iri",
+          "collection": "set",
+          "guards": {
+            "iriScheme": "http-https",
+            "iriPattern": "http-https"
+          }
+        },
+        {
+          "name": "fridayBreakfast",
+          "predicate": "https://jeswr.org/ns/recipe#fridayBreakfast",
+          "kind": "iri",
+          "collection": "set",
+          "guards": {
+            "iriScheme": "http-https",
+            "iriPattern": "http-https"
+          }
+        },
+        {
+          "name": "fridayLunch",
+          "predicate": "https://jeswr.org/ns/recipe#fridayLunch",
+          "kind": "iri",
+          "collection": "set",
+          "guards": {
+            "iriScheme": "http-https",
+            "iriPattern": "http-https"
+          }
+        },
+        {
           "name": "monday",
           "predicate": "https://jeswr.org/ns/recipe#monday",
           "kind": "iri",
           "maxCount": 1,
+          "guards": {
+            "iriScheme": "http-https",
+            "iriPattern": "http-https"
+          }
+        },
+        {
+          "name": "mondayAlso",
+          "predicate": "https://jeswr.org/ns/recipe#mondayAlso",
+          "kind": "iri",
+          "collection": "set",
+          "guards": {
+            "iriScheme": "http-https",
+            "iriPattern": "http-https"
+          }
+        },
+        {
+          "name": "mondayBreakfast",
+          "predicate": "https://jeswr.org/ns/recipe#mondayBreakfast",
+          "kind": "iri",
+          "collection": "set",
+          "guards": {
+            "iriScheme": "http-https",
+            "iriPattern": "http-https"
+          }
+        },
+        {
+          "name": "mondayLunch",
+          "predicate": "https://jeswr.org/ns/recipe#mondayLunch",
+          "kind": "iri",
+          "collection": "set",
           "guards": {
             "iriScheme": "http-https",
             "iriPattern": "http-https"
@@ -71,10 +131,70 @@
           }
         },
         {
+          "name": "saturdayAlso",
+          "predicate": "https://jeswr.org/ns/recipe#saturdayAlso",
+          "kind": "iri",
+          "collection": "set",
+          "guards": {
+            "iriScheme": "http-https",
+            "iriPattern": "http-https"
+          }
+        },
+        {
+          "name": "saturdayBreakfast",
+          "predicate": "https://jeswr.org/ns/recipe#saturdayBreakfast",
+          "kind": "iri",
+          "collection": "set",
+          "guards": {
+            "iriScheme": "http-https",
+            "iriPattern": "http-https"
+          }
+        },
+        {
+          "name": "saturdayLunch",
+          "predicate": "https://jeswr.org/ns/recipe#saturdayLunch",
+          "kind": "iri",
+          "collection": "set",
+          "guards": {
+            "iriScheme": "http-https",
+            "iriPattern": "http-https"
+          }
+        },
+        {
           "name": "sunday",
           "predicate": "https://jeswr.org/ns/recipe#sunday",
           "kind": "iri",
           "maxCount": 1,
+          "guards": {
+            "iriScheme": "http-https",
+            "iriPattern": "http-https"
+          }
+        },
+        {
+          "name": "sundayAlso",
+          "predicate": "https://jeswr.org/ns/recipe#sundayAlso",
+          "kind": "iri",
+          "collection": "set",
+          "guards": {
+            "iriScheme": "http-https",
+            "iriPattern": "http-https"
+          }
+        },
+        {
+          "name": "sundayBreakfast",
+          "predicate": "https://jeswr.org/ns/recipe#sundayBreakfast",
+          "kind": "iri",
+          "collection": "set",
+          "guards": {
+            "iriScheme": "http-https",
+            "iriPattern": "http-https"
+          }
+        },
+        {
+          "name": "sundayLunch",
+          "predicate": "https://jeswr.org/ns/recipe#sundayLunch",
+          "kind": "iri",
+          "collection": "set",
           "guards": {
             "iriScheme": "http-https",
             "iriPattern": "http-https"
@@ -91,10 +211,70 @@
           }
         },
         {
+          "name": "thursdayAlso",
+          "predicate": "https://jeswr.org/ns/recipe#thursdayAlso",
+          "kind": "iri",
+          "collection": "set",
+          "guards": {
+            "iriScheme": "http-https",
+            "iriPattern": "http-https"
+          }
+        },
+        {
+          "name": "thursdayBreakfast",
+          "predicate": "https://jeswr.org/ns/recipe#thursdayBreakfast",
+          "kind": "iri",
+          "collection": "set",
+          "guards": {
+            "iriScheme": "http-https",
+            "iriPattern": "http-https"
+          }
+        },
+        {
+          "name": "thursdayLunch",
+          "predicate": "https://jeswr.org/ns/recipe#thursdayLunch",
+          "kind": "iri",
+          "collection": "set",
+          "guards": {
+            "iriScheme": "http-https",
+            "iriPattern": "http-https"
+          }
+        },
+        {
           "name": "tuesday",
           "predicate": "https://jeswr.org/ns/recipe#tuesday",
           "kind": "iri",
           "maxCount": 1,
+          "guards": {
+            "iriScheme": "http-https",
+            "iriPattern": "http-https"
+          }
+        },
+        {
+          "name": "tuesdayAlso",
+          "predicate": "https://jeswr.org/ns/recipe#tuesdayAlso",
+          "kind": "iri",
+          "collection": "set",
+          "guards": {
+            "iriScheme": "http-https",
+            "iriPattern": "http-https"
+          }
+        },
+        {
+          "name": "tuesdayBreakfast",
+          "predicate": "https://jeswr.org/ns/recipe#tuesdayBreakfast",
+          "kind": "iri",
+          "collection": "set",
+          "guards": {
+            "iriScheme": "http-https",
+            "iriPattern": "http-https"
+          }
+        },
+        {
+          "name": "tuesdayLunch",
+          "predicate": "https://jeswr.org/ns/recipe#tuesdayLunch",
+          "kind": "iri",
+          "collection": "set",
           "guards": {
             "iriScheme": "http-https",
             "iriPattern": "http-https"
@@ -109,6 +289,79 @@
             "iriScheme": "http-https",
             "iriPattern": "http-https"
           }
+        },
+        {
+          "name": "wednesdayAlso",
+          "predicate": "https://jeswr.org/ns/recipe#wednesdayAlso",
+          "kind": "iri",
+          "collection": "set",
+          "guards": {
+            "iriScheme": "http-https",
+            "iriPattern": "http-https"
+          }
+        },
+        {
+          "name": "wednesdayBreakfast",
+          "predicate": "https://jeswr.org/ns/recipe#wednesdayBreakfast",
+          "kind": "iri",
+          "collection": "set",
+          "guards": {
+            "iriScheme": "http-https",
+            "iriPattern": "http-https"
+          }
+        },
+        {
+          "name": "wednesdayLunch",
+          "predicate": "https://jeswr.org/ns/recipe#wednesdayLunch",
+          "kind": "iri",
+          "collection": "set",
+          "guards": {
+            "iriScheme": "http-https",
+            "iriPattern": "http-https"
+          }
+        }
+      ]
+    },
+    {
+      "name": "ShoppingList",
+      "typeIris": [
+        "https://jeswr.org/ns/recipe#ShoppingList"
+      ],
+      "subject": {
+        "convention": "hash-it"
+      },
+      "fields": [
+        {
+          "name": "modified",
+          "predicate": "http://purl.org/dc/terms/modified",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#dateTime",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "gotItems",
+          "predicate": "https://jeswr.org/ns/recipe#gotItem",
+          "kind": "literal",
+          "collection": "set",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "guards": {}
+        },
+        {
+          "name": "mealAmounts",
+          "predicate": "https://jeswr.org/ns/recipe#mealAmount",
+          "kind": "literal",
+          "collection": "set",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "guards": {}
+        },
+        {
+          "name": "ownItems",
+          "predicate": "https://jeswr.org/ns/recipe#ownItem",
+          "kind": "literal",
+          "collection": "set",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "guards": {}
         }
       ]
     },
@@ -284,6 +537,14 @@
               "maxCount": 1,
               "default": false,
               "materializeDefault": true,
+              "guards": {}
+            },
+            {
+              "name": "note",
+              "predicate": "https://jeswr.org/ns/recipe#note",
+              "kind": "literal",
+              "datatype": "http://www.w3.org/2001/XMLSchema#string",
+              "maxCount": 1,
               "guards": {}
             },
             {

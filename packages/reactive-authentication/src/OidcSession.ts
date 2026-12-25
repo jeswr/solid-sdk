@@ -15,6 +15,7 @@ import { ReactiveAuthenticationError } from "./ReactiveAuthenticationError.js";
 import { SessionFence } from "./SessionFence.js";
 import { SessionSupersededError } from "./SessionSupersededError.js";
 import { clientAuthFor } from "./serverQuirks.js";
+import { assertTokenBound } from "./signInAnswer.js";
 import { supportsOfflineAccess } from "./supportsOfflineAccess.js";
 import { type HttpOptions, oauthOptions } from "./transport.js";
 import { parseWebId, webIdTrustsIssuer } from "./webId.js";
@@ -100,7 +101,7 @@ export interface OidcSessionOptions {
   readonly serverQuirks?: boolean;
 
   /**
-   * Bind tokens to a DPoP key (Solid-OIDC). Generic OAuth/OIDC sources turn this off: no DPoP proof is
+   * Bind tokens to a DPoP key (Solid-OIDC); a token response that is not bound to it is refused. Generic OAuth/OIDC sources turn this off: no DPoP proof is
    * sent to their authorization servers. (A non-extractable key is still generated for the record type.)
    * @defaultValue true
    */
@@ -117,6 +118,9 @@ export interface OidcSessionOptions {
 
   /** @see AuthorizationCodeGrantOptions.silentFirst */
   readonly silentFirst?: boolean;
+
+  /** @see AuthorizationCodeGrantOptions.fixedAuthorizationServer */
+  readonly fixedAuthorizationServer?: boolean;
 
   /** @see AuthorizationCodeGrantOptions.requireS256 */
   readonly requireS256?: boolean;
@@ -430,6 +434,7 @@ export class OidcSession {
       ...optional("silentFirst", silentOnly ? false : this.#options.silentFirst),
       ...optional("prompt", silentOnly ? "none" : this.#options.prompt),
       ...optional("requireS256", this.#options.requireS256),
+      ...optional("fixedAuthorizationServer", this.#options.fixedAuthorizationServer),
       ...optional("tokenParameters", this.#options.tokenParameters),
       ...optional("parameters", this.#options.authorizationParameters),
       ...optional("consentForOfflineAccess", this.#options.consentForOfflineAccess),
@@ -454,7 +459,8 @@ export class OidcSession {
     signal: AbortSignal,
   ): Promise<Fresh | undefined> {
     const { authorizationServer: as, client, dpopKey } = record;
-    const bound = this.#options.dpop === false ? {} : { DPoP: oauth.DPoP(client, dpopKey) };
+    const dpop = this.#options.dpop === false ? undefined : oauth.DPoP(client, dpopKey);
+    const bound = optional("DPoP", dpop);
     const additional =
       this.#options.tokenParameters === undefined
         ? {}
@@ -501,6 +507,9 @@ export class OidcSession {
         signal,
       );
     }
+
+    if (dpop !== undefined)
+      await assertTokenBound(as.issuer, processed, dpop, this.#options.serverQuirks ?? true);
 
     // Keep the refresh token when the server did not rotate it.
     return await this.#fresh(

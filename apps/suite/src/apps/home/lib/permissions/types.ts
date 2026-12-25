@@ -59,11 +59,11 @@ export interface PermissionLine {
 }
 /**
  * A document with its folder of edits, pictures and comments; `parts`, that folder without the
- * document; or a chat room.
+ * document; a chat room; a form with its answers; a website; an album with its photos; or a photo.
  */
 export interface PermissionItem {
-  kind: "document" | "parts" | "room";
-  /** The document's or the room's address. */
+  kind: "document" | "parts" | "room" | "form" | "site" | "album" | "photo";
+  /** The document's, the room's or the item's address. */
   url: string;
   name?: string;
   /** Follows the room's member list, so it is taken away in Chat. */

@@ -19,9 +19,10 @@ import type { ProjectGroups, Row } from "../lib/views/project-groups";
 import { expandedRows } from "../lib/views/tree";
 import { focusAddTask } from "../state/add-focus";
 import { deleteSection } from "../state/delete-with-undo";
-import { TaskListFocus, useTaskListFocus } from "../state/list-focus";
+import { TaskListFocus, useListFocusNow, useTaskListFocus } from "../state/list-focus";
 import { useNearRows } from "../state/near-rows";
 import { useTasksPreferences } from "../state/preferences";
+import { sameData } from "../state/task-data";
 import { useTasks } from "../state/tasks-context";
 import { AddTaskRow } from "./add-task-row";
 import { WipLimitDialog } from "./board/wip-limit-dialog";
@@ -210,31 +211,41 @@ export function TaskList(props: Parameters<typeof TaskListBody>[0]) {
   );
 }
 
-/** Completing further rows as the list scrolls must not draw the complete ones again. */
-const FullRow = memo(function FullRow({
-  row,
-  tree,
-  expanded,
-  hasChildren,
-  focus,
-  ...props
-}: Pick<TaskRowProps, "row" | "container" | "showProject" | "tabIndex"> & {
-  tree: ReturnType<typeof useCollapsedTasks> | undefined;
+type FullRowProps = Pick<
+  TaskRowProps,
+  "row" | "container" | "showProject" | "tabIndex" | "selected" | "selecting"
+> & {
+  /** Set where rows nest. */
+  setExpanded: ReturnType<typeof useCollapsedTasks>["setExpanded"] | undefined;
   expanded: boolean;
   hasChildren: boolean;
-  focus: ReturnType<typeof useTaskListFocus>;
-}) {
+};
+/** Rows and where they sit are worked out again at every change, mostly to the same result. */
+function sameRow(a: FullRowProps, b: FullRowProps) {
+  const { row: rowA, container: containerA, ...restA } = a;
+  const { row: rowB, container: containerB, ...restB } = b;
+  return sameData(rowA, rowB) && sameData(containerA, containerB) && sameData(restA, restB);
+}
+/** A change to one task must not draw every row of the list again. */
+const FullRow = memo(function FullRow({
+  row,
+  setExpanded,
+  expanded,
+  hasChildren,
+  ...props
+}: FullRowProps) {
+  const focus = useListFocusNow();
   const { url } = row.task;
   return (
     <TaskRow
       {...props}
       row={row}
-      tree={tree && { expanded, hasChildren, setExpanded: tree.setExpanded }}
-      onFocus={() => focus?.onFocus(url)}
-      onMove={(direction) => focus?.onMove(url, direction)}
+      tree={setExpanded && { expanded, hasChildren, setExpanded }}
+      onFocus={() => focus()?.onFocus(url)}
+      onMove={(direction) => focus()?.onMove(url, direction)}
     />
   );
-});
+}, sameRow);
 
 /** One table of rows, with nesting where `tree` is given. */
 function TaskTable({
@@ -254,6 +265,10 @@ function TaskTable({
   const nearRows = useNearRows();
   const shown = tree ? expandedRows(rows, tree.collapsed) : rows;
   const complete = nearRows.complete(shown.map((row) => row.task.url));
+  // Completing the focused row replaces it, so focus is handed to the one that takes its place.
+  const completed = complete.size;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Runs again when rows are completed.
+  useLayoutEffect(() => focus?.refresh(), [completed]);
   // A row is a parent when a deeper row of this table names it.
   const depths = new Map<string, number>();
   for (const { task, depth } of tree ? rows : [])
@@ -277,10 +292,11 @@ function TaskTable({
               container={container}
               showProject={showProject}
               tabIndex={tabIndex}
-              tree={tree}
+              selected={focus?.selection.has(url) ?? false}
+              selecting={Boolean(focus?.selection.size)}
+              setExpanded={tree?.setExpanded}
               expanded={tree ? !tree.collapsed.has(id) : false}
               hasChildren={(depths.get(id) ?? 0) > row.depth}
-              focus={focus}
             />
           ) : (
             <LightRow

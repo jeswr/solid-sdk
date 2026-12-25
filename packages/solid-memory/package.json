@@ -1,6 +1,7 @@
 {
   "name": "@jeswr/solid-memory",
   "version": "0.1.0",
+  "securityCritical": false,
   "description": "A typed RDF agent-memory model + Solid-pod store + client-side search \u2014 the user-owned, portable, cross-agent AI-memory aggregator core (mem:MemoryItem reusing schema.org / Dublin Core / PROV-O / ActivityStreams), so a memory written by one agent is readable + searchable by another.",
   "type": "module",
   "license": "MIT",

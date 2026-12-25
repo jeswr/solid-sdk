@@ -18,6 +18,8 @@ function removalCandidates(ids: readonly string[], removed: ReadonlySet<string>)
 export function useDriveListingFocus(
   ids: readonly string[],
   listing: RefObject<HTMLDivElement | null>,
+  /** What the listing is of. */
+  title: string,
 ) {
   const focused = useRef<(FocusRecovery & { element: HTMLElement; url: string }) | undefined>(
     undefined,
@@ -46,8 +48,26 @@ export function useDriveListingFocus(
     }
   });
 
+  // The listing itself has focus while a folder opens or once its last item is gone. It needs a
+  // name then, or a screen reader finds nothing to say or reads out every row. The rows are in a
+  // grid with the same name, so once focus is on one the listing says nothing.
+  const nameListing = (alone: boolean) => {
+    if (alone) {
+      listing.current?.setAttribute("role", "group");
+      listing.current?.setAttribute("aria-label", title);
+    } else {
+      listing.current?.removeAttribute("role");
+      listing.current?.removeAttribute("aria-label");
+    }
+  };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another folder opened in the same place
+  useLayoutEffect(() => {
+    if (listing.current && listing.current === document.activeElement) nameListing(true);
+  }, [title]);
+
   const onFocusCapture = (event: FocusEvent<HTMLElement>, selectedUrl?: string) => {
     const element = event.target as HTMLElement;
+    nameListing(element === listing.current);
     const row = element.closest<HTMLElement>("[data-url], [data-drive-row]");
     const url = selectedUrl ?? row?.dataset.url ?? row?.dataset.driveRow;
     focused.current = url

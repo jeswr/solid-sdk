@@ -62,8 +62,32 @@ function escapeHtml(text: string): string {
       ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[value] as string,
   );
 }
-const allowed = new Set(["a", "h3", "dl", "dd", "dt", "p", "br"]);
-const attributes = new Set(["href", "add_date", "tags", "description", "notes", "archived"]);
+const allowed = new Set(["a", "h1", "h3", "dl", "dd", "dt", "p", "br"]);
+const attributes = new Set([
+  "href",
+  "add_date",
+  "time_added",
+  "tags",
+  "description",
+  "notes",
+  "archived",
+  "personal_toolbar_folder",
+  "unfiled_bookmarks_folder",
+]);
+/** Folders that a browser or Raindrop always has: they say where a link was, not what it is. */
+const ROOTS = new Set([
+  "bookmarks bar",
+  "bookmarks toolbar",
+  "bookmarks menu",
+  "other bookmarks",
+  "mobile bookmarks",
+  "synced bookmarks",
+  "favorites bar",
+  "favourites bar",
+  "other favorites",
+  "other favourites",
+  "unsorted",
+]);
 
 /** Tolerates missing closing tags, mixed case and quoted '>' characters. */
 function tokenize(html: string, decodeEntities: boolean): Token[] | undefined {
@@ -180,7 +204,7 @@ const MAX_IMPORT_BYTES = 10_000_000;
 const MAX_FIELD_BYTES = 16_384;
 const MAX_BOOKMARK_BYTES = 131_072;
 
-/** Folders become tags. Invalid dates are omitted; unsafe/missing URLs are skipped. */
+/** Folders become tags, except those every browser has. Invalid dates are omitted; unsafe/missing URLs are skipped. */
 export function parseNetscapeBookmarks(html: string): NetscapeImport {
   const tooLarge: NetscapeImport = { bookmarks: [], skipped: 0, error: "file-too-large" };
   const encode = new TextEncoder();
@@ -191,6 +215,8 @@ export function parseNetscapeBookmarks(html: string): NetscapeImport {
   const result: NetscapeImport = { bookmarks: [], skipped: 0 };
   const folders: (string | undefined)[] = [];
   let folder: string | undefined;
+  /** Pocket's export has no folders, but a heading over the links already read. */
+  let archive = false;
   let capture: { name: string; text: string; attrs: Record<string, string> } | undefined;
   let previous: BookmarkData | undefined;
   let previousBytes = 0;
@@ -199,10 +225,20 @@ export function parseNetscapeBookmarks(html: string): NetscapeImport {
     if (!capture) return true;
     const { name, text, attrs } = capture;
     capture = undefined;
+    if (name === "h1") {
+      archive = text.trim() === "Read Archive";
+      return true;
+    }
     if (name === "h3") {
       previous = undefined;
       folder = text.trim();
-      return bytes(folder) <= MAX_FIELD_BYTES;
+      if (
+        ROOTS.has(folder.toLowerCase()) ||
+        attrs.personal_toolbar_folder === "true" ||
+        attrs.unfiled_bookmarks_folder === "true"
+      )
+        folder = undefined;
+      return bytes(folder ?? "") <= MAX_FIELD_BYTES;
     }
     if (name === "dd") {
       if (previous && !previous.description) {
@@ -237,8 +273,8 @@ export function parseNetscapeBookmarks(html: string): NetscapeImport {
           .filter(Boolean),
       ]),
     ].sort();
-    const seconds =
-      attrs.add_date && /^\d+$/.test(attrs.add_date) ? Number(attrs.add_date) : Number.NaN;
+    const added = attrs.add_date ?? attrs.time_added ?? "";
+    const seconds = /^\d+$/.test(added) ? Number(added) : Number.NaN;
     const created = new Date(seconds * 1000);
     const title = text.trim() || new URL(url).host;
     previousBytes = 0;
@@ -256,7 +292,7 @@ export function parseNetscapeBookmarks(html: string): NetscapeImport {
       ...(Number.isNaN(created.getTime()) ? {} : { created }),
       ...(attrs.description ? { description: attrs.description } : {}),
       ...(attrs.notes ? { notes: attrs.notes } : {}),
-      archived: attrs.archived === "1",
+      archived: archive || attrs.archived === "1",
     };
     result.bookmarks.push(previous);
     return true;
@@ -266,10 +302,10 @@ export function parseNetscapeBookmarks(html: string): NetscapeImport {
       if (capture) capture.text += token.text;
       continue;
     }
-    if (["a", "h3", "dd", "dl", "dt"].includes(token.name) && !token.end && !finish())
+    if (["a", "h1", "h3", "dd", "dl", "dt"].includes(token.name) && !token.end && !finish())
       return tooLarge;
     if (token.end && token.name === capture?.name && !finish()) return tooLarge;
-    if (!token.end && ["a", "h3", "dd"].includes(token.name))
+    if (!token.end && ["a", "h1", "h3", "dd"].includes(token.name))
       capture = { name: token.name, text: "", attrs: token.attrs ?? {} };
     if (token.name === "br" && !token.end && capture) capture.text += "\n";
     if (token.name === "dl") {

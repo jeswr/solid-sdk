@@ -256,6 +256,7 @@ it("lists only the boards the header's search asks for, and offers to clear it",
         boardOf(emptyScene(), { id: "2", title: "Kitchen" }),
       ]}
       ready
+      keyOf={({ id }) => id}
       query={query}
       onSearch={onSearch}
       onNew={() => {}}

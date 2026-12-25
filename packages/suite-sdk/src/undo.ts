@@ -21,6 +21,12 @@ export interface UndoStack {
   undo(scope: string): Promise<UndoResult>;
   undoById(id: string): Promise<UndoResult>;
   redo(scope: string): Promise<UndoResult>;
+  /**
+   * What became of a change that was offered for undo while it was still being made: another
+   * label, or `undefined` when nothing was changed, which takes the entry back. False when the
+   * entry is no longer waiting to be undone.
+   */
+  amend(id: string, label: string | undefined): boolean;
   /** Pending undo entries, oldest first. canRedo describes the optional redo callback. */
   entries(scope?: string): ReadonlyArray<UndoItem>;
   /** True when undo(scope) has a live entry to run. */
@@ -190,6 +196,14 @@ export function createUndoStack({
     undo: (scope) => run("undo", (record) => record.entry.scope === scope),
     undoById: (id) => run("undo", (record) => record.id === id),
     redo: (scope) => run("redo", (record) => record.entry.scope === scope),
+    amend(id, label) {
+      const record = records.find((candidate) => candidate.id === id && candidate.phase === "undo");
+      if (!record) return false;
+      if (label === undefined) records = records.filter((candidate) => candidate !== record);
+      else record.entry = { ...record.entry, label };
+      publish();
+      return true;
+    },
     canUndo: (scope) => has("undo", scope),
     canRedo: (scope) => has("redo", scope),
     entries(scope) {

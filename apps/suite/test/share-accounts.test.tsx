@@ -26,6 +26,9 @@ import { ShareDialog, type ShareDialogProps } from "../src/shell/share";
 import { MemorySharingAdapter } from "../src/shell/share/memory-adapter";
 import { wacShareCapabilities } from "../src/shell/share/wac-adapter";
 
+// The dialog asks the open Notes which other notes show the same picture; there are none here.
+vi.mock("../src/apps/notes/state/notes-context", () => ({ useNotesContext: () => ({}) }));
+
 const OWNER = "https://pod.example/ash/profile/card#me";
 const SAGE = "https://people.example/sage/card#me";
 const url = "https://pod.example/ash/notes/plan";
@@ -110,7 +113,7 @@ it("shows the name on an entered account's profile, read without credentials", a
   expect(authenticated.mock.calls.map(([input]) => String(input))).not.toContainEqual(
     expect.stringContaining("people.example"),
   );
-  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  fireEvent.click(screen.getByRole("button", { name: "Share" }));
   await waitFor(async () => expect(await people()).toContain(SAGE));
 });
 
@@ -125,7 +128,7 @@ it("gives access only to who was entered when Add was pressed", async () => {
   const { people } = open(publicFetch);
   const picker = await screen.findByRole("combobox", { name: "Add people" });
   fireEvent.change(picker, { target: { value: SAGE } });
-  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  fireEvent.click(screen.getByRole("button", { name: "Share" }));
   expect(await screen.findByText("Checking the account…")).toBeTruthy();
   fireEvent.change(picker, { target: { value: bob } });
   answer.resolve(sage());
@@ -142,10 +145,10 @@ it("asks again when an address that wasn't found is typed once more", async () =
   fireEvent.change(await screen.findByRole("combobox", { name: "Add people" }), {
     target: { value: SAGE },
   });
-  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  fireEvent.click(screen.getByRole("button", { name: "Share" }));
   await act(async () => {});
   expect(await people()).toEqual([OWNER]);
-  fireEvent.click(screen.getByRole("button", { name: "Add anyway" }));
+  fireEvent.click(screen.getByRole("button", { name: "Share anyway" }));
   await waitFor(async () => expect(await people()).toContain(SAGE));
 });
 
@@ -157,12 +160,12 @@ it.each([
   const typo = "https://people.example/sage/card#mee";
   await enter(typo);
   // Pressed before the look-up settles: it waits, then stops at the warning.
-  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  fireEvent.click(screen.getByRole("button", { name: "Share" }));
   const warning = await screen.findByRole("alert");
   expect(warning.textContent).toContain("Couldn't find an account at:");
   expect(warning.textContent).toContain(typo);
   expect(await people()).toEqual([OWNER]);
-  fireEvent.click(screen.getByRole("button", { name: "Add anyway" }));
+  fireEvent.click(screen.getByRole("button", { name: "Share anyway" }));
   await waitFor(async () => expect(await people()).toContain(typo));
   expect(screen.queryByText("Couldn't find an account at:")).toBeNull();
 });
@@ -178,7 +181,7 @@ it("waits for the look-up, then gives access to an account that exists", async (
     ),
   );
   await enter(SAGE);
-  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  fireEvent.click(screen.getByRole("button", { name: "Share" }));
   expect(await screen.findByText("Checking the account…")).toBeTruthy();
   expect(await people()).toEqual([OWNER]);
   await act(async () => answer(sage()));
@@ -191,7 +194,7 @@ it("does not question an account chosen from contacts", async () => {
     { contacts: [{ webId: SAGE, displayName: "Sage" }] },
   );
   await enter(SAGE);
-  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  fireEvent.click(screen.getByRole("button", { name: "Share" }));
   await waitFor(async () => expect(await people()).toContain(SAGE));
 });
 
@@ -222,7 +225,12 @@ it("names a group that can open a note and lets the owner remove it", async () =
     fetch: pod.fetch,
     webId: DEMO_WEBID,
   } as unknown as PodSession;
-  const stored = { url: note, title: "Reading list", body: "<p>Books</p>" } as StoredNote;
+  const stored = {
+    url: note,
+    title: "Reading list",
+    body: "<p>Books</p>",
+    revisions: [],
+  } as unknown as StoredNote;
   const view = render(<ShareNote note={stored} session={session} onClose={vi.fn()} />);
   await screen.findByText("People with access");
   // Notes can't be shared with a group from here, so without one there is nothing to show.

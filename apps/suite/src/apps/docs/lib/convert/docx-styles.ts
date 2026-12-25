@@ -25,12 +25,38 @@ const ALIGNMENTS: Record<string, string> = {
   distribute: "justify",
 };
 
+/** Formatting a style can switch on, which mammoth reads only from the run itself. */
+const TOGGLES = ["b", "i", "u", "strike", "caps", "vertAlign"];
+/** Paragraph styles whose look the editor's own blocks already carry. */
+const BLOCK_STYLE =
+  /^(?:heading|title$|(?:intense )?quote$|code$|caption$|suite |horizontal rule$|list continuation|indented$|task )/i;
+/** Word's highlighter colours, other than the yellow that is the editor's own highlight. */
+const HIGHLIGHTS: Record<string, string> = {
+  green: "00ff00",
+  cyan: "00ffff",
+  magenta: "ff00ff",
+  blue: "0000ff",
+  red: "ff0000",
+  darkBlue: "000080",
+  darkCyan: "008080",
+  darkGreen: "008000",
+  darkMagenta: "800080",
+  darkRed: "800000",
+  darkYellow: "808000",
+  darkGray: "808080",
+  lightGray: "c0c0c0",
+  black: "000000",
+};
+
 /** Read native Word properties before Mammoth drops colour, shading and spacing. */
 export function docxStyles(document: Document, definitions: Document) {
   const styles = new Map<string, Element>();
+  const paragraphStyles = new Map<string, Element>();
   for (const style of definitions.getElementsByTagNameNS(WORD, "style")) {
     const id = value(style, "styleId");
     if (id && !styles.has(id)) styles.set(id, style);
+    if (id && value(style, "type") === "paragraph" && !paragraphStyles.has(id))
+      paragraphStyles.set(id, style);
   }
   const inherited = (
     id: string | null | undefined,
@@ -81,6 +107,8 @@ export function docxStyles(document: Document, definitions: Document) {
         }
         const fill = value(direct(props, "shd"), "fill");
         if (fill) set("background-color", colour(`#${fill}`));
+        const marker = HIGHLIGHTS[value(direct(props, "highlight")) ?? ""];
+        if (marker) set("background-color", colour(`#${marker}`));
       }
     }
     return [...result].map(([name, safe]) => `${name}: ${safe}`).join("; ");
@@ -92,9 +120,23 @@ export function docxStyles(document: Document, definitions: Document) {
       true,
     );
   };
+  /** The name a paragraph style is recognised by: its own, or the heading it builds on. */
+  const styleName = (id: string | null | undefined) => {
+    const own = direct(paragraphStyles.get(id ?? ""), "name");
+    if (BLOCK_STYLE.test(value(own) ?? "")) return own;
+    const seen = new Set<string>();
+    for (let next = id ?? null; next && !seen.has(next); ) {
+      seen.add(next);
+      const name = direct(paragraphStyles.get(next), "name");
+      if (/^heading \d$/i.test(value(name) ?? "")) return name;
+      next = value(direct(paragraphStyles.get(next), "basedOn")) ?? null;
+    }
+    return own;
+  };
   const runs = new Map<string, { styleId: string | null; css: string }>();
   const prefix = `SuiteRun${crypto.randomUUID()}`;
-  for (const run of document.getElementsByTagNameNS(WORD, "r")) {
+  // A snapshot: this loop edits both documents, and a live list is searched again after each edit.
+  for (const run of Array.from(document.getElementsByTagNameNS(WORD, "r"))) {
     let props = direct(run, "rPr");
     if (!props) {
       props = document.createElementNS(WORD, "w:rPr");
@@ -109,9 +151,21 @@ export function docxStyles(document: Document, definitions: Document) {
     // import style map recognises inline code by its style name, so match the name here.
     if (value(name) === "Inline Code" || value(direct(paragraphProps, "pStyle")) === "Code")
       continue;
+    const paragraphStyle = value(direct(paragraphProps, "pStyle"));
+    const looks = [
+      ...(BLOCK_STYLE.test(value(styleName(paragraphStyle)) ?? "")
+        ? []
+        : inherited(paragraphStyle, "rPr")),
+      ...(styleId === "Hyperlink" ? [] : inherited(styleId, "rPr")),
+    ];
+    for (const toggle of TOGGLES) {
+      const set = looks.map((look) => direct(look, toggle)).findLast(Boolean);
+      if (set && !direct(props, toggle)) props.append(document.importNode(set, true));
+    }
     // Paragraph styles (headings, titles) and the Hyperlink character style are carried by the
     // block type and link mark; only the run's own formatting and other character styles become text styles.
     const safe = css([...(styleId === "Hyperlink" ? [] : inherited(styleId, "rPr")), props], false);
+    if (HIGHLIGHTS[value(direct(props, "highlight")) ?? ""]) direct(props, "highlight")?.remove();
     if (!safe) continue;
     const id = `${prefix}${runs.size}`;
     runs.set(id, { styleId, css: safe });
@@ -127,5 +181,5 @@ export function docxStyles(document: Document, definitions: Document) {
     if (name) alias.append(name.cloneNode(true));
     definitions.documentElement.append(alias);
   }
-  return { paragraph, runs };
+  return { paragraph, runs, styleName };
 }

@@ -56,6 +56,7 @@ export function Handoff({
     addresses: [
       ["To addresses", message.to.join(", ")],
       ["Cc addresses", message.cc.join(", ")],
+      ["Bcc addresses", (message.bcc ?? []).join(", ")],
     ],
     subject: [["subject", message.subject]],
   };

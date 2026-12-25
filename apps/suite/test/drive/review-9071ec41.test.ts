@@ -180,6 +180,7 @@ describe("ZIP building (M1, L2, L3, L4)", () => {
     const built = buildZip(client, [{ url: `${ROOT}a.txt`, path: "a.txt" }], {
       signal: controller.signal,
     });
+    await vi.waitFor(() => expect(client.read).toHaveBeenCalled());
     controller.abort();
     await expect(built).rejects.toThrow();
   });

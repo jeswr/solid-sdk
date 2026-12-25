@@ -15,6 +15,7 @@ import { useEffect, useRef, useState } from "react";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { useOutboxSession } from "@/shell/sync/outbox-session";
 import {
+  IMAGE_GRACE_DAYS,
   ImageCleanupBlockedError,
   type NoteImageCleanupPlan,
   type NoteImageCleanupResult,
@@ -55,6 +56,7 @@ export function ImageCleanup({
   const [phase, setPhase] = useState<Phase>(
     online ? { kind: "scanning" } : { kind: "error", deleting: false },
   );
+  const [searched, setSearched] = useState(0);
   const request = useRef(0);
   // In-memory drafts of this tab, including any whose durable copy could not be written.
   const unsaved = () =>
@@ -71,8 +73,12 @@ export function ImageCleanup({
   const scan = async () => {
     const current = ++request.current;
     setPhase({ kind: "scanning" });
+    setSearched(0);
     try {
-      const plan = await store.imageCleanup.scan(unsaved, waiting);
+      const plan = await store.imageCleanup.scan(unsaved, waiting, (files) => {
+        // Often enough to show that it goes on, seldom enough to be listened to.
+        if (current === request.current && files % 100 === 0) setSearched(files);
+      });
       if (current === request.current) setPhase({ kind: "review", plan });
     } catch (error) {
       const reason = reasonOf(error);
@@ -116,9 +122,10 @@ export function ImageCleanup({
       >
         <DialogTitle>Clean up unused images</DialogTitle>
         <DialogDescription>
-          Check images against all notes, including Archive, Trash, note history, unsaved drafts and
-          Docs history. Images from the last day are always kept. Review the size before permanently
-          deleting unused images.
+          Looks for images that no note or document in your pod shows, in any folder, in Trash or in
+          an earlier version. Images added in the last {IMAGE_GRACE_DAYS} days are always kept. A
+          note that is still waiting to be saved on another device can't be seen from here: open
+          Notes there first.
         </DialogDescription>
         <div aria-live="polite" aria-busy={online && busy}>
           {phase.kind === "done" ? (
@@ -134,14 +141,17 @@ export function ImageCleanup({
           ) : !online ? (
             <p role="status">You're offline. Reconnect, then scan again to check unused images.</p>
           ) : phase.kind === "scanning" ? (
-            <p role="status">Checking all notes and images…</p>
+            <p role="status">
+              Checking every note and document in your pod…
+              {searched > 0 && ` ${searched} files checked so far.`}
+            </p>
           ) : phase.kind === "review" ? (
             <p role="status">
               {phase.plan.images.length === 0
                 ? "No unused images found."
                 : `${imageCount(phase.plan.images.length, true)} · ${formatBytes(phase.plan.totalBytes)}. Nothing has been deleted.`}
               {phase.plan.recent
-                ? ` ${imageCount(phase.plan.recent)} added or changed in the last day ${phase.plan.recent === 1 ? "was" : "were"} kept.`
+                ? ` ${imageCount(phase.plan.recent)} added or changed in the last ${IMAGE_GRACE_DAYS} days ${phase.plan.recent === 1 ? "was" : "were"} kept.`
                 : ""}
               {phase.plan.unversioned
                 ? ` ${imageCount(phase.plan.unversioned, true)} ${phase.plan.unversioned === 1 ? "was" : "were"} kept because your storage gives ${phase.plan.unversioned === 1 ? "it" : "them"} no version tag, so deleting ${phase.plan.unversioned === 1 ? "it" : "them"} here isn't safe.`
@@ -153,7 +163,7 @@ export function ImageCleanup({
             <p role="alert">
               {phase.reason ? `${phase.reason} ` : ""}
               {phase.deleting
-                ? "Couldn't safely recheck every note. Nothing was deleted. Deleted 0 images. Kept 0 images. Failed 0 images. Try scanning again."
+                ? "Couldn't safely recheck every note and document. Nothing was deleted. Deleted 0 images. Kept 0 images. Failed 0 images. Try scanning again."
                 : "Couldn't safely check every note and image. Nothing was deleted. Try scanning again."}
             </p>
           )}

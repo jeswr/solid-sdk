@@ -7,6 +7,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { OpenSharedLink, sharedLinkGrant } from "@/components/open-shared-link";
+import { formatDay } from "@/lib/dates";
 import { type PodSession, usePodSessionState } from "@/lib/session/pod-session";
 import type { Inputs } from "../lib/answers";
 import {
@@ -16,12 +17,16 @@ import {
   type OpenedForm,
   openForm,
   sendAnswer,
+  sendFiles,
 } from "../lib/data/fill";
 import { openForms } from "../lib/data/open-store";
 import { dropDraft, keepDraft, loadDraft } from "../lib/device-draft";
+import type { ChosenFiles } from "../lib/files";
 import { answersFolder, formDocument, formParam } from "../lib/form-url";
-import type { FormValues } from "../lib/questions";
+import { type FormModel, type FormValues, hasClosed } from "../lib/questions";
+import { type Score, score } from "../lib/quiz";
 import { AnswerForm } from "./answer-form";
+import { Marks } from "./marks";
 
 export function FillView() {
   const shape = useSearchParams().get("form");
@@ -52,7 +57,21 @@ export function FillView() {
   return <Fill key={`${session?.webId}\n${shape}`} shape={shape} session={session} />;
 }
 
-type Opened = OpenedForm & { closed: boolean };
+/** The author chose the last day for answers, and it has passed. */
+function Over({ form }: { form: FormModel }) {
+  return (
+    <section className="fm-stack fm-card">
+      <h1>{form.label ?? "Untitled form"}</h1>
+      <p role="status">
+        This form took answers until {formatDay(form.closes as string)}. Ask whoever sent it if you
+        still want to answer.
+      </p>
+    </section>
+  );
+}
+
+/** `over`: the last day had passed when it was opened. Someone who was in time can finish. */
+type Opened = OpenedForm & { closed: boolean; over: boolean };
 function Fill({ shape, session }: { shape: string; session: PodSession | undefined }) {
   const [opened, setOpened] = useState<Opened>();
   const [error, setError] = useState<FillError>();
@@ -69,7 +88,7 @@ function Fill({ shape, session }: { shape: string; session: PodSession | undefin
         form.route === "own" && session
           ? (await (await openForms(session)).access.read(shape)).status !== "open"
           : false;
-      if (live) setOpened({ ...form, closed });
+      if (live) setOpened({ ...form, closed, over: hasClosed(form.model) });
     };
     open().catch((cause) => {
       if (live) setError(cause instanceof FillError ? cause : new FillError("unreachable"));
@@ -93,6 +112,7 @@ function Fill({ shape, session }: { shape: string; session: PodSession | undefin
       />
     );
   if (!opened) return <LoadingSkeleton preset="document" label="Opening form…" />;
+  if (opened.route !== "own" && opened.over) return <Over form={opened.model} />;
   return <Answering shape={shape} session={session} opened={opened} />;
 }
 
@@ -187,6 +207,10 @@ function Refused({
 const sendProblems: Partial<Record<FillProblem, string>> = {
   "not-allowed":
     "This form isn't taking answers any more. Your answers were not sent. They are still on this device.",
+  "too-large":
+    "There's no room for one of your files where this form is kept. Your answers were not sent.",
+  unreachable:
+    "A file didn't arrive, so your answers were not sent. Check your connection and try again.",
   "too-long": "Your answers are too long to send. Shorten the longest one and try again.",
   uncertain:
     "We couldn't tell whether your answers arrived. Send them again: they will only be counted once.",
@@ -203,15 +227,30 @@ function Answering({
   opened: Opened;
 }) {
   const person = session?.webId;
-  const [draft, setDraft] = useState(
-    () => loadDraft(person, shape) ?? { id: crypto.randomUUID(), inputs: {} as Inputs },
-  );
+  const asksFiles = model.fields.filter(({ files }) => files);
+  /** A file can't be kept on the device, so neither is the answer that names it. */
+  const words = (inputs: Inputs): Inputs =>
+    Object.fromEntries(
+      Object.entries(inputs).filter(([key]) => !asksFiles.some((field) => field.key === key)),
+    );
+  const [draft, setDraft] = useState(() => {
+    const kept = loadDraft(person, shape);
+    // A question that asks for a file now may have asked for words when they were typed.
+    return kept
+      ? { ...kept, inputs: words(kept.inputs) }
+      : { id: crypto.randomUUID(), inputs: {} as Inputs };
+  });
   const [restored, setRestored] = useState(() => Object.keys(draft.inputs).length > 0);
   const [named, setNamed] = useState(false);
   const [copying, setCopying] = useState(false);
   const [status, setStatus] = useState<"writing" | "sending" | "sent">("writing");
   const [problem, setProblem] = useState<string>();
-  const [copyFailed, setCopyFailed] = useState<FormValues>();
+  const [progress, setProgress] = useState<string>();
+  const [marks, setMarks] = useState<Score>();
+  /** Files wait here until they are sent. `arrived` says where each one went. */
+  const [chosen] = useState<ChosenFiles>(() => new Map());
+  const [arrived] = useState(() => new Map<string, string>());
+  const [copyFailed, setCopyFailed] = useState<{ values: FormValues; form: FormModel }>();
   /** State arrives a render later than a second press; this does not. */
   const sending = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -226,16 +265,18 @@ function Answering({
     setRestored(false);
     setProblem(undefined);
   };
-  const keepCopy = async (values: FormValues) => {
+  // Someone who opened the form in time can finish, for as long as the storage takes answers.
+  const over = own && hasClosed(model);
+  const keepCopy = async (values: FormValues, form: FormModel) => {
     if (!session) return;
     setCopyFailed(undefined);
     try {
-      await (await openForms(session)).store.keepCopy(model, values);
+      await (await openForms(session)).store.keepCopy(form, values);
     } catch {
-      setCopyFailed(values);
+      setCopyFailed({ values, form });
     }
   };
-  const send = async (values: FormValues) => {
+  const send = async (values: FormValues, form: FormModel) => {
     if (sending.current) return;
     if (!navigator.onLine) {
       setProblem(
@@ -247,19 +288,40 @@ function Answering({
     setStatus("sending");
     setProblem(undefined);
     try {
-      await sendAnswer(model, values, {
+      const { files, values: stored } = await sendFiles(form, values, {
         id: draft.id,
         route,
         session,
+        chosen,
+        sent: arrived,
+        progress: (number, count) =>
+          setProgress(count === 1 ? "Sending the file…" : `Sending file ${number} of ${count}…`),
+      });
+      setProgress(undefined);
+      await sendAnswer(form, stored, {
+        id: draft.id,
+        route,
+        session,
+        files,
         ...(named && person ? { sender: person } : {}),
       });
       fresh();
+      chosen.clear();
+      arrived.clear();
+      if (model.quiz?.shown) setMarks(score(model, stored));
       setStatus("sent");
-      if (copying) await keepCopy(values);
+      if (copying) await keepCopy(stored, form);
     } catch (error) {
       setStatus("writing");
-      setProblem((error instanceof FillError && sendProblems[error.problem]) || notSent);
+      const why = (error instanceof FillError && sendProblems[error.problem]) || notSent;
+      // Only the author can delete what has arrived, so nobody should think it can be taken back.
+      setProblem(
+        arrived.size
+          ? `${why} ${arrived.size === 1 ? "One file has" : `${arrived.size} files have`} arrived already, and can't be taken back.`
+          : why,
+      );
     } finally {
+      setProgress(undefined);
       sending.current = false;
     }
   };
@@ -269,15 +331,24 @@ function Answering({
         <h1 ref={heading} tabIndex={-1}>
           Your answers were sent
         </h1>
-        <p>
+        {model.thanks && <p className="fm-thanks">{model.thanks}</p>}
+        <p className={model.thanks ? "fm-muted" : undefined}>
           {own
             ? "You'll find them with the other answers to this form."
             : `Whoever made “${model.label ?? "this form"}” can read them now.`}
         </p>
+        {marks && <Marks score={marks} />}
+        {model.quiz && !marks && !own && (
+          <p className="fm-muted">Whoever made it sees your marks. They aren't shown here.</p>
+        )}
         {copyFailed && (
           <div role="alert" className="fm-notice">
             <p>We couldn't keep a copy in your own storage.</p>
-            <Button size="sm" variant="outline" onClick={() => void keepCopy(copyFailed)}>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => void keepCopy(copyFailed.values, copyFailed.form)}
+            >
               Try the copy again
             </Button>
           </div>
@@ -295,9 +366,11 @@ function Answering({
       {own && (
         <div className="fm-notice">
           <p>
-            {closed
-              ? "Only you can see this form. Open it for answers and other people can fill it in."
-              : "This is your own form, as other people see it."}
+            {over
+              ? "The last day for answers has passed, so other people can't send any. Change the day below the questions."
+              : closed
+                ? "Only you can see this form. Open it for answers and other people can fill it in."
+                : "This is your own form, as other people see it."}
           </p>
           {session && (
             <Link
@@ -310,7 +383,10 @@ function Answering({
       )}
       {restored && (
         <div role="status" className="fm-notice">
-          <p>We kept the answers you had started on this device.</p>
+          <p>
+            We kept the answers you had started on this device.
+            {asksFiles.length > 0 && " Files aren't kept, so choose them again."}
+          </p>
           <Button size="sm" variant="outline" onClick={fresh}>
             Start again
           </Button>
@@ -322,14 +398,15 @@ function Answering({
           key={draft.id}
           form={model}
           inputs={draft.inputs}
+          chosen={chosen}
           change={(inputs) => {
             const next = { ...draft, inputs };
             setDraft(next);
-            keepDraft(person, shape, next);
+            keepDraft(person, shape, { ...next, inputs: words(inputs) });
           }}
-          disabled={status === "sending" || closed}
-          submitLabel={status === "sending" ? "Sending…" : "Send answers"}
-          submit={(values) => void send(values)}
+          disabled={status === "sending" || closed || over}
+          submitLabel={status === "sending" ? (progress ?? "Sending…") : "Send answers"}
+          submit={(values, form) => void send(values, form)}
         >
           {!own && (
             <section className="fm-who" aria-label="Who sees your answers">
@@ -365,7 +442,10 @@ function Answering({
                       disabled={status === "sending"}
                       onCheckedChange={(value) => setCopying(value === true)}
                     />
-                    <span>Keep a private copy in my own storage</span>
+                    <span>
+                      Keep a private copy in my own storage
+                      {asksFiles.length > 0 && ", without the files"}
+                    </span>
                   </Label>
                 </>
               )}

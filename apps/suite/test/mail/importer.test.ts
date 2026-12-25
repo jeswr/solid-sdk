@@ -339,10 +339,9 @@ it("counts both membership directions, keeps stable ordering and validates mutat
   expect(() => setMembership(mb, a.value, "absent", true)).toThrow();
 });
 
-it("validates MIME dates and preserves Takeout flags and case-sensitive labels", async () => {
-  await expect(
-    parseEmail(bytes("Date: not-a-date\n\ntext"), storage, "personal", "id"),
-  ).rejects.toThrow("date");
+it("keeps a message whose date is unreadable and preserves Takeout flags and case-sensitive labels", async () => {
+  const undated = await parseEmail(bytes("Date: not-a-date\n\ntext"), storage, "personal", "id");
+  expect(undated.mailbox.message(undated.message).dateSent).toBeUndefined();
   await expect(parseEmail(bytes("\n"), storage, "personal", "")).rejects.toThrow("identifier");
   const item = await parseEmail(
     bytes("X-Gmail-Labels: Opened, Archived, Work, work, =?UTF-8?Q?caf=C3=A9?=\n\nHello"),
@@ -524,11 +523,11 @@ it("keeps fail-fast MIME errors for callers that have not requested per-message 
   await expect(
     collect(
       importMbox(
-        chunks(bytes("From a\nDate: invalid\n\nBody\n")),
+        chunks(bytes(`From a\nX-Long: ${"x".repeat(3 * 1024 * 1024)}\n\nBody\n`), 64 * 1024),
         storage,
         "personal",
         () => "broken",
       ),
     ),
-  ).rejects.toThrow("Invalid message date");
+  ).rejects.toThrow(/header/i);
 });

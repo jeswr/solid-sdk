@@ -9,13 +9,13 @@ import {
   UnsupportedAccessModelError,
 } from "./acl.js";
 import { deriveGrantId, readRecord, recordBody, recordsFolder } from "./approval.js";
-import { put, read, scoped, transport } from "./http.js";
+import { MAX_LISTING_BYTES, put, read, scoped, transport } from "./http.js";
 import {
   type AccessRequestEntry,
+  childrenOf,
   discoverInbox,
   isListedMember,
   type ListRequestsOptions,
-  members,
   project,
 } from "./inbox.js";
 
@@ -52,7 +52,9 @@ async function isDenied(
  * listings leave it out. Fails closed before any write unless the id is a listed member of the
  * owner's own inbox inside `storage` and still can't be read as an access request (a readable
  * request must go through decide()). The member itself is not changed and nobody is notified.
- * Idempotent: a denial already recorded for the member is returned as it is.
+ * Idempotent: a denial already recorded for the member is returned as it is. Where the storage can't
+ * keep a private record it rejects with an error that `recordsRefused` recognises, and never deletes:
+ * the item can be an invitation or a message that the owner still wants.
  */
 export async function denyUnreadable(
   entry: Pick<AccessRequestEntry, "id">,
@@ -64,8 +66,8 @@ export async function denyUnreadable(
   const fetchFn = transport(options.fetch, options.signal);
   const inbox = await discoverInbox(options, fetchFn);
   if (inbox === undefined) throw new Error("The owner's inbox can't be found");
-  const listing = await read(inbox, fetchFn);
-  if (!listing || !isListedMember(id) || !members(listing.dataset, inbox).includes(id))
+  const listing = await read(inbox, transport(options.fetch, options.signal, MAX_LISTING_BYTES));
+  if (!listing || !isListedMember(id) || !childrenOf(listing.dataset, inbox).includes(id))
     throw new Error("This item is not in your inbox");
   let readable = false;
   try {
@@ -77,9 +79,18 @@ export async function denyUnreadable(
     options.signal?.throwIfAborted();
   }
   if (readable) throw new Error("This request can be read; review it instead");
+  return { status: "denied", recordUrl: await record(id, storage, options.webId, fetchFn) };
+}
+
+/** The address of the owner's create-only record of this denial. */
+async function record(
+  id: string,
+  storage: string,
+  owner: string,
+  fetchFn: typeof fetch,
+): Promise<string> {
   const model = await accessModel({ fetch: fetchFn, storage });
   if (model === "unknown") throw new UnsupportedAccessModelError(model);
-  const owner = options.webId;
   const key = await ensureOwnerOnlyContainer(
     recordsFolder(storage),
     storage,
@@ -93,7 +104,7 @@ export async function denyUnreadable(
     if ((await readRecord(url, id, fetchFn))?.outcome !== "denied")
       throw new Error("This item's decision was recorded differently");
   }
-  return { status: "denied", recordUrl: url };
+  return url;
 }
 
 /**

@@ -51,3 +51,52 @@
   outline: 2px solid var(--primary);
   outline-offset: 2px;
 }
+.tsk-filter-switch {
+  justify-self: start;
+  margin-inline-start: calc(-1 * var(--space-3));
+}
+.tsk-filter-written {
+  display: grid;
+  gap: var(--space-3);
+}
+.tsk-filter-written p,
+.tsk-filter-written li {
+  margin: 0;
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+}
+.tsk-filter-written p[data-error] {
+  color: var(--destructive);
+}
+.tsk-filter-written ul {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tsk-filter-written code {
+  border-radius: var(--radius-sm);
+  padding: 1px 4px;
+  background: var(--surface-2);
+  color: var(--foreground);
+  font-family: var(--font-mono, monospace);
+  font-size: 0.92em;
+}
+.tsk-filter-written li button {
+  min-height: 28px;
+  border: 0;
+  padding: 0;
+  background: none;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.tsk-filter-written li button:hover code {
+  background: var(--surface-3);
+}
+@media (pointer: coarse) {
+  .tsk-filter-written li button {
+    min-height: 44px;
+  }
+}

@@ -2,7 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
 /** Downloading a presentation. Each function resolves to what to tell the person, if anything. */
-import { type Deck, deckToMarkdown } from "@jeswr/solid-slides";
+import { type Deck, deckToMarkdown, type Slide, slidePictures } from "@jeswr/solid-slides";
 import { downloadBlobUrl } from "@jeswr/suite-ui/blob-url";
 import type { PodSession } from "@/lib/session/pod-session";
 import { isChosen, loadPicture, picturePlace } from "./data/pictures";
@@ -26,11 +26,23 @@ function saveFile(blob: Blob, name: string) {
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-export function downloadMarkdown(deck: Deck) {
+/** Answers what an app that reads Markdown won't show, or undefined if there is no such thing. */
+export function downloadMarkdown(deck: Deck): string | undefined {
   saveFile(
     new Blob([deckToMarkdown(deck)], { type: "text/markdown;charset=utf-8" }),
     fileName(deck, "md"),
   );
+  const holds = (test: (slide: Slide) => unknown) => deck.slides.some(test);
+  const left = [
+    ...(holds((slide) => slidePictures(slide).length) ? ["pictures"] : []),
+    ...(holds((slide) => slide.drawing) ? ["drawings"] : []),
+    ...(holds(({ objects }) => objects?.some((object) => !object.image))
+      ? ["text boxes and shapes placed on slides"]
+      : []),
+  ];
+  return left.length
+    ? `Markdown holds the text of your slides. Their ${new Intl.ListFormat("en-GB").format(left)} only show if you import the file into Slides again.`
+    : undefined;
 }
 /** `url` is the presentation's own address, which decides whose pictures may be read. */
 export async function downloadPptx(

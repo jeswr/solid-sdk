@@ -4,10 +4,19 @@ interface OwnedTitle {
   title: string;
   path: string;
   source: TitleSource;
+  /** An element the browser made for this title while the page had none. Next never removes it. */
+  made?: HTMLTitleElement | undefined;
 }
 /** A page names itself; the shell only fills in for pages that don't. */
 type TitleSource = "page" | "shell";
 const owned = new WeakMap<Document, OwnedTitle>();
+
+/** Between two pages Next takes its `<title>` away for a moment, and the browser makes one. */
+function write(doc: Document, state: OwnedTitle) {
+  const had = doc.head.querySelector("title");
+  doc.title = state.title;
+  if (!had) state.made = doc.head.querySelector("title") as HTMLTitleElement;
+}
 
 /**
  * Sets a title computed on the client so that it survives Next's route metadata.
@@ -40,14 +49,20 @@ export function setDocumentTitle(
           (type === "characterData" && target.parentNode?.nodeName === "TITLE") ||
           Array.from(addedNodes).some((node) => node.nodeName === "TITLE"),
       );
-      if (titleChanged && created.path === doc.location.pathname && doc.title !== created.title)
-        doc.title = created.title;
+      if (!titleChanged) return;
+      // With Next's own back, the stand-in would keep a document's name after signing out.
+      if (created.made && doc.head.querySelectorAll("title").length > 1) {
+        created.made.remove();
+        created.made = undefined;
+      }
+      if (created.path === doc.location.pathname && doc.title !== created.title)
+        write(doc, created);
     }).observe(doc.head, { childList: true, subtree: true, characterData: true });
   }
   state.title = title;
   state.path = path;
   state.source = source;
-  doc.title = title;
+  write(doc, state);
 }
 
 /** The title the current page gave itself, if it has. */

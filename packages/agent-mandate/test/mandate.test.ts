@@ -3,6 +3,7 @@
 
 import {
   buildBitstringStatusListCredential,
+  type Credential,
   createBitstringStatusResolver,
   createStatusBitstring,
   credentialToRdf,
@@ -73,6 +74,15 @@ it("loads a signed embedded agreement and evaluates the default mandate", async 
     "prohibited",
   );
 });
+/** Sign the claims as they stand, as an issuer without `issue()`'s own checks would. */
+async function signAsIs(claims: Credential): Promise<VerifiableCredential> {
+  const proof = await new DataIntegritySuite().sign(credentialToRdf(claims), {
+    key,
+    proofPurpose: "assertionMethod",
+    created: NOW,
+  });
+  return { ...claims, proof };
+}
 it.each([
   "validFrom",
   "validUntil",
@@ -93,7 +103,7 @@ it.each([
       [field]: value,
     };
     // Sign the malformed lexical value so integrity alone cannot explain rejection.
-    const signed = await issue({ credential: claims, key, options: { created: NOW } });
+    const signed = await signAsIs(claims);
     expect(Number.isFinite(Date.parse(value))).toBe(true);
     expect(await parseMandateCredential(await mandateToTurtle(signed))).toBeUndefined();
     expect(
@@ -153,7 +163,7 @@ it.each([
       validUntil: "2027-01-01T00:00:00Z",
       [field]: value,
     };
-    const signed = await issue({ credential: claims, key, options: { created: NOW } });
+    const signed = await signAsIs(claims);
     expect(await parseMandateCredential(await mandateToTurtle(signed)), value).toBeUndefined();
     expect(
       await createVcMandateVerifier({

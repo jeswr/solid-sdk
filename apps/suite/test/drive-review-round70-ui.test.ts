@@ -124,7 +124,7 @@ it.each([
     expect(view.host.querySelector(`[data-url="${entry.url}"]`)).toBeNull();
     expect(view.host.textContent).toContain("Trash is empty");
     expect(view.host.querySelector('[aria-label="Restore: secret"]')).toBeNull();
-    expect(emptyButton()?.disabled).toBe(true);
+    expect(emptyButton()).toBeUndefined();
   });
   expect(purging).toHaveBeenCalledTimes(1);
   if (settlement === "rejected after deletion")

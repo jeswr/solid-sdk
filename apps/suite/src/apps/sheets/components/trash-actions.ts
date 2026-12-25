@@ -2,6 +2,7 @@
 import { toast } from "@jeswr/suite-ui";
 import type { WorkbookService } from "../lib/contract";
 import { pendingSaves } from "../lib/pending-saves";
+import { shownList } from "../lib/shown-list";
 
 /**
  * Move a spreadsheet to Trash, with an Undo. `onRestored` gets its address after an Undo: another
@@ -32,6 +33,7 @@ export async function trashWithUndo(
     return false;
   }
   pendingSaves.drop(container, service.webId);
+  shownList.drop(container);
   toast(`Deleted ${name}`, {
     duration: 8000,
     action: {

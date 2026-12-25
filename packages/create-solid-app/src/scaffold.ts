@@ -161,13 +161,13 @@ seeded test account.
 
 \`\`\`sh
 nvm use            # Node 22+ (CSS oidc-provider wants an LTS runtime)
-npm install
+npm ci             # after a later npm install, run npm run fix:lockfile-transport
 npm run dev        # boots in-memory CSS + seeds accounts + prints logins, then next dev
 \`\`\`
 
-Open http://localhost:3200 and log in with the WebID printed by \`npm run dev\`
-(e.g. http://localhost:3000/alice/profile/card#me — no password needed for the
-seeded local pod).
+Open http://localhost:3200 and enter a WebID printed by \`npm run dev\` (e.g.
+http://localhost:3000/alice/profile/card#me). The pod server then asks for that
+account's printed email and password.
 
 ## House rules (baked in)
 

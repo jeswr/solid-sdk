@@ -136,7 +136,7 @@ test("filing many keeps the parts, merging a category moves one, and a download 
   await page.getByRole("button", { name: "Delete Coffee", exact: true }).click();
   await choose(page, "Move them to", "Eating out");
   await page.getByRole("button", { name: "Move and delete", exact: true }).click();
-  await expect(page.getByText("Moved “Coffee” into Eating out")).toBeVisible();
+  await expect(page.getByText("Merged “Coffee” into “Eating out”")).toBeVisible();
   await saved(page);
   await page.goto("/money/transactions?q=Corner+Emporium");
   await expect(rows(page)).toContainText("Groceries £40.00 · Eating out £15.00");
@@ -154,6 +154,5 @@ test("filing many keeps the parts, merging a category moves one, and a download 
     buffer: Buffer.from(text),
   });
   await page.getByRole("button", { name: "Continue", exact: true }).click();
-  await page.getByRole("button", { name: "Preview transactions", exact: true }).click();
   await expect(page.getByText(/^0 of 1 transactions? selected/)).toBeVisible();
 });

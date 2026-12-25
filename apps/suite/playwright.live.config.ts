@@ -13,13 +13,19 @@ import {
 } from "./e2e/live/origins";
 import base from "./playwright.config";
 
+const ACP = /^acp/.test(process.env.SUITE_CSS_ACCESS ?? "");
+
 export default defineConfig({
   ...base,
   testDir: "./e2e/live",
-  testIgnore: [],
+  // Each writes the access rules that only one kind of server reads.
+  testIgnore: ACP ? ["**/privacy.spec.ts"] : ["**/chat-access.spec.ts"],
   outputDir: "../../artifacts/playwright/live",
   // Each worker is a different person with their own pod, so files never share data.
-  workers: 3,
+  // Many journeys are of two people, so a third worker means up to six pages, the pod server and
+  // the app on one machine: another journey ran out of time in each run, and a deletion in Drive
+  // took 40 seconds instead of 13.
+  workers: 2,
   timeout: 90_000,
   expect: { ...base.expect, timeout: 20_000 },
   projects: [{ name: "desktop", use: { viewport: { width: 1280, height: 900 } } }],

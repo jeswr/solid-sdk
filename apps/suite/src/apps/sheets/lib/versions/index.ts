@@ -17,7 +17,7 @@ const metadataSchema = z.object({
   created: z.iso.datetime(),
   author: z.string().optional(),
   name: z.string().trim().min(1).max(200).optional(),
-  /** The snapshot's size as captured; pruning budgets on it (a claim, like `author`). */
+  /** The snapshot's size as captured: a claim, like `author`, used where the server gives none. */
   bytes: z.number().int().nonnegative().optional(),
 });
 type Metadata = z.infer<typeof metadataSchema>;
@@ -264,35 +264,51 @@ export function createVersionHistory(options: {
       }
     }
   }
-  /** A version's snapshot size: its sidecar's claim, else the snapshot's Content-Length. */
+  /** The size of a version's snapshot as the server gives it, else as its sidecar claims. */
   async function sizeOf(version: SheetVersion): Promise<number> {
-    if (version.bytes !== undefined) return version.bytes;
+    const claim = Math.min(version.bytes ?? 0, maxSnapshotBytes);
     try {
       const head = await request(version.url.replace(".meta.json", ".json"), { method: "HEAD" });
-      const length = Number(head.headers.get("content-length"));
-      return Number.isFinite(length) && length >= 0 ? length : 0;
+      const length = Number(head.headers.get("content-length") ?? Number.NaN);
+      return length >= 0 ? length : claim;
     } catch {
-      // An unreadable size is counted as nothing: the count limit still applies.
-      return 0;
+      // The count limit still applies to a version whose size nobody knows.
+      return claim;
     }
+  }
+  /** How many of `versions`, newest first, fit beside the `others` that stay in any case. */
+  async function fitting(
+    versions: SheetVersion[],
+    others: SheetVersion[],
+    size: (version: SheetVersion) => number | undefined | Promise<number>,
+  ): Promise<number | undefined> {
+    let budget = MAX_AUTOMATIC_BYTES;
+    for (const version of others) {
+      const bytes = await size(version);
+      if (bytes === undefined) return undefined;
+      budget -= bytes;
+    }
+    let keep = 0;
+    for (const version of versions.slice(0, Math.max(0, MAX_AUTOMATIC_VERSIONS - others.length))) {
+      const bytes = await size(version);
+      if (bytes === undefined) return undefined;
+      budget -= bytes;
+      if (budget < 0) break;
+      ++keep;
+    }
+    return keep;
   }
   async function pruneExcept(isProtected: (url: string) => boolean) {
     const members = await memberUrls();
     const automatic = (await list(members)).filter((version) => version.name === undefined);
     const candidates = automatic.filter((version) => !isProtected(version.url));
     // The protected copies count towards the fifty kept and the byte budget, and stay.
-    let kept = automatic.length - candidates.length;
-    let budget = MAX_AUTOMATIC_BYTES;
-    for (const version of automatic) if (isProtected(version.url)) budget -= await sizeOf(version);
-    // Newest first: keep while both limits hold, then prune everything older.
-    let keep = 0;
-    while (keep < candidates.length && kept < MAX_AUTOMATIC_VERSIONS) {
-      const size = await sizeOf(candidates[keep] as SheetVersion);
-      if (size > budget) break;
-      budget -= size;
-      ++kept;
-      ++keep;
-    }
+    const kept = automatic.filter((version) => isProtected(version.url));
+    const most = Math.min(candidates.length, Math.max(0, MAX_AUTOMATIC_VERSIONS - kept.length));
+    // Editors can write sidecars, so a claimed size alone never removes a version: where the
+    // claims say that not all fit, or one has no claim, the server is asked for every size.
+    let keep = await fitting(candidates, kept, ({ bytes }) => bytes);
+    if (keep !== most) keep = (await fitting(candidates, kept, sizeOf)) as number;
     for (const version of candidates.slice(keep)) {
       try {
         const url = version.url.replace(".meta.json", ".json");

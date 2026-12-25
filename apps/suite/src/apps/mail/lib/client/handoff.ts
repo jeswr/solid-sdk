@@ -15,11 +15,11 @@ export interface Handoff {
 export const oneLine = (value: string) => value.replace(/\p{Cc}+/gu, " ");
 
 /** The link that opens a message in the device's email app, which delivers it. */
-export function emailAppLink({ to, cc, subject, text }: DraftInput): Handoff {
+export function emailAppLink({ to, cc, bcc = [], subject, text }: DraftInput): Handoff {
   const people = (list: readonly string[]) => list.map(encodeURIComponent).join(",");
   const content: Record<HandoffPart, boolean> = {
     text: text !== "",
-    addresses: to.length + cc.length > 0,
+    addresses: to.length + cc.length + bcc.length > 0,
     subject: subject !== "",
   };
   const paste: HandoffPart[] = [];
@@ -27,6 +27,7 @@ export function emailAppLink({ to, cc, subject, text }: DraftInput): Handoff {
     const has = (part: HandoffPart) => content[part] && !paste.includes(part);
     const query = [
       has("addresses") && cc.length ? `cc=${people(cc)}` : "",
+      has("addresses") && bcc.length ? `bcc=${people(bcc)}` : "",
       has("subject") ? `subject=${encodeURIComponent(oneLine(subject).toWellFormed())}` : "",
       has("text")
         ? `body=${encodeURIComponent(text.toWellFormed().replace(/\r?\n/g, "\r\n"))}`

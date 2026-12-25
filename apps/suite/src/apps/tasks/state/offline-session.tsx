@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { useOutbox as useDurableOutbox } from "@jeswr/suite-sdk/offline";
 import { toast } from "@jeswr/suite-ui";
@@ -9,7 +10,8 @@ import type { PodSession } from "@/lib/session/pod-session";
 import { useOptionalAccounts } from "../../../shell/session/accounts-context";
 import { useConnectionState } from "../../../shell/sync/connection-state";
 import { useOutboxSession } from "../../../shell/sync/outbox-session";
-import { purgeStaleTasksCaches, TASKS_REPLAY, TasksOffline } from "./offline";
+import { purgeStaleTasksCaches, type Saved, TASKS_REPLAY, TasksOffline } from "./offline";
+import { browserDatabases, SavedDocuments } from "./saved-documents";
 import type { TasksCache } from "./tasks-cache";
 
 export function useTasksOffline(session: PodSession) {
@@ -25,6 +27,8 @@ export function useTasksOffline(session: PodSession) {
     } catch {
       /* Private browsing may block it. */
     }
+    const databases = browserDatabases();
+    const savedKey = `${session.webId}\u0000${session.storageUrl}`;
     return new TasksOffline({
       webId: session.webId,
       storageUrl: session.storageUrl,
@@ -35,6 +39,7 @@ export function useTasksOffline(session: PodSession) {
           ? current.current.shell.outbox
           : null,
       storage,
+      archive: databases && new SavedDocuments<Saved>(savedKey, databases),
       onEnqueue: () => {
         const { connection, shell } = current.current;
         if (connection === "online" && shell?.account.webId === session.webId)

@@ -15,9 +15,12 @@ const PICTURES_MS = 10_000;
 export function DeckPrint({
   deck,
   print,
+  notes = false,
   onDone,
 }: {
   deck: Deck;
+  /** Each slide with what to say about it, on the printer's own paper. */
+  notes?: boolean;
   /** False when the browser's own Print is already running. */
   print: boolean;
   onDone: () => void;
@@ -46,17 +49,26 @@ export function DeckPrint({
       removeEventListener("afterprint", finish);
     };
   }, [print]);
+  const slides = visibleSlides(deck.slides);
   return createPortal(
     <div
       ref={pages}
       className="sld-print-deck"
-      data-ratio={deck.aspectRatio}
+      {...(notes ? { "data-notes": "" } : { "data-ratio": deck.aspectRatio })}
       aria-hidden="true"
       inert
     >
-      {visibleSlides(deck.slides).map((slide) => (
+      {slides.map((slide, at) => (
         <div className="sld-print-page" key={slide.id}>
           <SlideCanvas slide={slide} deck={deck} mode="print" />
+          {notes && (
+            <div className="sld-print-notes">
+              <p>
+                {deck.name} · {at + 1} of {slides.length}
+              </p>
+              {slide.notes?.trim() && <p>{slide.notes.trim()}</p>}
+            </div>
+          )}
         </div>
       ))}
     </div>,

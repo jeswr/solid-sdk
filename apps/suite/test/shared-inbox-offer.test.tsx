@@ -41,6 +41,7 @@ const listeners = new Set<() => void>();
 vi.mock("../src/lib/shared/inbox-store", () => ({
   sharedInboxStore: () => ({
     getSnapshot: () => snapshot,
+    current: async () => snapshot,
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -69,6 +70,7 @@ vi.mock("../src/shell/settings/preferences", () => ({
 import { InboxOfferOnce, InboxSetting } from "../src/lib/shared/inbox-offer";
 import { InboxSetupError } from "../src/lib/shared/inbox-setup";
 import { NotificationSettings } from "../src/shell/settings/notifications";
+import { NoticesOffer } from "../src/shell/share/notices-offer";
 
 const ROOT = "https://alice.example/";
 const account = (webId = `${ROOT}profile/card#me`, mode = "solid") =>
@@ -225,4 +227,33 @@ it("does one thing at a time, and leaves the button where the keyboard is", asyn
 it("finds the account by itself on the Notifications page of Settings", async () => {
   render(<NotificationSettings />);
   expect(await screen.findByRole("button", { name: "Turn off notices" })).toBeTruthy();
+});
+
+it("tells whoever offered it once notices are on, and not when turning them on failed", async () => {
+  const onReady = vi.fn();
+  const view = render(<NoticesOffer title="Hear back" session={account()} onReady={onReady} />);
+  await settles(none);
+  expect(turnOn()).not.toBeNull();
+  const changed = () =>
+    act(async () => {
+      for (const listener of changes) listener();
+    });
+  await changed();
+  expect(onReady).not.toHaveBeenCalled();
+  await settles(ok);
+  await changed();
+  expect(onReady).toHaveBeenCalledTimes(1);
+  view.unmount();
+  expect(changes.size).toBe(0);
+});
+
+it("still offers notices after asking for access when the tray's offer was put away", async () => {
+  const tray = render(<InboxOfferOnce session={account()} />);
+  await settles(none);
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Not now" })));
+  tray.unmount();
+  render(<NoticesOffer title="Hear when the owner answers" session={account()} />);
+  expect(screen.getByRole("region", { name: "Hear when the owner answers" })).not.toBeNull();
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Not now" })));
+  expect(turnOn()).toBeNull();
 });

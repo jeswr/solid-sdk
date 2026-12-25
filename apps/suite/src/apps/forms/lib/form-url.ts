@@ -48,6 +48,12 @@ export function answersFolder(shape: string): string {
   return new URL(`${name}-answers/`, document).href;
 }
 
+/** A name for a file that comes with the answer `id`, never the same twice. */
+export const newFileName = (id: string) => `${id}-file-${crypto.randomUUID()}`;
+/** Some servers add an ending to the name. The answer that a file in an answers folder came with, or undefined for anything else. */
+export const fileOwner = (url: string): string | undefined =>
+  /\/([\w-]+)-file-[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}(?:\.(?!ttl$)\w{1,8})?$/.exec(url)?.[1];
+
 /** The link an author gives to the people who should answer. */
 export function fillLink(origin: string, shape: string): string {
   return `${origin}/forms/f?form=${encodeURIComponent(shape)}`;
@@ -61,3 +67,5 @@ export function formParam(url: string, container: string): string {
 export function formHref(url: string, container: string): string {
   return `/forms?form=${encodeURIComponent(formParam(url, container))}`;
 }
+/** Where deleted forms wait. */
+export const TRASH = "/forms?view=trash";

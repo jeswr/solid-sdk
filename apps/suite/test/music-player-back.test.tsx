@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 // biome-ignore-all assist/source/organizeImports: Establish the DOM before React and Radix imports.
 import { act, click, h, mount } from "./drive-ui-dom";
+import { BackLayerProvider } from "@jeswr/suite-ui";
 import { expect, it, vi } from "vitest";
 import { MusicPlayer } from "../src/apps/music/components/player";
 import { MusicProvider, useMusic } from "../src/apps/music/state/music-context";
@@ -8,6 +9,7 @@ import { PlayerProvider, usePlayer } from "../src/apps/music/state/player-contex
 import { createDocument, musicRoot, provision } from "../src/apps/music/lib/data/library";
 import { Store, Track } from "../src/apps/music/lib/model";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
+import { openSharedLayer } from "../src/shell/lib/back-layer";
 import type { PodSession } from "../src/lib/session/pod-session";
 
 vi.mock("../src/apps/music/lib/browser/audio", () => ({
@@ -24,6 +26,7 @@ vi.mock("../src/apps/music/lib/browser/audio", () => ({
   }),
   mediaSession: () => () => {},
   mediaPlaybackState: () => {},
+  mediaPosition: () => {},
 }));
 vi.stubGlobal("HTMLFormElement", window.HTMLFormElement);
 let player: ReturnType<typeof usePlayer>;
@@ -53,7 +56,11 @@ it("Back closes the full-screen player and leaves the page alone", async () => {
     reset: async () => {},
   };
   await mount(
-    h(MusicProvider, { session, children: h(PlayerProvider, { session, children: h(Probe) }) }),
+    h(
+      BackLayerProvider,
+      { value: openSharedLayer },
+      h(MusicProvider, { session, children: h(PlayerProvider, { session, children: h(Probe) }) }),
+    ),
   );
   await vi.waitFor(() => expect(music.status).toBe("ready"));
   await act(async () => player.playTracks(music.snapshot?.library.tracks ?? []));

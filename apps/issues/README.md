@@ -20,7 +20,7 @@ guide (`AGENTS.md`).
 | Typed Solid data access | `@solid/object` |
 | Typed RDF wrappers (`Issue`, `Tracker`) | `@rdfjs/wrapper` |
 | RDF terms / Turtle | `n3` |
-| UI | Next.js (App Router) · Tailwind · shadcn/ui · react-hook-form + zod · sonner |
+| UI | Next.js (App Router) · Tailwind · shadcn/ui · react-hook-form + zod · `@jeswr/suite-ui` toasts |
 
 ## Data model
 

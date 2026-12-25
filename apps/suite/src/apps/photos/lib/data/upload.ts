@@ -7,6 +7,7 @@ import {
   type CaptureMetadata,
   type ConfirmPrivateWrite,
   type ImageEncoder,
+  type LeftOut,
   type PreparedPhoto,
   PrivateDestinationError,
   PrivateWriteUnconfirmedError,
@@ -34,8 +35,14 @@ export interface UploadOptions {
   onProgress?: (index: number, progress: number) => void;
 }
 export type UploadResult =
-  | { ok: true; url: string; id: string }
+  | { ok: true; url: string; id: string; leftOut?: readonly LeftOut[] }
   | { ok: false; error: unknown; id: string };
+const uploaded = ({ itemUrl, leftOut }: PreparedPhoto, id: string): UploadResult => ({
+  ok: true,
+  url: itemUrl,
+  id,
+  ...(leftOut ? { leftOut } : {}),
+});
 /** Each file is a separate model batch. Clean up unpublished partial writes before retry. */
 export async function uploadFiles(
   io: PhotoDataStorage,
@@ -75,7 +82,7 @@ export async function uploadFiles(
       io.forgetBinary(prepared.photo.contentUrl);
       io.forgetBinary(prepared.photo.thumbnailUrl as string);
       io.uploads.delete(id);
-      results.push({ ok: true, url: prepared.itemUrl, id });
+      results.push(uploaded(prepared, id));
     } catch (error) {
       // Never delete a create-only collision. Metadata may have reached the pod even
       // when its response was lost; in that case keep both binaries for reconciliation.
@@ -120,7 +127,7 @@ export async function uploadFiles(
             io.forgetBinary(prepared.photo.thumbnailUrl as string);
             io.uploads.delete(id);
             options.onProgress?.(index, 100);
-            results.push({ ok: true, url: prepared.itemUrl, id });
+            results.push(uploaded(prepared, id));
             continue;
           }
           if (!existing && statusOf(error) !== 412) {

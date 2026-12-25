@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   classifySharedItem,
   hideSharedItem,
+  isAccessAnswer,
   isHiddenSharedItem,
   isPublicHttpsUrl,
   isSharedItemUrl,
@@ -562,6 +563,23 @@ describe("share notifications in an inbox", () => {
     expect(pod.requested).not.toContain(`${pod.inbox}request.ttl`);
   });
 
+  it("counts other notifications the caller asks for, such as answers to requests", async () => {
+    const pod = inboxPod("https://8.8.8.8/");
+    const wanted = [`${pod.inbox}share.ttl`, `${pod.inbox}assign.ttl`];
+    const found = await shareNotificationUrls(wanted, {
+      fetch: pod.fetch,
+      webId: pod.webId,
+      storageUrl: pod.root,
+      recognise: ({ url }) => url.endsWith("assign.ttl"),
+    });
+    expect([...found]).toEqual([`${pod.inbox}assign.ttl`]);
+    const answer = { url: `${pod.inbox}a`, object: `${pod.root}inbox/r.ttl` };
+    expect(
+      ["Accept", "Reject", "Offer"].map((type) => isAccessAnswer({ ...answer, type })),
+    ).toEqual([true, true, false]);
+    expect(isAccessAnswer({ url: answer.url, type: "Accept" })).toBe(false);
+  });
+
   it("skips discovery when the caller names the inbox", async () => {
     const pod = inboxPod("https://8.8.8.8/");
     const found = await shareNotificationUrls([`${pod.inbox}share.ttl`, `${pod.inbox}bad.ttl`], {
@@ -951,4 +969,48 @@ describe("reading the inbox Shared with me lists", () => {
       }),
     ).rejects.toThrow();
   });
+});
+
+it("keeps the name and day an item was shared under once it has been opened", () => {
+  // Opening used to turn "Launch plan, 1 hour ago" into "plan.ttl, just now", at the top.
+  const shared = item({ source: "inbox", name: "Launch plan", sharedAt: "2026-01-02" });
+  const opened = item({ sharedAt: "2026-03-01" });
+  const newer = item({ url: "https://a.example/b", name: "Other", sharedAt: "2026-02-01" });
+  for (const lists of [
+    [[shared, newer], [opened]],
+    [[opened], [newer, shared]],
+  ])
+    expect(mergeSharedItems(...lists).map(({ name, sharedAt }) => [name, sharedAt])).toEqual([
+      ["Other", "2026-02-01"],
+      ["Launch plan", "2026-01-02"],
+    ]);
+  // An app that found no title says so, which is no better than what the sharer called it.
+  const untitled = item({ name: "Untitled document" });
+  expect(mergeSharedItems([shared], [untitled])[0]?.name).toBe("Launch plan");
+  expect(mergeSharedItems([untitled])[0]?.name).toBe("Untitled document");
+  // A share without a date still says when it was last seen.
+  const { sharedAt: _none, ...undated } = shared;
+  expect(mergeSharedItems([undated], [opened])[0]?.sharedAt).toBe("2026-03-01");
+});
+// AUTHORED-BY Claude Opus 5.6
+it("lists a project that Tasks shared, by its quoted name and the date the inbox's server gave", () => {
+  const notification = {
+    url: "https://alice.example/inbox/1",
+    type: "Announce",
+    object: "https://bob.example/tasks/projects/weekend.ttl",
+    summary: "Bob shared 'Weekend plans' with you as editor",
+    content: "Have a look before Friday",
+    published: "2020-01-01T00:00:00Z",
+    received: "2026-01-02T00:00:00.000Z",
+  };
+  expect(sharedItemsFromInbox([notification])).toEqual([
+    expect.objectContaining({
+      name: "Weekend plans",
+      role: "Editor",
+      app: "tasks",
+      kind: "task-list",
+      sharedAt: "2026-01-02T00:00:00.000Z",
+      announced: true,
+    }),
+  ]);
 });

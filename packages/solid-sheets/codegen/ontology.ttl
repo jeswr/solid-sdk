@@ -1,0 +1,97 @@
+# Made by @jeswr/concord-models from https://jeswr.org/ns/profiles/sheets 1.0.0, without its rule classes. Do not edit.
+@prefix owl: <http://www.w3.org/2002/07/owl#>.
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
+
+<https://jeswr.org/ns/profiles/sheets> a owl:Ontology;
+    owl:versionIRI <https://jeswr.org/ns/profiles/sheets/1.0.0>;
+    owl:versionInfo "1.0.0";
+    owl:priorVersion <https://jeswr.org/ns/profiles/sheets/0.1.0>;
+    owl:incompatibleWith <https://jeswr.org/ns/profiles/sheets/0.1.0>;
+    <http://purl.org/dc/terms/title> "Spreadsheets"@en;
+    <http://purl.org/dc/terms/description> "Workbooks kept in a Solid pod: each sheet’s name, place and CSV file, and the name, place and type of each column. The terms come from schema.org and Dublin Core. This says which of them a file that follows this profile has, and in what form. The package that uses it also checks that a column’s type and format go together, and that sheets and columns are numbered without gaps."@en;
+    <http://purl.org/dc/terms/created> "2026-12-24"^^<http://www.w3.org/2001/XMLSchema#date>;
+    <http://purl.org/dc/terms/bibliographicCitation> "Spreadsheets. Version 1.0.0. https://jeswr.org/ns/profiles/sheets";
+    <http://purl.org/dc/terms/issued> "2026-12-24"^^<http://www.w3.org/2001/XMLSchema#date>;
+    <http://purl.org/dc/terms/license> <https://creativecommons.org/licenses/by/4.0/>;
+    <http://purl.org/dc/terms/modified> "2026-12-24"^^<http://www.w3.org/2001/XMLSchema#date>;
+    <http://purl.org/dc/terms/type> <http://www.w3.org/ns/dx/prof/Profile>;
+    <http://purl.org/vocab/vann/preferredNamespacePrefix> "sheets";
+    <http://purl.org/vocab/vann/preferredNamespaceUri> "https://jeswr.org/ns/profiles/sheets#"^^<http://www.w3.org/2001/XMLSchema#anyURI>.
+<http://purl.org/dc/terms/title> a owl:DatatypeProperty;
+    rdfs:label "title"@en.
+<http://purl.org/dc/terms/description> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/created> a owl:DatatypeProperty;
+    rdfs:label "created"@en.
+<http://purl.org/dc/terms/bibliographicCitation> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/issued> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/license> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/modified> a owl:DatatypeProperty;
+    rdfs:label "modified"@en.
+<http://purl.org/dc/terms/type> a owl:AnnotationProperty.
+<http://purl.org/vocab/vann/preferredNamespacePrefix> a owl:AnnotationProperty.
+<http://purl.org/vocab/vann/preferredNamespaceUri> a owl:AnnotationProperty.
+<https://schema.org/DataDownload> a owl:Class;
+    rdfs:label "Sheet file"@en.
+<https://schema.org/name> a owl:DatatypeProperty;
+    rdfs:label "name"@en.
+<https://schema.org/contentUrl> a owl:ObjectProperty;
+    rdfs:label "content URL"@en.
+<https://schema.org/subjectOf> a owl:ObjectProperty;
+    rdfs:label "subject of"@en.
+<https://schema.org/position> a owl:DatatypeProperty;
+    rdfs:label "position"@en.
+<https://jeswr.org/ns/profiles/sheets#Position> a rdfs:Datatype;
+    <http://purl.org/dc/terms/created> "2026-12-24"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "place in an order"@en;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/sheets>;
+    <http://purl.org/dc/terms/provenance> "spreadsheets#1";
+    <http://www.w3.org/2004/02/skos/core#definition> "A whole number that counts from 1."@en;
+    owl:equivalentClass [
+  a rdfs:Datatype;
+  owl:onDatatype <http://www.w3.org/2001/XMLSchema#integer>;
+  owl:withRestrictions ([ <http://www.w3.org/2001/XMLSchema#minInclusive> 1 ])
+].
+<https://schema.org/encodingFormat> a owl:DatatypeProperty;
+    rdfs:label "encoding format"@en.
+<https://jeswr.org/ns/profiles/sheets#SheetFormat> a rdfs:Datatype;
+    <http://purl.org/dc/terms/created> "2026-12-24"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "format of a sheet file"@en;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/sheets>;
+    <http://purl.org/dc/terms/provenance> "spreadsheets#1";
+    <http://www.w3.org/2004/02/skos/core#definition> "The media type of a sheet’s file. It is always CSV."@en;
+    owl:equivalentClass [
+  a rdfs:Datatype;
+  owl:oneOf ("text/csv")
+].
+<http://www.w3.org/ns/shacl#targetClass> a owl:AnnotationProperty.
+<https://schema.org/Dataset> a owl:Class;
+    rdfs:label "Sheet description"@en.
+<https://schema.org/distribution> a owl:ObjectProperty;
+    rdfs:label "distribution"@en.
+<https://schema.org/variableMeasured> a owl:ObjectProperty;
+    rdfs:label "variable measured"@en.
+<https://schema.org/PropertyValue> a owl:Class;
+    rdfs:label "Column"@en.
+<https://jeswr.org/ns/profiles/sheets#ColumnFormat> a rdfs:Datatype;
+    <http://purl.org/dc/terms/created> "2026-12-24"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "format of a column"@en;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/sheets>;
+    <http://purl.org/dc/terms/provenance> "spreadsheets#1";
+    <http://www.w3.org/2004/02/skos/core#definition> "How the app shows and reads the values of a column: as text, numbers or dates and times."@en;
+    owl:equivalentClass [
+  a rdfs:Datatype;
+  owl:oneOf ("text" "number" "date-time")
+].
+<https://schema.org/additionalType> a owl:ObjectProperty;
+    rdfs:label "additional type"@en.
+<https://schema.org/SpreadsheetDigitalDocument> a owl:Class;
+    rdfs:label "Workbook"@en.
+<http://purl.org/dc/terms/creator> a owl:ObjectProperty;
+    rdfs:label "creator"@en.
+<https://schema.org/encoding> a owl:ObjectProperty;
+    rdfs:label "encoding"@en.
+<https://schema.org/hasPart> a owl:ObjectProperty;
+    rdfs:label "has part"@en.
+<http://purl.org/dc/terms/provenance> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/references> a owl:AnnotationProperty.
+<http://www.w3.org/2004/02/skos/core#definition> a owl:AnnotationProperty.

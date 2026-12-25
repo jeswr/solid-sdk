@@ -18,6 +18,8 @@ shape that other tools can use. Each question has a stable predicate
 |---|---|---|
 | A form | `forms/<name>.ttl#form` | its owner, and its audience (Read) while it is open |
 | Its answers | `forms/<name>-answers/` | its owner. The audience can add (Append) while it is open, and nothing else |
+| Files that came with an answer | `forms/<name>-answers/<answer>-file-<id>` | its owner, like the answers |
+| A quiz's right answers | `forms/marks/<name>.ttl` | its owner. They are also in the form itself while people are shown their marks |
 | Copies a person keeps of answers they sent | `forms/responses/` in their own storage | that person |
 
 **How a sender finds the answers folder.** `answersFolder` in `lib/form-url.ts` works it out from
@@ -26,6 +28,53 @@ could send answers anywhere; a fixed place beside the form cannot. It also means
 shape had to change: closed admission refuses an `ldp:inbox` on a shape, and a sender cannot
 read the folder to discover one. A form whose address is not `<name>.ttl` (a storage that chooses
 its own names, say) has no answers folder and cannot be opened.
+
+## What a shape has no words for (`lib/data/extras.ts`)
+
+These are kept in the form's own document, about other subjects than the shape, so that the shape
+stays plain SHACL that any tool can use:
+
+- **When a section is shown**: `ui:Options` at `<section>-when`, with the question it depends on and
+  one `ui:case` for each answer that shows it. A condition only counts while an earlier question
+  still offers that answer (`conditionFor`); otherwise everyone sees the section, so that nothing is
+  hidden by accident. Answers in a hidden section are neither asked for nor sent (`formFor`).
+- **The thank-you message**: a `schema:ReplyAction` at `#sent`.
+- **The last day for answers**: `schema:expires` of the document.
+- **Grids**: a `ui:Group` at `<question>-grid` with the heading and the name of each row. In the
+  shape every row is a question of its own (`cellsOf`), so any tool can read the answers. All the
+  rows count towards the 256 questions a shape may have.
+
+A choice that takes people's own words has "Other" as its last option and a second, optional
+property beside it (`<question>-other`) for the words. Everything here may come from a stranger's
+form, so what doesn't fit is left out, and nothing is followed as a link.
+
+A form's last day ends at midnight where each person is. The answer page turns people away from then
+on, though someone who already had it open can finish. Once the day has ended everywhere, the next
+time its author opens Forms the form is closed on the storage too (`readAccess`). Until then a
+program that ignores the day could still add an answer. A form that was closed this way has to be
+opened again in Share after a later day is chosen, and the page says so.
+
+## Quizzes (`lib/quiz.ts`)
+
+The right answers and their marks are kept in `forms/marks/`, which nobody else can open. A copy
+goes into the form's own document only while "Show people their marks" is on, because the page that
+shows somebody their marks works them out itself: anyone who looks into such a form can find the
+answers, and the switch says so. Marks are never stored. They are worked out from the answers
+whenever they are shown, so correcting a right answer corrects everyone's marks. Long answers,
+grids, dates with a time, links and files are not marked. Questions in sections that somebody was
+never shown don't count for or against them.
+
+## Files that people send (`lib/files.ts`)
+
+Each file goes into the answers folder first and the answer that names it last, so an answer never
+points at a file that isn't there. A file whose answer never came is counted as unreadable after a
+day. People can send up to 10 files of 10 MB for a question. What a stranger sent is stored and
+handed over as bytes: only PNG, JPEG, GIF, WebP and PDF keep their type (going by the name), and
+only pictures are shown on the page. A file is asked for only when its author looks at the answer,
+and only from the form's own answers folder. Files chosen but not sent are not kept when the page
+closes. Only the author can delete a file that has arrived. The sender is told so when sending fails
+halfway, and a file that was taken out afterwards is listed below the answer it came with. At most
+ten pictures of an answer show themselves; anything more is a download.
 
 ## Opening and closing (`lib/data/access.ts`)
 
@@ -70,7 +119,14 @@ contacts, if any. Nothing that an answer mentions is ever fetched: reading the p
 address would tell its owner when the answer is read. The time is the storage's own. Copies of one answer count once, when both their name and their content
 match. Answers stay readable after a question's choices or limits change (`readingModel`).
 
+"New" counts compare with the newest answer seen on this device (`lib/seen.ts`, removed at
+sign-out), because reading never writes to the storage. "Open in Sheets" makes a copy of the answers
+as they are now (`state/answers-workbook.ts`); later answers are not added to it.
+
 ## Editing
+
+Undo and redo take back whole changes: words typed without a pause go in one step. They last until
+the tab closes or the form changes somewhere else.
 
 `state/autosave.ts` saves a moment after the last key, one save at a time, and on leaving the page.
 The draft of a form outlives its page (`openDraft`), so going back to the list and in again carries
@@ -79,9 +135,12 @@ parts (an empty choice, say) are left out of what is stored and stop a form from
 
 ## Deleting (`lib/data/remove.ts`)
 
-A form is closed before it is deleted, unless it is known to be closed. One with no answers goes at
-once and Undo writes it again at the same address, open to the same people. One with answers asks
-first: when each answer arrived is known only to the storage, so they can't be put back.
+Deleting closes the form and writes `schema:dateDeleted` in its own document. Nothing moves, so its
+answers keep the dates they arrived. Undo opens it again to the same people; Restore in Trash
+(`/forms?view=trash`) leaves it closed. When a write fails, the document is read again before the
+form is opened again: a form in Trash must never take answers. "Delete forever" asks first, and what
+has been in Trash for 30 days is deleted when Forms opens, if the storage says that it is that late
+too (`storageTime`), because a device's clock can be wrong. Both read the form again, and keep it if it was restored elsewhere.
 
 ## Demo
 

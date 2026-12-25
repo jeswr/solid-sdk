@@ -48,6 +48,7 @@ import { permissionDate, relativePath } from "../../lib/permissions/view";
 import { UnsupportedAccessError } from "../../lib/permissions/vocab";
 import { initials, targetRoleText } from "../../lib/requests/model";
 import { type HistoryBinding, useAccessHistory } from "../../state/history";
+import { useOwnItem } from "../../state/requests";
 import { useHomeSession } from "../home-app";
 
 export const EMPTY_ACTIVE = "No active approvals in your records.";
@@ -210,11 +211,18 @@ export function ActiveGrantRow({
       setBusy(false);
     }
   };
+  // An app's document is known by its title: its address is often only numbers and letters.
+  const item = useOwnItem(entry.grant.targets.find((url) => url.endsWith(".ttl")));
+  const named =
+    item?.status === "ready" && !["file", "folder"].includes(item.item.thing) && !item.item.missing
+      ? item.item.name
+      : undefined;
   return (
     <li className="hm-request-row" aria-label={`Access shared with ${name}`}>
       <Recipient entry={entry} name={name} />
       <div className="hm-request-details">
         <p className="hm-request-types">
+          {named && `${named} · `}
           {targetRoleText(entry.grant.role)} · {placesText(entry.grant.targets.length)}
         </p>
         <ul className="hm-request-targets" aria-label="Places shared">

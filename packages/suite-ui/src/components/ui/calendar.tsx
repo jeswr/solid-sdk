@@ -14,6 +14,12 @@ import { cn } from "../../lib/utils.js";
 import { Button, buttonVariants } from "./button.js";
 import { IconButton } from "./icon-button.js";
 
+/** "Tuesday, December 29, 2026": the number on the button is a word of its name, to be said aloud. */
+export function dayName(date: Date, { today, selected }: Record<string, unknown>, locale: string) {
+  const day = date.toLocaleDateString(locale, { dateStyle: "full" });
+  return `${today ? "Today, " : ""}${day}${selected ? ", selected" : ""}`;
+}
+
 function Calendar({
   className,
   classNames,
@@ -22,6 +28,7 @@ function Calendar({
   buttonVariant = "ghost",
   formatters,
   components,
+  labels,
   ...props
 }: React.ComponentProps<typeof DayPicker> & {
   buttonVariant?: React.ComponentProps<typeof Button>["variant"];
@@ -38,6 +45,16 @@ function Calendar({
         className,
       )}
       captionLayout={captionLayout}
+      labels={{
+        // The picker's own words are English unless a locale says otherwise.
+        ...(!props.locale || props.locale.code?.startsWith("en")
+          ? {
+              labelDayButton: (date: Date, modifiers: Record<string, unknown>) =>
+                dayName(date, modifiers, props.locale?.code ?? "en-US"),
+            }
+          : {}),
+        ...labels,
+      }}
       formatters={{
         formatMonthDropdown: (date) => date.toLocaleString("default", { month: "short" }),
         ...formatters,

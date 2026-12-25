@@ -50,14 +50,30 @@ export async function settleRoomDismissal(client: ChatClient, room: string): Pro
   const rooms = [...new Set([...store.load(), ...items])].filter((key) => key !== room);
   window.dispatchEvent(new CustomEvent(DISMISSALS_CHANGED, { detail: { webId, rooms } }));
 }
-type Kind = "outbox" | "draft" | "access" | "room" | "blocked" | "blocked-here" | "blocked-name";
+type Kind =
+  | "outbox"
+  | "draft"
+  | "access"
+  | "mended"
+  | "room"
+  | "blocked"
+  | "blocked-here"
+  | "blocked-name";
+/**
+ * What still has to be settled about who can open a room: whether it matches the member list, or
+ * that it does, while rules on a folder let in someone who isn't on it.
+ */
+export type AccessMark = "unchecked" | "elsewhere";
+/** Raised when rooms already looked at have to be looked at again. */
+const MENDED = 1;
 const keyFor = (kind: Kind, webId: string, room: string) =>
   `${PREFIX}${kind}:${JSON.stringify([webId, room])}`;
 
 /** Best-effort local intent storage. Identity and room are checked twice on read. */
 export class ChatLocalState {
   private drafts = new Map<string, string>();
-  private unchecked = new Map<string, boolean>();
+  private draftTimes = new Map<string, number>();
+  private marks = new Map<string, AccessMark | undefined>();
   /** People blocked here whom storage would not keep: they stay blocked for this visit. */
   private unkept = new Map<string, readonly string[]>();
   private listeners = new Set<() => void>();
@@ -71,22 +87,25 @@ export class ChatLocalState {
     }
   }
   read(kind: Kind, room: string): unknown {
+    return this.envelope(kind, room)?.data;
+  }
+  private envelope(kind: Kind, room: string): { data: unknown; at?: unknown } | undefined {
     try {
       const raw = localStorage.getItem(keyFor(kind, this.webId, room));
       if (!raw) return undefined;
       const envelope = JSON.parse(raw);
       if (envelope.v === 1 && envelope.webId === this.webId && envelope.room === room)
-        return envelope.data;
+        return envelope;
     } catch {
       /* Disabled storage and corrupt entries are cache misses. */
     }
     return undefined;
   }
-  write(kind: Kind, room: string, data: unknown): boolean {
+  write(kind: Kind, room: string, data: unknown, at?: number): boolean {
     try {
       localStorage.setItem(
         keyFor(kind, this.webId, room),
-        JSON.stringify({ v: 1, webId: this.webId, room, data }),
+        JSON.stringify({ v: 1, webId: this.webId, room, data, at }),
       );
       return true;
     } catch {
@@ -178,31 +197,57 @@ export class ChatLocalState {
     }
     return this.drafts.get(room) as string;
   };
+  /** When the draft was last written, in this visit or an earlier one; 0 when that isn't known. */
+  draftAt(room: string): number {
+    if (!this.draftTimes.has(room)) {
+      const at = this.envelope("draft", room)?.at;
+      this.draftTimes.set(room, typeof at === "number" ? at : 0);
+    }
+    return this.draftTimes.get(room) as number;
+  }
   setDraft = (room: string, text: string): void => {
-    this.write("draft", room, text);
+    const at = Date.now();
+    this.write("draft", room, text, at);
     this.drafts.set(room, text);
+    this.draftTimes.set(room, at);
     for (const listener of this.listeners) listener();
   };
   /**
-   * Whether who can reach a room this account created still has to be checked against its
-   * member list: adding people there started and never confirmed (the recheck failed, the dialog
-   * was cancelled, or the tab closed part-way).
+   * What still has to be settled about who can open a room this account created: a change to its
+   * members started and never confirmed (the recheck failed, the dialog was cancelled, or the tab
+   * closed part-way), or it was, and someone else still gets in.
    */
-  accessUnchecked = (room: string): boolean => {
-    if (!this.unchecked.has(room)) this.unchecked.set(room, this.read("access", room) === true);
-    return this.unchecked.get(room) as boolean;
+  accessMark = (room: string): AccessMark | undefined => {
+    if (!this.marks.has(room)) {
+      const stored = this.read("access", room);
+      this.marks.set(
+        room,
+        stored === true ? "unchecked" : stored === "elsewhere" ? stored : undefined,
+      );
+    }
+    return this.marks.get(room);
   };
-  setAccessUnchecked = (room: string, unchecked: boolean): void => {
-    if (unchecked) this.write("access", room, true);
+  accessUnchecked = (room: string): boolean => this.accessMark(room) === "unchecked";
+  setAccessUnchecked = (room: string, unchecked: boolean): void =>
+    this.setAccessMark(room, unchecked ? "unchecked" : undefined);
+  setAccessMark = (room: string, mark: AccessMark | undefined): void => {
+    if (mark) this.write("access", room, mark === "unchecked" ? true : mark);
     else
       try {
         localStorage.removeItem(keyFor("access", this.webId, room));
       } catch {
         /* Best effort: the in-memory answer below still holds for this visit. */
       }
-    this.unchecked.set(room, unchecked);
+    this.marks.set(room, mark);
     for (const listener of this.listeners) listener();
   };
+  /** Whether a room's rules were found, or made, to be of the kind its pod follows. */
+  roomMended(room: string): boolean {
+    return this.read("mended", room) === MENDED;
+  }
+  setRoomMended(room: string): void {
+    this.write("mended", room, MENDED);
+  }
   /** What a room in another pod was called when it was last open here, to name it until it is. */
   knownRoom(room: string): KnownRoom | undefined {
     const value = this.read("room", room) as (KnownRoom & { proven?: unknown }) | undefined;

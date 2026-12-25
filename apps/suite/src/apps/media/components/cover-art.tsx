@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import type { MediaKind } from "@jeswr/solid-media-log";
-import type { ReactNode } from "react";
+import { memo, type ReactNode } from "react";
 import {
   type CoverDesign,
   coverDesign,
@@ -621,8 +621,11 @@ function GameFace({ design, title, creator }: FaceProps) {
 }
 const FACES = { book: BookFace, film: FilmFace, tv: TvFace, game: GameFace };
 
-/** A drawn cover, for an item without a picture of its own. The item's name is beside or on it. */
-export function CoverArt({
+/**
+ * A drawn cover, for an item without a picture of its own. The item's name is beside or on it. Drawn
+ * once, however often the shelf around it changes.
+ */
+export const CoverArt = memo(function CoverArt({
   title,
   kind,
   creator,
@@ -657,4 +660,4 @@ export function CoverArt({
       )}
     </svg>
   );
-}
+});

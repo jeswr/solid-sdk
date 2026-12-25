@@ -16,8 +16,8 @@ export function readLibrary(dataset: Store): MusicLibrary {
   const library: MusicLibrary = { tracks: [], albums: [], artists: [], playlists: [] };
   for (const subject of dataset.getSubjects(null, null, null)) {
     if (subject.termType !== "NamedNode") continue;
-    const node = new MusicNode(subject, dataset);
-    const has = (...types: string[]) => types.some((type) => node.types.has(type));
+    const found = new MusicNode(subject, dataset).types;
+    const has = (...types: string[]) => types.some((type) => found.has(type));
     if (has(`${MO}Track`, `${S}MusicRecording`, `${M}Track`, `${M}MusicRecording`))
       library.tracks.push(new Track(subject, dataset));
     if (has(`${MO}Record`, `${S}MusicAlbum`, `${M}Album`))
@@ -27,9 +27,21 @@ export function readLibrary(dataset: Store): MusicLibrary {
     if (has(`${MO}Playlist`, `${S}MusicPlaylist`, `${M}Playlist`))
       library.playlists.push(new Playlist(subject, dataset));
   }
-  for (const items of [library.tracks, library.albums, library.artists, library.playlists])
-    items.sort((a, b) => a.title.localeCompare(b.title) || a.value.localeCompare(b.value));
-  return library;
+  return {
+    tracks: byTitle(library.tracks),
+    albums: byTitle(library.albums),
+    artists: byTitle(library.artists),
+    playlists: byTitle(library.playlists),
+  };
+}
+
+const { compare } = new Intl.Collator();
+/** Every title is a search through the data, so each is read once, not at every comparison. */
+function byTitle<T extends MusicNode>(items: readonly T[]): T[] {
+  return items
+    .map((item) => ({ item, title: item.title }))
+    .sort((a, b) => compare(a.title, b.title) || compare(a.item.value, b.item.value))
+    .map(({ item }) => item);
 }
 
 /** Search the supplied library only; server/history search belongs to the later SDK hook. */

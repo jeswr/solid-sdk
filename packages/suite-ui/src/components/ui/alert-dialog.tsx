@@ -4,15 +4,23 @@
 
 import { AlertDialog as AlertDialogPrimitive } from "radix-ui";
 import type * as React from "react";
+import { type BackLayerProps, useBackLayerRoot } from "../../lib/back-layer.js";
 import { DensityProvider, useDensity } from "../../lib/density.js";
 import { cn } from "../../lib/utils.js";
 
 import { Button } from "./button.js";
 
-function AlertDialog({ ...props }: React.ComponentProps<typeof AlertDialogPrimitive.Root>) {
+function AlertDialog({
+  open,
+  defaultOpen,
+  onOpenChange,
+  backLayer,
+  ...props
+}: React.ComponentProps<typeof AlertDialogPrimitive.Root> & BackLayerProps) {
+  const layer = useBackLayerRoot({ open, defaultOpen, onOpenChange, backLayer });
   return (
     <DensityProvider>
-      <AlertDialogPrimitive.Root data-slot="alert-dialog" {...props} />
+      <AlertDialogPrimitive.Root data-slot="alert-dialog" {...props} {...layer} />
     </DensityProvider>
   );
 }

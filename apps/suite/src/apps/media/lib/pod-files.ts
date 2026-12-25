@@ -5,10 +5,14 @@
  * entries, and both folders are proven to be the owner's alone before anything is written.
  */
 import { type StorageClient, StorageError } from "@jeswr/storage-client";
+import type { ShelfKind } from "./view";
 
 export type RequirePrivate = (container: string, created: boolean) => Promise<void>;
 export type Goals = Readonly<Record<string, number>>;
 export const MAX_GOAL = 999;
+/** What a goal is kept under: a year, or a year and a kind for one that counts only that. */
+export const goalKey = (year: number, kind: "all" | ShelfKind) =>
+  kind === "all" ? String(year) : `${year}-${kind}`;
 const MAX_IMAGE_BYTES = 12 * 1024 * 1024;
 const MAX_SETTINGS_BYTES = 64 * 1024;
 const PASSIVE_IMAGE = /^image\/(?:jpeg|png|webp|gif|avif)$/;
@@ -16,15 +20,19 @@ const PASSIVE_IMAGE = /^image\/(?:jpeg|png|webp|gif|avif)$/;
 const KEPT_IMAGES = 60;
 
 const missing = (error: unknown) => error instanceof StorageError && error.code === "not-found";
-/** Only whole goals for four-digit years; anything else in the file is ignored. */
-function readGoals(text: string): Record<string, number> {
-  const value: unknown = JSON.parse(text);
-  if (typeof value !== "object" || value === null) return {};
+/** Only whole goals for four-digit years, of a kind or of everything; anything else in the file is ignored. */
+function goalsIn(file: Readonly<Record<string, unknown>>): Record<string, number> {
   return Object.fromEntries(
-    Object.entries(value).filter(
-      ([year, goal]) =>
-        /^\d{4}$/.test(year) && Number.isInteger(goal) && goal > 0 && goal <= MAX_GOAL,
-    ),
+    Object.entries(file).filter((entry): entry is [string, number] => {
+      const [year, goal] = entry;
+      return (
+        /^\d{4}(?:-(?:film|tv|book|game))?$/.test(year) &&
+        typeof goal === "number" &&
+        Number.isInteger(goal) &&
+        goal > 0 &&
+        goal <= MAX_GOAL
+      );
+    }),
   );
 }
 
@@ -52,9 +60,11 @@ export function mediaFiles(storage: StorageClient, requirePrivate: RequirePrivat
   async function readSettings() {
     try {
       const file = await storage.read(goalsUrl, { maxBytes: MAX_SETTINGS_BYTES });
-      return { goals: readGoals(await file.text()), etag: file.etag };
+      const value: unknown = JSON.parse(await file.text());
+      const known = typeof value === "object" && value !== null && !Array.isArray(value);
+      return { stored: known ? (value as Record<string, unknown>) : {}, etag: file.etag };
     } catch (error) {
-      if (missing(error)) return { goals: {}, etag: null };
+      if (missing(error)) return { stored: {}, etag: null };
       throw error;
     }
   }
@@ -96,20 +106,23 @@ export function mediaFiles(storage: StorageClient, requirePrivate: RequirePrivat
       if (etag) await storage.delete(url, { ifMatch: etag });
     },
     async goals(): Promise<Goals> {
-      return (await readSettings()).goals;
+      return goalsIn((await readSettings()).stored);
     },
-    /** Set or clear one year's goal, keeping the others. */
-    async saveGoal(year: number, goal: number | undefined): Promise<Goals> {
-      const { goals, etag } = await readSettings();
-      const next = { ...goals };
-      if (goal === undefined) delete next[year];
-      else next[year] = goal;
+    /**
+     * Set or clear one goal, by its `goalKey`. The rest of the file stays, also what this version
+     * doesn't know: another tab or device may run a newer one.
+     */
+    async saveGoal(key: string, goal: number | undefined): Promise<Goals> {
+      const { stored, etag } = await readSettings();
+      const next = { ...stored };
+      if (goal === undefined) delete next[key];
+      else next[key] = goal;
       const body = JSON.stringify(next);
       const settings = await folder("settings");
       const options = { contentType: "application/json" };
       if (etag) await storage.write(goalsUrl, body, { ...options, ifMatch: etag });
       else await storage.create(settings, body, { ...options, name: "goals.json" });
-      return next;
+      return goalsIn(next);
     },
   };
 }

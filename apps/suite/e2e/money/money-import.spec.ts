@@ -1,0 +1,141 @@
+// AUTHORED-BY Claude Opus 5.6
+import AxeBuilder from "@axe-core/playwright";
+import { expect, type Page, test } from "@playwright/test";
+import { seedDemoSession } from "../demo-session";
+import { openMoney } from "./open";
+
+test.use({ locale: "en-GB" });
+test.beforeEach(async ({ page }) => {
+  await seedDemoSession(page);
+  await page.clock.setFixedTime(new Date("2026-11-20T12:00:00Z"));
+});
+
+const list = (page: Page) => page.getByRole("region", { name: /^Statement preview/ });
+const next = (page: Page) => page.getByRole("button", { name: "Continue", exact: true });
+async function choose(page: Page, label: string, value: string | RegExp) {
+  await page.getByRole("combobox", { name: label, exact: true }).filter({ visible: true }).click();
+  await page.getByRole("option", { name: value, exact: true }).click();
+}
+async function take(page: Page, text: string) {
+  await page.getByLabel("Statement file").setInputFiles({
+    name: "statement.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(text),
+  });
+  await expect(page.getByText("statement.csv · CSV ready")).toBeVisible();
+}
+async function fits(page: Page) {
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+}
+const MONZO = `Transaction ID,Date,Time,Type,Name,Emoji,Category,Amount,Currency,Local amount,Local currency
+tx-1,03/11/2026,12:00:00,Card payment,Hilltop Vets,,General,-42.50,GBP,-42.50,GBP
+tx-2,04/11/2026,12:00:00,Faster payment,Refund from Orbit,,Income,12.00,GBP,12.00,GBP
+`;
+
+test("a bank's own file goes from choosing it to the preview, and a missing category is made there", async ({
+  page,
+}) => {
+  await openMoney(page, "/money/import");
+  await choose(page, "Import into account", "Current account · GBP");
+  await take(page, MONZO);
+  await next(page).click();
+  // Every file used to stop at a table of columns to match first.
+  await expect(page.getByRole("heading", { name: "Preview", exact: true })).toBeFocused();
+  await expect(page.getByText("2 of 2 transactions selected")).toBeVisible();
+  await expect(list(page).getByText("-£42.50")).toBeVisible();
+  await choose(page, "Category for Hilltop Vets, row 1", "New category…");
+  const name = page.getByRole("textbox", { name: /^Category for Hilltop Vets, row 1:/ });
+  await expect(name).toBeFocused();
+  await fits(page);
+  const { violations } = await new AxeBuilder({ page }).include(".mon-import-panel").analyze();
+  expect(violations).toEqual([]);
+  await page.keyboard.type("Pets");
+  await page.keyboard.press("Enter");
+  const picker = page.getByRole("combobox", {
+    name: "Category for Hilltop Vets, row 1",
+    exact: true,
+  });
+  await expect(picker).toHaveText("Pets");
+  await expect(picker).toBeFocused();
+  await page.getByRole("button", { name: "Import 2 transactions", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Done", exact: true })).toBeFocused();
+  // The same payments in next month's file are known by the bank's own ids.
+  await page.goto("/money/import");
+  await choose(page, "Import into account", "Current account · GBP");
+  await take(
+    page,
+    `${MONZO}tx-3,05/11/2026,12:00:00,Card payment,Kiosk,,General,-1.20,GBP,-1.20,GBP\n`,
+  );
+  await next(page).click();
+  await expect(
+    page.getByText("1 of 3 transactions selected · 2 possible duplicates"),
+  ).toBeVisible();
+});
+
+test("a card statement with money the wrong way round is put right in the preview", async ({
+  page,
+}) => {
+  await openMoney(page, "/money/import");
+  await take(page, "Date,Description,Amount\n2026-11-03,Hilltop Vets,42.50\n");
+  await next(page).click();
+  await expect(list(page).getByText("+£42.50", { exact: true })).toBeVisible();
+  await page
+    .getByRole("checkbox", { name: "Money in and money out are the wrong way round" })
+    .check();
+  await expect(list(page).getByText("-£42.50", { exact: true })).toBeVisible();
+  await fits(page);
+  await page.getByRole("button", { name: "Import 1 transaction", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Done", exact: true })).toBeVisible();
+});
+
+test("a file that can be read two ways asks which, in words", async ({ page }) => {
+  await openMoney(page, "/money/import");
+  await take(page, "Buchungstag;Verwendungszweck;Betrag\n03/11/2026;Laden;-5,00\n");
+  await expect(next(page)).toBeDisabled();
+  await choose(page, "How are the dates written?", /is 3 Nov 2026/);
+  await expect(next(page)).toBeEnabled();
+  await next(page).click();
+  await expect(list(page)).toContainText("Laden");
+  await expect(list(page)).toContainText("3 Nov 2026");
+});
+
+test("an account's filters outlive a reload and Back", async ({ page }) => {
+  await openMoney(page, "/money/accounts");
+  await page.getByRole("main").getByRole("link", { name: "Current account" }).first().click();
+  await expect(page.getByRole("heading", { level: 1, name: "Current account" })).toBeVisible();
+  const filters = page.getByRole("button", { name: /^Filters/ });
+  if ((await filters.isVisible()) && (await filters.getAttribute("aria-expanded")) === "false")
+    await filters.click();
+  await choose(page, "Category", "Groceries");
+  await expect(page).toHaveURL(/[?&]category=/);
+  const bar = page.getByRole("status").filter({ hasText: /^[\d,]+ transactions?/ });
+  const shown = await bar.first().innerText();
+  await page.reload();
+  await expect(bar.first()).toHaveText(shown);
+  await page.goto("/money/budget");
+  await expect(page.getByRole("heading", { level: 1, name: "Budget" })).toBeVisible();
+  await page.goBack();
+  await expect(bar.first()).toHaveText(shown);
+});
+
+test("a category is made while adding a payment, and Escape gives up only the new name", async ({
+  page,
+}) => {
+  await openMoney(page, "/money/transactions?create=transaction");
+  const sheet = page.getByRole("dialog", { name: "Add transaction", exact: true });
+  await expect(sheet).toBeVisible();
+  await sheet.getByRole("combobox", { name: "Category", exact: true }).click();
+  await page.getByRole("option", { name: "New category…", exact: true }).click();
+  const name = sheet.getByRole("textbox", { name: /New category$/ });
+  await expect(name).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(sheet).toBeVisible();
+  const category = sheet.getByRole("combobox", { name: "Category", exact: true });
+  await expect(category).toBeFocused();
+  await category.click();
+  await page.getByRole("option", { name: "New category…", exact: true }).click();
+  await name.fill("Pets");
+  await sheet.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(category).toHaveText("Pets");
+  await fits(page);
+});

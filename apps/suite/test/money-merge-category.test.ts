@@ -37,13 +37,13 @@ import {
   CATEGORY_HAS_PLANS,
   deleteUnusedCategory,
   mergeCategory,
-  withCategoryBack,
 } from "../src/apps/money/lib/data/merge-category";
 import { loadRules, saveRules } from "../src/apps/money/lib/data/rules";
 import {
   saveStarterCategories,
   starterCategories,
 } from "../src/apps/money/lib/data/starter-categories";
+import { withCategoryBack } from "../src/apps/money/lib/data/undo-merge";
 import { unnamedTransfers } from "../src/apps/money/lib/data/unnamed-transfers";
 import { V } from "../src/apps/money/lib/model";
 import { createDemoPod } from "../src/lib/demo-pod/pod";

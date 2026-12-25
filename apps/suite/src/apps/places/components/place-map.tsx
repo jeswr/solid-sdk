@@ -2,7 +2,16 @@
 "use client";
 import { isNativeApp } from "@jeswr/suite-native";
 import { Button, IconButton } from "@jeswr/suite-ui";
-import { ImageOff, Map as MapIcon, Maximize2, Minus, Plus } from "lucide-react";
+import {
+  Image as ImageIcon,
+  ImageOff,
+  Map as MapIcon,
+  MapPin,
+  Maximize2,
+  Minus,
+  Plus,
+  X,
+} from "lucide-react";
 import {
   type CSSProperties,
   type KeyboardEvent,
@@ -34,7 +43,13 @@ import {
   tilesFor,
   zoomAt,
 } from "../lib/map";
-import { allowMapImages, mapImagesAllowed, subscribeMapImages } from "../state/map-images";
+import {
+  allowMapImages,
+  declineMapImages,
+  mapImagesAllowed,
+  mapImagesDeclined,
+  subscribeMapImages,
+} from "../state/map-images";
 
 export interface PlaceMarker extends Marker {
   icon: ReactNode;
@@ -51,6 +66,16 @@ export function useMapImages(webId: string): boolean {
     () => false,
   );
 }
+function useInvitationDeclined(webId: string): boolean {
+  return useSyncExternalStore(
+    subscribeMapImages,
+    () => mapImagesDeclined(webId),
+    () => true,
+  );
+}
+/** On the map, but no part of it: a press there neither drags it nor chooses a position. */
+const isControl = (target: EventTarget) =>
+  !!(target as Element).closest("button, a, .pl-map-invite");
 const none: readonly MapLine[] = [];
 const offsetStyle = ({ x, y }: Point): CSSProperties => ({
   transform: `translate(${x}px, ${y}px)`,
@@ -68,6 +93,10 @@ export function PlaceMap({
   selected,
   onSelect,
   onPick,
+  pin,
+  approach = false,
+  onPin,
+  tools,
   embedded = false,
 }: {
   webId: string;
@@ -78,6 +107,13 @@ export function PlaceMap({
   onSelect?: ((id: string) => void) | undefined;
   /** Choose a position: by clicking the map, or its middle with the keyboard. */
   onPick?: ((position: Position) => void) | undefined;
+  /** A position that is no place yet, and what a click on an empty part of the map does with it. */
+  pin?: Position | null | undefined;
+  /** Bring the pin into view, close by: it is where the person is, not where they clicked. */
+  approach?: boolean;
+  onPin?: ((position: Position | null) => void) | undefined;
+  /** More buttons beside the map's own. */
+  tools?: ReactNode;
   /** Part of a longer page: a one-finger drag up or down, and the wheel, still scroll the page. */
   embedded?: boolean;
 }) {
@@ -94,12 +130,32 @@ export function PlaceMap({
   /** The explanation is open. Until then each map only offers its images. */
   const [asking, setAsking] = useState(false);
   const explanation = useId();
+  const declined = useInvitationDeclined(webId);
+  const imageless = !allowed && !native && online;
+  const inviting = imageless && (asking || !declined);
+  const answer = (allow: boolean) => {
+    setAsking(false);
+    if (allow) allowMapImages(webId, true);
+    else declineMapImages(webId);
+    // The question is gone; keep the keyboard on the map.
+    frame.current?.focus({ preventScroll: true });
+  };
 
   const chosen = markers.find(({ id }) => id === selected);
   const picking = !!onPick;
+  // A journey whose place has no marker is still in view from end to end.
+  const ends = useMemo(
+    () => [...markers, ...lines.flatMap(({ from, to }) => [from, to])],
+    [markers, lines],
+  );
   const fitted = useMemo(
-    () => fitView(picking && chosen ? [chosen] : markers, size),
-    [markers, chosen, picking, size],
+    // The markers start clear of the invitation along the top, and of a phone's buttons on the left.
+    () =>
+      fitView(picking && chosen ? [chosen] : ends, size, {
+        down: inviting ? 76 : 48,
+        across: size.width < 480 ? 80 : 64,
+      }),
+    [ends, chosen, picking, size, inviting],
   );
   const view = moved ?? fitted;
   const current = useRef(view);
@@ -126,7 +182,7 @@ export function PlaceMap({
     return [...groupMarkers(rest, view.zoom), ...(chosen ? groupMarkers([chosen], 0) : [])];
   }, [markers, chosen, view.zoom]);
   // Another set of markers (a new day, say) is shown whole again.
-  const ids = markers.map(({ id }) => id).join();
+  const ids = [...markers, ...lines].map(({ id }) => id).join();
   const shown = useRef(ids);
   useEffect(() => {
     if (shown.current !== ids && !picking) setMoved(null);
@@ -134,10 +190,15 @@ export function PlaceMap({
   }, [ids, picking]);
   // Bring a place chosen elsewhere into view, close enough to tell it from its neighbours.
   const latest = useRef({ markers, size, picking });
-  latest.current = { markers, size, picking };
-  const [latitude, longitude] = [chosen?.latitude, chosen?.longitude];
+  latest.current = { markers, size, picking: picking || !!pin };
+  const target = pin ?? chosen;
+  const [latitude, longitude] = [target?.latitude, target?.longitude];
   useEffect(() => {
     if (latitude === undefined || longitude === undefined) return;
+    if (approach) {
+      change({ latitude, longitude, zoom: Math.max(current.current.zoom, 15) });
+      return;
+    }
     const { markers: all, size: room, picking: free } = latest.current;
     const at = offsetOf({ latitude, longitude }, current.current);
     const visible = Math.abs(at.x) < room.width / 2 - 20 && Math.abs(at.y) < room.height / 2 - 20;
@@ -150,7 +211,7 @@ export function PlaceMap({
       });
     if (visible && !crowded) return;
     change({ latitude, longitude, zoom: Math.max(current.current.zoom, 15) });
-  }, [latitude, longitude, change]);
+  }, [latitude, longitude, approach, change]);
 
   /** Whole zooms keep the images sharp, so a wheel or pinch settles on one. */
   const settling = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -191,7 +252,7 @@ export function PlaceMap({
   const dragged = useRef(false);
   const start = useRef<Point>({ x: 0, y: 0 });
   const down = (event: PointerEvent) => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || (event.target as Element).closest(".pl-map-invite")) return;
     if (!pointers.current.size) dragged.current = false;
     const at = { x: event.clientX, y: event.clientY };
     pointers.current.set(event.pointerId, at);
@@ -287,14 +348,16 @@ export function PlaceMap({
         onPointerCancel={up}
         onKeyDown={keys}
         onDoubleClick={(event) => {
-          if (!onPick && !(event.target as Element).closest("button"))
-            change(
-              zoomAt(view, Math.round(view.zoom) + 1, fromCentre(event.clientX, event.clientY)),
-            );
+          if (onPick || isControl(event.target)) return;
+          // The first click of the two left a pin.
+          onPin?.(null);
+          change(zoomAt(view, Math.round(view.zoom) + 1, fromCentre(event.clientX, event.clientY)));
         }}
         onClick={(event) => {
-          if (dragged.current || !onPick || (event.target as Element).closest("button")) return;
-          choose(fromCentre(event.clientX, event.clientY));
+          if (dragged.current || isControl(event.target)) return;
+          const at = fromCentre(event.clientX, event.clientY);
+          if (onPick) choose(at);
+          else if (event.detail === 1) onPin?.(positionAt(at, view));
         }}
       >
         <div className="pl-map-centre">
@@ -398,6 +461,19 @@ export function PlaceMap({
               </span>
             );
           })}
+          {pin && (
+            <span
+              className="pl-map-marker"
+              data-chosen
+              role="img"
+              aria-label="Pin"
+              style={offsetStyle(offsetOf(pin, view))}
+            >
+              <span className="pl-map-pin" aria-hidden="true">
+                <MapPin size={16} />
+              </span>
+            </span>
+          )}
           {onPick && <span className="pl-map-cross" aria-hidden="true" />}
         </div>
         <div className="pl-map-tools">
@@ -416,16 +492,67 @@ export function PlaceMap({
               <Maximize2 size={16} aria-hidden="true" />
             </IconButton>
           )}
+          {tools}
           {images && (
             <IconButton
               label="Turn off map images"
               variant="outline"
-              onClick={() => allowMapImages(webId, false)}
+              onClick={() => {
+                allowMapImages(webId, false);
+                // Someone who turns them off knows where they are.
+                declineMapImages(webId);
+              }}
             >
               <ImageOff size={16} aria-hidden="true" />
             </IconButton>
           )}
+          {imageless && !inviting && (
+            <IconButton label="Show map images" variant="outline" onClick={() => setAsking(true)}>
+              <ImageIcon size={16} aria-hidden="true" />
+            </IconButton>
+          )}
         </div>
+        {inviting && (
+          <div className="pl-map-invite" data-asking={asking || undefined}>
+            {asking ? (
+              <>
+                <p id={explanation}>
+                  Map images come from OpenStreetMap, which then sees which area you look at. It
+                  isn’t told about your places.
+                </p>
+                <div className="pl-actions">
+                  <Button
+                    type="button"
+                    size="sm"
+                    autoFocus
+                    aria-describedby={explanation}
+                    onClick={() => answer(true)}
+                  >
+                    Load map images
+                  </Button>
+                  <Button type="button" variant="outline" size="sm" onClick={() => answer(false)}>
+                    Not now
+                  </Button>
+                </div>
+              </>
+            ) : (
+              <>
+                <Button type="button" size="sm" onClick={() => setAsking(true)}>
+                  <MapIcon size={16} aria-hidden="true" />
+                  Show map images
+                </Button>
+                <IconButton
+                  label="Keep the map without images"
+                  size="icon-sm"
+                  variant="ghost"
+                  onClick={() => answer(false)}
+                >
+                  <X size={16} aria-hidden="true" />
+                </IconButton>
+              </>
+            )}
+          </div>
+        )}
         <span className="pl-map-scale" aria-hidden="true" style={{ width: scale.width }}>
           {distance(scale.metres)}
         </span>
@@ -445,55 +572,6 @@ export function PlaceMap({
           Use the middle of the map
         </Button>
       )}
-      {!allowed &&
-        !native &&
-        (asking ? (
-          <div className="pl-map-consent">
-            <p id={explanation}>
-              Map images come from OpenStreetMap, which then sees which area you look at. It isn’t
-              told about your places.
-            </p>
-            <div className="pl-actions">
-              <Button
-                type="button"
-                size="sm"
-                autoFocus
-                aria-describedby={explanation}
-                disabled={!online}
-                onClick={() => {
-                  setAsking(false);
-                  allowMapImages(webId, true);
-                  // The question is gone; keep the keyboard on the map.
-                  frame.current?.focus({ preventScroll: true });
-                }}
-              >
-                Load map images
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  setAsking(false);
-                  frame.current?.focus({ preventScroll: true });
-                }}
-              >
-                Not now
-              </Button>
-            </div>
-          </div>
-        ) : (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={!online}
-            onClick={() => setAsking(true)}
-          >
-            <MapIcon size={16} aria-hidden="true" />
-            Show map images
-          </Button>
-        ))}
       {allowed && !native && (!online || broken) && (
         <p role="status" className="pl-muted">
           {online

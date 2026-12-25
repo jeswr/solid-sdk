@@ -1,6 +1,7 @@
 {
   "name": "@jeswr/matrix-chat-to-pod",
   "version": "0.0.1",
+  "securityCritical": true,
   "description": "Ingest Matrix room history into a Solid pod (owner-private, READ/import-only). The highest chat-capture multiplier: one schema reaches WhatsApp/Signal/Telegram/Slack/Discord/iMessage via mautrix bridges/Beeper. A pure, fixture-tested transform maps a Matrix m.room.message event to a @jeswr/solid-chat-interop CanonicalMessage (edits via m.replace -> dct:isReplacedBy, redactions -> schema:dateDeleted, replies via m.in_reply_to), then writes each as a SolidOS LongChat resource readable by PM /chat and any LongChat reader. Homeserver fetches are SSRF-guarded via @jeswr/guarded-fetch; the pod-write fetch is injectable.",
   "type": "module",
   "license": "MIT",

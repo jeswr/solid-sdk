@@ -56,3 +56,29 @@ for (const { app, name, actions } of [
     await expect(menu).toBeVisible({ timeout: 20_000 });
     expect([await order(), await dates()]).toEqual(before);
   });
+
+// Only the first 5,000 characters were searched, so the end of a report was never found.
+test("docs: search finds a word at the end of a long document and shows its passage", async ({
+  page,
+}) => {
+  await page.goto("/docs/new");
+  const title = page.getByRole("textbox", { name: "Document title", exact: true });
+  await title.fill("Ferry year report");
+  await title.press("Enter");
+  const body = page.getByRole("textbox", { name: "Document body", exact: true });
+  await body.click();
+  await page.keyboard.insertText("The ferry left the harbour on time again. ".repeat(400));
+  await page.keyboard.press("Enter");
+  await page.keyboard.insertText("In June we counted three porpoises by the quay.");
+  await expect(page).toHaveURL(/\/docs\/d\//);
+  await expect(
+    page.getByRole("status").filter({ hasText: "Saved to your pod · just now" }),
+  ).toBeVisible({ timeout: 15_000 });
+  await page.goto("/docs");
+  await type(page, "porpoi");
+  const found = page
+    .getByRole("group", { name: "Documents" })
+    .getByRole("option", { name: /^Ferry year report/ });
+  await expect(found).toBeVisible({ timeout: 20_000 });
+  await expect(found).toContainText("counted three porpoises by the quay");
+});

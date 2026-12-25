@@ -1,15 +1,21 @@
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.5
 import { CSV_IMPORT_LIMITS, CsvLimitError, parseCsv as parseTolerant } from "../univer-spike/csv";
-import { inferColumnTypes } from "./infer";
-import type { CsvColumnType, CsvDelimiter, CsvError, CsvLimits } from "./model";
+import { cellType } from "./infer";
+import {
+  type CsvColumnType,
+  type CsvDelimiter,
+  type CsvError,
+  type CsvLimits,
+  validateTable,
+} from "./model";
 import { parseCsv, sniffDelimiter } from "./parse";
 
 /** A parsed import: raw text rows plus the value type each column's cells take. */
 export interface DelimitedTable {
   readonly rows: string[][];
   readonly delimiter: CsvDelimiter;
-  /** Types for the first row, which is typed only when it agrees with the rows below it. */
+  /** Types for the first row, which is typed only when it is like the rows below it. */
   readonly first: readonly CsvColumnType[];
   /** Types for every later row, so a text header never turns a number column into text. */
   readonly body: readonly CsvColumnType[];
@@ -19,6 +25,8 @@ export interface DelimitedTable {
 export interface ImportedCell {
   v: string | number;
   t: 1 | 2 | 3;
+  /** Shows a date, and an amount such as 4.50 or 1,200, as the file has it. */
+  s?: { n: { pattern: string } };
 }
 
 const count = (value: number) => value.toLocaleString("en-US");
@@ -44,6 +52,30 @@ export function fileDelimiter(name: string, type = ""): CsvDelimiter | undefined
     type.split(";")[0]?.trim().toLowerCase() === "text/tab-separated-values"
     ? "\t"
     : undefined;
+}
+
+/**
+ * The text of a chosen file. Excel's plain "CSV" is in Windows' own encoding and its "Unicode
+ * text" is UTF-16; read as UTF-8, their accents and currency signs would be lost.
+ */
+export async function readDelimitedText(file: Blob): Promise<string> {
+  // No character takes more than four bytes, so a bigger file is too large before it is read.
+  if (file.size > 4 * DELIMITED_IMPORT_LIMITS.maxCodeUnits) throw new CsvLimitError(CSV_TOO_LARGE);
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes);
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes);
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    // Windows' own encoding, or UTF-8 with something wrong in it.
+  }
+  const text = new TextDecoder().decode(bytes);
+  if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) return text;
+  const broken = text.split("\ufffd").length - 1;
+  // One bad byte in a UTF-8 file costs that character alone. In Windows' encoding the accents
+  // themselves are what can't be read, and hardly any two of them make a UTF-8 character.
+  const read = (text.match(/[\u0080-\ufffc\ufffe\uffff]/g) ?? []).length;
+  return read > broken ? text : new TextDecoder("windows-1252").decode(bytes);
 }
 
 /** A file name without its delimited-text extension, for sheet and workbook titles. */
@@ -79,21 +111,125 @@ function guessDelimiter(text: string): CsvDelimiter {
   return best;
 }
 
+const PLAIN = /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/;
+const GROUPED = /^-?[1-9]\d{0,2}(?:,\d{3})+(?:\.\d+)?$/;
 /**
- * Numbers and booleans become typed cells only when every value in the column is written
- * canonically, so `001`, `1.10` and `1e5` keep their text. Dates stay text.
+ * An amount, code or phone number: no letters but an exponent. One that can't be read as a number
+ * keeps its column as text, since a total that passes over it would look right and be wrong.
  */
-function valueTypes(rows: readonly (readonly string[])[]): CsvColumnType[] {
-  return inferColumnTypes(rows, DELIMITED_IMPORT_LIMITS).map((type, c) =>
-    type === "date" ||
-    (type === "number" && rows.some((row) => row[c] !== "" && String(Number(row[c])) !== row[c]))
-      ? "text"
-      : type,
-  );
+const DIGITS = /^(?=.*\d)[-+\d\s.,'%()\p{Sc}]+(?:e[-+]?\d+)?$/iu;
+/** The digits that a spreadsheet keeps, and the decimals that a number format takes. */
+const MAX_DIGITS = 15;
+const MAX_PLACES = 30;
+
+type Read = Pick<ImportedCell, "v" | "s">;
+
+/** A number whose cell shows it as it is written here; undefined if something would be lost. */
+function numberOf(value: string): Read | undefined {
+  const grouped = GROUPED.test(value);
+  const text = grouped ? value.replaceAll(",", "") : value;
+  const number = Number(text);
+  // Worked-out numbers, such as 0.30000000000000004, may have more digits.
+  if (
+    value !== "" &&
+    Number.isFinite(number) &&
+    String(number) === value &&
+    !/^-?\d{16}/.test(value)
+  )
+    return { v: number };
+  if (!PLAIN.test(text) || text.replace(/[-.]/g, "").replace(/^0+/, "").length > MAX_DIGITS)
+    return undefined;
+  const places = text.split(".")[1]?.length ?? 0;
+  if (places > MAX_PLACES) return undefined;
+  const pattern = `${grouped ? "#,##0" : "0"}${places ? `.${"0".repeat(places)}` : ""}`;
+  return { v: number || 0, s: { n: { pattern } } };
+}
+
+/** 1 March 1900. Before it, spreadsheets count a day that never was. */
+const FIRST_DAY = 61;
+/** The day number of a date written year first, which reads the same everywhere. */
+function dateOf(value: string): Read | undefined {
+  if (cellType(value) !== "date") return undefined;
+  const day = Date.parse(value) / 86_400_000 + 25_569;
+  return day < FIRST_DAY ? undefined : { v: day, s: { n: { pattern: "yyyy-mm-dd" } } };
+}
+
+const isBoolean = (value: string) => /^(?:true|false|TRUE|FALSE)$/.test(value);
+
+/** Version numbers count on from 1.9 to 1.10, and 1.1 is another one than 1.10. */
+function areVersions(values: readonly string[]): boolean {
+  if (!values.every((value) => /^\d+\.\d+$/.test(value))) return false;
+  const all = new Set(values);
+  return values.some((value) => {
+    const [, short, major] = /^((\d+)\.\d)0$/.exec(value) ?? [];
+    return short !== undefined && (all.has(short) || all.has(`${major}.9`));
+  });
+}
+
+/**
+ * What a column's cells become. Most of them decide, and the others, such as N/A, stay as they
+ * are; but nothing becomes a number while another amount, such as 007 or 1,5, has to stay text.
+ */
+function columnType(values: readonly string[], separator: string): CsvColumnType {
+  const filled = values.filter((value) => value !== "");
+  if (!filled.length) return "text";
+  if (filled.every(isBoolean)) return "boolean";
+  // Between semicolons or tabs 1,200 can be a little over 1, unless another value settles it.
+  const commas = separator === "," || filled.some((value) => /,.*[,.]/.test(value));
+  let numbers = 0;
+  let dates = 0;
+  let unread = 0;
+  for (const value of filled)
+    if (numberOf(value) && (commas || !value.includes(","))) numbers++;
+    else if (dateOf(value)) dates++;
+    else if (DIGITS.test(value)) unread++;
+  if (2 * dates > filled.length) return "date";
+  return 2 * numbers > filled.length && !unread && !areVersions(filled) ? "number" : "text";
+}
+
+/** The types of a column's first cell, which may be a heading, and of the cells below it. */
+function columnTypes(
+  [first = "", ...rest]: readonly string[],
+  separator: string,
+): { first: CsvColumnType; body: CsvColumnType } {
+  const own = columnType([first], separator);
+  const below = columnType(rest, separator);
+  const odd = below === "number" && own !== "number" && DIGITS.test(first);
+  const body = odd ? "text" : below;
+  return { first: own === body || rest.every((value) => value === "") ? own : "text", body };
+}
+
+function cellOf(value: string, type: CsvColumnType | undefined): ImportedCell {
+  const read = type === "number" ? numberOf(value) : type === "date" ? dateOf(value) : undefined;
+  if (read) return { ...read, t: 2 };
+  return type === "boolean" && value !== ""
+    ? { v: value.toLowerCase() === "true" ? 1 : 0, t: 3 }
+    : { v: value, t: 1 };
+}
+
+/** Cells for texts of one column that were split off others: numbers where they all can be. */
+export function numberCells(values: readonly string[], separator: string): ImportedCell[] {
+  const { first, body } = columnTypes(values, separator);
+  return values.map((value, at) => {
+    const type = at ? body : first;
+    return cellOf(value, type === "number" ? type : "text");
+  });
 }
 
 function typed(rows: string[][], delimiter: CsvDelimiter): DelimitedTable {
-  return { rows, delimiter, first: valueTypes(rows), body: valueTypes(rows.slice(1)) };
+  validateTable(rows, DELIMITED_IMPORT_LIMITS);
+  const types = (rows[0] ?? []).map((_, column) =>
+    columnTypes(
+      rows.map((row) => row[column] as string),
+      delimiter,
+    ),
+  );
+  return {
+    rows,
+    delimiter,
+    first: types.map(({ first }) => first),
+    body: types.map(({ body }) => body),
+  };
 }
 
 /**
@@ -133,17 +269,7 @@ export function tableCells(table: DelimitedTable): Record<number, Record<number,
   const cells: Record<number, Record<number, ImportedCell>> = {};
   table.rows.forEach((row, r) => {
     const types = r === 0 ? table.first : table.body;
-    const out: Record<number, ImportedCell> = {};
-    row.forEach((value, c) => {
-      const type = value === "" ? "text" : types[c];
-      out[c] =
-        type === "number"
-          ? { v: Number(value), t: 2 }
-          : type === "boolean"
-            ? { v: value === "true" ? 1 : 0, t: 3 }
-            : { v: value, t: 1 };
-    });
-    cells[r] = out;
+    cells[r] = Object.fromEntries(row.map((value, c) => [c, cellOf(value, types[c])]));
   });
   return cells;
 }

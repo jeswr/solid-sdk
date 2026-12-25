@@ -30,6 +30,7 @@ import {
   type SharingSnapshot,
 } from "../src/apps/drive/lib/sharing/adapter";
 import type { SharingState } from "../src/apps/drive/lib/sharing/types";
+import { CLOSE_PROFILE, PROFILE_STAYS_PUBLIC } from "../src/apps/home/lib/permissions";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import {
   ACP,
@@ -156,12 +157,24 @@ it("shows Drive access in the shared dialog with the owner locked and Commenter 
   expect(navigator.clipboard.writeText).toHaveBeenCalledWith(
     `${window.location.origin}/drive/p/shared-file`,
   );
-  fireEvent.keyDown(screen.getByRole("combobox", { name: "New person's role" }), {
-    key: "ArrowDown",
-  });
-  expect(screen.getByRole("option", { name: "Editor" })).toBeTruthy();
-  expect(screen.queryByRole("option", { name: "Commenter" })).toBeNull();
-  expect(screen.queryByRole("option", { name: "Manager" })).toBeNull();
+  expect(screen.getByRole("radio", { name: "Editor" })).toBeTruthy();
+  expect(screen.queryByRole("radio", { name: "Commenter" })).toBeNull();
+  expect(screen.queryByRole("radio", { name: "Manager" })).toBeNull();
+});
+
+it("asks before the account's own profile is closed, and says it stays public with its folder", async () => {
+  const open = { ...state, link: "viewer", public: "viewer" } as SharingState;
+  load.mockResolvedValue(snapshot(open));
+  const profile = ALICE.replace(/#.*$/, "");
+  show({ item: { name: "card", url: profile } });
+  await ready();
+  choose(general(), "Restricted");
+  expect(await screen.findByText(CLOSE_PROFILE.title)).toBeTruthy();
+  cleanup();
+  show({ item: { name: "example.org", url: session.storageUrl } });
+  await ready();
+  expect(await screen.findByText(PROFILE_STAYS_PUBLIC)).toBeTruthy();
+  expect(apply).not.toHaveBeenCalled();
 });
 
 it("adds, changes and removes people through conditional full selections", async () => {
@@ -170,7 +183,7 @@ it("adds, changes and removes people through conditional full selections", async
   const input = screen.getByRole("combobox", { name: "Add people" });
   fireEvent.change(input, { target: { value: "https://example.org/carol#me" } });
   fireEvent.keyDown(input, { key: "Enter" });
-  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  fireEvent.click(screen.getByRole("button", { name: "Share" }));
   await waitFor(() => expect(apply).toHaveBeenCalledOnce());
   expect(apply).toHaveBeenLastCalledWith(session, snapshot(), {
     people: [
@@ -253,7 +266,8 @@ it("shows a read-only reason with every change disabled, and folder and app note
   );
   expect(screen.getByText("You can't change who has access to this")).toBeTruthy();
   expect(general().disabled).toBe(true);
-  expect((screen.getByRole("button", { name: "Add" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.queryByRole("button", { name: "Share" })).toBeNull();
+  expect(screen.getByRole("combobox", { name: "Add people" }).matches(":disabled")).toBe(true);
   expect(screen.getByText(CONTENTS_DIFFER).getAttribute("role")).toBe("note");
   expect(screen.getByText("Coordinated with companions").getAttribute("role")).toBe("note");
   expect(screen.queryByRole("button", { name: "Save" })).toBeNull();

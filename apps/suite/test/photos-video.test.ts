@@ -31,6 +31,7 @@ import {
   VideoLocationError,
 } from "../src/apps/photos/lib/model";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
+import { chaptersMov } from "./fixtures/photos-chapters-mov";
 
 /** These tests exercise storage, not owner-only policy: every destination passes. */
 const ownerOnly = async () => true;
@@ -543,6 +544,33 @@ describe("video upload and Takeout data paths", () => {
       addToAlbum: album,
     });
     expect(retry.retry?.videos).toBe(3);
+  });
+  it("uploads a video without its location, and says which parts went with it", async () => {
+    const pod = createDemoPod({ root: ROOT });
+    const io = photoDataStorage(pod.fetch, ROOT, { verifyDestination: ownerOnly });
+    const clip = (chapter?: string) =>
+      new Blob([chaptersMov(chapter)], { type: "video/quicktime" });
+    let id = 0;
+    const [kept, partly] = await uploadFiles(
+      io,
+      [
+        { name: "Lake.mov", original: clip() },
+        { name: "Beach.mov", original: clip("51.5074, -0.12781") },
+      ],
+      {
+        verifyDestination: async () => true,
+        confirmWrite: async () => true,
+        encoder: encoder(2),
+        id: () => `chapters-${++id}`,
+        now: NOW,
+        stripLocation: true,
+      },
+    );
+    expect(kept).toMatchObject({ ok: true });
+    expect(kept).not.toHaveProperty("leftOut");
+    expect(partly).toMatchObject({ ok: true, leftOut: [{ what: "chapters", why: "position" }] });
+    const stored = await (await pod.fetch(`${ROOT}photos/originals/chapters-2.mov`)).arrayBuffer();
+    expect(Buffer.from(stored).includes("51.5")).toBe(false);
   });
   it("reports video-specific import failures and actionable location refusal", () => {
     expect(takeoutFailure({ status: 415 }, "video/mp4", false)).toEqual({

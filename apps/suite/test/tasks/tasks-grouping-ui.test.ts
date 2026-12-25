@@ -31,9 +31,8 @@ vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<Record<string, unknown>>()),
   toast: { success: vi.fn(), error: vi.fn(), dismiss: vi.fn() },
 }));
-vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
-  useTasks: () => ({
-    ...useSyncExternalStore(cache.subscribe, cache.getSnapshot),
+vi.mock("../../src/apps/tasks/state/tasks-context", async () => ({
+  ...(await import("./tasks-context-mock")).tasksContext(() => ({
     cache,
     views: projected ?? cache.getSnapshot().views,
     inboxUrl: cache.inboxUrl,
@@ -47,7 +46,7 @@ vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
     renameSection: cache.renameSection,
     moveSection: cache.moveSection.bind(cache),
     deleteSection: cache.deleteSection.bind(cache),
-  }),
+  })),
 }));
 
 import { SortMenu } from "../../src/apps/tasks/components/sort-menu";

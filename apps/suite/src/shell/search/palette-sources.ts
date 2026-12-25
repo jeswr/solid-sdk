@@ -5,7 +5,7 @@
  * navigation + recent items): the account's recently opened pages and the create entry points.
  */
 import { useEffect, useState } from "react";
-import { isAppName, parseRecentItems } from "../lib/recent-items";
+import { isAppName, parseRecentItems, recentHref } from "../lib/recent-items";
 import { recentItemsKey } from "../lib/recent-items-storage";
 import { appForPath, type CreateLink, createLinks } from "../lib/registry";
 import type { PaletteCreateAction, PaletteRecent } from "./command-palette";
@@ -44,7 +44,7 @@ export function usePaletteRecent(open: boolean, accountId: string | undefined): 
         paletteRecentItems(
           localStorage.getItem(recentItemsKey(accountId)),
           // The phone app's pages end in a slash.
-          location.pathname.replace(/(.)\/$/, "$1"),
+          recentHref(location.pathname.replace(/(.)\/$/, "$1"), location.search),
         ),
       );
     } catch {
@@ -61,6 +61,7 @@ export function paletteCreateActions(
   return links.map((link) => ({
     id: link.id,
     label: link.label,
+    ...(link.words ? { words: link.words } : {}),
     run: () => navigate(link.href),
   }));
 }

@@ -74,6 +74,7 @@ export function sessionFor(
     // The migrator must use the account-bound fetch, never the one that follows account changes.
     fetch: vi.fn<typeof fetch>().mockRejectedValue(new Error("Use accountFetch")),
     accountFetch: auth.fetch,
+    verifiedStorages: [],
     logout: auth.logout,
     restoringSession: false,
     ready: true,

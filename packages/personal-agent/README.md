@@ -64,12 +64,22 @@ constraints; everything else is prohibited or carries a duty of owner-confirmati
     duty) → send **only** on an explicit human confirm;
   - `prohibited` (an explicit ODRL prohibition) → **never** sent, even if confirmed.
 - **Fail-closed:** if the mandate is absent, unsigned, tampered, bound to a substituted policy, or
-  not issued by the owner, the executor **refuses ALL actions**.
+  not issued by the owner, the executor **refuses ALL actions**. So it does when the mandate names a
+  status list and no `resolveStatus` was given, or names more than one policy. A constraint, duty or
+  prohibition the evaluator cannot read, or whose value the proposal leaves out, never permits.
 - **The agent cannot rewrite its own mandate.** It holds no send tokens, and its only writable pod
   surface is the `proposals/` container — never the mandate (the OpenClaw failure mode the design
   rejects, §3.1).
 - Every autonomous action's PROV receipt references the mandate + the specific permit that authorized
   it; a confirmed action records the owner's confirmation as the authorizing basis.
+- **A confirmation counts only while nobody but the owner can write its container.** If someone else
+  can and the container holds anything, `writeConfirmation` refuses and changes nothing; an empty one it
+  closes to everyone but the owner. `resetConfirmations` deletes every record and folder and closes the
+  container; the owner then confirms again. If two devices make the very first confirmation at the same
+  moment, one can fail and ask for this reset. Do not repair the container's access control
+  by hand without emptying it: records left in it would then read as the owner's. For the same reason
+  never give another account Control of it: that account could write a record and then set owner-only
+  access itself, which this check cannot see.
 
 ### The default mandate, and loosening it
 

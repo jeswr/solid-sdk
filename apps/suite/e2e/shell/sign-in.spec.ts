@@ -184,11 +184,24 @@ test("expired sessions keep content inert until reauthentication or signout", as
   await accessible(page);
 });
 
-test("invalid Drive reference renders the not-found page", async ({ page }) => {
+test("a Drive link that leads nowhere says so, as does an unknown address", async ({ page }) => {
   await page.goto("/signin");
   await page.getByRole("button", { name: "Try it with a demo pod" }).click();
   await expect(page).toHaveURL(/\/home$/);
   await page.goto("/drive/f/not-a-ref");
+  await expect(
+    page.getByRole("heading", { name: "Nothing at this link", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole("link", { name: "Go to My Drive" })).toHaveAttribute(
+    "href",
+    "/drive/my",
+  );
+  await expect(page.getByRole("link", { name: "Look in Trash" })).toHaveAttribute(
+    "href",
+    "/drive/trash",
+  );
+  await accessible(page);
+  await page.goto("/no-such-page");
   await expect(
     page.getByRole("heading", { name: "We couldn't find that page", exact: true }),
   ).toBeVisible();

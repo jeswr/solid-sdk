@@ -2,7 +2,8 @@
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { createGuardedFetch, readBoundedText, refuseRedirects } from "@jeswr/guarded-fetch";
 import type { PodSession } from "@/lib/session/pod-session";
-import { answersFolder, formDocument } from "../form-url";
+import type { ChosenFiles } from "../files";
+import { answersFolder, formDocument, newFileName } from "../form-url";
 import { type FormModel, type FormValues, formFrom } from "../questions";
 import { MAX_ANSWER_BYTES, writeAnswer } from "./store";
 
@@ -23,6 +24,7 @@ export type FillProblem =
   | "unreadable"
   | "unreachable"
   | "too-long"
+  | "too-large"
   | "refused"
   | "uncertain";
 /** `status` lets the shared "Open with your account" consent recognise a request to sign in. */
@@ -37,25 +39,31 @@ export class FillError extends Error {
 }
 const MAX_FORM_BYTES = 1024 * 1024;
 const TIMEOUT_MS = 30_000;
+/** Ten megabytes on a slow line. */
+const FILE_TIMEOUT_MS = 10 * 60_000;
 
 const webFetch: typeof fetch = (input, init) =>
   globalThis.fetch(input, { ...init, credentials: "omit" });
 /** Requests to a stranger's address carry no credentials and never follow a redirect. */
-function visitorFetch(session: PodSession | undefined): typeof fetch {
+function visitorFetch(session: PodSession | undefined, timeoutMs = TIMEOUT_MS): typeof fetch {
   const guarded = createGuardedFetch({
     fetch: session && "publicFetch" in session ? session.publicFetch : webFetch,
     allowLoopback: process.env.NODE_ENV === "development",
     // This runs in the browser, which looks names up itself and offers no way to pin an address.
     requireDnsPinning: false,
-    timeoutMs: TIMEOUT_MS,
+    timeoutMs,
   });
   return (input, init) => guarded(input, { ...init, credentials: "omit", redirect: "error" });
 }
 export function isOwnForm(session: PodSession | undefined, shape: string): boolean {
   return !!session && formDocument(shape).startsWith(session.storageUrl);
 }
-function transport(session: PodSession | undefined, route: Route): typeof fetch {
-  if (route === "visitor") return visitorFetch(session);
+function transport(
+  session: PodSession | undefined,
+  route: Route,
+  timeoutMs?: number,
+): typeof fetch {
+  if (route === "visitor") return visitorFetch(session, timeoutMs);
   if (!session) throw new FillError("needs-account", 401);
   return refuseRedirects(session.fetch);
 }
@@ -98,6 +106,81 @@ export async function openForm(
   }
 }
 
+/** Kinds of file that a storage keeps as they are. Anything else could be taken for a document. */
+const KEPT_AS = /^(?:image\/(?:png|jpeg|gif|webp)|application\/pdf)$/;
+/**
+ * Send the files of an answer, before the answer that mentions them. `sent` remembers each one that
+ * arrived, so that trying again goes on with the rest. Resolves with the answers as they are to be
+ * stored, and the files' names.
+ */
+export async function sendFiles(
+  form: FormModel,
+  values: FormValues,
+  options: {
+    id: string;
+    route: Route;
+    session: PodSession | undefined;
+    chosen: ChosenFiles;
+    sent: Map<string, string>;
+    progress?: (number: number, count: number) => void;
+  },
+): Promise<{ values: FormValues; files: Map<string, string> }> {
+  const { chosen, sent } = options;
+  const folder = answersFolder(form.shape);
+  const keys = form.fields.filter(({ files }) => files).map(({ key }) => key);
+  const tokens = keys.flatMap((key) => [values[key] ?? []].flat() as string[]);
+  const files = new Map<string, string>();
+  for (const [index, token] of tokens.entries()) {
+    const file = chosen.get(token);
+    if (!file) throw new FillError("refused");
+    if (!sent.has(token)) {
+      options.progress?.(index + 1, tokens.length);
+      sent.set(token, await sendFile(folder, file, options));
+    }
+    files.set(sent.get(token) as string, file.name);
+  }
+  const stored = (value: FormValues[string]) =>
+    Array.isArray(value)
+      ? value.map((token) => sent.get(String(token)) as string)
+      : (sent.get(String(value)) as string);
+  return {
+    values: Object.fromEntries(
+      Object.entries(values).map(([key, value]) => [
+        key,
+        keys.includes(key) ? stored(value) : value,
+      ]),
+    ),
+    files,
+  };
+}
+async function sendFile(
+  folder: string,
+  file: File,
+  { id, route, session }: { id: string; route: Route; session: PodSession | undefined },
+): Promise<string> {
+  const name = newFileName(id);
+  const fetch = transport(session, route, FILE_TIMEOUT_MS);
+  let response: Response;
+  try {
+    response = await fetch(folder, {
+      method: "POST",
+      headers: {
+        "content-type": KEPT_AS.test(file.type) ? file.type : "application/octet-stream",
+        slug: name,
+      },
+      body: file,
+      signal: AbortSignal.timeout(FILE_TIMEOUT_MS),
+    });
+  } catch {
+    throw new FillError("unreachable");
+  }
+  if ([401, 403, 404, 405, 410].includes(response.status)) throw new FillError("not-allowed");
+  if (response.status === 413 || response.status === 507) throw new FillError("too-large");
+  if (!response.ok) throw new FillError("refused");
+  const at = new URL(response.headers.get("location") ?? name, folder).href;
+  return at.startsWith(folder) ? at : `${folder}${name}`;
+}
+
 /**
  * Send answers to the form's own answers folder and nowhere else. `id` names this answer: sending
  * it again after an uncertain result sends the same answer, which its author counts once.
@@ -110,11 +193,18 @@ export async function sendAnswer(
     route: Route;
     session: PodSession | undefined;
     sender?: string | undefined;
+    files?: ReadonlyMap<string, string>;
   },
 ): Promise<void> {
   const folder = answersFolder(form.shape);
   const name = `${options.id}.ttl`;
-  const { body } = await writeAnswer(form, `${folder}${name}#response`, values, options.sender);
+  const { body } = await writeAnswer(
+    form,
+    `${folder}${name}#response`,
+    values,
+    options.sender,
+    options.files,
+  );
   if (new TextEncoder().encode(body).byteLength > MAX_ANSWER_BYTES) throw new FillError("too-long");
   const fetch = transport(options.session, options.route);
   let response: Response;

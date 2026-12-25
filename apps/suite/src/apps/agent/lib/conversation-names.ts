@@ -9,10 +9,17 @@
 import type { ConversationTurn } from "@jeswr/agent-model";
 import { serialize } from "@jeswr/rdf-serialize";
 import { Store } from "n3";
+import { forgetFiles, messageFiles, names } from "./attachments";
 import { plainText } from "./chips";
 import { type AgentClient, ConflictError, isLoaded } from "./client";
 import { isTruncated, mapBounded } from "./collections";
-import { type ConversationSummary, forgetTurns, NAME, readThread } from "./conversation";
+import {
+  type ConversationSummary,
+  emptyConversation,
+  forgetTurns,
+  NAME,
+  readThread,
+} from "./conversation";
 import { metadataNode, resourceSlug } from "./paths";
 import { loadedRecords } from "./readers";
 
@@ -47,27 +54,18 @@ export async function renameConversation(
   throw new ConflictError();
 }
 
-/**
- * Delete every message and then the folder. The newest goes last: it says whether the agent
- * owes an answer, so what is left of an interrupted deletion never asks for a new one.
- * A message that arrives meanwhile keeps the folder from going, and is deleted next.
- */
+/** A message that arrives meanwhile keeps the folder from going, and is deleted next. */
 export async function deleteConversation(client: AgentClient, conversation: string): Promise<void> {
   for (let attempt = 1; ; attempt++) {
-    const members = (await client.list(conversation))
-      .map(({ url }) => url)
-      .sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
-    const last = members.pop();
-    await mapBounded(members, client.discard);
-    if (last) await client.discard(last);
     try {
-      await client.discard(conversation);
+      await emptyConversation(client, conversation);
       break;
     } catch (error) {
       if (attempt >= TRIES) throw error;
     }
   }
   forgetTurns(client, conversation);
+  forgetFiles(client, conversation);
   // It is gone whether or not its name could be taken out of the file.
   await renameConversation(client, conversation, "").catch(() => {});
 }
@@ -142,6 +140,8 @@ export function hitIn(
   query: string,
 ): Hit | undefined {
   if (hasWords(row.title, query)) return { preview: row.preview };
-  const turn = turns.findLast(({ text }) => hasWords(plainText(text), query));
-  return turn && { preview: snippet(turn.text, query), turn };
+  const words = (turn: ConversationTurn) =>
+    [turn.text, names(messageFiles(turn))].filter(Boolean).join("\n");
+  const turn = turns.findLast((row) => hasWords(plainText(words(row)), query));
+  return turn && { preview: snippet(words(turn), query), turn };
 }

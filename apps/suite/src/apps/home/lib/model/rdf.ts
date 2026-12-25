@@ -50,6 +50,7 @@ export class HomeSubject extends TermWrapper {
       `${NS.RDFS}label`,
       `${NS.CAL}summary`,
       `${NS.SCHEMA}headline`,
+      `${NS.AS}name`,
     ]
       .flatMap((predicate) => this.texts(predicate))
       .find((name) => name.trim().length > 0);
@@ -89,10 +90,10 @@ export function subjectOf(dataset: DatasetCore, subject: string | Term): HomeSub
   );
 }
 
-/** #it wins over #this, otherwise choose the subject with most statements (first on ties). */
+/** #it wins over #this, and that over a form among its questions, otherwise choose the subject with most statements (first on ties). */
 export function primarySubject(dataset: DatasetCore, documentUrl: string): HomeSubject | undefined {
   const document = documentUrl.split("#")[0];
-  for (const fragment of ["it", "this"]) {
+  for (const fragment of ["it", "this", "form"]) {
     const term = DataFactory.namedNode(`${document}#${fragment}`);
     if (dataset.match(term).size > 0) return subjectOf(dataset, term);
   }

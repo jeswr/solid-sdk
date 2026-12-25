@@ -2,7 +2,7 @@
 // @vitest-environment jsdom
 import { strToU8, zipSync } from "fflate";
 import { expect, it } from "vitest";
-import { OFFICE_LIMIT, officePreview } from "../src/apps/drive/lib/preview/office";
+import { OFFICE_LIMIT, officePreview, officeWords } from "../src/apps/drive/lib/preview/office";
 import { previewKind } from "../src/apps/drive/lib/view/view";
 import { fixture, worksheet } from "./sheets-xlsx-fixtures";
 
@@ -55,4 +55,33 @@ it("rejects invalid, macro-enabled, compressed and inflated oversized files", as
     }),
   ])
     await expect(officePreview("docx", data)).rejects.toThrow();
+});
+
+it("says when words of a file were left out", async () => {
+  const wide = { sheets: 50, rows: 100, slides: 1, columns: 30, cell: 20 };
+  const cell = (at: string, words: string) =>
+    `<row r="${/\d+/.exec(at)?.[0]}"><c r="${at}" t="inlineStr"><is><t>${words}</t></is></c></row>`;
+  const read = (at: string, words = "word") =>
+    officeWords(
+      "xlsx",
+      fixture({ "xl/worksheets/data.xml": worksheet(`<sheetData>${cell(at, words)}</sheetData>`) }),
+      wide,
+    );
+  // It looked no further than column Z.
+  const found = await read("AB2");
+  expect(found.text).toContain("word");
+  expect(found.complete).toBe(true);
+  expect((await read("AF2")).complete).toBe(false);
+  expect((await read("A101")).complete).toBe(false);
+  expect((await read("A1", "a cell with very many words")).complete).toBe(false);
+  const slides = zipSync({
+    "[Content_Types].xml": types,
+    "ppt/slides/slide1.xml": slide("One"),
+    "ppt/slides/slide2.xml": slide("Two"),
+  });
+  expect(await officeWords("pptx", slides, wide)).toEqual({
+    text: "Slide 1\nOne",
+    complete: false,
+  });
+  expect((await officeWords("pptx", slides, { ...wide, slides: 2 })).complete).toBe(true);
 });

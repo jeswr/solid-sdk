@@ -14,6 +14,8 @@ interface MetadataWarning {
     | "DURATION_TEXT"
     | "DATE_LANGUAGE_TEXT"
     | "NOTE_AUTHOR_TEXT"
+    | "REPEAT_FROM_COMPLETION"
+    | "DEADLINE_TEXT"
     | "SECTION_DESCRIPTION";
   line: number;
 }
@@ -48,6 +50,7 @@ function taskMetadata(draft: TaskImportDraft) {
     const { amount, unit } = draft.duration;
     keep(`${amount} ${unit}${amount === 1 ? "" : "s"}`, "Duration", "DURATION_TEXT");
   }
+  if (draft.deadline) keep(draft.deadline, "Deadline", "DEADLINE_TEXT");
   keep(draft.dateLang, "Date language", "DATE_LANGUAGE_TEXT");
   for (const note of draft.comments) {
     description.push(note.content, note.description);
@@ -58,7 +61,7 @@ function taskMetadata(draft: TaskImportDraft) {
 }
 
 /** Sections have no description field in the model; the project retains even empty sections' text. */
-export function importProjectDescription(draft: ProjectImportDraft): string {
+export function importProjectDescription(draft: ProjectImportDraft<unknown>): string {
   return draft.sections
     .filter((section) => section.description !== "")
     .map((section) => `Section "${section.title}" description: ${section.description}`)
@@ -66,7 +69,7 @@ export function importProjectDescription(draft: ProjectImportDraft): string {
 }
 
 /** Preview warnings contain only codes and source positions, never metadata copied from the file. */
-export function importWarnings(draft: ProjectImportDraft): ImportWarning[] {
+export function importWarnings(draft: ProjectImportDraft<ImportWarning>): ImportWarning[] {
   return [
     ...draft.warnings,
     ...draft.sections
@@ -92,6 +95,7 @@ export function importTaskInput(
     ...(draft.completedAt === undefined ? {} : { endedAt: new Date(draft.completedAt) }),
     due: draft.due ? new Date(draft.due.dateTime) : undefined,
     allDay: draft.due?.kind === "date" ? draft.due.date : undefined,
+    ...(draft.recurrence && draft.due ? { recurrence: draft.recurrence } : {}),
     position: draft.orderKey,
     sectionId: draft.sectionId === null ? undefined : sections.get(draft.sectionId),
     labelIds: [...new Set(draft.labels.map((name) => name.toLowerCase()))].map((name) => {

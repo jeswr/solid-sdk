@@ -139,6 +139,7 @@ beforeEach(() => {
       ...changes,
       labels: [...(changes.labels ?? note.labels)],
       reminder: changes.reminder === null ? undefined : (changes.reminder ?? note.reminder),
+      repeat: changes.repeat ?? undefined,
       etag: '"v2"',
     };
     mocks.context.notes = mocks.context.notes.map((item: StoredNote) =>
@@ -646,6 +647,7 @@ it("clears selection on a load error and never offers a mutation for read-only n
   await click(checkbox("Alpha"));
   expect([...toolbar().querySelectorAll("button")].map((element) => element.textContent)).toEqual([
     "Clear selection",
+    "Select all",
     // Its place in the list is this browser's, not the note's.
     "Move earlier",
     "Move later",

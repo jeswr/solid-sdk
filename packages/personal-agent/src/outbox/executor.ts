@@ -297,6 +297,7 @@ export async function runOutboxOnce(config: ExecutorConfig): Promise<ExecutorRes
       const confirmation = await readConfirmation(
         config.readFetch,
         config.confirmations,
+        config.ownerWebId,
         proposal.id,
       );
       if (!confirmation || confirmation.contentDigest !== proposalContentDigest(proposal)) {

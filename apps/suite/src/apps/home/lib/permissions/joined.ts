@@ -1,10 +1,11 @@
 // AUTHORED-BY Claude Opus 5.6
 // One share can write rules in several places: a document has a folder of edits, pictures and
-// comments beside it, and a chat room has a folder for each member. This joins what one row holds
-// there into one line for each document or room, so that one switch covers all of it.
+// comments beside it, a chat room has a folder for each member, and an album has its photos. This
+// joins what one row holds there into one line for each item, so that one switch covers all of it.
 import { chatRoomOf } from "../../../../lib/chat-link";
 import { classificationForType } from "../model/classify";
 import type { Classification } from "../model/domains";
+import { type KeptItem, keptItem } from "./kept-items";
 import { roleForModes, unionModes } from "./roles";
 import type { AgentRow, ModeId, PermissionLine, WalkedAccess } from "./types";
 import { clauseSignature } from "./vocab";
@@ -39,7 +40,7 @@ export function documentFolders(
 }
 
 interface Item {
-  kind: "document" | "room";
+  kind: "document" | "room" | KeptItem["kind"];
   url: string;
 }
 function itemOf(url: string, folders: ReadonlyMap<string, string>): Item | undefined {
@@ -80,6 +81,15 @@ function roleIn(line: PermissionLine, folder: string) {
   return role === "viewer" && roleForModes(comments) !== "viewer" ? "commenter" : role;
 }
 
+/** The type and the heading of a line that joins an item, other than a document's own. */
+const LINE_TYPES = {
+  room: { id: "conversations", label: "Chat" },
+  form: { id: "form", label: "Forms" },
+  site: { id: "site", label: "Publish" },
+  album: { id: "photos", label: "Photos" },
+  photo: { id: "photos", label: "Photos" },
+};
+
 interface Group {
   item: Item;
   inChat: boolean;
@@ -102,7 +112,37 @@ function byPurpose([key, group]: [string, Group]): [string, Group][] {
   ]);
 }
 
-/** Join a row's lines that cover one document with its folder, or one chat room. */
+/**
+ * What each address is part of. A photo goes with the album it was shared in. One in two of the
+ * row's albums stays apart, because taking one album away must not close it in the other.
+ */
+function keptBy(
+  row: AgentRow,
+  urls: ReadonlySet<string>,
+  ctx: { storage?: string; photosOf?(album: string): readonly string[] | undefined },
+): (url: string) => Item | undefined {
+  const { storage } = ctx;
+  if (!storage) return () => undefined;
+  const find = (url: string) => keptItem(url, storage, (other) => urls.has(other));
+  const albums = new Map<string, string[]>();
+  const shared = new Set(
+    row.lines.flatMap(({ resources }) =>
+      resources.flatMap(({ url, inherited }) =>
+        !inherited && find(url)?.kind === "album" ? [url] : [],
+      ),
+    ),
+  );
+  for (const album of shared)
+    for (const photo of ctx.photosOf?.(album) ?? [])
+      albums.set(photo, [...(albums.get(photo) ?? []), album]);
+  return (url) => {
+    const item = find(url);
+    const [album, other] = (item && albums.get(item.url)) || [];
+    return album && !other ? { kind: "album", url: album } : item;
+  };
+}
+
+/** Join a row's lines that cover one item, such as a document with its folder. */
 export function joinItems(
   row: AgentRow,
   nodes: readonly WalkedAccess[],
@@ -112,13 +152,19 @@ export function joinItems(
     nameOf?(url: string): string | undefined;
     truncated?: boolean;
     unread?: ReadonlySet<string>;
+    storage?: string;
+    photosOf?(album: string): readonly string[] | undefined;
   },
 ): void {
   const urls = nodes.map((node) => node.url);
+  const kept = keptBy(row, new Set(urls), ctx);
   const groups = new Map<string, Group>();
   for (const line of row.lines) {
     // Access given by a folder further up covers more than this item, so it stays apart.
-    const items = line.resources.map((r) => itemOf(r.inheritedFrom ?? r.url, folders));
+    const items = line.resources.map((r) => {
+      const url = r.inheritedFrom ?? r.url;
+      return itemOf(url, folders) ?? kept(url);
+    });
     const [item] = items;
     if (!item || items.some((other) => other?.url !== item.url)) continue;
     const inChat = item.kind === "room" && followsMembers(line, item.url, urls);
@@ -138,6 +184,8 @@ export function joinItems(
     // A document's line on its own already says it all.
     if (item.kind === "document" && lines.length === 1 && covers(lines[0] as PermissionLine, item))
       continue;
+    // Photos given in another way than the album itself are not the album.
+    if (item.kind === "album" && !lines.some((line) => covers(line, item))) continue;
     // The document or room itself first: it is what the rest is part of, and it is closed first.
     const [first, ...rest] = [...lines].sort(
       (a, b) => Number(covers(b, item)) - Number(covers(a, item)),
@@ -145,19 +193,16 @@ export function joinItems(
     const name = ctx.nameOf?.(item.url);
     const { folderScope: _, ...base } = first;
     const purpose = lines.find((line) => line.purpose)?.purpose;
-    const { domain, dataType } =
-      item.kind === "room"
-        ? classificationForType("conversations")
-        : (ctx.classify(item.url) as Classification);
+    const own = item.kind === "document" ? undefined : LINE_TYPES[item.kind];
+    const { domain, dataType } = own
+      ? { domain: classificationForType(own.id).domain, dataType: own }
+      : (ctx.classify(item.url) as Classification);
     const joined: PermissionLine = {
       ...base,
       key,
       ...(purpose ? { purpose } : {}),
       domainId: domain.id,
-      dataType: {
-        id: dataType?.id as string,
-        label: item.kind === "room" ? "Chat" : (dataType?.label as string),
-      },
+      dataType: { id: dataType?.id as string, label: dataType?.label as string },
       resources: lines
         .flatMap((line) => line.resources)
         .sort((a, b) => Number(b.url === item.url) - Number(a.url === item.url)),
@@ -173,9 +218,9 @@ export function joinItems(
       modes: unionModes(lines.flatMap((line) => line.modes)),
     };
     joined.role =
-      item.kind === "room"
-        ? roleForModes(joined.modes)
-        : roleIn(joined, `${item.url.slice(0, -4)}/`);
+      item.kind === "document"
+        ? roleIn(joined, `${item.url.slice(0, -4)}/`)
+        : roleForModes(joined.modes);
     // Each member writes in a folder of their own, which the check may not have reached or read.
     const missed =
       ctx.truncated ||

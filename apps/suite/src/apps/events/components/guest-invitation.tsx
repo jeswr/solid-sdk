@@ -1,10 +1,12 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
+  EVENT_STATUS,
   eventDocumentUrl,
   guestListAvailable,
   type Invitation,
   readInvitation,
+  showsGuestList,
 } from "@jeswr/solid-events";
 import { Button, EmptyState, ErrorState, LoadingSkeleton, toast } from "@jeswr/suite-ui";
 import { CalendarPlus, LockKeyhole } from "lucide-react";
@@ -18,11 +20,13 @@ import { useDisplayNames } from "@/lib/profile/use-display-names";
 import type { PodSession } from "@/lib/session/pod-session";
 import { calendarEntry } from "../lib/calendar";
 import { hostOf } from "../lib/format";
-import { inOrganisersPod } from "../lib/invitations";
+import { changeText, inOrganisersPod, type Receipt, readReceipt } from "../lib/invitations";
 import { calendarFileName } from "../lib/links";
+import { useSeenList } from "../state/guest-list";
 import { useReplies } from "../state/replies";
 import { invitationFetch } from "../state/transport";
 import { EventHeader } from "./event-view";
+import { SeenGuests } from "./guest-list";
 import { RepliesPanel } from "./replies-panel";
 import { RsvpPanel } from "./rsvp-panel";
 
@@ -65,6 +69,15 @@ export function GuestInvitation({
     },
     [onOpened],
   );
+  /** The event as it is now, never a copy the browser kept. */
+  const again = useCallback(async () => {
+    const event = await readInvitation(
+      (input, init) => fetch(input, { ...init, cache: "no-store" }),
+      eventDocumentUrl(url),
+    );
+    show(event);
+    return event;
+  }, [fetch, url, show]);
   const [attempt, setAttempt] = useState(0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: attempt explicitly retries the read
   useEffect(() => {
@@ -89,6 +102,7 @@ export function GuestInvitation({
         event={state.event}
         fetch={fetch}
         session={session}
+        again={again}
         onReplied={onReplied}
         notice={notice?.(state.event)}
         focus={focus}
@@ -150,11 +164,13 @@ function ReadyInvitation({
   event,
   fetch,
   session,
+  again,
   onReplied,
   notice,
   focus,
 }: {
   event: Invitation;
+  again(): Promise<Invitation>;
   fetch: typeof globalThis.fetch;
   session: PodSession | undefined;
   onReplied: ((event: Invitation) => void) | undefined;
@@ -163,15 +179,26 @@ function ReadyInvitation({
 }) {
   const listed = guestListAvailable(event);
   const replies = useReplies(fetch, event.url, listed);
+  const summary = showsGuestList(event) && event.publication === "published";
+  const seen = useSeenList(fetch, event.url, summary);
   // Only then is the profile read for a name: elsewhere it would tell a third party that the
   // invitation was opened, and lend a stranger's event that person's name.
   const vouched = inOrganisersPod(event);
   const names = useDisplayNames(vouched && session ? [event.organizer] : [], session);
   const own = session?.webId === event.organizer;
+  const [receipt, setReceipt] = useState<Receipt>();
+  useEffect(() => setReceipt(readReceipt(session?.webId, event.url)), [session, event.url]);
+  const changed = changeText(receipt?.plan, event);
   const entry = calendarEntry(event);
   return (
     <div className="ev-detail">
       {notice}
+      {changed && event.eventStatus === EVENT_STATUS.scheduled && (
+        <div className="ev-notice ev-changed" role="status">
+          <strong>{changed.title}</strong>
+          <span>{changed.before} Update your reply if your answer is different now.</span>
+        </div>
+      )}
       <EventHeader
         event={event}
         focus={focus}
@@ -208,14 +235,17 @@ function ReadyInvitation({
             </section>
           )}
           {listed && <RepliesPanel event={event} replies={replies} />}
+          {summary && <SeenGuests list={seen} />}
         </div>
         <RsvpPanel
           key={`${event.url}:${session?.webId ?? "anonymous"}`}
           event={event}
           fetch={fetch}
           session={session}
+          again={again}
           onReply={(reply) => {
             replies.add(reply);
+            setReceipt(readReceipt(session?.webId, event.url));
             onReplied?.(event);
           }}
         />

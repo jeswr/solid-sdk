@@ -22,7 +22,6 @@ import { Inbox } from "@jeswr/pod-mail/ui";
 // chrome components above.) Plain Vite/CSR React has no SSR step, so the client-only
 // custom elements need no mount-gating here.
 import { Loading } from "@jeswr/solid-elements/react";
-import { verifiedStorages } from "./auth/pod-auth";
 import { conventionalMailbox, type DiscoveredMailbox, discoverMailbox } from "./mailbox-discovery";
 
 export const FEEDBACK_REPO = "jeswr/pod-mail";
@@ -35,7 +34,7 @@ interface Discovery {
 }
 
 export function App() {
-  const { session, logout, fetch } = useSession();
+  const { session, logout, fetch, verifiedStorages } = useSession();
   // Discover the inbox mailbox document once a session exists; re-runs when the session
   // changes. The result is held together with the session it was discovered for, so a
   // render that already carries the next account never sees the previous account's mailbox,
@@ -48,9 +47,15 @@ export function App() {
       // Read the profile and Type Index through the session credential boundary.
       const { dataset } = await fetchRdf(s.webId, { fetch });
       // An index is read with the session fetch only inside a storage verified for this account.
-      const roots = await verifiedStorages(s.webId);
       return {
-        mailbox: await discoverMailbox(s.webId, s.podRoot, dataset, fetch, publicFetch, roots),
+        mailbox: await discoverMailbox(
+          s.webId,
+          s.podRoot,
+          dataset,
+          fetch,
+          publicFetch,
+          verifiedStorages,
+        ),
         failed: false,
       };
     },
@@ -59,7 +64,7 @@ export function App() {
     // warning, so the user is never stranded without an <Inbox> to render. The error's own
     // text (status lines, parser messages) stays out of the page.
     (s): Discovery => ({ mailbox: conventionalMailbox(s.podRoot, "unreadable"), failed: true }),
-    [fetch],
+    [fetch, verifiedStorages],
   );
   const mailbox = discovery?.mailbox ?? null;
   const discoveryError = discovery?.failed ?? false;

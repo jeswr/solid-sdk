@@ -11,6 +11,7 @@ import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from 
 import { decodeRef, encodeRef } from "@/lib/refs";
 import { AppHeading } from "@/shell/app-frame";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
+import { chooseFiles } from "@/shell/pickers/pick";
 import {
   isReplyMode,
   mailErrorMessage,
@@ -22,11 +23,13 @@ import {
   type DraftAttachment,
   type DraftCreation,
   isDraftAddress,
+  MAX_DRAFT_ATTACHMENT_BYTES,
   MailError,
   type SavedDraft,
 } from "../lib/model";
 import { useMail } from "../state/mail-context";
 import { usePeople } from "../state/people";
+import { readSignature, signed, writingEnd } from "../state/signature";
 import { ConfirmDelete } from "./filing";
 import { Handoff } from "./handoff";
 import { RecipientField } from "./recipient-field";
@@ -62,11 +65,14 @@ function draftRef(ref: string | null): string | null {
 interface Fields {
   to: string;
   cc: string;
+  bcc: string;
   subject: string;
   text: string;
 }
 const same = (a: Fields, b: Fields) =>
-  a.to === b.to && a.cc === b.cc && a.subject === b.subject && a.text === b.text;
+  a.to === b.to && a.cc === b.cc && a.bcc === b.bcc && a.subject === b.subject && a.text === b.text;
+/** Everything written where addresses go. */
+const recipientsOf = ({ to, cc, bcc }: Fields) => [to, cc, bcc].flatMap(parseRecipients);
 /** How long typing has to stop before the draft is saved. */
 export const AUTOSAVE_MS = 2000;
 
@@ -136,11 +142,13 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
   const [carry, setCarry] = useState<{ from: string; count: number }>();
   /** People are read only once someone types an address; it can be a large read. */
   const [wantPeople, setWantPeople] = useState(false);
+  const [signature] = useState(() => readSignature(session));
   const [fields, setFields] = useState<Fields>({
     to: start.to,
     cc: "",
+    bcc: "",
     subject: start.subject,
-    text: "",
+    text: editing || answering ? "" : signed(signature),
   });
   /** What the pod has, or for a message not saved yet, what the form opened with. */
   const [savedFields, setSavedFields] = useState<Fields>(fields);
@@ -162,12 +170,15 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
   const [confirming, setConfirming] = useState(false);
   const [handing, setHanding] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [askedBcc, setAskedBcc] = useState(false);
   const sending = useRef(false);
   /** Sent or discarded: nothing in the form is worth saving any more. */
   const finished = useRef(false);
   const mounted = useRef(true);
   /** A link was followed and its page is still loading. */
   const leaving = useRef(false);
+  /** An answer: once it is sent, the conversation shows it. */
+  const answer = useRef(Boolean(answering) && mode !== "forward");
   /** Repeated first saves finish one draft instead of leaving a copy each. */
   /** The first save, until one succeeds: trying again finishes it in the same account. */
   const creation = useRef<{ account: string; draft: DraftCreation }>(undefined);
@@ -190,11 +201,48 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
   const ids = {
     to: useId(),
     cc: useId(),
+    bcc: useId(),
     subject: useId(),
     text: useId(),
     files: useId(),
     error: useId(),
   };
+  /** Where the writing starts: in the message, or for a new one with whom it is for. */
+  const box = useRef<HTMLTextAreaElement>(null);
+  const ready = status === "ready";
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, as the form opens
+  useEffect(() => {
+    if (!ready) return;
+    if (!editing && !answering && !fields.to) {
+      document.getElementById(ids.to)?.focus();
+      return;
+    }
+    const field = box.current;
+    if (!field) return;
+    // Above what is quoted, or after what was written so far.
+    const quoted = /^(?:>|-{5,})/m.test(field.value);
+    const at = quoted || !editing ? 0 : writingEnd(field.value);
+    field.focus();
+    field.setSelectionRange(at, at);
+    if (at === 0) field.scrollTop = 0;
+  }, [ready]);
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    let height = viewport.height;
+    // A phone's keyboard takes half the page: what is left of it goes to the message, not to the
+    // addresses above it. Someone further down in the text is followed by the browser.
+    const resized = () => {
+      const opened = viewport.height < height - 150;
+      height = viewport.height;
+      const field = box.current;
+      if (!opened || !field || document.activeElement !== field) return;
+      if (!field.value.slice(0, field.selectionStart).includes("\n"))
+        field.scrollIntoView({ block: "start" });
+    };
+    viewport.addEventListener("resize", resized);
+    return () => viewport.removeEventListener("resize", resized);
+  }, []);
   const described = error ? ids.error : undefined;
   useEffect(() => {
     if (!answering || !isReplyMode(mode)) return;
@@ -210,8 +258,9 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
         const next = {
           to: prefill.to.join(", "),
           cc: prefill.cc.join(", "),
+          bcc: "",
           subject: prefill.subject,
-          text: prefill.text,
+          text: signed(signature, prefill.text),
         };
         setFields(next);
         setSavedFields(next);
@@ -234,7 +283,7 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
     return () => {
       live = false;
     };
-  }, [client, answering, mode]);
+  }, [client, answering, mode, signature]);
   useEffect(() => {
     if (!editing) return;
     let live = true;
@@ -244,9 +293,11 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
         setTarget({ account: client.accountOf(draft.iri) });
         setSaved({ iri: draft.iri, etag: draft.etag });
         setFiles(draft.attachments);
+        answer.current = draft.inReplyTo !== undefined;
         const next = {
           to: draft.to.join(", "),
           cc: draft.cc.join(", "),
+          bcc: (draft.bcc ?? []).join(", "),
           subject: draft.subject,
           text: draft.text,
         };
@@ -261,11 +312,10 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
     };
   }, [client, editing]);
   const change = (key: keyof Fields) => (value: string) => {
-    if (key === "to" || key === "cc") setWantPeople(true);
+    if (key === "to" || key === "cc" || key === "bcc") setWantPeople(true);
     setFields((current) => ({ ...current, [key]: value }));
   };
-  const sendAvailable =
-    status === "ready" && parseRecipients(fields.to).length + parseRecipients(fields.cc).length > 0;
+  const sendAvailable = status === "ready" && recipientsOf(fields).length > 0;
   const canSend = sendAvailable && !busy;
   /** Shows the draft's own URL, so that a reload opens it instead of a second new message. */
   const adopt = (draft: SavedDraft) => {
@@ -294,6 +344,7 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
     const input = {
       to: list(fields.to),
       cc: list(fields.cc),
+      bcc: list(fields.bcc),
       subject: fields.subject,
       text: fields.text,
       ...(!saved && target.inReplyTo ? { inReplyTo: target.inReplyTo } : {}),
@@ -341,6 +392,7 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
           const shown = {
             to: stored.to.join(", "),
             cc: stored.cc.join(", "),
+            bcc: (stored.bcc ?? []).join(", "),
             subject: stored.subject,
             text: stored.text,
           };
@@ -384,9 +436,7 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
       setSaving({ state: "saving" });
       try {
         await persist(true);
-        const typing = [...parseRecipients(fields.to), ...parseRecipients(fields.cc)].find(
-          (address) => !isDraftAddress(address),
-        );
+        const typing = recipientsOf(fields).find((address) => !isDraftAddress(address));
         setSaving({
           state: "saved",
           ...(typing ? { note: `“${typing}” isn't an email address yet, so it isn't saved.` } : {}),
@@ -416,9 +466,7 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
         ready &&
         !finished.current &&
         (!same(fields, savedFields) ||
-          [fields.to, fields.cc].some((value) =>
-            parseRecipients(value).some((address) => !isDraftAddress(address)),
-          ))
+          recipientsOf(fields).some((address) => !isDraftAddress(address)))
       );
     };
     const release = warnBeforeLeaving(unsaved, {
@@ -468,9 +516,7 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
   const upToDate = () =>
     enqueue(async () => {
       const { saved, fields, savedFields } = latest.current;
-      const whole = [...parseRecipients(fields.to), ...parseRecipients(fields.cc)].every(
-        isDraftAddress,
-      );
+      const whole = recipientsOf(fields).every(isDraftAddress);
       return saved && whole && same(fields, savedFields) ? saved : persist();
     });
   const send = async () => {
@@ -487,11 +533,12 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
       const sent = await client.sendDemo(next.iri, next.etag);
       finished.current = true;
       invalidate();
+      const conversation = `/mail/t/${encodeRef(sent.thread)}`;
       toast("Saved in Sent (demo, not delivered)", {
         duration: 8000,
-        action: <Link href={`/mail/t/${encodeRef(sent.thread)}`}>View</Link>,
+        ...(answer.current ? {} : { action: <Link href={conversation}>View</Link> }),
       });
-      router.push("/mail/sent");
+      router.push(answer.current ? conversation : "/mail/sent");
     } catch (failure) {
       setError(mailErrorMessage(failure));
       if (unaddressed.current) adopt(unaddressed.current);
@@ -507,10 +554,10 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
     setBusy(true);
     try {
       const next = await upToDate();
-      await client.fileInSent(next.iri, next.etag);
+      const sent = await client.fileInSent(next.iri, next.etag);
       finished.current = true;
       toast("Moved to Sent");
-      router.push("/mail/sent");
+      router.push(answer.current ? `/mail/t/${encodeRef(sent.thread)}` : "/mail/sent");
     } catch (failure) {
       setError(mailErrorMessage(failure));
     } finally {
@@ -673,6 +720,30 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
             onValueChange={change("cc")}
             people={people}
           />
+          {askedBcc || fields.bcc ? (
+            <>
+              <Label htmlFor={ids.bcc}>Bcc</Label>
+              <RecipientField
+                id={ids.bcc}
+                autoFocus={askedBcc}
+                readOnly={busy}
+                aria-invalid={wrong(fields.bcc)}
+                aria-describedby={described}
+                value={fields.bcc}
+                onValueChange={(value) => {
+                  // It stays when it is emptied.
+                  setAskedBcc(true);
+                  change("bcc")(value);
+                }}
+                people={people}
+                placeholder="The others don't see these"
+              />
+            </>
+          ) : (
+            <Button type="button" variant="ghost" size="sm" onClick={() => setAskedBcc(true)}>
+              Add Bcc
+            </Button>
+          )}
           <Label htmlFor={ids.subject}>Subject</Label>
           <Input
             id={ids.subject}
@@ -682,6 +753,7 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
           />
           <Label htmlFor={ids.text}>Message</Label>
           <Textarea
+            ref={box}
             id={ids.text}
             readOnly={busy}
             rows={12}
@@ -736,7 +808,7 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
               type="button"
               variant="outline"
               aria-disabled={busy}
-              onClick={() => picker.current?.click()}
+              onClick={() => chooseFiles(picker.current, { maxBytes: MAX_DRAFT_ATTACHMENT_BYTES })}
             >
               <Paperclip size={16} aria-hidden="true" />
               Attach files
@@ -790,6 +862,7 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
           message={{
             to: parseRecipients(fields.to),
             cc: parseRecipients(fields.cc),
+            bcc: parseRecipients(fields.bcc),
             subject: fields.subject,
             text: fields.text,
           }}

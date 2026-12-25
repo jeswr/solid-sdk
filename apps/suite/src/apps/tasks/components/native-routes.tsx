@@ -3,6 +3,7 @@
 import { ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
 import { decodeRef } from "@/lib/refs";
 import { usePageRouteParams } from "@/lib/route-params";
+import { useTasks } from "../state/tasks-context";
 import { BoardView } from "./board/board-view";
 import { FilterView } from "./views/filter-view";
 import { LabelView } from "./views/label-view";
@@ -10,6 +11,7 @@ import { ProjectView } from "./views/project-view";
 
 /** Reads the project ref on the client, so the native export's placeholder page works too. */
 export function ProjectRoute() {
+  const { cache } = useTasks();
   const params = usePageRouteParams<{ ref: string }>("/tasks/p/[ref]");
   // Only the native placeholder page has no params; any other miss is a 404.
   if (!params) return <LoadingSkeleton preset="list" />;
@@ -24,7 +26,8 @@ export function ProjectRoute() {
       </div>
     );
   }
-  return <ProjectView projectUrl={url} />;
+  // The same project before and after its first save, and another form for another project.
+  return <ProjectView key={cache.firstAddressOf(cache.addressOf(url))} projectUrl={url} />;
 }
 
 /** Reads the label on the client, so the native export's placeholder page works too. */
@@ -42,6 +45,7 @@ export function FilterRoute() {
 
 /** Reads the project ref on the client, so the native export's placeholder page works too. */
 export function BoardRoute() {
+  const { cache } = useTasks();
   const params = usePageRouteParams<{ ref: string }>("/tasks/p/[ref]/board");
   if (!params) return <LoadingSkeleton preset="list" />;
   let url: string;
@@ -55,5 +59,5 @@ export function BoardRoute() {
       </div>
     );
   }
-  return <BoardView projectUrl={url} />;
+  return <BoardView key={cache.firstAddressOf(cache.addressOf(url))} projectUrl={url} />;
 }

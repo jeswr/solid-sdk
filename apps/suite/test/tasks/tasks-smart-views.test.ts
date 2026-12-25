@@ -66,6 +66,7 @@ function api(snapshot = cache.getSnapshot()): TasksContextValue {
 }
 vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
   useTasks: () => api(useSyncExternalStore(cache.subscribe, cache.getSnapshot)),
+  useTasksNow: () => () => api(cache.getSnapshot()),
 }));
 
 import { toast } from "@jeswr/suite-ui";
@@ -364,6 +365,7 @@ describe("Upcoming", () => {
     localStorage.setItem("suite.tasks.prefs", JSON.stringify({ weekStart: "sunday" }));
     const inbox = cache.getSnapshot().projects[0] as StoredProject;
     await cache.createTask(inbox, { title: "Late", allDay: "2026-10-31" });
+    await cache.createTask(inbox, { title: "Sunday task", allDay: "2026-11-01" });
     await cache.createTask(inbox, { title: "Monday task", allDay: "2026-11-02" });
     await cache.createTask(inbox, { title: "Future", allDay: "2026-11-16" });
     const { host } = await mount(h("main", null, h(UpcomingView)));
@@ -378,18 +380,26 @@ describe("Upcoming", () => {
       host.querySelector('.tsk-day-cell[data-day-key="2026-11-02"]')?.getAttribute("aria-label"),
     ).toContain("1 task");
     expect(host.querySelector(".tsk-day-cell[data-today]")).not.toBeNull();
-    expect([...host.querySelectorAll("h2")].map((heading) => heading.textContent)).not.toContain(
-      "Overdue",
-    );
+    expect(
+      host.querySelector('.tsk-day-cell[data-day-key="2026-11-01"]')?.getAttribute("aria-label"),
+    ).toContain("0 tasks");
+    // What is late still needs a day, so the week that holds today starts with it.
+    // One late since the week began is there too, and not again under its own day.
+    expect(titles(region(host, "Overdue"))).toEqual(["Late", "Sunday task"]);
+    expect(titles(host).filter((title) => title === "Sunday task")).toHaveLength(1);
     expect(titles(host)).not.toContain("Future");
-    expect(titles(host)).not.toContain("Late");
     await click(host.querySelector('[aria-label="Next week"]') as Element);
+    expect(titles(host)).not.toContain("Late");
     expect(host.querySelector(".tsk-day-cell")?.getAttribute("data-day-key")).toBe("2026-11-08");
     await click(host.querySelector('[aria-label="Previous week"]') as Element);
     expect(host.querySelector(".tsk-day-cell")?.getAttribute("data-day-key")).toBe("2026-11-01");
     await click(button("Today", host));
     expect(host.querySelector(".tsk-day-cell")?.getAttribute("data-day-key")).toBe("2026-11-02");
-    expect(titles(host)).not.toContain("Late");
+    expect(titles(region(host, "Overdue"))).toEqual(["Late", "Sunday task"]);
+    expect(host.querySelector('h2[data-day-key="2026-11-02"]')?.textContent).toMatch(/^Today · /);
+    expect(host.querySelector('h2[data-day-key="2026-11-03"]')?.textContent).toMatch(
+      /^Tomorrow · /,
+    );
     const cell = host.querySelector('.tsk-day-cell[data-day-key="2026-11-04"]') as HTMLElement;
     cell.scrollIntoView = vi.fn();
     await click(cell);

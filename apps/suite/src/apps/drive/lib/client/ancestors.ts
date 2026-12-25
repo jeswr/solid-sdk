@@ -17,6 +17,7 @@ import {
   privateAcl,
   requireAccess,
   samePolicy,
+  type VerifyAccess,
 } from "./access";
 import { discardVersion, ownsEmptyContainer } from "./cleanup";
 import {
@@ -28,6 +29,7 @@ import {
 } from "./commit";
 import { rethrowPendingDeletion } from "./deletion";
 import { type ProtectionRequirement, protectionLedger } from "./protection-ledger";
+import { holdsBytes } from "./read-back";
 
 // Shared by all clients in this tab, including the fresh client used by undo.
 const provisioning = new Map<string, Promise<void>>();
@@ -91,6 +93,8 @@ export function ancestorGuard(options: {
     etag: string,
     checks: CommitChecks & { readonly verifyHeaders: NonNullable<CommitChecks["verifyHeaders"]> },
   ) => Promise<void>;
+  /** Installing its access document gave this folder a new version. */
+  onVersion: (url: string, from: string, etag: string) => void;
   onPrivateFolder?: (url: string) => void;
   onProtectionChange?: (url: string) => void;
 }) {
@@ -193,14 +197,20 @@ export function ancestorGuard(options: {
     );
   };
   const install = async (url: string, policy: OwnAccess, from: string, guard: AccessWriteGuard) => {
-    const saved = await access.install(policy, from, url, guard, async (written) => {
+    let { etag } = guard.identity;
+    const saved = await access.install(policy, from, url, guard, async (written, changed) => {
+      // Some servers count a folder's access document as part of the folder.
+      if (changed) {
+        options.onVersion(url, etag, changed);
+        etag = changed;
+      }
       await ledger.set(url, {
         ...(await requirementFor(written, url)),
-        etag: guard.identity.etag,
+        etag,
         ownAcl: { url: written.url, etag: written.etag },
       });
     });
-    return retireProtection(url, saved, guard.identity.etag, saved.verifyResourceTransition);
+    return retireProtection(url, saved, etag, saved.verifyResourceTransition);
   };
   const cleanup = async (url: string, response: Response, installed?: OwnAccess) => {
     const etag = response.headers.get("etag");
@@ -249,7 +259,7 @@ export function ancestorGuard(options: {
     decision: Exclude<ContainerPolicy, { kind: "owner-only" }>,
     onCreated?: (response: Response) => void,
     put = () => options.putFolder(url),
-    verifyAccess?: () => Promise<void>,
+    verifyAccess?: VerifyAccess,
     effects: CommitEffects = {},
   ): Promise<{ response: Response; policy?: OwnAccess }> => {
     const binding = await bindAccess(access, url, url, true);
@@ -274,8 +284,9 @@ export function ancestorGuard(options: {
         arm: [compensation, ...(effects.arm ?? [])],
         rechecks: [
           async () => {
-            await verifyAccess?.();
-            await binding.recheck();
+            const look = access.looks.fresh();
+            await verifyAccess?.(look);
+            await binding.recheck(look);
           },
         ],
         step: put,
@@ -291,14 +302,17 @@ export function ancestorGuard(options: {
             ...(endpoint ? { ownAcl: { url: endpoint, etag: null } } : {}),
           });
         }
-        await verifyAccess?.();
-        await binding.recheck();
+        await verifyAccess?.(access.looks.recent());
+        await binding.recheck(access.looks.recent());
+        // Without the new item's version nothing says that the access goes to what was made here.
+        if (decision.kind === "archived" && !response.headers.get("etag"))
+          throw new DriveAccessError("Creation receipt unavailable");
         const policy =
           decision.kind === "archived"
             ? await install(url, decision.acl, decision.from, {
                 identity: {
                   url,
-                  etag: response.headers.get("etag") ?? "",
+                  etag: response.headers.get("etag") as string,
                   verifyHeaders: (headers) => {
                     binding.verifyEndpoint(url, headers);
                     return undefined;
@@ -312,7 +326,7 @@ export function ancestorGuard(options: {
         if (policy) {
           installed = policy;
           binding.installed(policy);
-          await binding.recheck();
+          await binding.recheck(access.looks.recent());
         }
         compensation.disarm();
         return { response, ...(policy ? { policy } : {}) };
@@ -491,7 +505,7 @@ export function ancestorGuard(options: {
     decision: ContainerPolicy,
     onCreated?: (response: Response) => void,
     put?: () => Promise<Response>,
-    verifyAccess?: () => Promise<void>,
+    verifyAccess?: VerifyAccess,
     effects?: CommitEffects,
   ): Promise<{ response: Response; policy?: OwnAccess }> => {
     requirePolicy(decision, ["inherit-verified", "archived", "owner-only"]);
@@ -527,7 +541,10 @@ export function ancestorGuard(options: {
         } else if (current.headers.get("x-solid-demo-access-control") !== "none") {
           // A reappearing historical folder has an original audience. Only omit
           // its ledger when current inheritance is verified to be no wider.
-          const inherited = requireAccess(await access.effective(url, true), url);
+          const inherited = requireAccess(
+            await access.effective(url, true, false, access.looks.recent()),
+            url,
+          );
           if (original && accessGains(access.forResource(original, url), inherited).length)
             policy = original;
         }
@@ -560,6 +577,10 @@ export function ancestorGuard(options: {
   return {
     guard,
     check,
+    /** Take away an empty item made here that was never filled, while it is still just that. */
+    discard: async (url: string, made: { response: Response; policy?: OwnAccess }) => {
+      if (await holdsBytes(http, url, new Blob([]))) await cleanup(url, made.response, made.policy);
+    },
     folder: resource,
     file: (
       url: string,
@@ -567,7 +588,7 @@ export function ancestorGuard(options: {
       from: string,
       put: () => Promise<Response>,
       onCreated: (response: Response) => void,
-      verifyAccess?: () => Promise<void>,
+      verifyAccess?: VerifyAccess,
       effects?: CommitEffects,
     ) =>
       resource(

@@ -150,6 +150,8 @@ test("creates, saves, reloads and formats a document accessibly", async ({ page 
   await expect(page.getByRole("link", { name: "Editor test plan", exact: true })).toHaveCount(0, {
     timeout: 15_000,
   });
+  // The message that it is being deleted has an Undo too, until it has faded out.
+  await expect(page.getByText("Deleting “Editor test plan”…", { exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(page.getByRole("link", { name: "Editor test plan", exact: true })).toBeVisible({
     timeout: 15_000,
@@ -223,4 +225,58 @@ test("find replaces atomically and recovers failed offline writes across an offl
   await expect.poll(async () => (await podDocument(page)).updates).toBeGreaterThan(before.updates);
   await page.reload();
   await expect(body).toContainText("dog dog dog safely offline", { timeout: 15_000 });
+});
+
+test("merges the cells picked with the mouse and splits them again", async ({ page }) => {
+  const body = await newDocument(page, "Merged cells");
+  await body.pressSequentially("/table");
+  await page.keyboard.press("Enter");
+  const cells = body.locator("td");
+  await expect(cells).toHaveCount(6);
+  // The first heading is selected, to be typed over, and on a phone its buttons are just below it.
+  await cells.last().click();
+  await cells.first().click();
+  await page.keyboard.type("Ferry");
+  const [from, to] = [await cells.nth(0).boundingBox(), await cells.nth(1).boundingBox()];
+  if (!from || !to) throw new Error("The table isn't shown");
+  await page.mouse.move(from.x + 8, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 8 });
+  await page.mouse.up();
+  const table = page.getByRole("button", { name: "Table", exact: true });
+  await table.click();
+  await page.getByRole("menuitem", { name: "Merge cells", exact: true }).click();
+  await expect(cells).toHaveCount(5);
+  await expect(cells.first()).toHaveAttribute("colspan", "2");
+  await expect(cells.first()).toHaveText("Ferry");
+  await table.click();
+  await page.getByRole("menuitem", { name: "Split cell", exact: true }).click();
+  await expect(cells).toHaveCount(6);
+});
+
+// Nothing pasted is ever lost: the question about a picture used to stand between it and the page.
+test("keeps a pasted picture in the document whatever is done about its description", async ({
+  page,
+}) => {
+  const body = await newDocument(page, "Pasted picture");
+  await body.pressSequentially("Before the picture");
+  await body.evaluate(async (editor) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 300;
+    canvas.height = 150;
+    canvas.getContext("2d")?.fillRect(0, 0, 300, 150);
+    const picture = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve));
+    const data = new DataTransfer();
+    data.items.add(new File([picture as Blob], "shot.png", { type: "image/png" }));
+    editor.dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
+    );
+  });
+  const picture = body.getByRole("img", { name: "Image without a description" });
+  await expect(picture).toBeVisible();
+  const question = page.getByRole("dialog", { name: "Describe the picture", exact: true });
+  await expect(question).toBeVisible();
+  await body.getByText("Before the picture").click({ position: { x: 3, y: 3 }, force: true });
+  await expect(question).toBeHidden();
+  await expect(picture).toBeVisible();
 });

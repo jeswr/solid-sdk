@@ -89,7 +89,7 @@ describe("Sheets workbook service", () => {
     const workbook = book.snapshot as unknown as IWorkbookData;
     expect(workbook.sheets.sheet1?.cellData?.[1]).toEqual({
       0: { v: "001", t: CellValueType.STRING },
-      1: { v: "2026-10-25", t: CellValueType.STRING },
+      1: { v: 46320, t: CellValueType.NUMBER, s: { n: { pattern: "yyyy-mm-dd" } } },
       2: { v: "=1+1", t: CellValueType.STRING },
     });
     expect(book.metadata.sheets[0]?.name).toBe("Imported");

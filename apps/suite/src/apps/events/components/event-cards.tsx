@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { entities, type Invitation, summariseRsvps } from "@jeswr/solid-events";
+import { entities, type Invitation, isEventPicture, summariseRsvps } from "@jeswr/solid-events";
 import { Badge, IconButton } from "@jeswr/suite-ui";
 import { Mail, X } from "lucide-react";
 import Link from "next/link";
@@ -9,6 +9,8 @@ import { dateLocale } from "@/lib/dates";
 import { hostOf, moment, period } from "../lib/format";
 import { type InvitedRow, responseText, senderText } from "../lib/invitations";
 import { replyOverview, tallyText } from "../lib/overview";
+import type { EventsController } from "../state/controller";
+import { useHostedList } from "../state/guest-list";
 import { useReplies } from "../state/replies";
 import { statusOf } from "./event-view";
 
@@ -18,6 +20,7 @@ function Card({
   href,
   date,
   children,
+  picture,
   aside,
 }: {
   /** The event's address, by which focus finds the card again after Back. */
@@ -26,6 +29,8 @@ function Card({
   href: string;
   date?: Date | undefined;
   children: ReactNode;
+  /** One kept in the event itself: a list never asks another website for anything. */
+  picture?: string | undefined;
   aside?: ReactNode;
 }) {
   return (
@@ -48,6 +53,10 @@ function Card({
         </h2>
         {children}
       </div>
+      {picture && isEventPicture(picture) && (
+        // biome-ignore lint/performance/noImgElement: a data URL has nothing for Next to optimise
+        <img className="ev-card-picture" src={picture} alt="" loading="lazy" decoding="async" />
+      )}
       {aside}
     </article>
   );
@@ -58,15 +67,20 @@ export function EventCard({
   event,
   href,
   fetch,
+  controller,
   now,
 }: {
   event: Invitation;
   href: string;
   fetch: typeof globalThis.fetch;
+  controller: EventsController;
   now: Date;
 }) {
   const shared = event.publication === "published" && event.etag !== null;
-  const { state } = useReplies(fetch, event.url, shared);
+  const reading = useReplies(fetch, event.url, shared);
+  // Guests' list of who's coming follows the replies as soon as Events is opened.
+  useHostedList(controller, fetch, event, reading, true);
+  const { state } = reading;
   const status = statusOf(event, now);
   const summary = summariseRsvps(
     state.replies,
@@ -75,7 +89,7 @@ export function EventCard({
   );
   const { tally, replies } = replyOverview(summary, [], false);
   return (
-    <Card id={event.url} name={event.name} href={href} date={event.startDate}>
+    <Card id={event.url} name={event.name} href={href} date={event.startDate} picture={event.image}>
       <p>{period(event, now, false)}</p>
       <p>{event.location ?? (event.onlineUrl ? "Online" : "No place set yet")}</p>
       <p className="ev-card-foot">
@@ -143,10 +157,17 @@ export function InvitedCard({
         ) : row.over ? (
           <Badge variant="secondary">Ended</Badge>
         ) : null}
+        {row.news && !row.over && (
+          <span className="ev-news">
+            {row.news === "changed"
+              ? "A message says this has changed. Open it to see."
+              : "A message says this is cancelled. Open it to check."}
+          </span>
+        )}
         {row.response ? (
           <span>You replied: {responseText(row.response)}</span>
         ) : known ? (
-          !row.over && <span>You haven't replied yet</span>
+          !row.over && !row.news && <span>You haven't replied yet</span>
         ) : (
           <span>Open it to see what it is and reply</span>
         )}

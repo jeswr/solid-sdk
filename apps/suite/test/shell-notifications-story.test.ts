@@ -44,8 +44,12 @@ it("only notifies the demo about things that are in its pod, and links to each o
     }
     if (item.actor) expect(known, item.title).toContain(item.actor.webId);
     if (item.kind === "shared") {
-      expect(url.pathname, item.title).toMatch(/^\/drive\/[fp]\//);
-      expect(url.search).toBe("?from=announced");
+      // A document opens in Docs; Drive checks a spreadsheet first and passes it on to Sheets.
+      if (item.id === "demo-share") expect(url.pathname).toMatch(/^\/docs\/d\//);
+      else {
+        expect(url.pathname, item.title).toMatch(/^\/drive\/f\//);
+        expect(url.search).toBe("?from=announced");
+      }
       expect(await announced(item.target?.id ?? ""), item.title).toEqual({
         actor: item.actor?.webId,
         content: item.body,

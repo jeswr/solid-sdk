@@ -10,7 +10,7 @@ import {
 import { withoutDeniedUnreadable } from "./unreadable.js";
 
 /**
- * Discover ldp:inbox and list at most MAX_MEMBERS, each bounded to MAX_NOTIFICATION_BYTES, then
+ * Discover ldp:inbox and list its newest `limit` (MAX_MEMBERS), each bounded to MAX_NOTIFICATION_BYTES, then
  * attach to each pending or Approving request the choices of an approval the owner's records
  * already pinned for it (read-only). Unreadable members the owner denied (denyUnreadable) are left
  * out.

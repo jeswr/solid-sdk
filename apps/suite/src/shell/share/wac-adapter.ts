@@ -70,6 +70,8 @@ export class WacSharingAdapter implements SharingAdapter {
       commentsUrl?: string;
       /** Credential-free reads of an owner profile or inbox outside the resource's storage. */
       publicFetch?: typeof fetch | undefined;
+      /** The name sent with a request for access. */
+      requesterName?: string | undefined;
     },
   ) {
     this.fetch = refuseRedirects(options.fetch ?? globalThis.fetch);
@@ -89,6 +91,7 @@ export class WacSharingAdapter implements SharingAdapter {
       fetch: this.fetch,
       webId: this.options.webId,
       publicFetch: this.options.publicFetch,
+      requesterName: this.options.requesterName,
     })(url, req);
   }
   private url(value: string) {

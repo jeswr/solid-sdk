@@ -273,6 +273,27 @@ export async function readHeartbeat(client: AgentClient): Promise<Row<Heartbeat>
     },
   ];
 }
+const STEPS = ["looking", "remembering", "proposing", "writing"] as const;
+/** What the agent is doing for the message it is answering. */
+export interface AnswerProgress {
+  /** The message. */
+  answering: string;
+  step: (typeof STEPS)[number];
+  /** The answer as far as it is written. */
+  text: string;
+}
+/** Undefined while there is nothing to show, and null for an agent that never says. */
+export async function readProgress(
+  client: AgentClient,
+): Promise<AnswerProgress | undefined | null> {
+  const doc = await optional(() => client.graph(client.paths.progress));
+  if (!doc) return null;
+  const node = metadataNode(doc.dataset, client.paths.progress);
+  const [answering] = node.iris(`${AGENT}answering`);
+  const step = STEPS.find((known) => known === node.text(`${AGENT}step`));
+  if (!answering || !step) return undefined;
+  return { answering, step, text: node.text(`${AGENT}partialReply`) ?? "" };
+}
 export interface Triage {
   primary: string | undefined;
   urgency: string | undefined;

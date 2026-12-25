@@ -4,6 +4,7 @@ import { Store } from "n3";
 import { describe, expect, it, vi } from "vitest";
 import type { ContactData } from "../src/apps/contacts/lib/model";
 import { ContactsWriteError, PartialWriteError } from "../src/apps/contacts/lib/model/transport";
+import { pointTypes } from "../src/apps/contacts/lib/points";
 import {
   ContactsController,
   ContactsOfflineError,
@@ -430,15 +431,21 @@ describe("Contacts offline outbox", () => {
     expect(errors).toHaveBeenCalledWith("Invalid email.");
   });
 
-  it("refuses an add offline before an address book exists", async () => {
-    const { controller, pod, goOffline } = await outboxSetup();
-    pod.files.delete(BOOK);
+  // Used to be refused with "Create an address book first."
+  it("keeps an add made offline before an address book exists, and makes the book on reconnect", async () => {
+    const { controller, pod, link, outbox, errors } = await outboxSetup();
+    for (const url of [BOOK, PEOPLE, GROUPS]) pod.files.delete(url);
     await controller.refresh();
-    await goOffline().catch(() => {});
+    link.offline = true;
     controller.setOnline(false);
-    await expect(controller.create({ name: "Nobook" })).rejects.toThrow(
-      "Create an address book first.",
-    );
+    await controller.create({ name: "Nobook" });
+    expect(outbox.list()).toHaveLength(1);
+    link.offline = false;
+    controller.setOnline(true);
+    await vi.waitFor(() => expect(outbox.list()).toEqual([]));
+    expect(podText(pod, PEOPLE)).toContain("Nobook");
+    expect(podText(pod, BOOK)).toContain("AddressBook");
+    expect(errors).not.toHaveBeenCalled();
   });
 
   it("keeps the queue in this tab when storage refuses it, and warns", async () => {
@@ -1155,6 +1162,24 @@ describe("Contacts outbox storage", () => {
 });
 
 // AUTHORED-BY Claude Opus 5.5
+describe("a label chosen for a contact added offline", () => {
+  const Mira = { name: "Mira", phones: ["tel:+12025550123"] };
+  const mobile = { ...Mira, phoneTypes: { "tel:+12025550123": ["mobile" as const] } };
+  it("doesn't make the contact look changed elsewhere, and is there afterwards", async () => {
+    const { controller, pod, goOffline, reconnect, errors } = await outboxSetup();
+    await goOffline();
+    const kept = await controller.create(mobile);
+    const dropped = await controller.create({ ...mobile, name: "Nia" });
+    await controller.delete(dropped);
+    await reconnect();
+    expect(errors).not.toHaveBeenCalled();
+    expect(controller.queuedItems()).toEqual([]);
+    expect(pod.files.has(dropped.replace(/#this$/, ""))).toBe(false);
+    const data = person(controller, kept.replace(/#this$/, "")) as ContactData;
+    expect(pointTypes(data, "phones", "tel:+12025550123")).toContain("mobile");
+  });
+});
+
 describe("Contacts offline delete", () => {
   const trash = `${ROOT}contacts/.trash/`;
   const trashed = (pod: { files: Map<string, { body: string }> }) =>

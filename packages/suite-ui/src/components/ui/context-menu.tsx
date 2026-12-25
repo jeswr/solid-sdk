@@ -5,15 +5,41 @@
 import { CheckIcon, ChevronRightIcon, CircleIcon } from "lucide-react";
 import { ContextMenu as ContextMenuPrimitive } from "radix-ui";
 import type * as React from "react";
+import { useState } from "react";
+import { useBackLayer } from "../../lib/back-layer.js";
 import { DensityProvider, useDensity } from "../../lib/density.js";
 import { InertOutside } from "../../lib/inert-outside.js";
 import { screenEdges } from "../../lib/screen-edges.js";
 import { cn } from "../../lib/utils.js";
 
-function ContextMenu({ ...props }: React.ComponentProps<typeof ContextMenuPrimitive.Root>) {
+/** Radix lets nobody else close a context menu, so Back does it as Escape would. */
+function pressEscape() {
+  document.dispatchEvent(
+    new KeyboardEvent("keydown", {
+      key: "Escape",
+      code: "Escape",
+      bubbles: true,
+      cancelable: true,
+    }),
+  );
+}
+
+function ContextMenu({
+  onOpenChange,
+  ...props
+}: React.ComponentProps<typeof ContextMenuPrimitive.Root>) {
+  const [open, setOpen] = useState(false);
+  useBackLayer(open, pressEscape);
   return (
     <DensityProvider>
-      <ContextMenuPrimitive.Root data-slot="context-menu" {...props} />
+      <ContextMenuPrimitive.Root
+        data-slot="context-menu"
+        {...props}
+        onOpenChange={(next) => {
+          setOpen(next);
+          onOpenChange?.(next);
+        }}
+      />
     </DensityProvider>
   );
 }

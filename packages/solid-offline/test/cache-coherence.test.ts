@@ -20,11 +20,11 @@ import { describe, expect, it } from 'vitest';
 import {
   CANONICAL_TURTLE_VARY_KEY,
   deleteVariantBytes,
-  evictListingPages,
+  dropCopies,
 } from '../src/cache-coherence.js';
 import { keyRequest } from '../src/cache-policy.js';
 import { MetadataStore } from '../src/metadata-store.js';
-import { MockByteCache } from './mocks.js';
+import { failedBody, MockByteCache } from './mocks.js';
 
 /**
  * A byte cache that records exactly which synthetic keys were deleted. It keys on
@@ -104,7 +104,7 @@ describe('deleteVariantBytes — no-leak orphan sweep', () => {
 });
 
 // AUTHORED-BY Claude Opus 5.5
-describe('evictListingPages', () => {
+describe('dropCopies', () => {
   it.each([
     true,
     false,
@@ -124,18 +124,59 @@ describe('evictListingPages', () => {
       status: 200,
       nextPages,
     });
+    await meta.put(row(container, [page2]));
     await meta.put(row(page2, []));
     await cache.put(keyRequest(page2, 'accept=text/turtle'), new Response('p2'));
     try {
       const changed: string[] = [];
-      await evictListingPages(
+      await dropCopies(
         container,
-        [row(container, [page2])],
         hooked ? { cache, meta, beforeChange: (url) => changed.push(url) } : { cache, meta },
       );
       expect(changed).toEqual(hooked ? [page2] : []);
       expect(await meta.getByUrl(page2)).toEqual([]);
       expect(await cache.match(keyRequest(page2, 'accept=text/turtle'))).toBeUndefined();
+    } finally {
+      meta.close();
+    }
+  });
+});
+
+describe('cleanup that fails', () => {
+  it('attempts every variant and the orphan sweep when deletes reject', async () => {
+    const cache = new RecordingByteCache();
+    cache.delete = (request) => {
+      cache.deleted.push(request.url);
+      return Promise.reject(new Error('cache locked'));
+    };
+    await deleteVariantBytes(cache, URL_A, ['accept=image/png', 'accept=text/html']);
+    expect(cache.deleted).toEqual(
+      ['accept=image/png', 'accept=text/html', CANONICAL_TURTLE_VARY_KEY].map(
+        (varyKey) => keyRequest(URL_A, varyKey).url,
+      ),
+    );
+  });
+
+  it('evicts the pages named by a cached listing whose body cannot be cancelled', async () => {
+    const meta = await MetadataStore.openNamed(`solid-offline:evict-${Math.random()}`);
+    const cache = new MockByteCache();
+    const container = 'https://pod.example/c/';
+    const page2 = `${container}?page=2`;
+    const row = (url: string) => ({
+      key: `${url} accept=text/turtle`,
+      url,
+      varyKey: 'accept=text/turtle',
+      fetchedAt: 1,
+      aclStatus: 'ok' as const,
+      status: 200,
+    });
+    await meta.put(row(container));
+    await meta.put(row(page2));
+    cache.match = async () =>
+      new Response(failedBody(), { headers: { link: `<${page2}>; rel="next"` } });
+    try {
+      await dropCopies(container, { cache, meta });
+      expect(await meta.getByUrl(page2)).toEqual([]);
     } finally {
       meta.close();
     }

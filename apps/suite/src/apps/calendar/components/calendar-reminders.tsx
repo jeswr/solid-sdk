@@ -7,7 +7,7 @@ import { useCalendarState, useEventsInRange } from "../state/calendar-context";
 import { editorHref } from "../state/editing";
 import { type ReminderSink, scheduleReminders } from "../state/reminder-scheduler";
 import { selectionHref } from "../state/selection";
-import { addDays, calendarHref, dateKey, visibleRange } from "../state/view";
+import { addDays, calendarHref, dateKey, isReadOnly, remindsOf, visibleRange } from "../state/view";
 /** Stable integration seam for the future shell notifications tray. */
 export const reminderSink: ReminderSink = {
   deliver: (notice) => {
@@ -29,7 +29,7 @@ export const reminderSink: ReminderSink = {
 import { useCalendarNavigation } from "./calendar-app";
 
 export function CalendarReminders() {
-  const { session } = useCalendarState();
+  const { session, prefs } = useCalendarState();
   const router = useRouter();
   const [clock, setClock] = useState(() => new Date());
   useEffect(() => {
@@ -45,7 +45,9 @@ export function CalendarReminders() {
   useEffect(() => {
     if (state.status !== "ready") return;
     return scheduleReminders(
-      [...state.events, ...(visible.status === "ready" ? visible.events : [])],
+      [...state.events, ...(visible.status === "ready" ? visible.events : [])].filter((event) =>
+        remindsOf(prefs, event.calendar),
+      ),
       session.webId,
       {
         getItem: (key) => {
@@ -71,13 +73,13 @@ export function CalendarReminders() {
       (event) => {
         const week = calendarHref("week", dateKey(event.data.start));
         router.push(
-          event.calendar.imported
+          isReadOnly(event.calendar)
             ? selectionHref(new URL(week, location.href).href, event)
             : editorHref(event.url, event.data.start, week),
         );
       },
     );
-  }, [state, visible, session.webId, router]);
+  }, [state, visible, prefs, session.webId, router]);
   return null;
 }
 export function DesktopRemindersButton() {

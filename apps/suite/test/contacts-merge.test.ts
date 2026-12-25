@@ -7,8 +7,10 @@ import {
   type ContactGroupData,
   type Snapshot,
 } from "../src/apps/contacts/lib/model";
+import { contactData } from "../src/apps/contacts/lib/model/data";
 import { ensureReplaced, openDocument, saveDocument } from "../src/apps/contacts/lib/model/intent";
 import { ContactsWriteError } from "../src/apps/contacts/lib/model/transport";
+import { pointKind, pointTypes } from "../src/apps/contacts/lib/points";
 import {
   ContactsController,
   type ContactsData,
@@ -24,6 +26,7 @@ import {
   dismissedKey,
   dismissGroup,
   findDuplicates,
+  lessCertain,
   mergeChoices,
   mergeContactData,
   mergedDocument,
@@ -160,7 +163,49 @@ describe("duplicate detection", () => {
     const ann = person("Ann", { phones: ["tel:+12025550199"] }, `${ROOT}contacts/people/8.ttl`);
     const ann2 = person("Zed", { phones: ["tel:+12025550199"] }, `${ROOT}contacts/people/7.ttl`);
     const groups = findDuplicates([bea, bea2, twin, twin2, ann, ann2]);
-    expect(groups.map((entry) => entry.contactIds[0])).toEqual([id(twin), id(bea), id(ann2)]);
+    // The last two groups share a name, which is only a guess, so it comes last.
+    expect(groups.map((entry) => entry.contactIds[0])).toEqual([
+      id(twin),
+      id(bea),
+      id(ann2),
+      id(twin),
+    ]);
+  });
+
+  it("keeps three contacts that all share one email in one group", () => {
+    const all = ["x", "y", "z"].map((name) =>
+      person(name, { emails: ["mailto:team@example.org"] }),
+    );
+    expect(findDuplicates(all).map((entry) => entry.contactIds)).toEqual([all.map(id)]);
+  });
+
+  it("suggests contacts that share only a name, after those that surely match", () => {
+    const at = (file: string) => `${ROOT}contacts/people/${file}.ttl`;
+    const one = person("Mira  Vance", { emails: ["mailto:mira@example.org"] }, at("1"));
+    const two = person("M. Vance", { emails: ["mailto:mira@example.org"] }, at("2"));
+    const three = person("mira vance", { phones: ["tel:+12025550100"] }, at("3"));
+    const four = person("MIRA VANCE", {}, at("4"));
+    const others = [
+      person("", {}, at("5")),
+      person("", {}, at("6")),
+      person("Mi\ud800", {}, at("7")),
+    ];
+    const all = [four, three, two, one, ...others];
+    const groups = findDuplicates(all);
+    expect(groups.map(lessCertain)).toEqual([false, true]);
+    // The certain match counts as one contact: the one with the shared name.
+    expect(groups[1]).toEqual({
+      id: [one, three, four].map(id).join(" "),
+      contactIds: [one, three, four].map(id),
+      reasons: [{ kind: "name", value: "mira vance" }],
+    });
+    // "Not duplicates" about any contact of the certain match counts for all of it.
+    const said = new Set([pairKey(id(two), id(three))]);
+    expect(findDuplicates(all, said)[1]?.contactIds).toEqual([one, four].map(id));
+    said.add(pairKey(id(one), id(four)));
+    expect(findDuplicates(all, said)[1]?.contactIds).toEqual([three, four].map(id));
+    said.add(pairKey(id(three), id(four)));
+    expect(findDuplicates(all, said)).toHaveLength(1);
   });
 
   it("remembers dismissed groups per WebID, tolerating unreadable preferences", () => {
@@ -199,12 +244,22 @@ describe("merge review choices", () => {
       { value: "Ada Lovelace", sourceIds: [id(b)] },
     ]);
     expect(choices.organization).toEqual([{ value: "Engines", sourceIds: [id(a), id(b)] }]);
-    expect(choices.note.map((option) => option.value)).toEqual(["Poet", "Analyst"]);
+    expect(choices.note).toEqual([
+      { value: "Poet\n\nAnalyst", sourceIds: [id(b), id(c)], joined: true },
+      { value: "Poet", sourceIds: [id(b)] },
+      { value: "Analyst", sourceIds: [id(c)] },
+    ]);
     expect(choices.webId.map((option) => option.value)).toEqual([
       "https://a.example/#me",
       "https://b.example/#me",
     ]);
-    expect(mergeChoices([])).toEqual({ name: [], organization: [], note: [], webId: [] });
+    expect(mergeChoices([])).toEqual({
+      name: [],
+      organization: [],
+      jobTitle: [],
+      note: [],
+      webId: [],
+    });
   });
 
   it("defaults to the primary's own values and otherwise keeps the first offered value", () => {
@@ -212,17 +267,43 @@ describe("merge review choices", () => {
     expect(defaultSelection(choices, id(c))).toEqual({
       name: "Ada",
       organization: "Engines",
-      note: "Analyst",
+      note: "Poet\n\nAnalyst",
       webId: "https://a.example/#me",
     });
     expect(defaultSelection(choices, id(b))).toMatchObject({
       name: "Ada Lovelace",
-      note: "Poet",
+      note: "Poet\n\nAnalyst",
       webId: "https://b.example/#me",
     });
+    // A note that already holds the other is not repeated.
+    const longer = person("Ada", { note: "Analyst, and poet" }, `${ROOT}d.ttl`);
+    expect(mergeChoices([c, longer]).note).toEqual([
+      { value: "Analyst, and poet", sourceIds: [id(c), id(longer)] },
+      { value: "Analyst", sourceIds: [id(c)] },
+    ]);
     expect(defaultSelection(mergeChoices([c]), id(c))).toEqual({ name: "Ada", note: "Analyst" });
   });
 
+  it("neither loses a label nor makes one up, whichever contact is kept", () => {
+    const [mine, theirs] = ["tel:+12025550100", "tel:+12025550111"] as const;
+    const old = { name: "Ada", phones: [mine], created: new Date("2026-03-01T00:00:00Z") };
+    const recent = { name: "Ada", phones: [theirs], created: new Date("2027-03-01T00:00:00Z") };
+    for (const [kept, copy] of [
+      [old, recent],
+      [recent, old],
+    ] as const) {
+      const merged = mergeContactData(kept, [copy], {});
+      expect(pointTypes(merged, "phones", mine)).toEqual([]);
+      expect(pointTypes(merged, "phones", theirs)).toContain("mobile");
+      // Read back from the pod, they are the same.
+      const person = { url: "https://pod.example/ada.ttl", data: kept, dataset: new Store() };
+      const store = mergedDocument({ ...person, etag: null } as never, merged);
+      const contact = new Contact("https://pod.example/ada.ttl#this", store, DataFactory);
+      contact.created = kept.created;
+      expect(pointKind(pointTypes(contactData(contact), "phones", mine))).toBe("");
+      expect(pointKind(pointTypes(contactData(contact), "phones", theirs))).toBe("mobile");
+    }
+  });
   it("unions contact points by normalised value, keeping the primary's spelling first", () => {
     const merged = mergeContactData(
       {
@@ -245,6 +326,13 @@ describe("merge review choices", () => {
     expect(merged).toEqual({
       name: "Ada L.",
       emails: ["mailto:Ada@Example.org", "mailto:odd value", "mailto:work@example.org"],
+      // The copy, from an app that means what it says, gives labels to the older contact.
+      emailTypes: {
+        "mailto:Ada@Example.org": ["home"],
+        "mailto:odd value": ["home"],
+        "mailto:work@example.org": ["home"],
+      },
+      phoneTypes: { "tel:+1 (202) 555-0100": ["mobile", "voice"], "tel:12;x": ["mobile"] },
       phones: ["tel:+1 (202) 555-0100", "tel:12;x"],
       organization: "Engines",
       note: "Keep",
@@ -885,6 +973,8 @@ describe("review follow-ups", () => {
         <#other> vcard:fn "Someone" .`,
     });
     const merged = mergeContactData(primary.data, [copy.data], { note: "Chosen away" });
+    // Websites used to be lost with the copy.
+    expect(merged.websites).toEqual(["https://d.example/home"]);
     const document = mergedDocument(primary, merged);
     expect(mergeLosses(document, id(primary), copy)).toEqual([
       "Work label on email PAT@example.org",
@@ -894,9 +984,30 @@ describe("review follow-ups", () => {
       "pref on email pat@example.org",
       "street-address on address",
       "type Extra",
-      "website https://d.example/home",
       "x",
     ]);
+    // What an old contact says of every phone is no loss, whatever the kept one says of it.
+    const phoneOf = (name: string, type: string) =>
+      openDocument({
+        url: `${ROOT}contacts/people/${name}.ttl`,
+        etag: '"1"',
+        turtle: `${VCARD_PREFIX} <#this> a vcard:Individual; vcard:fn "Sam"; vcard:hasUID "urn:uuid:${name}";
+          <http://purl.org/dc/terms/created> "2020-01-01T00:00:00Z"^^<http://www.w3.org/2001/XMLSchema#dateTime>;
+          vcard:hasTelephone [ a vcard:${type}; vcard:value <tel:+12025550123> ] .`,
+      });
+    const [work, old] = [await phoneOf("sam", "Work"), await phoneOf("sam-old", "Cell")];
+    const same = mergeContactData(work.data, [old.data], {});
+    expect(same.phoneTypes).toEqual({ "tel:+12025550123": ["work"] });
+    expect(mergeLosses(mergedDocument(work, same), id(work), old)).toEqual([]);
+    // Labels on emails are kept without a phone to go with them.
+    const labelled = { name: "Lee", emails: ["mailto:l@example.org"] };
+    expect(
+      mergeContactData(
+        { ...labelled, emailTypes: { "mailto:l@example.org": ["work"] } },
+        [labelled],
+        {},
+      ),
+    ).not.toHaveProperty("phoneTypes");
     // A plain copy whose contact points all carry over loses nothing.
     const plain = await openDocument({
       url: `${ROOT}contacts/people/pat-plain.ttl`,

@@ -13,8 +13,8 @@ const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", 
 
 /** `/calendar/settings`: default view, week start, default reminder, tasks and alerts. */
 export function CalendarSettings() {
-  const { prefs, setPrefs, session } = useCalendarState();
-  const [view, setView] = useDefaultView();
+  const { prefs, setPrefs, session, settingsPlace } = useCalendarState();
+  const [view, setView] = useDefaultView(session.webId);
   const [secondZone, setSecondZone] = useSecondZone(session.webId);
   return (
     <section className="cal-settings" aria-labelledby="cal-settings-title">
@@ -82,8 +82,9 @@ export function CalendarSettings() {
         <DesktopRemindersButton />
       </fieldset>
       <p className="cal-muted">
-        These settings are kept on this device. The default view applies to everyone who uses
-        Calendar here.
+        {settingsPlace === "device"
+          ? "These settings are kept on this device only: your pod couldn't confirm that nobody else would see them."
+          : "These settings, and which calendars you hide, are kept in your pod and follow you to your other devices. Reminders are turned on for each device."}
       </p>
     </section>
   );

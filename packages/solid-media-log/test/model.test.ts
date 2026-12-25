@@ -37,6 +37,10 @@ describe("generated media log", () => {
           repeatCount: 2,
           source: "Manual",
           origin: "https://example.org/work",
+          season: 0,
+          progressTotal: 12,
+          added: "2026-01-01T19:20:00.000Z",
+          privateNote: "Sam has seen up to episode 4.",
         };
         const ttl = await serializeMediaLog(url, data);
         const dataset = await parseRdf(ttl, "text/turtle", { baseIRI: url });
@@ -215,4 +219,61 @@ it("accepts HTTPS work-kind values on read and writes HTTP kind values", () => {
     new nodes.MediaLog.work.Wrapper(nodes.MediaLog.work.subject(url), rebuilt, DataFactory)
       .workType,
   ).toBe("http://schema.org/Book");
+});
+
+describe("what release 0.2.0 added", () => {
+  const episodes: MediaEntry = {
+    ...base,
+    kind: "tv",
+    status: "in-progress",
+    progress: 9,
+    progressTotal: 8,
+    progressUnit: "episode",
+  };
+  it("reads an entry of 0.1.0 as it was", async () => {
+    const old = `@prefix medialog: <https://jeswr.org/ns/media-log#> .
+@prefix sdo: <http://schema.org/> .
+<${url}#it> a medialog:LogEntry ;
+  <https://jeswr.org/ns/core#about> <${url}#work> ;
+  medialog:status "in-progress" ; medialog:progress 5 ; medialog:progressUnit "episode" .
+<${url}#work> a <https://jeswr.org/ns/sectors/media#CreativeWork> ;
+  <http://purl.org/dc/terms/title> "Signal Station" ; sdo:additionalType sdo:TVSeries .`;
+    expect(parseMediaLog(url, await parseRdf(old, "text/turtle", { baseIRI: url }))).toEqual({
+      title: "Signal Station",
+      kind: "tv",
+      status: "in-progress",
+      progress: 5,
+      progressUnit: "episode",
+      review: undefined,
+      started: undefined,
+      finished: undefined,
+    });
+  });
+  it("still opens and edits an entry whose progress is past its total", () => {
+    expect(parseMediaLog(url, buildMediaLog(url, episodes))).toMatchObject(episodes);
+    expect(validateEntry({ ...episodes, rating: 4 }, episodes).rating).toBe(4);
+    expect(() => validateEntry({ ...episodes, progress: 10 }, episodes)).toThrow(
+      "Episode 10 is past the last one, 8",
+    );
+    expect(() => validateEntry({ ...episodes, kind: "book", progressUnit: "page" }, {})).toThrow(
+      "Page 9 is past the last one, 8",
+    );
+    expect(validateEntry({ ...episodes, progress: 8 }, episodes).progress).toBe(8);
+  });
+  it("counts seasons in episodes, and bounds a note, only for what is changed", () => {
+    const odd: MediaEntry = { ...base, season: 2, privateNote: "x".repeat(20_001) };
+    expect(parseMediaLog(url, buildMediaLog(url, odd))).toMatchObject(odd);
+    expect(validateEntry({ ...odd, year: 2020 }, odd).year).toBe(2020);
+    expect(() => validateEntry({ ...odd, season: 3 }, odd)).toThrow("counted in seasons");
+    expect(() => validateEntry({ ...odd, season: undefined }, base)).toThrow("note is too long");
+  });
+  it.each([
+    [{ season: -1 }, "season"],
+    [{ season: 1.5 }, "season"],
+    [{ progressTotal: 0 }, "above zero"],
+    [{ progressTotal: 2.5 }, "above zero"],
+    [{ added: "yesterday" }, "date added"],
+  ])("refuses %j", (change, message) => {
+    expect(() => validateEntry({ ...base, ...change })).toThrow(message);
+  });
 });

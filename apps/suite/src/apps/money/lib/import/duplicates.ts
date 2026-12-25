@@ -19,9 +19,13 @@ export function transactionHash(transaction: ImportedTransaction): string {
   return (hash >>> 0).toString(16).padStart(8, "0");
 }
 
-/** A payment that is there already. A note under the statement's text gives it a second reading. */
+/**
+ * A payment that is there already. A note under the statement's text gives it a second reading,
+ * and a payee that was given another name since is still what the bank called it, a third.
+ */
 export interface ExistingTransaction extends ImportedTransaction {
   readonly title?: string;
+  readonly original?: string | undefined;
 }
 /**
  * Compare one account/currency at a time. Each existing payment accounts for one incoming row, so
@@ -37,6 +41,7 @@ export function detectDuplicates(
   for (const read of [
     (row: ExistingTransaction) => row,
     ({ title, ...row }: ExistingTransaction) => title && { ...row, description: title },
+    ({ original, ...row }: ExistingTransaction) => original && { ...row, description: original },
   ]) {
     const known = new Map<string, ExistingTransaction[]>();
     for (const row of existing) {

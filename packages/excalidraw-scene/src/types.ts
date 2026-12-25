@@ -9,7 +9,9 @@ export const ELEMENT_TYPES = [
   "text",
   "image",
 ] as const;
-export type ElementType = (typeof ELEMENT_TYPES)[number];
+/** Sections, and web pages held on the board, which are shown as a named box. */
+export const FRAME_TYPES = ["frame", "embeddable"] as const;
+export type ElementType = (typeof ELEMENT_TYPES)[number] | (typeof FRAME_TYPES)[number];
 export type Point = readonly [number, number];
 /** Unknown keys and future element types survive editing and export. */
 export interface SceneElement {

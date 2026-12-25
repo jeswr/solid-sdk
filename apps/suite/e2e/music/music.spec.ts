@@ -110,10 +110,10 @@ test("home periods, library, likes, search, albums, artists and history", async 
   await expect(visibleLike(page, "Like Amber Sky")).toBeVisible();
   await capture(page, info, "tracks");
   await visibleLike(page, "Like Amber Sky").click();
-  await expect(visibleLike(page, "Unlike Amber Sky")).toHaveAttribute("aria-pressed", "true");
+  await expect(visibleLike(page, "Like Amber Sky")).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator(".mus-save")).toBeHidden();
   await ready(page, "/music/liked", "Liked songs");
-  await expect(visibleLike(page, "Unlike Amber Sky")).toBeVisible();
+  await expect(visibleLike(page, "Like Amber Sky")).toBeVisible();
   await capture(page, info, "liked");
   const search = page.getByRole("combobox", { name: "Search in Music" });
   // Phones keep the search box behind a button.
@@ -267,7 +267,7 @@ test("create playlist, add three songs, reorder by keyboard and persist", async 
     page.getByRole("heading", { name: "This playlist is empty", exact: true }),
   ).toBeVisible();
   await accessible(page);
-  // A playlist goes at once and can be brought back; only songs and their files ask first.
+  // A playlist goes at once and can be brought back.
   await more.click();
   await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
   await expect(page).toHaveURL(/\/music\/playlists$/u);
@@ -432,6 +432,8 @@ test("upload owned WAV, play, pause, keep playback between routes and manage que
   await expect(now.getByRole("list", { name: "Songs in the queue" })).toContainText("My chime");
   await accessible(page);
   await now.getByRole("button", { name: "Clear queue", exact: true }).click();
+  // With one song left there is nothing to clear: the same place closes the player.
+  await now.getByRole("button", { name: "Close player", exact: true }).click();
   await expect(player).toHaveCount(0);
   await expect(now).toHaveCount(0);
   await capture(page, info, "owned-audio");

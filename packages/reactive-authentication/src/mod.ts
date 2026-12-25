@@ -54,6 +54,7 @@ export * from "./oauth/MsalTokenSource.js";
 export * from "./oauth/OAuthBearerTokenProvider.js";
 export * from "./oauth/OAuthCodeSource.js";
 export * from "./PatternIssuerProvider.js";
+export * from "./ProviderNotIdentifiedError.js";
 export * from "./ReactiveAuthenticationClient.js";
 // Errors
 export * from "./ReactiveAuthenticationError.js";
@@ -68,6 +69,7 @@ export * from "./StorageContext.js";
 export * from "./supportsOfflineAccess.js";
 export * from "./TokenProvider.js";
 export * from "./transport.js";
+export * from "./UnboundTokenError.js";
 export * from "./UnrecognizedRequestUri.js";
 export { isWithin } from "./url.js";
 export * from "./WebIdIssuerProvider.js";

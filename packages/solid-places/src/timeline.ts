@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
-import { parseGeoJsonPlaces, parseXmlPlaces } from "./saved-places.js";
+import { parseCsvPlaces, parseGeoJsonPlaces, parseXmlPlaces } from "./saved-places.js";
 import {
   haversine,
   IMPORT_LIMITS,
@@ -26,6 +26,7 @@ export {
   type ImportedPlace,
   type ImportedVisit,
   type TimelineImport,
+  type UnplacedPlace,
 } from "./values.js";
 
 export const CATEGORIES = [
@@ -106,12 +107,14 @@ function json(source: string): unknown {
   }
 }
 /**
- * Read any file Places accepts: a Google Timeline export, saved places as GeoJSON or KML, or
- * GPX waypoints and tracks. The content decides the format, not the file name.
+ * Read any file Places accepts: a Google Timeline export, saved places as GeoJSON or KML, GPX
+ * waypoints and tracks, or a list of saved places as CSV. The content decides the format; the
+ * file name is only the name of a CSV list.
  */
-export function parsePlacesFile(source: string): TimelineImport {
+export function parsePlacesFile(source: string, filename = ""): TimelineImport {
   const start = bounded(source).slice(0, 1024).trimStart();
   if (start.startsWith("<")) return parseXmlPlaces(source);
+  if (!/^[[{]/.test(start) && /\.csv$/i.test(filename)) return parseCsvPlaces(source, filename);
   const value = json(source);
   return obj(value).type === "FeatureCollection"
     ? parseGeoJsonPlaces(obj(value))

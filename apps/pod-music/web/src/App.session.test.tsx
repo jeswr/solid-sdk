@@ -16,12 +16,6 @@ const music = vi.hoisted(() => ({
   findTrackContainers: vi.fn<(webId: string) => Promise<string[]>>(),
   library: undefined as MusicLibraryProps | undefined,
   publicFetch: vi.fn<typeof fetch>(async () => new Response("public")),
-  // The storages the sign-in core has verified for an account (auth/pod-auth.test.ts covers it).
-  storages: vi.fn<(webId: string) => Promise<string[]>>(),
-}));
-vi.mock("./auth/pod-auth", async (original) => ({
-  ...(await original<typeof import("./auth/pod-auth")>()),
-  verifiedStorages: music.storages,
 }));
 // The credential-free fetch the host gives discovery for reads outside the pod root.
 vi.mock("@jeswr/app-session", async (original) => ({
@@ -59,11 +53,6 @@ beforeEach(() => {
   sessionStorage.clear();
   music.stores.mockClear();
   music.publicFetch.mockClear();
-  music.storages
-    .mockReset()
-    .mockImplementation(async (webId) =>
-      webId === WEB_ID ? [POD_ROOT] : ["https://storage.example/bob/"],
-    );
   music.findTrackContainers.mockReset().mockResolvedValue([`${POD_ROOT}collection/tracks/`]);
   music.library = undefined;
   vi.stubEnv("VITE_HOME_IDP", "https://provider.example/");
@@ -81,12 +70,15 @@ function mount(
   {
     fake = fakePodAuth(),
     readProfile = async () => profile,
+    storages = [POD_ROOT],
   }: {
     fake?: ReturnType<typeof fakePodAuth>;
     readProfile?: (webId: string) => Promise<Profile>;
+    /** What the sign-in core has verified; the profile's own claims stay as they are. */
+    storages?: string[];
   } = {},
 ) {
-  if (restored) fake.auth.restore.mockResolvedValue(identity);
+  if (restored) fake.auth.restore.mockResolvedValue({ ...identity, storages });
   const view = render(
     <StrictMode>
       <ThemeProvider>
@@ -296,10 +288,8 @@ it("drops the first account's pending discovery and library when another account
 
 it("gives discovery the session fetch on every storage verified for the account, and only those", async () => {
   const second = "https://second.example/alice/";
-  music.storages.mockResolvedValue([POD_ROOT, second]);
-  const { auth } = mount(true);
+  const { auth } = mount(true, { storages: [POD_ROOT, second] });
   await screen.findByText("Your private tracks");
-  expect(music.storages).toHaveBeenCalledWith(WEB_ID);
   const discovery: typeof fetch = music.stores.mock.calls[0][0].fetch;
   await discovery(`${second}settings/publicTypeIndex.ttl`);
   await discovery(`${POD_ROOT}settings/publicTypeIndex.ttl`);
@@ -315,8 +305,8 @@ it("gives discovery the session fetch on every storage verified for the account,
 });
 
 it("gives discovery the public fetch everywhere when the core verified no storage", async () => {
-  music.storages.mockResolvedValue([]);
-  const { auth } = mount(true);
+  // The pod root is then only what the public profile claims.
+  const { auth } = mount(true, { storages: [] });
   await screen.findByText("Your private tracks");
   const discovery: typeof fetch = music.stores.mock.calls[0][0].fetch;
   await discovery(`${POD_ROOT}settings/publicTypeIndex.ttl`);

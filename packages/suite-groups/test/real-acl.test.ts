@@ -11,6 +11,8 @@ import { NamedNodeAs, NamedNodeFrom, SetFrom, TermWrapper } from "@rdfjs/wrapper
 import { DataFactory, Store, Writer } from "n3";
 import { describe, expect, it, vi } from "vitest";
 import {
+  FOLLOWED_FULL,
+  FOLLOWED_LIMIT,
   GROUP_TARGET,
   GROUP_UNSAFE,
   GROUPS_UNVERIFIED,
@@ -799,6 +801,63 @@ describe("access that followed a collection is taken back with it", () => {
     expect((await directory.retract(album)).removed).toEqual([{ group: team.id, url: photo }]);
     // Never a target outside this pod.
     expect((await directory.retract(`${root}photos/gone.ttl`)).failed).toHaveLength(1);
+  });
+  /** Fills the records up to the limit with those of `key`. */
+  async function fill(storage: Awaited<ReturnType<typeof albums>>["storage"], key: unknown[]) {
+    const read = await storage.read(settings);
+    const data = JSON.parse(await read.text());
+    data.extended[JSON.stringify(key)] = Array.from(
+      { length: FOLLOWED_LIMIT },
+      (_, index) => `${root}photos/old-${index}.jpg`,
+    );
+    await storage.write(settings, JSON.stringify(data), {
+      contentType: "application/json",
+      ifMatch: read.etag as string,
+    });
+  }
+  it.each([
+    ["collection", (family: string) => [family, `${root}photos/gone.ttl`]],
+    ["group", () => [`${root}groups/gone.ttl#this`, `${root}photos/gone.ttl`]],
+    ["name", () => ["no JSON pair"]],
+  ])("makes room by dropping the records of a %s that is gone", async (_name, key) => {
+    const { directory, storage, family, album, second, photo, follow, roles, records } =
+      await albums();
+    await directory.share(family.id, album, "viewer");
+    await fill(storage, key(family.id));
+    await follow(album, photo, second);
+    expect(await records()).toEqual({ [JSON.stringify([family.id, album])]: [photo, second] });
+    expect((await directory.retract(album)).removed).toHaveLength(2);
+    expect(await roles(photo)).toEqual({});
+  });
+  it("gives no access that it can't record", async () => {
+    const { directory, storage, family, album, second, photo, follow, roles } = await albums();
+    await directory.share(family.id, album, "viewer");
+    await directory.share(family.id, second, "viewer");
+    await fill(storage, [family.id, second]);
+    await expect(follow(album, photo)).rejects.toThrow(FOLLOWED_FULL);
+    expect(await roles(photo)).toEqual({});
+    // A collection that can't be looked at may still be there.
+    const head = vi.mocked(storage.head).getMockImplementation() as typeof storage.head;
+    vi.mocked(storage.head).mockImplementation(async (url, options) => {
+      if (url === second) throw new StorageError("network", { method: "HEAD", url });
+      return head(url, options);
+    });
+    await expect(follow(album, photo)).rejects.toThrow(FOLLOWED_FULL);
+  });
+  it("forgets access that an app has closed itself, and changes none", async () => {
+    const { directory, storage, family, team, album, photo, second, follow, roles, records } =
+      await albums();
+    for (const group of [family, team]) await directory.share(group.id, album, "viewer");
+    await follow(album, photo, second);
+    await directory.forget((group, url) => group === family.id && url === photo);
+    expect(await records()).toEqual({
+      [JSON.stringify([family.id, album])]: [second],
+      [JSON.stringify([team.id, album])]: [photo, second],
+    });
+    expect(await roles(photo)).toEqual({ [family.id]: "viewer", [team.id]: "viewer" });
+    const { etag } = await storage.head(settings);
+    await directory.forget(() => false);
+    expect((await storage.head(settings)).etag).toBe(etag);
   });
   it.each([
     null,

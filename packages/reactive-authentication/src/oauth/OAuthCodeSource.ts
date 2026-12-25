@@ -149,6 +149,8 @@ export class OAuthCodeSource implements AccessTokenSource {
         offlineAccess: false,
         consentForOfflineAccess: false,
         serverQuirks: false,
+        // One server, named by the application, whose client registration is not shared with any other.
+        fixedAuthorizationServer: true,
         requireS256: true,
         silentFirst: options.silentFirst ?? false,
         authorizationParameters: { ...options.parameters, ...indicators },

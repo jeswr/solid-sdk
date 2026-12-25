@@ -10,6 +10,7 @@ import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { demoPublicFetch } from "@/lib/demo-pod/constants";
 import type { PodSession } from "@/lib/session/types";
 import { groupDirectory } from "@/shell/groups/client";
+import { BUTTON_ONLY_TOAST } from "@/shell/undo/toasts";
 import { useHomeSession } from "../components/home-app";
 import { httpUrl, inStorage, subjectOf } from "../lib/model/rdf";
 import { readTypeIndexes } from "../lib/model/type-index";
@@ -19,12 +20,16 @@ import {
   type ClientMetadata,
   endsGroupSharing,
   isClientIdDocument,
+  isProfileLine,
   LockoutError,
   loadPermissions,
   PartialRevokeError,
   type PermissionLine,
   type PermissionsSnapshot,
+  PROFILE_STAYS_PUBLIC,
+  ProfileNotKeptError,
   planRevoke,
+  profileLines,
   RestoreConflictError,
   type RevokePlan,
   resolveClientName,
@@ -33,6 +38,7 @@ import {
 } from "../lib/permissions";
 import { leftOverPlaces, removeLeftOver } from "../lib/permissions/left-over";
 import { changeLwsExpiry, isLwsGrantStorage, loadLwsPermissions } from "../lib/permissions/lws";
+import { showsProfile } from "../lib/permissions/set-up";
 import {
   accessLeft,
   agentName,
@@ -262,8 +268,17 @@ interface SessionCache {
   identity: string;
   people: ReturnType<typeof createPeopleNameResolver>;
   snapshot?: PermissionsSnapshot;
-  /** The person asked for the whole pod: later checks go as far, so nothing found drops out. */
+  /** Access was changed here since the snapshot, so it no longer says who has it. */
+  outdated?: boolean;
+  /**
+   * Who had the whole pod checked. Later checks go as far, so that nothing found drops out. One that
+   * the page started by itself does so only while the connection does not ask for little data.
+   */
+  whole?: "asked" | "automatic";
+  /** The latest check went as far as this page can go. */
   thorough?: boolean;
+  /** When a check of the whole pod last ended. */
+  checkedAt?: number;
   clients: Record<string, ClientMetadata>;
   /** Resolved display names by agent key, applied to every later snapshot. */
   names: Record<string, string>;
@@ -302,7 +317,16 @@ function itemNames(entry: UndoEntry, sources: string[]): string {
 const CHECK = { maxDepth: 8 };
 /** What "Check the rest" may use on a large pod (LWS counts resources, not requests). */
 const THOROUGH = { maxDepth: 24, maxRequests: 20_000, maxResources: 5_000 };
+/** A change waits this long after a check of the whole pod before it is checked again. */
+const WHOLE_PAUSE_MS = 30_000;
 const caches = new WeakMap<typeof globalThis.fetch, SessionCache>();
+/** Whether the person or their connection asks for little data. */
+export function savesData(): boolean {
+  const { connection } = navigator as {
+    connection?: { saveData?: boolean; effectiveType?: string };
+  };
+  return !!connection?.saveData || !!connection?.effectiveType?.endsWith("2g");
+}
 export function readPermissionsView(): PermissionsView {
   try {
     return localStorage.getItem("suite.permissions.view") === "advanced" ? "advanced" : "overview";
@@ -385,14 +409,31 @@ export function usePermissions() {
   const scopedState = stateOwner.current === sessionCache ? state : initialPermissionsState;
   stateRef.current = scopedState;
 
+  /** The check of the whole pod that is under way, and whether something changed meanwhile. */
+  const running = useRef<{ seq: number; changed: boolean }>(undefined);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  /** After a change elsewhere. A long check goes on, and one more follows it, after a pause. */
+  const refreshSoon = useRef((_ms: number) => {});
   const refresh = useCallback(async () => {
     if (sessionCache.writing || (!navigator.onLine && sessionCache.snapshot)) return;
+    // Whatever was waiting to be checked is part of this.
+    clearTimeout(timer.current);
     const seq = ++generation.current;
     walk.current?.abort();
     walk.current = new AbortController();
     const { signal } = walk.current;
-    const limits = sessionCache.thorough ? THOROUGH : CHECK;
+    const whole =
+      sessionCache.whole === "asked" || (sessionCache.whole === "automatic" && !savesData());
+    sessionCache.thorough = whole;
+    const limits = whole ? THOROUGH : CHECK;
+    const run = { seq, changed: false };
+    running.current = whole ? run : undefined;
     setChecking(true);
+    const showEarlier = () => {
+      if (!sessionCache.snapshot || sessionCache.outdated) return false;
+      dispatch({ type: "loaded", snapshot: sessionCache.snapshot });
+      return true;
+    };
     try {
       // Existing discovery supplies registrations; the permissions model owns all aggregation.
       let locations: Awaited<ReturnType<typeof readTypeIndexes>>["locations"] = [];
@@ -437,7 +478,7 @@ export function usePermissions() {
             });
       if (snapshot.rows.some((row) => row.kind === "group")) {
         try {
-          const groups = await (await groupDirectory(session)).list();
+          const { groups } = await (await groupDirectory(session)).listing();
           snapshot.rows = snapshot.rows.map((row) => {
             const group = row.kind === "group" && groups.find((group) => group.id === row.id);
             return group ? { ...row, name: group.name, members: group.members } : row;
@@ -447,6 +488,15 @@ export function usePermissions() {
         }
       }
       if (!mounted.current || seq !== generation.current) return;
+      // The connection went during the check. What an earlier one found says more than the rest of
+      // this one, and "nothing shared" would be a guess. The page checks again once it is back.
+      if (!navigator.onLine && snapshot.failures.length) {
+        if (showEarlier()) return;
+        if (!snapshot.rows.length) {
+          dispatch({ type: "error" });
+          return;
+        }
+      }
       if (!snapshot.rows.length && snapshot.failures.some((f) => f.url === session.storageUrl)) {
         dispatch({ type: "error" });
         return;
@@ -458,6 +508,7 @@ export function usePermissions() {
         });
       const current: PermissionsSnapshot = { ...snapshot, rows: named(snapshot.rows) };
       sessionCache.snapshot = current;
+      sessionCache.outdated = false;
       dispatch({ type: "loaded", snapshot: current });
       // Paint fallback names immediately and apply each foreign name as it settles:
       // one slow profile or Client ID Document never holds back the others.
@@ -481,15 +532,39 @@ export function usePermissions() {
           void sessionCache.people(row.id).then((name) => apply(row.key, name));
       }
     } catch {
-      if (mounted.current && seq === generation.current) dispatch({ type: "error" });
+      if (!mounted.current || seq !== generation.current) return;
+      if (navigator.onLine || !showEarlier()) dispatch({ type: "error" });
     } finally {
-      if (mounted.current && walk.current?.signal === signal) setChecking(false);
+      if (mounted.current && walk.current?.signal === signal) {
+        setChecking(false);
+        running.current = undefined;
+        if (whole) sessionCache.checkedAt = Date.now();
+        if (run.changed) refreshSoon.current(0);
+      }
     }
   }, [session, sessionCache]);
-  const checkRest = useCallback(() => {
-    sessionCache.thorough = true;
-    return refresh();
-  }, [refresh, sessionCache]);
+  refreshSoon.current = (ms) => {
+    const { whole, checkedAt = 0 } = sessionCache;
+    const pause = whole ? checkedAt + WHOLE_PAUSE_MS - Date.now() : 0;
+    clearTimeout(timer.current);
+    timer.current = setTimeout(
+      () => {
+        if (running.current && running.current.seq === generation.current)
+          running.current.changed = true;
+        else void refresh();
+      },
+      Math.max(ms, pause),
+    );
+  };
+  /** `automatic` when nobody asked for it. */
+  const checkRest = useCallback(
+    (automatic = false) => {
+      if (!automatic) sessionCache.whole = "asked";
+      else sessionCache.whole ??= "automatic";
+      return refresh();
+    },
+    [refresh, sessionCache],
+  );
 
   useEffect(() => {
     mounted.current = true;
@@ -509,16 +584,12 @@ export function usePermissions() {
     setClients({ ...sessionCache.clients });
     setOnline(navigator.onLine);
     void refresh();
-    let timer: ReturnType<typeof setTimeout>;
     let lastFocus = Date.now();
-    const unsubscribe = onStorageChange(session, () => {
-      clearTimeout(timer);
-      timer = setTimeout(() => void refresh(), 250);
-    });
+    const unsubscribe = onStorageChange(session, () => refreshSoon.current(250));
     const focus = () => {
       if (!unsubscribe && Date.now() - lastFocus >= 60_000) {
         lastFocus = Date.now();
-        void refresh();
+        refreshSoon.current(0);
       }
     };
     const connection = () => {
@@ -534,7 +605,7 @@ export function usePermissions() {
       walk.current?.abort();
       sessionCache.settled.delete(settled);
       sessionCache.busy.delete(busy);
-      clearTimeout(timer);
+      clearTimeout(timer.current);
       unsubscribe?.();
       window.removeEventListener("focus", focus);
       window.removeEventListener("online", connection);
@@ -546,6 +617,7 @@ export function usePermissions() {
   const acquire = useCallback(() => {
     const lock = {};
     sessionCache.writing = lock;
+    sessionCache.outdated = true;
     for (const listener of sessionCache.busy) listener();
     return lock;
   }, [sessionCache]);
@@ -667,8 +739,19 @@ export function usePermissions() {
       if (line && !own) return;
       const kept =
         target === "makePrivate"
-          ? splits.flatMap(({ row, groups }) => (groups.length ? [{ ...row, lines: groups }] : []))
+          ? splits.flatMap(({ row, groups }) => {
+              const lines = [...profileLines(row, session.webId), ...groups];
+              return lines.length ? [{ ...row, lines }] : [];
+            })
           : [];
+      const keepsGroups = target === "makePrivate" && splits.some(({ groups }) => groups.length);
+      // Signing in needs the profile: only its own line, switched off by itself, closes it.
+      const keepsProfile = line
+        ? !isProfileLine(line, session.webId) &&
+          rows.some(
+            (r) => r.kind === "public" && showsProfile({ ...r, lines: [line] }, session.webId),
+          )
+        : rows.some((r) => r.kind === "public" && showsProfile(r, session.webId));
       const lock = acquire();
       const seq = ++generation.current;
       // The plan and its toast outlive the page; only this page's state needs it live.
@@ -677,7 +760,7 @@ export function usePermissions() {
       let plan: RevokePlan = { changes: [] };
       try {
         plan = own
-          ? planRevoke(own, "line")
+          ? planRevoke(own, "line", session.storageUrl, session.webId)
           : target === "makePrivate"
             ? planRevoke(
                 {
@@ -688,8 +771,9 @@ export function usePermissions() {
                 },
                 "make-private",
                 session.storageUrl,
+                session.webId,
               )
-            : planRevoke(activeRows[0] as AgentRow, "all");
+            : planRevoke(activeRows[0] as AgentRow, "all", session.storageUrl, session.webId);
         const result = await applyRevoke(plan, {
           fetch: session.fetch,
           storage: session.storageUrl,
@@ -707,7 +791,8 @@ export function usePermissions() {
           target === "makePrivate" &&
           activeRows.some((active) => endsGroupSharing(active, session.storageUrl));
         const rest = [
-          kept.length ? GROUPS_STAY_PUBLIC : "",
+          keepsProfile ? PROFILE_STAYS_PUBLIC : "",
+          keepsGroups ? GROUPS_STAY_PUBLIC : "",
           stops ? GROUPS_STOPPED : "",
           leftText(name, left),
         ]
@@ -725,7 +810,7 @@ export function usePermissions() {
             : target === "makePrivate"
               ? left.incomplete
                 ? "The public and signed-in access found was removed"
-                : kept.length
+                : keepsProfile || keepsGroups
                   ? "Other public and signed-in access removed"
                   : "Public and signed-in access removed"
               : rest
@@ -744,12 +829,16 @@ export function usePermissions() {
             ? "This storage doesn't support changing access here yet"
             : error instanceof LockoutError
               ? "This change would remove your own access"
-              : `Couldn't change access for ${name}`;
+              : error instanceof ProfileNotKeptError
+                ? error.message
+                : `Couldn't change access for ${name}`;
         if (error instanceof PartialRevokeError) {
           const token = crypto.randomUUID();
           sessionCache.undos.set(token, undoEntry(error.undo, plan, session.storageUrl));
           toast.error(message, {
             duration: Infinity,
+            // It stays until it is answered, and Ctrl+Z on another page must not give access back.
+            className: BUTTON_ONLY_TOAST,
             description: "Some changes were saved. Undo them or refresh before trying again.",
             action: { label: "Undo", onClick: (click) => void undo(token, click) },
           });
@@ -806,6 +895,7 @@ export function usePermissions() {
     clients: stateOwner.current === sessionCache ? clients : {},
     refresh,
     checking,
+    thorough: !!sessionCache.thorough,
     checkRest,
     revoke,
     undo,

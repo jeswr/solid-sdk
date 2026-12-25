@@ -2,7 +2,7 @@
 import { type StorageClient, StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { expect, it, vi } from "vitest";
-import { mediaFiles } from "../../src/apps/media/lib/pod-files";
+import { goalKey, mediaFiles } from "../../src/apps/media/lib/pod-files";
 
 const root = "https://pod.example/";
 const jpeg = (bytes = 3) => new Blob([new Uint8Array(bytes)], { type: "image/jpeg" });
@@ -89,24 +89,24 @@ it("forgets the oldest pictures", async () => {
 it("keeps a goal for each year, changes them against the version it read, and clears them", async () => {
   const { storage, files } = setUp();
   expect(await files.goals()).toEqual({});
-  expect(await files.saveGoal(2025, 12)).toEqual({ 2025: 12 });
+  expect(await files.saveGoal("2025", 12)).toEqual({ 2025: 12 });
   const write = vi.spyOn(storage, "write");
-  expect(await files.saveGoal(2026, 24)).toEqual({ 2025: 12, 2026: 24 });
+  expect(await files.saveGoal("2026", 24)).toEqual({ 2025: 12, 2026: 24 });
   expect(write.mock.calls[0]?.[2]?.ifMatch).toBeTruthy();
-  expect(await files.saveGoal(2025, undefined)).toEqual({ 2026: 24 });
+  expect(await files.saveGoal("2025", undefined)).toEqual({ 2026: 24 });
   expect(await files.goals()).toEqual({ 2026: 24 });
 });
 it("ignores goals that make no sense and passes on failures", async () => {
   const { storage, files } = setUp();
-  await files.saveGoal(2026, 24);
+  await files.saveGoal("2026", 24);
   const url = `${root}media/settings/goals.json`;
   const put = async (text: string) =>
     storage.write(url, text, {
       contentType: "application/json",
       ifMatch: (await storage.head(url)).etag as string,
     });
-  await put('{"2024":10,"2025":0,"2026":1.5,"2027":1000,"soon":3}');
-  expect(await files.goals()).toEqual({ 2024: 10 });
+  await put('{"2024":10,"2025":0,"2026":1.5,"2027":1000,"soon":3,"2024-book":6,"2024-song":6}');
+  expect(await files.goals()).toEqual({ 2024: 10, "2024-book": 6 });
   await put("null");
   expect(await files.goals()).toEqual({});
   await put("7");
@@ -116,4 +116,25 @@ it("ignores goals that make no sense and passes on failures", async () => {
   await expect(files.goals()).rejects.toBe(down);
   vi.spyOn(storage, "head").mockRejectedValue(down);
   await expect(files.saveCover(jpeg())).rejects.toBe(down);
+});
+it("keeps the goal for one kind under a name of its own", () => {
+  expect(goalKey(2026, "all")).toBe("2026");
+  expect(goalKey(2026, "book")).toBe("2026-book");
+});
+// Saving one goal used to delete what a newer version of Media had put in the file.
+it("leaves what it doesn't know in the goals file as it is", async () => {
+  const { storage, files } = setUp();
+  await files.saveGoal("2026", 24);
+  const url = `${root}media/settings/goals.json`;
+  await storage.write(url, '{"2025":5,"2026-song":6,"pages":{"2026":9000}}', {
+    contentType: "application/json",
+    ifMatch: (await storage.head(url)).etag as string,
+  });
+  expect(await files.saveGoal("2026", 30)).toEqual({ 2025: 5, 2026: 30 });
+  expect(JSON.parse(await (await storage.read(url)).text())).toEqual({
+    2025: 5,
+    2026: 30,
+    "2026-song": 6,
+    pages: { 2026: 9000 },
+  });
 });

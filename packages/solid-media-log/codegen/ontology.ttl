@@ -1,0 +1,500 @@
+# Made by @jeswr/concord-models from https://jeswr.org/ns/media-log 0.2.0, without its rule classes. Do not edit.
+@prefix owl: <http://www.w3.org/2002/07/owl#>.
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
+
+<https://jeswr.org/ns/media-log> a owl:Ontology;
+    owl:versionIRI <https://jeswr.org/ns/media-log/0.2.0>;
+    owl:versionInfo "0.2.0";
+    owl:priorVersion <https://jeswr.org/ns/media-log/0.1.0>;
+    owl:backwardCompatibleWith <https://jeswr.org/ns/media-log/0.1.0>;
+    <http://purl.org/dc/terms/title> "Media log"@en;
+    <http://purl.org/dc/terms/description> "What a person has watched, read or played, or wants to, kept in their Solid pod with their progress, rating, review and lists."@en;
+    <http://purl.org/dc/terms/created> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
+    <http://purl.org/dc/terms/bibliographicCitation> "Media log. Version 0.2.0. https://jeswr.org/ns/media-log";
+    <http://purl.org/dc/terms/issued> "2026-12-24"^^<http://www.w3.org/2001/XMLSchema#date>;
+    <http://purl.org/dc/terms/license> <https://creativecommons.org/licenses/by/4.0/>;
+    <http://purl.org/dc/terms/modified> "2026-12-24"^^<http://www.w3.org/2001/XMLSchema#date>;
+    <http://purl.org/vocab/vann/preferredNamespacePrefix> "medialog";
+    <http://purl.org/vocab/vann/preferredNamespaceUri> "https://jeswr.org/ns/media-log#"^^<http://www.w3.org/2001/XMLSchema#anyURI>.
+<http://purl.org/dc/terms/title> a owl:DatatypeProperty;
+    rdfs:label "title"@en.
+<http://purl.org/dc/terms/description> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/created> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/bibliographicCitation> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/issued> a owl:DatatypeProperty;
+    rdfs:label "issued"@en.
+<http://purl.org/dc/terms/license> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/modified> a owl:AnnotationProperty.
+<http://purl.org/vocab/vann/preferredNamespacePrefix> a owl:AnnotationProperty.
+<http://purl.org/vocab/vann/preferredNamespaceUri> a owl:AnnotationProperty.
+<http://schema.org/ListItem> a owl:Class;
+    rdfs:label "List item"@en;
+    rdfs:subClassOf [
+  a owl:Restriction;
+  owl:onProperty <http://schema.org/description>;
+  owl:allValuesFrom <http://www.w3.org/2001/XMLSchema#string>
+], [
+  a owl:Restriction;
+  owl:onProperty <http://schema.org/name>;
+  owl:allValuesFrom <http://www.w3.org/2001/XMLSchema#string>
+], [
+  a owl:Restriction;
+  owl:onProperty <http://schema.org/item>;
+  owl:allValuesFrom owl:Thing
+], [
+  a owl:Restriction;
+  owl:onProperty <http://schema.org/position>;
+  owl:allValuesFrom <https://jeswr.org/ns/media-log#CountFromOne>
+], [
+  a owl:Restriction;
+  owl:onProperty <http://schema.org/item>;
+  owl:cardinality "1"^^<http://www.w3.org/2001/XMLSchema#nonNegativeInteger>
+], [
+  a owl:Restriction;
+  owl:onProperty <http://schema.org/position>;
+  owl:cardinality "1"^^<http://www.w3.org/2001/XMLSchema#nonNegativeInteger>
+], [
+  a owl:Restriction;
+  owl:onProperty <http://schema.org/description>;
+  owl:maxCardinality "1"^^<http://www.w3.org/2001/XMLSchema#nonNegativeInteger>
+], [
+  a owl:Restriction;
+  owl:onProperty <http://schema.org/name>;
+  owl:maxCardinality "1"^^<http://www.w3.org/2001/XMLSchema#nonNegativeInteger>
+].
+<http://schema.org/description> a owl:DatatypeProperty;
+    rdfs:label "description"@en.
+<http://schema.org/name> a owl:DatatypeProperty;
+    rdfs:label "name"@en.
+<http://schema.org/item> a owl:ObjectProperty;
+    rdfs:label "item"@en.
+<http://schema.org/position> a owl:DatatypeProperty;
+    rdfs:label "position"@en.
+<https://jeswr.org/ns/media-log#CountFromOne> a rdfs:Datatype;
+    <http://purl.org/dc/terms/created> "2026-12-24"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "count from one"@en;
+    <http://www.w3.org/2004/02/skos/core#definition> "A whole number that is 1 or more."@en;
+    rdfs:isDefinedBy <https://jeswr.org/ns/media-log>;
+    <http://purl.org/dc/terms/provenance> "media-log-after-010#1";
+    owl:equivalentClass [
+  a rdfs:Datatype;
+  owl:onDatatype <http://www.w3.org/2001/XMLSchema#integer>;
+  owl:withRestrictions ([ <http://www.w3.org/2001/XMLSchema#minInclusive> 1 ])
+].
+<http://schema.org/Rating> a owl:Class;
+    rdfs:label "Rating"@en;
+    rdfs:subClassOf [
+  a owl:Restriction;
+  owl:onProperty <http://schema.org/ratingValue>;
+  owl:allValuesFrom <https://jeswr.org/ns/media-log#RatingValueValue>
+], [
+  a owl:Restriction;
+  owl:onProperty <http://schema.org/ratingValue>;
+  owl:maxCardinality "1"^^<http://www.w3.org/2001/XMLSchema#nonNegativeInteger>
+].
+<http://schema.org/ratingValue> a owl:DatatypeProperty;
+    rdfs:label "rating value"@en.
+<https://jeswr.org/ns/media-log#RatingValueValue> a rdfs:Datatype;
+    <http://purl.org/dc/terms/created> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "star rating"@en;
+    <http://www.w3.org/2004/02/skos/core#definition> "Half a star to five stars, in halves."@en;
+    rdfs:isDefinedBy <https://jeswr.org/ns/media-log>;
+    <http://purl.org/dc/terms/provenance> "media-log#1";
+    owl:equivalentClass [
+  a rdfs:Datatype;
+  owl:oneOf (0.5 "1"^^<http://www.w3.org/2001/XMLSchema#decimal> 1.5 "2"^^<http://www.w3.org/2001/XMLSchema#decimal> 2.5 "3"^^<http://www.w3.org/2001/XMLSchema#decimal> 3.5 "4"^^<http://www.w3.org/2001/XMLSchema#decimal> 4.5 "5"^^<http://www.w3.org/2001/XMLSchema#decimal>)
+].
+<http://schema.org/Review> a owl:Class;
+    rdfs:label "Personal review"@en;
+    rdfs:subClassOf [
+  a owl:Restriction;
+  owl:onProperty <http://schema.org/reviewRating>;
+  owl:allValuesFrom <http://schema.org/Rating>
+], [
+  a owl:Restriction;
+  owl:onProperty <http://schema.org/reviewBody>;
+  owl:allValuesFrom <http://www.w3.org/2001/XMLSchema#string>
+], [
+  a owl:Restriction;
+  owl:onProperty <http://schema.org/reviewBody>;
+  owl:maxCardinality "1"^^<http://www.w3.org/2001/XMLSchema#nonNegativeInteger>
+], [
+  a owl:Restriction;
+  owl:onProperty <http://schema.org/reviewRating>;
+  owl:maxCardinality "1"^^<http://www.w3.org/2001/XMLSchema#nonNegativeInteger>
+].
+<http://schema.org/reviewRating> a owl:ObjectProperty;
+    rdfs:label "review rating"@en.
+<http://schema.org/reviewBody> a owl:DatatypeProperty;
+    rdfs:label "review body"@en.
+<http://www.w3.org/2004/02/skos/core#Concept> a owl:Class.
+<http://www.w3.org/2004/02/skos/core#ConceptScheme> a owl:Class.
+<https://jeswr.org/ns/core#Record> a owl:Class;
+    rdfs:label "Record"@en.
+<https://jeswr.org/ns/media-log#List> a owl:Class;
+    <http://purl.org/dc/terms/created> "2026-12-24"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "List of works"@en;
+    rdfs:subClassOf <https://jeswr.org/ns/core#Record>, [
+  a owl:Restriction;
+  owl:onProperty <http://schema.org/itemListElement>;
+  owl:allValuesFrom <http://schema.org/ListItem>
+], [
+  a owl:Restriction;
+  owl:onProperty <http://schema.org/description>;
+  owl:allValuesFrom <http://www.w3.org/2001/XMLSchema#string>
+], [
+  a owl:Restriction;
+  owl:onProperty <http://purl.org/dc/terms/title>;
+  owl:allValuesFrom <https://jeswr.org/ns/media-log#TitleRange>
+], [
+  a owl:Restriction;
+  owl:onProperty <http://purl.org/dc/terms/title>;
+  owl:cardinality "1"^^<http://www.w3.org/2001/XMLSchema#nonNegativeInteger>
+], [
+  a owl:Restriction;
+  owl:onProperty <https://jeswr.org/ns/media-log#listPurpose>;
+  owl:cardinality "1"^^<http://www.w3.org/2001/XMLSchema#nonNegativeInteger>
+], [
+  a owl:Restriction;
+  owl:onProperty <http://schema.org/description>;
+  owl:maxCardinality "1"^^<http://www.w3.org/2001/XMLSchema#nonNegativeInteger>
+];
+    <http://www.w3.org/2004/02/skos/core#definition> "A person’s own list of works they have logged, in an order they chose."@en;
+    rdfs:isDefinedBy <https://jeswr.org/ns/media-log>;
+    <http://purl.org/dc/terms/provenance> "media-log-after-010#1".
+<http://www.w3.org/2004/02/skos/core#definition> a owl:AnnotationProperty.
+<http://schema.org/itemListElement> a owl:ObjectProperty;
+    rdfs:label "item list element"@en.
+<https://jeswr.org/ns/media-log#TitleRange> a rdfs:Datatype;
+    <http://purl.org/dc/terms/created> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "title text"@en;
+    <http://www.w3.org/2004/02/skos/core#definition> "A title with at least one visible character."@en;
+    rdfs:isDefinedBy <https://jeswr.org/ns/media-log>;
+    <http://purl.org/dc/terms/provenance> "media-log#1";
+    owl:equivalentClass [
+  a rdfs:Datatype;
+  owl:onDatatype <http://www.w3.org/2001/XMLSchema#string>;
+  owl:withRestrictions ([ <http://www.w3.org/2001/XMLSchema#minLength> "1"^^<http://www.w3.org/2001/XMLSchema#nonNegativeInteger> ] [ <http://www.w3.org/2001/XMLSchema#pattern> "[\\s\\S]*\\S[\\s\\S]*" ])
+].
+<https://jeswr.org/ns/media-log#listPurpose> a owl:DatatypeProperty;
+    <http://purl.org/dc/terms/created> "2026-12-24"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "list purpose"@en;
+    <http://www.w3.org/2004/02/skos/core#definition> "What the list is for. “up-next” is the person’s own order for what they want to try next, and an app keeps one such list. “collection” is any other list."@en;
+    rdfs:isDefinedBy <https://jeswr.org/ns/media-log>;
+    <http://purl.org/dc/terms/provenance> "media-log-after-010#1";
+    rdfs:domain <https://jeswr.org/ns/media-log#List>;
+    rdfs:range <https://jeswr.org/ns/media-log#ListPurposeValue>.
+<http://purl.org/dc/terms/provenance> a owl:AnnotationProperty.
+<https://jeswr.org/ns/media-log#LogEntry> a owl:Class;
+    <http://purl.org/dc/terms/created> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "Log entry"@en;
+    rdfs:subClassOf <https://jeswr.org/ns/core#Record>, [
+  a owl:Restriction;
+  owl:onProperty <http://schema.org/review>;
+  owl:allValuesFrom <http://schema.org/Review>
+], [
+  a owl:Restriction;
+  owl:onProperty <http://schema.org/endDate>;
+  owl:allValuesFrom <http://www.w3.org/2001/XMLSchema#date>
+], [
+  a owl:Restriction;
+  owl:onProperty <http://schema.org/startDate>;
+  owl:allValuesFrom <http://www.w3.org/2001/XMLSchema#date>
+], [
+  a owl:Restriction;
+  owl:onProperty <https://jeswr.org/ns/media-log#sourceLabel>;
+  owl:allValuesFrom <http://www.w3.org/2001/XMLSchema#string>
+], [
+  a owl:Restriction;
+  owl:onProperty <http://www.w3.org/ns/prov#wasDerivedFrom>;
+  owl:allValuesFrom owl:Thing
+], [
+  a owl:Restriction;
+  owl:onProperty <https://jeswr.org/ns/media-log#progressUnit>;
+  owl:allValuesFrom <https://jeswr.org/ns/media-log#ProgressUnitValue>
+], [
+  a owl:Restriction;
+  owl:onProperty <https://jeswr.org/ns/media-log#progress>;
+  owl:allValuesFrom <https://jeswr.org/ns/media-log#RepeatCountRange>
+], [
+  a owl:Restriction;
+  owl:onProperty <https://jeswr.org/ns/media-log#repeatCount>;
+  owl:allValuesFrom <https://jeswr.org/ns/media-log#RepeatCountRange>
+], [
+  a owl:Restriction;
+  owl:onProperty <https://jeswr.org/ns/media-log#status>;
+  owl:allValuesFrom <https://jeswr.org/ns/media-log#StatusValue>
+], [
+  a owl:Restriction;
+  owl:onProperty <https://jeswr.org/ns/core#about>;
+  owl:allValuesFrom <https://jeswr.org/ns/sectors/media#CreativeWork>
+], [
+  a owl:Restriction;
+  owl:onProperty <https://jeswr.org/ns/core#about>;
+  owl:cardinality "1"^^<http://www.w3.org/2001/XMLSchema#nonNegativeInteger>
+], [
+  a owl:Restriction;
+  owl:onProperty <https://jeswr.org/ns/media-log#status>;
+  owl:cardinality "1"^^<http://www.w3.org/2001/XMLSchema#nonNegativeInteger>
+], [
+  a owl:Restriction;
+  owl:onProperty <http://schema.org/endDate>;
+  owl:maxCardinality "1"^^<http://www.w3.org/2001/XMLSchema#nonNegativeInteger>
+], [
+  a owl:Restriction;
+  owl:onProperty <http://schema.org/review>;
+  owl:maxCardinality "1"^^<http://www.w3.org/2001/XMLSchema#nonNegativeInteger>
+], [
+  a owl:Restriction;
+  owl:onProperty <http://schema.org/startDate>;
+  owl:maxCardinality "1"^^<http://www.w3.org/2001/XMLSchema#nonNegativeInteger>
+], [
+  a owl:Restriction;
+  owl:onProperty <http://www.w3.org/ns/prov#wasDerivedFrom>;
+  owl:maxCardinality "1"^^<http://www.w3.org/2001/XMLSchema#nonNegativeInteger>
+], [
+  a owl:Restriction;
+  owl:onProperty <https://jeswr.org/ns/media-log#progress>;
+  owl:maxCardinality "1"^^<http://www.w3.org/2001/XMLSchema#nonNegativeInteger>
+], [
+  a owl:Restriction;
+  owl:onProperty <https://jeswr.org/ns/media-log#progressUnit>;
+  owl:maxCardinality "1"^^<http://www.w3.org/2001/XMLSchema#nonNegativeInteger>
+], [
+  a owl:Restriction;
+  owl:onProperty <https://jeswr.org/ns/media-log#repeatCount>;
+  owl:maxCardinality "1"^^<http://www.w3.org/2001/XMLSchema#nonNegativeInteger>
+], [
+  a owl:Restriction;
+  owl:onProperty <https://jeswr.org/ns/media-log#sourceLabel>;
+  owl:maxCardinality "1"^^<http://www.w3.org/2001/XMLSchema#nonNegativeInteger>
+];
+    <http://www.w3.org/2004/02/skos/core#definition> "A person’s record of one work: where they are with it, and what they thought of it."@en;
+    rdfs:isDefinedBy <https://jeswr.org/ns/media-log>;
+    <http://purl.org/dc/terms/provenance> "media-log#1".
+<http://schema.org/review> a owl:ObjectProperty;
+    rdfs:label "review"@en.
+<http://schema.org/endDate> a owl:DatatypeProperty;
+    rdfs:label "end date"@en.
+<http://schema.org/startDate> a owl:DatatypeProperty;
+    rdfs:label "start date"@en.
+<https://jeswr.org/ns/media-log#sourceLabel> a owl:DatatypeProperty;
+    <http://purl.org/dc/terms/created> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "source label"@en;
+    <http://www.w3.org/2004/02/skos/core#definition> "The name of the service or file an entry was imported from, to show to people."@en;
+    rdfs:isDefinedBy <https://jeswr.org/ns/media-log>;
+    <http://purl.org/dc/terms/provenance> "media-log#1";
+    rdfs:domain <https://jeswr.org/ns/media-log#LogEntry>;
+    rdfs:range <http://www.w3.org/2001/XMLSchema#string>.
+<http://www.w3.org/ns/prov#wasDerivedFrom> a owl:ObjectProperty;
+    rdfs:label "was derived from"@en.
+<https://jeswr.org/ns/media-log#progressUnit> a owl:DatatypeProperty;
+    <http://purl.org/dc/terms/created> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "progress unit"@en;
+    <http://www.w3.org/2004/02/skos/core#definition> "Whether progress counts pages or episodes."@en;
+    rdfs:isDefinedBy <https://jeswr.org/ns/media-log>;
+    <http://purl.org/dc/terms/provenance> "media-log#1";
+    rdfs:domain <https://jeswr.org/ns/media-log#LogEntry>;
+    rdfs:range <https://jeswr.org/ns/media-log#ProgressUnitValue>.
+<https://jeswr.org/ns/media-log#ProgressUnitValue> a rdfs:Datatype;
+    <http://purl.org/dc/terms/created> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "unit of progress"@en;
+    <http://www.w3.org/2004/02/skos/core#definition> "What progress can be counted in."@en;
+    rdfs:isDefinedBy <https://jeswr.org/ns/media-log>;
+    <http://purl.org/dc/terms/provenance> "media-log#1";
+    owl:equivalentClass [
+  a rdfs:Datatype;
+  owl:oneOf ("page" "episode")
+].
+<https://jeswr.org/ns/media-log#progress> a owl:DatatypeProperty;
+    <http://purl.org/dc/terms/created> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "progress"@en;
+    <http://www.w3.org/2004/02/skos/core#definition> "The page or episode the person has reached."@en;
+    rdfs:isDefinedBy <https://jeswr.org/ns/media-log>;
+    <http://purl.org/dc/terms/provenance> "media-log#1";
+    rdfs:domain <https://jeswr.org/ns/media-log#LogEntry>;
+    rdfs:range <https://jeswr.org/ns/media-log#RepeatCountRange>.
+<https://jeswr.org/ns/media-log#RepeatCountRange> a rdfs:Datatype;
+    <http://purl.org/dc/terms/created> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "count from zero"@en;
+    <http://www.w3.org/2004/02/skos/core#definition> "A whole number that is not negative."@en;
+    rdfs:isDefinedBy <https://jeswr.org/ns/media-log>;
+    <http://purl.org/dc/terms/provenance> "media-log#1";
+    owl:equivalentClass [
+  a rdfs:Datatype;
+  owl:onDatatype <http://www.w3.org/2001/XMLSchema#integer>;
+  owl:withRestrictions ([ <http://www.w3.org/2001/XMLSchema#minInclusive> 0 ])
+].
+<https://jeswr.org/ns/media-log#repeatCount> a owl:DatatypeProperty;
+    <http://purl.org/dc/terms/created> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "repeat count"@en;
+    <http://www.w3.org/2004/02/skos/core#definition> "How many more times the person finished the work after the first."@en;
+    rdfs:isDefinedBy <https://jeswr.org/ns/media-log>;
+    <http://purl.org/dc/terms/provenance> "media-log#1";
+    rdfs:domain <https://jeswr.org/ns/media-log#LogEntry>;
+    rdfs:range <https://jeswr.org/ns/media-log#RepeatCountRange>.
+<https://jeswr.org/ns/media-log#status> a owl:DatatypeProperty;
+    <http://purl.org/dc/terms/created> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "status"@en;
+    <http://www.w3.org/2004/02/skos/core#definition> "Whether the person wants to start the work, is part way through, has finished it or gave up. It says nothing about whether the work itself is published."@en;
+    rdfs:isDefinedBy <https://jeswr.org/ns/media-log>;
+    <http://purl.org/dc/terms/provenance> "media-log#1";
+    rdfs:domain <https://jeswr.org/ns/media-log#LogEntry>;
+    rdfs:range <https://jeswr.org/ns/media-log#StatusValue>.
+<https://jeswr.org/ns/media-log#StatusValue> a rdfs:Datatype;
+    <http://purl.org/dc/terms/created> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "shelf"@en;
+    <http://www.w3.org/2004/02/skos/core#definition> "How far a person has got with a work."@en;
+    rdfs:isDefinedBy <https://jeswr.org/ns/media-log>;
+    <http://purl.org/dc/terms/provenance> "media-log#1";
+    owl:equivalentClass [
+  a rdfs:Datatype;
+  owl:oneOf ("want" "in-progress" "finished" "abandoned")
+].
+<https://jeswr.org/ns/core#about> a owl:ObjectProperty;
+    rdfs:label "about"@en.
+<https://jeswr.org/ns/sectors/media#CreativeWork> a owl:Class;
+    rdfs:label "Creative work"@en;
+    rdfs:subClassOf [
+  a owl:Restriction;
+  owl:onProperty <http://schema.org/additionalType>;
+  owl:allValuesFrom [
+  a owl:Class;
+  owl:intersectionOf (<http://www.w3.org/2004/02/skos/core#Concept> [
+  a owl:Restriction;
+  owl:onProperty <http://www.w3.org/2004/02/skos/core#inScheme>;
+  owl:hasValue <https://jeswr.org/ns/media-log#AdditionalTypeList>
+])
+]
+], [
+  a owl:Restriction;
+  owl:onProperty <http://purl.org/dc/elements/1.1/creator>;
+  owl:allValuesFrom <http://www.w3.org/2001/XMLSchema#string>
+], [
+  a owl:Restriction;
+  owl:onProperty <http://schema.org/image>;
+  owl:allValuesFrom owl:Thing
+], [
+  a owl:Restriction;
+  owl:onProperty <http://purl.org/dc/terms/issued>;
+  owl:allValuesFrom <https://jeswr.org/ns/media-log#IssuedRange>
+], [
+  a owl:Restriction;
+  owl:onProperty <http://purl.org/dc/terms/title>;
+  owl:allValuesFrom <https://jeswr.org/ns/media-log#TitleRange>
+], [
+  a owl:Restriction;
+  owl:onProperty <http://purl.org/dc/terms/title>;
+  owl:cardinality "1"^^<http://www.w3.org/2001/XMLSchema#nonNegativeInteger>
+], [
+  a owl:Restriction;
+  owl:onProperty <http://schema.org/additionalType>;
+  owl:cardinality "1"^^<http://www.w3.org/2001/XMLSchema#nonNegativeInteger>
+], [
+  a owl:Restriction;
+  owl:onProperty <http://purl.org/dc/elements/1.1/creator>;
+  owl:maxCardinality "1"^^<http://www.w3.org/2001/XMLSchema#nonNegativeInteger>
+], [
+  a owl:Restriction;
+  owl:onProperty <http://purl.org/dc/terms/issued>;
+  owl:maxCardinality "1"^^<http://www.w3.org/2001/XMLSchema#nonNegativeInteger>
+], [
+  a owl:Restriction;
+  owl:onProperty <http://schema.org/image>;
+  owl:maxCardinality "1"^^<http://www.w3.org/2001/XMLSchema#nonNegativeInteger>
+].
+<http://www.w3.org/ns/shacl#severity> a owl:AnnotationProperty.
+<http://www.w3.org/ns/shacl#targetClass> a owl:AnnotationProperty.
+<http://schema.org/additionalType> a owl:ObjectProperty;
+    rdfs:label "additional type"@en.
+<http://www.w3.org/2004/02/skos/core#inScheme> a owl:ObjectProperty.
+<https://jeswr.org/ns/media-log#AdditionalTypeList> a <http://www.w3.org/2004/02/skos/core#ConceptScheme>, owl:NamedIndividual;
+    <http://purl.org/dc/terms/created> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
+    <http://www.w3.org/2004/02/skos/core#definition> "The kinds of work that can be logged."@en;
+    rdfs:isDefinedBy <https://jeswr.org/ns/media-log>;
+    <http://purl.org/dc/terms/provenance> "media-log#1";
+    <http://www.w3.org/2004/02/skos/core#prefLabel> "kinds of work"@en.
+<http://purl.org/dc/elements/1.1/creator> a owl:DatatypeProperty;
+    rdfs:label "creator"@en.
+<http://schema.org/image> a owl:ObjectProperty;
+    rdfs:label "image"@en.
+<https://jeswr.org/ns/media-log#IssuedRange> a rdfs:Datatype;
+    <http://purl.org/dc/terms/created> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "year of release"@en;
+    <http://www.w3.org/2004/02/skos/core#definition> "A year with four digits."@en;
+    rdfs:isDefinedBy <https://jeswr.org/ns/media-log>;
+    <http://purl.org/dc/terms/provenance> "media-log#1";
+    owl:equivalentClass [
+  a rdfs:Datatype;
+  owl:onDatatype <http://www.w3.org/2001/XMLSchema#integer>;
+  owl:withRestrictions ([ <http://www.w3.org/2001/XMLSchema#minInclusive> 1000 ] [ <http://www.w3.org/2001/XMLSchema#maxInclusive> 9999 ])
+].
+<http://www.w3.org/2004/02/skos/core#broader> a owl:ObjectProperty.
+<http://www.w3.org/2004/02/skos/core#topConceptOf> a owl:ObjectProperty.
+<http://www.w3.org/2004/02/skos/core#notation> a owl:DatatypeProperty.
+<https://jeswr.org/ns/media-log#added> a owl:DatatypeProperty, owl:FunctionalProperty;
+    <http://purl.org/dc/terms/created> "2026-12-24"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "added"@en;
+    <http://www.w3.org/2004/02/skos/core#definition> "When the person put the work on their shelf. It stays the same when the entry changes."@en;
+    rdfs:isDefinedBy <https://jeswr.org/ns/media-log>;
+    <http://purl.org/dc/terms/provenance> "media-log-after-010#1";
+    rdfs:domain <https://jeswr.org/ns/media-log#LogEntry>;
+    rdfs:range <http://www.w3.org/2001/XMLSchema#dateTime>.
+<https://jeswr.org/ns/media-log#ListPurposeValue> a rdfs:Datatype;
+    <http://purl.org/dc/terms/created> "2026-12-24"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "purpose of a list"@en;
+    <http://www.w3.org/2004/02/skos/core#definition> "What a list of works is for."@en;
+    rdfs:isDefinedBy <https://jeswr.org/ns/media-log>;
+    <http://purl.org/dc/terms/provenance> "media-log-after-010#1";
+    owl:equivalentClass [
+  a rdfs:Datatype;
+  owl:oneOf ("collection" "up-next")
+].
+<https://jeswr.org/ns/media-log#privateNote> a owl:DatatypeProperty, owl:FunctionalProperty;
+    <http://purl.org/dc/terms/created> "2026-12-24"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "private note"@en;
+    <http://www.w3.org/2004/02/skos/core#definition> "A note the person keeps for themselves. It isn’t part of the review, so it is left out when the review is shared."@en;
+    rdfs:isDefinedBy <https://jeswr.org/ns/media-log>;
+    <http://purl.org/dc/terms/provenance> "media-log-after-010#1";
+    rdfs:domain <https://jeswr.org/ns/media-log#LogEntry>;
+    rdfs:range <http://www.w3.org/2001/XMLSchema#string>.
+<https://jeswr.org/ns/media-log#progressTotal> a owl:DatatypeProperty, owl:FunctionalProperty;
+    <http://purl.org/dc/terms/created> "2026-12-24"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "progress total"@en;
+    <http://www.w3.org/2004/02/skos/core#definition> "How many pages or episodes progress counts towards: the pages of the person’s own edition, or the episodes of the season."@en;
+    rdfs:isDefinedBy <https://jeswr.org/ns/media-log>;
+    <http://purl.org/dc/terms/provenance> "media-log-after-010#1";
+    rdfs:domain <https://jeswr.org/ns/media-log#LogEntry>;
+    rdfs:range <https://jeswr.org/ns/media-log#CountFromOne>.
+<https://jeswr.org/ns/media-log#season> a owl:DatatypeProperty, owl:FunctionalProperty;
+    <http://purl.org/dc/terms/created> "2026-12-24"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "season"@en;
+    <http://www.w3.org/2004/02/skos/core#definition> "The season of a series that progress counts the episodes of. 0 is for specials."@en;
+    rdfs:isDefinedBy <https://jeswr.org/ns/media-log>;
+    <http://purl.org/dc/terms/provenance> "media-log-after-010#1";
+    rdfs:domain <https://jeswr.org/ns/media-log#LogEntry>;
+    rdfs:range <https://jeswr.org/ns/media-log#RepeatCountRange>.
+<http://purl.org/dc/terms/creator> a owl:AnnotationProperty.
+<http://www.w3.org/2004/02/skos/core#prefLabel> a owl:AnnotationProperty.
+<http://www.w3.org/ns/shacl#lessThanOrEquals> a owl:AnnotationProperty.
+<http://www.w3.org/ns/shacl#message> a owl:AnnotationProperty.
+<http://schema.org/Book> a <http://www.w3.org/2004/02/skos/core#Concept>, owl:NamedIndividual;
+    <http://www.w3.org/2004/02/skos/core#inScheme> <https://jeswr.org/ns/media-log#AdditionalTypeList>;
+    <http://www.w3.org/2004/02/skos/core#topConceptOf> <https://jeswr.org/ns/media-log#AdditionalTypeList>;
+    <http://www.w3.org/2004/02/skos/core#prefLabel> "book"@en.
+<http://schema.org/Movie> a <http://www.w3.org/2004/02/skos/core#Concept>, owl:NamedIndividual;
+    <http://www.w3.org/2004/02/skos/core#inScheme> <https://jeswr.org/ns/media-log#AdditionalTypeList>;
+    <http://www.w3.org/2004/02/skos/core#topConceptOf> <https://jeswr.org/ns/media-log#AdditionalTypeList>;
+    <http://www.w3.org/2004/02/skos/core#prefLabel> "film"@en.
+<http://schema.org/TVEpisode> a <http://www.w3.org/2004/02/skos/core#Concept>, owl:NamedIndividual;
+    <http://www.w3.org/2004/02/skos/core#inScheme> <https://jeswr.org/ns/media-log#AdditionalTypeList>;
+    <http://www.w3.org/2004/02/skos/core#topConceptOf> <https://jeswr.org/ns/media-log#AdditionalTypeList>;
+    <http://www.w3.org/2004/02/skos/core#prefLabel> "TV episode"@en.
+<http://schema.org/TVSeries> a <http://www.w3.org/2004/02/skos/core#Concept>, owl:NamedIndividual;
+    <http://www.w3.org/2004/02/skos/core#inScheme> <https://jeswr.org/ns/media-log#AdditionalTypeList>;
+    <http://www.w3.org/2004/02/skos/core#topConceptOf> <https://jeswr.org/ns/media-log#AdditionalTypeList>;
+    <http://www.w3.org/2004/02/skos/core#prefLabel> "TV series"@en.
+<http://schema.org/VideoGame> a <http://www.w3.org/2004/02/skos/core#Concept>, owl:NamedIndividual;
+    <http://www.w3.org/2004/02/skos/core#inScheme> <https://jeswr.org/ns/media-log#AdditionalTypeList>;
+    <http://www.w3.org/2004/02/skos/core#topConceptOf> <https://jeswr.org/ns/media-log#AdditionalTypeList>;
+    <http://www.w3.org/2004/02/skos/core#prefLabel> "video game"@en.

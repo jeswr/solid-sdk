@@ -7,6 +7,7 @@ import {
   AlignJustify,
   AlignLeft,
   AlignRight,
+  AtSign,
   Bold,
   CheckSquare,
   Code,
@@ -25,16 +26,20 @@ import {
   Redo2,
   RemoveFormatting,
   Search,
+  SeparatorHorizontal,
   SquareCode,
   Strikethrough,
   Subscript,
   Superscript,
   Table2,
+  TableOfContents,
   Underline,
   Undo2,
   WholeWord,
 } from "lucide-react";
+import { pickItem } from "@/components/chips";
 import type { SlashItem } from "../lib/editor/logic";
+import { insertPagePart } from "../lib/editor/page-parts";
 import { clearFormatting } from "./formatting";
 export interface EditorAction {
   label: string;
@@ -124,8 +129,17 @@ export function runSlash(editor: Editor, item: SlashItem, image: () => void) {
     case "Image":
       image();
       break;
+    case "Link to an item":
+      pickItem(editor);
+      break;
     case "Horizontal rule":
       c.setHorizontalRule().run();
+      break;
+    case "Page break":
+      insertPagePart(editor, "page-break");
+      break;
+    case "Table of contents":
+      insertPagePart(editor, "contents");
       break;
     case "Date":
       c.insertContent(
@@ -190,6 +204,7 @@ export function editorActions(
       e.isActive("highlight"),
     ),
     control("Link", Link, "Mod+K", open.link, e.isActive("link")),
+    control("Link to an item", AtSign, "@", () => pickItem(e)),
     control("Insert image", ImagePlus, "", open.image),
     action("Insert table", Table2, "", () => insertLabelledTable(e.chain().focus())),
     action(
@@ -229,18 +244,20 @@ export function editorActions(
     action(
       "Subscript",
       Subscript,
-      "",
+      "Mod+,",
       () => e.chain().focus().toggleSubscript().run(),
       e.isActive("subscript"),
     ),
     action(
       "Superscript",
       Superscript,
-      "",
+      "Mod+.",
       () => e.chain().focus().toggleSuperscript().run(),
       e.isActive("superscript"),
     ),
     action("Horizontal rule", Minus, "", () => e.chain().focus().setHorizontalRule().run()),
+    action("Page break", SeparatorHorizontal, "Mod+Enter", () => insertPagePart(e, "page-break")),
+    action("Table of contents", TableOfContents, "", () => insertPagePart(e, "contents")),
     control("Find and replace", Search, "Mod+F", open.find),
     control("Word count", WholeWord, "Mod+Shift+C", open.count),
     action("Normal text", Pilcrow, "Mod+Alt+0", () => e.chain().focus().setParagraph().run()),

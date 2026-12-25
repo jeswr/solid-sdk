@@ -431,6 +431,55 @@ test("browsers that report user activation require it", async () => {
   expect((await f.auth.grantResource!(shared)).root).toBe(shared);
 });
 
+test("an agreement kept by the app stands for the gesture, for one exact resource only", async () => {
+  const f = fixture();
+  await f.auth.login();
+  vi.stubGlobal("navigator", { userActivation: { isActive: false } });
+  const file = `${shared}one.ttl`;
+  const agreed = { agreedBefore: true };
+  expect(await refusal(f.auth.grantResource!(shared, agreed))).toBe("no-user-activation");
+  expect(await refusal(f.auth.grantResource!(file, { agreedBefore: false }))).toBe(
+    "no-user-activation",
+  );
+  expect(await refusal(f.auth.grantResource!(`${file}?a=/`, agreed))).toBe("no-user-activation");
+  // Every other check still runs.
+  expect(await refusal(f.auth.grantResource!(`${file}?a=b`, agreed))).toBe("invalid-url");
+  expect(await refusal(f.auth.grantResource!("https://pod.example/alice/notes/a", agreed))).toBe(
+    "own-storage",
+  );
+  expect(f.auth.grants!()).toEqual([]);
+  expect((await f.auth.grantResource!(file, agreed)).root).toBe(file);
+  expect(f.auth.isWithinGrantedScope!(file)).toBe(true);
+  expect(f.auth.isWithinGrantedScope!(`${shared}two.ttl`)).toBe(false);
+  await f.auth.logout();
+  expect(await refusal(f.auth.grantResource!(file, agreed))).toBe("signed-out");
+});
+
+test.each([
+  ["agreedBefore", { agreedBefore: true }],
+  ["exact", { exact: true }],
+])("a resource granted with %s has its own grant beside its container's", async (_name, options) => {
+  const f = fixture();
+  await f.auth.login();
+  const file = `${shared}one.ttl`;
+  const folder = await f.auth.grantResource!(shared);
+  const own = await f.auth.grantResource!(file, options);
+  expect(own.root).toBe(file);
+  expect(await f.auth.grantResource!(file, options)).toBe(own);
+  expect(f.auth.grants!()).toEqual([folder, own]);
+  expect((await f.auth.fetch(file)).status).toBe(200);
+  // The container ends for everything in it but the resource with its own grant.
+  expect(f.auth.revokeResource!(folder)).toBe(true);
+  expect((await f.auth.fetch(`${shared}two.ttl`)).status).toBe(401);
+  expect((await f.auth.fetch(file)).status).toBe(200);
+  // The other way round, the resource stays open through its container.
+  await f.auth.grantResource!(shared);
+  expect(f.auth.revokeResource!(own)).toBe(true);
+  expect((await f.auth.fetch(file)).status).toBe(200);
+  expect(f.credentialed(shared).map((r) => r.url)).toEqual([file, file, file]);
+  expect(f.ui.getCode).toHaveBeenCalledTimes(1);
+});
+
 test("a WebID without storages can still open a grant with its login session", async () => {
   const f = fixture({ storages: [] });
   await f.auth.login();

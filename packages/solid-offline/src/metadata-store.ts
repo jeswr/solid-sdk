@@ -39,6 +39,40 @@ const BYTES = 'responses';
 const READS = 'reads';
 const MAX_BODY_BYTES = 25 * 1024 * 1024;
 
+/** What a new copy takes the place of: the keys of its bytes and of its metadata. */
+export interface Superseded {
+  bytes: Request[];
+  rows: string[];
+}
+
+/**
+ * The order in which the reads of one open store were sent and its copies settled. An answer that was
+ * asked for before its resource was refused, deleted or replaced must not be written after that,
+ * however late its body arrives, whether an app, a check or a change notice asked for it. Another
+ * tab's store keeps an order of its own.
+ */
+class ReadOrder {
+  private last = 0;
+  private readonly dropped = new Map<string, number>();
+  private readonly written = new Map<string, number>();
+  next = (): number => ++this.last;
+  drop(url: string, asked = this.next()): void {
+    this.dropped.set(url, Math.max(asked, this.dropped.get(url) ?? 0));
+  }
+  write(of: string, asked: number): void {
+    this.written.set(of, Math.max(asked, this.written.get(of) ?? 0));
+  }
+  overtaken({ url, key, status }: CacheMetadata, asked: number): boolean {
+    const later = (each: number | undefined) => each !== undefined && asked < each;
+    return (
+      later(this.written.get(url)) ||
+      later(this.written.get(key)) ||
+      // A refusal brings nothing back, so it may follow another one.
+      (status < 400 && later(this.dropped.get(url)))
+    );
+  }
+}
+
 /** Bound the cache's tee branch; leave the caller's network stream available. */
 export async function responseBytes(response: Response): Promise<ArrayBuffer> {
   if (Number(response.headers.get('content-length')) > MAX_BODY_BYTES) {
@@ -116,14 +150,36 @@ export class MetadataStore {
   private constructor(
     private readonly db: IDBDatabase,
     private readonly check: () => void = () => {},
+    private readonly order = new ReadOrder(),
   ) {}
+
+  /** Take before a read is sent, for the write of its answer. */
+  async asking(): Promise<number> {
+    return this.order.next();
+  }
+
+  /** Whether the resource was refused, deleted or replaced since this answer was asked for. */
+  async overtaken(record: CacheMetadata, asked: number): Promise<boolean> {
+    return this.order.overtaken(record, asked);
+  }
+
+  /** The copies of `url` go: what was asked for before `asked`, or before now, is void. */
+  async dropping(url: string, asked?: number): Promise<void> {
+    this.order.drop(url, asked);
+  }
+
+  /** The answer to `asked` takes its place, under a whole address or one key: older ones are void. */
+  async writing(of: string, asked: number): Promise<void> {
+    this.order.write(of, asked);
+  }
 
   /** Share the connection with a live session/resource fence checked at each commit. */
   withFence(check: () => void): MetadataStore {
-    return new MetadataStore(this.db, () => {
+    const both = () => {
       this.check();
       check();
-    });
+    };
+    return new MetadataStore(this.db, both, this.order);
   }
 
   private transaction(stores: string | string[], mode: IDBTransactionMode): IDBTransaction {
@@ -131,18 +187,55 @@ export class MetadataStore {
     return this.db.transaction(stores, mode);
   }
 
-  /** Buffer within the body budget, then atomically replace bytes and their metadata. */
-  async replace(request: Request, response: Response, record: CacheMetadata): Promise<void> {
+  /**
+   * Buffer within the body budget, then atomically replace bytes and their metadata, and drop
+   * what they `supersede`. An app closed at any moment keeps either the old copy or the new one.
+   * Nothing is written when the resource settled otherwise since the answer was `asked` for.
+   */
+  async replace(
+    request: Request,
+    response: Response,
+    record: CacheMetadata,
+    superseded: Superseded = { bytes: [], rows: [] },
+    asked = Number.POSITIVE_INFINITY,
+  ): Promise<void> {
     const body = await responseBytes(response);
+    if (this.order.overtaken(record, asked)) return;
     const tx = this.transaction([BYTES, STORE], 'readwrite');
     const done = txDone(tx);
     try {
+      for (const old of superseded.bytes) tx.objectStore(BYTES).delete(old.url);
+      for (const key of superseded.rows) tx.objectStore(STORE).delete(key);
       tx.objectStore(BYTES).put(this.byteRecord(response, body), request.url);
       tx.objectStore(STORE).put(record);
     } catch (error) {
       tx.abort();
       await done.catch(() => {});
       throw error;
+    }
+    await done;
+  }
+
+  /**
+   * Drop the copies of one address that `which` picks, bytes and metadata together, and any bytes
+   * under `orphan` that no other copy has.
+   */
+  async drop(
+    url: string,
+    which: (record: CacheMetadata) => boolean,
+    bytesOf: (record: CacheMetadata) => string,
+    orphan: string,
+  ): Promise<void> {
+    const tx = this.transaction([BYTES, STORE], 'readwrite');
+    const done = txDone(tx);
+    const rows = await promisifyRequest<CacheMetadata[]>(
+      tx.objectStore(STORE).index('byUrl').getAll(url),
+    );
+    const left = new Set(rows.filter((row) => !which(row)).map(bytesOf));
+    if (!left.has(orphan)) tx.objectStore(BYTES).delete(orphan);
+    for (const row of rows.filter(which)) {
+      tx.objectStore(BYTES).delete(bytesOf(row));
+      tx.objectStore(STORE).delete(row.key);
     }
     await done;
   }
@@ -157,13 +250,14 @@ export class MetadataStore {
   }
 
   /** Shared pod-body store. No Request or request headers are persisted. */
-  get bytes(): ByteCache & { replace?: MetadataStore['replace'] } {
+  get bytes(): ByteCache & Partial<Pick<MetadataStore, 'replace' | 'drop'>> {
     return this.byteCache;
   }
 
   private readonly byteCache = {
-    replace: (request: Request, response: Response, record: CacheMetadata): Promise<void> =>
-      this.replace(request, response, record),
+    replace: (...args: Parameters<MetadataStore['replace']>): Promise<void> =>
+      this.replace(...args),
+    drop: (...args: Parameters<MetadataStore['drop']>): Promise<void> => this.drop(...args),
     match: async (request: Request): Promise<Response | undefined> => {
       const tx = this.transaction(BYTES, 'readonly');
       const row = await promisifyRequest<
@@ -321,10 +415,30 @@ export class MetadataStore {
 
   /** Touch fetchedAt (used on a 304 — confirms provisional bytes are still fresh). */
   async touch(key: string, at: number = Date.now()): Promise<void> {
-    const existing = await this.get(key);
-    if (!existing) return;
-    existing.fetchedAt = at;
-    await this.put(existing);
+    await this.change(key, (row) => ({ ...row, fetchedAt: at }));
+  }
+
+  /**
+   * The server confirmed these copies. One that was dropped or replaced since it was read, by a
+   * refusal for example, stays as it is now.
+   */
+  async confirm(
+    records: CacheMetadata[],
+    news: Partial<Pick<CacheMetadata, 'fetchedAt' | 'lastState'>>,
+  ): Promise<void> {
+    for (const { key, etag, status } of records)
+      await this.change(key, (row) =>
+        row.etag === etag && row.status === status ? { ...row, ...news } : row,
+      );
+  }
+
+  private async change(key: string, to: (row: CacheMetadata) => CacheMetadata): Promise<void> {
+    const tx = this.transaction(STORE, 'readwrite');
+    const done = txDone(tx);
+    const store = tx.objectStore(STORE);
+    const row = await promisifyRequest<CacheMetadata | undefined>(store.get(key));
+    if (row) store.put(to(row));
+    await done;
   }
 
   async clear(): Promise<void> {

@@ -72,7 +72,7 @@ it("removes the drafts of accounts that signed out and nothing else", () => {
   createJournalDrafts(storage, bob).put(draft("two"));
   values.set("journal:draft:1:damaged", "{}");
   values.set("suite.other", "kept");
-  purgeDrafts(storage, ({ webId }) => webId === bob.webId);
+  purgeDrafts(storage, (webId) => webId === bob.webId);
   expect(ids(createJournalDrafts(storage, alice))).toEqual([]);
   expect(ids(createJournalDrafts(storage, bob))).toEqual(["two"]);
   expect([...values.keys()]).toHaveLength(2);
@@ -100,6 +100,8 @@ it("says so when the browser keeps nothing", () => {
   expect(drafts.getSnapshot()).toEqual([]);
   expect(drafts.put(draft("one"))).toBe(false);
   expect(() => drafts.remove("one")).not.toThrow();
+  expect(drafts.getStranded()).toEqual([]);
+  expect(() => drafts.dropStranded("one")).not.toThrow();
   expect(() => purgeDrafts(blocked, () => false)).not.toThrow();
   const vanished = () => ({ ...storage(), length: 1, key: () => null });
   expect(createJournalDrafts(vanished, alice).getSnapshot()).toEqual([]);
@@ -155,4 +157,31 @@ it("knows a draft the pod already has, as a new entry or a newer version of one"
   expect(draftSavedAs(started, withoutPhotos)).toBe(false);
   const { tags: _tags, ...untagged } = saved;
   expect(draftSavedAs({ ...draft("one"), entry: undefined }, untagged)).toBe(true);
+});
+
+it("keeps the drafts of a storage the account left, and never mixes them with the new one's", () => {
+  const moved = { ...alice, storageUrl: "https://new.example/" };
+  createJournalDrafts(storage, alice).put(draft("old"));
+  createJournalDrafts(storage, bob).put(draft("bob"));
+  values.set(`journal:draft:1:${JSON.stringify([alice.webId, alice.storageUrl, "bad"])}`, "{");
+  purgeDrafts(storage, (webId) => webId === alice.webId || webId === bob.webId);
+  const drafts = createJournalDrafts(storage, moved);
+  expect(ids(drafts)).toEqual([]);
+  const [stranded, ...more] = drafts.getStranded();
+  expect(more).toEqual([]);
+  expect(stranded).toMatchObject({ storageUrl: alice.storageUrl, draft: { text: "Words of old" } });
+  drafts.refresh();
+  expect(drafts.getStranded()).toHaveLength(1);
+  drafts.dropStranded(stranded?.key as string);
+  expect(drafts.getStranded()).toEqual([]);
+  // A storage that another account signed in here uses is not one that was left.
+  createJournalDrafts(storage, alice).put(draft("old"));
+  const beside = createJournalDrafts(
+    storage,
+    moved,
+    undefined,
+    undefined,
+    (url) => url === alice.storageUrl,
+  );
+  expect(beside.getStranded()).toEqual([]);
 });

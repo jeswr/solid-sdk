@@ -36,17 +36,28 @@ import {
 } from "@jeswr/suite-ui";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { EXPIRY_UNAVAILABLE } from "../../lib/permissions/caps";
-import { type DurationSelection, expiresAtFor, initialDuration } from "../../lib/requests/duration";
+import { permissionDate, relativePath as plainPath } from "../../lib/permissions/view";
+import {
+  type DurationSelection,
+  endlessText,
+  expiresAtFor,
+  initialDuration,
+} from "../../lib/requests/duration";
 import {
   ADD_ONLY_TEXT,
+  type AskedRole,
   accessText,
   approvedMessage,
+  askedHeadline,
+  askedRole,
   deniedMessage,
   EXPIRY_NOT_ENFORCED,
   finishedMessage,
   headline,
   initialSelection,
+  isMixed,
   isShareable,
+  MIXED_REQUEST,
   messageText,
   type ReadableRequest,
   type RequestCard,
@@ -57,8 +68,16 @@ import {
   requesterName,
   reviewError,
   selectedDataTypes,
+  sharedMessage,
 } from "../../lib/requests/model";
-import { useCardSummaries, useRequestCaps, useRequests } from "../../state/requests";
+import {
+  type Asked,
+  useAsked,
+  useCardSummaries,
+  useRequestCaps,
+  useRequests,
+} from "../../state/requests";
+import { useHomeSession } from "../home-app";
 import { PreviewPanel } from "./decision-preview";
 
 export { EXPIRY_UNAVAILABLE } from "../../lib/permissions/caps";
@@ -95,6 +114,7 @@ export interface RequestReviewProps {
 
 function CardItem({
   card,
+  choose,
   checked,
   disabled,
   onChange,
@@ -102,6 +122,8 @@ function CardItem({
   sources,
 }: {
   card: RequestCard;
+  /** False when the card only says what was asked for: nothing can be shared. */
+  choose: boolean;
   checked: boolean;
   disabled: boolean;
   onChange: (checked: boolean) => void;
@@ -112,16 +134,20 @@ function CardItem({
   const shareable = isShareable(card);
   return (
     <li className="hm-request-card" data-shareable={shareable || undefined}>
-      <div className="hm-request-check">
-        <Checkbox
-          id={id}
-          checked={shareable && checked}
-          disabled={disabled || !shareable}
-          aria-describedby={`${id}-about`}
-          onCheckedChange={(value) => onChange(value === true)}
-        />
-        <label htmlFor={id}>{card.label}</label>
-      </div>
+      {choose ? (
+        <div className="hm-request-check">
+          <Checkbox
+            id={id}
+            checked={shareable && checked}
+            disabled={disabled || !shareable}
+            aria-describedby={`${id}-about`}
+            onCheckedChange={(value) => onChange(value === true)}
+          />
+          <label htmlFor={id}>{card.label}</label>
+        </div>
+      ) : (
+        <p className="hm-request-item-name">{card.label}</p>
+      )}
       <div className="hm-request-card-about" id={`${id}-about`}>
         {card.classIri && <p className="hm-request-iri">{card.classIri}</p>}
         <p>{card.description}</p>
@@ -141,6 +167,92 @@ function CardItem({
   );
 }
 
+const FOLDER_WARNING =
+  "This is a folder. Everything in it now, and anything you add later, will be shared.";
+const HISTORY_NOTE =
+  "Its comments and earlier versions are shared too, with anything since removed from it.";
+/** Things whose comments and versions are kept beside them and shared with them. */
+const WITH_HISTORY: ReadonlySet<string> = new Set(["spreadsheet", "document"]);
+/** Editing was refused, and something less can still be approved. */
+export const VIEWER_INSTEAD = "They can't be given editing here, but you can choose Viewer.";
+export const FEWER_INSTEAD = "Untick what they would edit to share the rest.";
+const ROLES: readonly { role: AskedRole; label: string; about: string }[] = [
+  { role: "viewer", label: "Viewer", about: "Can open it, but not change it" },
+  { role: "editor", label: "Editor", about: "Can open and change it" },
+];
+
+/** The one file or folder asked for, as the owner knows it, and what to allow. */
+function AskedItemPanel({
+  asked,
+  label,
+  most,
+  role,
+  choose,
+  disabled,
+  onRole,
+}: {
+  asked: Asked;
+  label: string;
+  /** The most the request asks for: never more is offered. */
+  most: AskedRole;
+  role: AskedRole;
+  /** False once nothing can be shared: there is no role to pick. */
+  choose: boolean;
+  disabled: boolean;
+  onRole: (role: AskedRole) => void;
+}) {
+  const group = useId();
+  const session = useHomeSession();
+  const item = asked.status === "ready" ? asked.item : undefined;
+  const address = plainPath(asked.url, session.storageUrl);
+  const folder = asked.url.endsWith("/");
+  const thing = item?.thing ?? (folder ? "folder" : "file");
+  return (
+    <div className="hm-request-asked">
+      <div className="hm-request-item">
+        <p className="hm-request-item-name">
+          {item && !item.missing ? (
+            <a href={item.href} target="_blank" rel="noreferrer">
+              {item.name}
+              <span className="sr-only"> (opens in a new tab)</span>
+            </a>
+          ) : (
+            label
+          )}
+        </p>
+        <p className="hm-request-muted">
+          {thing[0]?.toUpperCase()}
+          {thing.slice(1)} at <span className="hm-request-target">{address}</span>
+        </p>
+      </div>
+      {folder && thing !== "spreadsheet" && <p className="hm-request-warning">{FOLDER_WARNING}</p>}
+      {WITH_HISTORY.has(thing) && <p className="hm-request-muted">{HISTORY_NOTE}</p>}
+      {choose && most === "editor" && (
+        <fieldset className="hm-request-roles" disabled={disabled}>
+          <legend>Share as</legend>
+          {ROLES.map((option) => (
+            <label key={option.role} className="hm-request-role">
+              <input
+                type="radio"
+                name={group}
+                aria-describedby={`${group}-${option.role}`}
+                checked={role === option.role}
+                onChange={() => onRole(option.role)}
+              />
+              <span>
+                <span>{option.label}</span>
+                <span className="hm-request-muted" id={`${group}-${option.role}`} aria-hidden>
+                  {option.about}
+                </span>
+              </span>
+            </label>
+          ))}
+        </fieldset>
+      )}
+    </div>
+  );
+}
+
 /*
  * No "Change account" here: decisions run on Home's own pod session (useHomeSession), not on the
  * active shell account, so switching accounts would not change who answers. Offer it again once
@@ -156,7 +268,7 @@ type Attempt = "share" | "retry" | "finish" | "deny";
 
 interface FrozenApproval {
   /** The exact approval that failed; Try again resends it unchanged. */
-  decision: { approve: true; dataTypes: string[]; expiresAt?: Date };
+  decision: { approve: true; dataTypes: string[]; expiresAt?: Date; role?: "viewer" };
   /** The card ids it was built from, for the success message. */
   selected: string[];
   /** Whether resending it can succeed: its own last failure's, never a later denial's. */
@@ -217,7 +329,8 @@ function DenyButton({
         <AlertDialogHeader>
           <AlertDialogTitle>Deny this request?</AlertDialogTitle>
           <AlertDialogDescription>
-            {name} won't get access to your data. You can still share with them later.
+            {name} won't get access to your data. You can still share with them later. If this
+            storage can't keep a list of decisions, the request is deleted.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
@@ -238,6 +351,11 @@ export function RequestReview({ entry, onDone }: RequestReviewProps) {
   const finishing = entry.status === "approving";
   const cards = useMemo(() => requestCards(entry), [entry]);
   const summaries = useCardSummaries(finishing ? [] : cards);
+  const asked = useAsked(entry);
+  const most = askedRole(entry);
+  const [role, setRole] = useState<AskedRole>(most);
+  const item =
+    asked?.status === "ready" ? asked.item.name : asked ? (cards[0]?.label ?? "this") : undefined;
   const [selected, setSelected] = useState<string[]>(() => initialSelection(cards));
   const [duration, setDuration] = useState<DurationSelection>(() =>
     caps.grantExpiry
@@ -245,7 +363,19 @@ export function RequestReview({ entry, onDone }: RequestReviewProps) {
       : { value: "until-revoked", customDate: "" },
   );
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<ShownError>();
+  const mixed = isMixed(entry);
+  const [error, setError] = useState<ShownError | undefined>(() =>
+    mixed
+      ? {
+          kind: "error",
+          category: "unknown",
+          message: MIXED_REQUEST,
+          retry: false,
+          deny: true,
+          attempt: "share",
+        }
+      : undefined,
+  );
   // After any failed approval the decision may already be pinned: its choices never change again.
   const [frozen, setFrozen] = useState<FrozenApproval>();
   // The SDK reported an approval already pinned: only finishing it can succeed.
@@ -253,7 +383,7 @@ export function RequestReview({ entry, onDone }: RequestReviewProps) {
   // Finishing was refused for good (e.g. the request was denied): it can't be offered again.
   const [finishRefused, setFinishRefused] = useState(false);
   // The SDK refused approving outright (a claimed approval with no record): only Deny is left.
-  const [denyOnly, setDenyOnly] = useState(false);
+  const [denyOnly, setDenyOnly] = useState(mixed);
   // Denying was refused for good (e.g. approving already started): Deny isn't offered again.
   const [denyRefused, setDenyRefused] = useState(false);
   // Bumped to read the preview again: after a failed approval, or when the owner asks.
@@ -295,13 +425,15 @@ export function RequestReview({ entry, onDone }: RequestReviewProps) {
   else if (!finishing && !fixed) {
     if (shareTypes.length && expiresAt !== null)
       plan = {
-        key: JSON.stringify(["share", shareTypes, caps.grantExpiry ? duration : null]),
+        key: JSON.stringify(["share", shareTypes, caps.grantExpiry ? duration : null, role]),
         build: () => {
           const sentExpiry = caps.grantExpiry ? expiresAtFor(duration, new Date()) : undefined;
           return {
             decision: {
               approve: true,
               dataTypes: shareTypes,
+              // The request stays the most that can be given: the owner may only choose less.
+              ...(role !== most ? { role: "viewer" as const } : {}),
               ...(sentExpiry ? { expiresAt: sentExpiry } : {}),
             },
             selected: [...selected],
@@ -345,6 +477,13 @@ export function RequestReview({ entry, onDone }: RequestReviewProps) {
         }
         // The same refusals decide() would hit: the actions left change the same way.
         if (failure.finish) setPinned((value) => value ?? "recorded");
+        // Refused for editing only: the choices stay, so that the owner can allow less.
+        const fewer = asked ? role === "editor" : shareable.length > 1;
+        if (failure.less && !fixed && !finishing && fewer) {
+          const instead = asked ? VIEWER_INSTEAD : FEWER_INSTEAD;
+          setChecked({ ...base, error: `${failure.less} ${instead}` });
+          return;
+        }
         if (failure.deny) {
           // Deny-only unmounts the preview panel that holds this message, so the reason stays
           // in the sheet's own announced error region instead.
@@ -379,12 +518,19 @@ export function RequestReview({ entry, onDone }: RequestReviewProps) {
       const recorded = attempt === "deny" ? undefined : result.choices;
       let message =
         attempt === "deny"
-          ? deniedMessage(name, result.notified)
-          : recorded
-            ? recordedMessage(name, cards, recorded, result.notified)
-            : approval
-              ? approvedMessage(name, cards, approval.selected, result.notified)
-              : finishedMessage(name, result.notified);
+          ? deniedMessage(name, result.notified, result.receiptUrl !== undefined)
+          : asked && item
+            ? sharedMessage(
+                name,
+                recorded?.targetRoles[asked.url] ?? approval?.decision.role ?? most,
+                item,
+                result.notified,
+              )
+            : recorded
+              ? recordedMessage(name, cards, recorded, result.notified)
+              : approval
+                ? approvedMessage(name, cards, approval.selected, result.notified)
+                : finishedMessage(name, result.notified);
       // With no result choices or listed pin, an interrupted approval's end date is unknown.
       const endDate = recorded
         ? recorded.expiresAt !== undefined
@@ -426,6 +572,11 @@ export function RequestReview({ entry, onDone }: RequestReviewProps) {
   // The editable cards don't represent an approval pinned outside this sheet.
   const unknownChoices = finishing || pinned === "recorded";
   const locked = saving || fixed;
+  // What was recorded, not what was asked for, is what finishing gives.
+  const shownRole = unknownChoices
+    ? (current?.preview?.targets.find(({ url }) => url === asked?.url)?.role ?? pin?.role ?? most)
+    : role;
+  const endless = caps.grantExpiry || denyOnly ? undefined : endlessText(entry, permissionDate);
   const durationProps = !caps.grantExpiry
     ? { disabled: true as const, reason: EXPIRY_UNAVAILABLE }
     : fixed
@@ -445,7 +596,9 @@ export function RequestReview({ entry, onDone }: RequestReviewProps) {
         onPointerDownOutside={(event) => event.preventDefault()}
       >
         <DialogHeader>
-          <DialogTitle>{headline(name, entry.purpose)}</DialogTitle>
+          <DialogTitle>
+            {item ? askedHeadline(name, most, item) : headline(name, entry.purpose)}
+          </DialogTitle>
           <DialogDescription>
             {finishing
               ? denyRefused
@@ -455,7 +608,11 @@ export function RequestReview({ entry, onDone }: RequestReviewProps) {
                 ? denyRefused
                   ? RECORDED_ONLY_TEXT
                   : RECORDED_TEXT
-                : "Choose what to share. You can revoke access at any time."}
+                : denyOnly
+                  ? "Nothing has been shared."
+                  : asked
+                    ? "You can stop sharing at any time."
+                    : "Choose what to share. You can revoke access at any time."}
           </DialogDescription>
           <p className="hm-request-id">Request from {requesterId(entry)}</p>
           {message && (
@@ -464,25 +621,42 @@ export function RequestReview({ entry, onDone }: RequestReviewProps) {
             </p>
           )}
         </DialogHeader>
-        {!unknownChoices && (
+        {asked && (
           <>
             {fixed && <p className="hm-request-muted">{FROZEN_NOTE}</p>}
-            <div className="hm-request-check hm-request-all">
-              <Checkbox
-                id={allId}
-                checked={allChecked ? true : chosen.length ? "indeterminate" : false}
-                disabled={locked || shareable.length === 0}
-                onCheckedChange={(value) =>
-                  setSelected(value === true ? shareable.map((card) => card.id) : [])
-                }
-              />
-              <label htmlFor={allId}>Select all</label>
-            </div>
+            <AskedItemPanel
+              asked={asked}
+              label={item as string}
+              most={most}
+              role={shownRole}
+              choose={!denyOnly}
+              disabled={locked || unknownChoices}
+              onRole={setRole}
+            />
+          </>
+        )}
+        {!unknownChoices && !asked && (
+          <>
+            {fixed && <p className="hm-request-muted">{FROZEN_NOTE}</p>}
+            {!denyOnly && (
+              <div className="hm-request-check hm-request-all">
+                <Checkbox
+                  id={allId}
+                  checked={allChecked ? true : chosen.length ? "indeterminate" : false}
+                  disabled={locked || shareable.length === 0}
+                  onCheckedChange={(value) =>
+                    setSelected(value === true ? shareable.map((card) => card.id) : [])
+                  }
+                />
+                <label htmlFor={allId}>Select all</label>
+              </div>
+            )}
             <ul className="hm-request-cards" aria-label="Data requested">
               {cards.map((card) => (
                 <CardItem
                   key={card.id}
                   card={card}
+                  choose={!denyOnly}
                   checked={selected.includes(card.id)}
                   disabled={locked}
                   count={summaries[card.id]?.count}
@@ -497,19 +671,20 @@ export function RequestReview({ entry, onDone }: RequestReviewProps) {
                 />
               ))}
             </ul>
-            <DurationChips
-              value={duration.value}
-              onChange={(value: SharingDuration) =>
-                setDuration((current) => ({ ...current, value }))
-              }
-              customDate={duration.customDate}
-              onCustomDateChange={(customDate) =>
-                setDuration((current) => ({ ...current, customDate }))
-              }
-              {...durationProps}
-            />
           </>
         )}
+        {!unknownChoices && !denyOnly && (!asked || caps.grantExpiry) && (
+          <DurationChips
+            value={duration.value}
+            onChange={(value: SharingDuration) => setDuration((current) => ({ ...current, value }))}
+            customDate={duration.customDate}
+            onCustomDateChange={(customDate) =>
+              setDuration((current) => ({ ...current, customDate }))
+            }
+            {...durationProps}
+          />
+        )}
+        {endless && <p className="hm-request-warning">{endless}</p>}
         {plan && (
           <PreviewPanel
             title={finishing || pinned ? FINISH_PREVIEW_TITLE : SHARE_PREVIEW_TITLE}
@@ -517,9 +692,17 @@ export function RequestReview({ entry, onDone }: RequestReviewProps) {
             error={current?.error}
             onRetry={current?.retry ? () => setCheck((value) => value + 1) : undefined}
             previous={previous && previous.key === planKey ? previous.preview : undefined}
+            asked={asked?.url}
+            requested={entry.resources}
           />
         )}
-        {error && (
+        {/* A request that can only be denied didn't go wrong: say why, not that something failed. */}
+        {error && denyOnly && error.deny && (
+          <p role="alert" className="hm-request-warning">
+            {error.message}
+          </p>
+        )}
+        {error && !(denyOnly && error.deny) && (
           <ErrorState
             key={error.message}
             error={error.category}
@@ -538,18 +721,21 @@ export function RequestReview({ entry, onDone }: RequestReviewProps) {
             <>
               <DenyButton
                 name={name}
-                label="Cancel"
+                label={asked || denyOnly ? "Deny" : "Cancel"}
+                prominent={denyOnly}
                 disabled={saving || denyRefused}
                 onDeny={() => void run("deny")}
               />
-              <Button
-                variant="outline"
-                disabled={saving || !current?.preview}
-                aria-busy={saving || undefined}
-                onClick={() => void run("share")}
-              >
-                Share
-              </Button>
+              {!denyOnly && (
+                <Button
+                  variant={asked ? "default" : "outline"}
+                  disabled={saving || !current?.preview}
+                  aria-busy={saving || undefined}
+                  onClick={() => void run("share")}
+                >
+                  {asked ? "Approve" : "Share"}
+                </Button>
+              )}
             </>
           ) : (
             <>

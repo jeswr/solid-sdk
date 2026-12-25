@@ -5,10 +5,11 @@ import type { SheetEngine } from "../lib/contract";
 
 /**
  * The spreadsheet engine: the grid, and the menus, dialogs and cell editor that it draws straight
- * into the page. `html` may carry one of its class names too.
+ * into the page, and the toolbar's buttons that work on the letters being typed. `html` may carry
+ * one of its class names too.
  */
 const ENGINE =
-  ':is(.sht-univer, [data-u-comp], [id^="univer-"], [class^="univer-"], [class*=" univer-"]):not(html)';
+  ':is(.sht-univer, [data-keeps-typing], [data-u-comp], [id^="univer-"], [class^="univer-"], [class*=" univer-"]):not(html)';
 
 /** Whether the person has gone on to something else on the page. */
 function outside(target: EventTarget | null): boolean {

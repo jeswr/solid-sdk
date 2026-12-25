@@ -21,7 +21,7 @@ import {
   Plus,
 } from "lucide-react";
 import { usePathname, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { CreateButton } from "@/components/create-button";
 import { useDiscardQuestion } from "@/components/discard-question";
 import { askWhileSaving } from "@/lib/ask-while-saving";
@@ -29,17 +29,28 @@ import { reloadOnChange } from "@/lib/pod-reloads";
 import { type PodSession, PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { useDateRefresh } from "@/lib/use-date-format";
 import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
+import { isShortcutLayerTarget } from "@/shell/lib/shortcuts";
 import { reportUnsaved } from "@/shell/lib/unsaved";
+import { useShortcut } from "@/shell/shortcuts/provider";
 import { useConnectionState } from "@/shell/sync/connection-state";
-import { type PlacesRoute, placeKey, readRoute, routeHref, type View } from "../lib/address";
+import {
+  filterOf,
+  NO_FILTER,
+  type PlacesRoute,
+  placeKey,
+  readRoute,
+  routeFilter,
+  routeHref,
+  type View,
+} from "../lib/address";
 import { openPlaces } from "../lib/data";
-import { plural } from "../lib/format";
-import type { Position } from "../lib/map";
+import { brief, plural } from "../lib/format";
+import { allLists, inList, sameList } from "../lib/lists";
 import { type PlacesController, placesController } from "../state/controller";
 import { ImportView } from "./import-view";
 import { PlaceDetail } from "./place-detail";
-import { AddPlaceDialog } from "./place-form";
-import { MapView, NO_FILTER, PlacesList } from "./places-list";
+import { AddPlaceDialog, type PlaceStart, placeFrom } from "./place-form";
+import { MapView, PlacesList } from "./places-list";
 import { StatsView } from "./stats-view";
 import { TimelineView } from "./timeline-view";
 import { VisitDialog } from "./visit-dialog";
@@ -92,12 +103,15 @@ function ViewLinks({
   );
 }
 type Task =
-  | { kind: "add-place"; position?: Position | undefined; thenVisit?: boolean }
+  | (PlaceStart & {
+      kind: "add-place";
+      /** Another one follows, so stay where the person is. */
+      stay?: boolean;
+    })
   | {
       kind: "visit";
       visit?: RecordValue<VisitData>;
       place?: RecordValue<PlaceData> | undefined;
-      here?: boolean;
     };
 
 /** What to go back to after a dialog. A menu closes with the choice, so that is its button. */
@@ -110,9 +124,26 @@ function keepFocus(target?: Element | null) {
   if (document.activeElement !== document.body) return;
   (target?.isConnected ? (target as HTMLElement) : document.querySelector("main"))?.focus();
 }
-/** Says what was deleted, and puts it back when asked. */
-function useUndo(controller: PlacesController) {
-  const offers = useRef(new Set<string | number>());
+/** The same button of the next row, or of the one before, for when this row is deleted. */
+function neighbour(element: Element | null | undefined) {
+  const row = element?.closest("li");
+  const next = row?.nextElementSibling ?? row?.previousElementSibling;
+  return [...(next?.querySelectorAll("button") ?? [])].at(-1);
+}
+interface Deletion {
+  /** What was deleted, as it stands in a sentence. */
+  what: string;
+  description?: string | undefined;
+  /** Resolves to whether it is back. */
+  undo: () => Promise<boolean>;
+  back?: string;
+}
+/**
+ * Says what was deleted, and puts it back when asked: from the message, or with Ctrl+Z, which goes
+ * on working once the message has gone.
+ */
+function useUndo() {
+  const offers = useRef(new Map<string | number, () => void>());
   const closed = useRef(false);
   // Closing Places closes its storage, after which nothing can be put back.
   useEffect(() => {
@@ -120,34 +151,47 @@ function useUndo(controller: PlacesController) {
     closed.current = false;
     return () => {
       closed.current = true;
-      for (const id of open) toast.dismiss(id);
+      for (const id of open.keys()) toast.dismiss(id);
+      open.clear();
     };
   }, []);
-  const offer = (
-    what: string,
-    records: DeletedRecord[] | undefined,
-    description?: string,
-    back = "is back",
-  ) => {
-    // Nothing was deleted, and the controller has said why.
-    if (!records || closed.current) return;
-    // The keyboard was on what has gone.
-    setTimeout(() => keepFocus());
-    if (!records.length) return;
-    const id = toast.success(`Deleted ${what}`, {
+  const offer = (deletion: Deletion) => {
+    if (closed.current) return;
+    const { what, description, undo, back = "is back" } = deletion;
+    let id: string | number = "";
+    const run = () => {
+      offers.current.delete(id);
+      toast.dismiss(id);
+      setTimeout(() => keepFocus());
+      void undo().then((restored) => {
+        if (restored) toast.success(`${what[0]?.toUpperCase()}${what.slice(1)} ${back}`);
+        else offer(deletion);
+      });
+    };
+    id = toast.success(`Deleted ${what}`, {
       description,
-      action: {
-        label: "Undo",
-        onClick: () =>
-          void controller.restore(records).then((restored) => {
-            if (restored) toast.success(`${what[0]?.toUpperCase()}${what.slice(1)} ${back}`);
-            else offer(what, records, description, back);
-          }),
-      },
+      action: { label: "Undo", onClick: run },
     });
-    offers.current.add(id);
+    offers.current.set(id, run);
   };
-  return offer;
+  return {
+    offer,
+    latest: () => [...offers.current.values()].at(-1),
+  };
+}
+/** Rendered inside the frame, because the shell that listens for keys is only there. */
+function UndoKey({ latest }: { latest: () => (() => void) | undefined }) {
+  useShortcut({
+    id: "places.undo",
+    keys: "Cmd/Ctrl+Z",
+    label: "Undo deleting",
+    group: "Places",
+    scope: "app",
+    allowInEditable: false,
+    when: () => !!latest() && !isShortcutLayerTarget(document.activeElement),
+    run: () => latest()?.(),
+  });
+  return null;
 }
 function Connected({ controller, session }: { controller: PlacesController; session: PodSession }) {
   useDateRefresh();
@@ -160,7 +204,6 @@ function Connected({ controller, session }: { controller: PlacesController; sess
   const pathname = usePathname();
   const route = readRoute(useSearchParams());
   const { view } = route;
-  const [filter, setFilter] = useState(NO_FILTER);
   const [task, showTask] = useState<Task | null>(null);
   const opener = useRef<Element | null>(null);
   const setTask = (next: Task | null) => {
@@ -200,14 +243,27 @@ function Connected({ controller, session }: { controller: PlacesController; sess
   const shown = edited ?? (state.status === "ready" ? place : undefined);
   const open = !!shown;
   const wasOpen = useRef(open);
-  // Deleting the open place takes the pane and the button that was pressed with it.
+  /** What the open place was opened with, and whether by a key. */
+  const row = useRef<HTMLElement | null>(null);
+  const byKey = useRef(false);
+  // Closing the pane, or deleting the place in it, takes the button that was pressed with it.
   useEffect(() => {
     const closing = wasOpen.current && !open;
     wasOpen.current = open;
     if (!closing) return;
-    const timer = setTimeout(() => keepFocus());
+    const timer = setTimeout(() => keepFocus(row.current));
     return () => clearTimeout(timer);
   }, [open]);
+  const shownUrl = shown?.url;
+  // Someone who opens a place with a key goes on in its details, and hears its name.
+  useEffect(() => {
+    if (!shownUrl || !byKey.current) return;
+    byKey.current = false;
+    const timer = setTimeout(() =>
+      document.querySelector<HTMLElement>("[data-place-heading]")?.focus(),
+    );
+    return () => clearTimeout(timer);
+  }, [shownUrl]);
   const left = useRef(false);
   useEffect(() => {
     left.current = false;
@@ -217,13 +273,15 @@ function Connected({ controller, session }: { controller: PlacesController; sess
   }, []);
   // Next.js keeps useSearchParams in step with the history API; a router push to the same path
   // would ask the server for a page that never changes.
-  const move = (next: Partial<PlacesRoute>) => {
+  const move = (next: Partial<PlacesRoute>, replace = false) => {
     // A save can end after the person has gone to another app, whose address this then is.
     if (left.current) return;
     // From the address, not this render: a deletion can end after the person has moved on.
     const now = readRoute(new URLSearchParams(window.location.search));
     const href = routeHref(pathname, { ...now, ...next });
-    if (href !== `${pathname}${window.location.search}`) window.history.pushState(null, "", href);
+    if (href === `${pathname}${window.location.search}`) return;
+    if (replace) window.history.replaceState(null, "", href);
+    else window.history.pushState(null, "", href);
   };
   const go = (next: Partial<PlacesRoute>) => {
     if (edited && "place" in next && next.place !== placeKey(edited.url))
@@ -234,7 +292,11 @@ function Connected({ controller, session }: { controller: PlacesController; sess
     go({ view: view === "map" ? "map" : "places", place: undefined, query });
   const goTo = (next: View) => go({ view: next, place: undefined });
   const hrefTo = (next: View) => routeHref(pathname, { ...route, view: next, place: undefined });
-  const select = (url: string) => go({ place: placeKey(url) });
+  const select = (url: string) => {
+    row.current = document.activeElement as HTMLElement | null;
+    byKey.current = !!row.current?.matches(":focus-visible");
+    go({ place: placeKey(url) });
+  };
   useEffect(
     () =>
       reloadOnChange(
@@ -244,48 +306,110 @@ function Connected({ controller, session }: { controller: PlacesController; sess
       ),
     [session, controller],
   );
-  const deleted = useUndo(controller);
+  const { offer, latest } = useUndo();
+  /** After a deletion. Without records nothing was deleted, and the controller has said why. */
+  const deleted = (
+    records: DeletedRecord[] | undefined,
+    deletion: Omit<Deletion, "undo">,
+    next?: Element | null,
+  ) => {
+    if (!records) return;
+    // The keyboard was on what has gone.
+    setTimeout(() => keepFocus(next));
+    if (records.length)
+      offer({ ...deletion, undo: async () => !!(await controller.restore(records)) });
+  };
   const deleteVisit = async (visit: RecordValue<VisitData>, name: string) => {
-    deleted(`the visit to '${name}'`, await controller.removeVisit(visit));
+    const next = neighbour(openedFrom(document.activeElement));
+    deleted(await controller.removeVisit(visit), { what: `the visit to '${brief(name)}'` }, next);
   };
   const deleteJourney = async (journey: RecordValue<JourneyData>, name: string) => {
-    deleted(`'${name}'`, await controller.removeJourney(journey));
+    const next = neighbour(openedFrom(document.activeElement));
+    deleted(await controller.removeJourney(journey), { what: `'${name}'` }, next);
   };
   const deletePlace = async (target: RecordValue<PlaceData>) => {
+    // The list marks its row, however the place was opened. Another view has only what was pressed,
+    // which is not always where the keyboard was: a closing message takes that back to itself.
+    const opened =
+      document.querySelector<HTMLElement>('.pl-rows [aria-pressed="true"]') ?? row.current;
+    const next = neighbour(opened);
+    // The place leaves the list, and its details close, before the server has answered.
+    const goneTo = next ?? null;
+    row.current = goneTo;
+    const name = brief(target.data.name);
     const records = await controller.removePlace(target);
+    if (!records?.some(({ kind }) => kind === "Place") && row.current === goneTo)
+      row.current = opened;
     if (records?.length && !records.some(({ kind }) => kind === "Place")) {
-      deleted(
-        `${plural(records.length, "visit")} to '${target.data.name}'`,
-        records,
-        "The place itself is still here.",
-        records.length === 1 ? undefined : "are back",
-      );
+      deleted(records, {
+        what: `${plural(records.length, "visit")} to '${name}'`,
+        description: "The place itself is still here.",
+        ...(records.length === 1 ? {} : { back: "are back" }),
+      });
       return;
     }
     const now = readRoute(new URLSearchParams(window.location.search));
     if (records && now.place === placeKey(target.url)) move({ place: undefined });
     const visits = (records?.length ?? 0) - 1;
     deleted(
-      `'${target.data.name}'`,
       records,
-      visits > 0
-        ? `${visits === 1 ? "Its visit was" : `Its ${plural(visits, "visit")} were`} deleted with it.`
-        : undefined,
+      {
+        what: `'${name}'`,
+        description:
+          visits > 0
+            ? `${visits === 1 ? "Its visit was" : `Its ${plural(visits, "visit")} were`} deleted with it.`
+            : undefined,
+      },
+      next,
     );
+  };
+  const lists = useMemo(() => allLists(snapshot.places), [snapshot.places]);
+  const members = (list: string) =>
+    snapshot.places.filter(({ data }) => inList(data, list)).map(({ url }) => url);
+  /** Follow the list that is being shown to its new name, or out of it. */
+  const follow = (from: string, to: string | undefined) => {
+    const { list } = readRoute(new URLSearchParams(window.location.search));
+    if (list && sameList(list, from)) move({ list: to }, true);
+  };
+  const renameList = async (from: string, to: string) => {
+    const renaming = controller.relist(members(from), { remove: from, add: to });
+    follow(from, to);
+    if (!(await renaming)) follow(to, from);
+  };
+  const deleteList = async (list: string) => {
+    const deleting = controller.relist(members(list), { remove: list });
+    follow(list, undefined);
+    const urls = await deleting;
+    setTimeout(() => keepFocus());
+    if (!urls?.length) return;
+    offer({
+      what: `the list '${list}'`,
+      description: `${urls.length === 1 ? "Its place is" : `Its ${plural(urls.length, "place")} are`} still here.`,
+      undo: async () => !!(await controller.relist(urls, { add: list })),
+    });
   };
   const ready = state.status === "ready";
   const locked = !ready || offline;
   const logVisit = () => setTask({ kind: "visit", place });
-  const newPlace = () => setTask({ kind: "add-place" });
+  const newPlace = (start: Pick<PlaceStart, "query" | "position"> = {}) =>
+    setTask({ kind: "add-place", ...start });
+  const filter = filterOf(route);
+  // A place that is added while a list is shown goes into it.
+  const intoList = view === "places" || view === "map" ? route.list : undefined;
   const listProps = {
     snapshot,
     query: route.query ?? "",
     search,
     filter,
-    setFilter,
+    setFilter: (next: typeof filter) => go(routeFilter(next)),
+    clear: () => go({ query: undefined, ...routeFilter(NO_FILTER) }),
+    lists,
+    renameList: (from: string, to: string) => void renameList(from, to),
+    deleteList: (name: string) => void deleteList(name),
     selected: place?.url,
     select,
     newPlace,
+    showImport: () => goTo("import"),
     offline,
   };
   return (
@@ -309,7 +433,12 @@ function Connected({ controller, session }: { controller: PlacesController; sess
         onSubmit: search,
       }}
       actions={
-        <Button variant="outline" className="pl-new-place" disabled={locked} onClick={newPlace}>
+        <Button
+          variant="outline"
+          className="pl-new-place"
+          disabled={locked}
+          onClick={() => newPlace()}
+        >
           <MapPinPlus size={16} aria-hidden="true" />
           <span>New place</span>
         </Button>
@@ -321,6 +450,15 @@ function Connected({ controller, session }: { controller: PlacesController; sess
             webId={webId}
             place={shown}
             snapshot={snapshot}
+            lists={lists}
+            relist={(change) => void controller.relist([shown.url], change)}
+            showList={(list) =>
+              go({
+                view: view === "map" ? "map" : "places",
+                query: undefined,
+                ...routeFilter({ ...NO_FILTER, list }),
+              })
+            }
             offline={offline}
             editing={
               edited
@@ -346,7 +484,9 @@ function Connected({ controller, session }: { controller: PlacesController; sess
         ) : undefined
       }
       onDetailsClose={() => go({ place: undefined })}
+      detailsReturnFocus={row}
     >
+      <UndoKey latest={latest} />
       <div className="pl-page">
         <ViewLinks view={view} href={hrefTo} go={goTo} className="pl-tabs" />
         {offline && (
@@ -410,6 +550,7 @@ function Connected({ controller, session }: { controller: PlacesController; sess
                 offline={offline}
                 editVisit={(visit) => setTask({ kind: "visit", visit })}
                 removeVisit={(...visit) => void deleteVisit(...visit)}
+                showImport={() => goTo("import")}
                 removeJourney={(...journey) => void deleteJourney(...journey)}
               />
             )}
@@ -429,6 +570,13 @@ function Connected({ controller, session }: { controller: PlacesController; sess
                 offline={offline}
                 showDay={(day) => go({ view: "timeline", day, place: undefined })}
                 showMap={() => goTo("map")}
+                places={snapshot.places}
+                find={(known) =>
+                  setTask({ kind: "add-place", query: known.name, ...known, stay: true })
+                }
+                addToLists={(url, names) => {
+                  for (const add of names) void controller.relist([url], { add });
+                }}
               />
             )}
           </>
@@ -447,39 +595,41 @@ function Connected({ controller, session }: { controller: PlacesController; sess
           webId={webId}
           snapshot={snapshot}
           position={task.position}
-          offline={offline}
-          submit={async ({ address, notes, ...data }) => {
-            const added = await controller.addPlace({
-              name: data.name,
-              category: data.category,
-              latitude: data.latitude,
-              longitude: data.longitude,
-              saved: !task.thenVisit,
-              ...(address ? { address } : {}),
-              ...(notes ? { notes } : {}),
-            });
-            if (!added) return;
-            if (task.thenVisit) {
-              setTask({ kind: "visit", place: added, here: !!task.position });
-              return;
-            }
+          name={task.name}
+          query={task.query}
+          notes={task.notes}
+          lists={task.lists ?? (intoList ? [intoList] : [])}
+          openPlace={(url) => {
             setTask(null);
-            go({ place: placeKey(added.url), ...(view === "map" ? {} : { view: "places" }) });
-            toast.success(`Added ${added.data.name}`);
+            go({ place: placeKey(url) });
+          }}
+          offline={offline}
+          submit={async (data) => {
+            const added = await controller.addPlace(placeFrom(data, true));
+            if (!added) return;
+            setTask(null);
+            if (!task.stay)
+              go({
+                place: placeKey(added.url),
+                view: view === "map" ? "map" : "places",
+                // Whatever was being shown, the new place is among it now.
+                query: undefined,
+                ...routeFilter({ ...NO_FILTER, list: intoList, sort: filter.sort }),
+              });
+            toast.success(`Added ${brief(added.data.name)}`);
           }}
         />
       )}
       {task?.kind === "visit" && (
         <VisitDialog
           key={task.visit?.url ?? "new"}
+          webId={webId}
           snapshot={snapshot}
           controller={controller}
           visit={task.visit}
           place={task.place}
-          here={task.here ?? false}
           offline={offline}
           close={() => setTask(null)}
-          addPlace={(position) => setTask({ kind: "add-place", position, thenVisit: true })}
           saved={({ data }) => {
             setTask(null);
             if (!task.visit)

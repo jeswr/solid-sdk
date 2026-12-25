@@ -12,7 +12,7 @@ import {
 import { adapterContainerUrl, allCatalogEntries } from "@jeswr/pod-connectors";
 import { DEMO_CONNECTOR, NS } from "@jeswr/suite-vocab";
 import type { DatasetCore, Term } from "@rdfjs/types";
-import { isClientIdDocument, resolveClientName } from "../permissions";
+import { isClientIdDocument, resolveClientName } from "../permissions/client";
 import { httpUrl, inStorage, subjectOf } from "./rdf";
 
 export interface Provenance {

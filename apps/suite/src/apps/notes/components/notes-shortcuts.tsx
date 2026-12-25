@@ -139,6 +139,15 @@ export function NotesShortcuts({
       },
     },
     {
+      keys: "Cmd/Ctrl+A",
+      label: "Select all notes",
+      run: () => state.selectAll(),
+      // Elsewhere on the page the keys keep selecting its text.
+      when: () =>
+        available() &&
+        (state.selected.length > 0 || !!document.activeElement?.closest(".notes-card")),
+    },
+    {
       keys: "Escape",
       label: "Clear selection",
       run: () => {

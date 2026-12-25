@@ -344,13 +344,13 @@ describe("Drive Sheets menu, preview and workbook presentation", () => {
     expect(mocks.create).toHaveBeenCalledTimes(2);
   });
 
-  it("shows a table icon and hides rename, move, download and copy for a workbook", async () => {
+  it("a workbook has a table icon, and can be renamed, copied and put in a folder, but not moved", async () => {
     await mount(
       h(DriveUiProvider, null, h(Menu, { item: BOOK }), h(ItemIcon, { item: BOOK, size: 24 })),
     );
     const ids = entries.filter((entry) => entry !== "separator").map((entry) => entry.id);
-    expect(ids).toContain("trash");
-    for (const id of ["rename", "move", "copy", "download"]) expect(ids).not.toContain(id);
+    for (const id of ["trash", "rename", "copy", "place"]) expect(ids).toContain(id);
+    for (const id of ["move", "download"]) expect(ids).not.toContain(id);
     expect(document.querySelector('[data-glyph="table-2"]')).not.toBeNull();
     const open = entries.find((entry) => entry !== "separator" && entry.id === "open");
     if (open && open !== "separator" && "onSelect" in open) await act(() => open.onSelect());

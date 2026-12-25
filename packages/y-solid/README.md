@@ -180,6 +180,21 @@ provider.destroy()` to keep the last edits) before deleting the container. A wri
 flight could otherwise land after the deletion and, on Solid, recreate the container. A
 compaction already in flight is aborted by `{ flush: false }` as well.
 
+## Presence without a document (`@jeswr/y-solid/presence`)
+
+An app that keeps its edits by other means can still show who else is there:
+
+```ts
+const room = new PresenceRoom({ container, relay: { endpoint, fetch } });
+room.awareness.setLocalState({ name: "Ada" });
+room.awareness.on("change", () => render(room.awareness.getStates()));
+room.destroy();
+```
+
+Between devices it uses the same relay as `YSolidProvider` and exchanges awareness messages only;
+without `relay` it connects the windows of one browser through a `BroadcastChannel`. It never reads
+or writes the pod. Every state but one's own comes from someone else: check it before showing it.
+
 ## Links
 
 - [Source](https://github.com/jeswr/y-solid)
@@ -221,3 +236,8 @@ An app can then continue online and tell the user that offline edits will not be
 kept on the device. `retireLocalMirror(namespace, instanceName)` archives only
 unconfirmed state after a superseded publisher has closed; the archive stays in
 the namespace registry for later explicit deletion.
+
+`openLocalMirror(name, doc, state)` takes what `encodeStateAsUpdate(doc)` returns, if the caller
+has it, and then reads a long document two times fewer. Each opening of a mirror adds the whole
+document to it; `openLocalMirror` folds those copies into one once they hold more than 1 MiB and
+four times the document.

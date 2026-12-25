@@ -8,6 +8,7 @@ import { normaliseImageLink } from "../../editor/image-link";
 import { protectiveLinkRel } from "../../editor/link-rel";
 import { normaliseDestination, normaliseImageDestination } from "../editor/destination";
 import { normaliseHtmlLists } from "../editor/html-lists";
+import { ruleKind } from "../editor/page-parts";
 import { parseDocumentHtml, parseHtmlDocument } from "../editor/parse-html";
 import { sanitiseStyleAttrs } from "../editor/styles";
 import { normaliseHtmlTableSpans, normaliseTableSpan } from "../editor/table-spans";
@@ -69,6 +70,16 @@ export function normaliseImport(json: JSONContent, skipped: SkippedItem[] = []) 
       if (link) attrs.link = normaliseImageLink(link.attrs);
     }
     if (node.type === "tableCell" || node.type === "tableHeader") {
+      const widths: unknown = attrs.colwidth;
+      if (
+        widths != null &&
+        !(
+          Array.isArray(widths) &&
+          widths.length === (normaliseTableSpan(attrs.colspan ?? 1) ?? 1) &&
+          widths.every((width) => Number.isInteger(width) && width >= 0 && width <= 5000)
+        )
+      )
+        attrs.colwidth = null;
       // ProseMirror's schema checks content, but not numeric attributes. Both
       // row/column spans reach renderers that allocate/iterate by their value.
       for (const key of ["colspan", "rowspan"]) {
@@ -81,6 +92,7 @@ export function normaliseImport(json: JSONContent, skipped: SkippedItem[] = []) 
         }
       }
     }
+    if (node.type === "horizontalRule") attrs.kind = ruleKind(attrs.kind);
     if (node.type === "heading") {
       const level = Number(attrs.level);
       attrs.level = Number.isFinite(level) ? Math.min(3, Math.max(1, Math.round(level))) : 1;

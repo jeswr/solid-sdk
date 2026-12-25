@@ -16,7 +16,7 @@ export function LetterJump({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button size="sm" variant="outline" aria-label="Jump to a letter">
+        <Button size="sm" variant="outline" aria-label="A–Z: jump to a letter">
           A–Z
         </Button>
       </PopoverTrigger>

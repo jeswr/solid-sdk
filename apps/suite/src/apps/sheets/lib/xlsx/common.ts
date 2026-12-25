@@ -158,15 +158,35 @@ XLOOKUP XMATCH XOR Z.TEST`
 
 /** Excel's stored formula text (no `=`) to the text the spreadsheet engine reads. */
 export function fromExcelFormula(text: string): string {
-  return outsideStrings(text, (code) => code.replace(/\b_xl(?:fn|ws)\./gi, ""));
+  return outsideStrings(text, (code) => code.replace(/\b_xl(?:fn|ws|eta|pm)\./gi, ""));
+}
+
+/** A function named as an argument, as GROUPBY and PIVOTBY take them, not one that is called. */
+const NAMED_FUNCTION =
+  /(?<=[(,]\s*)(SUM|AVERAGE|MEDIAN|COUNT|COUNTA|MAX|MIN|PRODUCT|CONCAT|ARRAYTOTEXT|PERCENTOF|STDEV\.[SP]|VAR\.[SP]|MODE\.SNGL)(?=\s*[,)])/gi;
+
+/** Excel marks functions used as values, and the parameters of a LAMBDA. */
+function markNames(code: string): string {
+  let marked = code.replace(NAMED_FUNCTION, "_xleta.$1");
+  for (const [, list = ""] of code.matchAll(/\bLAMBDA\(((?:\s*[A-Za-z_]\w*\s*,)+)/gi))
+    for (const name of list.split(",").map((each) => each.trim()))
+      if (name)
+        marked = marked.replace(
+          new RegExp(`(?<![\\w.!$:])${name}(?![\\w.!(:])`, "gi"),
+          (found) => `_xlpm.${found}`,
+        );
+  return marked;
 }
 
 /** A formula as typed (with or without `=`) to Excel's stored formula text. */
 export function toExcelFormula(formula: string): string {
   return outsideStrings(formula.replace(/^=/, ""), (code) =>
-    code.replace(/(^|[^\w.])([A-Za-z][\w.]*)(?=\()/g, (match, before: string, name: string) => {
-      const prefix = FUTURE_FUNCTIONS.get(name.toUpperCase());
-      return prefix ? `${before}${prefix}${name}` : match;
-    }),
+    markNames(code).replace(
+      /(^|[^\w.])([A-Za-z][\w.]*)(?=\()/g,
+      (match, before: string, name: string) => {
+        const prefix = FUTURE_FUNCTIONS.get(name.toUpperCase());
+        return prefix ? `${before}${prefix}${name}` : match;
+      },
+    ),
   );
 }

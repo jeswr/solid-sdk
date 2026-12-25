@@ -43,6 +43,17 @@ export function freshPage(kind: PageData["kind"], others: readonly StoredPage[])
     modified: new Date(),
   };
 }
+/** A new draft that starts from the words, pictures and topics of another page. */
+export function copyOf(page: PageData, others: readonly StoredPage[]): PageData {
+  const title = `Copy of ${page.title}`;
+  const { published: _published, ...words } = page;
+  const { position, modified, status } = freshPage(page.kind, others);
+  const taken = others.flatMap(({ data, changes }) => [
+    data.slug,
+    ...(changes ? [changes.data.slug] : []),
+  ]);
+  return { ...words, title, slug: uniqueSlug(title, taken), position, modified, status };
+}
 /** What the author is working on: private edits to a published page, or else the page itself. */
 export const working = (page: StoredPage): PageData => page.changes?.data ?? page.data;
 

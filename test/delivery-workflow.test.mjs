@@ -23,7 +23,13 @@ describe("delivery plan", () => {
     const relay = plan({ relay: true });
     expect(relay.map(({ name }) => name)).toEqual(["relay-redis", "relay-e2e"]);
     const suite = plan({ suite: true });
-    expect(suite.map(({ name }) => name)).toEqual(["suite-smoke", "suite-live", "tasks-css"]);
+    expect(suite.map(({ name }) => name)).toEqual([
+      "suite-smoke",
+      "suite-live-1",
+      "suite-live-2",
+      "suite-live-3",
+      "tasks-css",
+    ]);
     for (const file of [
       ".github/workflows/gate.yml",
       "scripts/gate-plan.mjs",
@@ -62,7 +68,7 @@ describe("delivery plan", () => {
   });
 
   it("keeps whole regression files, welcome, shell and real CSS in bounded PR runs", () => {
-    const [demo, { second: acp, ...live }] = plan({ suite: true });
+    const [demo, { second: acp, ...half }, otherHalf] = plan({ suite: true });
     expect(demo.config).toBe("playwright.config.ts");
     expect(demo.project).toBe("1280-light");
     for (const file of [
@@ -79,17 +85,25 @@ describe("delivery plan", () => {
     for (const spec of demo.specs.split(" "))
       expect(existsSync(new URL(`../apps/suite/${spec}`, import.meta.url)), spec).toBe(true);
     // Every live journey runs: unfiltered, against its own production build.
-    expect(live).toEqual({ name: "suite-live", config: "playwright.live.config.ts" });
-    expect(plan({ full: true })).toContainEqual(live);
+    const live = { name: "suite-live", config: "playwright.live.config.ts" };
+    expect(half).toEqual({ ...live, name: "suite-live-1", shard: "1/3" });
+    expect(otherHalf).toEqual({ ...live, name: "suite-live-2", shard: "2/3", second: acp });
+    for (const shard of ["1/3", "2/3", "3/3"])
+      expect(plan({ full: true })).toContainEqual({
+        ...live,
+        name: `suite-live-${shard[0]}`,
+        shard,
+      });
     // On a phone's screen they run nightly: another full set of 15 minutes for each pull request.
     expect(plan({ full: true })).toContainEqual({ ...live, name: "suite-live-phone", phone: "1" });
     // The other access-control system runs the account set-ups only.
     expect(acp).toEqual({
       name: "suite-live-acp",
       access: "acp",
-      specs: "e2e/live/accounts.spec.ts",
+      specs: "e2e/live/accounts.spec.ts e2e/live/chat-access.spec.ts",
     });
-    expect(existsSync(new URL(`../apps/suite/${acp.specs}`, import.meta.url))).toBe(true);
+    for (const spec of acp.specs.split(" "))
+      expect(existsSync(new URL(`../apps/suite/${spec}`, import.meta.url)), spec).toBe(true);
   });
 
   it("runs the specs of the apps a pull request touches, on a desktop and on a phone", () => {
@@ -121,9 +135,12 @@ describe("delivery plan", () => {
   });
 
   it("splits every spec between runners when a pull request changes shared code", () => {
-    const shards = (rows) => rows.filter(({ shard }) => shard);
+    const shards = (rows) =>
+      rows.filter(({ name, shard }) => shard && !name.startsWith("suite-live"));
     const wide = plan({ suite: true, browser: { all: true, specs: ["e2e/trips.spec.ts"] } });
-    expect(shards(wide).map(({ shard }) => shard)).toEqual(["1/3", "2/3", "3/3"]);
+    expect(shards(wide).map(({ shard }) => shard)).toEqual(
+      [1, 2, 3, 4, 5, 6].map((shard) => `${shard}/6`),
+    );
     for (const row of shards(wide)) {
       expect(row.specs).toBeUndefined();
       expect(row.project).toBe("1280-light");
@@ -144,9 +161,8 @@ describe("delivery plan", () => {
     const step = gate.jobs.delivery.steps.find(({ run }) => run?.includes("playwright test"));
     expect(step.env.SHARD).toBe(`\${{ matrix.shard }}`);
     expect(step.run).toContain('args+=("--shard=$SHARD")');
-    // The shard would split the second set too.
-    for (const row of [...wide, ...many, ...both])
-      if (row.shard) expect(row.second).toBeUndefined();
+    // The shard would split the second set too. Both halves of the live journeys carry theirs.
+    for (const row of shards([...wide, ...many, ...both])) expect(row.second).toBeUndefined();
   });
 
   it("runs a spec that reads a changed package when no page uses that package", () => {
@@ -167,7 +183,9 @@ describe("delivery plan", () => {
   });
 
   it("runs every live journey nightly on each kind of server and in each browser", () => {
-    const rows = plan({ full: true }).filter(({ name }) => name.startsWith("suite-live"));
+    const rows = plan({ full: true }).filter(
+      ({ name, shard }) => name.startsWith("suite-live") && (!shard || shard === "1/3"),
+    );
     expect(
       rows
         .filter(({ phone }) => !phone)
@@ -229,7 +247,7 @@ describe("delivery plan", () => {
       rows
         .filter(({ specs }) => specs === "e2e/home/requests.spec.ts")
         .map(({ caps }) => JSON.parse(caps)),
-    ).toEqual([{ accessRequests: true }, { accessRequests: true, grantExpiry: true }]);
+    ).toEqual([{ accessRequests: false }, { accessRequests: true, grantExpiry: true }]);
     expect(rows.map(({ name }) => name)).toEqual(
       expect.arrayContaining(["relay-redis", "relay-e2e", "tasks-css"]),
     );
@@ -406,7 +424,7 @@ describe("delivery gating", () => {
     const steps = delivery.steps;
     const commands = steps.map(({ run }) => run).join("\n");
     expect(commands).toContain("pnpm install --frozen-lockfile");
-    expect(commands).toContain('playwright install --with-deps "$BROWSER"');
+    expect(commands).toContain('playwright install "${deps[@]}" "$BROWSER"');
     expect(commands).toContain("--retries=0");
     expect(commands).toContain("--update-snapshots=none");
     expect(commands).toContain("--reporter=list,json");
@@ -433,14 +451,14 @@ describe("delivery gating", () => {
     expect(scripts["test:redis-live"]).toContain("RELAY_REQUIRE_LIVE_REDIS=1");
   });
 
-  it("runs the writer Vitest file for a Home-only change on a PR or push", () => {
+  it("runs the writer Vitest file for a Home-only change on a PR, and every night", () => {
     const extension = load(read(".github/workflows/extension.yml"));
-    for (const event of ["pull_request", "push"])
-      expect(
-        extension.on[event].paths.some((path) =>
-          matchesGlob("apps/suite/src/apps/home/lib/templates/index.ts", path),
-        ),
-      ).toBe(true);
+    expect(
+      extension.on.pull_request.paths.some((path) =>
+        matchesGlob("apps/suite/src/apps/home/lib/templates/index.ts", path),
+      ),
+    ).toBe(true);
+    expect(extension.on.schedule).toHaveLength(1);
     const commands = extension.jobs.e2e.steps.map(({ run }) => run).join("\n");
     expect(commands).toMatch(
       /app-extension\^\.\.\.[\s\S]*app-extension exec vitest run --coverage.enabled=false test\/class-shapes-writers\.test\.ts/,

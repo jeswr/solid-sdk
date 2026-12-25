@@ -33,6 +33,8 @@ export interface ChatRoom {
   solidOs?: true;
   id: string;
   name: string;
+  /** What the room is about, in its creator's words. */
+  description?: string;
   creator: string | undefined;
   created: string | undefined;
   members: string[];
@@ -62,9 +64,11 @@ export function readRoom(room: string, dataset: DatasetCore): ChatRoom | undefin
   const types = readRefs(dataset, id, RDF_TYPE);
   if (!types.includes(`${NS.POD_CHAT}ChatRoom`) && !types.includes(`${NS.MEETING}LongChat`))
     return readSolidOsChat(room, dataset);
+  const description = readText(dataset, id, `${NS.AS}summary`)?.trim();
   return {
     id,
     name: readText(dataset, id, `${NS.AS}name`) ?? "",
+    ...(description ? { description } : {}),
     creator: readRefs(dataset, id, `${NS.DCT}creator`)[0],
     created: readDate(dataset, id, `${NS.DCT}created`),
     members: [

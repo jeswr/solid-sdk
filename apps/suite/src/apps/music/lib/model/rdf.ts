@@ -67,6 +67,15 @@ export class MusicNode extends TermWrapper {
       .map((term) => term.value);
   }
 
+  /** The first text among these names, without looking for the rest. */
+  text(...predicates: string[]): string | undefined {
+    for (const predicate of predicates) {
+      const [found] = this.strings(predicate);
+      if (found !== undefined) return found;
+    }
+    return undefined;
+  }
+
   iris(...predicates: string[]): string[] {
     return this.objects(...predicates)
       .filter((term) => term.termType === "NamedNode")
@@ -87,13 +96,13 @@ export class MusicNode extends TermWrapper {
 
   get title(): string {
     return (
-      this.strings(
+      this.text(
         `${S}name`,
         `${NS.DCT}title`,
         `${NS.DC}title`,
         `${NS.FOAF}name`,
         `${NS.RDFS}label`,
-      )[0] ?? "Untitled"
+      ) ?? "Untitled"
     );
   }
   set title(value: string) {

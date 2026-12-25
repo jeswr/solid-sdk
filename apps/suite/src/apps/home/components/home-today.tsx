@@ -1,21 +1,29 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { AppIcon, Button, LoadingSkeleton } from "@jeswr/suite-ui";
-import { CalendarDays, CheckSquare } from "lucide-react";
+import { CalendarDays, CheckSquare, Circle, CircleCheck } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useMemo } from "react";
+import { lazy, Suspense, useEffect, useMemo } from "react";
 import { localZone } from "@/apps/calendar/state/time-zone";
 import { dateFromDayKey, localDayKey } from "@/apps/tasks/lib/views/days";
+import { usePhone } from "@/apps/tasks/state/use-phone";
 import { dateLocale } from "@/lib/dates";
 import type { DomainItem } from "../lib/model/discovery";
 import { itemTitle, relativeTime } from "../state/presentation";
 import { headline, listsOn, recentWork, type TodayLists, todayLists } from "../state/today";
 import { copyMisses } from "../state/today-copy";
+import { useTickedTasks } from "../state/use-ticked-tasks";
 import { useHomeSession } from "./home-app";
 import { useHomeLabels } from "./use-home-labels";
 
 const MAX_EVENTS = 5;
+/** On a phone the cards are one under the other: today's tasks must be in sight as well. */
+const MAX_EVENTS_PHONE = 3;
+const MAX_EVENTS_ABOVE_TASKS = 2;
 const MAX_TASKS = 6;
+const NO_TASKS: TodayLists["tasks"] = [];
+/** Tasks' own code, loaded with the first tick. */
+const TaskTicker = lazy(() => import("./task-ticker"));
 
 const clock = (date: Date) =>
   date.toLocaleTimeString(dateLocale(), { hour: "numeric", minute: "2-digit" });
@@ -50,17 +58,24 @@ function NotAllRead({ onRetry }: { onRetry: (() => void) | undefined }) {
 
 function Events({
   events,
+  aboveTasks,
   now,
   partial,
   onRetry,
 }: {
   events: TodayLists["events"];
+  /** Tasks that are due today follow. */
+  aboveTasks: boolean;
   now: Date;
   partial: boolean;
   onRetry: (() => void) | undefined;
 }) {
   const today = localDayKey(now);
-  const shown = headline(events, MAX_EVENTS);
+  const phone = usePhone();
+  const shown = headline(
+    events,
+    !phone ? MAX_EVENTS : aboveTasks ? MAX_EVENTS_ABOVE_TASKS : MAX_EVENTS_PHONE,
+  );
   const days = [...new Set(shown.map((event) => event.day))];
   const hidden = events.filter((event) => !shown.includes(event));
   const moreToday = hidden.filter((event) => event.day === today).length;
@@ -110,11 +125,17 @@ function Events({
 
 function Tasks({
   tasks,
+  ticked,
+  onTick,
   now,
   partial,
   onRetry,
 }: {
   tasks: TodayLists["tasks"];
+  /** The tasks that were ticked here, with the day each was due. */
+  ticked: ReadonlyMap<string, string>;
+  /** Left out for a saved copy, which can't be changed. */
+  onTick: ((task: TodayLists["tasks"][number]) => void) | undefined;
   now: Date;
   partial: boolean;
   onRetry: (() => void) | undefined;
@@ -136,7 +157,14 @@ function Tasks({
       {tasks.length ? (
         <ul>
           {tasks.slice(0, MAX_TASKS).map((task) => (
-            <li key={task.url}>
+            <li key={task.url} data-done={ticked.get(task.url) === task.day || undefined}>
+              {onTick ? (
+                <TaskTick
+                  title={task.title}
+                  done={ticked.get(task.url) === task.day}
+                  onTick={() => onTick(task)}
+                />
+              ) : null}
               <span className={task.overdue ? "hm-today-when hm-warning" : "hm-today-when"}>
                 {task.overdue ? dayName(task.day, now) : task.due ? clock(task.due) : "Today"}
               </span>
@@ -150,6 +178,25 @@ function Tasks({
       ) : null}
       {more > 0 ? <Link href="/tasks/today">{more} more due</Link> : null}
     </section>
+  );
+}
+
+/** The circle that completes a task. Undo is in the message that follows. */
+function TaskTick({ title, done, onTick }: { title: string; done: boolean; onTick: () => void }) {
+  const Icon = done ? CircleCheck : Circle;
+  return (
+    // biome-ignore lint/a11y/useSemanticElements: a tick that cannot be taken back here; Undo does that
+    <button
+      type="button"
+      role="checkbox"
+      className="hm-today-tick"
+      aria-checked={done}
+      aria-disabled={done}
+      aria-label={`Complete '${title}'`}
+      onClick={done ? undefined : onTick}
+    >
+      <Icon aria-hidden="true" size={22} strokeWidth={1.75} />
+    </button>
   );
 }
 
@@ -176,7 +223,8 @@ export function HomeToday({
   onRetry?: (() => void) | undefined;
 }) {
   const labels = useHomeLabels();
-  const { storageUrl } = useHomeSession();
+  const session = useHomeSession();
+  const { storageUrl } = session;
   const now = useMemo(() => new Date(time), [time]);
   const recent = useMemo(() => recentWork(items, storageUrl), [items, storageUrl]);
   const today = localDayKey(now);
@@ -190,6 +238,7 @@ export function HomeToday({
   useEffect(() => {
     if (status === "ready") save?.({ ...read, partial: partial || read.partial });
   }, [status, read, partial, save]);
+  const { ticked, tick, settled, reopened } = useTickedTasks(shown?.tasks ?? NO_TASKS);
   if (status === "loading" && !items.length)
     return <LoadingSkeleton preset="detail" count={4} label="Loading your day" />;
   // Nothing was read at all: the domain below says why and offers the retry.
@@ -198,17 +247,45 @@ export function HomeToday({
     lists === read || !copy
       ? { events: partial || read.partial, tasks: partial }
       : copyMisses(copy, now);
+  // What is due today comes before what is on another day.
+  const tasksFirst = shown.tasks.length > 0 && shown.events[0]?.day !== today;
+  const events = (
+    <Events
+      key="events"
+      events={shown.events}
+      aboveTasks={shown.tasks.length > 0 && !tasksFirst}
+      now={now}
+      partial={missing.events}
+      onRetry={missing.tasks ? onRetry : undefined}
+    />
+  );
+  const tasks = (
+    <Tasks
+      key="tasks"
+      tasks={shown.tasks}
+      ticked={ticked}
+      onTick={lists === read ? tick : undefined}
+      now={now}
+      partial={missing.tasks}
+      onRetry={onRetry}
+    />
+  );
   return (
     <>
       <section className="hm-today" aria-label="Today">
-        <Events
-          events={shown.events}
-          now={now}
-          partial={missing.events}
-          onRetry={missing.tasks ? onRetry : undefined}
-        />
-        <Tasks tasks={shown.tasks} now={now} partial={missing.tasks} onRetry={onRetry} />
+        {tasksFirst ? [tasks, events] : [events, tasks]}
       </section>
+      {ticked.size ? (
+        <Suspense>
+          <TaskTicker
+            session={session}
+            asked={ticked}
+            onSettled={settled}
+            onReopened={reopened}
+            onOutdated={() => onRetry?.()}
+          />
+        </Suspense>
+      ) : null}
       {recent.length ? (
         <section className="hm-section" aria-labelledby="hm-recent">
           <h2 id="hm-recent">Pick up where you left off</h2>

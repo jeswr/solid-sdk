@@ -94,6 +94,7 @@ describe("pc: read aliases", () => {
       podRoot: "https://alice.pod/",
       fetchImpl: fetch,
       registrations: [{ forClass: CHAT_ROOM_CLASS, container }],
+      verifyOwnerOnly: async () => true,
     });
     // An equivalent read alias suffices for discovery; no eager pod migration.
     expect(result.added).toBe(0);

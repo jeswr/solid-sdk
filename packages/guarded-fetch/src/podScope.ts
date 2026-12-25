@@ -55,6 +55,7 @@
  */
 import {
   cancelBody,
+  isOpaqueRedirect,
   isRedirect,
   normalizeRequest,
   rewriteInitForRedirect,
@@ -375,8 +376,13 @@ export function createPodScopedFetch(
           redirect: "manual",
           signal,
         });
-        if (!isRedirect(res.status) || redirectMode === "manual") {
+        if ((!isRedirect(res.status) && !isOpaqueRedirect(res)) || redirectMode === "manual") {
           return res;
+        }
+        if (isOpaqueRedirect(res)) {
+          throw new PodScopeError(
+            `redirect refused for ${sanitizeUrl(currentUrl)} (this runtime hides its target).`,
+          );
         }
         if (redirectMode === "error") {
           cancelBody(res);

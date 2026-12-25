@@ -1,6 +1,7 @@
 {
   "name": "@jeswr/solid-drawing",
   "version": "0.1.0",
+  "securityCritical": false,
   "description": "RDF vocabulary + typed term constants for vector drawings / whiteboards \u2014 the data model for an Excalidraw\u2192Solid fork (a draw:Scene points at a byte-exact .excalidraw JSON blob; the canvas is NOT shredded into triples). Ships the ontology TTL, a SHACL shape, and a committed self-contained dist/.",
   "type": "module",
   "license": "MIT",
@@ -77,7 +78,7 @@
     "@types/n3": "^1.26.1",
     "@types/node": "^20",
     "typescript": "^5",
-    "vitest": "^3.2.6",
+    "vitest": "^4.1.12",
     "@jeswr/rdf-engine": "workspace:*",
     "@jeswr/concord-models": "workspace:*",
     "@jeswr/federation-codegen": "workspace:*"

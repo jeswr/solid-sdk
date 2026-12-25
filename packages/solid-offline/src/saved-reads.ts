@@ -194,9 +194,9 @@ export function createSavedReads(options: SavedReadsOptions) {
     options.overtake(url);
     const store = await options.open();
     await store.updateReads(url, (row) => (row.status < 400 ? undefined : row));
-    const records = (await store.getByUrl(url)).filter(({ status }) => status < 400);
-    if (records.length)
-      await purge(url, records, { cache: store.bytes, meta: store, storage: options });
+    const read = ({ status }: { status: number }) => status < 400;
+    if ((await store.getByUrl(url)).some(read))
+      await purge(url, { cache: store.bytes, meta: store, storage: options }, read);
   };
   const readBack = async (url: string) => {
     timers.delete(url);

@@ -13,6 +13,23 @@ it("renders nothing when nothing is kept on this device", async () => {
   expect(ui.host.textContent).toBe("");
 });
 
+it("says how many older notes this device has no copy of", async () => {
+  const status = (missing: number) =>
+    h(NotesDeviceStatus, {
+      savedAt: "2026-12-10T08:00:00Z",
+      missing,
+      queued: [],
+      onRetry: vi.fn(),
+      onDiscard: vi.fn(),
+    });
+  const ui = await mount(status(0));
+  expect(ui.host.textContent).not.toContain("older");
+  await ui.render(status(1));
+  expect(ui.host.textContent).toContain("1 older note isn't on this device. It shows again");
+  await ui.render(status(700));
+  expect(ui.host.textContent).toContain("700 older notes aren't on this device. They show again");
+});
+
 it("says when it shows the device copy and how many captures wait", async () => {
   const ui = await mount(
     h(NotesDeviceStatus, {

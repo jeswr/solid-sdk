@@ -4,6 +4,19 @@ import { formatDay } from "@/lib/dates";
 import type { Board } from "./repository";
 
 const DAY = 86_400_000;
+const newest = new WeakMap<object, number>();
+/** Looked at once for each drawing: the list is sorted again after every save. */
+function newestShape(elements: Scene["elements"], now: number): number {
+  let time = newest.get(elements);
+  if (time === undefined) {
+    time = 0;
+    // Shapes of a type this app doesn't know are not checked, so a time may be anything.
+    for (const { updated } of elements)
+      if (typeof updated === "number" && updated > time && updated < now + DAY) time = updated;
+    newest.set(elements, time);
+  }
+  return time;
+}
 /**
  * When a board last changed: the newest of its shapes' own times and its description's dates.
  * Null when it records none, or only times ahead of the clock.
@@ -13,12 +26,11 @@ export function boardUpdated(
   now = Date.now(),
 ): number | null {
   const times = [
-    ...board.scene.elements.map((e) => e.updated),
+    newestShape(board.scene.elements, now),
     Date.parse(board.metadata.modified ?? ""),
     Date.parse(board.metadata.created ?? ""),
-    // Shapes of a type this app doesn't know are not checked, so a time may be anything.
-  ].filter((time) => typeof time === "number" && time > 0 && time < now + DAY);
-  return times.length ? times.reduce((a, b) => Math.max(a, b)) : null;
+  ].filter((time) => time > 0 && time < now + DAY);
+  return times.length ? Math.max(...times) : null;
 }
 /** Boards changed most recently first; undated ones last, by name. */
 export function recentBoards(boards: readonly Board[], now = Date.now()): Board[] {

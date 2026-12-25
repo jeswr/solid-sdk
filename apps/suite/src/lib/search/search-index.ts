@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-import { createSnippet, type SearchSnippet } from "./snippet";
-import { queryTerms, SearchIndexError, tokenize, validateText } from "./text";
+// AUTHORED-BY Claude Opus 5.6
+import { createPassage, createSnippet, LEAD, type SearchSnippet, SNIPPET } from "./snippet";
+import { queryTerms, SearchIndexError, tokenizePieces, validateText } from "./text";
 
 export interface SearchDocument {
   id: string;
@@ -14,11 +15,26 @@ export interface SearchHit {
   snippet: SearchSnippet;
 }
 
-type IndexedDocument = {
-  document: SearchDocument;
-  length: number;
-  frequencies: Map<string, number>;
-};
+/** A document with its words found, ready to go into an index at once. */
+export interface PreparedDocument {
+  readonly document: SearchDocument;
+  /** Words in the title and the text. */
+  readonly length: number;
+  /** Each different word, and at the same place how often it is used. */
+  readonly terms: readonly string[];
+  readonly frequencies: readonly number[];
+  /** The words of the text in order, as places in `terms`, and where each one starts. */
+  readonly words: Uint32Array;
+  readonly starts: Uint32Array;
+}
+
+/**
+ * A search looks for the passage with the most of the words within this many characters, up to the
+ * end of the last: what a snippet shows from its first match on.
+ */
+const PASSAGE = SNIPPET - LEAD;
+/** What is read of a text when only the title matches: its beginning is shown. */
+const OPENING = 400;
 
 function record(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
   return (
@@ -40,25 +56,92 @@ function validateId(id: unknown): asserts id is string {
   if (id.length === 0) throw new SearchIndexError("invalid-input", "Document id must not be empty");
 }
 
-function prepare(document: SearchDocument): IndexedDocument {
+/** Yields between the pieces of a long text. */
+function* prepare(document: SearchDocument): Generator<void, PreparedDocument> {
   if (!record(document, ["id", "title", "body"])) {
     throw new SearchIndexError("invalid-input", "Expected exactly id, title and body");
   }
   validateId(document.id);
-  const title = tokenize(document.title);
-  const body = tokenize(document.body);
-  const frequencies = new Map<string, number>();
-  for (const [tokens, weight] of [
-    [title, 3],
-    [body, 1],
-  ] as const) {
-    for (const { term } of tokens) frequencies.set(term, (frequencies.get(term) ?? 0) + weight);
+  validateText(document.title);
+  validateText(document.body);
+  const places = new Map<string, number>();
+  const frequencies: number[] = [];
+  const count = (term: string, weight: number) => {
+    let place = places.get(term);
+    if (place === undefined) {
+      place = places.size;
+      places.set(term, place);
+      frequencies.push(0);
+    }
+    (frequencies[place] as number) += weight;
+    return place;
+  };
+  let length = 0;
+  for (const tokens of tokenizePieces(document.title))
+    for (const { term } of tokens) {
+      count(term, 3);
+      length++;
+    }
+  const words: number[] = [];
+  const starts: number[] = [];
+  for (const tokens of tokenizePieces(document.body)) {
+    for (const { term, start } of tokens) {
+      words.push(count(term, 1));
+      starts.push(start);
+    }
+    yield;
   }
   return {
     document: { ...document },
-    length: title.length + body.length,
+    length: length + words.length,
+    terms: [...places.keys()],
     frequencies,
+    words: Uint32Array.from(words),
+    starts: Uint32Array.from(starts),
   };
+}
+
+function prepareNow(document: SearchDocument): PreparedDocument {
+  const steps = prepare(document);
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+}
+
+type Match = { frequency: number; places: number[] };
+
+/** Where the passage starts that has the most of the words looked for, the first of its equals. */
+function passageStart(
+  { words, starts, terms }: PreparedDocument,
+  matches: readonly Match[],
+): number | undefined {
+  const wanted = new Map<number, number>();
+  for (const [group, { places }] of matches.entries())
+    for (const place of places) wanted.set(place, group);
+  const hits: { at: number; group: number }[] = [];
+  const within = new Map<number, number>();
+  let first = 0;
+  let best: number | undefined;
+  let most = 0;
+  for (let word = 0; word < words.length; word++) {
+    const group = wanted.get(words[word] as number);
+    if (group === undefined) continue;
+    const at = starts[word] as number;
+    hits.push({ at, group });
+    within.set(group, (within.get(group) ?? 0) + 1);
+    const end = at + (terms[words[word] as number] as string).length;
+    for (let hit = hits[first]; hit && hit.at < Math.min(at, end - PASSAGE); hit = hits[++first]) {
+      const left = (within.get(hit.group) as number) - 1;
+      if (left) within.set(hit.group, left);
+      else within.delete(hit.group);
+    }
+    if (within.size <= most) continue;
+    most = within.size;
+    best = (hits[first] as { at: number }).at;
+    if (most === matches.length) break;
+  }
+  return best;
 }
 
 /**
@@ -67,9 +150,11 @@ function prepare(document: SearchDocument): IndexedDocument {
  * Search uses AND, final-term prefix matching, title/body weights 3/1, BM25 k1=1.2,
  * b=0.75 and positive log1p IDF. Length is the unweighted word count. Prefix expansions
  * form one term group (combined tf, union df). Equal scores sort by opaque id (UTF-16).
+ * The snippet shows the passage of the text that has the most of the words.
  */
 export class SearchIndex {
-  readonly #documents = new Map<string, IndexedDocument>();
+  readonly #documents = new Map<string, PreparedDocument>();
+  /** For each word, the documents that have it and its place in their `terms`. */
   readonly #postings = new Map<string, Map<string, number>>();
   #totalLength = 0;
 
@@ -77,16 +162,32 @@ export class SearchIndex {
     return this.#documents.size;
   }
 
+  /** Find the words of a document that may be very long, waiting for `pause` between its parts. */
+  static async prepare(
+    document: SearchDocument,
+    pause: () => Promise<void>,
+  ): Promise<PreparedDocument> {
+    const steps = prepare(document);
+    for (;;) {
+      const step = steps.next();
+      if (step.done) return step.value;
+      await pause();
+    }
+  }
+
   add(document: SearchDocument): void {
-    const prepared = prepare(document);
-    if (this.#documents.has(document.id)) {
+    this.addPrepared(prepareNow(document));
+  }
+
+  addPrepared(prepared: PreparedDocument): void {
+    if (this.#documents.has(prepared.document.id)) {
       throw new SearchIndexError("duplicate-id", "Document already exists");
     }
     this.#insert(prepared);
   }
 
   update(document: SearchDocument): void {
-    const prepared = prepare(document);
+    const prepared = prepareNow(document);
     if (!this.#documents.has(document.id)) {
       throw new SearchIndexError("not-found", "Document does not exist");
     }
@@ -94,17 +195,17 @@ export class SearchIndex {
     this.#insert(prepared);
   }
 
-  #insert(indexed: IndexedDocument): void {
+  #insert(indexed: PreparedDocument): void {
     const id = indexed.document.id;
     this.#documents.set(id, indexed);
     this.#totalLength += indexed.length;
-    for (const [term, frequency] of indexed.frequencies) {
+    for (const [place, term] of indexed.terms.entries()) {
       let posting = this.#postings.get(term);
       if (!posting) {
         posting = new Map();
         this.#postings.set(term, posting);
       }
-      posting.set(id, frequency);
+      posting.set(id, place);
     }
   }
 
@@ -112,7 +213,7 @@ export class SearchIndex {
     validateId(id);
     const indexed = this.#documents.get(id);
     if (!indexed) return false;
-    for (const term of indexed.frequencies.keys()) {
+    for (const term of indexed.terms) {
       const posting = this.#postings.get(term) as Map<string, number>;
       posting.delete(id);
       if (posting.size === 0) this.#postings.delete(term);
@@ -126,32 +227,42 @@ export class SearchIndex {
     const terms = queryTerms(query);
     if (terms.length === 0 || this.size === 0) return [];
     const groups = terms.map((queryTerm, index) => {
-      const group = new Map<string, number>();
+      const group = new Map<string, Match>();
       for (const [term, posting] of this.#postings) {
         if (index === terms.length - 1 ? term.startsWith(queryTerm) : term === queryTerm) {
-          for (const [id, frequency] of posting) {
-            group.set(id, (group.get(id) ?? 0) + frequency);
+          for (const [id, place] of posting) {
+            const { frequencies } = this.#documents.get(id) as PreparedDocument;
+            const match = group.get(id) ?? { frequency: 0, places: [] };
+            match.frequency += frequencies[place] as number;
+            match.places.push(place);
+            group.set(id, match);
           }
         }
       }
       return group;
     });
     const hits: SearchHit[] = [];
-    const first = groups[0] as Map<string, number>;
+    const first = groups[0] as Map<string, Match>;
     for (const id of first.keys()) {
-      if (!groups.every((group) => group.has(id))) continue;
-      const indexed = this.#documents.get(id) as IndexedDocument;
+      const matches = groups.flatMap((group) => group.get(id) ?? []);
+      if (matches.length < groups.length) continue;
+      const indexed = this.#documents.get(id) as PreparedDocument;
       let score = 0;
-      for (const group of groups) {
-        const tf = group.get(id) as number;
+      for (const [position, group] of groups.entries()) {
+        const tf = (matches[position] as Match).frequency;
         const idf = Math.log1p((this.size - group.size + 0.5) / (group.size + 0.5));
         const norm = 1.2 * (0.25 + 0.75 * (indexed.length / (this.#totalLength / this.size)));
         score += (idf * tf * 2.2) / (tf + norm);
       }
+      const { body, title } = indexed.document;
+      const at = passageStart(indexed, matches);
       hits.push({
         document: { ...indexed.document },
         score,
-        snippet: createSnippet(indexed.document.body || indexed.document.title, query),
+        snippet:
+          at === undefined
+            ? createSnippet(body ? body.slice(0, OPENING).toWellFormed() : title, query)
+            : createPassage(body, query, at),
       });
     }
     return hits.sort((a, b) => b.score - a.score || (a.document.id < b.document.id ? -1 : 1));

@@ -215,6 +215,7 @@ export function SplitEditor({
         {lines.map((line, index) => (
           <li key={line.key}>
             <CategorySelect
+              canAdd
               id={`${id}-part-${index}-category`}
               invalid={invalid && problem?.line === index && problem.field === "category"}
               label={`Category of part ${index + 1}`}

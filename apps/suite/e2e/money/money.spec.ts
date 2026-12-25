@@ -127,6 +127,9 @@ test("import, inline and bulk categorisation, overview, category moves and paire
   await addAccount(page, "Statement account");
   await page.getByLabel("Statement file", { exact: true }).setInputFiles(fixture);
   await page.getByRole("button", { name: "Continue", exact: true }).click();
+  // The file names its columns, so it is read at once; matching them by hand stays possible.
+  await expect(page.getByRole("heading", { name: "Preview", exact: true })).toBeFocused();
+  await page.getByRole("button", { name: "Change columns", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Map columns", exact: true })).toBeVisible();
   await choose(page, "Description / payee column", "Merchant");
   await choose(page, "Amount column", "Signed amount");

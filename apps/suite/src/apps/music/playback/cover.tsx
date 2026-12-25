@@ -6,6 +6,9 @@ import type { PodSession } from "@/lib/session/pod-session";
 import { acquireCoverUrl } from "../lib/browser/object-url";
 import { coverImage } from "../lib/cover";
 import { artworkUrl, type MusicPreferences } from "../lib/model";
+import { sourceOf } from "../lib/shared/open";
+
+type CoverSession = Pick<PodSession, "webId" | "fetch" | "storageUrl" | "mode">;
 
 /**
  * The picture for an album or artist. The person's own cover art comes from their pod; a picture
@@ -14,16 +17,19 @@ import { artworkUrl, type MusicPreferences } from "../lib/model";
 export function useCoverImage(
   identity: string,
   image: string | undefined,
-  session: Pick<PodSession, "fetch" | "storageUrl"> | undefined,
+  session: CoverSession | undefined,
   preferences: MusicPreferences | undefined,
 ): { url: string; failed: () => void; drawn: boolean } {
   const [broken, setBroken] = useState<string>();
   const [cover, setCover] = useState<{ source: string; url: string }>();
+  const from = image && session ? sourceOf(session, image) : undefined;
   const local =
-    image && session ? podScopedUrl(session.storageUrl, image, { allowRoot: false }) : undefined;
+    image && from ? podScopedUrl(from.storageUrl, image, { allowRoot: false }) : undefined;
+  const fetch = from?.fetch;
+  const storage = from?.storageUrl;
   useEffect(() => {
-    if (!local || !session) return;
-    const shared = acquireCoverUrl(session.fetch, session.storageUrl, local);
+    if (!local || !fetch || !storage) return;
+    const shared = acquireCoverUrl(fetch, storage, local);
     let live = true;
     void shared.promise.then(
       (url) => {
@@ -35,7 +41,7 @@ export function useCoverImage(
       live = false;
       shared.release();
     };
-  }, [local, session]);
+  }, [local, fetch, storage]);
   const found = local
     ? cover?.source === local
       ? cover.url
@@ -57,7 +63,7 @@ export function Cover({
 }: {
   identity: string;
   image?: string | undefined;
-  session: Pick<PodSession, "fetch" | "storageUrl"> | undefined;
+  session: CoverSession | undefined;
   preferences: MusicPreferences | undefined;
 }) {
   const { url, failed, drawn } = useCoverImage(identity, image, session, preferences);

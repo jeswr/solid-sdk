@@ -13,15 +13,17 @@
 #################################################################
 
 <https://jeswr.org/ns/trips> a owl:Ontology ;
-    owl:versionIRI <https://jeswr.org/ns/trips/0.1.0> ;
-    owl:versionInfo "0.1.0" ;
+    owl:versionIRI <https://jeswr.org/ns/trips/1.0.0> ;
+    owl:versionInfo "1.0.0" ;
+    owl:priorVersion <https://jeswr.org/ns/trips/0.1.0> ;
+    owl:incompatibleWith <https://jeswr.org/ns/trips/0.1.0> ;
     dcterms:title "Trips"@en ;
     dcterms:description "Journeys and the bookings that belong to them: flights, trains, buses, stays, meals, events and car hire."@en ;
     dcterms:created "2026-12-23"^^xsd:date ;
-    dcterms:bibliographicCitation "Trips. Version 0.1.0. https://jeswr.org/ns/trips" ;
-    dcterms:issued "2026-12-23"^^xsd:date ;
+    dcterms:bibliographicCitation "Trips. Version 1.0.0. https://jeswr.org/ns/trips" ;
+    dcterms:issued "2026-12-24"^^xsd:date ;
     dcterms:license <https://creativecommons.org/licenses/by/4.0/> ;
-    dcterms:modified "2026-12-23"^^xsd:date ;
+    dcterms:modified "2026-12-24"^^xsd:date ;
     vann:preferredNamespacePrefix "trips" ;
     vann:preferredNamespaceUri "https://jeswr.org/ns/trips#"^^xsd:anyURI .
 
@@ -50,7 +52,16 @@ sdo:BusReservation a owl:Class ;
             owl:onProperty sdo:dateModified ;
             owl:allValuesFrom xsd:dateTime ] ,
         [ a owl:Restriction ;
+            owl:onProperty sdo:totalPrice ;
+            owl:allValuesFrom xsd:decimal ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:description ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
             owl:onProperty sdo:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:priceCurrency ;
             owl:allValuesFrom xsd:string ] ,
         [ a owl:Restriction ;
             owl:onProperty sdo:reservationNumber ;
@@ -77,7 +88,13 @@ sdo:BusReservation a owl:Class ;
             owl:onProperty sdo:dateModified ;
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
+            owl:onProperty sdo:description ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
             owl:onProperty sdo:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:priceCurrency ;
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
             owl:onProperty sdo:provider ;
@@ -90,6 +107,9 @@ sdo:BusReservation a owl:Class ;
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
             owl:onProperty sdo:reservationStatus ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:totalPrice ;
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
             owl:onProperty sdo:underName ;
@@ -170,7 +190,16 @@ sdo:EventReservation a owl:Class ;
             owl:onProperty sdo:dateModified ;
             owl:allValuesFrom xsd:dateTime ] ,
         [ a owl:Restriction ;
+            owl:onProperty sdo:totalPrice ;
+            owl:allValuesFrom xsd:decimal ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:description ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
             owl:onProperty sdo:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:priceCurrency ;
             owl:allValuesFrom xsd:string ] ,
         [ a owl:Restriction ;
             owl:onProperty sdo:reservationNumber ;
@@ -197,7 +226,13 @@ sdo:EventReservation a owl:Class ;
             owl:onProperty sdo:dateModified ;
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
+            owl:onProperty sdo:description ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
             owl:onProperty sdo:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:priceCurrency ;
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
             owl:onProperty sdo:provider ;
@@ -210,6 +245,9 @@ sdo:EventReservation a owl:Class ;
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
             owl:onProperty sdo:reservationStatus ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:totalPrice ;
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
             owl:onProperty sdo:underName ;
@@ -260,7 +298,16 @@ sdo:FlightReservation a owl:Class ;
             owl:onProperty sdo:dateModified ;
             owl:allValuesFrom xsd:dateTime ] ,
         [ a owl:Restriction ;
+            owl:onProperty sdo:totalPrice ;
+            owl:allValuesFrom xsd:decimal ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:description ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
             owl:onProperty sdo:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:priceCurrency ;
             owl:allValuesFrom xsd:string ] ,
         [ a owl:Restriction ;
             owl:onProperty sdo:reservationNumber ;
@@ -287,7 +334,13 @@ sdo:FlightReservation a owl:Class ;
             owl:onProperty sdo:dateModified ;
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
+            owl:onProperty sdo:description ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
             owl:onProperty sdo:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:priceCurrency ;
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
             owl:onProperty sdo:provider ;
@@ -300,6 +353,9 @@ sdo:FlightReservation a owl:Class ;
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
             owl:onProperty sdo:reservationStatus ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:totalPrice ;
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
             owl:onProperty sdo:underName ;
@@ -332,10 +388,19 @@ sdo:FoodEstablishmentReservation a owl:Class ;
             owl:onProperty sdo:dateModified ;
             owl:allValuesFrom xsd:dateTime ] ,
         [ a owl:Restriction ;
+            owl:onProperty sdo:totalPrice ;
+            owl:allValuesFrom xsd:decimal ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:description ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
             owl:onProperty sdo:endTime ;
             owl:allValuesFrom xsd:string ] ,
         [ a owl:Restriction ;
             owl:onProperty sdo:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:priceCurrency ;
             owl:allValuesFrom xsd:string ] ,
         [ a owl:Restriction ;
             owl:onProperty sdo:reservationNumber ;
@@ -365,10 +430,16 @@ sdo:FoodEstablishmentReservation a owl:Class ;
             owl:onProperty sdo:dateModified ;
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
+            owl:onProperty sdo:description ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
             owl:onProperty sdo:endTime ;
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
             owl:onProperty sdo:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:priceCurrency ;
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
             owl:onProperty sdo:provider ;
@@ -384,6 +455,9 @@ sdo:FoodEstablishmentReservation a owl:Class ;
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
             owl:onProperty sdo:startTime ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:totalPrice ;
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
             owl:onProperty sdo:underName ;
@@ -416,13 +490,22 @@ sdo:LodgingReservation a owl:Class ;
             owl:onProperty sdo:dateModified ;
             owl:allValuesFrom xsd:dateTime ] ,
         [ a owl:Restriction ;
+            owl:onProperty sdo:totalPrice ;
+            owl:allValuesFrom xsd:decimal ] ,
+        [ a owl:Restriction ;
             owl:onProperty sdo:checkinTime ;
             owl:allValuesFrom xsd:string ] ,
         [ a owl:Restriction ;
             owl:onProperty sdo:checkoutTime ;
             owl:allValuesFrom xsd:string ] ,
         [ a owl:Restriction ;
+            owl:onProperty sdo:description ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
             owl:onProperty sdo:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:priceCurrency ;
             owl:allValuesFrom xsd:string ] ,
         [ a owl:Restriction ;
             owl:onProperty sdo:reservationNumber ;
@@ -455,7 +538,13 @@ sdo:LodgingReservation a owl:Class ;
             owl:onProperty sdo:dateModified ;
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
+            owl:onProperty sdo:description ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
             owl:onProperty sdo:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:priceCurrency ;
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
             owl:onProperty sdo:provider ;
@@ -468,6 +557,9 @@ sdo:LodgingReservation a owl:Class ;
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
             owl:onProperty sdo:reservationStatus ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:totalPrice ;
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
             owl:onProperty sdo:underName ;
@@ -518,6 +610,12 @@ sdo:RentalCarReservation a owl:Class ;
             owl:onProperty sdo:dateModified ;
             owl:allValuesFrom xsd:dateTime ] ,
         [ a owl:Restriction ;
+            owl:onProperty sdo:totalPrice ;
+            owl:allValuesFrom xsd:decimal ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:description ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
             owl:onProperty sdo:dropoffTime ;
             owl:allValuesFrom xsd:string ] ,
         [ a owl:Restriction ;
@@ -525,6 +623,9 @@ sdo:RentalCarReservation a owl:Class ;
             owl:allValuesFrom xsd:string ] ,
         [ a owl:Restriction ;
             owl:onProperty sdo:pickupTime ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:priceCurrency ;
             owl:allValuesFrom xsd:string ] ,
         [ a owl:Restriction ;
             owl:onProperty sdo:reservationNumber ;
@@ -557,6 +658,9 @@ sdo:RentalCarReservation a owl:Class ;
             owl:onProperty sdo:dateModified ;
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
+            owl:onProperty sdo:description ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
             owl:onProperty sdo:dropoffLocation ;
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
@@ -572,6 +676,9 @@ sdo:RentalCarReservation a owl:Class ;
             owl:onProperty sdo:pickupTime ;
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
+            owl:onProperty sdo:priceCurrency ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
             owl:onProperty sdo:provider ;
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
@@ -582,6 +689,9 @@ sdo:RentalCarReservation a owl:Class ;
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
             owl:onProperty sdo:reservationStatus ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:totalPrice ;
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
             owl:onProperty sdo:underName ;
@@ -599,7 +709,16 @@ sdo:TrainReservation a owl:Class ;
             owl:onProperty sdo:dateModified ;
             owl:allValuesFrom xsd:dateTime ] ,
         [ a owl:Restriction ;
+            owl:onProperty sdo:totalPrice ;
+            owl:allValuesFrom xsd:decimal ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:description ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
             owl:onProperty sdo:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:priceCurrency ;
             owl:allValuesFrom xsd:string ] ,
         [ a owl:Restriction ;
             owl:onProperty sdo:reservationNumber ;
@@ -626,7 +745,13 @@ sdo:TrainReservation a owl:Class ;
             owl:onProperty sdo:dateModified ;
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
+            owl:onProperty sdo:description ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
             owl:onProperty sdo:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:priceCurrency ;
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
             owl:onProperty sdo:provider ;
@@ -639,6 +764,9 @@ sdo:TrainReservation a owl:Class ;
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
             owl:onProperty sdo:reservationStatus ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:totalPrice ;
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
             owl:onProperty sdo:underName ;
@@ -847,6 +975,9 @@ sdo:name a owl:DatatypeProperty ;
 sdo:pickupTime a owl:DatatypeProperty ;
     rdfs:label "pickup time"@en .
 
+sdo:priceCurrency a owl:DatatypeProperty ;
+    rdfs:label "price currency"@en .
+
 sdo:reservationNumber a owl:DatatypeProperty ;
     rdfs:label "reservation number"@en .
 
@@ -858,6 +989,9 @@ sdo:startDate a owl:DatatypeProperty ;
 
 sdo:startTime a owl:DatatypeProperty ;
     rdfs:label "start time"@en .
+
+sdo:totalPrice a owl:DatatypeProperty ;
+    rdfs:label "total price"@en .
 
 sdo:touristDestination a owl:DatatypeProperty ;
     rdfs:label "tourist destination"@en .
@@ -876,6 +1010,15 @@ trips:archived a owl:DatatypeProperty ;
     rdfs:isDefinedBy <https://jeswr.org/ns/trips> ;
     dcterms:created "2026-12-23"^^xsd:date ;
     dcterms:provenance "trips#1" .
+
+trips:checklist a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:label "checklist"@en ;
+    skos:definition "Things to pack or do for the trip, one on each line, written as Markdown task list items: “- [ ] Passport”, or “- [x] Passport” once done."@en ;
+    rdfs:domain sdo:Trip ;
+    rdfs:range xsd:string ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/trips> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "trips-after-010#1" .
 
 #################################################################
 ### Annotation properties

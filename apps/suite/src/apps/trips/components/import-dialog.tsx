@@ -83,6 +83,7 @@ export function ImportDialog({
   const [error, setError] = useState("");
   const [rows, setRows] = useState<Row[]>();
   const [skipped, setSkipped] = useState(0);
+  const [guessed, setGuessed] = useState(false);
   /** The row being edited, or the one booking guessed from plain words. */
   const [editing, setEditing] = useState<{ at: number } | { guess: ReservationInput }>();
   const [target, setTarget] = useState(NEW);
@@ -109,6 +110,7 @@ export function ImportDialog({
     try {
       const result = await run();
       setSkipped(result.skipped);
+      setGuessed(!!result.guessed);
       const all = result.guess ? [result.guess] : result.bookings;
       if (!all.length) {
         setError(
@@ -220,8 +222,9 @@ export function ImportDialog({
           <>
             <DialogTitle>Check your bookings</DialogTitle>
             <DialogDescription>
-              Found {plural(rows.length)}. They stay marked as not verified until you've checked
-              them.
+              Found {plural(rows.length)}
+              {guessed ? " in the words of your confirmation, so some of it may be wrong" : ""}.
+              They stay marked as not verified until you've checked them.
             </DialogDescription>
             <ul className="tr-found">
               {rows.map((entry, at) => {

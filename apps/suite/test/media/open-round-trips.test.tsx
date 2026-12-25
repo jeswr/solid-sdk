@@ -75,7 +75,9 @@ it("loads once when it opens, online or offline, and again on reconnecting", asy
       .filter((request) => request.endsWith("/media/") && request.startsWith("GET")).length;
   current.session = session("solid");
   render(<MediaApp />);
-  await idle();
+  // The first opening is over once nothing more is asked, however busy the machine is.
+  for (let seen = -1; seen !== counted.trips.length || !seen; await idle())
+    seen = counted.trips.length;
   cleanup();
   counted.reset();
   current.session = session("solid");

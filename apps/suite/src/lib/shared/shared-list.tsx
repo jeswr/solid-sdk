@@ -6,6 +6,7 @@ import { type SharedItem, sharedItemName } from "@jeswr/suite-sdk/shared";
 import { AppIcon, Badge, Button } from "@jeswr/suite-ui";
 import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
+import { sharedCalendarHref } from "@/apps/calendar/state/shared-link";
 import { useHomeSession } from "@/apps/home/components/home-app";
 import { relativeTime } from "@/apps/home/state/presentation";
 import { isDemoAddress } from "@/lib/demo-pod/constants";
@@ -122,11 +123,13 @@ export function SharedList({
                 {rowName(item)}
               </Link>
               <Story item={item} />
-              {/* Calendar reads only the account's own storage, so Drive opens the file instead. */}
               {item.app === "calendar" ? (
                 <p className="hm-muted">
-                  Shared {item.kind === "event" ? "events" : "calendars"} can't be opened in
-                  Calendar yet. This opens the file in Drive.
+                  {item.kind === "event" ? (
+                    "One event opens as a file in Drive."
+                  ) : (
+                    <Link href={sharedCalendarHref(item.url)}>Open in Calendar</Link>
+                  )}
                 </p>
               ) : null}
             </div>

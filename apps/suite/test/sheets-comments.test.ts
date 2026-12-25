@@ -473,3 +473,26 @@ it("reads a limited number of comments, a few at a time, and no oversized one", 
   expect(huge.partial).toBe(false);
   expect(await store.list()).toHaveLength(1);
 });
+
+it("tells whether a listing changed, however the server writes its sizes and dates", async () => {
+  // Community Solid Server writes sizes as plain text, which once made every comment unreadable.
+  const folder = "https://pod.example/sheets/book/comments/";
+  let listing: string | undefined = `<> <http://www.w3.org/ns/ldp#contains> <a.ttl>, <b.ttl>.
+    <a.ttl> <http://purl.org/dc/terms/modified> "2026-12-24"; <http://www.w3.org/ns/posix/stat#size> "12".
+    <b.ttl> <http://www.w3.org/ns/posix/stat#size> 14.`;
+  const store = new CellCommentStore("https://pod.example/sheets/book/", async (input) =>
+    String(input) === folder && listing !== undefined
+      ? new Response(listing, { headers: { "content-type": "text/turtle" } })
+      : new Response(null, { status: 404 }),
+  );
+  expect(await store.changed()).toBe(true);
+  expect(await store.list()).toEqual([]);
+  expect(await store.changed()).toBe(false);
+  listing = listing.replace("14", "15");
+  expect(await store.changed()).toBe(true);
+  await store.list();
+  listing = undefined;
+  expect(await store.changed()).toBe(true);
+  await store.list();
+  expect(await store.changed()).toBe(false);
+});

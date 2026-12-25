@@ -137,8 +137,6 @@ describe("Docs log compaction before trash", () => {
     "listing",
     "read",
     "missing",
-    "weak",
-    "no-validator",
     "write",
     "write-validator",
   ])("keeps every original when the %s stage fails", async (stage) => {
@@ -151,7 +149,6 @@ describe("Docs log compaction before trash", () => {
         return new Response(null, { status: stage === "read" ? 503 : 404 });
       if (stage === "write" && method === "PUT") return new Response(null, { status: 503 });
       if (
-        (["weak", "no-validator"].includes(stage) && f.originals.includes(url)) ||
         (stage === "write-validator" && method === "PUT") ||
         // sst-2vvz: reading the written copy back offers no validator either.
         (stage === "write-validator" && method === "GET" && written.has(url))
@@ -159,8 +156,7 @@ describe("Docs log compaction before trash", () => {
         if (stage === "write-validator" && method === "PUT") written.add(url);
         const response = await f.pod.fetch(url, init);
         const headers = new Headers(response.headers);
-        if (stage === "weak") headers.set("etag", 'W/"weak"');
-        else headers.delete("etag");
+        headers.delete("etag");
         return new Response(await response.arrayBuffer(), { status: response.status, headers });
       }
       return undefined;
@@ -168,6 +164,45 @@ describe("Docs log compaction before trash", () => {
     await expect(f.compact()).rejects.toBeDefined();
     expect(f.deletes()).toEqual([]);
     expect(f.originals.every((url) => f.pod.has(url))).toBe(true);
+  });
+
+  it.each([
+    ["weak", false],
+    ["no", false],
+    ["weak", true],
+    ["no", true],
+  ])("reads each original again where the server gives %s ETags, and removes only what it read (changed: %s)", async (kind, changed) => {
+    const updates = edits();
+    const f = fixture(updates);
+    const other = new Uint8Array([0, 0]);
+    const read = new Set<string>();
+    f.intercept(async (url, init) => {
+      if (!f.originals.includes(url)) return undefined;
+      const method = init?.method ?? "GET";
+      if (method === "DELETE") {
+        expect(new Headers(init?.headers).has("if-match")).toBe(false);
+        expect(f.copies()).toHaveLength(1);
+        return undefined;
+      }
+      // Someone replaces the first one after it was read, under the same weak ETag.
+      if (changed && url === f.originals[0] && read.has(url))
+        await f.pod.fetch(url, { method: "PUT", body: other });
+      read.add(url);
+      const response = await f.pod.fetch(url, init);
+      const headers = new Headers(response.headers);
+      if (kind === "weak") headers.set("etag", 'W/"weak"');
+      else headers.delete("etag");
+      return new Response(await response.arrayBuffer(), { status: response.status, headers });
+    });
+    if (!changed) {
+      await f.compact();
+      expect(f.copies()[0]?.[1].body).toEqual(mergeUpdates(updates));
+      expect(f.originals.some((url) => f.pod.has(url))).toBe(false);
+      return;
+    }
+    await expect(f.compact()).rejects.toMatchObject({ status: 412 });
+    const kept = await f.pod.fetch(f.originals[0] as string);
+    expect(new Uint8Array(await kept.arrayBuffer())).toEqual(other);
   });
 
   it.each([

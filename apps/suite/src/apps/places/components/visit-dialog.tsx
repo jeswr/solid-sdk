@@ -35,6 +35,7 @@ import type { Position } from "../lib/map";
 import { type Nearby, nearestPlaces } from "../lib/position";
 import type { PlacesController } from "../state/controller";
 import { CategoryIcon, DayPicker, useSubjects } from "./common";
+import { AddPlaceDialog, type PlaceStart, placeFrom } from "./place-form";
 
 /** How far away "here" can be, when the device is sure of its own position. */
 const NEAR = 250;
@@ -70,27 +71,23 @@ function leaving({ startDay, start }: Times): Pick<Times, "endDay" | "end"> {
 
 /** Add a visit, or correct one. */
 export function VisitDialog({
+  webId,
   snapshot,
   controller,
   visit,
   place: initial,
   offline,
-  here: startHere = false,
   close,
   saved,
-  addPlace,
 }: {
+  webId: string;
   snapshot: PlacesSnapshot;
   controller: PlacesController;
   visit?: RecordValue<VisitData> | undefined;
   place?: RecordValue<PlaceData> | undefined;
   offline: boolean;
-  /** Start as "I'm here now", for a place that was just added from there. */
-  here?: boolean;
   close: () => void;
   saved: (visit: RecordValue<VisitData>) => void;
-  /** Leave for the new place form; it comes back here with the place chosen. */
-  addPlace: (position: Position | undefined) => void;
 }) {
   const id = useId();
   const [now] = useState(() => new Date());
@@ -103,9 +100,11 @@ export function VisitDialog({
   };
   const subjects = useSubjects(snapshot);
   const [place, setPlace] = useState(visit ? subjects.get(visit.data.place) : initial);
-  const [times, setTimes] = useState<Times>(() =>
-    startHere ? arriving : timesOf(visit?.data, now),
-  );
+  const [times, setTimes] = useState<Times>(() => timesOf(visit?.data, now));
+  /** What is typed to find a place, which names a new one when nothing has that name. */
+  const [query, setQuery] = useState("");
+  /** The new place form stands over this one, which keeps everything in it. */
+  const [adding, setAdding] = useState<PlaceStart | null>(null);
   const [notes, setNotes] = useState(visit?.data.notes ?? "");
   const [opened] = useState({ place, times, notes });
   const dirty = place !== opened.place || times !== opened.times || notes !== opened.notes;
@@ -165,7 +164,7 @@ export function VisitDialog({
       : await controller.addVisit(place.url, {
           startTime: start,
           endTime: end,
-          source: nearby || startHere ? "check-in" : "manual",
+          source: nearby ? "check-in" : "manual",
           ...(data.notes ? { notes: data.notes } : {}),
         });
     setBusy(null);
@@ -228,7 +227,7 @@ export function VisitDialog({
                   type="button"
                   variant="outline"
                   size="sm"
-                  onClick={() => addPlace(nearby.at)}
+                  onClick={() => setAdding({ position: nearby.at })}
                 >
                   Add where I am as a new place
                 </Button>
@@ -260,31 +259,38 @@ export function VisitDialog({
               </div>
             ) : (
               <>
-                <Command className="pl-choose" label="Choose a place" filter={matches}>
-                  <CommandInput placeholder="Search your places" />
-                  <CommandList>
-                    <CommandEmpty>No place with that name.</CommandEmpty>
-                    {choices.map((item) => (
-                      <CommandItem
-                        key={item.url}
-                        value={item.url}
-                        keywords={[item.data.name, item.data.address ?? ""]}
-                        onSelect={() => setPlace(item)}
-                      >
-                        <CategoryIcon category={item.data.category} />
-                        {item.data.name}
-                      </CommandItem>
-                    ))}
-                  </CommandList>
-                </Command>
+                {choices.length > 0 && (
+                  <Command className="pl-choose" label="Choose a place" filter={matches}>
+                    <CommandInput
+                      placeholder="Search your places"
+                      value={query}
+                      onValueChange={setQuery}
+                      maxLength={256}
+                    />
+                    <CommandList>
+                      <CommandEmpty>No place with that name.</CommandEmpty>
+                      {choices.map((item) => (
+                        <CommandItem
+                          key={item.url}
+                          value={item.url}
+                          keywords={[item.data.name, item.data.address ?? ""]}
+                          onSelect={() => setPlace(item)}
+                        >
+                          <CategoryIcon category={item.data.category} />
+                          {item.data.name}
+                        </CommandItem>
+                      ))}
+                    </CommandList>
+                  </Command>
+                )}
                 <div className="pl-actions">
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
-                    onClick={() => addPlace(undefined)}
+                    onClick={() => setAdding({ query: query.trim() })}
                   >
-                    It’s a new place
+                    {choices.length ? "It’s a new place" : "Add the place you visited"}
                   </Button>
                 </div>
               </>
@@ -365,6 +371,22 @@ export function VisitDialog({
           </div>
         </form>
         {discard.question}
+        {adding && (
+          <AddPlaceDialog
+            {...adding}
+            webId={webId}
+            snapshot={snapshot}
+            offline={offline}
+            close={() => setAdding(null)}
+            submit={async (data) => {
+              const added = await controller.addPlace(placeFrom(data, false));
+              if (!added) return;
+              setPlace(added);
+              setProblem("");
+              setAdding(null);
+            }}
+          />
+        )}
       </DialogContent>
     </Dialog>
   );

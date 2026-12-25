@@ -850,3 +850,14 @@ it("shows no event when its guests can't be moved to the address the server chos
     pod.repository.create(named({ publication: "draft" }), [guest(CLEO), guest(TAVI)], "lunch"),
   ).rejects.toThrow(/^offline$/);
 });
+
+// Access that was given outside Events, and that the check before a withdrawal refuses to edit.
+it("stops sharing an ACP invitation that somebody else could change", async () => {
+  const pod = await open("acp");
+  const event = await pod.repository.create(named(), [guest(CLEO)], "supper");
+  await pod.access.share(url, { agent: TAVI, modes: ["read", "write"] }, {});
+  const draft = await pod.repository.unshare(event);
+  expect(draft.publication).toBe("draft");
+  expect(await pod.modes(url)).toEqual({});
+  expect(await pod.modes(replies)).toEqual({});
+});

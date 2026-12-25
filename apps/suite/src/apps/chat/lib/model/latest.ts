@@ -16,27 +16,31 @@ const DAY: readonly RegExp[] = [...MONTHS, /^(\d{2})\.ttl$/];
 const SOLID_OS_DAY: readonly RegExp[] = [...MONTHS, /^(\d{2})\/$/, /^chat\.ttl$/];
 
 /**
- * The newest day document in a folder, on or before the day `until` (its year, month and day).
- * Without one, only the newest folder at each step is opened.
+ * The newest day document in a folder, on or before the day `limits` (its year, month and day), or
+ * with `later` the oldest one on or after it. Without a day, only one folder at each step is opened.
  */
-async function newestDay(
+async function nearestDay(
   read: (url: string) => Promise<Store>,
   folder: string,
   [step, ...rest]: readonly RegExp[],
-  until: readonly string[] = [],
+  limits: readonly string[] = [],
+  later = false,
 ): Promise<string | undefined> {
-  const [limit, ...further] = until;
+  const [limit, ...further] = limits;
   const entries = [...new Container(folder, await read(folder), DataFactory).contains]
     .flatMap(({ id }) => {
       const match = id.startsWith(folder) && (step as RegExp).exec(id.slice(folder.length));
       return match ? [{ id, part: match[1] }] : [];
     })
-    .filter(({ part }) => limit === undefined || (part as string) <= limit)
-    .sort((a, b) => b.id.localeCompare(a.id));
+    .filter(
+      ({ part }) =>
+        limit === undefined || (later ? (part as string) >= limit : (part as string) <= limit),
+    )
+    .sort((a, b) => (later ? a.id.localeCompare(b.id) : b.id.localeCompare(a.id)));
   for (const { id, part } of entries) {
     if (!rest.length) return id;
-    const found = await newestDay(read, id, rest, part === limit ? further : []);
-    // Only the folder that holds `until` itself can have nothing early enough in it.
+    const found = await nearestDay(read, id, rest, part === limit ? further : [], later);
+    // Only the folder that holds the day itself can have nothing on the right side of it.
     if (found !== undefined || part !== limit) return found;
   }
   return undefined;
@@ -85,7 +89,7 @@ export async function loadLatestMessage(
   options: MemberReadOptions,
 ): Promise<ChatMessage | undefined> {
   const found = await eachFolder(fetch, room, options, async ({ url, owner, solidOs, read }) => {
-    const newest = await newestDay(read, url, solidOs ? SOLID_OS_DAY : DAY);
+    const newest = await nearestDay(read, url, solidOs ? SOLID_OS_DAY : DAY);
     if (newest === undefined) return [];
     const day = await read(newest);
     return readMessages(owner === undefined ? day : memberDocument(day, newest, owner).dataset, {
@@ -101,27 +105,42 @@ export async function loadLatestMessage(
     )
     .at(-1);
 }
-/**
- * The newest UTC day, `before` included, for which a room has a file: null when there is none,
- * undefined for a room with too many members to look through.
- */
-export async function loadDayBefore(
+/** The day nearest to `limit` on one side of it for which a room has a file. */
+async function loadNearestDay(
   fetch: typeof globalThis.fetch,
   room: string,
-  before: Date,
+  limit: Date,
   options: MemberReadOptions,
+  later: boolean,
 ): Promise<Date | null | undefined> {
-  const until = isoDate(before).slice(0, 10).split("-");
+  const limits = isoDate(limit).slice(0, 10).split("-");
   const found = await eachFolder(fetch, room, options, async ({ url, solidOs, read }) =>
-    (await newestDay(read, url, solidOs ? SOLID_OS_DAY : DAY, until))?.slice(
+    (await nearestDay(read, url, solidOs ? SOLID_OS_DAY : DAY, limits, later))?.slice(
       url.length,
       url.length + "yyyy/mm/dd".length,
     ),
   );
   if (!found) return undefined;
-  const newest = found
+  const nearest = found
     .filter((day) => day !== undefined)
     .sort()
-    .at(-1);
-  return newest === undefined ? null : new Date(`${newest.replaceAll("/", "-")}T00:00:00Z`);
+    .at(later ? 0 : -1);
+  return nearest === undefined ? null : new Date(`${nearest.replaceAll("/", "-")}T00:00:00Z`);
 }
+/**
+ * The newest UTC day, `before` included, for which a room has a file: null when there is none,
+ * undefined for a room with too many members to look through.
+ */
+export const loadDayBefore = (
+  fetch: typeof globalThis.fetch,
+  room: string,
+  before: Date,
+  options: MemberReadOptions,
+): Promise<Date | null | undefined> => loadNearestDay(fetch, room, before, options, false);
+/** The oldest UTC day, `after` included, in the same way. */
+export const loadDayAfter = (
+  fetch: typeof globalThis.fetch,
+  room: string,
+  after: Date,
+  options: MemberReadOptions,
+): Promise<Date | null | undefined> => loadNearestDay(fetch, room, after, options, true);

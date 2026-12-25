@@ -19,8 +19,8 @@ test("Shared with me lists inbox shares that were never opened, with sender and 
   ).toBeVisible();
   await expect(page.getByText("Items appear here when someone notifies you")).toBeVisible();
   const rows = page.locator("tr[data-url]");
-  // The seeded friends announced five items; none has been opened on this fresh demo.
-  await expect(rows).toHaveCount(5);
+  // The seeded friends announced six items; none has been opened on this fresh demo.
+  await expect(rows).toHaveCount(6);
   const launch = rows.filter({ hasText: "Launch plan" });
   await expect(launch).toHaveCount(1);
   await expect(launch).toHaveAttribute("data-url", /^https:\/\/friends\.demo\.pod\//);
@@ -31,14 +31,14 @@ test("Shared with me lists inbox shares that were never opened, with sender and 
   const shared = await rows.evaluateAll((nodes) =>
     nodes.map((node) => node.getAttribute("data-url") as string),
   );
-  expect(shared).toHaveLength(5);
+  expect(shared).toHaveLength(6);
   expect(requested.filter((url) => shared.includes(url))).toEqual([]);
   const results = await new AxeBuilder({ page }).analyze();
   expect(
     results.violations.filter((item) => item.impact === "serious" || item.impact === "critical"),
   ).toEqual([]);
   await page.reload();
-  await expect(page.locator("tr[data-url]")).toHaveCount(5);
+  await expect(page.locator("tr[data-url]")).toHaveCount(6);
 });
 
 test("a friend's presentation is announced as one and opens in Slides, to view", async ({

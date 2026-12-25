@@ -56,6 +56,11 @@ function objects(dataset: Awaited<ReturnType<typeof graph>>, predicate: string) 
   return [...dataset].filter((q) => q.predicate.value === predicate).map((q) => q.object.value);
 }
 
+/** The seeded request among whatever else is in the inbox, which is listed newest first. */
+async function asked(options: Parameters<typeof listRequests>[0]) {
+  return (await listRequests(options)).find(({ id }) => id === `${DEMO_ROOT}${DEMO_REQUEST}`);
+}
+
 describe("demo access request fixture", () => {
   it("lists MaraCoach's pending one-month Activity request", async () => {
     const { options } = await pod();
@@ -138,7 +143,7 @@ describe("demo access request fixture", () => {
       body: "<#it> a <https://jeswr.org/ns/sectors/health#VitalSign> .",
     });
     expect(vitals.ok).toBe(true);
-    const [entry] = await listRequests(options);
+    const entry = await asked(options);
     if (!entry || entry.status === "unreadable") throw new Error("unreadable");
     const expiresAt = new Date(Date.UTC(2026, 11, 1, 12));
     const result = await decide(
@@ -156,21 +161,23 @@ describe("demo access request fixture", () => {
     const folder = await graph(demo.fetch, `${DEMO_ROOT}health/.acl`);
     expect(objects(folder, `${ACL}agent`)).not.toContain(DEMO_REQUESTER);
     expect((await demo.fetch(`${DEMO_ROOT}health/vitals.ttl.acl`)).status).toBe(404);
-    const [after] = await listRequests(options);
-    expect(after).toMatchObject({ status: "approved", decidedAt: new Date(NOW).toISOString() });
+    expect(await asked(options)).toMatchObject({
+      status: "approved",
+      decidedAt: new Date(NOW).toISOString(),
+    });
   });
 
   it("denies without granting anything", async () => {
     const { demo, options } = await pod();
     const activityAcl = `${DEMO_ROOT}health/activity.ttl.acl`;
     const before = await (await demo.fetch(activityAcl)).text();
-    const [entry] = await listRequests(options);
+    const entry = await asked(options);
     if (!entry || entry.status === "unreadable") throw new Error("unreadable");
     expect(await decide(entry, { approve: false }, options)).toMatchObject({ status: "denied" });
     expect(await (await demo.fetch(activityAcl)).text()).toBe(before);
     expect(objects(await graph(demo.fetch, activityAcl), `${ACL}agent`)).not.toContain(
       DEMO_REQUESTER,
     );
-    expect((await listRequests(options))[0]).toMatchObject({ status: "denied" });
+    expect(await asked(options)).toMatchObject({ status: "denied" });
   });
 });

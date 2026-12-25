@@ -25,6 +25,8 @@ const BOB = "https://bob.pod/profile/card#me";
 
 const roles = vi.hoisted(() => ({ ensurePrivateContainerAccess: vi.fn() }));
 vi.mock("@jeswr/pod-access/roles", () => roles);
+const access = vi.hoisted(() => ({ checkOwnerOnlyAuto: vi.fn() }));
+vi.mock("@jeswr/pod-access", () => access);
 const storageClient = vi.hoisted(() => ({ createPodClient: vi.fn() }));
 vi.mock("@jeswr/storage-client", () => storageClient);
 const STORAGE = { id: "storage-client" };
@@ -34,6 +36,7 @@ beforeEach(() => {
   roles.ensurePrivateContainerAccess
     .mockReset()
     .mockImplementation(ownerOnly.ensurePrivateContainerAccess);
+  access.checkOwnerOnlyAuto.mockReset().mockResolvedValue({ private: true });
   storageClient.createPodClient.mockReset().mockResolvedValue({ storage: STORAGE });
 });
 

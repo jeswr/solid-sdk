@@ -26,6 +26,8 @@ export interface CsvMapping {
   readonly debit?: Column;
   readonly credit?: Column;
   readonly currency?: Column;
+  /** Says for each amount whether it is a debit or a credit, in a word or a letter. */
+  readonly marker?: Column;
 }
 export interface CsvOptions {
   readonly columns: CsvMapping;
@@ -34,6 +36,12 @@ export interface CsvOptions {
   readonly hasHeader?: boolean;
   readonly decimalSeparator?: "." | ",";
   readonly currency?: string;
+  /** Money in and out are the other way round, as on many card statements. */
+  readonly flip?: boolean;
+  /** A person said that no column tells debits from credits, whatever one seems to say. */
+  readonly unmarked?: boolean;
+  /** What a bank's reader went by. A flip for the one says nothing about the other. */
+  readonly by?: "signs" | "words";
   /** Takes only the rows with this value in this column, from a file of several accounts. */
   readonly only?: { readonly column: number; readonly value: string };
 }

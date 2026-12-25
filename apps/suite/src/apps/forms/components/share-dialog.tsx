@@ -16,14 +16,18 @@ import {
   type SharingPerson,
   toast,
 } from "@jeswr/suite-ui";
+import { Mail, QrCode, Share2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { formatDay } from "@/lib/dates";
 import { ContactPicker } from "@/shell/share/contact-picker";
 import { MissingAccounts } from "@/shell/share/missing-accounts";
 import { useAccountCheck } from "@/shell/share/use-account-check";
+import { emailAppLink } from "../../mail/lib/client/handoff";
 import { type Audience, type FormAccess, FormAccessError, MAX_PEOPLE } from "../lib/data/access";
 import { fillLink } from "../lib/form-url";
-import { unfinished } from "../lib/questions";
+import { type FormModel, hasClosed, unfinished } from "../lib/questions";
 import { type FormEntry, useForms, useLibrary } from "./forms-context";
+import { LinkQr } from "./link-qr";
 
 const audiences = {
   anyone: { name: "Anyone with the link", about: "No account needed. The link can be passed on." },
@@ -35,8 +39,19 @@ const audiences = {
 } as const;
 type Kind = Audience["kind"];
 
-/** Who can answer a form, in a few words. */
-export function accessText(access: FormAccess | "unknown" | undefined): string {
+/** Who can answer a form, and until when, in a few words. */
+export function accessText(
+  access: FormAccess | "unknown" | undefined,
+  form: Pick<FormModel, "closes"> = {},
+): string {
+  if (!isOpen(access) || !form.closes) return audienceText(access);
+  return hasClosed(form)
+    ? `Closed after ${formatDay(form.closes)}`
+    : `${audienceText(access)} until ${formatDay(form.closes)}`;
+}
+export const isOpen = (access: FormAccess | "unknown" | undefined) =>
+  typeof access === "object" && access.status === "open";
+function audienceText(access: FormAccess | "unknown" | undefined): string {
   if (access === undefined) return "Checking…";
   if (access === "unknown") return "Couldn't check";
   if (access.status === "closed") return access.unopened ? "Not open yet" : "Closed";
@@ -45,6 +60,34 @@ export function accessText(access: FormAccess | "unknown" | undefined): string {
   if (access.audience.kind === "signed-in") return "Open to people signed in";
   const { length } = access.audience.webIds;
   return `Open to ${length} ${length === 1 ? "person" : "people"}`;
+}
+
+/** A phone or tablet that can hand the link to another app. */
+function useShareSheet(): boolean {
+  const [available, setAvailable] = useState(false);
+  useEffect(() => {
+    setAvailable(
+      typeof navigator.share === "function" && window.matchMedia("(pointer: coarse)").matches,
+    );
+  }, []);
+  return available;
+}
+function sendFillLink({ shape, label }: FormModel) {
+  navigator
+    .share({ title: label ?? "Form", url: fillLink(window.location.origin, shape) })
+    .catch((error: unknown) => {
+      // Closing the sheet is a choice, not a failure.
+      if ((error as { name?: string }).name !== "AbortError") void copyFillLink(shape);
+    });
+}
+
+/** An email to write in the person's own email app, about the form as it is called now. */
+function emailLink({ label }: FormModel, link: string) {
+  // A link to an email has a limit, and the form's own link is the part that has to fit.
+  const subject = [...(label?.trim() || "A form for you")].slice(0, 80).join("");
+  const text = `Please answer this form: ${link}\n`;
+  const { href, paste } = emailAppLink({ to: [], cc: [], subject, text });
+  return paste.length ? emailAppLink({ to: [], cc: [], subject: "", text }).href : href;
 }
 
 export async function copyFillLink(shape: string) {
@@ -70,15 +113,22 @@ export function ShareDialog({
   const { access: control } = useLibrary();
   const { shape } = form.model;
   const [access, setAccess] = useState<FormAccess>();
-  const [kind, setKind] = useState<Kind>("anyone");
-  const [people, setPeople] = useState<SharingPerson[]>([]);
+  // A form that closed after its last day offers the same people again.
+  const known = form.access;
+  const was = known !== "unknown" && known?.status === "closed" ? known.was : undefined;
+  const [kind, setKind] = useState<Kind>(was?.kind ?? "anyone");
+  const [people, setPeople] = useState<SharingPerson[]>(
+    was?.kind === "people" ? was.webIds.map((webId) => ({ webId })) : [],
+  );
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(true);
   const [problem, setProblem] = useState<FormAccessError>();
+  const [showQr, setShowQr] = useState(false);
+  const canSend = useShareSheet();
   const content = useRef<HTMLDivElement>(null);
   const show = (next: FormAccess) => {
     setAccess(next);
-    put({ ...form, access: next });
+    put({ ...form, access: next.status === "closed" && was ? { ...next, was } : next });
     if (next.status !== "open") return;
     setKind(next.audience.kind);
     if (next.audience.kind === "people")
@@ -175,7 +225,7 @@ export function ShareDialog({
         ) : (
           <>
             <p role="status">
-              <strong>{accessText(access)}</strong>
+              <strong>{accessText(access, form.model)}</strong>
               {!open && ". Nobody else can see this form."}
             </p>
             {open && (
@@ -192,11 +242,31 @@ export function ShareDialog({
                     Copy link
                   </Button>
                 </div>
+                <div className="fm-actions">
+                  <Button variant="outline" asChild>
+                    <a href={emailLink(form.model, link)}>
+                      <Mail aria-hidden="true" /> Email
+                    </a>
+                  </Button>
+                  {canSend && (
+                    <Button variant="outline" onClick={() => sendFillLink(form.model)}>
+                      <Share2 aria-hidden="true" /> Send link
+                    </Button>
+                  )}
+                  <Button
+                    variant="ghost"
+                    aria-expanded={showQr}
+                    onClick={() => setShowQr((shown) => !shown)}
+                  >
+                    <QrCode aria-hidden="true" /> {showQr ? "Hide QR code" : "Show QR code"}
+                  </Button>
+                </div>
+                {showQr && <LinkQr link={link} name={form.model.label ?? "form"} />}
               </div>
             )}
             {issues.length > 0 && (
               <div className="fm-notice">
-                <p>Before you open the form:</p>
+                <p>{open ? "To put right:" : "Before you open the form:"}</p>
                 <ul>
                   {[...new Set(issues.map(({ message }) => message))].map((message) => (
                     <li key={message}>{message}</li>

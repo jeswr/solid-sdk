@@ -18,6 +18,7 @@
 import { isWithinBase } from "@jeswr/agentic-legacy-bridge";
 import { parsePolicy } from "@jeswr/solid-odrl";
 import {
+  SVC,
   type VerifiableCredential,
   type VerifyCredentialOptions,
   verifyCredential,
@@ -36,9 +37,15 @@ export interface SolidVcMandateVerifierOptions {
   readonly ownerWebId: string;
   /** Resolve a `verificationMethod` IRI to the owner's public key (the credential seam). */
   readonly resolveKey: VerifyCredentialOptions["resolveKey"];
-  /** Override the WebID-controller check (default: the `#key` / key-path convention). */
+  /**
+   * Override the WebID-controller check (default: a key that is a fragment of the owner's
+   * WebID). Pass `createWebIdKeyResolver().isControlledBy` when `resolveKey` comes from one.
+   */
   readonly isControlledBy?: VerifyCredentialOptions["isControlledBy"];
-  /** The revocation/suspension status seam (fail-closed when supplied). */
+  /**
+   * The revocation/suspension status seam. A mandate that names a status list is refused
+   * without it.
+   */
   readonly resolveStatus?: VerifyCredentialOptions["resolveStatus"];
   /** The ODRL policy resource URL; default: the credential's `credentialSubject.policy` IRI. */
   readonly policyUrl?: string;
@@ -90,18 +97,28 @@ async function getText(
   return { text, contentType: contentType || "text/turtle" };
 }
 
-/** Read the `policy` IRI a credential subject references, tolerating an object or array. */
+/** The keys that name the governing policy: the bare one, the issued one and its successor. */
+const POLICY_CLAIMS = ["policy", "https://w3id.org/jeswr/solid-vc#policy", `${SVC}policy`];
+
+/**
+ * The one `policy` IRI the credential's subjects reference, or `undefined` when there is
+ * none or they name several: which of those governs is not for this reader to pick.
+ */
 function policyIriOf(vc: VerifiableCredential): string | undefined {
+  const found = new Set<unknown>();
   const subjects = Array.isArray(vc.credentialSubject)
     ? vc.credentialSubject
     : [vc.credentialSubject];
   for (const subject of subjects) {
     if (subject && typeof subject === "object") {
-      const policy = (subject as Record<string, unknown>).policy;
-      if (typeof policy === "string" && policy.length > 0) return policy;
+      for (const claim of POLICY_CLAIMS) {
+        const policy = (subject as Record<string, unknown>)[claim];
+        if (policy !== undefined) found.add(policy);
+      }
     }
   }
-  return undefined;
+  const [policy] = found;
+  return found.size === 1 && typeof policy === "string" && policy.length > 0 ? policy : undefined;
 }
 
 /** Build the fail-closed, solid-vc-backed mandate verifier. */

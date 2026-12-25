@@ -110,3 +110,8 @@ it.each([
 ])('ignores foreign or undecodable purge keys (%s)', (url) => {
   expect(replicaKeyBelongsTo(new Request(url), WEBID_A)).toBe(false);
 });
+
+it('falls back to the RDF variant when an Accept value splits into nothing', () => {
+  const accept = Object.assign(Object('image/png') as string, { split: () => [] });
+  expect(canonicalAccept(accept)).toBe('text/turtle');
+});

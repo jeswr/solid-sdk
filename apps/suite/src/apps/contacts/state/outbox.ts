@@ -1,8 +1,11 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
+import type { ContactPointTypes } from "@jeswr/solid-task-model/contacts";
 import type { OutboxItem } from "@jeswr/suite-ui/sync";
 import { Store } from "n3";
 import type { ContactData, ContactGroupData } from "../lib/model";
 import type { Snapshot } from "../lib/model/transport";
+import { comparableTypes } from "../lib/points";
 import { applyContactPatch, type ContactPatch } from "./data";
 
 /**
@@ -25,12 +28,17 @@ export { CONTACTS_OUTBOX_PREFIX, contactsOutboxKey } from "./offline-cache";
 export const FIELDS = [
   "name",
   "organization",
+  "jobTitle",
   "emails",
+  "emailTypes",
   "phones",
+  "phoneTypes",
   "addresses",
+  "websites",
   "webId",
   "note",
   "birthday",
+  "birthdayMonthDay",
   "photo",
 ] as const;
 export type Field = (typeof FIELDS)[number];
@@ -68,7 +76,9 @@ const address = (value: unknown) => {
 };
 function validValue(field: Field, value: unknown) {
   if (value === null) return field !== "name";
-  if (field === "emails" || field === "phones") return strings(value);
+  if (field === "emails" || field === "phones" || field === "websites") return strings(value);
+  if (field === "emailTypes" || field === "phoneTypes")
+    return typeof value === "object" && Object.values(value as object).every(strings);
   if (field === "addresses") return Array.isArray(value) && value.every(address);
   return typeof value === "string";
 }
@@ -119,7 +129,12 @@ export function withMember(members: readonly string[] | undefined, id: string, a
 }
 
 /** A value in a form that compares equal however the pod ordered a set's members. */
-function comparable(value: unknown): string {
+function comparable(field: Field, value: unknown): string {
+  if (field === "emailTypes" || field === "phoneTypes")
+    return comparableTypes(
+      field === "phoneTypes" ? "phones" : "emails",
+      (value ?? undefined) as ContactPointTypes | undefined,
+    );
   if (value === undefined || value === null || (Array.isArray(value) && !value.length)) return "";
   if (!Array.isArray(value)) return JSON.stringify(value);
   return JSON.stringify(
@@ -140,8 +155,10 @@ export function conflictingFields(
   current: ContactData,
 ): Field[] {
   return (Object.keys(entry.patch) as Field[]).filter((field) => {
-    const now = comparable(current[field]);
-    return now !== comparable(entry.patch[field]) && now !== comparable(entry.base[field]);
+    const now = comparable(field, current[field]);
+    return (
+      now !== comparable(field, entry.patch[field]) && now !== comparable(field, entry.base[field])
+    );
   });
 }
 
@@ -153,7 +170,9 @@ export function editConflicts(patch: ContactPatch, base: ContactData, current: C
 
 /** The fields of `current` that differ from a delete's `snapshot` (changed since it was queued). */
 export function changedSince(snapshot: StoredFields, current: ContactData): Field[] {
-  return FIELDS.filter((field) => comparable(current[field]) !== comparable(snapshot[field]));
+  return FIELDS.filter(
+    (field) => comparable(field, current[field]) !== comparable(field, snapshot[field]),
+  );
 }
 
 /**
@@ -174,7 +193,9 @@ function rebased(entry: OutboxEntry, written: OutboxEntry): OutboxEntry {
   } = entry as Extract<OutboxEntry, { kind: "create" }>;
   const after = patchOf(data);
   const before = patchOf((written as typeof entry & { kind: "create" }).data);
-  const fields = FIELDS.filter((field) => comparable(after[field]) !== comparable(before[field]));
+  const fields = FIELDS.filter(
+    (field) => comparable(field, after[field]) !== comparable(field, before[field]),
+  );
   return {
     ...kept,
     kind: "update",

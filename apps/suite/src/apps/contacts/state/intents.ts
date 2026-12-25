@@ -1,10 +1,10 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import type { ContactsModel } from "../lib/model/book";
-import { registerAddressBook } from "../lib/model/discovery";
 import {
   absentOr,
   discardCreated,
@@ -18,10 +18,10 @@ import {
   type SavedDocument,
   saveDocument,
 } from "../lib/model/intent";
-import { ContactsWriteError, PartialWriteError } from "../lib/model/transport";
+import { ContactsWriteError, PartialWriteError, rootCause } from "../lib/model/transport";
 import { trashContainer, trashDocument } from "../lib/model/trash";
 import type { Intent, IntentJournal, MergeDuplicate } from "./journal";
-import { ensureBook, ensurePrivateIndex } from "./recovery";
+import { ensureBook } from "./recovery";
 
 export interface DeleteToken {
   person: SavedDocument;
@@ -37,12 +37,6 @@ export class IntentConflictError extends ContactsWriteError {
       "Contacts changed elsewhere, so an unfinished operation was stopped. Existing contacts and any created copies were kept; you may see duplicates.";
     this.cause = cause;
   }
-}
-/** What a failure was caused by, past the reports of what was saved before it. */
-export function rootCause(error: unknown): unknown {
-  let cause = error;
-  while (cause instanceof PartialWriteError) cause = cause.cause;
-  return cause;
 }
 const MAY_PASS = [401, 408, 409, 412, 429];
 /**
@@ -63,13 +57,17 @@ export function refusalReason(error: unknown): string | undefined {
 }
 /** The person an operation is about, or the address book itself. */
 export async function intentName(intent: Intent): Promise<string> {
-  const name = intent.person && (await openDocument(intent.person)).data.name;
+  const person = intent.person ?? intent.people?.[0];
+  const name = person && (await openDocument(person)).data.name;
+  const others = (intent.people?.length ?? 1) - 1;
+  if (name && others) return `“${name}” and ${others} more`;
   return name ? `“${name}”` : "Your address book";
 }
 const REFUSED: Record<Intent["kind"], string> = {
   book: "wasn't created",
   create: "wasn't added",
   delete: "wasn't deleted",
+  import: "couldn't be added",
   merge: "wasn't merged",
   migrate: "wasn't moved",
   restore: "wasn't restored",
@@ -91,7 +89,15 @@ export function newIntent(
   details: Partial<
     Pick<
       Intent,
-      "person" | "source" | "trash" | "labels" | "destinations" | "duplicates" | "selection"
+      | "person"
+      | "people"
+      | "photos"
+      | "source"
+      | "trash"
+      | "labels"
+      | "destinations"
+      | "duplicates"
+      | "selection"
     >
   > = {},
 ): Intent {
@@ -200,30 +206,11 @@ export class IntentRunner {
     try {
       if (!intent.completed.includes("done")) {
         if (intent.kind === "book") {
+          // Left by an earlier version: address books are made without a record now.
           await step("book", async () => {
             if (!(await absentOr(() => this.model.loadAddressBook(intent.bookUrl))))
               await ensureBook(this.model, this.webId, checkpoint);
           });
-          // Re-read the pointers even if bootstrapping was confirmed before a reload.
-          for (let attempt = 1; ; attempt++) {
-            try {
-              const index = await ensurePrivateIndex(this.model, this.webId, checkpoint);
-              intent.destination = index;
-              journal.put(intent);
-              await step("registration", () =>
-                registerAddressBook(this.model, index, checkpoint, intent.bookUrl),
-              );
-              break;
-            } catch (error) {
-              const cause = rootCause(error);
-              // An index that must not be written to leaves the address book working but unlisted.
-              if (cause instanceof ContactsWriteError && cause.status === 403) break;
-              // Every app adds itself to the same few documents, on a new pod often at this very
-              // moment. Read again, and add to what is there now.
-              if (!(cause instanceof ContactsWriteError && cause.status === 412) || attempt === 3)
-                throw error;
-            }
-          }
         } else {
           const saved = intent.person as SavedDocument;
           const person = await openDocument(saved);

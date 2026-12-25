@@ -9,6 +9,7 @@ import { TaskTracker } from "../../src/apps/tasks/lib/model/tracker";
 import { encodeRef } from "../../src/lib/refs";
 import { seedDemoSession } from "../demo-session";
 import { savedPod } from "../demo-storage";
+import { historySettled } from "../history";
 
 const root = "https://alice.demo.pod/";
 const inbox = `${root}tasks/projects/inbox.ttl`;
@@ -131,6 +132,7 @@ test("scenario 1: parses quick add, creates Home and its label before saving, th
   expect(next?.project).toBe(`${inbox}#this`);
   expect(next?.types.has(`${inbox}#label-bills`)).toBe(false);
   await input.press("Escape");
+  await historySettled(page);
   await page.goto(`/tasks/p/${encodeRef(home)}`);
   await expect(page.getByRole("link", { name: "Pay rent", exact: true })).toBeVisible();
   await accessible(page);
@@ -221,14 +223,14 @@ test("date presets, priority and reminders mirror chips; Today opens a responsiv
   await page.getByRole("button", { name: "Priority P4", exact: true }).click();
   await page.getByRole("menuitemradio", { name: "P2", exact: true }).click();
   await page.getByRole("button", { name: "Reminder", exact: true }).click();
-  await page.getByRole("menuitemradio", { name: "1 hour before", exact: true }).click();
+  await page.getByRole("menuitemradio", { name: "On the day at 09:00", exact: true }).click();
   await accessible(page);
   await input.press("Enter");
   await expect(input).toHaveValue("");
   const [task] = await readTasks(page);
   expect(task?.priority).toBe("medium");
   expect(task?.allDay).toBeTruthy();
-  expect(task?.reminders[0]?.offset).toBe("-PT1H");
+  expect(task?.reminders[0]?.offset).toBe("PT9H");
   await input.press("Escape");
   await expect(dialog).toBeHidden();
   await expect(page).toHaveURL("/tasks/today");

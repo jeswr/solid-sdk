@@ -26,6 +26,9 @@ function changeStorage(): Storage | undefined {
   }
 }
 
+/** First wait before changes the pod didn't answer are tried again; each later one doubles. */
+const RETRY_AFTER = 2000;
+
 /**
  * Moves and label changes made while offline: kept on this device, shown on the notes at once,
  * and made in the pod when it answers again. A note changed in the pod since is left alone and
@@ -33,6 +36,8 @@ function changeStorage(): Storage | undefined {
  */
 export function useNotesOfflineChanges(options: {
   webId: string;
+  /** Whether a note is in the storage that is open. Changes to others wait for theirs. */
+  here: (url: string) => boolean;
   /** True when the device is online and the latest load reached the pod. */
   ready: boolean;
   read: (url: string) => Promise<StoredNote | undefined>;
@@ -44,11 +49,11 @@ export function useNotesOfflineChanges(options: {
   const storage = useMemo(changeStorage, []);
   const latest = useRef(options);
   latest.current = options;
-  const [changes, setChanges] = useState<QueuedNoteChange[]>(() =>
+  const [all, setAll] = useState<QueuedNoteChange[]>(() =>
     storage ? listNoteChanges(storage, webId) : [],
   );
   const reload = useCallback(() => {
-    if (storage) setChanges(listNoteChanges(storage, webId));
+    if (storage) setAll(listNoteChanges(storage, webId));
   }, [storage, webId]);
   useEffect(() => {
     reload();
@@ -56,6 +61,12 @@ export function useNotesOfflineChanges(options: {
     window.addEventListener("storage", reload);
     return () => window.removeEventListener("storage", reload);
   }, [reload]);
+
+  const { here } = options;
+  const [changes, elsewhere] = useMemo(
+    () => [all.filter((entry) => here(entry.url)), all.filter((entry) => !here(entry.url))],
+    [all, here],
+  );
 
   const draining = useRef(false);
   const [sending, setSending] = useState(false);
@@ -73,6 +84,7 @@ export function useNotesOfflineChanges(options: {
           const result = await drainNoteChanges({
             storage,
             webId,
+            here: (url) => latest.current.here(url),
             read: (url) => {
               sameAccount();
               return latest.current.read(url);
@@ -115,6 +127,25 @@ export function useNotesOfflineChanges(options: {
   useEffect(() => {
     if (ready) void drain();
   }, [ready, drain]);
+
+  // The first request after a lost connection can still fail, and nothing else starts a drain
+  // until the connection is lost again. Changes that failed for good wait for the person.
+  const waiting = ready && !sending && changes.some((entry) => entry.error === undefined);
+  const tries = useRef(0);
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(
+      () => {
+        tries.current++;
+        void drain();
+      },
+      Math.min(60_000, RETRY_AFTER * 2 ** tries.current),
+    );
+    return () => clearTimeout(timer);
+  }, [waiting, drain]);
+  useEffect(() => {
+    if (!ready || !changes.length) tries.current = 0;
+  }, [ready, changes]);
 
   /** Keep a change to each note on this device. Throws when the device can't keep them. */
   const queue = (notes: readonly StoredNote[], change: NoteChange | readonly NoteChange[]) => {
@@ -160,7 +191,7 @@ export function useNotesOfflineChanges(options: {
     reload();
   };
 
-  return { changes, sending, queue, discard, rebase, retry: () => drain(true) };
+  return { changes, elsewhere, sending, queue, discard, rebase, retry: () => drain(true) };
 }
 
 class AccountChangedError extends Error {

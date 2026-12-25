@@ -53,7 +53,7 @@ import {
 } from "../src/apps/drive/components/views";
 import { DriveProvider } from "../src/apps/drive/state/drive-context";
 import { DriveUiProvider, useDriveActions, useDriveUi } from "../src/apps/drive/state/ui";
-import { watchLayers } from "../src/shell/lib/back-layer";
+import { openSharedLayer, watchLayers } from "../src/shell/lib/back-layer";
 
 const ROOT = "https://pod.example/alice/";
 const BOB = "https://pod.example/bob/";
@@ -359,6 +359,7 @@ it("records foreign opens in the listing preview dialog without recording own ne
 });
 
 it("closes the preview on Back, and lets its unsaved work or a link inside decide", async () => {
+  const { BackLayerProvider } = await import("@jeswr/suite-ui");
   watchLayers();
   let ui!: ReturnType<typeof useDriveUi>;
   function Modal() {
@@ -370,7 +371,7 @@ it("closes the preview on Back, and lets its unsaved work or a link inside decid
     window.history.back();
     await wait();
   };
-  const view = await mount(wrap(h(Modal)));
+  const view = await mount(h(BackLayerProvider, { value: openSharedLayer }, wrap(h(Modal))));
   const address = window.location.href;
   const open = async () => {
     await act(async () => ui.setPreview({ items: [own], index: 0 }));

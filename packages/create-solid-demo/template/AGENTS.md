@@ -40,4 +40,4 @@ data simulated, no real PII, `noindex` everywhere.
 
 `pnpm lint && pnpm typecheck && pnpm test` must stay green; `pnpm build` builds
 every app; `pnpm lint:iris` and `pnpm check:insignia` gate CI. E2e disclaimers +
-axe: `pnpm e2e` (needs Playwright browsers: `pnpm exec playwright install`).
+axe: `pnpm e2e` (run `pnpm e2e:install` once first to download the browser).

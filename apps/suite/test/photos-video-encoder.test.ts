@@ -50,7 +50,8 @@ function browser(
   const canvas = {
     width: 0,
     height: 0,
-    getContext: () => (options.context === false ? null : { drawImage }),
+    getContext: () =>
+      options.context === false ? null : { drawImage, resetTransform: vi.fn(), fillRect: vi.fn() },
     toBlob: (callback: BlobCallback) =>
       callback(
         options.encoding === "null"
@@ -123,6 +124,32 @@ describe("video browser encoder", () => {
       expect(fake.revoke).toHaveBeenCalledOnce();
       expect(fake.videos[0]?.pause).toHaveBeenCalledOnce();
     }
+  });
+  it("waits for the first frame of a video without a length", async () => {
+    const fake = browser({ duration: Infinity });
+    const reading = browserEncoder.thumbnail(original, plan);
+    const video = fake.videos[0] as (typeof fake.videos)[0];
+    video.readyState = 1;
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(fake.drawImage).not.toHaveBeenCalled();
+    video.dispatchEvent(new Event("loadeddata"));
+    await reading;
+    expect(fake.drawImage).toHaveBeenCalledOnce();
+  });
+  it("stops when the time is up between two steps", async () => {
+    vi.useFakeTimers();
+    const fake = browser();
+    const pending = expect(browserEncoder.thumbnail(original, plan)).rejects.toThrow(
+      "timed out after 15 seconds",
+    );
+    Object.defineProperty(fake.videos[0], "videoWidth", {
+      get: () => {
+        vi.advanceTimersByTime(15_000);
+        return 1920;
+      },
+    });
+    await pending;
+    expect(fake.drawImage).not.toHaveBeenCalled();
   });
   it("times out metadata loading after 15 seconds and revokes the URL", async () => {
     vi.useFakeTimers();

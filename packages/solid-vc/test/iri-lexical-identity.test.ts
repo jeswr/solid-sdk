@@ -121,7 +121,10 @@ describe("suite-tracker-c77v — safeHttpIri is lexical-preserving (evidence for
         },
       };
       const vc = await issue({ credential: cred, key });
-      const result = await verifyCredential(vc, { resolveKey: keyResolver(key) });
+      const result = await verifyCredential(vc, {
+        allowUncheckedStatus: true,
+        resolveKey: keyResolver(key),
+      });
       expect(result.verified).toBe(true);
     });
   });

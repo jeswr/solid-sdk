@@ -43,6 +43,7 @@ vi.mock("@jeswr/pod-access", () => ({ readWac: vi.fn() }));
 vi.mock("@jeswr/pod-access/roles", async (original) => ({
   addGrant: vi.fn(),
   isGrantableTarget: (await original<typeof import("@jeswr/pod-access/roles")>()).isGrantableTarget,
+  isRoleError: (error: unknown) => (error as Error)?.name === "RoleError",
   isSealed: vi.fn(),
   isSecuring: vi.fn(),
   readAccessModes: vi.fn(),
@@ -1871,5 +1872,126 @@ describe("previews of unverified folders (review round 6)", () => {
     await directory.verifyFolder("groups", "discard");
     expect(remove).not.toHaveBeenCalled();
     expect((await directory.list()).map((group) => group.id)).toEqual([family.id]);
+  });
+});
+
+// AUTHORED-BY Claude Opus 5.6
+describe("one odd document among the groups (sst-bbsh C-24)", () => {
+  /** A good group and an odd one: the odd one used to fail the whole listing, and all sharing. */
+  async function pair() {
+    const made = make();
+    const good = await made.directory.create("Family", [bob]);
+    const odd = await made.directory.create("Club", [carol]);
+    const url = odd.id.replace("#this", "");
+    const put = async (body: string) => {
+      const { etag } = await made.storage.head(url);
+      await made.storage.write(url, body, { contentType: "text/turtle", ifMatch: etag as string });
+    };
+    return { ...made, good, odd, url, put };
+  }
+  /** What `make` answers with, which a second spy on the same method would replace. */
+  const original = (storage: ReturnType<typeof make>["storage"]) =>
+    vi.mocked(storage.readRdf).getMockImplementation() as typeof storage.readRdf;
+  const vcard = "http://www.w3.org/2006/vcard/ns#";
+
+  it.each([
+    ["is empty", "", {}],
+    [
+      "has no name",
+      `<#this> a <${vcard}Group>; <${vcard}hasMember> <mailto:a@b.example>.`,
+      { name: "" },
+    ],
+    [
+      "names a member that is no account",
+      `<#this> a <${vcard}Group>; <${vcard}fn> "Club"; <${vcard}hasMember> <mailto:a@b.example>.`,
+      { name: "Club" },
+    ],
+    ["names a member with text", `<#this> a <${vcard}Group>; <${vcard}hasMember> "Bob".`, {}],
+  ])("lists the others when it %s, and refuses to use it", async (_name, body, named) => {
+    const { directory, good, odd, put, notify } = await pair();
+    await put(body);
+    expect(await directory.listing()).toEqual({
+      groups: [good],
+      unreadable: [{ id: odd.id, reason: "content", ...named }],
+    });
+    await expect(directory.list()).rejects.toThrow("unreadable");
+    await expect(directory.share(odd.id, `${root}drive/a.txt`, "viewer")).rejects.toThrow(
+      "unreadable",
+    );
+    await expect(directory.notifyOnce(odd.id, `${root}drive/a.txt`, "x")).rejects.toThrow(
+      "unreadable",
+    );
+    expect(notify).not.toHaveBeenCalled();
+    expect(addGrant).not.toHaveBeenCalled();
+  });
+
+  it("lists the others beside a file whose address no group can have, without reading it", async () => {
+    const { directory, storage, good } = await pair();
+    const url = `${root}groups/book%20club.ttl`;
+    await storage.create(`${root}groups/`, "", {
+      name: "book club.ttl",
+      contentType: "text/turtle",
+    });
+    const { groups, unreadable } = await directory.listing();
+    expect(groups.map((group) => group.id)).toContain(good.id);
+    expect(unreadable).toEqual([{ id: `${url}#this`, reason: "content" }]);
+    expect(vi.mocked(storage.readRdf).mock.calls.some(([read]) => read === url)).toBe(false);
+  });
+
+  it("names one with access rules of its own without trusting it", async () => {
+    const { directory, good, odd, url } = await pair();
+    roles.set(url, roles.get(`${root}groups/`) ?? []);
+    const unreadable = [{ id: odd.id, name: "Club", reason: "access" }];
+    expect(await directory.listing()).toEqual({ groups: [good], unreadable });
+    await expect(directory.share(odd.id, `${root}drive/a.txt`, "viewer")).rejects.toThrow(
+      GROUP_UNSAFE,
+    );
+    // Rules that can't be understood are no better; any other failure isn't about this group.
+    const known = vi.mocked(readAccessModes).getMockImplementation();
+    const failing = (error: Error) =>
+      vi.mocked(readAccessModes).mockImplementation(async (target, options) => {
+        if (target === url) throw error;
+        return (known as typeof readAccessModes)(target, options);
+      });
+    failing(Object.assign(new Error("Conditional"), { name: "RoleError" }));
+    expect((await directory.listing()).unreadable).toEqual(unreadable);
+    failing(new Error("offline"));
+    await expect(directory.listing()).rejects.toThrow("offline");
+  });
+
+  it.each([
+    ["server", 500, true],
+    ["forbidden", 403, true],
+    ["not-found", 404, true],
+    ["unauthenticated", 401, false],
+    ["network", null, false],
+    ["rate-limited", 429, false],
+  ] as const)("a %s answer for one group (%s): lists the rest %s", async (code, status, lists) => {
+    const { directory, storage, good, odd, url } = await pair();
+    const read = original(storage);
+    vi.spyOn(storage, "readRdf").mockImplementation(async (target, options) => {
+      if (target === url)
+        throw new StorageError(code, { url, method: "GET", status, retryable: status === 429 });
+      return read(target, options);
+    });
+    if (lists)
+      expect(await directory.listing()).toEqual({
+        groups: [good],
+        unreadable: [{ id: odd.id, reason: "content" }],
+      });
+    else await expect(directory.listing()).rejects.toMatchObject({ code });
+  });
+
+  it("still fails for an error that says nothing about the group, and for an unknown id", async () => {
+    const { directory, storage, url } = await pair();
+    const read = original(storage);
+    await expect(
+      directory.share(`${root}groups/none.ttl#this`, `${root}drive/a.txt`, "viewer"),
+    ).rejects.toThrow("Group not found");
+    vi.spyOn(storage, "readRdf").mockImplementation(async (target, options) => {
+      if (target === url) throw new TypeError("bug");
+      return read(target, options);
+    });
+    await expect(directory.listing()).rejects.toThrow("bug");
   });
 });

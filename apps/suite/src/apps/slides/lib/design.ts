@@ -1,12 +1,12 @@
 // AUTHORED-BY Claude Opus 5.6
 /**
  * How a slide looks: one set of colours, sizes and positions for the editor, thumbnails,
- * presenting, print and PowerPoint. The colours belong to the presentation (`PALETTES` in
+ * presenting, print and PowerPoint. The colours belong to the presentation (`deckPalette` in
  * `@jeswr/solid-slides`), so it looks the same to everyone, whichever theme they browse in.
  */
-import type { Deck, Slide } from "@jeswr/solid-slides";
+import type { Deck, Fonts, Slide, Transition } from "@jeswr/solid-slides";
 
-export { PALETTES } from "@jeswr/solid-slides";
+export { deckFonts, deckPalette } from "@jeswr/solid-slides";
 
 export interface Box {
   x: number;
@@ -118,7 +118,32 @@ export const THEME_LABELS: Record<Deck["theme"], string> = {
   dark: "Dark",
   contrast: "High contrast",
   warm: "Warm",
+  forest: "Forest",
+  ocean: "Ocean",
+  berry: "Berry",
+  slate: "Slate",
+  citrus: "Citrus",
+  dusk: "Dusk",
 };
+export const FONTS_LABELS: Record<Fonts, string> = {
+  modern: "Modern",
+  editorial: "Editorial",
+  classic: "Classic",
+  plain: "Plain",
+  technical: "Technical",
+};
+export const TRANSITION_LABELS: Record<Transition, string> = {
+  fade: "Fade",
+  slide: "Slide across",
+  rise: "Rise",
+};
+/** What decides how every slide of a presentation looks. */
+export type Look = Pick<Deck, "theme" | "aspectRatio" | "fonts" | "accent">;
+export const sameLook = (a: Look, b: Look) =>
+  a.theme === b.theme &&
+  a.aspectRatio === b.aspectRatio &&
+  a.fonts === b.fonts &&
+  a.accent === b.accent;
 export const LAYOUT_LABELS: Record<Slide["layout"], string> = {
   title: "Title",
   "title-and-body": "Title and text",
@@ -127,12 +152,33 @@ export const LAYOUT_LABELS: Record<Slide["layout"], string> = {
   image: "Picture",
   blank: "Blank",
 };
-/** The pictures and drawings a slide shows. Other layouts keep a picture without showing it. */
+/** The slide's own picture is placed by an object that shows it, if there is one. */
+export const isPlaced = ({ image, objects }: Slide) =>
+  !!image && !!objects?.some((object) => object.image === image);
+/**
+ * The pictures and drawings a slide shows where its layout puts them. Other layouts keep a picture
+ * without showing it.
+ */
 export function shownMedia(slide: Slide): { url: string; kind: "image" | "drawing" }[] {
   return [
-    ...(slide.layout === "image" && slide.image
+    ...(slide.layout === "image" && slide.image && !isPlaced(slide)
       ? [{ url: slide.image, kind: "image" as const }]
       : []),
     ...(slide.drawing ? [{ url: slide.drawing, kind: "drawing" as const }] : []),
   ];
+}
+/** The room a layout still keeps for its picture once that was moved, so the text stays put. */
+export const keptMedia = (slide: Slide) => (slide.layout === "image" && isPlaced(slide) ? 1 : 0);
+/** The box for each of `shownMedia`, among the slide's other regions. */
+export function slideRegions(
+  slide: Slide,
+  aspectRatio: Deck["aspectRatio"],
+  { text = !!slide.body?.trim(), placeholder = false } = {},
+): Regions {
+  const kept = keptMedia(slide) + (placeholder ? 1 : 0);
+  const boxes = regions(slide.layout, aspectRatio, {
+    text,
+    media: shownMedia(slide).length + kept,
+  });
+  return { ...boxes, media: boxes.media.slice(placeholder ? 0 : kept) };
 }

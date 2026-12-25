@@ -787,6 +787,18 @@ it("finishes a send whose conversation or kind it can't describe", async () => {
   expect(talk).toContain("agent: Sent. This is a demo, so nothing left your browser.");
 });
 
+it("says that it can't look at files, whatever the words with them ask for", async () => {
+  const f = await fixture();
+  const files = [{ key: "a1b2c3d4", name: "list.txt", blob: new Blob(["Milk"]) }];
+  await appendOwnerTurn(f.client, f.id, DEMO_WEBID, "", f.now, [], {}, files);
+  await f.runtime.pass();
+  expect((await f.talk()).at(-1)).toContain("I can't look at pictures or files.");
+  await appendOwnerTurn(f.client, f.id, DEMO_WEBID, "Reply to Dana", f.now, [], {}, files);
+  await f.runtime.pass();
+  expect((await f.talk()).at(-1)).toContain("I can't look at pictures or files.");
+  expect(await f.newest()).toBeUndefined();
+});
+
 it("announces a send after another writer took the next place in the conversation", async () => {
   const f = await fixture();
   await f.say("Reply to Dana");
@@ -794,7 +806,11 @@ it("announces a send after another writer took the next place in the conversatio
   const create = f.client.create;
   let raced = false;
   vi.spyOn(f.client, "create").mockImplementation(async (url, body, type) => {
-    if (!raced && url.startsWith(f.client.paths.conversations) && body.includes("Sent to Dana")) {
+    if (
+      !raced &&
+      url.startsWith(f.client.paths.conversations) &&
+      String(body).includes("Sent to Dana")
+    ) {
       raced = true;
       await appendOwnerTurn({ ...f.client, create }, f.id, DEMO_WEBID, "Thanks", f.now);
       throw new ConflictError();

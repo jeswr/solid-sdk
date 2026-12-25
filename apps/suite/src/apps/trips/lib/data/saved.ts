@@ -1,0 +1,103 @@
+// AUTHORED-BY Claude Opus 5.6
+/**
+ * The trips last read from the pod, kept on this device so that they can be read with no
+ * connection. They are only ever shown, never written back: every change needs the pod.
+ */
+import type { TripSnapshot, TripsStore } from "@jeswr/solid-trips";
+
+/** `trips:saved:<webId>\0<storage>`, which signing out and "Clear saved copies" remove. */
+export const SAVED_TRIPS_PREFIX = "trips:saved:";
+/** More text than this is not kept: a browser gives a site about 5 MB for everything. */
+export const MAX_SAVED = 1024 * 1024;
+export const savedTripsKey = (webId: string, storageUrl: string) =>
+  `${SAVED_TRIPS_PREFIX}${webId}\u0000${storageUrl}`;
+
+export interface SavedTrips {
+  snapshot: TripSnapshot;
+  /** When they were read, in milliseconds. */
+  at: number;
+}
+type Store = () => Pick<Storage, "getItem" | "setItem" | "removeItem">;
+
+export function forgetTrips(storage: Store, key: string): void {
+  try {
+    storage().removeItem(key);
+  } catch {
+    // Storage may be blocked, and then holds nothing.
+  }
+}
+/** Replaces the copy. A read that missed something never replaces one that didn't. */
+export function keepTrips(storage: Store, key: string, snapshot: TripSnapshot, at: number): void {
+  if (snapshot.incomplete || snapshot.outdated) return;
+  const { trips, reservations } = snapshot;
+  const text = JSON.stringify({ at, trips, reservations });
+  try {
+    if (text.length > MAX_SAVED) throw new RangeError("Too long to keep");
+    storage().setItem(key, text);
+  } catch {
+    // The copy before it would pass for the latest.
+    forgetTrips(storage, key);
+  }
+}
+const texts = (value: unknown, fields: readonly string[]) =>
+  !!value && fields.every((field) => typeof (value as Record<string, unknown>)[field] === "string");
+export function recallTrips(storage: Store, key: string): SavedTrips | undefined {
+  try {
+    const { at, trips, reservations } = JSON.parse(storage().getItem(key) ?? "null") ?? {};
+    if (typeof at !== "number" || !Array.isArray(trips) || !Array.isArray(reservations))
+      return undefined;
+    return {
+      at,
+      snapshot: {
+        trips: trips.filter(
+          (trip) =>
+            texts(trip, ["id", "name", "startDate", "endDate"]) && Array.isArray(trip.reservations),
+        ),
+        reservations: reservations.filter((item) => texts(item, ["id", "kind"])),
+      },
+    };
+  } catch {
+    return undefined;
+  }
+}
+/** Whether opening failed because the pod couldn't be reached, rather than by its answer. */
+export function unreachable(error: unknown): boolean {
+  for (let cause = error, depth = 0; cause && depth < 5; depth++) {
+    const { name, code } = cause as { name?: unknown; code?: unknown };
+    if (cause instanceof TypeError || name === "TimeoutError" || code === "network") return true;
+    cause = (cause as { cause?: unknown }).cause;
+  }
+  return false;
+}
+const refuse = async (): Promise<never> => {
+  throw new TypeError("Saved trips can only be read");
+};
+const pending = { status: "pending" } as const;
+/** Stands in for the pod's own store while saved trips are shown. It refuses every request. */
+export function savedStore(storageUrl: string): TripsStore {
+  const base = new URL("trips/", storageUrl).href;
+  const own = new URL("reservations/", base).href;
+  // Written out in full, so that a member added to the store has to be answered here too.
+  return {
+    base,
+    owns: ({ id }) => id.startsWith(own),
+    // Who can open them can't be looked up now.
+    readers: () => undefined,
+    look: async () => {},
+    registration: pending,
+    registered: Promise.resolve(pending),
+    sharedFolders: [],
+    initialise: refuse,
+    load: refuse,
+    scan: refuse,
+    saveTrip: refuse,
+    addReservation: refuse,
+    updateReservation: refuse,
+    removeReservation: refuse,
+    deleteReservation: refuse,
+    deleteTrip: refuse,
+    bookingsInUse: refuse,
+    sharedElsewhere: refuse,
+    retryRegistration: refuse,
+  };
+}

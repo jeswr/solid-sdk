@@ -36,6 +36,8 @@ async function accessible(page: Page) {
   ).toEqual([]);
 }
 async function historyMenu(page: Page) {
+  // A mouse resting where the menu opens would take over from the keyboard as soon as it moves.
+  await page.mouse.move(0, 0);
   const file = page.getByRole("menuitem", { name: "File", exact: true });
   await file.focus();
   await file.press("ArrowDown");
@@ -59,6 +61,15 @@ test("names, previews, restores and persists a version while retaining Before re
   await expect(naming).toBeHidden();
   await body.fill("Changed text for the plan");
   await historyMenu(page);
+  // On a phone this menu used to run off the screen.
+  const width = page.viewportSize()?.width ?? 0;
+  for (const menu of await page.getByRole("menu").all())
+    await expect
+      .poll(async () => {
+        const box = await menu.boundingBox();
+        return box && box.x >= 0 && box.x + box.width <= width;
+      })
+      .toBe(true);
   await page.getByRole("menuitem", { name: /See version history/ }).click();
   const panel = page.getByRole("complementary", { name: "Version history" });
   await panel.getByRole("button", { name: /First draft/ }).click();

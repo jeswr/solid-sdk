@@ -485,7 +485,7 @@ describe("completeRedirectLogin", () => {
     return { auth, storage };
   }
   const callback = (state = "state", extra = "") =>
-    `${CALLBACK}?code=authcode&state=${state}${extra}`;
+    `${CALLBACK}?code=authcode&state=${state}&iss=https%3A%2F%2Fidp.example%2F${extra}`;
 
   it("completes the round-trip: establishes the session, clears the record, returns the WebID", async () => {
     const { auth, storage } = await begunAuth();
@@ -498,6 +498,27 @@ describe("completeRedirectLogin", () => {
     expect(lastExpectedNonce).toBe("nonce");
     // The transient record is CLEARED on success (replay/back-button defeated).
     expect(auth.hasPendingRedirect()).toBe(false);
+    expect(readPersistedRedirectFlow(storage, "solid-auth-core.redirect-flow")).toBeNull();
+  });
+
+  it.each([
+    ["missing", ""],
+    ["different", "&iss=https%3A%2F%2Fother.example%2F"],
+  ])("REJECTS an answer whose issuer is %s before the code is used", async (reason, iss) => {
+    const oauth = await import("oauth4webapi");
+    vi.mocked(oauth.authorizationCodeGrantRequest).mockClear();
+    const { auth, storage } = await begunAuth();
+    await expect(
+      auth.completeRedirectLogin(`${CALLBACK}?code=authcode&state=state${iss}`),
+    ).rejects.toThrow(
+      expect.objectContaining({
+        name: "ProviderNotIdentifiedError",
+        issuer: "https://idp.example/",
+        reason,
+      }),
+    );
+    expect(oauth.authorizationCodeGrantRequest).not.toHaveBeenCalled();
+    expect(auth.webId).toBeNull();
     expect(readPersistedRedirectFlow(storage, "solid-auth-core.redirect-flow")).toBeNull();
   });
 
@@ -579,7 +600,11 @@ describe("completeRedirectLogin", () => {
     const { auth } = makeAuth();
     await auth.beginRedirectLogin({ oidcIssuer: "https://idp.example/?tenant=alice" });
     agentIssuer = "https://idp.example/?tenant=alice/";
-    await expect(auth.completeRedirectLogin(callback())).rejects.toThrow(/does not list/i);
+    await expect(
+      auth.completeRedirectLogin(
+        `${CALLBACK}?code=authcode&state=state&iss=${encodeURIComponent("https://idp.example/?tenant=alice")}`,
+      ),
+    ).rejects.toThrow(/does not list/i);
     expect(auth.webId).toBeNull();
   });
 
@@ -671,7 +696,9 @@ describe("handleRedirect", () => {
     // Arm a pending redirect first (begin), then simulate the broker return.
     await auth.beginRedirectLogin({ webId: webIdClaim });
     storage.setItem("solid-auth-core.redirect-sentinel", webIdClaim);
-    const outcome = await auth.handleRedirect(`${CALLBACK}?code=authcode&state=state`);
+    const outcome = await auth.handleRedirect(
+      `${CALLBACK}?code=authcode&state=state&iss=https%3A%2F%2Fidp.example%2F`,
+    );
     expect(outcome).toEqual({ outcome: "completed", webId: webIdClaim });
     expect(auth.webId).toBe(webIdClaim);
     expect(auth.hasPendingRedirect()).toBe(false);
@@ -700,7 +727,9 @@ describe("handleRedirect", () => {
   it("surfaces an ERROR (not silent none) for a ?code&state return with NO readable pending flow", async () => {
     const { auth } = makeAuth();
     // No begin → no persisted flow; a returning ?code&state cannot be completed.
-    const outcome = await auth.handleRedirect(`${CALLBACK}?code=authcode&state=state`);
+    const outcome = await auth.handleRedirect(
+      `${CALLBACK}?code=authcode&state=state&iss=https%3A%2F%2Fidp.example%2F`,
+    );
     expect(outcome.outcome).toBe("error");
   });
 
@@ -716,10 +745,14 @@ describe("handleRedirect", () => {
   it("stands down (none) when already logged in AND clears any stale pending record", async () => {
     const { auth } = makeAuth();
     await auth.beginRedirectLogin({ webId: webIdClaim });
-    await auth.completeRedirectLogin(`${CALLBACK}?code=authcode&state=state`); // now logged in
+    await auth.completeRedirectLogin(
+      `${CALLBACK}?code=authcode&state=state&iss=https%3A%2F%2Fidp.example%2F`,
+    ); // now logged in
     // Re-arm a pending record + a returning URL; a live session must WIN…
     await auth.beginRedirectLogin({ webId: webIdClaim });
-    const outcome = await auth.handleRedirect(`${CALLBACK}?code=authcode&state=state`);
+    const outcome = await auth.handleRedirect(
+      `${CALLBACK}?code=authcode&state=state&iss=https%3A%2F%2Fidp.example%2F`,
+    );
     expect(outcome).toEqual({ outcome: "none" });
     // …and the STALE pending record (exported DPoP key material) is dropped so it can't
     // block a future autologin (the roborev finding).
@@ -740,7 +773,9 @@ describe("handleRedirect", () => {
     await auth.beginRedirectLogin({ webId: webIdClaim });
     // Returning with a mismatched state → completeRedirectLogin throws → handleRedirect
     // catches it, cleans up, and reports an error outcome.
-    const outcome = await auth.handleRedirect(`${CALLBACK}?code=authcode&state=WRONG`);
+    const outcome = await auth.handleRedirect(
+      `${CALLBACK}?code=authcode&state=WRONG&iss=https%3A%2F%2Fidp.example%2F`,
+    );
     expect(outcome.outcome).toBe("error");
     expect(auth.hasPendingRedirect()).toBe(false);
     expect(readPersistedRedirectFlow(storage, "solid-auth-core.redirect-flow")).toBeNull();
@@ -763,7 +798,9 @@ describe("handleRedirect", () => {
     try {
       const { auth } = makeAuth();
       await auth.beginRedirectLogin({ webId: webIdClaim });
-      await auth.handleRedirect(`${CALLBACK}?code=authcode&state=state`);
+      await auth.handleRedirect(
+        `${CALLBACK}?code=authcode&state=state&iss=https%3A%2F%2Fidp.example%2F`,
+      );
       // ?code&state stripped, leaving the bare app URL — and the SPA history.state PRESERVED.
       expect(replaceState).toHaveBeenCalledWith(routerState, "", CALLBACK);
     } finally {
@@ -782,7 +819,9 @@ describe("handleRedirect", () => {
     try {
       const { auth } = makeAuth();
       await auth.beginRedirectLogin({ webId: webIdClaim });
-      const outcome = await auth.handleRedirect(`${CALLBACK}?code=authcode&state=WRONG`);
+      const outcome = await auth.handleRedirect(
+        `${CALLBACK}?code=authcode&state=WRONG&iss=https%3A%2F%2Fidp.example%2F`,
+      );
       expect(outcome.outcome).toBe("error");
       // A FAILED completion still scrubs ?code&state from the URL + history (state kept).
       expect(replaceState).toHaveBeenCalledWith(routerState, "", CALLBACK);
@@ -824,7 +863,9 @@ describe("hasPendingRedirect", () => {
     expect(auth.hasPendingRedirect()).toBe(false);
     await auth.beginRedirectLogin({ webId: webIdClaim });
     expect(auth.hasPendingRedirect()).toBe(true);
-    await auth.completeRedirectLogin(`${CALLBACK}?code=authcode&state=state`);
+    await auth.completeRedirectLogin(
+      `${CALLBACK}?code=authcode&state=state&iss=https%3A%2F%2Fidp.example%2F`,
+    );
     expect(auth.hasPendingRedirect()).toBe(false);
   });
 });

@@ -18,6 +18,7 @@
  * bespoke parser.
  */
 import { RdfFetchError } from "@jeswr/fetch-rdf";
+import { checkOwnerOnlyAuto } from "@jeswr/pod-access";
 import { ensurePrivateContainerAccess, type PrivateAccessSession } from "@jeswr/pod-access/roles";
 import { createPodClient, type StorageClient } from "@jeswr/storage-client";
 import type { DatasetCore } from "@rdfjs/types";
@@ -157,6 +158,10 @@ export class ChatStore {
     this.chatRoot = new URL(CHAT_SLUG, podRoot).toString();
     this.roomsUrl = new URL(ROOMS_SLUG, this.chatRoot).toString();
     this.messagesUrl = new URL(MESSAGES_SLUG, this.chatRoot).toString();
+  }
+
+  private get transport(): typeof fetch {
+    return this.fetchImpl ?? ((input, init) => fetch(input, init));
   }
 
   /** The container room descriptors live in (always ends in `/`). */
@@ -314,13 +319,21 @@ export class ChatStore {
 
   // ---- Shared ---------------------------------------------------------------
 
-  /** Register the rooms container in the user's Type Index (idempotent). */
+  /**
+   * Register the rooms container in the user's private Type Index (idempotent). The index must
+   * first be shown to be the owner's alone, by pod-access's `checkOwnerOnlyAuto` (model and ACP
+   * dialect read from the pod, fail closed), else `TypeIndexNotPrivateError` is thrown.
+   */
   async ensureRegistered(): Promise<void> {
     await ensureTypeRegistrations({
       webId: this.webId,
       podRoot: this.podRoot,
       registrations: [{ forClass: CHAT_ROOM_CLASS, container: this.roomsUrl }],
       fetchImpl: this.fetchImpl,
+      verifyOwnerOnly: async (url) => {
+        const storage = await this.openStorage(this.transport);
+        return (await checkOwnerOnlyAuto({ storage, url, ownerWebId: this.webId })).private;
+      },
     });
   }
 
@@ -358,7 +371,7 @@ export class ChatStore {
 
   private async prepareContainers(): Promise<void> {
     const session: PrivateAccessSession = {
-      fetch: this.fetchImpl ?? ((input, init) => fetch(input, init)),
+      fetch: this.transport,
       storageUrl: this.podRoot,
       webId: this.webId,
       mode: "solid",

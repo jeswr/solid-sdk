@@ -10,6 +10,8 @@ export interface SavedQueue {
   readonly index: number;
   readonly elapsed: number;
   readonly repeat: RepeatMode;
+  /** While shuffled: the places in `tracks`, in the order from before shuffling. */
+  readonly order?: readonly number[] | undefined;
 }
 export interface QueueMemory {
   load(): SavedQueue | undefined;
@@ -27,7 +29,7 @@ function parse(text: string | null): SavedQueue | undefined {
   if (!text) return undefined;
   try {
     const value = JSON.parse(text) as Partial<SavedQueue> | null;
-    const { tracks, index, elapsed, repeat } = value ?? {};
+    const { tracks, index, elapsed, repeat, order } = value ?? {};
     if (
       !Array.isArray(tracks) ||
       tracks.length > MAX_TRACKS ||
@@ -39,7 +41,18 @@ function parse(text: string | null): SavedQueue | undefined {
       (repeat !== "off" && repeat !== "all" && repeat !== "one")
     )
       return undefined;
-    return { tracks, index: index as number, elapsed, repeat };
+    const shuffled =
+      Array.isArray(order) &&
+      order.length === tracks.length &&
+      new Set(order).size === tracks.length &&
+      order.every((place) => Number.isInteger(place) && place >= 0 && place < tracks.length);
+    return {
+      tracks,
+      index: index as number,
+      elapsed,
+      repeat,
+      ...(shuffled ? { order } : {}),
+    };
   } catch {
     return undefined;
   }
@@ -75,16 +88,29 @@ export function queueMemory(account: Account): QueueMemory {
   const key = queueKey(account);
   return {
     load: () => attempt((storage) => parse(storage.getItem(key))),
-    save({ tracks, index, elapsed, repeat }) {
+    save({ tracks, index, elapsed, repeat, order }) {
       const from = tracks.length > MAX_TRACKS ? Math.min(index, tracks.length - MAX_TRACKS) : 0;
       const saved: SavedQueue = {
         tracks: tracks.slice(from, from + MAX_TRACKS),
         index: index - from,
         elapsed,
         repeat,
+        order: order
+          ?.map((place) => place - from)
+          .filter((place) => place >= 0 && place < Math.min(MAX_TRACKS, tracks.length - from)),
       };
       attempt((storage) => storage.setItem(key, JSON.stringify(saved)));
     },
     clear: () => void attempt((storage) => storage.removeItem(key)),
   };
 }
+
+/** How loud music is on this device, whoever is listening. */
+const VOLUME = "music:volume";
+export const DEFAULT_VOLUME = 0.8;
+export function savedVolume(): number {
+  const volume = Number.parseFloat(attempt((storage) => storage.getItem(VOLUME)) ?? "");
+  return volume >= 0 && volume <= 1 ? volume : DEFAULT_VOLUME;
+}
+export const saveVolume = (volume: number) =>
+  void attempt((storage) => storage.setItem(VOLUME, String(volume)));

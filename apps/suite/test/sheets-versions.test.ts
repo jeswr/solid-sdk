@@ -906,7 +906,11 @@ describe("workbook save hooks", () => {
         else if (!metadata.name) metadata.bytes = 100 * MiB;
         return new Response(JSON.stringify(metadata), { headers: real.headers });
       }
-      if (call.method === "HEAD" && call.url === unsized.replace(".meta.json", ".json")) {
+      const sized = automatic.some(
+        ({ url }) =>
+          url.replace(".meta.json", ".json") === call.url && ![unknown, unreadable].includes(url),
+      );
+      if (call.method === "HEAD" && sized) {
         const headers = new Headers(real.headers);
         headers.set("content-length", String(100 * MiB));
         return new Response(null, { headers });
@@ -930,5 +934,43 @@ describe("workbook save hooks", () => {
     expect(left.filter((version) => !version.name).map((version) => version.url)).toEqual(
       automatic.slice(0, 7).map((version) => version.url),
     );
+  });
+
+  // A sidecar's size is a claim that any editor can write. One wrong number used to use up the
+  // whole budget, so the next save removed every older version.
+  it("asks the server before a claimed size removes a version", async () => {
+    const h = await fixture();
+    for (let i = 0; i < 6; i++) {
+      h.setDate(new Date(NOW.getTime() + i * 1000));
+      (await h.history.beforeSave(h.book.version.snapshotEtag, true))();
+    }
+    const all = (await h.history.list()).map((version) => version.url);
+    let claim: number | undefined = 2 ** 50;
+    let sizes = true;
+    h.setHook(async (call) => {
+      const real = await h.pod.fetch(call.url, call.init);
+      if (call.method === "GET" && call.url === all[1])
+        return new Response(JSON.stringify({ ...JSON.parse(await real.text()), bytes: claim }), {
+          headers: real.headers,
+        });
+      if (call.method !== "HEAD" || sizes) return real;
+      const headers = new Headers(real.headers);
+      headers.delete("content-length");
+      return new Response(null, { headers });
+    });
+    await h.history.prune();
+    expect((await h.history.list()).map((version) => version.url)).toEqual(all);
+    // A server that gives no size: the claim counts, but never as more than a version can be.
+    sizes = false;
+    await h.history.prune();
+    expect((await h.history.list()).map((version) => version.url)).toEqual(all);
+    // One with no claim at all is asked about too.
+    claim = undefined;
+    await h.history.prune();
+    expect((await h.history.list()).map((version) => version.url)).toEqual(all);
+    claim = 10;
+    h.calls.length = 0;
+    await h.history.prune();
+    expect(h.calls.filter((call) => call.method === "HEAD")).toEqual([]);
   });
 });

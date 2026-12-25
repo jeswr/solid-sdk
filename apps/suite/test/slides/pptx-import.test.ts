@@ -27,6 +27,7 @@ import {
 } from "../../src/apps/slides/lib/import/package";
 import {
   MAX_PICTURE_BYTES,
+  MAX_POINTS,
   MAX_SLIDES,
   MAX_TEXT,
   readPptx,
@@ -34,6 +35,7 @@ import {
 import { deckToPptx, type PptxImage } from "../../src/apps/slides/lib/pptx";
 import type { PodSession } from "../../src/lib/session/pod-session";
 import {
+  cell,
   type Files,
   type FixtureSlide,
   frame,
@@ -47,11 +49,14 @@ import {
   run,
   shape,
   slideXml,
+  table,
   xfrm,
   zip,
 } from "./pptx-fixtures";
 
 const connect = vi.hoisted(() => vi.fn());
+const crop = vi.hoisted(() => vi.fn());
+vi.mock("../../src/apps/slides/lib/import/crop", () => ({ croppedPicture: crop }));
 vi.mock("../../src/apps/slides/lib/data/connect", () => ({ connectSlides: connect }));
 
 const read = (files: Files, name = "Plan.pptx") => readPptx(zip(files), name, new Date(0));
@@ -97,7 +102,7 @@ it("reads a PowerPoint file in the order it is shown, with what its layouts add"
     {
       layout: "title-and-body",
       title: "What we do",
-      body: "- Survey ***every*** pier\n  - On foot\n- See [the map](https://example.org/map)\n\n1. First\n2. Second\n\nThank you",
+      body: "- Survey ***every*** pier\n  - On foot\n- See [the map](https://example.org/map)\n\n1. First\n2. Second\n\nThank you\n\n| Pier | Length |\n| --- | --- |\n| North | 90 m |",
       notes: "",
       hidden: true,
     },
@@ -110,7 +115,6 @@ it("reads a PowerPoint file in the order it is shown, with what its layouts add"
   });
   expect(skippedLines(skipped)).toEqual([
     "1 chart, on slide 2",
-    "1 table, on slide 2",
     "Animations, on slide 2",
     "Slide transitions, on slide 2",
   ]);
@@ -171,7 +175,7 @@ it("gets back what Slides exported", () => {
     {
       layout: "title-and-body",
       title: "Text",
-      body: "Plain *slanted* ~~gone~~ `code` [link](https://example.org/a?b=1&c=2)\n\n- One\n  - Two\n    1. Deep\n- Three\n\n3. Third\n4. Fourth\n\n```\nlet a = 1;\nlet b;\n```",
+      body: "Plain *slanted* ~~gone~~ `code` [link](https://example.org/a?b=1&c=2)\n\n- One\n  - Two\n    1. Deep\n- Three\n\n3. Third\n4. Fourth\n\n```\nlet a = 1;\nlet b;\n```\n\n---\n\n> Said *once*\n>\n> - and again\n>\n> ---\n\n## Costs\n\nIn all:\n\n| Item | Who | Cost |\n| --- | :-: | --: |\n| **Rope** | Ana<br>Ben | 40 |\n| a \\| b |  | [3](https://example.org/) |\n\nPaid",
       hidden: true,
     },
     { layout: "two-column", title: "Both", body: "- Left", secondBody: "Right" },
@@ -180,6 +184,9 @@ it("gets back what Slides exported", () => {
     { layout: "image", title: "Seen", body: "Beside it", image: url, imageAlt: "Beds <4>" },
     { layout: "blank", title: "" },
     { layout: "title", title: "" },
+    // On another app's slide this much text would mean it isn't an opening at all.
+    { layout: "title", title: "Long", body: "- point\n".repeat(9).trim() },
+    { layout: "section", title: "Table", body: "| a |\n| --- |\n| b |" },
   ];
   const deck: Deck = {
     ...newDeck("Garden"),
@@ -344,7 +351,11 @@ it("shows the largest picture that works and says what became of the others", ()
     },
   );
   expect(slide).toMatchObject({ layout: "image", imageAlt: "From its title" });
-  expect(pictures.get(slide.id)).toMatchObject({ name: "b.webp", file: { type: "image/webp" } });
+  expect(pictures.get(slide.id)).toMatchObject({
+    name: "b.webp",
+    file: { type: "image/webp" },
+    crop: { left: 0, top: 0, right: 0.01, bottom: 0 },
+  });
   expect(left).toEqual([
     "1 diagram, on slide 1",
     "2 videos, on slide 1",
@@ -352,12 +363,11 @@ it("shows the largest picture that works and says what became of the others", ()
     "2 embedded files, on slide 1",
     "1 ink drawing, on slide 1",
     "2 shapes or lines, on slide 1",
-    "1 smaller picture (a slide holds one), on slide 1",
+    "1 smaller picture, on slide 1",
     "1 picture of a type Slides can't show, on slide 1",
     "1 picture that is too large, on slide 1",
     "4 pictures that aren't in the file, on slide 1",
     "Background pictures, on slide 1",
-    "Picture cropping, on slide 1",
     "Comments, on slide 1",
   ]);
 });
@@ -625,6 +635,30 @@ it("leaves out what the author has hidden, and says so", () => {
   expect(JSON.stringify(slide)).not.toContain("SECRET");
   expect(left).toEqual(["1 hidden object, on slide 1"]);
 });
+it("keeps the numbers of the lines in a table's cell", () => {
+  const numbered = (text: string, start = "", level = 0) =>
+    para(
+      run(text),
+      `<a:pPr lvl="${level}"><a:buAutoNum type="arabicPeriod"${start && ` startAt="${start}"`}/></a:pPr>`,
+    );
+  const { slide } = only(
+    slideXml(
+      table([
+        cell(para(run("Steps"))) + cell(para(run("No."))),
+        cell(
+          numbered("Open") +
+            numbered("Look", "", 1) +
+            numbered("Close") +
+            para(run("Then")) +
+            numbered("Rest", "4"),
+        ) + cell(numbered("Third", "3")),
+      ]),
+    ),
+  );
+  expect(slide.body?.split("\n").at(-1)).toBe(
+    "| 1. Open<br>1. Look<br>2. Close<br>Then<br>4. Rest | 3. Third |",
+  );
+});
 it("counts very many things left out without slowing down", () => {
   const skipped: Skipped = new Map();
   const started = performance.now();
@@ -640,5 +674,175 @@ it("imports for another app with only a session", async () => {
   expect(connect).toHaveBeenCalledWith(session);
   expect(repository.initialise).toHaveBeenCalled();
   expect(url).toBe(repository.url);
-  expect(skipped.get("table")).toEqual([2]);
+  expect(skipped.get("chart")).toEqual([2]);
+});
+
+const body = (rows: string[], place?: string) => only(slideXml(table(rows, place)));
+it("brings a table in with its headings, alignment and lines, and its captions as text", () => {
+  const merged = (text: string) =>
+    cell(para(run(text)), 'gridSpan="2"') + cell(para(""), 'hMerge="1"');
+  const { slide, left } = body([
+    merged("Costs this year"),
+    cell(para(run("Item", '<a:rPr b="1" i="1"/>'))) + cell(para(run("Cost", '<a:rPr b="1"/>'))),
+    cell(
+      para(run("Rope"), '<a:pPr><a:buChar char="-"/></a:pPr>') +
+        para("") +
+        para(run("Lamps"), '<a:pPr><a:buChar char="-"/></a:pPr>'),
+    ) + cell(para(run("40"), '<a:pPr algn="r"/>')),
+    cell(para(run("One"), '<a:pPr><a:buChar char="-"/></a:pPr>')),
+    merged("All paid"),
+  ]);
+  expect(slide.body).toBe(
+    "Costs this year\n\n| *Item* | Cost |\n| --- | --: |\n| • Rope<br>• Lamps | 40 |\n| One |  |\n\nAll paid",
+  );
+  expect(left).toEqual([]);
+});
+it("reads odd tables without columns nobody sees, and counts one that is far too large", () => {
+  const spread = (a: string, b: string) =>
+    cell(para(run(a)), 'gridSpan="2"') + cell("", 'hMerge="1"') + cell(para(run(b)));
+  expect(body([spread("a", "b"), spread("c", "d")]).slide.body).toBe(
+    "| a | b |\n| --- | --- |\n| c | d |",
+  );
+  // One cell is a box around some text, and a table of nothing but captions is text too.
+  expect(body([cell(para(run("Only this")) + para(run("and this")))]).slide).toMatchObject({
+    title: "",
+    body: "Only this\n\nand this",
+  });
+  const caption = cell(para(run("Words")), 'gridSpan="2"') + cell("", 'hMerge="1"');
+  expect(body([caption, caption]).slide.body).toBe("Words\n\nWords");
+  const equation = cell('<a:p><m:oMath xmlns:m="urn:m"/></a:p>') + cell(para(run("x")));
+  expect(body([equation]).left).toEqual(["1 equation, on slide 1"]);
+  // A row with nothing in it, and a note some other app left on a paragraph.
+  const noted = cell(para(run("x"), "<a:pPr><a:extLst><a:ext/></a:extLst></a:pPr>"));
+  expect(body(["", noted + cell(para(run("y")))]).slide.body).toBe(
+    "|  |  |\n| --- | --- |\n| x | y |",
+  );
+  const wide = body([cell("").repeat(1500), cell("")]);
+  expect(wide.left).toEqual(["1 table, on slide 1"]);
+  expect(body([]).left).toEqual(["1 table, on slide 1"]);
+});
+it("puts a table where it stood among the text, and never takes it for the title", () => {
+  const rows = [
+    cell(para(run("a"))) + cell(para(run("b"))),
+    cell(para(run("1"))) + cell(para(run("2"))),
+  ];
+  const small = pic('r:embed="p"', { place: xfrm(0, 0, 900000, 900000) });
+  const media = {
+    rels: [["p", "image", "../media/a.png"]] as Rel[],
+  };
+  const { slide, left } = only(
+    slideXml(
+      shape(undefined, para(run("Below it")), { place: xfrm(500000, 5000000, 9000000, 500000) }) +
+        table(rows, xfrm(500000, 500000, 9000000, 2000000)) +
+        small,
+    ),
+    media,
+    { "ppt/media/a.png": PNG },
+  );
+  expect(slide).toMatchObject({
+    layout: "title-and-body",
+    title: "",
+    body: "| a | b |\n| --- | --- |\n| 1 | 2 |\n\nBelow it",
+  });
+  // A logo would have taken half the slide from the table.
+  expect(left).toEqual(["1 small picture beside a table, on slide 1"]);
+});
+it("gives a slide full of text its room, though its author used the title layout", () => {
+  const titled = (lines: number, text = "Point") =>
+    only(
+      slideXml(
+        shape('type="ctrTitle"', para(run("Common issues"))) +
+          shape('type="subTitle" idx="1"', para(run(text)).repeat(lines)),
+      ),
+      { layout: "title" },
+    ).slide;
+  expect(titled(4).layout).toBe("title");
+  expect(titled(5)).toMatchObject({ layout: "title-and-body", title: "Common issues" });
+  expect(titled(1, "word ".repeat(60)).layout).toBe("title-and-body");
+});
+it("reads a diagram's words as a list, in order, and survives one that goes in circles", () => {
+  const uri = "http://schemas.openxmlformats.org/drawingml/2006/diagram";
+  const diagram = (ids: string) =>
+    frame(uri).replace("/></a:graphic>", `>${ids}</a:graphicData></a:graphic>`);
+  const D = 'xmlns:dgm="urn:dgm" xmlns:a="urn:a" xmlns:r="urn:r"';
+  const point = (id: string, text = "", type = "") =>
+    `<dgm:pt modelId="${id}"${type && ` type="${type}"`}><dgm:t>${
+      text &&
+      text
+        .split("/")
+        .map((line) => para(run(line)))
+        .join("")
+    }</dgm:t></dgm:pt>`;
+  const line = (from: string, to: string, order: number, type = "") =>
+    `<dgm:cxn srcId="${from}" destId="${to}" srcOrd="${order}"${type && ` type="${type}"`}/>`;
+  const model = `<dgm:dataModel ${D}><dgm:ptLst>${point("root", "", "doc")}${point("b", "Second")}${point("a", "First/line")}${point("c", "Below").replace("<a:t>", '<a:rPr><a:hlinkClick r:id="web"/></a:rPr><a:t>')}${point("gap")}${point("d", "Under a gap")}</dgm:ptLst><dgm:cxnLst>${line("root", "b", 1)}${line("root", "a", 0, "parOf")}${line("a", "c", 0)}${line("root", "gap", 2)}${line("gap", "d", 0)}${line("c", "a", 0)}${line("root", "look", 0, "presOf")}</dgm:cxnLst></dgm:dataModel>`;
+  const shown = (ids: string, rels: Rel[] = [["dm", "diagramData", "../diagrams/data1.xml"]]) =>
+    only(slideXml(diagram(ids)), { rels }, { "ppt/diagrams/data1.xml": model });
+  const ids = '<dgm:relIds xmlns:dgm="urn:dgm" r:dm="dm"/>';
+  const { slide, left } = shown(ids);
+  expect(slide.body).toBe("- First line\n  - Below\n    - First line\n- Second\n- Under a gap");
+  expect(left).toEqual([
+    "1 diagram, kept as a list, on slide 1",
+    "1 link to another slide or file, on slide 1",
+  ]);
+  for (const missing of [
+    shown(""),
+    shown(ids, [["dm", "diagramData", "https://example.org/data.xml", true]]),
+    shown(ids, [["dm", "diagramData", "../diagrams/gone.xml"]]),
+  ])
+    expect(missing.left).toEqual(["1 diagram, on slide 1"]);
+  // One that would take minutes to read is left out as a whole.
+  const huge = only(
+    slideXml(diagram(ids)),
+    { rels: [["dm", "diagramData", "../diagrams/data1.xml"]] },
+    {
+      "ppt/diagrams/data1.xml": `<dgm:dataModel ${D}><dgm:ptLst>${point("root", "", "doc")}</dgm:ptLst><dgm:cxnLst>${'<dgm:cxn srcId="z" destId="y"/>'.repeat(MAX_POINTS + 1)}</dgm:cxnLst></dgm:dataModel>`,
+    },
+  );
+  expect(huge.left).toEqual(["1 diagram, on slide 1"]);
+});
+it("takes a crop from the file only where it leaves something", () => {
+  const cropped = (edges: string) => {
+    const { slide, pictures } = only(
+      slideXml(pic('r:embed="p"', { fill: `<a:srcRect ${edges}/>` })),
+      { rels: [["p", "image", "../media/a.png"]] },
+      { "ppt/media/a.png": PNG },
+    );
+    return pictures.get(slide.id)?.crop;
+  };
+  expect(cropped('l="25000" t="10000" b="-5000"')).toEqual({
+    left: 0.25,
+    top: 0.1,
+    right: 0,
+    bottom: 0,
+  });
+  for (const none of ['l="0"', 'l="60000" r="40000"', 't="100000"'])
+    expect(cropped(none)).toBeUndefined();
+});
+it("saves the part of a picture that was shown, once for each way it is cropped", async () => {
+  const shown = (number: number, edges: string): FixtureSlide => ({
+    number,
+    xml: slideXml(pic('r:embed="p"', { fill: `<a:srcRect ${edges}/>` })),
+    rels: [["p", "image", "../media/a.png"]],
+  });
+  const files = presentation(
+    [shown(1, 'l="50000"'), shown(2, 'l="50000"'), shown(3, 't="50000"')],
+    {
+      extra: { "ppt/media/a.png": PNG },
+    },
+  );
+  const cut = new Blob(["cut"], { type: "image/png" });
+  crop.mockResolvedValue(cut);
+  const repository = pod();
+  const { skipped } = await importPptx(file(files), repository);
+  expect(repository.uploadImage.mock.calls.map(([picture]) => picture)).toEqual([cut, cut]);
+  expect(skipped.size).toBe(0);
+  // Where it can't be cut, all of it is better than none.
+  crop.mockResolvedValue(undefined);
+  const whole = pod();
+  const left = await importPptx(file(files), whole);
+  expect(whole.uploadImage.mock.calls[0]?.[0].size).toBe(PNG.length);
+  expect(skippedLines(left.skipped)).toEqual([
+    "Picture cropping (the parts that were hidden now show), on slides 1, 2 and 3",
+  ]);
 });

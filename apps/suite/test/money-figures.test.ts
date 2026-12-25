@@ -109,10 +109,33 @@ describe("spending pace", () => {
     ]);
     expect(pace.comparable).toBe(true);
   });
+  it("doesn't compare with days that Money has no records of, or only from partway", () => {
+    // Records that start on 20 November say nothing about its first three days.
+    const pace = (first: string, today: string) =>
+      spendingPace(rowsOf([tx(first, "-4"), tx("2026-12-02", "-90")]), "GBP", today);
+    expect(pace("2026-11-20", "2026-12-03")).toMatchObject({
+      recorded: "none",
+      since: "2026-11-20",
+      comparable: false,
+    });
+    expect(pace("2026-11-20", "2026-12-24")).toMatchObject({ recorded: "part", comparable: false });
+    expect(pace("2026-11-07", "2026-12-24")).toMatchObject({ recorded: "all", comparable: true });
+    // Nothing was spent that month, and the records say so.
+    const quiet = spendingPace(
+      rowsOf([tx("2026-10-09", "-4"), tx("2026-12-02", "-90")]),
+      "GBP",
+      "2026-12-24",
+    );
+    expect([quiet.comparable, quiet.change.minor]).toEqual([true, 9000]);
+  });
   it("compares the 31st with the end of a shorter month, and says when there is nothing before", () => {
     const pace = spendingPace(rowsOf([tx("2026-11-30", "-4")]), "GBP", "2026-12-31");
     expect(pace.samePoint.minor).toBe(400);
-    expect(spendingPace([], "GBP", "2026-12-31").comparable).toBe(false);
+    expect(pace).toMatchObject({ recorded: "part", comparable: false });
+    expect(spendingPace([], "GBP", "2026-12-31")).toMatchObject({
+      recorded: "none",
+      comparable: false,
+    });
   });
 });
 

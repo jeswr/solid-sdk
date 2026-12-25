@@ -64,14 +64,19 @@ export function projectDescendants(tree: readonly ProjectNode[], url: string): P
   return children.flatMap((child) => [child, ...projectDescendants(tree, child.project.url)]);
 }
 
+/** The sidebar asks for every project's descendants, so each tree's edges are read once. */
+const edges = new WeakMap<readonly ProjectNode[], ReadonlyMap<string, string>>();
 /** Stored edges are authoritative for mutations, including edges hidden for display. */
-function storedParents(tree: readonly ProjectNode[]): Map<string, string> {
+function storedParents(tree: readonly ProjectNode[]): ReadonlyMap<string, string> {
+  const known = edges.get(tree);
+  if (known) return known;
   const byId = new Map(tree.map((node) => [node.project.tracker.id, node.project]));
   const parents = new Map<string, string>();
   for (const { project } of tree) {
     const parent = byId.get(project.tracker.parent ?? "");
     if (parent && collection(parent) === collection(project)) parents.set(project.url, parent.url);
   }
+  edges.set(tree, parents);
   return parents;
 }
 
@@ -107,7 +112,7 @@ export function canMoveProject(
       collection(source.project) !== collection(parent.project))
   )
     return false;
-  const parents = storedParents(tree);
+  const parents = new Map(storedParents(tree));
   const affected = [source, ...storedProjectDescendants(tree, url)];
   if (parentUrl === undefined) parents.delete(url);
   else parents.set(url, parentUrl);

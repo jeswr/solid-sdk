@@ -2,7 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 import { type CsvColumnType, type CsvLimits, validateTable } from "./model";
 
-function cellType(value: string): CsvColumnType {
+export function cellType(value: string): CsvColumnType {
   if (value !== value.trim()) return "text";
   if (value === "true" || value === "false") return "boolean";
   if (/^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/u.test(value)) {

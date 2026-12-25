@@ -47,6 +47,9 @@ test("signs in, stays signed in, and opens without a network on what was read be
     await page.getByRole("button", { name: "Close", exact: true }).click();
     await saved;
     await expect(note).toBeVisible();
+    // This server names no version for a new note, so Notes reads it back. Until then its text is
+    // kept as a draft, and leaving now would bring the box back open.
+    await phone.settled(pod.account.pod);
     // Search reads the storage for itself, once.
     await phone.open("/search/?q=seed");
     await expect(page.getByRole("main").getByText("Seed order")).toBeVisible();

@@ -517,3 +517,23 @@ it("preserves reminder identity and delivery count through a persisted text draf
   await createReminderScheduler({ fired, notify }).tick([persisted as StoredNote], Date.now());
   expect(notify).toHaveBeenCalledTimes(1);
 });
+
+it("writes a very long note's changes together, and all of them before the page goes away", async () => {
+  const pending = await registry();
+  const long = { ...note, body: "x".repeat(250_000) };
+  const type = (title: string) => pending.change(long, { ...draft, title }, vi.fn());
+  const storedTitle = () =>
+    JSON.parse(localStorage.getItem(noteKey) as string).snapshot.draft.title;
+  type("one");
+  expect(storedTitle()).toBe("one");
+  type("two");
+  type("three");
+  // Writing megabytes for every letter made typing in a long note stall.
+  expect(storedTitle()).toBe("one");
+  vi.advanceTimersByTime(600);
+  expect(storedTitle()).toBe("three");
+  type("four");
+  expect(storedTitle()).toBe("three");
+  events.get("pagehide")?.(new Event("pagehide"));
+  expect(storedTitle()).toBe("four");
+});

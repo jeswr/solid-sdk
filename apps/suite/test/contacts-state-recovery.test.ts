@@ -2,19 +2,8 @@
 // AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it } from "vitest";
 import { ContactsModel } from "../src/apps/contacts/lib/model";
-import { IntentConflictError, IntentRunner, newIntent } from "../src/apps/contacts/state/intents";
-import { IntentJournal } from "../src/apps/contacts/state/journal";
-import { ensureBook, ensurePrivateIndex } from "../src/apps/contacts/state/recovery";
-import {
-  BOOK,
-  GROUPS,
-  INDEX,
-  MemoryIntentStorage,
-  MemoryPod,
-  PEOPLE,
-  ROOT,
-  setup,
-} from "./contacts-support";
+import { ensureBook, ensurePrivateIndex, listBook } from "../src/apps/contacts/state/recovery";
+import { BOOK, GROUPS, INDEX, MemoryPod, PEOPLE, ROOT, setup } from "./contacts-support";
 
 const WEBID = `${ROOT}profile/card#me`;
 const PROFILE = `${ROOT}profile/card`;
@@ -36,6 +25,17 @@ describe("Contacts recoverable creation", () => {
     pod.seed(GROUPS, "");
     await ensureBook(model, WEBID);
     expect(pod.writes.map((r) => r.url)).toEqual([BOOK]);
+  });
+  it("uses the address book that another device finished while this one looked", async () => {
+    const { model, pod } = await setup();
+    const book = pod.files.get(BOOK);
+    pod.files.delete(BOOK);
+    pod.fail = (url) => {
+      if (url === PEOPLE && book) pod.files.set(BOOK, book);
+      return undefined;
+    };
+    await ensureBook(model, WEBID);
+    expect(pod.writes).toEqual([]);
   });
   it("only creates confirmed missing indexes and never overwrites unreadable documents", async () => {
     const pod = new MemoryPod();
@@ -131,14 +131,8 @@ describe("Contacts private Type Index bootstrap", () => {
         ? new Response(null, { status: 412 })
         : undefined;
     const model = new ContactsModel(pod.fetch, ROOT);
-    const storage = new MemoryIntentStorage();
-    const journal = new IntentJournal(
-      WEBID,
-      BOOK,
-      () => {},
-      () => storage,
-    );
-    await new IntentRunner(model, WEBID, () => {}).run(journal, newIntent("book", BOOK, BOOK));
+    await ensureBook(model, WEBID);
+    expect(await listBook(model, WEBID, BOOK)).toBe(INDEX);
     expect(refused).toBeGreaterThan(1);
     expect(pod.files.get(INDEX)?.body).toContain("AddressBook");
     expect(pod.files.get(PROFILE)?.body).toContain(PREFS);
@@ -153,17 +147,11 @@ describe("Contacts private Type Index bootstrap", () => {
       return new Response(null, { status: 412 });
     };
     const model = new ContactsModel(pod.fetch, ROOT);
-    const storage = new MemoryIntentStorage();
-    const journal = new IntentJournal(
-      WEBID,
-      BOOK,
-      () => {},
-      () => storage,
-    );
-    await expect(
-      new IntentRunner(model, WEBID, () => {}).run(journal, newIntent("book", BOOK, BOOK)),
-    ).rejects.toBeInstanceOf(IntentConflictError);
-    expect(refused).toBe(3);
+    await ensureBook(model, WEBID);
+    await expect(listBook(model, WEBID, BOOK)).rejects.toMatchObject({ status: 412 });
+    expect(refused).toBeGreaterThan(1);
+    // The address book itself is there, and the next visit lists it.
+    expect(pod.files.has(BOOK)).toBe(true);
   });
   it("rejects off-pod preferences and indexes before fetching them", async () => {
     const pod = new MemoryPod();

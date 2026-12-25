@@ -6,8 +6,17 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   tasks: undefined as unknown,
-  caps: { liveUpdates: true } as { liveUpdates?: boolean },
+  caps: {} as { liveUpdates?: boolean },
   create: vi.fn(),
+  offered: true,
+  discover: vi.fn(),
+}));
+vi.mock("@jeswr/storage-client", async (original) => ({
+  ...(await original<object>()),
+  createPodClient: mocks.discover,
+}));
+vi.mock("@jeswr/suite-sdk/react", () => ({
+  deriveSuiteCaps: (features: { liveUpdates: boolean }) => features,
 }));
 vi.mock("../../src/apps/tasks/state/tasks-context", () => ({ useTasks: () => mocks.tasks }));
 vi.mock("@/shell/environment", () => ({
@@ -18,7 +27,7 @@ vi.mock("../../src/apps/tasks/lib/share/live", async (original) => ({
   createLiveWatcher: mocks.create,
 }));
 
-const { useLiveUpdates } = await import("../../src/apps/tasks/state/live-updates");
+const { OPEN_POLL_MS, useLiveUpdates } = await import("../../src/apps/tasks/state/live-updates");
 
 const storageUrl = "http://localhost:3000/alice/";
 const webId = `${storageUrl}profile/card#me`;
@@ -32,6 +41,9 @@ function Probe({ open }: { open?: string }) {
   return null;
 }
 function setup(mode: "solid" | "demo", active = true) {
+  mocks.discover.mockReset();
+  mocks.discover.mockImplementation(async () => ({ features: { liveUpdates: mocks.offered } }));
+  const pollOpen = vi.fn(async () => true);
   const invalidate = vi.fn(async () => {});
   const loadTasks = vi.fn(async () => {});
   const session = { mode, storageUrl, webId, fetch: vi.fn(), active: () => active };
@@ -39,18 +51,25 @@ function setup(mode: "solid" | "demo", active = true) {
     groupSession: session,
     projects: [project],
     tasks: {},
-    cache: { invalidate, loadTasks },
+    cache: { invalidate, loadTasks, pollOpen },
   };
-  return { invalidate, loadTasks, session };
+  return { invalidate, loadTasks, pollOpen, session };
 }
 afterEach(() => {
   mocks.create.mockReset();
-  mocks.caps = { liveUpdates: true };
+  mocks.caps = {};
+  mocks.offered = true;
+  vi.useRealTimers();
   document.body.replaceChildren();
+});
+const roots: ReturnType<typeof createRoot>[] = [];
+afterEach(async () => {
+  for (const root of roots.splice(0)) await act(async () => root.unmount());
 });
 async function render(open?: string) {
   const root = createRoot(document.body.appendChild(document.createElement("div")));
   await act(async () => root.render(createElement(Probe, open ? { open } : {})));
+  roots.push(root);
   return root;
 }
 
@@ -99,18 +118,52 @@ describe("useLiveUpdates", () => {
     expect(loadTasks).not.toHaveBeenCalled();
   });
 
-  it("is opt-in and stays off for the demo pod", async () => {
-    mocks.caps = {};
+  it("is on when the server offers it, unless turned off, and never for the demo pod", async () => {
+    mocks.caps = { liveUpdates: false };
     setup("solid");
     await render(project.url);
-    mocks.caps = { liveUpdates: false };
+    mocks.caps = {};
+    mocks.offered = false;
     await render(project.url);
-    mocks.caps = { liveUpdates: true };
+    mocks.discover.mockRejectedValue(new TypeError("Offline"));
+    await render(project.url);
+    mocks.offered = true;
     setup("demo");
     await render(project.url);
     mocks.tasks = { ...(mocks.tasks as object), groupSession: undefined };
     await render(project.url);
     expect(mocks.create).not.toHaveBeenCalled();
+  });
+
+  it("asks again once the connection is back", async () => {
+    watcher();
+    setup("solid");
+    mocks.discover.mockRejectedValueOnce(new TypeError("Offline"));
+    await render(project.url);
+    expect(mocks.create).not.toHaveBeenCalled();
+    await act(async () => void dispatchEvent(new Event("online")));
+    expect(mocks.create).toHaveBeenCalledOnce();
+  });
+
+  it("reads the open project every few seconds, less often while that fails", async () => {
+    vi.useFakeTimers();
+    watcher();
+    const { pollOpen } = setup("solid");
+    const root = await render(project.url);
+    await act(() => vi.advanceTimersByTimeAsync(OPEN_POLL_MS));
+    expect(pollOpen).toHaveBeenCalledExactlyOnceWith(project.url);
+    pollOpen.mockResolvedValueOnce(false);
+    await act(() => vi.advanceTimersByTimeAsync(OPEN_POLL_MS));
+    await act(() => vi.advanceTimersByTimeAsync(OPEN_POLL_MS));
+    expect(pollOpen).toHaveBeenCalledTimes(2);
+    await act(() => vi.advanceTimersByTimeAsync(OPEN_POLL_MS));
+    expect(pollOpen).toHaveBeenCalledTimes(3);
+    // Coming back to the tab reads at once.
+    await act(async () => void document.dispatchEvent(new Event("visibilitychange")));
+    expect(pollOpen).toHaveBeenCalledTimes(4);
+    await act(async () => root.unmount());
+    await vi.advanceTimersByTimeAsync(OPEN_POLL_MS * 4);
+    expect(pollOpen).toHaveBeenCalledTimes(4);
   });
 
   it("watches nothing when no project qualifies", async () => {

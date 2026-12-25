@@ -14,6 +14,7 @@ import {
   type VerifiableCredential,
   type VerifyCredentialOptions,
   type WebIdKeyResolver,
+  withoutEmptyMembers,
 } from "@jeswr/solid-vc";
 import { Store } from "n3";
 import {
@@ -136,7 +137,8 @@ export function mandateCredential(
       ...encodeMemoryScope(m.memoryScope),
     },
   };
-  return { ...credential, credentialSubject: subject };
+  // An agreement without limits or duties signs nothing about them, so it says nothing either.
+  return withoutEmptyMembers({ ...credential, credentialSubject: subject });
 }
 /** Sign an AgentAuthorizationCredential with the entire Agreement embedded in its claim graph. */
 export async function issueMandate(

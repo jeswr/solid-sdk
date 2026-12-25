@@ -5,10 +5,18 @@ import { AppGlyph } from "@jeswr/suite-ui";
 import { Bell, Settings } from "lucide-react";
 import { useMemo } from "react";
 import { useSuiteEnvironment } from "../environment";
-import { findPlaces, type PlaceMatch, type SearchPlace, searchPlaces } from "../lib/search-places";
+import { createLinks } from "../lib/registry";
+import {
+  findPlaces,
+  type PlaceMatch,
+  type SearchPlace,
+  searchCreates,
+  searchPlaces,
+} from "../lib/search-places";
 import { visibleApps } from "../registry";
 
 export const PLACES_LABEL = "Apps and settings";
+export const CREATES_LABEL = "Create";
 
 export const isSettingsPage = ({ id }: SearchPlace) => id.startsWith("settings:");
 
@@ -29,6 +37,12 @@ export function useMatchingPlaces(query: string, limit?: number): PlaceMatch[] {
   return useMemo(() => findPlaces(places, query, limit), [places, query, limit]);
 }
 
+const creates = searchCreates(createLinks);
+/** What can be made that matches. For phones: elsewhere the command palette has these. */
+export function useMatchingCreates(query: string, phone: boolean): PlaceMatch[] {
+  return useMemo(() => (phone ? findPlaces(creates, query, 4) : []), [query, phone]);
+}
+
 /** Looks like a search result: a picture, the name, and what kind of place it is. */
 export function PlaceRow({ place }: { place: SearchPlace }) {
   const t = useT();
@@ -45,7 +59,9 @@ export function PlaceRow({ place }: { place: SearchPlace }) {
         {isSettingsPage(place) && (
           <span className="truncate text-xs text-muted-foreground">{t("settings.title")}</span>
         )}
-        {place.app && <span className="truncate text-xs text-muted-foreground">App</span>}
+        {place.id.startsWith("app:") && (
+          <span className="truncate text-xs text-muted-foreground">App</span>
+        )}
       </span>
     </span>
   );

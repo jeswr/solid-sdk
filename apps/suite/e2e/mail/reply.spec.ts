@@ -39,12 +39,12 @@ test("a reply sent from the demo pod joins the original conversation as a messag
   await message.press("ControlOrMeta+Home");
   await message.pressSequentially("Seven works. I will bring Noel.");
   await page.getByRole("button", { name: "Send", exact: true }).click();
-  await expect(page).toHaveURL(/\/mail\/sent$/);
-  await expect(page.locator("tr[data-thread]")).toHaveCount(1);
-  await expect(page.locator("tr[data-thread]")).toContainText("Dinner on Friday?");
-  await page.getByRole("link", { name: "View", exact: true }).click();
+  await expect(page).toHaveURL(/\/mail\/t\//);
   await expect(page.getByText("Seven works. I will bring Noel.", { exact: false })).toBeVisible();
   await expect(page.locator(".mail-message-person strong")).toHaveText(["Lila Vale", "me"]);
+  await page.goto("/mail/sent");
+  await expect(page.locator("tr[data-thread]")).toHaveCount(1);
+  await expect(page.locator("tr[data-thread]")).toContainText("Dinner on Friday?");
 });
 
 test("Forward opens an unaddressed draft that says the original file will come along", async ({

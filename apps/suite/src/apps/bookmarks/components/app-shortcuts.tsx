@@ -13,7 +13,11 @@ function Binding({ group, shortcut }: { group: string; shortcut: AppShortcut }) 
     label,
     group,
     run,
-    when: () => ready && !isShortcutLayerTarget(document.activeElement),
+    // A control that is switched off while a dialog saves gives up the keyboard, not the dialog.
+    when: () =>
+      ready &&
+      !isShortcutLayerTarget(document.activeElement) &&
+      !document.querySelector('[role="dialog"][data-state="open"]'),
   };
   useShortcut(binding);
   return null;

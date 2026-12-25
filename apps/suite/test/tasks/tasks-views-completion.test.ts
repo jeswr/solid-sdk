@@ -24,7 +24,7 @@ describe("completion and undo plans", () => {
           recurrence: { frequency: "DAILY", count: 2 },
           reminders: [{ time: new Date(due.getTime() - 3_600_000) }],
         });
-        const plan = planComplete(stored, [], now);
+        const plan = planComplete(stored, [], due);
         if (plan.kind !== "advance") throw new Error("Expected advance");
         expect(plan.original.allDay).toBe(nextKey);
         expect(plan.next).toEqual(new Date(`${nextKey}T00:00:00`));
@@ -54,7 +54,7 @@ describe("completion and undo plans", () => {
     expect(stored.task.state).toBe("open");
   });
 
-  it("advances using due rather than completion time, creates a closed non-recurring copy, and undoes", () => {
+  it("advances along the due date's schedule past what is already late, creates a closed non-recurring copy, and undoes", () => {
     const due = new Date(2026, 10, 1, 17);
     const stored = storedTask("Water plants", {
       dueDate: due,
@@ -75,12 +75,13 @@ describe("completion and undo plans", () => {
     const plan = planComplete(stored, [], new Date(2026, 10, 10));
     expect(plan.kind).toBe("advance");
     if (plan.kind !== "advance") throw new Error("Expected advance");
-    expect(plan.next).toEqual(new Date(2026, 10, 3, 17));
+    // Every second day from the 1st: the 9th has gone by, the 11th has not.
+    expect(plan.next).toEqual(new Date(2026, 10, 11, 17));
     expect(plan.original).toMatchObject({
       title: "Water plants",
       state: "open",
       dueDate: plan.next,
-      reminders: [{ offset: "-PT1H" }, { time: new Date(2026, 10, 3, 12) }],
+      reminders: [{ offset: "-PT1H" }, { time: new Date(2026, 10, 11, 12) }],
     });
     expect(plan.copy).toMatchObject({
       ...previous,
@@ -97,7 +98,7 @@ describe("completion and undo plans", () => {
       deleteCopy: true,
       original: { dueDate: due, allDay: undefined, reminders: stored.task.reminders },
     });
-    expect(toastCopy(plan, view("Water plants"))).toBe("Completed · next: Tue 3 Nov");
+    expect(toastCopy(plan, view("Water plants"))).toBe("Completed · next: Wed 11 Nov");
     expect([...stored.dataset]).toEqual(before);
     // Plans can be queued for the existing outbox without depending on online state.
     expect(taskDetails(stored.url, createTask(stored.url, plan.original))?.dueDate).toEqual(
@@ -165,7 +166,7 @@ describe("completion and undo plans", () => {
       recurrence: { frequency: "DAILY" },
       reminders: [{ time: absolute }, { offset: "-PT1H" }],
     });
-    const plan = planComplete(stored, [], now);
+    const plan = planComplete(stored, [], dueDate);
     if (plan.kind !== "advance") throw new Error("Expected advance");
     expect(plan.original.allDay).toBe(nextKey);
     expect(plan.next).toEqual(next);
@@ -227,7 +228,7 @@ describe("completion and undo plans", () => {
         recurrence: { frequency: "DAILY" },
       }),
       [],
-      now,
+      new Date(2025, 10, 2, 9),
     );
     expect(toastCopy(plan, view("Monday"))).toBe("Completed · next: Mon 3 Nov");
   });

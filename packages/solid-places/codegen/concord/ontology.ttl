@@ -12,15 +12,17 @@
 #################################################################
 
 <https://jeswr.org/ns/places> a owl:Ontology ;
-    owl:versionIRI <https://jeswr.org/ns/places/0.1.0> ;
-    owl:versionInfo "0.1.0" ;
+    owl:versionIRI <https://jeswr.org/ns/places/0.2.0> ;
+    owl:versionInfo "0.2.0" ;
+    owl:priorVersion <https://jeswr.org/ns/places/0.1.0> ;
+    owl:backwardCompatibleWith <https://jeswr.org/ns/places/0.1.0> ;
     dcterms:title "Places"@en ;
     dcterms:description "The places a person goes to, their visits and the journeys between them, kept private."@en ;
     dcterms:created "2026-12-23"^^xsd:date ;
-    dcterms:bibliographicCitation "Places. Version 0.1.0. https://jeswr.org/ns/places" ;
-    dcterms:issued "2026-12-23"^^xsd:date ;
+    dcterms:bibliographicCitation "Places. Version 0.2.0. https://jeswr.org/ns/places" ;
+    dcterms:issued "2026-12-24"^^xsd:date ;
     dcterms:license <https://creativecommons.org/licenses/by/4.0/> ;
-    dcterms:modified "2026-12-23"^^xsd:date ;
+    dcterms:modified "2026-12-24"^^xsd:date ;
     vann:preferredNamespacePrefix "places" ;
     vann:preferredNamespaceUri "https://jeswr.org/ns/places#"^^xsd:anyURI .
 
@@ -235,6 +237,24 @@ places:endLongitude a owl:DatatypeProperty , owl:FunctionalProperty ;
     rdfs:isDefinedBy <https://jeswr.org/ns/places> ;
     dcterms:created "2026-12-23"^^xsd:date ;
     dcterms:provenance "places#1" .
+
+places:importKey a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:label "import key"@en ;
+    skos:definition "What the imported file called this place, which stays the same when the person renames or moves it."@en ;
+    rdfs:domain schema:Place ;
+    rdfs:range xsd:string ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/places> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "places-after-010#1" .
+
+places:list a owl:DatatypeProperty ;
+    rdfs:label "list"@en ;
+    skos:definition "The name of a list the person keeps this place in, such as “Want to go”."@en ;
+    rdfs:domain schema:Place ;
+    rdfs:range xsd:string ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/places> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "places-after-010#1" .
 
 places:saved a owl:DatatypeProperty , owl:FunctionalProperty ;
     rdfs:label "saved"@en ;

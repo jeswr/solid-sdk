@@ -1,0 +1,38 @@
+<https://bob.example/profile#me> <https://schema.org/name> "Bob" _:c14n1 .
+<https://bob.example/profile#me> <https://schema.org/name> "Robert" _:c14n2 .
+<urn:uuid:vc-1> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <https://www.w3.org/2018/credentials#VerifiableCredential> _:c14n1 .
+<urn:uuid:vc-1> <https://w3id.org/security#proof> _:c14n4 _:c14n1 .
+<urn:uuid:vc-1> <https://www.w3.org/2018/credentials#credentialSubject> <https://bob.example/profile#me> _:c14n1 .
+<urn:uuid:vc-1> <https://www.w3.org/2018/credentials#issuer> <https://alice.example/profile#me> _:c14n1 .
+<urn:uuid:vc-1> <https://www.w3.org/2018/credentials#validFrom> "2026-01-01T00:00:00Z"^^<http://www.w3.org/2001/XMLSchema#dateTime> _:c14n1 .
+<urn:uuid:vc-2> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <https://www.w3.org/2018/credentials#VerifiableCredential> _:c14n2 .
+<urn:uuid:vc-2> <https://w3id.org/security#proof> _:c14n3 _:c14n2 .
+<urn:uuid:vc-2> <https://w3id.org/security#proof> _:c14n5 _:c14n2 .
+<urn:uuid:vc-2> <https://www.w3.org/2018/credentials#credentialSubject> <https://bob.example/profile#me> _:c14n2 .
+<urn:uuid:vc-2> <https://www.w3.org/2018/credentials#issuer> <https://alice.example/profile#me> _:c14n2 .
+<urn:uuid:vc-2> <https://www.w3.org/2018/credentials#validFrom> "2026-01-01T00:00:00Z"^^<http://www.w3.org/2001/XMLSchema#dateTime> _:c14n2 .
+<urn:uuid:vp-1> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <https://types.example/Entry> .
+<urn:uuid:vp-1> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <https://www.w3.org/2018/credentials#VerifiablePresentation> .
+<urn:uuid:vp-1> <https://www.w3.org/2018/credentials#holder> <https://bob.example/profile#me> .
+<urn:uuid:vp-1> <https://www.w3.org/2018/credentials#verifiableCredential> _:c14n1 .
+<urn:uuid:vp-1> <https://www.w3.org/2018/credentials#verifiableCredential> _:c14n2 .
+_:c14n0 <http://purl.org/dc/terms/created> "2026-01-01T00:00:00Z"^^<http://www.w3.org/2001/XMLSchema#dateTime> _:c14n5 .
+_:c14n0 <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <https://w3id.org/security#DataIntegrityProof> _:c14n5 .
+_:c14n0 <https://w3id.org/security#challenge> "c" _:c14n5 .
+_:c14n0 <https://w3id.org/security#cryptosuite> "eddsa-rdfc-2022"^^<https://w3id.org/security#cryptosuiteString> _:c14n5 .
+_:c14n0 <https://w3id.org/security#domain> "d" _:c14n5 .
+_:c14n0 <https://w3id.org/security#proofPurpose> <https://w3id.org/security#assertionMethod> _:c14n5 .
+_:c14n0 <https://w3id.org/security#proofValue> "z2"^^<https://w3id.org/security#multibase> _:c14n5 .
+_:c14n0 <https://w3id.org/security#verificationMethod> <https://alice.example/profile#me#key-2> _:c14n5 .
+_:c14n6 <http://purl.org/dc/terms/created> "2026-01-01T00:00:00Z"^^<http://www.w3.org/2001/XMLSchema#dateTime> _:c14n4 .
+_:c14n6 <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <https://w3id.org/security#DataIntegrityProof> _:c14n4 .
+_:c14n6 <https://w3id.org/security#cryptosuite> "eddsa-rdfc-2022"^^<https://w3id.org/security#cryptosuiteString> _:c14n4 .
+_:c14n6 <https://w3id.org/security#proofPurpose> <https://w3id.org/security#assertionMethod> _:c14n4 .
+_:c14n6 <https://w3id.org/security#proofValue> "z1"^^<https://w3id.org/security#multibase> _:c14n4 .
+_:c14n6 <https://w3id.org/security#verificationMethod> <https://alice.example/profile#me#key-1> _:c14n4 .
+_:c14n7 <http://purl.org/dc/terms/created> "2026-01-01T00:00:00Z"^^<http://www.w3.org/2001/XMLSchema#dateTime> _:c14n3 .
+_:c14n7 <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <https://w3id.org/security#DataIntegrityProof> _:c14n3 .
+_:c14n7 <https://w3id.org/security#cryptosuite> "eddsa-rdfc-2022"^^<https://w3id.org/security#cryptosuiteString> _:c14n3 .
+_:c14n7 <https://w3id.org/security#proofPurpose> <https://w3id.org/security#assertionMethod> _:c14n3 .
+_:c14n7 <https://w3id.org/security#proofValue> "z1"^^<https://w3id.org/security#multibase> _:c14n3 .
+_:c14n7 <https://w3id.org/security#verificationMethod> <https://alice.example/profile#me#key-1> _:c14n3 .

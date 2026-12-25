@@ -4,18 +4,63 @@
  * network, no clock but the one it is given. Whatever a sentence states comes from its sources.
  */
 
+import {
+  affording,
+  cardOwed,
+  groupBudget,
+  outAndIn,
+  overdrawn,
+  paidTo,
+  refund,
+  upcomingBills,
+} from "./answers/bills.js";
 import { type Answerer, about, having, occurrence, type Question } from "./answers/common.js";
 import { compared, comparison, difference, versus, without } from "./answers/compare.js";
+import { awaited, lastContact, replied, wroteBack } from "./answers/contact.js";
 import { busiest, lastTime } from "./answers/days.js";
-import { mood } from "./answers/diary.js";
+import { bestDay, mood } from "./answers/diary.js";
+import {
+  attends,
+  calledOff,
+  hoursWorked,
+  inherits,
+  leaders,
+  moneyFrom,
+  myPeople,
+  owed,
+  partOf,
+  restOfDay,
+  toBuy,
+} from "./answers/everyday.js";
 import { attribute, covered, missingAttribute, owned, reachable, who } from "./answers/facts.js";
+import { fixtures } from "./answers/fixtures.js";
+import { clashes, clashing, companions, gaps, leaving, whereabouts } from "./answers/gaps.js";
 import { conditions, jabs, medicines, overview, readings, workouts } from "./answers/health.js";
+import { invoices } from "./answers/invoices.js";
+import { listening, songs } from "./answers/listening.js";
 import { done, list, tasks, topic } from "./answers/lists.js";
+import {
+  cookable,
+  cooking,
+  eaten,
+  eatenAt,
+  ingredients,
+  lastEaten,
+  planned,
+} from "./answers/meals.js";
 import { messages, unanswered } from "./answers/messages.js";
 import { balances, MONEY_WORDS, payer, spending } from "./answers/money.js";
+import { backWith, isOff, saidWhen, whoHas } from "./answers/notices.js";
+import { ended, linesOf } from "./answers/passage.js";
+import { bringing, gifts, news, priorities, shopping, whatIs, wishes } from "./answers/plan.js";
 import { averages, billDay, moved, owing, regulars, topDay, topPayees } from "./answers/rates.js";
+import { newestOne, whereIs, worked } from "./answers/recent.js";
+import { aboutAsk, command, myself, shared } from "./answers/self.js";
 import { cells, namedSheet } from "./answers/sheets.js";
-import { contents, excerpt, guide } from "./answers/text.js";
+import { CANCELLED, shifts } from "./answers/shifts.js";
+import { ages, isOn, state, toRing, whoDoes } from "./answers/state.js";
+import { symptoms } from "./answers/symptoms.js";
+import { contents, excerpt, guide, pointer } from "./answers/text.js";
 import { ticks } from "./answers/ticks.js";
 import {
   agenda,
@@ -33,20 +78,91 @@ import {
   whole,
 } from "./answers/times.js";
 import { trends } from "./answers/trends.js";
-import { Calendar, daysBetween, writingIn } from "./calendar.js";
+import { expiring, inWallet } from "./answers/wallet.js";
+import { isWary } from "./answers/wary.js";
+import { Calendar, daysBetween, onDay, writingIn } from "./calendar.js";
 import { Claims } from "./claims.js";
 import { Corpus, type Entry, fact } from "./corpus.js";
 import { DOES, followingShape, swapped, written } from "./following.js";
 import type { AnswerOptions, PodAnswer, PodItem } from "./items.js";
 import { measured, measureOf } from "./measures.js";
-import { capital, clean, isOver, join, quote } from "./phrases.js";
+import { capital, clean, dueOf, isOver, join, listed, quote, titleOf } from "./phrases.js";
 import { type Reading, read } from "./reading.js";
+import { byName, inTrip, plainly, rephrased } from "./rephrase.js";
 import { fold, introduces, isStop, stem, stems, words } from "./words.js";
 
 const MAX_QUESTION = 2000;
 
 /** Most specific first. Each one leaves a question that it does not understand to the next. */
 const ANSWERERS: readonly Answerer[] = [
+  // These match a whole question, so nothing that another one answers gets to them.
+  aboutAsk,
+  myself,
+  command,
+  shared,
+  hoursWorked,
+  isOff,
+  backWith,
+  saidWhen,
+  whoHas,
+  fixtures,
+  invoices,
+  shifts,
+  moneyFrom,
+  owed,
+  myPeople,
+  leaders,
+  inherits,
+  toBuy,
+  partOf,
+  restOfDay,
+  attends,
+  calledOff,
+  gaps,
+  clashes,
+  clashing,
+  whereabouts,
+  leaving,
+  companions,
+  priorities,
+  news,
+  bringing,
+  shopping,
+  gifts,
+  wishes,
+  replied,
+  wroteBack,
+  awaited,
+  lastContact,
+  upcomingBills,
+  affording,
+  overdrawn,
+  cardOwed,
+  groupBudget,
+  outAndIn,
+  refund,
+  paidTo,
+  expiring,
+  inWallet,
+  newestOne,
+  worked,
+  whereIs,
+  bestDay,
+  planned,
+  cookable,
+  eaten,
+  lastEaten,
+  eatenAt,
+  ingredients,
+  cooking,
+  ages,
+  whoDoes,
+  toRing,
+  isOn,
+  state,
+  listening,
+  songs,
+  symptoms,
   medicines,
   conditions,
   jabs,
@@ -54,6 +170,7 @@ const ANSWERERS: readonly Answerer[] = [
   workouts,
   overview,
   trends,
+  whatIs,
   ticks,
   namedSheet,
   arrival,
@@ -119,6 +236,101 @@ function corpusOf(items: readonly PodItem[], options: AnswerOptions): Corpus {
   return corpus;
 }
 
+/**
+ * An email from a stranger who wants card details answers no question about money or dates. When it
+ * is itself what was asked about, it is shown with a warning.
+ */
+function warily(
+  question: string,
+  corpus: Corpus,
+  answerFrom: (corpus: Corpus) => PodAnswer,
+): PodAnswer {
+  const all = standing(question, corpus, answerFrom);
+  const wary = all.sources.filter((item) => isWary(item, corpus));
+  if (!wary.length) return all;
+  const asked = tidied(question);
+  const said = new Set(corpus.stemsOf(asked));
+  const isMeant =
+    /\b(?:e-?mails?|messages?|mail|inbox|unread|wrote|written|says?|said)\b/iu.test(asked) ||
+    wary.some(({ title }) => corpus.stemsOf(title).filter((term) => said.has(term)).length > 1);
+  const others = corpus.entries.flatMap(({ item }) => (wary.includes(item) ? [] : [item]));
+  const rest = standing(question, new Corpus(others, corpus.calendar, corpus.owner), answerFrom);
+  const one = wary.length === 1;
+  const names = listed(wary.map((item) => quote(titleOf(item), 100)));
+  const why = `${one ? "it asks" : "they ask"} for card details, a password or the like, and I can't check who sent ${one ? "it" : "them"}`;
+  if (isMeant && !(all.kind === "excerpt" && isFound(rest)))
+    return { ...all, text: `${all.text} Be careful with ${names}: ${why}.` };
+  if (isFound(rest) || (rest.kind === "excerpt" && !rest.unchecked)) return rest;
+  // "Your pod has nothing about a refund" would not be true.
+  const from = listed([...new Set(wary.map((item) => clean(item.from ?? "", 80)))]);
+  return {
+    kind: "excerpt",
+    text: `The only thing I found is ${names}, from ${from}. Be careful: ${why}.`,
+    sources: wary,
+    ...(all.understood ? { understood: all.understood } : {}),
+  };
+}
+
+/** What is cancelled is not on, whatever is asked about it. */
+function standing(
+  question: string,
+  corpus: Corpus,
+  answerFrom: (corpus: Corpus) => PodAnswer,
+): PodAnswer {
+  const all = answerFrom(corpus);
+  const isCancelled = (item: PodItem) =>
+    ["event", "booking", "trip"].includes(item.kind) && CANCELLED.test(item.title);
+  const off = all.sources.filter(isCancelled);
+  if (!off.length) return all;
+  const past = read(tidied(question), corpus).past;
+  const others = corpus.entries.flatMap(({ item }) => (isCancelled(item) ? [] : [item]));
+  const rest = answerFrom(new Corpus(others, corpus.calendar, corpus.owner));
+  // What was not an answer is no more of one for being cancelled, unless it was asked for by name.
+  if (!isClear(all) || CLUELESS.test(all.text)) {
+    const said = new Set(corpus.stemsOf(question));
+    const isNamed = off.some(
+      ({ title }) => corpus.stemsOf(title).filter((term) => said.has(term)).length > 1,
+    );
+    const says = isClear(rest) && !LOST.test(rest.text) && !UNKNOWN.test(rest.text);
+    if (says || !isNamed) return rest;
+  }
+  // "Did I go to yoga?" is not about the one next week.
+  if (
+    past &&
+    off.every((item) =>
+      corpus.entryOf(item)?.spans.every(({ start }) => start.at > corpus.calendar.now.at),
+    )
+  )
+    return rest;
+  if (/\bcancel|\bcalled off\b|\bpostpone|\bmoved\b/iu.test(question)) return all;
+  const { today } = corpus.calendar;
+  const notes = off.slice(0, 3).map((item) => {
+    const spans = corpus.entryOf(item)?.spans ?? [];
+    const span = spans.find((one) => !isOver(one, corpus)) ?? spans.at(-1);
+    const word = /postponed/iu.test(item.title) ? "postponed" : "cancelled";
+    const name = clean(item.title, 160)
+      .replace(CANCELLED, "")
+      .replace(/^[\s:–-]+|[\s:–-]+$/gu, "");
+    return `${quote(name || item.title, 80)}${span ? ` ${onDay(span.start.day, today)}` : ""} is ${word}.`;
+  });
+  const says =
+    isClear(rest) &&
+    !/^(?:I found nothing like that|No\. )/u.test(rest.text) &&
+    !CLUELESS.test(rest.text) &&
+    !UNKNOWN.test(rest.text);
+  return says
+    ? { ...rest, text: `${rest.text} ${notes.join(" ")}`, sources: [...rest.sources, ...off] }
+    : {
+        kind: "fact",
+        text: notes.join(" "),
+        sources: off,
+        ...(all.understood ? { understood: all.understood } : {}),
+      };
+}
+
+/** An answer that says nothing about the pod, so what comes nearest is worth showing instead. */
+const CLUELESS = /^(?:I couldn't find an answer|I didn't understand)/u;
+
 export function answerQuestion(
   question: string,
   items: readonly PodItem[],
@@ -126,13 +338,209 @@ export function answerQuestion(
 ): PodAnswer {
   const corpus = corpusOf(items, options);
   return writingIn(options.locale, () => {
-    const answer =
-      following(question, options.after, corpus) ??
-      unnamed(question, corpus) ??
-      solve(question, corpus);
+    const after =
+      options.after && (plainly(tidied(options.after), corpus)?.question ?? options.after);
+    const answer = warily(question, corpus, (from) => {
+      const led = following(question, after, from);
+      const found =
+        (led && isFound(led) ? undefined : detail(question, after, from)) ??
+        led ??
+        unnamed(question, from) ??
+        pointed(question, after, solve(question, from), from);
+      return CLUELESS.test(found.text)
+        ? (pointer(from, read(tidied(question), from)) ?? found)
+        : found;
+    });
     const followUps = follow(answer, answer.asked ?? question, corpus);
     return followUps.length ? { ...answer, followUps } : answer;
   });
+}
+
+const PLACE = /^where(?: (?:is|was) (?:it|that|this))?$/iu;
+const REFERENCE =
+  /^(?:what(?:'s|s| is) )?(?:the |my |our |its )?(?:booking |order )?(?:ref|reference|booking)(?: (?:number|no|code))?$/iu;
+const BRING =
+  /^what (?:do|should|must) (?:i|we|they) (?:need to |have to )?(?:bring|take|wear)(?: with (?:me|us))?$/iu;
+const PAY_BY =
+  /^(?:when|by when) (?:do|must|should) (?:i|we) (?:have to |need to )?pay(?: it| for it| that)?(?: by)?$/iu;
+const HOW_MUCH = /^how much (?:is|was) (?:it|that)(?: for)?$/iu;
+const WHO_IS = /^who(?:'s|s| is) (?:the|their|his|her) (\p{L}{3,20})$/iu;
+const CHANGED =
+  /^(?:is|was) (?:that|it) (?:up|down|more|less|higher|lower|better|worse) (?:from|than|on|since) (?:in )?(.{3,30})$/iu;
+/**
+ * "Where?", "What do I need to bring?" and "Who's the teacher?" are about what the last answer was
+ * about. What it says of that is all there is to answer with.
+ */
+function detail(
+  question: string,
+  after: string | undefined,
+  corpus: Corpus,
+): PodAnswer | undefined {
+  const asked = tidied(question)
+    .replace(/^(?:(?:and|so|ok|okay)\b[\s,]*)+/iu, "")
+    .replace(/[\s?.!]+$/u, "");
+  const which = [PLACE, REFERENCE, BRING, PAY_BY, HOW_MUCH, WHO_IS, CHANGED].find((one) =>
+    one.test(asked),
+  );
+  if (!which || !after) return undefined;
+  const last = solve(after, corpus);
+  if (LOST.test(last.text)) return undefined;
+  // "What bookings do I have?" was about each of them.
+  const several = last.kind === "list" && last.sources.length > 1;
+  if (several && [PLACE, REFERENCE, BRING].includes(which)) {
+    if (
+      last.sources.length > 6 ||
+      ([REFERENCE, BRING].includes(which) && isFound(solve(asked, corpus)))
+    )
+      return undefined;
+    const each = last.sources.flatMap((one) => ofSource(which, one, corpus) ?? []);
+    const found = each.filter(({ kind }) => kind !== "not-found");
+    return found.length ? joined(...(found as [PodAnswer, ...PodAnswer[]])) : each[0];
+  }
+  const [source] = last.sources;
+  if (!source) return undefined;
+  const entry = corpus.entryOf(source);
+  if (!entry) return undefined;
+  // "My booking reference" by itself may have an answer of its own.
+  if ([REFERENCE, BRING, WHO_IS].includes(which) && isFound(solve(asked, corpus))) return undefined;
+  const title = quote(titleOf(source), 80);
+  const said = saidOf(source);
+  const again = (whole: string): PodAnswer | undefined => {
+    const answer = solve(whole, corpus);
+    return isFound(answer) ||
+      (answer.kind === "excerpt" && !answer.unchecked && !!answer.understood)
+      ? { ...answer, asked: whole }
+      : undefined;
+  };
+  const [, word = ""] = which.exec(asked) ?? [];
+  const { mentions } = read(tidied(after), corpus);
+  const line = (pattern: RegExp) => linesOf(entry).find((one) => pattern.test(one));
+  switch (which) {
+    case PLACE:
+    case REFERENCE:
+    case BRING:
+      return ofSource(which, source, corpus);
+    case PAY_BY: {
+      if (source.kind === "task" && entry.due)
+        return said("fact", `${title} is ${dueOf(entry, corpus)}.`, "The due day of");
+      const says = line(/\b(?:pay\w*|due|deposit|balance)\b.*\b(?:by|before|on|due)\b/iu);
+      return says
+        ? said("excerpt", ended(`${title} says: ${quote(says, 200)}`), "When to pay for")
+        : said("not-found", `${title} doesn't say when to pay.`, "When to pay for");
+    }
+    case HOW_MUCH: {
+      const sums = [...new Set(last.text.match(new RegExp(SUM, "gu")) ?? [])];
+      const says = line(SUM);
+      if (sums.length === 1) return said("fact", last.text, "The amount in");
+      return says && ["task", "event", "booking"].includes(source.kind)
+        ? said("excerpt", ended(`${title} says: ${quote(says, 200)}`), "The amount in")
+        : undefined;
+    }
+    case WHO_IS: {
+      const [person] = mentions;
+      const name = person?.people.length === 1 ? person.people[0]?.name.split(" ")[0] : undefined;
+      return name ? again(`Who is ${name}'s ${word}?`) : undefined;
+    }
+    default: {
+      const measure = /^Your (\p{L}+(?: \p{L}+)?) was /u.exec(last.text)?.[1];
+      return measure
+        ? again(`How has my ${measure.toLowerCase()} changed since ${word}?`)
+        : undefined;
+    }
+  }
+}
+const saidOf =
+  (source: PodItem) =>
+  (kind: PodAnswer["kind"], text: string, understood: string): PodAnswer => ({
+    kind,
+    text,
+    sources: [source],
+    understood: `${understood} ${quote(titleOf(source), 80)}`,
+  });
+/** The place or the reference of one thing, or what it says to bring. */
+function ofSource(which: RegExp, source: PodItem, corpus: Corpus): PodAnswer | undefined {
+  const title = quote(titleOf(source), 80);
+  const said = saidOf(source);
+  const isTimed = ["event", "booking", "trip"].includes(source.kind);
+  if (which === PLACE) {
+    if (!isTimed) return undefined;
+    return source.location
+      ? said("fact", `${title} is at ${clean(source.location, 120)}.`, "The place of")
+      : said("not-found", `No place is saved with ${title}.`, "The place of");
+  }
+  if (which === REFERENCE) {
+    const code = source.facts?.find(({ kind }) => kind === "reference");
+    return (
+      code &&
+      said("fact", `The reference of ${title} is ${clean(code.value, 60)}.`, "The reference of")
+    );
+  }
+  const entry = corpus.entryOf(source);
+  const says =
+    entry &&
+    linesOf(entry).find((one) =>
+      /\b(?:bring|pack|wear|don['’]?t forget|take (?:your|a|an|the|some)|need (?:a|an|your|the|some))\b/iu.test(
+        one,
+      ),
+    );
+  if (says)
+    return said("excerpt", ended(`${title} says: ${quote(says, 200)}`), "What to bring for");
+  return isTimed
+    ? said("not-found", `${title} doesn't say what to bring.`, "What to bring for")
+    : undefined;
+}
+const SUM = /[£$€]\s?\d[\d,]*(?:\.\d\d)?/u;
+
+/**
+ * "Can I renew them?", after an answer that has no answer to it, is about those and nothing else: a
+ * closest text about renewing something would be the wrong thing.
+ */
+function pointed(
+  question: string,
+  after: string | undefined,
+  answer: PodAnswer,
+  corpus: Corpus,
+): PodAnswer {
+  if (!after || isFound(answer)) return answer;
+  const asked = tidied(question);
+  const shape = followingShape(asked, read(asked, corpus));
+  if (!shape?.points || !/\b(?:it|they|them|that|those|these)\b/iu.test(shape.rest)) return answer;
+  // "How much of that was rent?" has its own subject.
+  if (/\bof (?:it|that|them)\b/iu.test(shape.rest)) return answer;
+  return lost(asked, shape.rest);
+}
+const lost = (asked: string, rest: string): PodAnswer => ({
+  kind: "not-found",
+  text: `I can't tell what ${quote(asked)} asks after your last question. Ask it as a whole question.`,
+  sources: [],
+  unchecked: [rest],
+});
+
+const WAY_BACK =
+  /^(?:(?:when|what time) (?:is|do i|do we|are we|am i) )?(?:the |my |our )?(?:(?:way|flight|train|ferry|bus|coach|trip|journey|one) )?(?:back|home|coming (?:back|home)|going (?:back|home)|return(?: (?:one|flight|train|ferry|journey|leg|trip))?)$/iu;
+/** "And coming back?", after the journey out. */
+function wayBack(rest: string, first: PodAnswer, corpus: Corpus): PodAnswer | undefined {
+  const [out] = first.sources;
+  if (!out || !WAY_BACK.test(rest)) return undefined;
+  const [from, to] = [fact(out, "from")?.value, fact(out, "to")?.value];
+  if (!from || !to) return undefined;
+  const type = clean(fact(out, "type")?.value ?? "journey", 20);
+  const home = clean(from, 60);
+  for (const question of [
+    type === "flight" ? `When do I fly to ${home}?` : `When is my ${type} to ${home}?`,
+    `When is my ${type} home?`,
+  ]) {
+    const answer = solve(question, corpus);
+    const [back] = answer.sources;
+    if (
+      isClear(answer) &&
+      back &&
+      fact(back, "from")?.value === to &&
+      fact(back, "to")?.value === from
+    )
+      return { ...answer, asked: question };
+  }
+  return undefined;
 }
 
 const tidied = (question: string) =>
@@ -153,6 +561,8 @@ function following(
   const shape = followingShape(asked, own);
   if (!shape || /^(?:thanks?|thank you|cheers|great|hi|hello|hey)\b/iu.test(shape.rest))
     return undefined;
+  const home = wayBack(shape.rest, solve(last, corpus), corpus);
+  if (home) return home;
   if (shape.swaps) {
     const about = read(shape.rest, corpus);
     const before = read(last, corpus);
@@ -172,14 +582,7 @@ function following(
         return { ...answer, asked: written(`${whole}?`) };
     }
     // "And next month?" says nothing by itself, so nothing is made of it.
-    return shape.leans
-      ? {
-          kind: "not-found",
-          text: `I can't tell what ${quote(asked)} asks after your last question. Ask it as a whole question.`,
-          sources: [],
-          unchecked: [shape.rest],
-        }
-      : undefined;
+    return shape.leans ? lost(asked, shape.rest) : undefined;
   }
   const first = solveOne(last, corpus);
   // "What is her address?" can be asked after "No birthday is saved there."
@@ -223,8 +626,33 @@ function unnamed(question: string, corpus: Corpus): PodAnswer | undefined {
   };
 }
 
+const OF_A_CONTACT =
+  /\b(?:birthday|number|phone|mobile|address|e-?mail address|postcode|live|lives)\b/iu;
 function solve(question: string, corpus: Corpus): PodAnswer {
-  const asked = tidied(question);
+  const typed = tidied(question);
+  const plain = plainly(typed, corpus);
+  // "What did mum say?" is about the contact whose note says that she is.
+  const named = byName(plain?.question ?? typed, corpus);
+  const known = named === undefined ? undefined : settle(named, corpus);
+  // Somebody else's note can say "Ella's mum", and that is not whose birthday is meant.
+  if (known && isFound(known) && OF_A_CONTACT.test(typed)) return known;
+  if (plain) {
+    const answer = settle(inTrip(plain.question, corpus), corpus);
+    if (isFound(answer) || (isClear(answer) && !UNKNOWN.test(answer.text)))
+      return plain.preface ? { ...answer, text: `${answer.text} ${plain.preface}` } : answer;
+  }
+  const asked = inTrip(typed, corpus);
+  const answer = settle(asked, corpus);
+  if (isFound(answer)) return answer;
+  if (known && isFound(known)) return known;
+  // Only a question that got no real answer is asked again in other words.
+  const again = rephrased(asked);
+  if (!again) return answer;
+  const other = settle(again.question, corpus);
+  if (!isClear(other) || (other.kind === "not-found" && UNKNOWN.test(other.text))) return answer;
+  return again.preface ? { ...other, text: `${again.preface} ${other.text}` } : other;
+}
+function settle(asked: string, corpus: Corpus): PodAnswer {
   const limit = comparison(asked);
   const against = limit && compared(limit, solveOne(limit.question, corpus));
   if (against) return against;
@@ -239,6 +667,24 @@ function solve(question: string, corpus: Corpus): PodAnswer {
 
 /** "Where did me and Carol stay?" is what "we" did, with somebody that has to be there. */
 function together(asked: string, corpus: Corpus): PodAnswer | undefined {
+  const going =
+    /^(?:am i|are we) (?:travelling|going|flying) (?:to (?<to>.{2,30}) with (?<who>\p{L}+)|with (?<whom>\p{L}+) to (?<place>.{2,30}))\W*$/iu.exec(
+      asked,
+    )?.groups;
+  if (going) {
+    const name = going.who ?? going.whom ?? "";
+    const answer = solveOne(`Who is coming to ${going.to ?? going.place}?`, corpus);
+    if (!isFound(answer)) return undefined;
+    const coming = answer.sources.some(({ people }) =>
+      people?.some((one) => stems(one).includes(stem(fold(name)))),
+    );
+    return {
+      ...answer,
+      text: coming
+        ? `Yes. ${answer.text}`
+        : `${answer.text} It doesn't name ${clean(corpus.person(name)?.name.split(" ")[0] ?? name, 40)}.`,
+    };
+  }
   const [pair, after, before] =
     /\b(?:(?:me|i) and (\p{L}+)|(\p{L}+) and (?:me|i))\b/iu.exec(asked) ?? [];
   const name = after ?? before;
@@ -290,6 +736,7 @@ const HALVES = [
 
 const isClear = ({ kind, unchecked, understood }: PodAnswer) =>
   kind !== "excerpt" && !unchecked && !!understood;
+const isFound = (answer: PodAnswer) => isClear(answer) && answer.kind !== "not-found";
 /** "When do I fly to Lisbon and where am I staying?" is two questions, when each has an answer. */
 function both(asked: string, corpus: Corpus): PodAnswer | undefined {
   const shared = sharing(asked);
@@ -347,7 +794,7 @@ function both(asked: string, corpus: Corpus): PodAnswer | undefined {
 }
 /** Nothing has that name. "No open tasks" was looked up, and stands. */
 const UNKNOWN =
-  /^(?:I found no payment that mentions|I didn't understand|Nothing in your pod mentions|Your pod shows no money)/u;
+  /^(?:I found no payment that mentions|Your pod has no (?:meal plan|list of|shopping list)|Your meal plan has nothing|I didn't understand|Nothing in your pod mentions|Your pod shows no money)/u;
 /** What is said of a question that was not understood, and not of one that has no results. */
 const LOST = /^(?:I didn't understand|I couldn't find an answer|Nothing in your pod mentions)/u;
 /** Whether the next question can lean on this one: something was understood and looked up. */
@@ -449,6 +896,16 @@ function secondHalf(
         ]
       : []),
     ...(again ? [again] : []),
+    // "Is that more than last month?", after the last payment of a bill.
+    ...(than &&
+    !spent &&
+    bought &&
+    source?.kind === "transaction" &&
+    /\blast (?:month|week|year)\b/iu.test(than[2] ?? "")
+      ? [
+          `did I spend ${/^(?:less|lower)$/iu.test(than[1] ?? "") ? "less" : "more"} on ${bought} this ${/(month|week|year)/iu.exec(than[2] ?? "")?.[1]} than ${than[2]}`,
+        ]
+      : []),
     // "And is that more than usual?"
     ...(than && spent && bought
       ? [
@@ -465,7 +922,9 @@ function secondHalf(
     // "What did Bram say about it?" is not answered by all that Bram ever said.
     ...(asksIt.test(two) || /\b(?:her|his|him|he|she)\b/iu.test(two) ? [] : [two]),
   ];
-  for (const question of than ? tries.slice(0, spent && bought ? 1 : 0) : tries) {
+  for (const question of than
+    ? tries.slice(0, bought && (spent || source?.kind === "transaction") ? 1 : 0)
+    : tries) {
     const answer = solve(`${question.replace(/\s+/gu, " ")}?`, corpus);
     if (isClear(answer) && answer.kind !== "not-found")
       return { ...answer, asked: written(`${question}?`) };
@@ -483,7 +942,7 @@ function secondHalf(
 function solveOne(asked: string, corpus: Corpus): PodAnswer {
   if (
     !/[\p{L}\p{N}]/u.test(asked) ||
-    /^(?:ok|okay|and|great|thanks?|thank you|cheers|hi|hello|hey)\W*$/iu.test(asked)
+    /^(?:ok|okay|and|great|thanks?|thank you|cheers)\W*$/iu.test(asked)
   )
     return { kind: "not-found", text: "Ask a question about something in your pod.", sources: [] };
   if (!corpus.entries.length)
@@ -628,8 +1087,12 @@ function anchor(context: Question):
 }
 
 function notFound(reading: Reading, corpus: Corpus): PodAnswer {
+  // "What time does the library close?" asks nothing about the word "time".
   const missing = reading.said.find(
-    ({ term }) => !corpus.knows(term) && !reading.kindStems.has(term),
+    ({ term, word }) =>
+      !corpus.knows(term) &&
+      !reading.kindStems.has(term) &&
+      !/^(?:time|day|date)s?$/u.test(word.toLowerCase()),
   );
   const first = missing?.word;
   const topic = about(reading);

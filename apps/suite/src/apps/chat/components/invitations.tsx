@@ -4,7 +4,6 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button, toast } from "@jeswr/suite-ui";
-import Link from "next/link";
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { trimIds } from "@/lib/account-id-set";
 import { encodeRef } from "@/lib/refs";
@@ -18,6 +17,7 @@ import {
   MAX_DISMISSALS,
 } from "../state/local-state";
 import { nameWithoutAsking } from "./remote-room";
+import { RoomLink } from "./room-link";
 
 /** Unverified rows listed before "Show all"; verified rows are always listed. */
 const MAX_UNVERIFIED_SHOWN = 20;
@@ -61,9 +61,9 @@ function InvitationRow({ invitation, dismiss }: { invitation: Invitation; dismis
     invitation.name || `Room invitation (${new URL(invitation.room).pathname.split("/").at(-2)})`;
   return (
     <li className="chat-invitation" data-room={invitation.room} data-verified="true">
-      <Link href={`/chat/r/${encodeRef(invitation.room)}`} className="chat-room-link">
+      <RoomLink href={`/chat/r/${encodeRef(invitation.room)}`} className="chat-room-link">
         {name}
-      </Link>
+      </RoomLink>
       <p className="chat-hint">{senderHost(invitation)}</p>
       <div className="chat-invitation-actions">
         <Button
@@ -98,9 +98,9 @@ function UncheckedInvitationRow({
   return (
     <li className="chat-invitation" data-room={invitation.room} data-verified="false">
       {linked ? (
-        <Link href={`/chat/r/${encodeRef(invitation.room)}`} className="chat-room-link">
+        <RoomLink href={`/chat/r/${encodeRef(invitation.room)}`} className="chat-room-link">
           Room invitation ({roomLabel(invitation.room)})
-        </Link>
+        </RoomLink>
       ) : (
         <span style={{ overflowWrap: "anywhere" }}>
           Room invitation ({roomLabel(invitation.room)}), not checked
@@ -328,19 +328,17 @@ export function Invitations() {
   );
   // Static text only: nothing from the inbox reaches a notice (counts are computed here).
   const notices = [
-    result.data?.listingCut && (
+    result.data?.truncated && (
       <p key="scan" className="chat-hint" role="status">
-        Your inbox is too large to read in full, so some invitations can't be shown. Clearing out
-        old inbox items lets the rest show.
-      </p>
-    ),
-    result.data?.truncated && !result.data.listingCut && (
-      <p key="scan" className="chat-hint" role="status">
-        The inbox scan was cut off, so some invitations may not be shown yet. Each scan reads
-        further.{" "}
+        Not everything in your inbox has been read yet, so there may be more invitations.{" "}
         <Button variant="ghost" size="sm" onClick={result.retry}>
           Read more
         </Button>
+      </p>
+    ),
+    result.data?.listingCut && (
+      <p key="listing" className="chat-hint" role="status">
+        Your inbox is also too full to list to its end. Clear out old items in it to see the rest.
       </p>
     ),
     result.data?.ownUnchecked && (

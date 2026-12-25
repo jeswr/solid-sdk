@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6 (many files at once, album artists)
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import {
   assertWithinPodScope,
@@ -9,8 +10,14 @@ import {
   podScopedUrl,
 } from "@jeswr/guarded-fetch";
 import { listContainer } from "@/apps/drive/lib/model/drive";
-import { parseLrc } from "../lyrics";
-import { type AudioMetadata, extractAudioCover, extractAudioMetadata } from "../metadata/metadata";
+import {
+  type SongDetails,
+  songDetails,
+  songKey,
+  UNKNOWN_ALBUM,
+  UNKNOWN_ARTIST,
+} from "../metadata/details";
+import { extractAudioMetadata } from "../metadata/metadata";
 import {
   Album,
   Artist,
@@ -35,7 +42,8 @@ import {
 } from "./library";
 import { fingerprint } from "./scrobbles";
 
-const formats: Record<string, string> = {
+/** Audio types that Music keeps, and the ending of their files. */
+export const formats: Record<string, string> = {
   "audio/mpeg": "mp3",
   "audio/mp4": "m4a",
   "audio/x-m4a": "m4a",
@@ -44,6 +52,7 @@ const formats: Record<string, string> = {
   "audio/wav": "wav",
   "audio/x-wav": "wav",
   "audio/webm": "webm",
+  "audio/aac": "aac",
 };
 const extensions: Record<string, string> = {
   mp3: "audio/mpeg",
@@ -52,21 +61,18 @@ const extensions: Record<string, string> = {
   flac: "audio/flac",
   ogg: "audio/ogg",
   oga: "audio/ogg",
+  opus: "audio/ogg",
+  aac: "audio/aac",
   wav: "audio/wav",
   webm: "audio/webm",
 };
 export function audioType(name: string, type: string): string | undefined {
   return formats[type] ? type : extensions[name.slice(name.lastIndexOf(".") + 1).toLowerCase()];
 }
-export interface OwnedFile {
-  name: string;
-  type: string;
-  bytes: ArrayBuffer;
-  lyrics?: string;
-}
 export interface DriveAudio {
   url: string;
   name: string;
+  type: string;
 }
 
 /** Read-only traversal using Drive's typed listing helper; never follows out-of-pod members. */
@@ -92,8 +98,10 @@ export async function listDriveAudio(
       const child = podScopedUrl(root, entry.url, { allowRoot: false });
       if (!child) continue;
       if (child.endsWith("/")) await walk(child);
-      else if (audioType(child, entry.contentType ?? ""))
-        files.push({ url: child, name: entry.name });
+      else {
+        const type = audioType(child, entry.contentType ?? "");
+        if (type) files.push({ url: child, name: entry.name, type });
+      }
     }
   }
   await walk(root);
@@ -189,246 +197,273 @@ function hasTitle(node: MusicNode): boolean {
   );
 }
 
-function matchAlbum(library: Library, artistName: string, albumName: string) {
-  return library.models.albums.find(
-    (album) =>
-      nameKey(album.title) === nameKey(albumName) &&
-      nameKey(album.artists[0]?.name ?? "Unknown artist") === nameKey(artistName),
-  );
+/** An audio file in the pod and what the library should say about it. */
+export interface OwnedSong {
+  readonly contentUrl: string;
+  readonly details: SongDetails;
+  readonly coverUrl?: string | undefined;
+  readonly lyricsUrl?: string | undefined;
+  /** When it was added; songs added together share it. Default: now. */
+  readonly added?: Date | undefined;
+  /** The library's entry for this song, when it already has one without a file. */
+  readonly targetId?: string | undefined;
 }
+interface KnownSong {
+  readonly id: string;
+  readonly contentUrl?: string | undefined;
+  readonly lyricsUrl?: string | undefined;
+  readonly album?: string | undefined;
+  readonly albumId?: string | undefined;
+  readonly duration?: number | undefined;
+  readonly track?: number | undefined;
+  readonly disc?: number | undefined;
+}
+const albumKey = (artist: string, album: string) => `${nameKey(artist)}\u0000${nameKey(album)}`;
+const numbers = (values: string[]) => values.map(Number).find((value) => value > 0);
+/** Two numbers that both sides know and disagree on. */
+const differ = (a: number | null | undefined, b: number | null | undefined) =>
+  a != null && b != null && a !== b;
 
-function matchRecording(library: Library, contentUrl: string, metadata: AudioMetadata) {
-  // Exact resource identity makes retries safe even for files without tags.
-  const linked = library.models.tracks.find((track) => track.contentUrl === contentUrl);
-  if (linked) return linked;
-  if (!metadata.title?.trim() || !metadata.artist?.trim()) return undefined;
-  const album = metadata.album?.trim();
-  const candidates = library.models.tracks.filter((track) => {
-    const existingAlbum = track.album?.name?.trim();
-    return (
-      nameKey(track.title) === nameKey(metadata.title as string) &&
-      nameKey(track.artists[0]?.name ?? "") === nameKey(metadata.artist as string) &&
-      (!album || !existingAlbum || nameKey(album) === nameKey(existingAlbum)) &&
-      (metadata.duration === null ||
-        track.durationSeconds === undefined ||
-        Math.abs(metadata.duration - track.durationSeconds) <= 3)
+/** Finds a file's song among thousands without going through all of them for each file. */
+export class SongIndex {
+  readonly #byFile = new Map<string, KnownSong>();
+  readonly #byName = new Map<string, KnownSong[]>();
+  readonly #albums = new Map<string, Album>();
+  readonly #artists = new Map<string, string>();
+  readonly #byId: ReadonlyMap<string, Album>;
+
+  constructor(library: Library) {
+    this.#byId = new Map(library.models.albums.map((album) => [album.value, album]));
+    for (const album of library.models.albums) {
+      const key = albumKey(album.artists[0]?.name ?? UNKNOWN_ARTIST, album.title);
+      if (!this.#albums.has(key)) this.#albums.set(key, album);
+    }
+    for (const artist of library.models.artists) {
+      const key = nameKey(artist.title);
+      if (!this.#artists.has(key)) this.#artists.set(key, artist.value);
+    }
+    for (const track of library.models.tracks)
+      this.add(songKey(track.title, track.artists[0]?.name ?? ""), {
+        id: track.value,
+        contentUrl: track.contentUrl,
+        lyricsUrl: track.lyricsUrl,
+        album: track.album?.name?.trim(),
+        albumId: track.album?.iri,
+        duration: track.durationSeconds,
+        track: numbers(track.strings(`${S}trackNumber`, `${S}position`, `${MO}track_number`)),
+        disc: numbers(track.strings(`${S}discNumber`)),
+      });
+  }
+  private add(key: string, song: KnownSong): void {
+    if (song.contentUrl) this.#byFile.set(song.contentUrl, song);
+    const same = this.#byName.get(key);
+    if (same) same.push(song);
+    else this.#byName.set(key, [song]);
+  }
+  /** Remember a file that is on its way into the library, so its double is recognised. */
+  claim(id: string, { contentUrl, details }: OwnedSong): void {
+    this.add(songKey(details.title, details.artist), {
+      id,
+      contentUrl,
+      album: details.album === UNKNOWN_ALBUM ? undefined : details.album,
+      duration: details.duration ?? undefined,
+      track: details.track ?? undefined,
+      disc: details.disc ?? undefined,
+    });
+  }
+  album({ albumArtist, album }: SongDetails): Album | undefined {
+    return this.#albums.get(albumKey(albumArtist, album));
+  }
+  albumById(id: string): Album | undefined {
+    return this.#byId.get(id);
+  }
+  artist(name: string): string | undefined {
+    return this.#artists.get(nameKey(name));
+  }
+  song(contentUrl: string, details: SongDetails): KnownSong | undefined {
+    // Exact resource identity makes retries safe even for files without tags.
+    const linked = this.#byFile.get(contentUrl);
+    if (linked || !details.tagged) return linked;
+    const album = details.album === UNKNOWN_ALBUM ? undefined : details.album;
+    const candidates = (this.#byName.get(songKey(details.title, details.artist)) ?? []).filter(
+      (song) => {
+        const together = album && song.album;
+        if (together && nameKey(album) !== nameKey(song.album as string)) return false;
+        // An album can hold two songs of the same name, such as an "Intro" on each disc.
+        if (together && (differ(details.track, song.track) || differ(details.disc, song.disc)))
+          return false;
+        return (
+          details.duration === null ||
+          song.duration === undefined ||
+          Math.abs(details.duration - song.duration) <= 3
+        );
+      },
     );
-  });
-  if (candidates.length === 1) return candidates[0];
-  const exact = candidates.filter(
-    (track) =>
-      album &&
-      metadata.track !== null &&
-      nameKey(track.album?.name ?? "") === nameKey(album) &&
-      track
-        .strings(`${S}trackNumber`, `${S}position`, `${MO}track_number`)
-        .some((n) => Number(n) === metadata.track),
-  );
-  return exact.length === 1 ? exact[0] : undefined;
+    if (candidates.length === 1) return candidates[0];
+    const exact = candidates.filter(
+      (song) => album && song.album && details.track !== null && song.track === details.track,
+    );
+    return exact.length === 1 ? exact[0] : undefined;
+  }
 }
+/** The library's own name for a song that came with this file. */
+export const ownedId = (storage: string, contentUrl: string) =>
+  `${musicRoot(storage)}tracks/owned.ttl#song-${fingerprint(contentUrl)}`;
 
-/** Select the target before writing any binary, and retain that target on write retries. */
-export async function linkOwnedRecording(
+/**
+ * Give files their place in the library, in as few writes as possible. Each answer is the song's
+ * identity, or the reason that this one was left out; a failed write rejects for all of them.
+ */
+export async function linkOwnedSongs(
   fetch: typeof globalThis.fetch,
   storage: string,
-  contentUrl: string,
-  metadata: AudioMetadata,
-  filename: string,
-  coverUrl?: string,
-  lyricsUrl?: string,
-  targetId?: string,
-): Promise<string> {
-  assertWithinPodScope(storage, contentUrl, { allowRoot: false });
-  const title = metadata.title?.trim() || filename.replace(/\.[^.]+$/u, "") || "Untitled";
-  const artistName = metadata.artist?.trim() || "Unknown artist";
-  const albumName = metadata.album?.trim() || "Unknown album";
-  const catalog = `${musicRoot(storage)}tracks/owned.ttl`;
+  songs: readonly OwnedSong[],
+): Promise<(string | OwnedRecordingConflictError)[]> {
+  for (const { contentUrl } of songs)
+    assertWithinPodScope(storage, contentUrl, { allowRoot: false });
+  const targets = songs.map((song) => song.targetId);
   for (let attempt = 0; ; attempt++) {
     const library = await loadLibrary(fetch, storage);
-    const matched = targetId
-      ? library.models.tracks.find((track) => track.value === targetId)
-      : matchRecording(library, contentUrl, metadata);
-    if (matched?.contentUrl && matched.contentUrl !== contentUrl)
-      throw new OwnedRecordingConflictError(null);
-    if (matched?.contentUrl === contentUrl && !coverUrl && !lyricsUrl) return matched.value;
-    const id = targetId ?? matched?.value ?? `${catalog}#song-${fingerprint(contentUrl)}`;
-    targetId = id;
-    const doc = await open(fetch, storage, documentUrl(storage, id));
-    const track = new Track(id, doc.dataset);
-    if (track.contentUrl && track.contentUrl !== contentUrl)
-      throw new OwnedRecordingConflictError(doc.etag);
-    track.stampType();
-    // Retain all imported credits/album identities; new entities use stable name identities.
-    if (!hasTitle(track)) track.title = title;
-    if (!track.artists.length) {
-      const artistId =
-        library.models.artists.find((a) => nameKey(a.title) === nameKey(artistName))?.value ??
-        `${catalog}#artist-${fingerprint(nameKey(artistName))}`;
-      if (artistId.startsWith(`${catalog}#`)) {
-        const artist = new Artist(artistId, doc.dataset).stampType();
-        if (!hasTitle(artist)) artist.title = artistName;
+    const index = new SongIndex(library);
+    const tracks = new Map(library.models.tracks.map((track) => [track.value, track]));
+    const docs = new Map<string, MusicDocument>();
+    const document = async (iri: string) => {
+      const url = documentUrl(storage, iri);
+      const doc = docs.get(url) ?? (await open(fetch, storage, url));
+      docs.set(url, doc);
+      return doc;
+    };
+    const linked: (string | OwnedRecordingConflictError)[] = [];
+    for (const [place, song] of songs.entries()) {
+      const { contentUrl, coverUrl, lyricsUrl } = song;
+      const known = targets[place] ?? index.song(contentUrl, song.details)?.id;
+      const existing = known === undefined ? undefined : tracks.get(known)?.contentUrl;
+      if (existing && existing !== contentUrl) {
+        linked.push(new OwnedRecordingConflictError(null));
+        continue;
       }
-      track.setArtist(artistId);
-    }
-    if (!track.album) {
-      const artistId = track.artists[0]?.iri;
-      const albumId =
-        matchAlbum(library, artistName, albumName)?.value ??
-        `${catalog}#album-${fingerprint(`${nameKey(artistName)}\u0000${nameKey(albumName)}`)}`;
-      if (albumId.startsWith(`${catalog}#`)) {
-        const album = new Album(albumId, doc.dataset).stampType();
-        if (!hasTitle(album)) album.title = albumName;
-        if (!album.artists.length) album.setArtist(artistId);
-        if (metadata.year !== null && metadata.year >= 1000 && !album.year)
-          album.year = metadata.year;
+      const id = known ?? ownedId(storage, contentUrl);
+      // A retried write must not move a song to another entry that has appeared meanwhile.
+      targets[place] = id;
+      linked.push(id);
+      if (existing && !coverUrl && !lyricsUrl) continue;
+      const doc = await document(id);
+      if (!describeSong(new Track(id, doc.dataset), song, index, storage)) {
+        linked[place] = new OwnedRecordingConflictError(doc.etag);
+        continue;
       }
-      track.setAlbum(albumId);
-    }
-    track.contentUrl = contentUrl;
-    if (
-      metadata.duration !== null &&
-      !track.strings(`${S}duration`, `${M}durationSeconds`, `${MO}duration`).length
-    )
-      track.durationSeconds = metadata.duration;
-    if (
-      metadata.track !== null &&
-      !track.strings(`${S}trackNumber`, `${S}position`, `${MO}track_number`).length
-    ) {
-      track.clear(`${S}trackNumber`);
-      track.writeString(`${S}trackNumber`, String(metadata.track));
-    }
-    if (metadata.disc !== null && !track.strings(`${S}discNumber`).length) {
-      track.clear(`${S}discNumber`);
-      track.writeString(`${S}discNumber`, String(metadata.disc));
-    }
-    if (metadata.genre && !track.genre) track.genre = metadata.genre;
-    if (!track.strings(`${S}dateCreated`).length)
-      track.writeString(`${S}dateCreated`, new Date().toISOString());
-    if (lyricsUrl && !track.lyricsUrl) track.lyricsUrl = lyricsUrl;
-    const albumId = track.album?.iri;
-    if (coverUrl && albumId) {
+      const albumId = new Track(id, doc.dataset).album?.iri;
+      if (!coverUrl || !albumId) continue;
       const albumUrl = documentUrl(storage, albumId);
-      const albumDoc = albumUrl === doc.url ? doc : await open(fetch, storage, albumUrl);
-      await fillAlbumCover(fetch, storage, albumDoc, albumId, coverUrl, albumDoc === doc);
+      const changing = docs.get(albumUrl);
+      const albumDoc = changing ?? (await open(fetch, storage, albumUrl));
+      await fillAlbumCover(fetch, storage, albumDoc, albumId, coverUrl, changing !== undefined);
     }
     try {
-      await save(fetch, storage, doc);
+      for (const doc of docs.values()) await save(fetch, storage, doc);
     } catch (error) {
       if (error instanceof MusicWriteError && error.status === 412 && attempt < 2) continue;
       throw error;
     }
-    return id;
+    return linked;
   }
 }
 
-export interface OwnedUploadResult {
-  id: string;
-  status: "added" | "already-owned";
-}
-
-export async function uploadMusicFile(
-  fetch: typeof globalThis.fetch,
+/** Fill in what the entry lacks. False: it has another file by now, which stays. */
+function describeSong(
+  track: Track,
+  { contentUrl, details, lyricsUrl, added = new Date() }: OwnedSong,
+  index: SongIndex,
   storage: string,
-  file: OwnedFile,
-  owner: MusicOwner,
-): Promise<OwnedUploadResult> {
-  const type = audioType(file.name, file.type);
-  if (!type) throw new Error("Choose MP3, M4A, FLAC, Ogg, WAV or WebM audio files");
-  if (file.lyrics !== undefined) parseLrc(file.lyrics);
-  const metadata = await extractAudioMetadata(file.bytes);
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", file.bytes));
-  const uploadId = Array.from(digest, (byte) => byte.toString(16).padStart(2, "0"))
-    .join("")
-    .slice(0, 32);
-  const base = `${musicRoot(storage)}files/${uploadId}`;
-  const url = `${base}.${formats[type]}`;
-  const library = await loadLibrary(fetch, storage);
-  const matched = matchRecording(library, url, metadata);
-  if (matched?.contentUrl) return { id: matched.value, status: "already-owned" };
-  const targetId =
-    matched?.value ?? `${musicRoot(storage)}tracks/owned.ttl#song-${fingerprint(url)}`;
-  const albumId = matched?.album?.iri;
-  const album = albumId
-    ? library.models.albums.find((album) => album.value === albumId)
-    : matchAlbum(
-        library,
-        metadata.artist?.trim() || "Unknown artist",
-        metadata.album?.trim() || "Unknown album",
-      );
-  const cover = album?.imageUrl ? undefined : await extractAudioCover(file.bytes);
-  await provision(fetch, storage, owner);
-  const written: string[] = [];
-  async function write(url: string, bytes: ArrayBuffer, type: string) {
-    if (await createMusicBinary(fetch, storage, url, bytes, type)) written.push(url);
+): boolean {
+  if (track.contentUrl && track.contentUrl !== contentUrl) return false;
+  const dataset = track.dataset as Store;
+  const catalog = `${musicRoot(storage)}tracks/owned.ttl`;
+  const artist = (name: string) => {
+    const id = index.artist(name) ?? `${catalog}#artist-${fingerprint(nameKey(name))}`;
+    if (id.startsWith(`${catalog}#`)) {
+      const node = new Artist(id, dataset).stampType();
+      if (!hasTitle(node)) node.title = name;
+    }
+    return id;
+  };
+  track.stampType();
+  // Retain all imported credits/album identities; new entities use stable name identities.
+  if (!hasTitle(track)) track.title = details.title;
+  if (!track.artists.length) track.setArtist(artist(details.artist));
+  if (!track.album) {
+    // Without an artist of its own to go by, the album belongs to whom the song is credited.
+    const albumId =
+      index.album(details)?.value ??
+      `${catalog}#album-${fingerprint(albumKey(details.albumArtist, details.album))}`;
+    if (albumId.startsWith(`${catalog}#`)) {
+      const album = new Album(albumId, dataset).stampType();
+      if (!hasTitle(album)) album.title = details.album;
+      if (!album.artists.length)
+        album.setArtist(
+          nameKey(details.albumArtist) === nameKey(details.artist)
+            ? track.artists[0]?.iri
+            : artist(details.albumArtist),
+        );
+      if (details.year !== null && details.year >= 1000 && !album.year) album.year = details.year;
+    }
+    track.setAlbum(albumId);
   }
-  try {
-    await write(url, file.bytes, type);
-    let coverUrl: string | undefined;
-    if (cover) {
-      coverUrl = `${base}-cover.${{ "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" }[cover.type]}`;
-      await write(coverUrl, cover.bytes.buffer, cover.type);
-    }
-    let lyricsUrl: string | undefined;
-    if (file.lyrics !== undefined && !matched?.lyricsUrl) {
-      lyricsUrl = `${base}.lrc`;
-      await write(
-        lyricsUrl,
-        new TextEncoder().encode(file.lyrics).buffer,
-        "text/plain;charset=utf-8",
-      );
-    }
-    const id = await linkOwnedRecording(
-      fetch,
-      storage,
-      url,
-      metadata,
-      file.name,
-      coverUrl,
-      lyricsUrl,
-      targetId,
-    );
-    return { id, status: "added" };
-  } catch (error) {
-    try {
-      // An imported album or another tab may already reference this attempt's binaries.
-      const live = await loadLibrary(fetch, storage);
-      const referenced = new Set([
-        ...live.models.tracks.flatMap((track) => [track.contentUrl, track.lyricsUrl]),
-        ...live.models.albums.map((album) => album.imageUrl),
-      ]);
-      const scoped = createPodScopedFetch(storage, { fetch, maxRedirects: 0 });
-      await Promise.allSettled(
-        written
-          .filter((url) => !referenced.has(url))
-          .map((url) => scoped(url, { method: "DELETE" })),
-      );
-    } catch {
-      // If references cannot be checked, retain the binaries and report the original failure.
-    }
-    throw error;
+  track.contentUrl = contentUrl;
+  if (
+    details.duration !== null &&
+    !track.strings(`${S}duration`, `${M}durationSeconds`, `${MO}duration`).length
+  )
+    track.durationSeconds = details.duration;
+  if (
+    details.track !== null &&
+    !track.strings(`${S}trackNumber`, `${S}position`, `${MO}track_number`).length
+  ) {
+    track.clear(`${S}trackNumber`);
+    track.writeString(`${S}trackNumber`, String(details.track));
   }
+  if (details.disc !== null && !track.strings(`${S}discNumber`).length) {
+    track.clear(`${S}discNumber`);
+    track.writeString(`${S}discNumber`, String(details.disc));
+  }
+  if (details.genre && !track.genre) track.genre = details.genre;
+  if (!track.strings(`${S}dateCreated`).length)
+    track.writeString(`${S}dateCreated`, added.toISOString());
+  if (lyricsUrl && !track.lyricsUrl) track.lyricsUrl = lyricsUrl;
+  return true;
 }
 
 /** No copy and no writes to Drive; metadata is read from the authenticated original. */
-export async function addDriveAudio(
+export async function readDriveAudio(
   fetch: typeof globalThis.fetch,
   storage: string,
   url: string,
-  owner: MusicOwner,
-): Promise<string> {
+): Promise<ArrayBuffer> {
   const root = new URL("drive/", normalizePodBase(storage)).href;
   const target = assertWithinPodScope(root, url, { allowRoot: false });
   const response = await createPodScopedFetch(root, { fetch })(target);
   if (!response.ok) throw new MusicWriteError(response.status, response.headers.get("etag"));
   if (!audioType(target, response.headers.get("content-type") ?? ""))
     throw new Error("Choose an audio file from Drive");
-  const metadata = await extractAudioMetadata(await response.arrayBuffer());
+  return response.arrayBuffer();
+}
+/** Where a Drive file is, below the Drive folder. */
+export function drivePath(storage: string, url: string): string {
+  const root = new URL("drive/", normalizePodBase(storage)).href;
+  return url.slice(root.length).split("/").map(decodeURIComponent).join("/");
+}
+export async function addDriveAudio(
+  fetch: typeof globalThis.fetch,
+  storage: string,
+  url: string,
+  owner: MusicOwner,
+): Promise<string> {
+  const metadata = await extractAudioMetadata(await readDriveAudio(fetch, storage, url));
+  const [details] = songDetails([{ path: drivePath(storage, url), metadata }]);
   await provision(fetch, storage, owner);
-  return linkOwnedRecording(
-    fetch,
-    storage,
-    target,
-    metadata,
-    decodeURIComponent(new URL(target).pathname.split("/").at(-1) as string),
-  );
+  const [id] = await linkOwnedSongs(fetch, storage, [
+    { contentUrl: url, details: details as SongDetails },
+  ]);
+  if (typeof id !== "string") throw id;
+  return id;
 }

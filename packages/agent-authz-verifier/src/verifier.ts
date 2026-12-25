@@ -1037,6 +1037,8 @@ export async function verifyAgentAuthority(
       isControlledBy,
       expectedProofPurpose: "assertionMethod",
       now,
+      // Pass 2 checks the status, and denies an entry nobody checked.
+      allowUncheckedStatus: true,
     });
     if (phaseARes.verified && !(validBound(b.vc.validFrom) && validBound(b.vc.validUntil))) {
       return deny(

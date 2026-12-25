@@ -12,15 +12,17 @@
 #################################################################
 
 <https://jeswr.org/ns/recipe> a owl:Ontology ;
-    owl:versionIRI <https://jeswr.org/ns/recipe/0.1.0> ;
-    owl:versionInfo "0.1.0" ;
+    owl:versionIRI <https://jeswr.org/ns/recipe/0.2.0> ;
+    owl:versionInfo "0.2.0" ;
+    owl:priorVersion <https://jeswr.org/ns/recipe/0.1.0> ;
+    owl:backwardCompatibleWith <https://jeswr.org/ns/recipe/0.1.0> ;
     dcterms:title "Recipes"@en ;
-    dcterms:description "A personal recipe box kept in a Solid pod: recipes with the owner’s rating, and weekly meal plans."@en ;
+    dcterms:description "A personal recipe box kept in a Solid pod: recipes with the owner’s rating and notes, weekly meal plans, and a shopping list."@en ;
     dcterms:created "2026-12-23"^^xsd:date ;
-    dcterms:bibliographicCitation "Recipes. Version 0.1.0. https://jeswr.org/ns/recipe" ;
-    dcterms:issued "2026-12-23"^^xsd:date ;
+    dcterms:bibliographicCitation "Recipes. Version 0.2.0. https://jeswr.org/ns/recipe" ;
+    dcterms:issued "2026-12-24"^^xsd:date ;
     dcterms:license <https://creativecommons.org/licenses/by/4.0/> ;
-    dcterms:modified "2026-12-23"^^xsd:date ;
+    dcterms:modified "2026-12-24"^^xsd:date ;
     vann:preferredNamespacePrefix "recipe" ;
     vann:preferredNamespaceUri "https://jeswr.org/ns/recipe#"^^xsd:anyURI .
 
@@ -234,6 +236,20 @@ recipe:MealPlan a owl:Class ;
     dcterms:created "2026-12-23"^^xsd:date ;
     dcterms:provenance "recipes#1" .
 
+recipe:ShoppingList a owl:Class ;
+    rdfs:label "Shopping list"@en ;
+    skos:definition "What a household still has to buy: things typed in by hand, and choices about the things its planned meals need."@en ;
+    rdfs:subClassOf sdo:CreativeWork ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:modified ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:modified ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/recipe> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "recipes-after-010#1" .
+
 #################################################################
 ### Object properties
 #################################################################
@@ -255,66 +271,255 @@ sdo:url a owl:ObjectProperty ;
 
 recipe:friday a owl:ObjectProperty ;
     rdfs:label "Friday"@en ;
-    skos:definition "The recipe planned for Friday."@en ;
+    skos:definition "The first dish of the main meal planned for Friday."@en ;
     rdfs:domain recipe:MealPlan ;
     rdfs:range owl:Thing ;
     rdfs:isDefinedBy <https://jeswr.org/ns/recipe> ;
     dcterms:created "2026-12-23"^^xsd:date ;
     dcterms:provenance "recipes#1" .
+
+recipe:fridayAlso a owl:ObjectProperty ;
+    rdfs:label "Friday also"@en ;
+    skos:definition "Another dish planned for Friday’s main meal, beside the first."@en ;
+    rdfs:domain recipe:MealPlan ;
+    rdfs:range owl:Thing ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/recipe> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "recipes-after-010#1" .
+
+recipe:fridayBreakfast a owl:ObjectProperty ;
+    rdfs:label "Friday breakfast"@en ;
+    skos:definition "A dish planned for breakfast on Friday."@en ;
+    rdfs:domain recipe:MealPlan ;
+    rdfs:range owl:Thing ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/recipe> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "recipes-after-010#1" .
+
+recipe:fridayLunch a owl:ObjectProperty ;
+    rdfs:label "Friday lunch"@en ;
+    skos:definition "A dish planned for lunch on Friday."@en ;
+    rdfs:domain recipe:MealPlan ;
+    rdfs:range owl:Thing ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/recipe> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "recipes-after-010#1" .
 
 recipe:monday a owl:ObjectProperty ;
     rdfs:label "Monday"@en ;
-    skos:definition "The recipe planned for Monday."@en ;
+    skos:definition "The first dish of the main meal planned for Monday."@en ;
     rdfs:domain recipe:MealPlan ;
     rdfs:range owl:Thing ;
     rdfs:isDefinedBy <https://jeswr.org/ns/recipe> ;
     dcterms:created "2026-12-23"^^xsd:date ;
     dcterms:provenance "recipes#1" .
+
+recipe:mondayAlso a owl:ObjectProperty ;
+    rdfs:label "Monday also"@en ;
+    skos:definition "Another dish planned for Monday’s main meal, beside the first."@en ;
+    rdfs:domain recipe:MealPlan ;
+    rdfs:range owl:Thing ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/recipe> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "recipes-after-010#1" .
+
+recipe:mondayBreakfast a owl:ObjectProperty ;
+    rdfs:label "Monday breakfast"@en ;
+    skos:definition "A dish planned for breakfast on Monday."@en ;
+    rdfs:domain recipe:MealPlan ;
+    rdfs:range owl:Thing ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/recipe> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "recipes-after-010#1" .
+
+recipe:mondayLunch a owl:ObjectProperty ;
+    rdfs:label "Monday lunch"@en ;
+    skos:definition "A dish planned for lunch on Monday."@en ;
+    rdfs:domain recipe:MealPlan ;
+    rdfs:range owl:Thing ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/recipe> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "recipes-after-010#1" .
 
 recipe:saturday a owl:ObjectProperty ;
     rdfs:label "Saturday"@en ;
-    skos:definition "The recipe planned for Saturday."@en ;
+    skos:definition "The first dish of the main meal planned for Saturday."@en ;
     rdfs:domain recipe:MealPlan ;
     rdfs:range owl:Thing ;
     rdfs:isDefinedBy <https://jeswr.org/ns/recipe> ;
     dcterms:created "2026-12-23"^^xsd:date ;
     dcterms:provenance "recipes#1" .
+
+recipe:saturdayAlso a owl:ObjectProperty ;
+    rdfs:label "Saturday also"@en ;
+    skos:definition "Another dish planned for Saturday’s main meal, beside the first."@en ;
+    rdfs:domain recipe:MealPlan ;
+    rdfs:range owl:Thing ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/recipe> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "recipes-after-010#1" .
+
+recipe:saturdayBreakfast a owl:ObjectProperty ;
+    rdfs:label "Saturday breakfast"@en ;
+    skos:definition "A dish planned for breakfast on Saturday."@en ;
+    rdfs:domain recipe:MealPlan ;
+    rdfs:range owl:Thing ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/recipe> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "recipes-after-010#1" .
+
+recipe:saturdayLunch a owl:ObjectProperty ;
+    rdfs:label "Saturday lunch"@en ;
+    skos:definition "A dish planned for lunch on Saturday."@en ;
+    rdfs:domain recipe:MealPlan ;
+    rdfs:range owl:Thing ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/recipe> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "recipes-after-010#1" .
 
 recipe:sunday a owl:ObjectProperty ;
     rdfs:label "Sunday"@en ;
-    skos:definition "The recipe planned for Sunday."@en ;
+    skos:definition "The first dish of the main meal planned for Sunday."@en ;
     rdfs:domain recipe:MealPlan ;
     rdfs:range owl:Thing ;
     rdfs:isDefinedBy <https://jeswr.org/ns/recipe> ;
     dcterms:created "2026-12-23"^^xsd:date ;
     dcterms:provenance "recipes#1" .
+
+recipe:sundayAlso a owl:ObjectProperty ;
+    rdfs:label "Sunday also"@en ;
+    skos:definition "Another dish planned for Sunday’s main meal, beside the first."@en ;
+    rdfs:domain recipe:MealPlan ;
+    rdfs:range owl:Thing ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/recipe> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "recipes-after-010#1" .
+
+recipe:sundayBreakfast a owl:ObjectProperty ;
+    rdfs:label "Sunday breakfast"@en ;
+    skos:definition "A dish planned for breakfast on Sunday."@en ;
+    rdfs:domain recipe:MealPlan ;
+    rdfs:range owl:Thing ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/recipe> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "recipes-after-010#1" .
+
+recipe:sundayLunch a owl:ObjectProperty ;
+    rdfs:label "Sunday lunch"@en ;
+    skos:definition "A dish planned for lunch on Sunday."@en ;
+    rdfs:domain recipe:MealPlan ;
+    rdfs:range owl:Thing ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/recipe> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "recipes-after-010#1" .
 
 recipe:thursday a owl:ObjectProperty ;
     rdfs:label "Thursday"@en ;
-    skos:definition "The recipe planned for Thursday."@en ;
+    skos:definition "The first dish of the main meal planned for Thursday."@en ;
     rdfs:domain recipe:MealPlan ;
     rdfs:range owl:Thing ;
     rdfs:isDefinedBy <https://jeswr.org/ns/recipe> ;
     dcterms:created "2026-12-23"^^xsd:date ;
     dcterms:provenance "recipes#1" .
+
+recipe:thursdayAlso a owl:ObjectProperty ;
+    rdfs:label "Thursday also"@en ;
+    skos:definition "Another dish planned for Thursday’s main meal, beside the first."@en ;
+    rdfs:domain recipe:MealPlan ;
+    rdfs:range owl:Thing ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/recipe> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "recipes-after-010#1" .
+
+recipe:thursdayBreakfast a owl:ObjectProperty ;
+    rdfs:label "Thursday breakfast"@en ;
+    skos:definition "A dish planned for breakfast on Thursday."@en ;
+    rdfs:domain recipe:MealPlan ;
+    rdfs:range owl:Thing ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/recipe> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "recipes-after-010#1" .
+
+recipe:thursdayLunch a owl:ObjectProperty ;
+    rdfs:label "Thursday lunch"@en ;
+    skos:definition "A dish planned for lunch on Thursday."@en ;
+    rdfs:domain recipe:MealPlan ;
+    rdfs:range owl:Thing ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/recipe> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "recipes-after-010#1" .
 
 recipe:tuesday a owl:ObjectProperty ;
     rdfs:label "Tuesday"@en ;
-    skos:definition "The recipe planned for Tuesday."@en ;
+    skos:definition "The first dish of the main meal planned for Tuesday."@en ;
     rdfs:domain recipe:MealPlan ;
     rdfs:range owl:Thing ;
     rdfs:isDefinedBy <https://jeswr.org/ns/recipe> ;
     dcterms:created "2026-12-23"^^xsd:date ;
     dcterms:provenance "recipes#1" .
 
+recipe:tuesdayAlso a owl:ObjectProperty ;
+    rdfs:label "Tuesday also"@en ;
+    skos:definition "Another dish planned for Tuesday’s main meal, beside the first."@en ;
+    rdfs:domain recipe:MealPlan ;
+    rdfs:range owl:Thing ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/recipe> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "recipes-after-010#1" .
+
+recipe:tuesdayBreakfast a owl:ObjectProperty ;
+    rdfs:label "Tuesday breakfast"@en ;
+    skos:definition "A dish planned for breakfast on Tuesday."@en ;
+    rdfs:domain recipe:MealPlan ;
+    rdfs:range owl:Thing ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/recipe> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "recipes-after-010#1" .
+
+recipe:tuesdayLunch a owl:ObjectProperty ;
+    rdfs:label "Tuesday lunch"@en ;
+    skos:definition "A dish planned for lunch on Tuesday."@en ;
+    rdfs:domain recipe:MealPlan ;
+    rdfs:range owl:Thing ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/recipe> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "recipes-after-010#1" .
+
 recipe:wednesday a owl:ObjectProperty ;
     rdfs:label "Wednesday"@en ;
-    skos:definition "The recipe planned for Wednesday."@en ;
+    skos:definition "The first dish of the main meal planned for Wednesday."@en ;
     rdfs:domain recipe:MealPlan ;
     rdfs:range owl:Thing ;
     rdfs:isDefinedBy <https://jeswr.org/ns/recipe> ;
     dcterms:created "2026-12-23"^^xsd:date ;
     dcterms:provenance "recipes#1" .
+
+recipe:wednesdayAlso a owl:ObjectProperty ;
+    rdfs:label "Wednesday also"@en ;
+    skos:definition "Another dish planned for Wednesday’s main meal, beside the first."@en ;
+    rdfs:domain recipe:MealPlan ;
+    rdfs:range owl:Thing ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/recipe> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "recipes-after-010#1" .
+
+recipe:wednesdayBreakfast a owl:ObjectProperty ;
+    rdfs:label "Wednesday breakfast"@en ;
+    skos:definition "A dish planned for breakfast on Wednesday."@en ;
+    rdfs:domain recipe:MealPlan ;
+    rdfs:range owl:Thing ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/recipe> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "recipes-after-010#1" .
+
+recipe:wednesdayLunch a owl:ObjectProperty ;
+    rdfs:label "Wednesday lunch"@en ;
+    skos:definition "A dish planned for lunch on Wednesday."@en ;
+    rdfs:domain recipe:MealPlan ;
+    rdfs:range owl:Thing ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/recipe> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "recipes-after-010#1" .
 
 #################################################################
 ### Datatype properties
@@ -380,6 +585,33 @@ recipe:favourite a owl:DatatypeProperty ;
     dcterms:created "2026-12-23"^^xsd:date ;
     dcterms:provenance "recipes#1" .
 
+recipe:gotItem a owl:DatatypeProperty ;
+    rdfs:label "got item"@en ;
+    skos:definition "The key of a thing on the list that has been ticked off. An app makes the keys: a scope, such as the week, then a space, then the thing."@en ;
+    rdfs:domain recipe:ShoppingList ;
+    rdfs:range xsd:string ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/recipe> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "recipes-after-010#1" .
+
+recipe:mealAmount a owl:DatatypeProperty ;
+    rdfs:label "meal amount"@en ;
+    skos:definition "How much of a planned meal to shop for: a number, a space, then the meal’s key. 1 is the recipe as written and 0 leaves the meal out."@en ;
+    rdfs:domain recipe:ShoppingList ;
+    rdfs:range xsd:string ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/recipe> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "recipes-after-010#1" .
+
+recipe:note a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:label "note"@en ;
+    skos:definition "The cook’s own notes on the recipe."@en ;
+    rdfs:domain sdo:Recipe ;
+    rdfs:range xsd:string ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/recipe> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "recipes-after-010#1" .
+
 recipe:orderedIngredient a owl:DatatypeProperty ;
     rdfs:label "ordered ingredient"@en ;
     skos:definition "An ingredient with its place in the list in front of it, so that order and repeated lines are kept."@en ;
@@ -397,6 +629,15 @@ recipe:orderedInstruction a owl:DatatypeProperty ;
     rdfs:isDefinedBy <https://jeswr.org/ns/recipe> ;
     dcterms:created "2026-12-23"^^xsd:date ;
     dcterms:provenance "recipes#1" .
+
+recipe:ownItem a owl:DatatypeProperty ;
+    rdfs:label "own item"@en ;
+    skos:definition "A thing to buy that was typed in by hand, such as “2 pints milk”."@en ;
+    rdfs:domain recipe:ShoppingList ;
+    rdfs:range xsd:string ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/recipe> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "recipes-after-010#1" .
 
 #################################################################
 ### Annotation properties

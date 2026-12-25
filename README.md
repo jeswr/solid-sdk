@@ -3,13 +3,14 @@
 The **@jeswr Solid suite workspace** — reusable TypeScript SDK packages plus the private
 applications that consume them, consolidated into one pnpm + Turborepo workspace.
 
-The workspace contains 116 packages and 22 applications. `suite.json` records the inventory.
+The workspace contains 119 packages and 24 applications. `suite.json` records the inventory.
 The original forty packages and thirteen applications were imported with full git history.
 Maintainer-directed additions include `@jeswr/synthetic-rdf`, `@jeswr/solid-seed`, and
 [`@jeswr/ldp-container`](packages/ldp-container/README.md), the shared security-critical
 LDP listing helper (sst-8xm.7). The listing helper has no mirror repository configured.
 Libraries live in `packages/`; deployables live in `apps/` and use `workspace:*` for every SDK
-dependency that exists here. Mirror publishing (`--execute`) has not run yet. The package design,
+dependency that exists here. Mirror publishing (`--execute`) first ran on
+2026-07-15, for `guarded-fetch`, `rdf-serialize` and `solid-vc`. The package design,
 inventory, and phased migration plan live in
 [`decisions/0001-monorepo-architecture.md`](decisions/0001-monorepo-architecture.md).
 

@@ -138,7 +138,7 @@ export async function listGrants(
   const container = await readRdf(grantsContainer, fetchFn);
   if (!container) return [];
   const out: GrantRecord[] = [];
-  for (const member of containerMembers(container.dataset)) {
+  for (const member of containerMembers(container.dataset, container.url)) {
     if (member.isContainer) continue;
     try {
       const grant = await readGrantRecord(member.url, fetchFn);
@@ -189,7 +189,7 @@ export async function listReceipts(
   const container = await readRdf(receiptsContainer, fetchFn);
   if (!container) return [];
   const out: ReceiptRecord[] = [];
-  for (const member of containerMembers(container.dataset)) {
+  for (const member of containerMembers(container.dataset, container.url)) {
     if (member.isContainer) continue;
     try {
       const receipt = await readReceipt(member.url, fetchFn);

@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import { createRequire } from "node:module";
 import { formatBytes } from "@jeswr/suite-ui";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -243,5 +244,178 @@ describe("the playback limit for large videos (sst-cs81 F5)", () => {
       `This video is over ${formatBytes(VIDEO_PLAYBACK_LIMIT)}`,
     );
     expect(getByRole(view.host, "button", { name: "Load it anyway" })).toBeTruthy();
+  });
+});
+
+describe("a video that plays while it loads", () => {
+  const length = 3 * 2 ** 20;
+  let pass: (message: unknown) => void = () => {};
+  const worker = {
+    controller: {},
+    addEventListener: (_type: string, listener: typeof pass) => {
+      pass = listener;
+    },
+  };
+  async function streaming() {
+    const context = await setup();
+    Object.defineProperty(navigator, "serviceWorker", { value: worker, configurable: true });
+    vi.spyOn(navigator, "vendor", "get").mockReturnValue("Google Inc.");
+    await context.fetch(photo.contentUrl, {
+      method: "PUT",
+      headers: { "content-type": "video/mp4" },
+      body: new Uint8Array(length),
+    });
+    const view = await mount(h(VideoPlayer, { photo }));
+    const player = () => view.host.querySelector("video") as HTMLVideoElement;
+    expect(player().src).toContain("/media-part/");
+    const reads = () =>
+      context.fetch.mock.calls
+        .filter(([url, init]) => String(url) === photo.contentUrl && !init?.method)
+        .map(([, init]) => new Headers(init?.headers).get("range"));
+    return { ...context, view, player, reads };
+  }
+  /** The player's question, as the worker passes it on. */
+  async function ask(node: HTMLVideoElement, start: number) {
+    const { port1, port2 } = new MessageChannel();
+    const answer = new Promise((resolve) => {
+      port1.onmessage = ({ data }) => resolve(data);
+    });
+    const data = { type: "media-part", id: node.src.split("/").at(-1), start };
+    pass({ data, ports: [port2] });
+    const given = await answer;
+    port1.close();
+    return given;
+  }
+  const fail = (node: HTMLVideoElement, code: number) => {
+    Object.defineProperty(node, "error", { value: { code }, configurable: true });
+    return act(() => node.dispatchEvent(new window.Event("error")));
+  };
+  afterEach(() => Reflect.deleteProperty(navigator, "serviceWorker"));
+
+  it("reads only the first part before it plays", async () => {
+    const { reads, player, view } = await streaming();
+    expect(reads()).toEqual(["bytes=0-1048575"]);
+    expect(await ask(player(), 0)).toMatchObject({ size: length });
+    await view.unmount();
+  });
+  it("reads the file whole when the player never got a part", async () => {
+    const { reads, player, view } = await streaming();
+    await fail(player(), 4);
+    expect(player().src).toBe("blob:video/mp4");
+    expect(reads()).toEqual(["bytes=0-1048575", null]);
+    await view.unmount();
+  });
+  it("says so when the browser got the video and can't play it, with a way to download it", async () => {
+    const { reads, player, view } = await streaming();
+    await ask(player(), 0);
+    await fail(player(), 4);
+    expect(view.host.textContent).toContain("This browser can't play this video");
+    const saved = vi.spyOn(window.HTMLAnchorElement.prototype, "click").mockReturnValue();
+    await click(getByRole(view.host, "button", { name: "Download video" }));
+    await vi.waitFor(() => expect(saved).toHaveBeenCalled());
+    expect(reads()).toEqual(["bytes=0-1048575", null]);
+    await view.unmount();
+  });
+  it("plays on when it was started before its length was known", async () => {
+    // The player used to pause as soon as the length arrived.
+    const { pause, player, view } = await streaming();
+    pause.mockClear();
+    await act(() => player().dispatchEvent(new window.Event("loadedmetadata")));
+    expect(pause).not.toHaveBeenCalled();
+    await view.unmount();
+    expect(pause).toHaveBeenCalled();
+  });
+  it("goes on where it stopped after a part couldn't be read", async () => {
+    const { fetch, player, view } = await streaming();
+    await ask(player(), 0);
+    await act(() => player().dispatchEvent(new window.Event("loadedmetadata")));
+    expect(player().currentTime).toBe(0);
+    // Someone replaced the file: its parts don't belong to what was shown so far.
+    await fetch(photo.contentUrl, {
+      method: "PUT",
+      headers: { "content-type": "video/mp4" },
+      body: new Uint8Array(length),
+    });
+    expect(await ask(player(), 2 ** 20)).toBeNull();
+    const before = player().src;
+    player().currentTime = 41;
+    await fail(player(), 2);
+    await click(getByRole(view.host, "button", { name: "Retry" }));
+    expect(player().src).not.toBe(before);
+    await act(() => player().dispatchEvent(new window.Event("loadedmetadata")));
+    expect(player().currentTime).toBe(41);
+    await view.unmount();
+  });
+  it("reads the file whole after stopping twice at the same place", async () => {
+    const { player, reads, view } = await streaming();
+    for (const last of [false, true]) {
+      await ask(player(), 0);
+      await act(() => player().dispatchEvent(new window.Event("loadedmetadata")));
+      player().currentTime = 41;
+      expect(await ask(player(), length)).toBeNull();
+      await fail(player(), 2);
+      await click(getByRole(view.host, "button", { name: "Retry" }));
+      expect(player().src.startsWith("blob:")).toBe(last);
+    }
+    expect(reads().at(-1)).toBeNull();
+    await act(() => player().dispatchEvent(new window.Event("loadedmetadata")));
+    expect(player().currentTime).toBe(41);
+    await view.unmount();
+  });
+  it("tries part by part again after an outage in which the whole file failed too", async () => {
+    const { fetch, player, view } = await streaming();
+    const plain = fetch.getMockImplementation() as typeof globalThis.fetch;
+    fetch.mockRejectedValue(new TypeError("Failed to fetch"));
+    await fail(player(), 4);
+    expect(player()).toBeNull();
+    fetch.mockImplementation(plain);
+    await click(getByRole(view.host, "button", { name: "Retry" }));
+    expect(player().src).toContain("/media-part/");
+    await view.unmount();
+  });
+  it("keeps playing part by part when it stopped at two different places", async () => {
+    const { player, view } = await streaming();
+    for (const place of [500, 100]) {
+      await act(() => player().dispatchEvent(new window.Event("loadedmetadata")));
+      player().currentTime = place;
+      await fail(player(), 2);
+      await click(getByRole(view.host, "button", { name: "Retry" }));
+      expect(player().src).toContain("/media-part/");
+    }
+    await view.unmount();
+  });
+  it("reads the file whole when the server refuses the question for a part", async () => {
+    const context = await setup();
+    Object.defineProperty(navigator, "serviceWorker", { value: worker, configurable: true });
+    vi.spyOn(navigator, "vendor", "get").mockReturnValue("Google Inc.");
+    const plain = context.fetch.getMockImplementation() as typeof fetch;
+    context.fetch.mockImplementation(async (input, init) => {
+      if (new Headers(init?.headers).has("range")) throw new TypeError("Failed to fetch");
+      return plain(input, init);
+    });
+    const view = await mount(h(VideoPlayer, { photo }));
+    expect(view.host.querySelector("video")?.src).toBe("blob:video/mp4");
+    await view.unmount();
+  });
+  it("says that it is loading until its length is known", async () => {
+    const { player, view } = await streaming();
+    expect(view.host.querySelector("[role=status]")?.textContent).toBe("Loading Lake clip…");
+    await act(() => player().dispatchEvent(new window.Event("loadedmetadata")));
+    expect(view.host.querySelector("[role=status]")).toBeNull();
+    await view.unmount();
+  });
+  it("gives a slow connection longer before it offers to try again", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const { view, player } = await streaming();
+      await act(() => vi.advanceTimersByTimeAsync(44_000));
+      expect(player()).not.toBeNull();
+      await act(() => vi.advanceTimersByTimeAsync(2000));
+      expect(player()).toBeNull();
+      expect(getByRole(view.host, "button", { name: "Retry" })).toBeTruthy();
+      await view.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -23,14 +23,19 @@ at the first resulting destination position. Other labels keep their order and d
 Identical names and missing sources are no-ops. Results have a new array; unchanged notes
 retain their identity. All inputs are validated before any transformation.
 
-`rankNotes(notes, query)` requires title, projected plain-text body, labels and safe integer
-`updatedAt` epoch milliseconds. It returns `{ note, match, score }` hits:
+`rankNotes(notes, query, close?)` requires title, projected plain-text body, labels and safe
+integer `updatedAt` epoch milliseconds. It returns `{ note, match, score }` hits:
 
 | Match | Score | Rule |
 | --- | --- | --- |
-| `phrase` | 3 | Contiguous complete query words in one field |
-| `prefix` | 2 | Contiguous query words with only the final word matched as a prefix |
-| `token` | 1 | All query words occur exactly, in any order across fields |
+| `phrase` | 5 | Contiguous complete query words in one field |
+| `prefix` | 4 | Contiguous query words with only the final word matched as a prefix |
+| `token` | 3 | Every query word starts a word of the note, in any order across fields |
+| `part` | 2 | As `token`, where query words of three letters or more may be inside a word |
+| `close` | 1 | Only with `close`: as `token`, or one slip away for words of five letters or more |
+
+The search page asks for `close` only when nothing else is found, and says so. The words of each
+text are kept, so typing in the search box does not take every note apart again.
 
 Title, body and each individual label are separate, equally weighted fields. Relevance
 precedes recency descending; complete ties preserve input order. Repetition does not boost

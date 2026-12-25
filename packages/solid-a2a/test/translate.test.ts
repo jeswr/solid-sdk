@@ -157,6 +157,64 @@ describe("deterministic intent mapping", () => {
     expect(r.intent?.modes).toEqual(["Read"]);
   });
 
+  it.each([
+    "Do not share https://a.example/x with https://b.example/#me, not even read access",
+    "Never delete https://a.example/x",
+    "Revoke read access to https://a.example/x from https://b.example/#me",
+    "Don't grant https://b.example/#me write access to https://a.example/x",
+    "Don\u2019t share https://a.example/x with https://b.example/#me",
+    "dont share https://a.example/x with https://b.example/#me",
+    "Stop sharing: do NOT share https://a.example/x with https://b.example/#me",
+    "You cannot read https://a.example/x",
+    "Nobody may write https://a.example/x",
+    "Share https://a.example/x with https://b.example/#me without write access",
+    "Share https://a.example/x with everyone except https://b.example/#me",
+    "Deny read access to https://a.example/x",
+    "Prevent them; read of https://a.example/x is forbidden",
+    "Withdraw the grant on https://a.example/x",
+    "Cancel: grant https://b.example/#me read access to https://a.example/x",
+    "Remove https://b.example/#me's read access to https://a.example/x",
+    "Take away write permission on https://a.example/x",
+    "Share https://a.example/x instead of deleting it",
+    "Unsubscribe; watch https://a.example/x no longer",
+  ])("leaves negated or revoking text unresolved: %s", async (nl) => {
+    // The verb inside such a sentence used to be read as the request itself.
+    expect(classifyDeterministic(nl)).toBeUndefined();
+    expect(await parseIntent(nl)).toMatchObject({ resolved: false, quads: [] });
+  });
+
+  it("hands negated text to the injected translator", async () => {
+    const translate = vi.fn(async () => null);
+    await parseIntent("Never delete https://a.example/x", { translate });
+    expect(translate).toHaveBeenCalledOnce();
+  });
+
+  it("does not take a word inside an IRI, a parameter or a longer word for a negation", async () => {
+    for (const nl of [
+      "read https://a.example/do-not-share/never",
+      'append to https://a.example/log title="Do not disturb" reply=no',
+      "read the notes, notice and blocker report at https://a.example/x",
+      "delete https://a.example/x",
+      "remove https://a.example/access",
+    ]) {
+      expect((await parseIntent(nl)).resolved, nl).toBe(true);
+    }
+  });
+
+  it.each([
+    "Grant https://b.example/#me write access to https://a.example/x",
+    "grant https://b.example/#me access to https://a.example/x, write only.",
+    "Give https://b.example/#me write access to https://a.example/x",
+    "Authorize https://b.example/#me to have write access to https://a.example/x.",
+  ])("reads the recipient first in %s", async (nl) => {
+    expect((await parseIntent(nl)).intent).toMatchObject({
+      action: "grant",
+      target: "https://a.example/x",
+      recipient: "https://b.example/#me",
+      modes: ["Write"],
+    });
+  });
+
   it("classifyDeterministic returns undefined for unmatched input", () => {
     expect(classifyDeterministic("the meaning of life")).toBeUndefined();
     expect(classifyDeterministic("   ")).toBeUndefined();
@@ -168,7 +226,7 @@ describe("deterministic intent mapping", () => {
     expect(r.resolved).toBe(false);
     expect(r.intent).toBeUndefined();
     expect(r.quads).toEqual([]);
-    expect(r.reason).toContain("no deterministic verb matched");
+    expect(r.reason).toContain("no plain request with a known verb was found");
   });
 
   it("throws only for a non-string nl (a programming error)", async () => {

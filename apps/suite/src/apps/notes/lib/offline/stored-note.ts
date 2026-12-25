@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 import { z } from "zod";
+import { noteRepeats } from "../reminders/repeat";
 
 /** The editable part of a note kept on the device (drafts and queued captures). */
 export const noteDraftSchema = z.object({
@@ -20,6 +21,7 @@ export const storedNoteSchema = noteDraftSchema.extend({
   trashedAt: optionalText,
   reminder: optionalText,
   reminderId: optionalText,
+  repeat: z.enum(noteRepeats).optional().catch(undefined),
   instanceId: optionalText,
   format: z.string(),
   created: optionalText,

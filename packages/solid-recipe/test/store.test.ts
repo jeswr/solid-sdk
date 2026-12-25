@@ -7,7 +7,13 @@ import { StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { describe, expect, it, vi } from "vitest";
 import { recipeSubject } from "../src/model.js";
-import { openRecipeStore, recipeStore } from "../src/store.js";
+import {
+  MAX_BOX_DOCUMENTS,
+  MAX_LISTED_DOCUMENTS,
+  openRecipeStore,
+  RecipeBoxFullError,
+  recipeStore,
+} from "../src/store.js";
 
 const wiring = vi.hoisted(() => ({ client: vi.fn(), index: vi.fn(), register: vi.fn() }));
 vi.mock("@jeswr/storage-client", async (original) => ({
@@ -140,7 +146,7 @@ it("rejects a listing above the bound without returning partial results", async 
   const { store, storage, container } = await setup();
   const empty = await storage.create(container, "", { contentType: "text/turtle" });
   vi.spyOn(storage, "listAll").mockImplementation(async function* () {
-    for (let index = 0; index < 2001; index++)
+    for (let index = 0; index <= MAX_LISTED_DOCUMENTS; index++)
       yield {
         url: empty.url,
         kind: "resource",
@@ -151,6 +157,87 @@ it("rejects a listing above the bound without returning partial results", async 
       };
   });
   await expect(store.list()).rejects.toThrow("too large");
+});
+
+// The box with one document more didn't open again, so nothing could be deleted from it either.
+describe("a full box", () => {
+  const entry = (url: string) => ({
+    url,
+    kind: "resource" as const,
+    contentType: "text/turtle",
+    size: 0,
+    modified: null,
+    types: [],
+  });
+  /** A box with one recipe, and as many other files as leave room for `room` more. */
+  async function nearlyFull(room: number) {
+    const { store, storage, container } = await setup();
+    const first = await store.create(recipe);
+    const listAll = vi.spyOn(storage, "listAll").mockImplementation(async function* () {
+      yield entry(first.url);
+      for (let index = 1; index < MAX_BOX_DOCUMENTS - room; index++)
+        yield entry(`${container}photo-${index}.jpg.acl`);
+    });
+    return { store, storage, first, listAll };
+  }
+  const named = (name: string) => ({ ...recipe, name });
+  it("takes no more, until one is deleted", async () => {
+    const { store, storage, first } = await nearlyFull(0);
+    await store.list();
+    const create = vi.spyOn(storage, "create");
+    await expect(store.create(named("Soup"))).rejects.toThrow(RecipeBoxFullError);
+    await expect(store.savePlan({ name: "2026-W40" })).rejects.toThrow("it holds 2,000");
+    expect(create).not.toHaveBeenCalled();
+    await store.remove(first);
+    expect((await store.create(named("Soup"))).data.name).toBe("Soup");
+    await expect(store.create(named("Jam"))).rejects.toThrow(RecipeBoxFullError);
+  });
+  it("counts recipes that are being added at the same time, as an import does", async () => {
+    const { store } = await nearlyFull(3);
+    await store.list();
+    const added = await Promise.allSettled(
+      Array.from({ length: 8 }, (_, index) => store.create(named(`Soup ${index}`))),
+    );
+    expect(added.filter(({ status }) => status === "fulfilled")).toHaveLength(3);
+  });
+  // One that the extension or another device added, or whose answer was lost, locked the box.
+  it("still opens with more than that in it, so that some can be deleted", async () => {
+    const { store, first } = await nearlyFull(-3);
+    expect((await store.list()).recipes).toHaveLength(1);
+    await expect(store.create(named("Soup"))).rejects.toThrow(RecipeBoxFullError);
+    await store.remove(first);
+  });
+  it("gives a place back when the pod refuses a recipe", async () => {
+    const { store, storage } = await nearlyFull(1);
+    await store.list();
+    vi.spyOn(storage, "create").mockRejectedValueOnce(new Error("offline"));
+    await expect(store.create(named("Soup"))).rejects.toThrow("offline");
+    vi.spyOn(storage, "write").mockRejectedValueOnce(new Error("offline"));
+    await expect(store.create(named("Soup"))).rejects.toThrow("offline");
+    expect((await store.create(named("Soup"))).data.name).toBe("Soup");
+  });
+  it("counts what was added while it was being listed", async () => {
+    const { store, first, listAll, storage } = await nearlyFull(1);
+    const list = listAll.getMockImplementation() as typeof storage.listAll;
+    listAll.mockImplementationOnce(async function* (...args) {
+      yield* list(...args);
+      await store.create(named("Soup"));
+    });
+    await store.list();
+    await expect(store.create(named("Jam"))).rejects.toThrow(RecipeBoxFullError);
+    await store.remove(first);
+    expect((await store.create(named("Jam"))).data.name).toBe("Jam");
+  });
+  it("counts a week's plan once, however often it is tried", async () => {
+    const { store, storage } = await nearlyFull(2);
+    await store.list();
+    for (let time = 0; time < 3; time++) {
+      vi.spyOn(storage, "write").mockRejectedValueOnce(new Error("offline"));
+      await expect(store.savePlan({ name: "2026-W40" })).rejects.toThrow("offline");
+    }
+    expect((await store.create(named("Soup"))).data.name).toBe("Soup");
+    expect((await store.savePlan({ name: "2026-W40" })).data.name).toBe("2026-W40");
+  });
 });
 
 it.each([
@@ -209,6 +296,45 @@ it("refuses personal writes when the collection or allocated resource is public"
   } finally {
     vi.mocked(checkOwnerOnly).mockResolvedValue({ private: true });
   }
+});
+
+it("leaves no empty file behind when a new recipe can't be written", async () => {
+  const { store, storage, container } = await setup();
+  const write = vi.spyOn(storage, "write");
+  write.mockRejectedValueOnce(new Error("busy"));
+  await expect(store.create(recipe)).rejects.toThrow("busy");
+  expect((await storage.list(container)).items).toEqual([]);
+  // Trying again starts with a new file.
+  const saved = await store.create(recipe);
+  expect((await store.list()).recipes.map(({ url }) => url)).toEqual([saved.url]);
+});
+it("starts again after the file of an earlier try was taken away without an answer", async () => {
+  // Every later try asked for that file, so the recipe could never be saved or put back.
+  const { store, storage, container } = await setup();
+  vi.spyOn(storage, "write").mockRejectedValueOnce(new Error("busy"));
+  const remove = storage.delete.bind(storage);
+  vi.spyOn(storage, "delete").mockImplementationOnce(async (...args) => {
+    await remove(...args);
+    throw new StorageError("network", { method: "DELETE", url: args[0] });
+  });
+  await expect(store.create(recipe, "soup.ttl")).rejects.toThrow("busy");
+  expect((await storage.list(container)).items).toEqual([]);
+  const saved = await store.create(recipe, "soup.ttl");
+  expect((await store.list()).recipes.map(({ url }) => url)).toEqual([saved.url]);
+});
+// Many servers send no version with a save. An edited recipe then couldn't be changed again.
+it("changes and deletes a recipe again after a save whose response has no version", async () => {
+  const { store, storage } = await setup();
+  const write = storage.write.bind(storage);
+  vi.spyOn(storage, "write").mockImplementation(async (...args) => ({
+    ...(await write(...args)),
+    etagSource: "follow-up",
+  }));
+  const saved = await store.create(recipe);
+  const once = await store.update(saved, { ...recipe, rating: 4 });
+  const twice = await store.update(once, { ...recipe, rating: 5 });
+  await store.remove(twice);
+  expect((await store.list()).recipes).toEqual([]);
 });
 
 it("keeps an acknowledged create after the write even when no usable ETag or GET is available", async () => {
@@ -379,6 +505,24 @@ describe("opening an existing recipe box", () => {
     });
     await openRecipeStore(input);
     expect(wiring.register).toHaveBeenCalledTimes(2);
+  });
+
+  it("names the index in the public profile, and writes nothing to an index others can read", async () => {
+    const storage = pod();
+    const writeRdf = vi.spyOn(storage, "writeRdf").mockResolvedValue({} as never);
+    await openRecipeStore(input);
+    const guarded = wiring.index.mock.calls.at(-1)?.[0].storage;
+    vi.mocked(checkOwnerOnly).mockResolvedValue({ private: false, reasons: [] });
+    try {
+      await guarded.writeRdf("https://pod.example/profile", undefined, {});
+      expect(writeRdf).toHaveBeenCalledOnce();
+      await expect(
+        guarded.writeRdf("https://pod.example/settings/index.ttl", undefined, {}),
+      ).rejects.toMatchObject({ name: "RecipePrivacyError" });
+      expect(writeRdf).toHaveBeenCalledOnce();
+    } finally {
+      vi.mocked(checkOwnerOnly).mockResolvedValue({ private: true });
+    }
   });
 
   it("can return before registration finishes, and reports its failure later", async () => {

@@ -23,6 +23,7 @@ vi.mock("next/navigation", () => ({
 const { ChatProvider, LIST_POLL_MS, ROOM_POLL_MS, useChat } = await import(
   "../src/apps/chat/state/chat-context"
 );
+const { QUICK_LOOK_MS } = await import("../src/apps/chat/state/live");
 const { RemoteRooms, REMOTE_REFRESH_MS, roomGrantsFor } = await import(
   "../src/apps/chat/state/remote-rooms"
 );
@@ -297,23 +298,27 @@ it("finds what others write while the room is on screen, on a server that does n
   await pass(ROOM_POLL_MS);
   expect(host.textContent).toContain("The key is under the pot");
   await new ChatClient(fetch, ALICE, BOB_ID, fetch, "Bob", false).send(room.url, "Found it");
-  await pass(ROOM_POLL_MS);
+  // Within one quick look, not the ten seconds everyone in it is looked at.
+  await pass(QUICK_LOOK_MS);
   await pass(100);
   expect(host.textContent).toContain("Found it");
-  // Nothing new: only the light look, not another read of everything.
+  // Once the rest of Chat has caught up, nothing new means only the light look.
+  await pass(ROOM_POLL_MS);
   log.length = 0;
   await pass(ROOM_POLL_MS);
+  expect(log.length).toBeGreaterThan(0);
   expect(log.filter((url) => url.endsWith("rooms.ttl"))).toEqual([]);
   // A pod that fails is asked less often; a hidden page asks nothing.
-  const messages = vi
-    .spyOn(ChatClient.prototype, "messages")
+  const looks = vi
+    .spyOn(ChatClient.prototype, "news")
     .mockRejectedValue(new TypeError("Failed to fetch"));
   await pass(ROOM_POLL_MS * 3);
-  const tried = messages.mock.calls.filter(([, options]) => options?.days === 1).length;
-  expect(tried).toBe(2);
+  expect(looks).toHaveBeenCalledTimes(2);
   visibility = "hidden";
-  messages.mockClear();
+  looks.mockClear();
+  const messages = vi.spyOn(ChatClient.prototype, "messages");
   await pass(LIST_POLL_MS * 3);
+  expect(looks).not.toHaveBeenCalled();
   expect(messages).not.toHaveBeenCalled();
 });
 

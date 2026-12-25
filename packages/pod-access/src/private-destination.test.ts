@@ -1107,6 +1107,15 @@ describe("owner-only destination checks: clean-up on refusal and detected dialec
         expect(await checks.verifyPrivateDestination(acpTarget)).toBe(expected);
         expect(await checks.confirmPrivateWrite(acpTarget, { etag: '"v1"' })).toBe(expected);
       }
+      const asked = createOwnerOnlyDestinationChecks({
+        podRoot: root,
+        ownerWebId,
+        openStorage: () => storage,
+        acpDialect: "detect",
+        publicFetch,
+        signedInAbove: async (above) => (above === root ? "open" : "closed"),
+      });
+      expect(await asked.verifyPrivateDestination(acpTarget)).toBe(dialect !== "css");
       // Only CSS applies the rules of the folders above the pod.
       if (dialect === "css") expect(publicFetch).toHaveBeenCalled();
       else expect(publicFetch).not.toHaveBeenCalled();

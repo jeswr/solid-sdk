@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { createRequire } from "node:module";
 import { act, useState } from "react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { deferred, h } from "./drive-ui-dom";
 
 const requireUi = createRequire(
@@ -96,6 +96,41 @@ it.each([
   ["/notifications", "notifications"],
 ])("derives scope for %s", (path, scope) => {
   expect(undoScope(path)).toBe(scope);
+});
+it("corrects the message of a change that ended differently, and takes back one that failed", async () => {
+  render(tree());
+  const undo = vi.fn(async () => {});
+  const partly = actions.push({ label: "Deleted 3 photos", undo });
+  const shown = state.notify.mock.results[0]?.value;
+  actions.amend(partly, "Deleted 2 of 3 photos");
+  expect(state.notify).toHaveBeenLastCalledWith(
+    "Deleted 2 of 3 photos",
+    expect.objectContaining({ id: shown, action: expect.objectContaining({ label: "Undo" }) }),
+  );
+  const failed = actions.push({ label: "Deleted a photo", undo });
+  const last = state.notify.mock.results.at(-1)?.value;
+  actions.amend(failed, undefined);
+  expect(state.notify.dismiss).toHaveBeenCalledExactlyOnceWith(last);
+  await act(async () => {
+    await actions.undo();
+  });
+  expect(undo).toHaveBeenCalledOnce();
+  expect(state.notify.success).toHaveBeenCalledWith(
+    "Undone: Deleted 2 of 3 photos",
+    expect.any(Object),
+  );
+  // Undone already, so there is nothing left to correct.
+  const calls = state.notify.mock.calls.length;
+  actions.amend(partly, "Late");
+  expect(state.notify).toHaveBeenCalledTimes(calls);
+});
+it("leaves a message that has gone by itself", () => {
+  render(tree());
+  const id = actions.push({ label: "Deleted 3 photos", undo: async () => {} });
+  state.notify.mock.calls[0]?.[1].onAutoClose();
+  actions.amend(id, "Deleted 2 of 3 photos");
+  expect(state.notify).toHaveBeenCalledOnce();
+  expect(actions.canUndo()).toBe(true);
 });
 it("scopes actions by route, targets toast IDs, and registers settings commands", async () => {
   const view = render(tree());
@@ -395,4 +430,67 @@ it("B1: UndoShortcuts renders nothing without an UndoProvider", () => {
   expect(() =>
     render(h(ShortcutsProvider, { platform: "Linux", children: h(UndoShortcuts) })),
   ).not.toThrow();
+});
+
+describe("messages that offer Undo without filing it", () => {
+  const message = (label: string, index: number, onUndo: () => void, attributes = "") => {
+    const item = document.createElement("li");
+    item.innerHTML = `<div data-title>${label}</div><button data-button>Undo</button>`;
+    item.dataset.sonnerToast = "";
+    item.dataset.index = String(index);
+    if (attributes) item.setAttribute(attributes, "true");
+    item.querySelector("button")?.addEventListener("click", onUndo);
+    document.body.append(item);
+    return item;
+  };
+  afterEach(() => {
+    for (const item of document.querySelectorAll("[data-sonner-toast]")) item.remove();
+  });
+  it("Ctrl+Z presses the newest one and says so", async () => {
+    render(tree());
+    const [older, newest, leaving] = [vi.fn(), vi.fn(), vi.fn()];
+    message("Deleted 'a'", 2, older);
+    message("Deleted 'b'", 1, newest);
+    message("Deleted 'c'", 0, leaving, "data-removed");
+    const event = await keyboard(document.body, { key: "z", ctrlKey: true });
+    expect(event.defaultPrevented).toBe(true);
+    expect(newest).toHaveBeenCalledOnce();
+    expect(older).not.toHaveBeenCalled();
+    expect(leaving).not.toHaveBeenCalled();
+    expect(state.notify).toHaveBeenCalledWith("Undoing: Deleted 'b'", { duration: 3_000 });
+  });
+  it("passes over a message that is older than the last change here, or only for its button", async () => {
+    render(tree());
+    const [older, access] = [vi.fn(), vi.fn()];
+    message("Couldn't change access", 0, access).classList.add("suite-undo-button-only");
+    await keyboard(document.body, { key: "z", ctrlKey: true });
+    expect(access).not.toHaveBeenCalled();
+    const item = message("Deleted 'a'", 1, older);
+    const undone = vi.fn();
+    act(() => {
+      actions.push({ label: "Moved", undo: undone, redo: vi.fn() });
+    });
+    expect(item.dataset.undoOlder).toBe("");
+    await keyboard(document.body, { key: "z", ctrlKey: true });
+    expect(undone).toHaveBeenCalledOnce();
+    expect(older).not.toHaveBeenCalled();
+    // With that undone, the message is the last change left.
+    await keyboard(document.body, { key: "z", ctrlKey: true });
+    expect(older).toHaveBeenCalledOnce();
+  });
+  it("leaves the key to a text field", async () => {
+    render(tree());
+    const undo = vi.fn();
+    message("Deleted 'a'", 0, undo);
+    await keyboard(screen.getByLabelText("draft"), { key: "z", ctrlKey: true });
+    expect(undo).not.toHaveBeenCalled();
+  });
+  it("lets the shell's own history speak for itself", async () => {
+    render(tree());
+    const undo = vi.fn();
+    message("Archived", 0, undo).classList.add("suite-undo-history");
+    await keyboard(document.body, { key: "z", ctrlKey: true });
+    expect(undo).toHaveBeenCalledOnce();
+    expect(state.notify).not.toHaveBeenCalled();
+  });
 });

@@ -26,10 +26,20 @@ them. Regenerate this table from the document with `envMatrix(doc)` from
 
 __CSD_ENV_MATRIX__
 
-- **`__CSD_ENV_PREFIX___TRUST_FORWARDED_HEADERS=1` is REQUIRED on every app with
-  an authenticated pod route** deployed behind a TLS-terminating proxy (Vercel):
-  the DPoP proof binds the PUBLIC request URL, so without the forwarded host the
-  guard reconstructs the internal URL and every authenticated call fails closed.
+- **`__CSD_ENV_PREFIX___PUBLIC_ORIGIN`** goes on every app with an authenticated
+  pod route. Set it to the walkthrough's public address (the shell's domain, no
+  path). A caller's DPoP proof is made for the PUBLIC request URL, and this is
+  the only host the guard then accepts, whatever the request headers say.
+  - **Hosting the apps yourself: it is REQUIRED.** A Next.js server behind a
+    proxy sees itself as `localhost`, so without it every authenticated call
+    answers 401.
+  - **On Vercel**, set it for production. Leave it unset for preview deployments,
+    whose address changes: Vercel sets the forwarded host itself, and the guard
+    uses it automatically (`VERCEL=1`). `vercel env pull` copies `VERCEL=1` into
+    local env files; add `__CSD_ENV_PREFIX___TRUST_FORWARDED_HEADERS=0` there.
+  - Do not turn on `*_TRUST_FORWARDED_HEADERS` in place of the public origin: it
+    is right only behind a proxy that replaces any `X-Forwarded-Host` a client
+    sends, and many pass it on or add to it.
 - The pod-guard allowlists (`*_TRUSTED_OIDC_ISSUERS`, `*_POD_ALLOWED_ORIGINS`)
   fail closed: unset ⇒ the rail answers 503, never an open door.
 

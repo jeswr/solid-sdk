@@ -5,7 +5,7 @@ import { createTypeIndex } from "@jeswr/pod-type-index";
 import { newDeck } from "@jeswr/solid-slides";
 import { createPodClient } from "@jeswr/storage-client";
 import { toast } from "@jeswr/suite-ui";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ContactsController } from "../src/apps/contacts/state/controller";
 import { createDocsStore } from "../src/apps/docs/lib/model/store";
 import { MailClient, mailErrorMessage } from "../src/apps/mail/lib/client";
@@ -18,6 +18,7 @@ import { sealPending } from "../src/lib/private-container";
 import { PrivateContainerError } from "../src/lib/private-container-error";
 import { privateSettingsFetch } from "../src/lib/private-settings";
 import type { PodSession } from "../src/lib/session/types";
+import { pod as acpPod, alice, bob, giving, rootAcr, storage } from "./chat-acp-pod";
 import { aclBody, OWNER, ROOT, wacPod } from "./drive-wac-pod";
 
 vi.setConfig({ testTimeout: 60_000 });
@@ -596,4 +597,76 @@ it("notes a change to one document's own access without touching its folder's an
   expect(lastAccessChange(`${folder}prefs.ttl`)).toBeGreaterThan(before);
   expect(lastAccessChange(folder)).toBe(before);
   expect(lastAccessChange(`${folder}other.ttl`)).toBe(before);
+});
+
+describe("the Chat folder of an ACP pod, whose rules reach everything in it", () => {
+  /** The pod with the headers that say what it is, as Community Solid Server sends them. */
+  const session = (p: ReturnType<typeof acpPod>) => {
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      if (String(input).endsWith("/.well-known/solid"))
+        return new Response(`<${storage}> a <http://www.w3.org/ns/pim/space#Storage>.`, {
+          headers: { "content-type": "text/turtle" },
+        });
+      const response = await p.fetch(input, init);
+      const headers = new Headers(response.headers);
+      headers.set("wac-allow", 'user="read write append control"');
+      headers.append(
+        "link",
+        `<${storage}.well-known/solid>; rel="http://www.w3.org/ns/solid/terms#storageDescription"`,
+      );
+      if (String(input) === storage)
+        headers.append("link", '<http://www.w3.org/ns/pim/space#Storage>; rel="type"');
+      return new Response(response.body, { status: response.status, headers });
+    };
+    return { mode: "solid", webId: alice, storageUrl: storage, fetch } as unknown as PodSession;
+  };
+  /** Shares the folder and what is in it, as Permissions does. */
+  const share = (p: ReturnType<typeof acpPod>, folder: string, agent: string) =>
+    p.add(
+      folder,
+      giving(folder, agent) +
+        giving(folder, agent, "accessControl").replaceAll(".acr#", ".acr#own-"),
+    );
+  // The check asks as a stranger too, who is told nothing here.
+  beforeEach(() => {
+    vi.stubGlobal("fetch", async () => new Response(null, { status: 401 }));
+  });
+  afterEach(() => vi.unstubAllGlobals());
+  it("says that the conversations are open too, and asks again after an answer about the list", async () => {
+    const folder = `${storage}chat/`;
+    // On a WAC pod it is about the list of rooms alone.
+    const wac = await publicPod();
+    await wac.folder("chat/");
+    await appFolder(wac.session, "chat").inspect();
+    expect(warning.mock.calls[0]?.[0]).toBe(
+      "Anyone on the web can read your Chat folder, including the list of rooms you're in.",
+    );
+    warning.mockClear();
+    const p = acpPod(rootAcr());
+    p.files.set(folder, { body: "", etag: '"chat"' });
+    await share(p, folder, "http://www.w3.org/ns/solid/acp#PublicAgent");
+    await appFolder(session(p), "chat").inspect();
+    expect(warning.mock.calls[0]?.[0]).toBe(
+      "Anyone on the web can read your Chat folder, including the conversations in it.",
+    );
+    press(warning.mock.calls[0]?.[1]?.cancel);
+    warning.mockClear();
+    const again = () => appFolder(session(p), "chat");
+    await again().inspect();
+    expect(warning).not.toHaveBeenCalled();
+    // An answer given about the list of rooms alone is not one about the conversations.
+    for (const key of Object.keys(localStorage))
+      localStorage.setItem(key, (localStorage.getItem(key) as string).replaceAll(" inside", ""));
+    await again().inspect();
+    expect(warning).toHaveBeenCalledOnce();
+  });
+  it("makes a folder the owner's alone when Chat has asked", async () => {
+    const p = acpPod(rootAcr());
+    const folder = `${storage}chat/`;
+    p.files.set(folder, { body: "", etag: '"chat"' });
+    await share(p, folder, bob);
+    expect(Object.keys(await p.access(folder))).toContain(bob);
+    await appFolder(session(p), "chat").seal([folder]);
+    expect(Object.keys(await p.access(folder))).toEqual([alice]);
+  });
 });

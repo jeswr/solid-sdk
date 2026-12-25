@@ -1,0 +1,38 @@
+{
+  "fields": {
+    "https://schema.org/SpreadsheetDigitalDocument": {
+      "http://purl.org/dc/terms/title": "title",
+      "http://purl.org/dc/terms/created": "created",
+      "http://purl.org/dc/terms/modified": "modified",
+      "http://purl.org/dc/terms/creator": "creator",
+      "https://schema.org/encoding": "encoding",
+      "https://schema.org/hasPart": "hasPart"
+    },
+    "https://schema.org/DataDownload": {
+      "https://schema.org/name": "name",
+      "https://schema.org/encodingFormat": "encodingFormat",
+      "https://schema.org/position": "position",
+      "https://schema.org/contentUrl": "contentUrl",
+      "https://schema.org/subjectOf": "subjectOf"
+    },
+    "https://schema.org/Dataset": {
+      "https://schema.org/name": "name",
+      "https://schema.org/distribution": "distribution",
+      "https://schema.org/variableMeasured": "variableMeasured"
+    },
+    "https://schema.org/PropertyValue": {
+      "https://schema.org/name": "name",
+      "https://schema.org/position": "position",
+      "https://schema.org/additionalType": "additionalType",
+      "https://schema.org/encodingFormat": "encodingFormat"
+    }
+  },
+  "release": {
+    "ontology": "https://jeswr.org/ns/profiles/sheets",
+    "version": "1.0.0",
+    "sha256": {
+      "ontology.ttl": "0911ee9e6e8db4f759c850fec332521341600e37a500c6b212ff0b706ce4296d",
+      "ontology.shacl.ttl": "711fad88f53ecdc7c07e2750df5e38d7b033f1599d6839f8eae2b9ad82f72f4b"
+    }
+  }
+}

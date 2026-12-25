@@ -247,6 +247,8 @@ and can never over-grant):
    a prohibition; an agent whose direct access is genuinely permitted by a
    perm-conflict policy can still exercise it directly (single-policy
    evaluation retains the policy's declared conflict semantics).
+   A prohibition that would otherwise apply but tests a value the request does
+   not supply in a comparable form fails the chain in the same way.
 3. **Duties accumulate:** the duties imposed by every matched ancestor grant,
    by each authorising `grantUse` edge (e.g. *inform the owner when
    delegating*; the structurally-enforced `nextPolicy` duties excepted), plus

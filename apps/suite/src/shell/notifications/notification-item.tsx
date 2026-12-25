@@ -207,6 +207,7 @@ export function NotificationItem({
         ) : item.kind === "sync-conflict" ? (
           <Button
             variant="outline"
+            className={styles.whole}
             onClick={() => {
               markRead();
               onOpenSync?.();
@@ -217,7 +218,7 @@ export function NotificationItem({
           </Button>
         ) : href ? (
           <ShellLink
-            className={styles.open}
+            className={`${styles.open} ${styles.whole}`}
             href={href}
             onClick={() => {
               markRead();

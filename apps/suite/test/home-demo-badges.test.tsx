@@ -4,7 +4,7 @@ import { MusicRecording, PodThing } from "@jeswr/pod-connectors/core/vocab";
 import { DataFactory, Store, Writer } from "n3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DomainItem } from "../src/apps/home/lib/model/discovery";
-import * as permissions from "../src/apps/home/lib/permissions";
+import * as permissions from "../src/apps/home/lib/permissions/client";
 import type { HomeSession } from "../src/apps/home/state/use-domain-items";
 import { useProvenance } from "../src/apps/home/state/use-provenance";
 import { createDemoPod } from "../src/lib/demo-pod/pod";

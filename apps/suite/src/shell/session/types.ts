@@ -3,7 +3,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.6
-import type { FetchForOptions } from "@jeswr/pod-auth";
+import type { FetchForOptions, GrantResourceOptions } from "@jeswr/pod-auth";
 import { en } from "@jeswr/suite-i18n";
 export interface SuiteAccount {
   id: string;
@@ -96,9 +96,14 @@ export interface SessionBackend {
   fetchFor(account: SuiteAccount, options?: FetchForOptions): typeof fetch;
   /**
    * Let this account open one resource or container on another person's storage, for this
-   * session only. Call only from the click on a consent screen that names the address.
+   * session only. Call only from the click on a consent screen that names the address, or with
+   * `agreedBefore` for an exact address in this account's kept agreements.
    */
-  grantResource?(account: SuiteAccount, url: string): Promise<SessionResourceGrant>;
+  grantResource?(
+    account: SuiteAccount,
+    url: string,
+    options?: GrantResourceOptions,
+  ): Promise<SessionResourceGrant>;
   /**
    * Release the session of a sign-in whose result the provider discarded. Never called for an
    * account the provider still maps to this backend.

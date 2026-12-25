@@ -304,7 +304,8 @@ let lastAuthUrl: URL | undefined;
 const authFlow = {
   getCode: async (url: URL) => {
     lastAuthUrl = url;
-    return "https://app.example/callback?code=authcode&state=state";
+    // The provider names itself in its answer (RFC 9207).
+    return `https://app.example/callback?code=authcode&state=state&iss=${encodeURIComponent(`${url.origin}/`)}`;
   },
 };
 
@@ -579,7 +580,7 @@ describe("createSolidAuth — dynamic registration metadata (Medium fix)", () =>
           url.searchParams.get("prompt") === "none"
             ? "https://bob.pod.example/profile/card#me"
             : "https://alice.pod.example/profile/card#me";
-        return "https://app.example/callback?code=authcode&state=state";
+        return "https://app.example/callback?code=authcode&state=state&iss=https%3A%2F%2Fidp.example%2F";
       },
     };
     const controller = createSolidAuth({
@@ -608,7 +609,7 @@ describe("createSolidAuth — dynamic registration metadata (Medium fix)", () =>
         if (url.searchParams.get("prompt") === "none") {
           // Silent leg → a DIFFERENT WebID (Bob), triggering the interactive mismatch retry.
           webIdClaim = "https://bob.pod.example/profile/card#me";
-          return "https://app.example/callback?code=authcode&state=state";
+          return "https://app.example/callback?code=authcode&state=state&iss=https%3A%2F%2Fidp.example%2F";
         }
         // Interactive leg → returns a callback carrying an interaction-required error, so
         // validateAuthResponse throws an AuthorizationResponseError (needsInteraction).
@@ -636,7 +637,7 @@ describe("createSolidAuth — dynamic registration metadata (Medium fix)", () =>
         if (url.searchParams.get("prompt") === "none") {
           return "https://app.example/callback?error=account_selection_required&state=state";
         }
-        return "https://app.example/callback?code=authcode&state=state";
+        return "https://app.example/callback?code=authcode&state=state&iss=https%3A%2F%2Fidp.example%2F";
       },
     };
     const controller = createSolidAuth({
@@ -651,6 +652,40 @@ describe("createSolidAuth — dynamic registration metadata (Medium fix)", () =>
   });
 });
 
+describe("createSolidAuth — the answer names the provider", () => {
+  it.each([
+    ["missing", ""],
+    ["different", "&iss=https%3A%2F%2Fother.example%2F"],
+  ])("a login whose answer's issuer is %s stops before the code is used", async (reason, iss) => {
+    const oauth = await import("oauth4webapi");
+    vi.mocked(oauth.authorizationCodeGrantRequest).mockClear();
+    let answers = 0;
+    const store = new RecordingStore();
+    const controller = createSolidAuth({
+      authFlow: {
+        getCode: async () => {
+          answers++;
+          return `https://app.example/callback?code=authcode&state=state${iss}`;
+        },
+      },
+      callbackUri: "https://app.example/callback",
+      clientId: "https://app.example/clientid.jsonld",
+      store,
+    });
+    await expect(controller.login("https://alice.pod.example/profile/card#me")).rejects.toThrow(
+      expect.objectContaining({
+        name: "ProviderNotIdentifiedError",
+        issuer: "https://idp.example/",
+        reason,
+      }),
+    );
+    expect(answers).toBe(1); // the refusal is not taken for a need to interact
+    expect(oauth.authorizationCodeGrantRequest).not.toHaveBeenCalled();
+    expect(controller.webId).toBeNull();
+    expect(store.puts).toEqual([]);
+  });
+});
+
 describe("createSolidAuth — login generation fence (Medium fix)", () => {
   it("does NOT open the popup for a login superseded DURING its pre-popup phase (Medium fix)", async () => {
     // The roborev follow-up: a login awaits issuer resolution / discovery / client metadata
@@ -661,7 +696,7 @@ describe("createSolidAuth — login generation fence (Medium fix)", () => {
     const countingAuthFlow = {
       getCode: async () => {
         getCodeCalls++;
-        return "https://app.example/callback?code=authcode&state=state";
+        return "https://app.example/callback?code=authcode&state=state&iss=https%3A%2F%2Fidp.example%2F";
       },
     };
     const controller = createSolidAuth({
@@ -703,7 +738,7 @@ describe("createSolidAuth — login generation fence (Medium fix)", () => {
           // also resolve if the controller aborts the popup
           signal?.addEventListener("abort", () => res());
         });
-        return "https://app.example/callback?code=authcode&state=state";
+        return "https://app.example/callback?code=authcode&state=state&iss=https%3A%2F%2Fidp.example%2F";
       },
     };
     const controller = createSolidAuth({
@@ -739,7 +774,7 @@ describe("createSolidAuth — login generation fence (Medium fix)", () => {
         new Promise<string>((res) => {
           if (signal) signals.push(signal);
           signal?.addEventListener("abort", () =>
-            res("https://app.example/callback?code=x&state=state"),
+            res("https://app.example/callback?code=x&state=state&iss=https%3A%2F%2Fidp.example%2F"),
           );
         }),
     };
@@ -798,10 +833,18 @@ describe("createSolidAuth — login generation fence (Medium fix)", () => {
           // immediately, so the winning login can complete. Tag the code with the leg so we
           // never confuse identities (all map to the same WebID via webIdClaim).
           signal?.addEventListener("abort", () =>
-            res(`https://app.example/callback?code=x${myLeg}&state=state`),
+            res(
+              `https://app.example/callback?code=x${myLeg}&state=state&iss=https%3A%2F%2Fidp.example%2F`,
+            ),
           );
           // Resolve on the next macrotask if NOT aborted (the winner's popup completes).
-          setTimeout(() => res(`https://app.example/callback?code=x${myLeg}&state=state`), 5);
+          setTimeout(
+            () =>
+              res(
+                `https://app.example/callback?code=x${myLeg}&state=state&iss=https%3A%2F%2Fidp.example%2F`,
+              ),
+            5,
+          );
         });
       },
     };
@@ -844,7 +887,9 @@ describe("createSolidAuth — login generation fence (Medium fix)", () => {
         new Promise<string>((res) => {
           capturedSignal = signal;
           signal?.addEventListener("abort", () =>
-            res("https://app.example/callback?code=authcode&state=state"),
+            res(
+              "https://app.example/callback?code=authcode&state=state&iss=https%3A%2F%2Fidp.example%2F",
+            ),
           );
         }),
     };
@@ -987,7 +1032,7 @@ describe("createSolidAuth — login generation fence (Medium fix)", () => {
       getCode: async () => {
         codeCalls++;
         if (codeCalls === 2) throw new Error("second login failed at the popup");
-        return "https://app.example/callback?code=authcode&state=state";
+        return "https://app.example/callback?code=authcode&state=state&iss=https%3A%2F%2Fidp.example%2F";
       },
     };
     const controller = createSolidAuth({
@@ -1051,7 +1096,7 @@ describe("createSolidAuth — login generation fence (Medium fix)", () => {
       getCode: async () => {
         codeCalls++;
         if (codeCalls === 2) throw new Error("superseding login failed at the popup");
-        return "https://app.example/callback?code=authcode&state=state";
+        return "https://app.example/callback?code=authcode&state=state&iss=https%3A%2F%2Fidp.example%2F";
       },
     };
     const controller = createSolidAuth({
@@ -1788,7 +1833,7 @@ describe("createSolidAuth — logout is fail-closed (High fixes)", () => {
         codeCalls++;
         // The SECOND login (any prompt) is cancelled.
         if (codeCalls >= 2) throw new DOMException("cancelled", "AbortError");
-        return "https://app.example/callback?code=authcode&state=state";
+        return "https://app.example/callback?code=authcode&state=state&iss=https%3A%2F%2Fidp.example%2F";
       },
     };
     const controller = createSolidAuth({
@@ -2919,7 +2964,7 @@ describe("createSolidAuth — the token provider (origin gate + refresh)", () =>
             releaseSecond = res;
           });
         }
-        return "https://app.example/callback?code=authcode&state=state";
+        return "https://app.example/callback?code=authcode&state=state&iss=https%3A%2F%2Fidp.example%2F";
       },
     };
     const controller = createSolidAuth({
@@ -2984,7 +3029,7 @@ describe("createSolidAuth — the token provider (origin gate + refresh)", () =>
           // The SECOND (switch) login FAILS after being released (popup cancelled).
           throw new DOMException("cancelled", "AbortError");
         }
-        return "https://app.example/callback?code=authcode&state=state";
+        return "https://app.example/callback?code=authcode&state=state&iss=https%3A%2F%2Fidp.example%2F";
       },
     };
     const controller = createSolidAuth({
@@ -3058,7 +3103,7 @@ describe("createSolidAuth — the token provider (origin gate + refresh)", () =>
           });
           throw new DOMException("cancelled", "AbortError"); // the switch FAILS
         }
-        return "https://app.example/callback?code=authcode&state=state";
+        return "https://app.example/callback?code=authcode&state=state&iss=https%3A%2F%2Fidp.example%2F";
       },
     };
     const controller = createSolidAuth({
@@ -4310,7 +4355,9 @@ describe("createSolidAuth — dropLiveSession keeps the durable credential (tran
         new Promise<string>((res) => {
           capturedSignal = signal;
           signal?.addEventListener("abort", () =>
-            res("https://app.example/callback?code=authcode&state=state"),
+            res(
+              "https://app.example/callback?code=authcode&state=state&iss=https%3A%2F%2Fidp.example%2F",
+            ),
           );
         }),
     };
@@ -4710,7 +4757,7 @@ describe("createSolidAuth — the drain-window race at EVERY drain-before-bump c
       await new Promise((r) => setTimeout(r, 0));
       // completeRedirectLogin snapshots+aborts A, then AWAITS — drain window open.
       const completion = controller.completeRedirectLogin(
-        "https://app.example/?code=authcode&state=state",
+        "https://app.example/?code=authcode&state=state&iss=https%3A%2F%2Fidp.example%2F",
       );
       // Grant B registers SYNCHRONOUSLY inside the window, pre-bump.
       const lateRestore = controller.restore();

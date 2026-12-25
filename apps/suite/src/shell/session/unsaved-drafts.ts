@@ -6,7 +6,19 @@ import type { SuiteAccount } from "./types";
 const WORK: Readonly<Record<string, string>> = {
   "journal:draft:1:": "Journal",
   "suite.tasks.draft.v1:": "Tasks",
+  "suite.bookmarks.unsent.v1:": "Bookmarks",
+  "events:form:": "Events",
 };
+
+/** A new event that a link filled in, and nobody has written in yet, is no work. */
+function isWork(prefix: string, value: string | null): boolean {
+  if (prefix !== "events:form:") return true;
+  try {
+    return Object(JSON.parse(value ?? "null")).untouched !== true;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * The apps holding work that only this device has and that signing out of these accounts, or
@@ -22,7 +34,7 @@ export function unsavedDrafts(accounts?: readonly SuiteAccount[]): string | unde
       for (const key of Object.keys(storage)) {
         const entry = entryFor(key);
         const app = entry && WORK[entry.prefix];
-        if (!app) continue;
+        if (!app || !isWork(entry.prefix, storage.getItem(key))) continue;
         const rest = key.slice(entry.prefix.length);
         if (
           !accounts ||

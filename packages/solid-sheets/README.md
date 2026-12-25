@@ -20,8 +20,17 @@ const turtle = await serializeWorkbook(container, {
 const workbook = await parseWorkbook(container, turtle);
 ```
 
-`codegen/sheets.ontology.ttl`, `sheets.shapes.ttl` and `codegen.config.json` generate
-`src/generated/` through `@jeswr/federation-codegen` and `@jeswr/model-runtime`. No matching
+The model is a release of the Spreadsheets ontology made in
+[Concord](https://github.com/standards-concord/standards-concord), copied into `codegen/concord/`
+and pinned in `codegen/concord.json` through
+[`@jeswr/concord-models`](../../tools/concord-models/README.md). It is an application profile: every
+class and property comes from schema.org or Dublin Core, and the ontology says only which of them
+this package's files need, and in what form.
+To change the model, change it in Concord, pull the release, then run
+`pnpm run codegen --update-lock`. Never edit `codegen/concord/`, `codegen/ontology.ttl` or `codegen/shapes.ttl`.
+
+From the release and `codegen/codegen.config.json`, `@jeswr/federation-codegen` generates
+`src/generated/`, which `@jeswr/model-runtime` interprets. No matching
 federation sector exists. All written IRIs remain the original HTTPS schema.org and
 DCT/XSD/Solid terms; namespace constants come from `@jeswr/suite-vocab`.
 
@@ -30,7 +39,8 @@ The four generated entities are Workbook (`schema:SpreadsheetDigitalDocument`), 
 `src/workbook.ts` and `src/descriptor.ts` compose their generated build/parse operations.
 The facade preserves the second workbook `schema:Dataset` type, arbitrary-size lists,
 exact layout identity, unique sheet numbers, contiguous column positions, and correlated
-column datatypes/formats. Dataset descriptor fields are optional in SHACL because workbooks
+column datatypes/formats. The model lists the three datatypes a column can have (`xsd:string`,
+`xsd:double` and `xsd:dateTime`); the facade checks that the format fits. Dataset descriptor fields are optional in SHACL because workbooks
 also carry that type; the descriptor facade requires them. Snapshot encoding remains optional
 and unchecked on reads, as before. Parsing uses `@jeswr/fetch-rdf`, Turtle serialization uses
 `@jeswr/rdf-serialize`/`n3.Writer`, and expanded JSON-LD uses the existing streaming serializer.

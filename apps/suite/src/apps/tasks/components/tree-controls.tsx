@@ -3,10 +3,8 @@
 import { IconButton } from "@jeswr/suite-ui";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useMemo, useSyncExternalStore } from "react";
-import { taskProgress } from "../lib/views/tree";
-import type { TaskView } from "../lib/views/types";
 import type { TasksCache } from "../state/tasks-cache";
-import { useTasks } from "../state/tasks-context";
+import { useTasksNow } from "../state/tasks-context";
 import "./tree.css";
 
 const treeMemory = new WeakMap<TasksCache, ReturnType<typeof createTreeMemory>>();
@@ -33,7 +31,7 @@ function createTreeMemory() {
 }
 /** Session-scoped memory survives view changes; never writes RDF or preferences. */
 export function useCollapsedTasks() {
-  const { cache } = useTasks();
+  const { cache } = useTasksNow()();
   const memory = useMemo(() => {
     let memory = treeMemory.get(cache);
     if (!memory) {
@@ -46,8 +44,7 @@ export function useCollapsedTasks() {
   return { collapsed, setExpanded: memory.setExpanded };
 }
 
-export function TaskProgress({ tasks, id }: { tasks: readonly TaskView[]; id: string }) {
-  const { completed, total } = taskProgress(tasks, id);
+export function TaskProgress({ completed, total }: { completed: number; total: number }) {
   if (!total) return null;
   return (
     <span className="tsk-progress">
@@ -72,13 +69,16 @@ export function TreeToggle({
   title,
   expanded,
   onToggle,
+  tabIndex,
 }: {
   title: string;
   expanded: boolean;
   onToggle: () => void;
+  tabIndex?: number;
 }) {
   return (
     <IconButton
+      tabIndex={tabIndex}
       className="tsk-tree-toggle"
       label={`${expanded ? "Collapse" : "Expand"} '${title}'`}
       variant="ghost"

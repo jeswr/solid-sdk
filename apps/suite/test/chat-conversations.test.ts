@@ -12,9 +12,10 @@ const mocks = vi.hoisted(() => ({
   replace: vi.fn(),
   push: vi.fn(),
   params: new URLSearchParams(),
+  pathname: "/chat",
 }));
 vi.mock("next/navigation", () => ({
-  usePathname: () => "/chat",
+  usePathname: () => mocks.pathname,
   useRouter: () => mocks,
   useSearchParams: () => mocks.params,
 }));
@@ -29,6 +30,7 @@ vi.mock("@/lib/session/pod-session", () => ({
 }));
 
 import { ChatApp, ChatLanding } from "../src/apps/chat/components/chat-app";
+import { ChatPage } from "../src/apps/chat/components/chat-page";
 import { sortConversations } from "../src/apps/chat/components/conversation-list";
 import { linkedPerson, NewRoomPage } from "../src/apps/chat/components/new-room";
 import { RoomView } from "../src/apps/chat/components/room";
@@ -43,6 +45,7 @@ beforeEach(async () => {
   pod = createDemoPod({ root: ROOT });
   client = new ChatClient(pod.fetch, ROOT, ME);
   mocks.params = new URLSearchParams();
+  mocks.pathname = "/chat";
   mocks.session = {
     mode: "demo",
     fetch: pod.fetch,
@@ -170,11 +173,10 @@ it("accepts only a person one can write to from a link", () => {
 
 it("opens the existing direct message with the person a link names", async () => {
   const direct = await client.createDirect(BOB);
+  window.history.replaceState(null, "", "/chat/new");
   mocks.params = new URLSearchParams({ with: BOB });
   await mount(h(ChatApp, { children: h(NewRoomPage) }));
-  await vi.waitFor(() =>
-    expect(mocks.replace).toHaveBeenCalledWith(`/chat/r/${encodeRef(direct.url)}`),
-  );
+  await vi.waitFor(() => expect(window.location.pathname).toBe(`/chat/r/${encodeRef(direct.url)}`));
   expect(document.querySelector('[role="dialog"]')).toBeNull();
 });
 
@@ -201,6 +203,7 @@ it("offers to start a direct message with a person not written to yet", async ()
 it("returns to the conversation list when the narrow form is closed", async () => {
   await client.createRoom({ name: "Garden", members: [] });
   narrow();
+  window.history.replaceState(null, "", "/chat/new");
   const view = await mount(h(ChatApp, { children: h(NewRoomPage) }));
   await vi.waitFor(() =>
     expect(view.host.querySelector("main .chat-room-label")?.textContent).toBe("Garden"),
@@ -209,7 +212,7 @@ it("returns to the conversation list when the narrow form is closed", async () =
     (node) => node.textContent === "Cancel",
   );
   await click(cancel as Element);
-  expect(mocks.replace).toHaveBeenCalledWith("/chat");
+  expect(window.location.pathname).toBe("/chat");
 });
 
 it("offers contacts with an account, by name and without asking for their profiles", async () => {
@@ -281,7 +284,7 @@ it("offers Message and Contacts on a person, from their name in a room", async (
   });
   const view = await mount(h(ChatApp, { children: h(RoomView, { url: room.url }) }));
   const name = (person: string) =>
-    personButton(view.host, ".chat-message-meta button", person) as HTMLElement;
+    personButton(view.host, ".chat-message-name button", person) as HTMLElement;
   await vi.waitFor(() => expect(name("Bob Fennick")).toBeDefined());
   const menu = async (person: string) => {
     await key(name(person), "Enter");
@@ -317,6 +320,52 @@ it("offers Message and Contacts on a person, from their name in a room", async (
   expect(name("Alice")).toBeUndefined();
 });
 
+const chosen = () =>
+  [...document.querySelectorAll('[role="dialog"] button[aria-label^="Remove "]')].map((button) =>
+    button.getAttribute("aria-label")?.slice("Remove ".length),
+  );
+const linkTo = (...people: string[]) => new URLSearchParams(people.map((id) => ["with", id]));
+
+it("opens the form for a room with everyone a link names, once each and without oneself", async () => {
+  mocks.params = linkTo(BOB, ME, CAROL, BOB, "javascript:alert(1)");
+  // A direct message with one of them isn't what was asked for.
+  await client.createDirect(BOB);
+  const view = await mount(h(ChatApp, { children: h(NewRoomPage) }));
+  await vi.waitFor(() => expect(chosen()).toEqual([BOB, CAROL]));
+  expect(mocks.replace).not.toHaveBeenCalled();
+  const create = () => document.querySelector('[role="dialog"] button[type="submit"]') as Element;
+  expect(create().textContent).toBe("Create room");
+  // Another link while the form is up is for other people: it is filled in again.
+  mocks.params = linkTo(CAROL);
+  await view.render(h(ChatApp, { children: h(NewRoomPage) }));
+  await vi.waitFor(() => expect(chosen()).toEqual([CAROL]));
+  expect(create().textContent).toBe("Start direct message");
+  mocks.params = linkTo(CAROL, BOB);
+  await view.render(h(ChatApp, { children: h(NewRoomPage) }));
+  await vi.waitFor(() => expect(chosen()).toEqual([CAROL, BOB]));
+  await click(create());
+  await vi.waitFor(async () => {
+    const rooms = await client.joinedRooms();
+    const made = rooms.find((room) => !("error" in room) && !room.isDirect);
+    expect(made).toMatchObject({ members: expect.arrayContaining([ME, CAROL, BOB]) });
+  });
+});
+
+it("still opens the direct message with somebody a link names twice", async () => {
+  const direct = await client.createDirect(BOB);
+  window.history.replaceState(null, "", "/chat/new");
+  mocks.params = linkTo(BOB, BOB, ME);
+  await mount(h(ChatApp, { children: h(NewRoomPage) }));
+  await vi.waitFor(() => expect(window.location.pathname).toBe(`/chat/r/${encodeRef(direct.url)}`));
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+});
+
+it("puts at most 50 people from a link in the form", async () => {
+  mocks.params = linkTo(...Array.from({ length: 60 }, (_, i) => `${ROOT}people/p${i}#me`));
+  await mount(h(ChatApp, { children: h(NewRoomPage) }));
+  await vi.waitFor(() => expect(chosen()).toHaveLength(50));
+});
+
 it("heads a direct message with the person and a room with its members, each with a way back", async () => {
   const direct = await client.createDirect(BOB);
   const view = await mount(h(ChatApp, { children: h(RoomView, { url: direct.url }) }));
@@ -332,11 +381,48 @@ it("heads a direct message with the person and a room with its members, each wit
     await key(document.querySelector('[role="menu"]') as Element, "Escape");
     return items;
   };
-  expect(await options()).toEqual(["Copy link", "Remove from my list"]);
+  const always = [
+    "Mark as unread",
+    "Pin to the top",
+    "Mute",
+    "Archive",
+    "Search in this conversation",
+  ];
+  expect(await options()).toEqual([
+    ...always,
+    "Copy link",
+    "Remove from my list",
+    "Starred messages",
+  ]);
   const room = await client.createRoom({ name: "Garden", members: [BOB] });
   await view.render(h(ChatApp, { children: h(RoomView, { url: room.url }) }));
   await vi.waitFor(() =>
     expect(header().querySelector(".chat-members")?.getAttribute("aria-label")).toBe("2 members"),
   );
-  expect(await options()).toEqual(["Copy invite link", "Leave room"]);
+  expect(await options()).toEqual([
+    ...always,
+    "Copy invite link",
+    "Leave room",
+    "Starred messages",
+  ]);
+});
+
+it("shows what the address says, whichever of Chat's pages was loaded", async () => {
+  await client.createRoom({ name: "Garden", members: [] });
+  narrow();
+  const page = () => h(ChatApp, null, h(ChatPage, null, "Search results"));
+  mocks.pathname = "/chat/search";
+  const view = await mount(page());
+  expect(view.host.querySelector("main")?.textContent).toContain("Search results");
+  mocks.pathname = "/chat/new";
+  await view.render(page());
+  await vi.waitFor(() =>
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain("New conversation"),
+  );
+  mocks.pathname = "/chat";
+  await view.render(page());
+  await vi.waitFor(() =>
+    expect(view.host.querySelector("main .chat-room-label")?.textContent).toBe("Garden"),
+  );
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
 });

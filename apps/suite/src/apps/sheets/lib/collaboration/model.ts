@@ -4,6 +4,7 @@ import * as Y from "yjs";
 import type { Snapshot } from "../contract";
 import { encodeCell, type StoredCell } from "./formulas";
 
+/** One sheet's row and column IDs in order. The arrays are replaced, never changed in place. */
 export type Axes = {
   rowIds: string[];
   colIds: string[];
@@ -20,6 +21,31 @@ export function axes(state: SheetState): Axes {
     rowIds: [...new Set((state.get("rowIds") as Y.Array<string>).toArray())],
     colIds: [...new Set((state.get("colIds") as Y.Array<string>).toArray())],
   };
+}
+/**
+ * An identity for a new row or column: 64 random bits, unique within its sheet's axis. Two of them
+ * name every cell in the log, so the 36 characters of a UUID made up most of a long sheet's log.
+ */
+export function newAxisIds(count: number): string[] {
+  const random = new Uint32Array(count * 2);
+  // One call fills at most 64 KiB.
+  for (let start = 0; start < random.length; start += 16_384)
+    crypto.getRandomValues(random.subarray(start, start + 16_384));
+  return Array.from(
+    { length: count },
+    (_, i) => `${word(random[i * 2] as number)}${word(random[i * 2 + 1] as number)}`,
+  );
+}
+const word = (value: number) => value.toString(36).padStart(7, "0");
+const indexes = new WeakMap<string[], Map<string, number>>();
+/** Where each ID of an axis is. Kept for as long as the axis: a long sheet asks for every cell. */
+export function axisIndex(ids: string[]): Map<string, number> {
+  let index = indexes.get(ids);
+  if (!index) {
+    index = new Map(ids.map((id, position) => [id, position]));
+    indexes.set(ids, index);
+  }
+  return index;
 }
 export function cells(state: SheetState) {
   return state.get("cells") as Y.Map<StoredCell>;
@@ -49,10 +75,8 @@ export function seedSheets(doc: Y.Doc, snapshot: Snapshot) {
     const saved = (
       snapshot.collaboration as unknown as { sheets?: Record<string, Axes> } | undefined
     )?.sheets?.[id];
-    const rowIds =
-      saved?.rowIds ?? Array.from({ length: sheet.rowCount ?? 1000 }, () => crypto.randomUUID());
-    const colIds =
-      saved?.colIds ?? Array.from({ length: sheet.columnCount ?? 26 }, () => crypto.randomUUID());
+    const rowIds = saved?.rowIds ?? newAxisIds(sheet.rowCount ?? 1000);
+    const colIds = saved?.colIds ?? newAxisIds(sheet.columnCount ?? 26);
     const rows = new Y.Array<string>();
     const cols = new Y.Array<string>();
     rows.push(rowIds);
@@ -111,15 +135,21 @@ export function snapshotAxes(snapshot: Snapshot, id: string, state: SheetState):
 
 /** A move may be delivered concurrently twice. Render each stable identity only once. */
 export function spliceAxis(array: Y.Array<string>, index: number, count: number, insert: string[]) {
-  const ids = [...new Set(array.toArray())];
+  const raw = array.toArray();
+  const ids = [...new Set(raw)];
   const removed = new Set(ids.slice(index, index + count));
-  for (let i = array.length - 1; i >= 0; i--) {
-    if (removed.has(array.get(i))) array.delete(i, 1);
-  }
-  const next = ids.filter((id) => !removed.has(id));
-  const before = next[index];
-  const rawIndex = before === undefined ? array.length : array.toArray().indexOf(before);
-  array.insert(rawIndex, insert);
+  if (removed.size)
+    for (let end = raw.length; end > 0; end--) {
+      if (!removed.has(raw[end - 1] as string)) continue;
+      let start = end - 1;
+      while (start > 0 && removed.has(raw[start - 1] as string)) start--;
+      array.delete(start, end - start);
+      raw.splice(start, end - start);
+      end = start + 1;
+    }
+  if (!insert.length) return;
+  const before = ids[index + removed.size];
+  array.insert(before === undefined ? raw.length : raw.indexOf(before), insert);
 }
 
 export interface AxisChange {
@@ -147,17 +177,19 @@ export function reconcileAxis(
       current.splice(i, count);
     }
   }
+  // Each ID is wanted once, so what is inserted below is never asked for again.
+  const present = new Set(current);
   for (let i = 0; i < next.length; i++) {
     const id = next[i] as string;
     if (current[i] === id) continue;
-    const from = current.indexOf(id, i);
-    if (from < 0) {
+    if (!present.has(id)) {
       let count = 1;
-      while (i + count < next.length && !current.includes(next[i + count] as string)) count++;
+      while (i + count < next.length && !present.has(next[i + count] as string)) count++;
       apply({ kind: "insert", index: i, count });
       current.splice(i, 0, ...next.slice(i, i + count));
       i += count - 1;
     } else {
+      const from = current.indexOf(id, i);
       let count = 1;
       while (from + count < current.length && current[from + count] === next[i + count]) count++;
       apply({ kind: "move", index: from, count, destination: i });

@@ -195,7 +195,7 @@ it.each([
         { headers: { etag: '"x"', "content-type": "text/plain" } },
       ),
   ],
-])("does not certify a placeholder read-back with %s", async (_case, alter) => {
+])("does not certify a placeholder read-back with %s", async (name, alter) => {
   const { f, puts, client } = await cssLikePod();
   f.after(async (url, method, response) => {
     if (url === target && method === "PUT" && response.status === 201)
@@ -206,7 +206,10 @@ it.each([
   });
   await expect(
     uploadFile(client, PRIVATE, new Blob(["secret contents"]), "report.txt"),
-  ).rejects.toMatchObject({ kind: "missing-validator" });
+    // A weak ETag is compared as well, and here HEAD names another version.
+  ).rejects.toMatchObject({
+    kind: name === "a weak validator" ? "conflict" : "missing-validator",
+  });
   expect(puts.map(({ ifMatch }) => ifMatch)).toEqual([null]);
   expect(await (await f.pod.fetch(target)).text()).toBe("");
 });
@@ -269,12 +272,12 @@ it("treats a content read-back that throws as uncertified, never as a raw error"
   expect((error as DrivePartialFailureError).retainedDestinations.length).toBeGreaterThan(0);
 });
 
-it("still refuses copies into a placeholder without a PUT receipt (read-back covers uploads only)", async () => {
+it("copies into a placeholder without a PUT receipt once it is read back", async () => {
   const f = await wacPod();
   const to = `${PUBLIC}copy.txt`;
   f.after(stripPutEtags(to, 201));
   const client = createSolidDriveClient({ storageUrl: ROOT, fetch: f.fetch, webId: OWNER });
-  await expect(client.copy(`${PRIVATE}secret`, to, { kind: "preserve-source" })).rejects.toThrow();
-  expect(await (await f.pod.fetch(`${PRIVATE}secret`)).text()).toBe("secret contents");
-  expect(await (await f.pod.fetch(to)).text()).toBe("");
+  await client.copy(`${PRIVATE}secret`, to, { kind: "preserve-source" });
+  expect(await (await f.pod.fetch(to)).text()).toBe("secret contents");
+  expect((await f.anonymous(to)).status).toBe(403);
 });

@@ -450,6 +450,7 @@ export function TransactionDialog({
             ) : (
               <div className="mon-entry-category">
                 <CategorySelect
+                  canAdd
                   value={watch("category")}
                   onChange={(value) => {
                     chosenCategory.current = true;

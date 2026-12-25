@@ -92,6 +92,23 @@ card of a storage root, the binding's load-bearing control is void.
 Storage-claim objects that are not IRIs (literals, blank nodes) are skipped. Operators MUST confirm this
 property before allowlisting a pod origin.
 
+Confirm it again whenever one of these changes, and take the origin out of
+`allowedPodOrigins` until you have:
+
+- **A pod origin is added**, or a host in the list moves to new software, a new version or
+  new default access rules for `profile/`.
+- **Something other than the owner may write the card**: the host adds profile editing by
+  apps, support staff or groups; owners can share `profile/` for editing; or your own service
+  identity (`createServicePodFetch`) is given write access to it.
+- **The card is no longer served by the storage root itself**, for example the host mirrors
+  it, builds it from other data, or lets owners keep it elsewhere.
+- **The host reuses storage addresses**, so a new owner inherits an old card.
+- **This package reads a different document** as the acknowledgment than `<pod>profile/card`.
+
+To confirm it, as someone who does not own a test pod on that host (signed out, then signed in
+to another account), try to PUT, PATCH and DELETE `<pod>profile/card` and to create a file in
+`<pod>profile/`. Every attempt must be refused.
+
 ## L3 subject binding — a CONSUMER obligation
 
 This package binds the caller to a pod. It does **not** inspect the
@@ -111,10 +128,15 @@ of your credential shapes).
   loopback addresses to the DNS-pinned profile fetch. With only loopback issuers
   trusted, the verifier downgrades its WebID-to-issuer check to a warning. The
   guard answers 503 if the flag is set with any non-loopback trusted issuer.
-- `MYAPP_TRUST_FORWARDED_HEADERS=1` (auto-on under `VERCEL=1`) — REQUIRED
-  behind a TLS-terminating proxy so the DPoP `htu` binding reconstructs the
-  public URL; anywhere else forwarded headers are attacker-controlled, leave
-  it off. `vercel env pull` writes `VERCEL=1` into local `.env` files, so set
+- `MYAPP_PUBLIC_ORIGIN=https://app.example` — the address people reach the app
+  at. Callers' DPoP proofs must be made for it; `Host` and forwarded headers are
+  ignored. REQUIRED for a self-hosted app behind a proxy, and right wherever the
+  address is fixed. Anything but a plain https origin ⇒ 503.
+- `MYAPP_TRUST_FORWARDED_HEADERS=1` (auto-on under `VERCEL=1`) — without a
+  public origin, take the host from `X-Forwarded-Host`. Only for a proxy that
+  replaces the header a client sends, as Vercel does; a proxy that passes it on
+  or appends to it does not qualify, and more than one host is a 401. Leave it
+  off anywhere else. `vercel env pull` writes `VERCEL=1` into local `.env` files, so set
   `MYAPP_TRUST_FORWARDED_HEADERS=0` to force it off outside Vercel.
 
 Next.js `basePath` note: the framework strips the basePath from

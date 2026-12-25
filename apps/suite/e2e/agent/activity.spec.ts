@@ -158,10 +158,11 @@ test("share with an auditor grants view access on the four audit containers, and
   await picker.fill(auditor);
   await picker.press("Enter");
   // View access is the only role on offer.
-  await dialog.getByRole("combobox", { name: "New person's role" }).click();
-  await expect(page.getByRole("option")).toHaveCount(1);
-  await page.getByRole("option", { name: "Viewer", exact: true }).click();
-  await dialog.getByRole("button", { name: "Add anyway", exact: true }).click();
+  await expect(
+    dialog.getByRole("radiogroup", { name: "New person's role" }).getByRole("radio"),
+  ).toHaveCount(1);
+  await expect(dialog.getByRole("radio", { name: "Viewer", exact: true })).toBeChecked();
+  await dialog.getByRole("button", { name: "Share anyway", exact: true }).click();
   const row = dialog.getByRole("listitem", { name: auditor, exact: true });
   await expect(row.getByRole("combobox")).toContainText("Viewer");
   await expect(dialog.getByRole("alert")).toHaveCount(0);

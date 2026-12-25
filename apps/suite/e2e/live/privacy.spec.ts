@@ -7,8 +7,8 @@ import { expect, openToEveryone, type SignedIn, settled, signedIn, test } from "
 test.describe.configure({ mode: "serial" });
 // These open a folder with a WAC rule and expect a folder's own rule to close it. On ACP the rules
 // of the folders above always add up, so an app cannot close it: pod-access refuses instead
-// (packages/pod-access/src/owner-only.test.ts, "rules above a CSS-dialect ACP pod").
-test.skip(/^acp/.test(process.env.SUITE_CSS_ACCESS ?? ""), "opens the pod with a WAC rule");
+// (packages/pod-access/src/owner-only.test.ts, "rules above a CSS-dialect ACP pod"), and
+// playwright.live.config.ts leaves this file out there.
 
 const mailbox = {
   name: "post.mbox",
@@ -56,11 +56,10 @@ const SAVE: Record<string, (page: Page) => Promise<void>> = {
     await expect(page.locator(".wb-svg")).toBeVisible();
   },
   "contacts/": async (page) => {
-    await page.goto("/contacts");
-    await button(page, "Create address book").click();
-    await expect(
-      page.getByRole("link", { name: "New contact", exact: true }).first(),
-    ).toBeVisible();
+    await page.goto("/contacts/new");
+    await page.getByRole("textbox", { name: "Full name", exact: true }).fill("Dr Wren");
+    await button(page, "Save contact").click();
+    await expect(page.getByRole("heading", { name: "Dr Wren", exact: true })).toBeVisible();
   },
   "mail/": async (page) => {
     await page.goto("/mail/import");

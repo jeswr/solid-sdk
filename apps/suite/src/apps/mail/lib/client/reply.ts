@@ -1,5 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.6
+import PostalMime from "postal-mime";
 import {
   ComposeError,
   forward,
@@ -9,6 +11,7 @@ import {
   reply,
   replyAll,
 } from "../compose";
+import { quotedDate } from "../compose/replies";
 import {
   address as validAddress,
   mailbox as validMailbox,
@@ -35,10 +38,11 @@ const PLACEHOLDER = "unknown-sender@invalid";
 
 function mailAddress(message: Message, iri: string | undefined): MailAddress | undefined {
   if (!iri?.toLowerCase().startsWith("mailto:")) return undefined;
-  const name = mailAddressName(message, iri)
-    ?.replace(/\p{Cc}+/gu, " ")
-    .trim();
-  const value: MailAddress = { email: bareAddress(iri), ...(name ? { name } : {}) };
+  return usable(bareAddress(iri), mailAddressName(message, iri));
+}
+function usable(email: string, given?: string): MailAddress | undefined {
+  const name = given?.replace(/\p{Cc}+/gu, " ").trim();
+  const value: MailAddress = { email, ...(name ? { name } : {}) };
   try {
     validAddress(value);
     return value;
@@ -52,8 +56,48 @@ function list(message: Message, iris: Iterable<string>): MailAddress[] {
     .map((iri) => mailAddress(message, iri))
     .filter((value): value is MailAddress => value !== undefined);
 }
+/** Headers are read up to here; the rest of a message is of no use for answering it. */
+const MAX_HEADER_BYTES = 256 * 1024;
+/** The headers of a stored message: everything before its first empty line. */
+async function headersOf(response: Response): Promise<string> {
+  if (!response.ok || !response.body) return "";
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  for (let part = await reader.read(); !part.done; part = await reader.read()) {
+    text += decoder.decode(part.value, { stream: true });
+    const end = /\r?\n\r?\n/.exec(text);
+    if (end || text.length > MAX_HEADER_BYTES) {
+      await reader.cancel();
+      return end ? text.slice(0, end.index) : "";
+    }
+  }
+  return text;
+}
+/**
+ * Where the writer asked for answers to go (`Reply-To`). The mail model has no field for it, so it
+ * is read from the original kept beside the message. A message without one, or whose original
+ * can't be read, is answered to its sender.
+ */
+async function askedFor(client: MailClient, message: Message): Promise<MailAddress[]> {
+  // The message could name any address as its original; only its own file is read.
+  const original = documentOf(message.value).replace(/\.ttl$/, ".eml");
+  if (message.encoding !== original) return [];
+  try {
+    const headers = await headersOf(await client.binaryFetch(original));
+    const { replyTo = [] } = await PostalMime.parse(`${headers}\r\n\r\n`);
+    return replyTo
+      .flatMap((entry) => entry.group ?? [entry])
+      .flatMap(({ address, name }) => usable(address as string, name) ?? []);
+  } catch {
+    return [];
+  }
+}
 /** A plain-text source the composition library accepts, whatever the imported data held. */
-export function originalOf(message: Message): OriginalMessage {
+export function originalOf(
+  message: Message,
+  replyTo: readonly MailAddress[] = [],
+): OriginalMessage {
   const date = message.dateSent;
   const id = message.identifier;
   let messageId: string | undefined;
@@ -72,6 +116,7 @@ export function originalOf(message: Message): OriginalMessage {
     date:
       date && date.getUTCFullYear() >= 1900 && date.getUTCFullYear() <= 9999 ? date : new Date(0),
     ...(messageId ? { messageId } : {}),
+    ...(replyTo.length ? { replyTo } : {}),
   };
 }
 function bare(values: readonly MailAddress[]): string[] {
@@ -118,13 +163,21 @@ export async function replyPrefill(
   const message = loaded.mailbox.findMessage(messageIri);
   if (!message) throw new MailError("not-found", 404);
   const identities = mode === "forward" ? [] : await client.ownerAddresses(account);
-  const draft = replyDraft(originalOf(message), mode, identities);
+  // An answer to the person's own message goes to the people it was for.
+  const own = new Set(identities.map((email) => email.toLowerCase()));
+  const answered = mode !== "forward" && !own.has(bareAddress(message.sender ?? "").toLowerCase());
+  const replyTo = answered ? await askedFor(client, message) : [];
+  const draft = replyDraft(originalOf(message, replyTo), mode, identities);
+  // Without a date the quote says only who wrote.
+  const text = message.dateSent
+    ? draft.text
+    : draft.text.replace(`On ${quotedDate(new Date(0))}, `, "");
   return {
     account,
     to: bare(draft.to),
     cc: bare(draft.cc),
     subject: draft.subject,
-    text: draft.text.replace(/\r\n/g, "\n").replaceAll(PLACEHOLDER, "an unknown sender"),
+    text: text.replace(/\r\n/g, "\n").replaceAll(PLACEHOLDER, "an unknown sender"),
     ...(mode === "forward" ? { carries: message.attachments.size } : { inReplyTo: messageIri }),
   };
 }

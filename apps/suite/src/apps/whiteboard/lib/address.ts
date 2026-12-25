@@ -20,8 +20,13 @@ export function searchBoardsInAddress(words: string): void {
   if (searchInAddress() === words) return;
   go("push", `${location.pathname}${words ? `?${new URLSearchParams({ [SEARCH]: words })}` : ""}`);
 }
-/** The address of a board linked to, when it is a file in the boards folder itself. */
+/**
+ * The address of a board linked to, when it is a file in the boards folder itself. A new board's
+ * own id also names its file, so a link copied before it was saved still finds it.
+ */
 export function boardUrlIn(folder: string, id: string): string | null {
+  const unsaved = /^local:([\da-f-]{36})$/.exec(id);
+  if (unsaved) return `${folder}${unsaved[1]}.ttl`;
   try {
     const url = new URL(id).href;
     return new URL(".", url).href === folder && url !== folder ? url : null;

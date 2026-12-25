@@ -12,6 +12,7 @@
     "start": "next start",
     "lint": "eslint && npm run check:lockfile-transport",
     "check:lockfile-transport": "node scripts/check-lockfile-transport.mjs",
+    "fix:lockfile-transport": "node scripts/check-lockfile-transport.mjs --fix",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },

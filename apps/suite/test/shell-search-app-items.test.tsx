@@ -56,6 +56,16 @@ it("looks only at an app's own items within that app, and puts them first elsewh
   expect(await titles(source, "open")).toEqual(["Open day", "Open day plan"]);
 });
 
+it("finds within an app everything that app lists, whichever app opens it", async () => {
+  // Drive lists documents: its box used to suggest files only.
+  const base = {
+    search: vi.fn(async () => ({ results: [], source: "local" as const, serverSearch: false })),
+  };
+  const items = [{ ...item("Open day plan"), app: "docs" as const }];
+  const source = withAppItems(base, [{ webId: ALICE, app: "forms", items, extra: true }]);
+  expect(await titles(source, "open", "forms")).toEqual(["Open day plan"]);
+});
+
 it("adds items kept outside the storage to those found in it, after them", async () => {
   const results: SearchResult[] = [{ ...item("Open day plan"), app: "docs" }];
   const base = {

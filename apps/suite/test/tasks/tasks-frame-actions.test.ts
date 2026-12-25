@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import "./en-gb-reader";
 import { toast } from "@jeswr/suite-ui";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ModelError } from "../../src/apps/tasks/lib/model/errors";
 import { completeTask } from "../../src/apps/tasks/state/actions";
 import type { TasksCache } from "../../src/apps/tasks/state/tasks-cache";
@@ -18,6 +18,13 @@ function context(cache: TasksCache): TasksContextValue {
 }
 
 describe("recurring completion action", () => {
+  // Done on the day: a late one would move past every day that has gone by.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-01T10:00:00Z") });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
   it.each([
     2, 3,
   ])("resumes a lost occurrence PUT on the next complete action (count: %s)", async (count) => {

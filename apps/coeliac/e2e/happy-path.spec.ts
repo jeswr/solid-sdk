@@ -31,8 +31,17 @@ function auth(): Auth {
  * form. Returns false if it can't complete (→ the test skips, never a false pass).
  */
 async function login(page: Page, creds: Auth): Promise<boolean> {
-  await page.goto("/");
+  await page.goto("/log");
   await expect(page.getByRole("heading", { name: "Coeliac Diary" })).toBeVisible();
+
+  // The sign-in asks for `select_account consent`; Community Solid Server 7 refuses
+  // `select_account` as an unsupported prompt, so ask it for consent alone.
+  await page.context().route(/\/\.oidc\/auth\?/, async (route) => {
+    const url = new URL(route.request().url());
+    if (!url.searchParams.get("prompt")?.includes("select_account")) return route.fallback();
+    url.searchParams.set("prompt", "consent");
+    return route.fulfill({ status: 302, headers: { location: url.href } });
+  });
 
   const popups: Page[] = [];
   page.context().on("page", (p) => popups.push(p));
@@ -65,22 +74,41 @@ async function login(page: Page, creds: Auth): Promise<boolean> {
     await loginPopup.locator("#password").fill(creds.password);
     await loginPopup.getByRole("button", { name: /log in/i }).click();
     const authorize = loginPopup.getByRole("button", { name: /authorize|consent|allow/i });
-    if (await authorize.isVisible({ timeout: 6_000 }).catch(() => false)) {
-      await authorize.click();
-    }
+    // `waitFor`, because `isVisible` answers at once and never waits. The popup closes by
+    // itself when there is nothing to authorise.
+    await authorize.waitFor({ timeout: 6_000 }).then(
+      () => authorize.click(),
+      () => undefined,
+    );
   } catch {
     return false;
   }
   return await page
     .getByRole("link", { name: "Log food" })
-    .isVisible({ timeout: 20_000 })
-    .catch(() => false);
+    .waitFor({ timeout: 20_000 })
+    .then(
+      () => true,
+      () => false,
+    );
 }
 
 test("log a meal + symptom and persist across reload", async ({ page }) => {
   const creds = auth();
   const loggedIn = await login(page, creds);
   test.skip(!loggedIn, "interactive local-CSS popup login unavailable in this environment");
+
+  const savedTo = (folder: string, text: string) =>
+    page.waitForResponse((response) => {
+      const request = response.request();
+      return (
+        request.method() === "PUT" &&
+        request.url().includes(`/health/diary/${folder}/2`) &&
+        (request.postData() ?? "").includes(text) &&
+        response.ok()
+      );
+    });
+  const mealSaved = savedTo("meals", "Porridge with oat milk");
+  const symptomSaved = savedTo("symptoms", "Symptom");
 
   // Log a meal by hand.
   await page.getByRole("link", { name: "Log food" }).click();
@@ -95,8 +123,36 @@ test("log a meal + symptom and persist across reload", async ({ page }) => {
   await page.getByRole("button", { name: /Log Bloating/i }).click();
   await expect(page.getByText(/Saved to your pod/i)).toBeVisible();
 
-  // Persist across reload (instant cache paint).
-  await page.getByRole("link", { name: "Home" }).click();
+  // The food list lives in Solid Suite now, so this checks that both entries reach the storage,
+  // even when the first sign-in is still preparing the diary's folders as the page reloads.
   await page.reload();
-  await expect(page.getByText("Porridge with oat milk")).toBeVisible();
+  await Promise.all([mealSaved, symptomSaved]);
+});
+
+// AUTHORED-BY Claude Opus 5.6
+// The root page used to redirect on the server, so a change saved while the storage was
+// unreachable was never sent when the person next opened the installed app (sst-9ce7).
+test("the root page sends a waiting change before it opens the suite", async ({ page }) => {
+  const loggedIn = await login(page, auth());
+  test.skip(!loggedIn, "interactive local-CSS popup login unavailable in this environment");
+  const suite = /solid-suite\.vercel\.app/;
+  await page.route(suite, (route) => route.fulfill({ contentType: "text/html", body: "Health" }));
+
+  const isPodWrite = (url: URL) => url.port === "3000" && url.pathname.endsWith(".ttl");
+  await page.route(isPodWrite, (route) =>
+    route.request().method() === "PUT" ? route.abort() : route.fallback(),
+  );
+  await page.getByRole("link", { name: "Symptoms" }).click();
+  await page.getByRole("button", { name: "Bloating" }).click();
+  await page.getByRole("button", { name: /Log Bloating/i }).click();
+  await expect(page.getByText(/couldn't be saved to your pod yet/i)).toBeVisible();
+  await page.unroute(isPodWrite);
+
+  const saved = page.waitForResponse(
+    (response) => response.request().method() === "PUT" && response.ok(),
+  );
+  await page.goto("/", { waitUntil: "commit" });
+  await saved;
+  await page.waitForURL(suite);
+  await expect(page.getByText("Health")).toBeVisible();
 });

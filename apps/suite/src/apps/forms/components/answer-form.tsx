@@ -16,32 +16,28 @@ import {
   SelectValue,
   Textarea,
 } from "@jeswr/suite-ui";
-import { type ReactNode, useId, useRef, useState } from "react";
-import { answerable, type Inputs, problems, toValues } from "../lib/answers";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { answerable, choseOther, formFor, type Inputs, problems, toValues } from "../lib/answers";
 import { validate } from "../lib/data/store";
+import type { ChosenFiles } from "../lib/files";
 import {
   asked,
+  cellsOf,
   type FieldDescriptor,
   type FormModel,
   type FormValues,
+  offered,
+  otherKey,
   questionType,
-  scaleSteps,
   sections,
+  worthOf,
 } from "../lib/questions";
+import { marksText } from "../lib/quiz";
+import { FileAnswer } from "./file-answer";
+import { GridAnswer } from "./grid-answer";
 
 /** Past this many choices, a menu is easier to use than a list of buttons. */
 const MAX_RADIOS = 8;
-
-const optionsOf = (field: FieldDescriptor): { value: string; label: string }[] =>
-  field.kind === "boolean"
-    ? [
-        { value: "true", label: "Yes" },
-        { value: "false", label: "No" },
-      ]
-    : (scaleSteps(field)?.map((step) => ({ value: String(step), label: String(step) })) ??
-      (field.options ?? [])
-        .filter((option) => option.value.trim())
-        .map((option) => ({ value: option.value, label: option.label ?? option.value })));
 
 function Control({
   field,
@@ -52,10 +48,13 @@ function Control({
   describedBy,
   invalid,
   disabled,
+  own,
 }: {
   field: FieldDescriptor;
   value: string | string[] | undefined;
   change: (value: string | string[]) => void;
+  /** Where people write their own answer, once they chose "Other". */
+  own: ReactNode;
   id: string;
   labelId: string;
   describedBy: string | undefined;
@@ -71,7 +70,7 @@ function Control({
     return (
       // biome-ignore lint/a11y/useSemanticElements: the question's own text names this group
       <div role="group" id={id} aria-labelledby={labelId} aria-describedby={describedBy}>
-        {optionsOf(field).map((option, index) => (
+        {offered(field).map((option, index) => (
           <Label key={option.value} className="fm-choice" htmlFor={`${id}-${index}`}>
             <Checkbox
               id={`${id}-${index}`}
@@ -88,11 +87,12 @@ function Control({
             <span>{option.label}</span>
           </Label>
         ))}
+        {own}
       </div>
     );
   }
   if (type === "choice" || type === "boolean" || type === "scale") {
-    const options = optionsOf(field);
+    const options = offered(field);
     const clear = !required && text && !disabled && (
       <Button type="button" size="sm" variant="ghost" onClick={() => change("")}>
         Clear answer
@@ -120,6 +120,7 @@ function Control({
             </SelectContent>
           </Select>
           {clear}
+          {own}
         </div>
       );
     return (
@@ -142,6 +143,7 @@ function Control({
             </Label>
           ))}
         </RadioGroup>
+        {own}
         {clear && <div>{clear}</div>}
       </>
     );
@@ -173,6 +175,7 @@ function Control({
 export function AnswerForm({
   form,
   inputs,
+  chosen,
   change,
   submit,
   submitLabel,
@@ -182,29 +185,93 @@ export function AnswerForm({
 }: {
   form: FormModel;
   inputs: Inputs;
+  /** The files that answers name, which can't be kept with what is typed. */
+  chosen: ChosenFiles;
   change: (inputs: Inputs) => void;
-  submit: (values: FormValues) => void;
+  /** `asked` is the form without the sections that these answers left out. */
+  submit: (values: FormValues, asked: FormModel) => void;
   submitLabel: string;
   disabled?: boolean;
   heading?: "h1" | "h2";
-  /** Shown between the questions and the button. */
+  /** Shown between the last questions and the button. */
   children?: ReactNode;
 }) {
   const prefix = useId();
-  const element = useRef<HTMLFormElement>(null);
   const [found, setFound] = useState<Record<string, string>>({});
+  const [at, setAt] = useState(0);
+  /** What to put the cursor in after the next change of page: a question, or the page itself. */
+  const arriving = useRef<string | undefined>(undefined);
+  const top = useRef<HTMLDivElement>(null);
+  // A section someone's answers leave out is neither shown nor sent.
+  const current = formFor(form, inputs);
+  // Each section is a page of its own, after the questions outside every section.
+  const pages = sections(current).filter(({ fields }) => fields.length);
+  const place = Math.min(at, Math.max(0, pages.length - 1));
+  const page = pages[place];
+  const last = place >= pages.length - 1;
   const idOf = (field: FieldDescriptor) => `${prefix}${field.key}`;
-  const count = Object.keys(found).length;
+  const onPage = page?.fields.filter((field) => found[field.key]).length ?? 0;
   const required = form.fields.some((field) => field.minCount > 0);
+  const focusOn = (field: FieldDescriptor) => {
+    const own = document.getElementById(`${idOf(field)}-own`) as HTMLInputElement | null;
+    if (own && !own.value.trim()) return own.focus();
+    // In a grid, the first row that still needs an answer.
+    const row = cellsOf(field).findIndex(({ key }) => !inputs[key]?.length);
+    const control = document.getElementById(
+      field.rows ? `${idOf(field)}-${Math.max(0, row)}-0` : idOf(field),
+    );
+    (control?.matches("input,textarea,button")
+      ? control
+      : control?.querySelector<HTMLElement>("button")
+    )?.focus();
+  };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only after the page has changed
+  useEffect(() => {
+    const target = arriving.current;
+    arriving.current = undefined;
+    if (target === undefined) return;
+    const field = form.fields.find(({ key }) => key === target);
+    top.current?.scrollIntoView({ block: "start" });
+    if (field) focusOn(field);
+    else top.current?.focus({ preventScroll: true });
+  }, [place]);
+  const goTo = (next: number, key = "") => {
+    arriving.current = key;
+    setAt(next);
+  };
   const question = (field: FieldDescriptor) => {
     const id = idOf(field);
     const type = questionType(field);
     const grouped =
-      type === "choices" || type === "choice" || type === "boolean" || type === "scale";
+      type === "choices" ||
+      type === "choice" ||
+      type === "boolean" ||
+      type === "scale" ||
+      type === "file" ||
+      !!field.rows;
     const problem = found[field.key];
     const described = [field.description && `${id}-help`, problem && `${id}-problem`]
       .filter(Boolean)
       .join(" ");
+    // Without the right answers, which people aren't given, a question still says what it is worth.
+    const worth = form.quiz && (worthOf(field) || field.marks);
+    const answers = (some: Inputs) => {
+      change({ ...inputs, ...some });
+      if (problem) {
+        const { [field.key]: _fixed, ...rest } = found;
+        setFound(rest);
+      }
+    };
+    const answer = (key: string, value: string | string[]) => answers({ [key]: value });
+    const about = {
+      id,
+      labelId: `${id}-label`,
+      describedBy: described || undefined,
+      invalid: !!problem,
+      disabled,
+    };
+    const given = Object.hasOwn(inputs, field.key) ? inputs[field.key] : undefined;
+    const words = Object.hasOwn(inputs, otherKey(field)) ? inputs[otherKey(field)] : "";
     const title = (
       <>
         {field.label ?? "Question"}
@@ -215,6 +282,7 @@ export function AnswerForm({
             <span className="sr-only">(required)</span>
           </span>
         )}
+        {!!worth && <span className="fm-muted fm-worth"> {marksText(worth)}</span>}
       </>
     );
     return (
@@ -233,22 +301,39 @@ export function AnswerForm({
             {field.description}
           </p>
         )}
-        <Control
-          field={field}
-          id={id}
-          labelId={`${id}-label`}
-          describedBy={described || undefined}
-          invalid={!!problem}
-          disabled={disabled}
-          value={Object.hasOwn(inputs, field.key) ? inputs[field.key] : undefined}
-          change={(value) => {
-            change({ ...inputs, [field.key]: value });
-            if (problem) {
-              const { [field.key]: _fixed, ...rest } = found;
-              setFound(rest);
+        {field.rows ? (
+          <GridAnswer {...about} field={field} inputs={inputs} change={answers} />
+        ) : field.files ? (
+          <FileAnswer
+            {...about}
+            field={field}
+            value={given}
+            chosen={chosen}
+            change={(tokens) => answer(field.key, tokens)}
+          />
+        ) : (
+          <Control
+            {...about}
+            field={field}
+            value={given}
+            change={(value) => answer(field.key, value)}
+            own={
+              choseOther(field, inputs) && (
+                <Input
+                  id={`${id}-own`}
+                  className="fm-own"
+                  aria-label={`Your own answer to ${field.label ?? "this question"}`}
+                  placeholder="Your own answer"
+                  disabled={disabled}
+                  aria-invalid={!!problem && !words}
+                  aria-describedby={problem ? `${id}-problem` : undefined}
+                  value={typeof words === "string" ? words : ""}
+                  onChange={(event) => answer(otherKey(field), event.target.value)}
+                />
+              )
             }
-          }}
-        />
+          />
+        )}
         {problem && (
           <p id={`${id}-problem`} className="fm-problem">
             {problem}
@@ -259,45 +344,69 @@ export function AnswerForm({
   };
   return (
     <form
-      ref={element}
       noValidate
       className="fm-answer"
       onSubmit={(event) => {
         event.preventDefault();
         if (disabled || !answerable(form)) return;
-        const next = problems(form, inputs, validate);
+        const all = problems(current, inputs, validate);
+        // Going on asks only about this page; sending asks about every page.
+        const now = last ? asked(current) : (page?.fields ?? []);
+        const next = Object.fromEntries(
+          now.flatMap(({ key }) => (all[key] ? [[key, all[key]]] : [])),
+        );
         setFound(next);
-        const first = asked(form).find((field) => next[field.key]);
-        if (!first) return submit(toValues(form, inputs));
-        const control = document.getElementById(idOf(first));
-        (control?.matches("input,textarea,button")
-          ? control
-          : control?.querySelector<HTMLElement>("button")
-        )?.focus();
+        const first = now.find((field) => next[field.key]);
+        if (!first) {
+          if (last) submit(toValues(current, inputs), current);
+          else goTo(place + 1);
+          return;
+        }
+        const on = pages.findIndex(({ fields }) => fields.includes(first));
+        if (on === place) focusOn(first);
+        else goTo(on, first.key);
       }}
     >
-      <header className="fm-answer-head">
-        <Heading>{form.label ?? "Untitled form"}</Heading>
-        {form.description && <p className="fm-description">{form.description}</p>}
-        {required && (
-          <p className="fm-muted">
-            <span className="fm-required" aria-hidden="true">
-              *
-            </span>{" "}
-            means the question needs an answer.
-          </p>
+      <div
+        ref={top}
+        tabIndex={-1}
+        className="fm-answer-page"
+        {...(pages.length > 1
+          ? { role: "group", "aria-label": `Page ${place + 1} of ${pages.length}` }
+          : {})}
+      >
+        <header className="fm-answer-head">
+          <Heading>{form.label ?? "Untitled form"}</Heading>
+          {place === 0 && form.description && <p className="fm-description">{form.description}</p>}
+          {required && (
+            <p className="fm-muted">
+              <span className="fm-required" aria-hidden="true">
+                *
+              </span>{" "}
+              means the question needs an answer.
+            </p>
+          )}
+        </header>
+        {pages.length > 1 && (
+          <div className="fm-progress">
+            <span aria-hidden="true">
+              <span style={{ inlineSize: `${((place + 1) / pages.length) * 100}%` }} />
+            </span>
+            <p className="fm-muted">
+              Page {place + 1} of {pages.length}
+            </p>
+          </div>
         )}
-      </header>
-      {sections(form).map(({ iri, label, fields }) =>
-        iri === undefined ? (
-          fields.map(question)
-        ) : fields.length ? (
-          <section key={iri} className="fm-section" aria-label={label ?? "Section"}>
-            {label && <h2>{label}</h2>}
-            {fields.map(question)}
-          </section>
-        ) : null,
-      )}
+        {page &&
+          (page.iri === undefined ? (
+            page.fields.map(question)
+          ) : (
+            <section className="fm-section" aria-label={page.label ?? "Section"}>
+              {page.label && <h2>{page.label}</h2>}
+              {page.fields.map(question)}
+            </section>
+          ))}
+      </div>
       {!answerable(form) && (
         <p role="alert" className="fm-notice">
           {form.fields.length
@@ -305,14 +414,26 @@ export function AnswerForm({
             : "This form has no questions yet."}
         </p>
       )}
-      {children}
+      {last && children}
       <p role="alert" className="fm-problem">
-        {count > 0 &&
-          (count === 1 ? "One answer needs another look." : `${count} answers need another look.`)}
+        {onPage > 0 &&
+          (onPage === 1
+            ? "One answer needs another look."
+            : `${onPage} answers need another look.`)}
       </p>
-      <div>
+      <div className="fm-actions">
+        {place > 0 && (
+          <Button
+            type="button"
+            variant="outline"
+            disabled={disabled}
+            onClick={() => goTo(place - 1)}
+          >
+            Back
+          </Button>
+        )}
         <Button type="submit" disabled={disabled || !answerable(form)}>
-          {submitLabel}
+          {last ? submitLabel : "Next"}
         </Button>
       </div>
     </form>

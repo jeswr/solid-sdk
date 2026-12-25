@@ -14,8 +14,9 @@ import { DataFactory } from "n3";
 import { canonicalNQuads } from "./canonicalize.js";
 import { credentialDocumentLoader } from "./context-loader.js";
 import { digestRdfContent } from "./digest.js";
-import { isAbsoluteIri, requireObjectIri, safeObjectIri } from "./iri.js";
+import { escapeIri, isAbsoluteIri, requireObjectIri, safeObjectIri } from "./iri.js";
 import { serialize } from "./serialize.js";
+import { assertTypedLiterals, readTypedLiteral } from "./typed-literal.js";
 import type {
   AgentAuthorization,
   BitstringStatusListEntry,
@@ -40,6 +41,7 @@ import {
   STATUS_PURPOSE,
   SVC,
   SVC_AGENT_AUTHORIZATION,
+  VC,
   VC_CREDENTIAL,
   VC_CREDENTIAL_STATUS,
   VC_CREDENTIAL_SUBJECT,
@@ -65,8 +67,8 @@ function looksLikeIri(value: string): boolean {
   return /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(value);
 }
 
-/** Resolve a (possibly relative) credential type to an absolute IRI. */
-function typeIri(type: string): string {
+/** Resolve a (possibly relative) credential type to an absolute IRI. Package-internal. */
+export function typeIri(type: string): string {
   if (type === "VerifiableCredential") return VC_CREDENTIAL;
   // Preserve the signed pre-image of historical bare type names.
   if (type === "AgentAuthorizationCredential") return `${LEGACY_SVC_NS}${type}`;
@@ -104,6 +106,23 @@ function normalizeSubjectId(id: string | undefined): string | undefined {
     );
   }
   return id;
+}
+
+/**
+ * Refuse a subject that IS the credential when it makes a claim in the VC namespace. In the signed
+ * graph such a claim is the credential's own expiry, status or issuer, so anybody could move
+ * `validUntil` or `credentialStatus` there without breaking the signature, and a verifier that
+ * reads the credential's members would no longer see it. Ids are compared as they are signed.
+ */
+function assertNoCredentialClaims(credentialId: string, subject: CredentialSubject): void {
+  if (typeof subject.id !== "string" || escapeIri(subject.id) !== escapeIri(credentialId)) return;
+  const claim = Object.keys(subject).find((key) => key.startsWith(VC));
+  if (claim !== undefined) {
+    throw new Error(
+      `@jeswr/solid-vc: a credentialSubject with the credential's own id must not claim <${claim}>: ` +
+        "it would hide that member of the credential",
+    );
+  }
 }
 
 /**
@@ -201,7 +220,7 @@ const STATUS_CLAIM_TERMS: Readonly<Record<string, string>> = {
 };
 
 /** The predicate IRI for a subject claim key (absolute IRI kept; bare name homed). */
-function claimPredicate(claim: string): string {
+export function claimPredicate(claim: string): string {
   if (looksLikeIri(claim)) return claim;
   const status = STATUS_CLAIM_TERMS[claim];
   if (status !== undefined) return status;
@@ -210,7 +229,12 @@ function claimPredicate(claim: string): string {
 }
 
 /** Write one claim value (string IRI / typed literal / nested object / array). */
-function writeClaim(b: GraphBuilder, subject: NodeRef, claim: string, value: JsonValue): void {
+export function writeClaim(
+  b: GraphBuilder,
+  subject: NodeRef,
+  claim: string,
+  value: JsonValue,
+): void {
   const predicate = claimPredicate(claim);
   if (Array.isArray(value)) {
     for (const item of value) {
@@ -243,6 +267,12 @@ function writeClaim(b: GraphBuilder, subject: NodeRef, claim: string, value: Jso
   if (typeof value === "number") {
     const dt = Number.isInteger(value) ? `${XSD}integer` : `${XSD}double`;
     b.addLiteral(subject, predicate, String(value), dt);
+    return;
+  }
+  // `{ "@value", "@type" }` is a datatyped literal, not a node (throws when malformed).
+  const typed = readTypedLiteral(value);
+  if (typed !== undefined) {
+    b.addLiteral(subject, predicate, typed["@value"], typed["@type"]);
     return;
   }
   // A nested object → a fresh blank node carrying its own claims.
@@ -400,6 +430,7 @@ export function credentialToRdf(credential: Credential): Quad[] {
     ? credential.credentialSubject
     : [credential.credentialSubject];
   for (const s of subjects) {
+    assertNoCredentialClaims(id, s);
     writeSubject(b, subject, s);
   }
   return b.quads();
@@ -424,7 +455,11 @@ function jsonLdSubject(subject: CredentialSubject): Record<string, unknown> {
     return value;
   }
   return Object.fromEntries(
-    Object.entries(subject).map(([claim, value]) => [claim, valueFor(claim, value)]),
+    Object.entries(subject).map(([claim, value]) => {
+      // A value object is copied as it is, so refuse here what the RDF lowering refuses to sign.
+      assertTypedLiterals(value);
+      return [claim, valueFor(claim, value)];
+    }),
   );
 }
 
@@ -499,7 +534,10 @@ export function credentialToJsonLd(credential: Credential): Record<string, unkno
   // whitespace / absent) is OMITTED so the subject is anonymous — NOT copied through
   // as an empty-string `@id` (which is a present RELATIVE reference resolving against
   // the base, the parity gap this closes). A valid absolute id is byte-unchanged.
-  const normalized = subjects.map((subject) => jsonLdSubject(subjectWithNormalizedId(subject)));
+  const normalized = subjects.map((subject) => {
+    assertNoCredentialClaims(id, subject);
+    return jsonLdSubject(subjectWithNormalizedId(subject));
+  });
   doc.credentialSubject = normalized.length === 1 ? normalized[0] : normalized;
   return doc;
 }
@@ -603,8 +641,12 @@ export function buildAgentAuthorizationCredential(auth: AgentAuthorization): Cre
  *  - each base-free IRI is absolute or a fragment reference;
  *  - the base-free graph, with each `#x` read against a fresh sentinel base, is
  *    exactly the graph read against that base (nothing merged or dropped).
+ * Issue and verify both apply it, so a digest never vouches for such content.
  */
-async function refuseNonFragmentRelativeIris(content: string, contentType: string): Promise<void> {
+export async function refuseNonFragmentRelativeIris(
+  content: string,
+  contentType: string,
+): Promise<void> {
   const refuse = (): never => {
     throw new Error(
       "@jeswr/solid-vc: refusing to bind policyContent with a relative IRI other than a fragment " +

@@ -54,6 +54,10 @@
   background: var(--rail);
   color: var(--rail-foreground);
 }
+/* No taller than the frame, which the phone app's screen edges make smaller. */
+.suite-rail-slot > .suite-rail {
+  height: 100%;
+}
 .suite-sidebar-slot {
   grid-area: sidebar;
   background: var(--surface);
@@ -643,5 +647,35 @@
   .su-progress-fill {
     forced-color-adjust: none;
     background: Highlight;
+  }
+}
+/* A phone form's Save row: in view however long the form is, and above the keyboard.
+   The app's shell sets --keyboard-inset to what the keyboard covers. */
+@media (max-width: 767px), (max-height: 480px) {
+  [data-form-actions] {
+    position: sticky;
+    bottom: var(--keyboard-inset, 0px);
+    z-index: 5;
+    padding-block: var(--space-3);
+    background: var(--background);
+  }
+  .suite-shell .suite-main:has([data-form-actions]) {
+    padding-bottom: calc(var(--space-4) + var(--keyboard-inset, 0px));
+    /* A field that gets the focus stops above the row, not under it. */
+    scroll-padding-bottom: calc(var(--space-16) + var(--space-4) + var(--keyboard-inset, 0px));
+  }
+  [data-slot="dialog-content"]:has([data-form-actions]) {
+    overflow-y: auto;
+    scroll-padding-bottom: var(--space-16);
+  }
+  /* While typing, a dialog moves up into the room that is left and scrolls there. */
+  html[data-phone-keyboard] [data-slot="dialog-content"]:has([data-form-actions]) {
+    top: calc((100dvh - var(--keyboard-inset, 0px)) / 2);
+    height: auto;
+    min-height: 0;
+    max-height: calc(100dvh - var(--keyboard-inset, 0px));
+  }
+  [data-slot="dialog-content"] [data-form-actions] {
+    bottom: 0;
   }
 }

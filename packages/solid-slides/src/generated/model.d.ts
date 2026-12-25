@@ -11,8 +11,11 @@ export interface PresentationData {
   "description"?: string;
   "slideUrls"?: string[];
   "name": string;
+  "accent"?: string;
   "aspectRatio": "16:9" | "4:3";
-  "theme": "light" | "dark" | "contrast" | "warm";
+  "fonts"?: "modern" | "editorial" | "classic" | "plain" | "technical";
+  "theme": "light" | "dark" | "contrast" | "warm" | "forest" | "ocean" | "berry" | "slate" | "citrus" | "dusk";
+  "transition"?: "fade" | "slide" | "rise";
 }
 
 export interface PresentationWrapper extends EntityWrapper {
@@ -21,8 +24,11 @@ export interface PresentationWrapper extends EntityWrapper {
   "description"?: string;
   readonly "slideUrls": Set<string>;
   "name"?: string;
+  "accent"?: string;
   "aspectRatio"?: "16:9" | "4:3";
-  "theme"?: "light" | "dark" | "contrast" | "warm";
+  "fonts"?: "modern" | "editorial" | "classic" | "plain" | "technical";
+  "theme"?: "light" | "dark" | "contrast" | "warm" | "forest" | "ocean" | "berry" | "slate" | "citrus" | "dusk";
+  "transition"?: "fade" | "slide" | "rise";
 }
 
 export interface PresentationEntity {
@@ -46,6 +52,7 @@ export interface PresentationEntity {
 }
 
 export interface SlideData {
+  "objectUrls"?: string[];
   "image"?: string;
   "title"?: string;
   "position": number;
@@ -59,6 +66,7 @@ export interface SlideData {
 }
 
 export interface SlideWrapper extends EntityWrapper {
+  readonly "objectUrls": Set<string>;
   "image"?: string;
   "title"?: string;
   "position"?: number;
@@ -91,6 +99,68 @@ export interface SlideEntity {
   ): Promise<SlideData | undefined>;
 }
 
+export interface SlideObjectData {
+  "alt"?: string;
+  "image"?: string;
+  "position": number;
+  "text"?: string;
+  "behindText"?: boolean;
+  "fill"?: string;
+  "flip"?: string;
+  "height": number;
+  "rotation"?: number;
+  "shape"?: string;
+  "stroke"?: string;
+  "strokeWidth"?: number;
+  "textAlign"?: string;
+  "textColour"?: string;
+  "textSize"?: number;
+  "width": number;
+  "x": number;
+  "y": number;
+}
+
+export interface SlideObjectWrapper extends EntityWrapper {
+  "alt"?: string;
+  "image"?: string;
+  "position"?: number;
+  "text"?: string;
+  "behindText"?: boolean;
+  "fill"?: string;
+  "flip"?: string;
+  "height"?: number;
+  "rotation"?: number;
+  "shape"?: string;
+  "stroke"?: string;
+  "strokeWidth"?: number;
+  "textAlign"?: string;
+  "textColour"?: string;
+  "textSize"?: number;
+  "width"?: number;
+  "x"?: number;
+  "y"?: number;
+}
+
+export interface SlideObjectEntity {
+  readonly name: "SlideObject";
+  readonly typeIri: string;
+  readonly Wrapper: new (
+    term: string | Term,
+    dataset: DatasetCore,
+    factory: DataFactory,
+  ) => SlideObjectWrapper;
+  subject(resourceUrl: string): string;
+  build(resourceUrl: string, data: SlideObjectData): Store;
+  parse(resourceUrl: string, dataset: DatasetCore, options?: ParseOptions): SlideObjectData | undefined;
+  serialize(resourceUrl: string, data: SlideObjectData): Promise<string>;
+  storeToTurtle(store: Store): Promise<string>;
+  parseDocument(
+    resourceUrl: string,
+    body: string,
+    contentType?: string | null,
+  ): Promise<SlideObjectData | undefined>;
+}
+
 export declare const nodes: Readonly<Record<string, never>>;
 
 export interface GeneratedModel {
@@ -99,6 +169,7 @@ export interface GeneratedModel {
   readonly entities: {
   readonly Presentation: PresentationEntity;
   readonly Slide: SlideEntity;
+  readonly SlideObject: SlideObjectEntity;
   };
 }
 

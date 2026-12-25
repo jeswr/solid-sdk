@@ -47,7 +47,7 @@ Constants derive from `@jeswr/suite-vocab`; resource identities and written voca
 IRIs remain unchanged, including the untyped comment targets and version metadata.
 
 `src/document.ts` composes generated Document and Revision entities; `src/revision-policy.ts` retains the
-existing ten-minute/named revision policy, 100 automatic-revision limit, bigint revision
+existing ten-minute/named revision policy, limit of 100 automatic revisions or 4 million characters of them, bigint revision
 indexing, cycle guard, defaults, title and word-count errors. `src/comments.ts` uses
 generated Annotation/Quote parsing for required fields, nonblank text and closed
 motivation/version-kind enums. It retains motivation-dependent anchor checks,

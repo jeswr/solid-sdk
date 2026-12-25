@@ -3,7 +3,8 @@
 /** useOfflineResource edges: connectivity events, a missing fetch, and URL-scoped manual reloads. */
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { useOfflineResource } from '../src/react.js';
+import { useOfflineResource, useOfflineStatus } from '../src/react.js';
+import { createStatusSurface } from '../src/status.js';
 
 afterEach(() => {
   cleanup();
@@ -159,5 +160,30 @@ describe('useOfflineResource edges', () => {
     expect(result.current.state).toBe('success');
     expect(result.current.data).toBe('https://pod.example/new');
     expect(result.current.error).toBeUndefined();
+  });
+});
+
+describe('hydration', () => {
+  it('starts both hooks from their server snapshots, then reads the resource', async () => {
+    const surface = createStatusSurface();
+    const fetcher = vi.fn(async () => new Response('x'));
+    const seen: unknown[] = [];
+    try {
+      const { result } = renderHook(
+        () => {
+          const { pending } = useOfflineStatus(surface);
+          const { state, outdated } = useOfflineResource('https://pod.example/doc', {
+            fetch: fetcher,
+          });
+          seen.push({ pending, state, outdated });
+          return state;
+        },
+        { hydrate: true },
+      );
+      expect(seen[0]).toEqual({ pending: 0, state: 'loading', outdated: false });
+      await waitFor(() => expect(result.current).toBe('success'));
+    } finally {
+      surface.close();
+    }
   });
 });

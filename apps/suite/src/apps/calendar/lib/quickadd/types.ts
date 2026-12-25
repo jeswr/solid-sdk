@@ -4,6 +4,8 @@ export interface EventQuickAddContext {
   readonly now: Date;
   /** IANA zone, including UTC. */
   readonly tz: string;
+  /** The ISO date of a phrase that names a time but no day; without it, such a phrase is refused. */
+  readonly date?: string;
 }
 
 export interface EventDraft {

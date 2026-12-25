@@ -468,8 +468,8 @@ export function EditorToolbar({
       ),
     });
   if (editor.isActive("table")) {
-    const items = tableCommands(editor).map(([label, run]) => (
-      <DropdownMenuItem key={label} onSelect={choose(run)}>
+    const items = tableCommands(editor).map(([label, run, disabled = false]) => (
+      <DropdownMenuItem key={label} disabled={disabled} onSelect={choose(run)}>
         {label}
       </DropdownMenuItem>
     ));
@@ -590,8 +590,7 @@ export function EditorToolbar({
           !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key) ||
           event.altKey ||
           event.ctrlKey ||
-          event.metaKey ||
-          (event.target as HTMLElement).tagName === "INPUT"
+          event.metaKey
         )
           return;
         const available = controls();

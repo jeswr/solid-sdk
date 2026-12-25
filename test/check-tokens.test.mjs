@@ -84,6 +84,8 @@ test("native staging and export output are excluded while suite source remains c
 test("only sample files and the listed cover palettes may hold their own colours", () => {
   expect(isPicture("public/samples/drive/floor-plan.svg")).toBe(true);
   expect(isPicture("src/apps/music/lib/cover.ts")).toBe(true);
+  expect(isPicture("src/apps/sheets/lib/templates/colours.ts")).toBe(true);
+  expect(isPicture("src/apps/sheets/lib/templates/index.ts")).toBe(false);
   expect(isPicture("src/apps/music/lib/cover.ts.css")).toBe(false);
   expect(isPicture("src/apps/music/components/music.css")).toBe(false);
   expect(isPicture("src/public/samples/a.css")).toBe(false);

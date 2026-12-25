@@ -3,7 +3,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 
 import type { ReactNode } from "react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { REPORT_PDF } from "../src/lib/demo-pod/binaries";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import type { PodSession } from "../src/lib/session/pod-session";
@@ -102,6 +102,11 @@ async function openRow(url: string) {
 afterEach(() => {
   vi.restoreAllMocks();
   localStorage.clear();
+});
+
+// The test DOM names Safari's maker, where a PDF gets a button; these tests read the frame.
+beforeEach(() => {
+  vi.spyOn(navigator, "vendor", "get").mockReturnValue("Google Inc.");
 });
 
 it.each([

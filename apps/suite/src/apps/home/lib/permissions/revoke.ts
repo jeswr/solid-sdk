@@ -14,6 +14,14 @@ import { DataFactory, Store, Writer } from "n3";
 import { isomorphic } from "rdf-isomorphic";
 import { httpUrl, parseResource, readResource, serializeTurtle } from "../model/rdf";
 import { isGroupsFolderGrant } from "./groups-folder";
+import {
+  addProfileRead,
+  isProfileLine,
+  isProfileRead,
+  keepProfileReadable,
+  passesToProfile,
+  profileOf,
+} from "./public-profile";
 import type {
   AgentRow,
   ModeId,
@@ -90,6 +98,8 @@ export interface RestoreDelta {
 }
 export interface RevokePlan {
   changes: RevokeChange[];
+  /** The account whose profile everyone can still read afterwards, if they can now. */
+  keepsProfile?: string;
   /** Rule-level inverse; refuses (RestoreConflictError) only when a rule was changed elsewhere. */
   restore?: RestoreDelta[];
 }
@@ -116,21 +126,30 @@ export function removalKey(r: PermissionResource, subject = r.subject): string {
 /**
  * `make-private` takes every public and signed-in grant found, except the public Read of the
  * account's own groups folder in `storage`: without it no share made with a group works.
+ *
+ * With `webId`, the public Read of that account's profile stays as well, because signing in needs
+ * it (`public-profile.ts`). Only the profile's own line, removed by itself, takes it away.
  */
 export function planRevoke(
   target: AgentRow | PermissionLine | PermissionsSnapshot,
   scope: "line" | "all",
+  storage?: string,
+  webId?: string,
 ): RevokePlan;
 export function planRevoke(
   target: AgentRow | PermissionLine | PermissionsSnapshot,
   scope: "make-private",
   storage: string,
+  webId?: string,
 ): RevokePlan;
 export function planRevoke(
   target: AgentRow | PermissionLine | PermissionsSnapshot,
   scope: "line" | "all" | "make-private",
   storage?: string,
+  webId?: string,
 ): RevokePlan {
+  const keepsProfile =
+    webId && !("resources" in target && isProfileLine(target, webId)) ? webId : undefined;
   const rows = "rows" in target ? target.rows : "lines" in target ? [target] : [];
   const lines =
     "resources" in target
@@ -144,6 +163,8 @@ export function planRevoke(
   for (const line of lines)
     for (const r of line.resources) {
       if (scope === "make-private" && isGroupsFolderGrant(r, storage as string)) continue;
+      if (keepsProfile && isProfileRead(r, keepsProfile) && r.modes.every((m) => m === "read"))
+        continue;
       const row = rows.find((row) => row.lines.includes(line));
       const subject =
         r.subject ??
@@ -167,7 +188,7 @@ export function planRevoke(
       };
       changes.set(removalKey(r, subject), change);
     }
-  return { changes: [...changes.values()] };
+  return { changes: [...changes.values()], ...(keepsProfile ? { keepsProfile } : {}) };
 }
 function selector(subject: Subject): [string, string] {
   switch (subject.kind) {
@@ -803,6 +824,19 @@ export async function applyRevoke(
     documents.set(restore.source, []);
   }
   const undo: RevokePlan = { changes: [], restore: [] };
+  const { keepsProfile } = plan;
+  const passed = keepsProfile
+    ? plan.changes.filter((change) => passesToProfile(change, keepsProfile))
+    : [];
+  if (keepsProfile && passed.length)
+    await keepProfileReadable(
+      { fetch: options.fetch, webId: keepsProfile, storageUrl: options.storage },
+      plan.changes
+        .filter(({ scope, resource }) =>
+          passed.some((change) => change.scope === scope && change.resource === resource),
+        )
+        .map(({ subject }) => subject.kind),
+    );
   try {
     for (const [url, changes] of documents) {
       for (let attempt = 0; ; attempt++) {
@@ -821,6 +855,17 @@ export async function applyRevoke(
           const detached = new Map<string, string[]>();
           for (const change of await resolveChanges(dataset, changes))
             removeSubject(dataset, change, detached);
+          // Everyone could do more with the profile than read it: that goes, and reading stays.
+          if (
+            keepsProfile &&
+            changes.some(({ resource, scope, ...change }) =>
+              isProfileRead(
+                { ...change, url: resource, inherited: scope === "members" },
+                keepsProfile,
+              ),
+            )
+          )
+            addProfileRead(dataset, profileOf(keepsProfile));
         }
         // Revocations and inverse plans (even caller-built ones) obey one rule: the
         // owner keeps Control of every scope where they had it before this write.

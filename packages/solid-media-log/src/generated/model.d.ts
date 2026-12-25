@@ -5,13 +5,85 @@ import type { DataFactory, DatasetCore, Term } from "@rdfjs/types";
 import type { EntityWrapper, ModelManifest, ParseOptions } from "@jeswr/model-runtime";
 import type { Store } from "n3";
 
+export interface MediaListItemData {
+  "description"?: string;
+  "item": string;
+  "name"?: string;
+  "position": number;
+}
+
+export interface MediaListItemWrapper extends EntityWrapper {
+  "description"?: string;
+  "item"?: string;
+  "name"?: string;
+  "position"?: number;
+}
+
+export interface MediaListItemEntity {
+  readonly name: "MediaListItem";
+  readonly typeIri: string;
+  readonly Wrapper: new (
+    term: string | Term,
+    dataset: DatasetCore,
+    factory: DataFactory,
+  ) => MediaListItemWrapper;
+  subject(resourceUrl: string): string;
+  build(resourceUrl: string, data: MediaListItemData): Store;
+  parse(resourceUrl: string, dataset: DatasetCore, options?: ParseOptions): MediaListItemData | undefined;
+  serialize(resourceUrl: string, data: MediaListItemData): Promise<string>;
+  storeToTurtle(store: Store): Promise<string>;
+  parseDocument(
+    resourceUrl: string,
+    body: string,
+    contentType?: string | null,
+  ): Promise<MediaListItemData | undefined>;
+}
+
+export interface MediaListData {
+  "title": string;
+  "description"?: string;
+  "items"?: string[];
+  "listPurpose": "collection" | "up-next";
+}
+
+export interface MediaListWrapper extends EntityWrapper {
+  "title"?: string;
+  "description"?: string;
+  readonly "items": Set<string>;
+  "listPurpose"?: "collection" | "up-next";
+}
+
+export interface MediaListEntity {
+  readonly name: "MediaList";
+  readonly typeIri: string;
+  readonly Wrapper: new (
+    term: string | Term,
+    dataset: DatasetCore,
+    factory: DataFactory,
+  ) => MediaListWrapper;
+  subject(resourceUrl: string): string;
+  build(resourceUrl: string, data: MediaListData): Store;
+  parse(resourceUrl: string, dataset: DatasetCore, options?: ParseOptions): MediaListData | undefined;
+  serialize(resourceUrl: string, data: MediaListData): Promise<string>;
+  storeToTurtle(store: Store): Promise<string>;
+  parseDocument(
+    resourceUrl: string,
+    body: string,
+    contentType?: string | null,
+  ): Promise<MediaListData | undefined>;
+}
+
 export interface MediaLogData {
   "finished"?: Date;
   "started"?: Date;
   "origin"?: string;
+  "added"?: Date;
+  "privateNote"?: string;
   "progress"?: number;
+  "progressTotal"?: number;
   "progressUnit"?: "page" | "episode";
   "repeatCount"?: number;
+  "season"?: number;
   "source"?: string;
   "status": "want" | "in-progress" | "finished" | "abandoned";
   "creator"?: string;
@@ -27,9 +99,13 @@ export interface MediaLogWrapper extends EntityWrapper {
   "finished"?: Date;
   "started"?: Date;
   "origin"?: string;
+  "added"?: Date;
+  "privateNote"?: string;
   "progress"?: number;
+  "progressTotal"?: number;
   "progressUnit"?: "page" | "episode";
   "repeatCount"?: number;
+  "season"?: number;
   "source"?: string;
   "status"?: "want" | "in-progress" | "finished" | "abandoned";
 }
@@ -73,9 +149,13 @@ export interface MediaLogEntryNodeWrapper extends EntityWrapper {
   "started"?: Date;
   "origin"?: string;
   "about"?: string;
+  "added"?: Date;
+  "privateNote"?: string;
   "progress"?: number;
+  "progressTotal"?: number;
   "progressUnit"?: "page" | "episode";
   "repeatCount"?: number;
+  "season"?: number;
   "source"?: string;
   "status"?: "want" | "in-progress" | "finished" | "abandoned";
 }
@@ -110,6 +190,8 @@ export interface GeneratedModel {
   readonly manifest: ModelManifest;
   readonly prefixes: Record<string, string>;
   readonly entities: {
+  readonly MediaListItem: MediaListItemEntity;
+  readonly MediaList: MediaListEntity;
   readonly MediaLog: MediaLogEntity;
   };
 }

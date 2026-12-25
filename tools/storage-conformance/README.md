@@ -281,5 +281,9 @@ integration lane after dependency-first builds. It reuses cssTarget.start() and 
 7.2.0 file configuration, creates a fresh username through pod-auth/registration, drives real
 password login/WebID selection/OIDC consent through a local UI driver, checks the RDF names,
 and proves the returned Identity's PodAuth session reads an owner-only pod (anonymous 401/403).
+`integration/owner-only-above.test.ts` starts CSS in its ACP configuration with different access
+documents in the server's root (none, one for every signed-in account, one for everyone, a write-only
+one), signs in through pod-auth and checks `accessAboveStorage` and `checkOwnerOnlyAuto` with and
+without `signedInAbove` against what a second account can really read.
 It has no skips or environment gate and requires permission to open loopback sockets. This lane
 is separate from offline unit tests, as required by ADR-009.

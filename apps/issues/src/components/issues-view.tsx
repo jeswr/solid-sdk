@@ -351,7 +351,7 @@ export function IssuesView() {
   // whole `issues` object, which `useIssues` rebuilds every render) so this
   // callback's identity is stable and the load effect does NOT re-run on every
   // render (which would loop fetch→setState→render).
-  const { listSavedViews, saveView } = issues;
+  const { listSavedViews, saveView, notifyAssignment } = issues;
   const canCreate = issues.canCreate;
   const loadSavedViews = useCallback(async () => {
     const url = tracker.trackerUrl;
@@ -667,7 +667,7 @@ export function IssuesView() {
         if (values.assignee) {
           void runAutomations({ type: "OnAssigned", url: createdUrl });
           // New issue — no previous assignee (the transition is `-> assignee`).
-          issues.notifyAssignment({ issueUrl: createdUrl, assignee: values.assignee, issueTitle: values.title });
+          notifyAssignment({ issueUrl: createdUrl, assignee: values.assignee, issueTitle: values.title });
         }
       }
     }
@@ -873,7 +873,7 @@ export function IssuesView() {
         // with the EXACT persisted transition passed by the controller (the new
         // `value` + the pre-edit `original.assignee`), never a racy live-list read.
         // A cleared assignee (value undefined) is a no-op in the Announcer.
-        issues.notifyAssignment({
+        notifyAssignment({
           issueUrl: url,
           assignee: typeof value === "string" && value.length > 0 ? value : undefined,
           previousAssignee: original.assignee,
@@ -881,7 +881,7 @@ export function IssuesView() {
         });
       }
     },
-    [runAutomations, issues.notifyAssignment],
+    [runAutomations, notifyAssignment],
   );
   const { edit: inlineEdit, editStatus: inlineStatusEdit } = makeInlineEditController(
     { getIssues: issues.getIssues, setIssuesLocal: issues.setIssuesLocal, persist: issues.persist, refresh: issues.refresh },

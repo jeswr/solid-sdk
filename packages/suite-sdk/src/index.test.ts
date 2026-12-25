@@ -381,6 +381,34 @@ test("forwards ownStorageRoots and keys the session on their contents, not array
   });
 });
 
+test("defaults ownStorageRoots to the session's verified storages", async () => {
+  const own = { ...alice, storages: ["https://elsewhere.example/alice/", "https://8.8.4.4/"] };
+  const { auth, fetch, emit } = fakeAuth(own);
+  await mount(auth);
+  const draft = roomInvitation("https://pod.example/room/");
+  const refused = { delivered: false, inbox, reason: "invalid-target" };
+  const delivered = { delivered: true, inbox };
+  expect(await action(recipient, draft)).toEqual(refused);
+  expect(fetch.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+  // Other options do not switch the default off.
+  options = { clock: () => 0 };
+  await act(update);
+  expect(await action(recipient, draft)).toEqual(refused);
+  // An explicit list replaces it, also an empty one.
+  options = { ownStorageRoots: [] };
+  await act(update);
+  expect(await action(recipient, draft)).toEqual(delivered);
+  options = { ownStorageRoots: ["https://8.8.4.4/inbox/"] };
+  await act(update);
+  expect(await action(recipient, draft)).toEqual(refused);
+  // The default follows the account.
+  options = undefined;
+  await emit("login", { ...alice, storages: ["https://elsewhere.example/alice/"] });
+  expect(await action(recipient, draft)).toEqual(delivered);
+  await emit("login", own);
+  expect(await action(recipient, draft)).toEqual(refused);
+});
+
 test("forwards devLoopback and dnsLookup so local development recipients can be notified", async () => {
   const local = "http://localhost:3000/profile#me";
   const localInbox = "http://localhost:3000/inbox/";

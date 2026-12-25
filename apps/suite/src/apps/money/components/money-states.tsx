@@ -17,7 +17,7 @@ export function MoneyLoading() {
 export function MoneyOpening() {
   return (
     <>
-      <h1>Opening Money</h1>
+      <h1 data-page-title="off">Opening Money</h1>
       <MoneyLoading />
     </>
   );
@@ -173,7 +173,7 @@ export function MoneyContent({ children }: { children: ReactNode }) {
       )}
       {money.status === "loading" ? (
         <>
-          <h1>Opening Money</h1>
+          <h1 data-page-title="off">Opening Money</h1>
           <MoneyLoading />
         </>
       ) : wholeError ? (

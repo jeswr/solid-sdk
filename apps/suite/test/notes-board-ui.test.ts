@@ -131,6 +131,17 @@ const undo = () =>
   });
 
 describe("reordering cards", () => {
+  it("leaves the places of notes that are not shown here as they are", async () => {
+    const url = (title: string) => note(title).url;
+    // One is archived and still loading, the other is not on this device while offline.
+    prefs = { ...prefs, order: ["Gamma", "Older", "Alpha", "Beta", "Archived"].map(url) };
+    mocks.context = { ...mocks.context, prefs };
+    ui = await mount(tree());
+    expect(titles()).toEqual(["Pinned", "Gamma", "Alpha", "Beta"]);
+    await act(() => card("Gamma").querySelector<HTMLElement>(".notes-card-body")?.focus());
+    await key(document.activeElement as Element, "J", true);
+    expect(prefs.order).toEqual(["Alpha", "Gamma", "Beta", "Older", "Archived"].map(url));
+  });
   /** Three cards side by side under the pinned one. */
   function layOut() {
     for (const [index, title] of ["Alpha", "Beta", "Gamma"].entries())
@@ -176,6 +187,38 @@ describe("reordering cards", () => {
     await pointer(window, "pointermove", 250, 190);
     await pointer(window, "pointerup", 250, 190);
     expect(prefs.order).toEqual([]);
+  });
+  it("moves a card that a finger holds first, and puts the selection back", async () => {
+    ui = await mount(tree());
+    layOut();
+    const body = card("Alpha").querySelector(".notes-card-body") as HTMLElement;
+    const scrolls = () => {
+      const move = new Event("touchmove", { bubbles: true, cancelable: true });
+      body.dispatchEvent(move);
+      return !move.defaultPrevented;
+    };
+    const hold = () => act(() => new Promise((resolve) => setTimeout(resolve, LONG_PRESS_MS + 40)));
+    await pointer(body, "pointerdown", 10, 110, "touch");
+    expect(scrolls()).toBe(true);
+    await hold();
+    expect(document.body.textContent).toContain("1 selected");
+    expect(scrolls()).toBe(false);
+    // A finger is never quite still.
+    await pointer(window, "pointermove", 14, 112, "touch");
+    expect(card("Alpha").dataset.dragging).toBeUndefined();
+    await pointer(window, "pointermove", 250, 190, "touch");
+    expect(card("Alpha").dataset.dragging).toBe("true");
+    expect(document.body.textContent).toContain("0 selected");
+    await pointer(window, "pointerup", 250, 190, "touch");
+    await redraw();
+    expect(titles()).toEqual(["Pinned", "Beta", "Gamma", "Alpha"]);
+    expect(scrolls()).toBe(true);
+    // A second finger, or a scroll that the browser took over, lets go of the card.
+    await pointer(body, "pointerdown", 10, 110, "touch");
+    await hold();
+    await pointer(window, "pointercancel", 10, 110, "touch");
+    expect(scrolls()).toBe(true);
+    expect(store().openNote).not.toHaveBeenCalled();
   });
   it("moves the focused card with Shift+J and Shift+K, within its section", async () => {
     ui = await mount(tree());
@@ -293,6 +336,8 @@ describe("undoing moves", () => {
     const names: string[] = [];
     for (const article of document.querySelectorAll<HTMLElement>(".notes-card")) {
       await click(button("More note actions", article));
+      // On a busy machine the menu can come a moment after the press.
+      await vi.waitFor(() => expect(button("Delete")).toBeDefined());
       await click(button("Delete"));
       names.push(mocks.toast.success.mock.lastCall?.[0] as string);
       await key(document.body, "Escape");
@@ -331,7 +376,7 @@ describe("undoing moves", () => {
     ]);
     expect(store().mutations.save).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ title: "Alpha" }),
-      { reminder: "2030-01-01T08:00:00.000Z" },
+      { reminder: "2030-01-01T08:00:00.000Z", repeat: null },
     );
   });
 });

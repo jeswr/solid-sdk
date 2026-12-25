@@ -75,9 +75,7 @@ export function PhotoSlide({
         />
       )}
       {!small.url && !full.url && !failed && (
-        <span className="pho-slide-wait" role="status">
-          Loading {photo.name}…
-        </span>
+        <span className="pho-slide-wait">Loading {photo.name}…</span>
       )}
       {failed && active && (
         <div className="pho-slide-error">

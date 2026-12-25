@@ -21,6 +21,7 @@ import {
   DEFAULT_HOSTNAME_DENYLIST,
   type DnsLookup,
   GuardError,
+  type GuardOptions,
   guardedFetch,
   isDeniedHostname,
   normalizeHostForClassification,
@@ -1259,5 +1260,93 @@ describe("guard — one-shot guardedFetch + assertSafeUrl + helpers", () => {
     expect(normalizeHostForClassification("Alice.Example")).toBe("alice.example");
     expect(normalizeHostForClassification("127.0.0.1.evil.com")).toBe("127.0.0.1.evil.com");
     expect(normalizeHostForClassification("a b c")).toBe("a b c");
+  });
+});
+
+// A resolver may answer a local name with a public address, so the name itself is refused.
+describe("local names are refused by name in the resolver branch (sst-grc0)", () => {
+  const Local = [
+    "https://local/doc",
+    "https://printer.local/doc",
+    "https://PRINTER.LOCAL/doc",
+    "https://a.b.local./doc",
+    "https://printer%2elocal/doc",
+  ];
+  const Localhost = [
+    "https://localhost/doc",
+    "https://LocalHost./doc",
+    "https://api.localhost/doc",
+    "https://a.b.localhost./doc",
+  ];
+  const setup = (options: Partial<GuardOptions> = {}, address = "93.184.216.34") => {
+    const { fetch, calls } = okFetch();
+    const dnsLookup = vi.fn<DnsLookup>(async () => [{ address, family: 4 }]);
+    return {
+      guarded: createGuardedFetch({ pinningFetch: fetch, dnsLookup, ...options }),
+      calls,
+      dnsLookup,
+    };
+  };
+
+  it.each([
+    ...Local,
+    ...Localhost,
+  ])("refuses %s although DNS answers a public address", async (url) => {
+    const { guarded, calls, dnsLookup } = setup();
+    await expect(guarded(url)).rejects.toBeInstanceOf(SsrfError);
+    expect(dnsLookup).not.toHaveBeenCalled();
+    expect(calls).toEqual([]);
+  });
+
+  it.each(Local)("refuses %s under allowLoopback too", async (url) => {
+    for (const address of ["93.184.216.34", "127.0.0.1"]) {
+      const { guarded, calls, dnsLookup } = setup({ allowLoopback: true }, address);
+      await expect(guarded(url)).rejects.toBeInstanceOf(SsrfError);
+      await expect(guarded(url.replace("https:", "http:"))).rejects.toBeInstanceOf(SsrfError);
+      expect(dnsLookup).not.toHaveBeenCalled();
+      expect(calls).toEqual([]);
+    }
+  });
+
+  it("keeps localhost names reachable under allowLoopback, with the address check still applied", async () => {
+    const dev = setup({ allowLoopback: true }, "127.0.0.1");
+    for (const url of ["http://localhost:3000/doc", "http://api.localhost:3000/doc"]) {
+      expect((await dev.guarded(url)).status).toBe(200);
+    }
+    expect(dev.dnsLookup).toHaveBeenCalledTimes(2);
+    const lan = setup({ allowLoopback: true }, "10.0.0.5");
+    await expect(lan.guarded("http://localhost:3000/doc")).rejects.toBeInstanceOf(SsrfError);
+    expect(lan.calls).toEqual([]);
+  });
+
+  it("does not mistake look-alike public names for local ones", async () => {
+    const { guarded, calls } = setup();
+    for (const url of [
+      "https://notlocal/doc",
+      "https://mylocalhost/doc",
+      "https://localhost.example/doc",
+      "https://local.example/doc",
+    ]) {
+      expect((await guarded(url)).status).toBe(200);
+    }
+    expect(calls).toHaveLength(4);
+  });
+
+  it("refuses a redirect to a local name", async () => {
+    const calls: string[] = [];
+    const fetch = (async (url: string | URL | Request) => {
+      calls.push(String(url));
+      return new Response(null, { status: 302, headers: { location: "https://nas.local/doc" } });
+    }) as typeof globalThis.fetch;
+    const { guarded } = setup({ pinningFetch: fetch });
+    await expect(guarded("https://registry.example/doc")).rejects.toBeInstanceOf(SsrfError);
+    expect(calls).toEqual(["https://registry.example/doc"]);
+  });
+
+  it("applies to assertSafeUrl", async () => {
+    const dnsLookup: DnsLookup = async () => [{ address: "93.184.216.34", family: 4 }];
+    for (const url of ["https://printer.local/doc", "https://api.localhost/doc"]) {
+      await expect(assertSafeUrl(url, { dnsLookup })).rejects.toBeInstanceOf(SsrfError);
+    }
   });
 });

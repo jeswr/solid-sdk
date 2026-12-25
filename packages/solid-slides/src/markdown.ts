@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import { Marked } from "marked";
 import sanitizeHtml from "sanitize-html";
 import { type Deck, newDeck, newSlide, normaliseLineEndings, type Slide } from "./deck.js";
@@ -29,7 +30,7 @@ export function renderSlideMarkdown(text: string): string {
       "hr",
       "a",
     ],
-    allowedAttributes: { a: ["href", "title", "rel"] },
+    allowedAttributes: { a: ["href", "title", "rel"], ol: ["start"] },
     allowedSchemes: ["https", "http", "mailto"],
     allowProtocolRelative: false,
     transformTags: { a: sanitizeHtml.simpleTransform("a", { rel: "noopener noreferrer" }) },
@@ -44,6 +45,13 @@ export function decodeDeck(value: string): Deck {
   const result = parseDeck(VALIDATION_URL, buildDeck(VALIDATION_URL, candidate));
   if (!result) throw new TypeError("Invalid presentation");
   return result;
+}
+/** The line that holds a slide's title: its first main heading, or a smaller one it starts with. */
+function titleLine(lines: readonly string[], exported: boolean): number {
+  const main = lines.findIndex((line) => /^# /.test(line));
+  if (main >= 0 || exported) return main;
+  const first = lines.findIndex((line) => line.trim());
+  return /^#{2,6} /.test(lines[first] ?? "") ? first : -1;
 }
 /** Conventional Markdown has no front matter. Only a line exactly --- splits slides. */
 export function deckFromMarkdown(markdown: string, now = new Date()): Deck {
@@ -73,6 +81,9 @@ export function deckFromMarkdown(markdown: string, now = new Date()): Deck {
               name: d.name,
               description: d.description,
               theme: d.theme,
+              fonts: d.fonts,
+              accent: d.accent,
+              transition: d.transition,
               aspectRatio: d.aspectRatio,
               created: new Date(d.created),
               modified: new Date(d.modified),
@@ -88,8 +99,9 @@ export function deckFromMarkdown(markdown: string, now = new Date()): Deck {
     }
     const notesAt = lines.findIndex((line) => line === "???" || /^Note:(?: |$)/.test(line));
     const bodyLines = notesAt < 0 ? lines : lines.slice(0, notesAt);
-    const titleAt = bodyLines.findIndex((line) => /^# /.test(line));
-    const title = titleAt < 0 ? "" : (bodyLines.splice(titleAt, 1)[0] as string).slice(2);
+    const titleAt = titleLine(bodyLines, exported);
+    const title =
+      titleAt < 0 ? "" : (bodyLines.splice(titleAt, 1)[0] as string).replace(/^#+ /, "");
     const noteLines =
       notesAt < 0
         ? []

@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { expect, test, vi } from "vitest";
-import { createInboxReader, createNotifyClient } from "./client.js";
+import { createInboxReader, createNotifyClient, inboxNotificationDate } from "./client.js";
 
 const webId = "https://8.8.8.8/profile#me";
 const inbox = "https://8.8.4.4/inbox/";
@@ -700,4 +700,143 @@ test("remember returns copies and does not remember a child whose read was abort
   expect(fetch.mock.calls.map(([url]) => url)).toEqual([inbox, `${inbox}a`]);
   (item as { summary?: string }).summary = "changed";
   expect((await reader.list(inbox))[0]?.summary).toBe("hello");
+});
+
+// AUTHORED-BY Claude Opus 5.6
+function dated(entries: Record<string, string>) {
+  const contains = Object.keys(entries).map((name) => `<${inbox}${name}>`);
+  return turtle(
+    [
+      `<${inbox}> <http://www.w3.org/ns/ldp#contains> ${contains.join(", ")}.`,
+      ...Object.entries(entries).flatMap(([name, date]) =>
+        date ? [`<${inbox}${name}> <http://purl.org/dc/terms/modified> ${date}.`] : [],
+      ),
+    ].join("\n"),
+  );
+}
+const claims = (summary: string, published: string) =>
+  turtle(`${as} <#it> a as:Announce; as:summary "${summary}"; as:published "${published}".`);
+
+test("orders by the server's date, so a sender's future or forged date gains nothing (sst-8db7)", async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (url) => {
+    if (url === inbox)
+      return dated({
+        forged: '"2026-01-01T00:00:00Z"',
+        real: '"2026-01-02T00:00:00Z"',
+        odd: "<https://example.org/not-a-date>",
+        header: "",
+      });
+    if (url === `${inbox}forged`) return claims("forged", "2099-01-01T00:00:00Z");
+    if (url === `${inbox}real`) return claims("real", "2020-01-01T00:00:00Z");
+    if (url === `${inbox}header`) {
+      const response = claims("header", "2099-01-01T00:00:00Z");
+      response.headers.set("last-modified", "Thu, 01 Jan 2026 12:00:00 GMT");
+      return response;
+    }
+    return claims("odd", "2025-01-01T00:00:00Z");
+  });
+  const items = await createInboxReader({ fetch }).list(inbox);
+  expect(items.map(({ summary, received }) => [summary, received])).toEqual([
+    ["real", "2026-01-02T00:00:00.000Z"],
+    ["header", "2026-01-01T12:00:00.000Z"],
+    ["forged", "2026-01-01T00:00:00.000Z"],
+    ["odd", undefined],
+  ]);
+});
+
+test("goes by the claimed dates among children the server recorded at one moment", async () => {
+  const same = '"2026-01-01T00:00:00Z"';
+  const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (url) => {
+    if (url === inbox) return dated({ a: same, b: same, c: same, d: same });
+    if (url === `${inbox}a`) return note();
+    return claims("x", url === `${inbox}c` ? "2025-12-31T00:00:00Z" : "2025-12-01T00:00:00Z");
+  });
+  const items = await createInboxReader({ fetch }).list(inbox);
+  expect(items.map((item) => item.url.slice(-1))).toEqual(["c", "b", "d", "a"]);
+});
+
+test("without a server date, a date in the future counts as now", async () => {
+  const now = Date.parse("2026-06-01T00:00:00Z");
+  expect(inboxNotificationDate({ published: "2099-01-01T00:00:00Z" }, now)).toBe(
+    "2026-06-01T00:00:00.000Z",
+  );
+  expect(inboxNotificationDate({ received: "2099-01-01T00:00:00Z" }, now)).toBe(
+    "2026-06-01T00:00:00.000Z",
+  );
+  expect(inboxNotificationDate({ published: "2026-01-01T00:00:00Z", received: "nonsense" })).toBe(
+    "2026-01-01T00:00:00.000Z",
+  );
+  expect(inboxNotificationDate({})).toBeUndefined();
+  // The reader uses its own clock.
+  const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (url) => {
+    if (url === inbox) return listing([`${inbox}b`, `${inbox}a`]);
+    return claims("x", url === `${inbox}b` ? "2099-01-01T00:00:00Z" : "2026-06-01T00:00:00Z");
+  });
+  const items = await createInboxReader({ fetch, clock: () => now }).list(inbox);
+  expect(items.map((item) => item.url)).toEqual([`${inbox}a`, `${inbox}b`]);
+});
+
+test.each([
+  [true, ["newest", "new", "old", "same", "undated"]],
+  [undefined, ["newest", "undated", "old", "same", "new"]],
+])("spends maxItems on the newest children first when asked (%s), else in listing order", async (newestFirst, order) => {
+  const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (url) =>
+    url === inbox
+      ? dated({
+          newest: '"2026-02-01T00:00:00Z"',
+          undated: "",
+          old: '"2025-01-01T00:00:00Z"',
+          same: '"2025-01-01T00:00:00Z"',
+          new: '"2026-01-01T00:00:00Z"',
+        })
+      : note(),
+  );
+  const reader = createInboxReader({
+    fetch,
+    maxItems: 1,
+    remember: true,
+    ...(newestFirst ? { newestFirst } : {}),
+  });
+  for (const expected of order) {
+    fetch.mockClear();
+    await reader.list(inbox);
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([inbox, `${inbox}${expected}`]);
+  }
+});
+
+test("takes turns retrying unreadable children and gives up on each after three failures (sst-890d)", async () => {
+  const members = ["a", "b", "c"].map((name) => `${inbox}${name}`);
+  const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (url) => {
+    if (url === inbox) return listing(members);
+    return new Response("no", { status: 500 });
+  });
+  const reader = createInboxReader({ fetch, maxItems: 1, remember: true });
+  const tried: string[] = [];
+  const truncated: boolean[] = [];
+  for (let i = 0; i < 11; i++) {
+    fetch.mockClear();
+    truncated.push((await reader.listPage(inbox)).truncated);
+    tried.push(
+      fetch.mock.calls
+        .map(([url]) => String(url).slice(inbox.length))
+        .filter(Boolean)
+        .join(),
+    );
+  }
+  // It used to retry `a` for ever, and to say for ever that something was unread.
+  expect(tried).toEqual(["a", "b", "c", "a", "b", "c", "a", "b", "c", "", ""]);
+  expect(truncated.slice(-3)).toEqual([false, false, false]);
+  expect(truncated[0]).toBe(true);
+});
+
+test("reads only the selected children, and counts only them", async () => {
+  const members = ["a", "b", "c"].map((name) => `${inbox}${name}`);
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockImplementation(async (url) => (url === inbox ? listing(members) : note()));
+  const select = vi.fn((url: string) => url !== `${inbox}b`);
+  const page = await createInboxReader({ fetch, select, maxItems: 2 }).listPage(inbox);
+  expect(page.notifications.map((item) => item.url)).toEqual([`${inbox}a`, `${inbox}c`]);
+  expect(page.truncated).toBe(false);
+  expect(page.members).toEqual(members);
 });

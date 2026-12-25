@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex
 "use client";
+import type { ChipRef } from "@jeswr/suite-sdk/chips/core";
 import {
   Button,
   Dialog,
@@ -12,7 +13,10 @@ import {
 } from "@jeswr/suite-ui";
 import type { MarkType } from "@tiptap/pm/model";
 import { type Editor, getMarkRange } from "@tiptap/react";
-import { useId, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
+import { chipHref, useChipSearch } from "@/components/chips";
+import { suitePageFor } from "@/lib/pod-links";
+import type { PodSession } from "@/lib/session/pod-session";
 import { focusDocument } from "../editor/focus";
 import { normaliseImageLink } from "../editor/image-link";
 import { useDocumentChanges } from "../hooks/use-editor-changes";
@@ -21,7 +25,16 @@ import { wordCount } from "../lib/editor/logic";
 import { DocsSelect } from "./docs-select";
 import { SelectionAnchor } from "./editor-anchor";
 import { EditorPopoverContent } from "./editor-popover-content";
-export function LinkPopover({ editor, close }: { editor: Editor; close: () => void }) {
+export function LinkPopover({
+  editor,
+  session,
+  close,
+}: {
+  editor: Editor;
+  /** Whose items can be found by name, beside an address of any kind. */
+  session?: PodSession;
+  close: () => void;
+}) {
   const image = editor.isActive("image");
   const imageLink = image ? editor.getAttributes("image").link : null;
   const [url, setUrl] = useState(
@@ -38,6 +51,49 @@ export function LinkPopover({ editor, close }: { editor: Editor; close: () => vo
   const words = linked ? editor.state.doc.textBetween(linked.from, linked.to) : "";
   const [text, setText] = useState(words);
   const destination = normaliseDestination(url.trim());
+  const search = useChipSearch(session);
+  const [items, setItems] = useState<readonly ChipRef[]>([]);
+  const [active, setActive] = useState(-1);
+  const name = session && !destination ? url.trim() : "";
+  useEffect(() => {
+    setItems([]);
+    setActive(-1);
+    if (name.length < 2) return;
+    const abort = new AbortController();
+    const timer = setTimeout(() => {
+      search(name, abort.signal).then(
+        (found) => !abort.signal.aborted && setItems(found.slice(0, 5)),
+        () => {},
+      );
+    }, 150);
+    return () => {
+      clearTimeout(timer);
+      abort.abort();
+    };
+  }, [name, search]);
+  const linkItem = (item: ChipRef) => {
+    // An item stands in the text under its own name; words that are there already keep theirs.
+    const page = suitePageFor(item, session?.storageUrl ?? "") ?? chipHref(item);
+    const href = new URL(page, window.location.origin).href;
+    if (image)
+      editor
+        .chain()
+        .focus()
+        .updateAttributes("image", { link: normaliseImageLink({ ...imageLink, href }) })
+        .run();
+    else if (linked) editor.chain().focus().setTextSelection(linked).setLink({ href }).run();
+    else if (!empty) editor.chain().focus().extendMarkRange("link").setLink({ href }).run();
+    else
+      editor
+        .chain()
+        .focus()
+        .insertContent([
+          { type: "chip", attrs: { iri: item.iri, kind: item.kind, label: item.label } },
+          { type: "text", text: " " },
+        ])
+        .run();
+    close();
+  };
   return (
     <Popover open onOpenChange={(open) => !open && close()}>
       <SelectionAnchor editor={editor} range={linked || undefined} />
@@ -46,6 +102,8 @@ export function LinkPopover({ editor, close }: { editor: Editor; close: () => vo
           className="docs-form"
           onSubmit={(event) => {
             event.preventDefault();
+            const picked = items[active];
+            if (picked) return linkItem(picked);
             const href = destination;
             if (!href) {
               setError(true);
@@ -83,15 +141,55 @@ export function LinkPopover({ editor, close }: { editor: Editor; close: () => vo
             value={url}
             aria-invalid={error}
             aria-describedby={error ? `${id}-error` : undefined}
+            {...(session && {
+              role: "combobox",
+              "aria-autocomplete": "list" as const,
+              "aria-expanded": !!items.length,
+              "aria-controls": `${id}-items`,
+              "aria-activedescendant": items[active] ? `${id}-item-${active}` : undefined,
+              onKeyDown: (event: KeyboardEvent) => {
+                const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+                if (!step || !items.length) return;
+                event.preventDefault();
+                setActive((current) => Math.min(Math.max(current + step, 0), items.length - 1));
+              },
+            })}
             onChange={(event) => {
               setUrl(event.target.value);
               setError(false);
             }}
-            placeholder="https://example.org"
+            placeholder={session ? "Address, or the name of an item" : "https://example.org"}
           />
+          {!!items.length && (
+            <div
+              role="listbox"
+              id={`${id}-items`}
+              aria-label="Matching items"
+              className="docs-link-items"
+            >
+              {items.map((item, index) => (
+                <button
+                  key={item.iri}
+                  type="button"
+                  role="option"
+                  tabIndex={-1}
+                  id={`${id}-item-${index}`}
+                  aria-selected={index === active}
+                  onClick={() => linkItem(item)}
+                >
+                  <span>{item.label}</span> <small>{item.kind}</small>
+                </button>
+              ))}
+            </div>
+          )}
+          {session && (
+            <span role="status" className="sr-only">
+              {items.length ? `${items.length} matching items` : ""}
+            </span>
+          )}
           {error && (
             <p id={`${id}-error`} role="alert">
-              Enter an http, https or mailto link.
+              Enter an http, https or mailto link{items.length ? ", or choose an item" : ""}.
             </p>
           )}
           {empty && (

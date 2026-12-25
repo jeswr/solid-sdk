@@ -1,8 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
 import { createSuiteI18n } from "@jeswr/suite-i18n";
 import { describe, expect, it } from "vitest";
-import { appRegistry } from "../src/shell/lib/registry";
-import { findPlaces, searchPlaces } from "../src/shell/lib/search-places";
+import { appRegistry, createLinks } from "../src/shell/lib/registry";
+import { findPlaces, searchCreates, searchPlaces } from "../src/shell/lib/search-places";
 import { emptySearchMessage } from "../src/shell/lib/search-results";
 
 const places = (locale = "en") => searchPlaces(createSuiteI18n(locale).t, appRegistry);
@@ -47,6 +47,14 @@ describe("apps and settings as search results", () => {
     expect(found(plain, "fr")).toContain("app:health");
     expect(found(translated, "fr")).toContain("app:health");
   });
+
+  it.each([
+    ["new presentation", ["create:slides.new"]],
+    ["compose", ["create:mail.new"]],
+    ["create folder", ["create:drive.folder"]],
+    ["lisbon", []],
+  ])("finds what %j makes", (query, ids) =>
+    expect(findPlaces(searchCreates(createLinks), query).map(({ id }) => id)).toEqual(ids));
 
   it("lists a few at most", () => {
     expect(found("no", "en", 1)).toHaveLength(1);

@@ -1,5 +1,4 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-import { useSyncExternalStore } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { serialize } from "../../src/apps/tasks/lib/model/rdf";
 import { createTracker } from "../../src/apps/tasks/lib/model/tracker";
@@ -29,15 +28,14 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/tasks/inbox",
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
 }));
-vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
-  useTasks: () => ({
-    ...useSyncExternalStore(cache.subscribe, cache.getSnapshot),
+vi.mock("../../src/apps/tasks/state/tasks-context", async () =>
+  (await import("./tasks-context-mock")).tasksContext(() => ({
     cache,
     inboxUrl: cache.inboxUrl,
     archiveProject: cache.archiveProject,
     deleteProject: cache.deleteProject.bind(cache),
-  }),
-}));
+  })),
+);
 
 import { TasksSidebar } from "../../src/apps/tasks/components/sidebar";
 

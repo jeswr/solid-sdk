@@ -33,7 +33,8 @@
       "http://schema.org/nutrition": {
         "name": "nutrition",
         "nested": true
-      }
+      },
+      "https://jeswr.org/ns/recipe#note": "note"
     },
     "http://schema.org/Review": {
       "http://schema.org/reviewRating": {
@@ -74,18 +75,108 @@
       "https://jeswr.org/ns/recipe#sunday": {
         "name": "sunday",
         "links": "http"
+      },
+      "https://jeswr.org/ns/recipe#mondayBreakfast": {
+        "name": "mondayBreakfast",
+        "links": "http"
+      },
+      "https://jeswr.org/ns/recipe#mondayLunch": {
+        "name": "mondayLunch",
+        "links": "http"
+      },
+      "https://jeswr.org/ns/recipe#mondayAlso": {
+        "name": "mondayAlso",
+        "links": "http"
+      },
+      "https://jeswr.org/ns/recipe#tuesdayBreakfast": {
+        "name": "tuesdayBreakfast",
+        "links": "http"
+      },
+      "https://jeswr.org/ns/recipe#tuesdayLunch": {
+        "name": "tuesdayLunch",
+        "links": "http"
+      },
+      "https://jeswr.org/ns/recipe#tuesdayAlso": {
+        "name": "tuesdayAlso",
+        "links": "http"
+      },
+      "https://jeswr.org/ns/recipe#wednesdayBreakfast": {
+        "name": "wednesdayBreakfast",
+        "links": "http"
+      },
+      "https://jeswr.org/ns/recipe#wednesdayLunch": {
+        "name": "wednesdayLunch",
+        "links": "http"
+      },
+      "https://jeswr.org/ns/recipe#wednesdayAlso": {
+        "name": "wednesdayAlso",
+        "links": "http"
+      },
+      "https://jeswr.org/ns/recipe#thursdayBreakfast": {
+        "name": "thursdayBreakfast",
+        "links": "http"
+      },
+      "https://jeswr.org/ns/recipe#thursdayLunch": {
+        "name": "thursdayLunch",
+        "links": "http"
+      },
+      "https://jeswr.org/ns/recipe#thursdayAlso": {
+        "name": "thursdayAlso",
+        "links": "http"
+      },
+      "https://jeswr.org/ns/recipe#fridayBreakfast": {
+        "name": "fridayBreakfast",
+        "links": "http"
+      },
+      "https://jeswr.org/ns/recipe#fridayLunch": {
+        "name": "fridayLunch",
+        "links": "http"
+      },
+      "https://jeswr.org/ns/recipe#fridayAlso": {
+        "name": "fridayAlso",
+        "links": "http"
+      },
+      "https://jeswr.org/ns/recipe#saturdayBreakfast": {
+        "name": "saturdayBreakfast",
+        "links": "http"
+      },
+      "https://jeswr.org/ns/recipe#saturdayLunch": {
+        "name": "saturdayLunch",
+        "links": "http"
+      },
+      "https://jeswr.org/ns/recipe#saturdayAlso": {
+        "name": "saturdayAlso",
+        "links": "http"
+      },
+      "https://jeswr.org/ns/recipe#sundayBreakfast": {
+        "name": "sundayBreakfast",
+        "links": "http"
+      },
+      "https://jeswr.org/ns/recipe#sundayLunch": {
+        "name": "sundayLunch",
+        "links": "http"
+      },
+      "https://jeswr.org/ns/recipe#sundayAlso": {
+        "name": "sundayAlso",
+        "links": "http"
       }
     },
     "http://schema.org/Rating": {
       "http://schema.org/ratingValue": "rating"
+    },
+    "https://jeswr.org/ns/recipe#ShoppingList": {
+      "https://jeswr.org/ns/recipe#ownItem": "ownItems",
+      "https://jeswr.org/ns/recipe#gotItem": "gotItems",
+      "https://jeswr.org/ns/recipe#mealAmount": "mealAmounts",
+      "http://purl.org/dc/terms/modified": "modified"
     }
   },
   "release": {
     "ontology": "https://jeswr.org/ns/recipe",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "sha256": {
-      "ontology.ttl": "5fd315633eef757197f341e4c95eba9a09adc29aaf66f85714389cf67a1a3736",
-      "ontology.shacl.ttl": "e4888177beefc4e7bb302c20fa9bb3119c7d04f9f476ef1d56b1a5dde1788a20"
+      "ontology.ttl": "91594b4e8ae147c27e48f717f65ece733e3b131efe576719ee2aa772b9e6a8ce",
+      "ontology.shacl.ttl": "3039f47a18745a155486e5ccadfb8a882de9fa7ca3c6c1fe81d0dfc4f1f88f5b"
     }
   }
 }

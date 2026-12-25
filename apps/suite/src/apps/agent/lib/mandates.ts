@@ -556,6 +556,8 @@ export async function mandateHistory(
               isControlledBy: keys.isControlledBy,
               trustedIssuers: [session.webId],
               now: new Date(vc.validFrom as string),
+              // The status bit is read from the verified list below.
+              allowUncheckedStatus: true,
             })
           ).verified
         )

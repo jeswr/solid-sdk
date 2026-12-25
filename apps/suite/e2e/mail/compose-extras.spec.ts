@@ -87,3 +87,25 @@ test("attaches a file to a new message, keeps it on reload and removes it", asyn
   await expect(page.getByLabel("Subject", { exact: true })).toHaveValue("Seed list");
   await expect(files.getByRole("listitem")).toHaveCount(0);
 });
+
+test("writes to someone in Bcc and says so only in the sent copy", async ({ page }) => {
+  await page.goto("/mail/compose");
+  await page.getByRole("combobox", { name: "To", exact: true }).fill("lila@example.net");
+  await expect(page.getByRole("combobox", { name: "Bcc", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Add Bcc", exact: true }).click();
+  const bcc = page.getByRole("combobox", { name: "Bcc", exact: true });
+  await expect(bcc).toBeFocused();
+  await bcc.fill("noel@example.org");
+  await page.getByLabel("Subject", { exact: true }).fill("A surprise");
+  await accessible(page);
+  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  await expect(page).toHaveURL(/draft=/);
+  await page.reload();
+  await expect(bcc).toHaveValue("noel@example.org");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page).toHaveURL(/\/mail\/sent/);
+  await page.getByRole("link", { name: /A surprise/ }).click();
+  await page.getByRole("button", { name: "More about this message", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Show details" }).click();
+  await expect(page.getByRole("definition").filter({ hasText: "noel@example.org" })).toBeVisible();
+});

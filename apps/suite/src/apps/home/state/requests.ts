@@ -13,15 +13,22 @@ import {
   type AccessRequestEntry,
   type DecisionPreview,
   type DecisionResult,
+  type DenialResult,
   decide as decideRequest,
+  deny as denyRequest,
   denyUnreadable as denyUnreadableRequest,
+  MAX_MEMBERS,
   previewDecision,
   type RequestDecision,
+  recordsRefused,
 } from "@jeswr/pod-access/requests-solid";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { type AccountIdSet, createAccountIdSet } from "@/lib/account-id-set";
 import type { PodSession } from "@/lib/session/pod-session";
+import { onInboxChange } from "@/lib/shared/inbox-change";
 import { sharedInboxStore } from "@/lib/shared/inbox-store";
 import { useSuiteEnvironment } from "@/shell/environment";
+import { type AskedItem, askedCompanions, readAskedItem } from "@/shell/share/asked-item";
 import { useHomeSession } from "../components/home-app";
 import { discoverDomainItems } from "../lib/model/discovery";
 import { DiscoveryBudget } from "../lib/model/discovery-budget";
@@ -29,8 +36,10 @@ import { provenanceOf } from "../lib/model/provenance";
 import { inStorage } from "../lib/model/rdf";
 import { readTypeIndexes } from "../lib/model/type-index";
 import { type RequestCaps, requestCaps } from "../lib/requests/caps";
-import { listInboxRequests } from "../lib/requests/listing";
+import { type InboxListing, listInboxRequests } from "../lib/requests/listing";
 import {
+  askedResource,
+  type ReadableRequest,
   type RequestCard,
   type RequestLists,
   splitRequests,
@@ -45,7 +54,12 @@ export interface RequestsSnapshot {
   entries: readonly AccessRequestEntry[];
   /** Unreadable entries recognised as share notifications, kept out of the unreadable note. */
   shares: ReadonlySet<string>;
+  /** Set when the inbox holds more than was read: only the newest `read` of `listed` items. */
+  truncated?: InboxListing["truncated"];
 }
+
+/** What a decision did: a denial has no choices, nor a record where the storage can't keep one. */
+export type RequestOutcome = DecisionResult | (DenialResult & { choices?: undefined });
 
 interface RequestsStore {
   identity: string;
@@ -55,10 +69,17 @@ interface RequestsStore {
   generation: number;
   /** Requests decided in this session, hidden from the waiting lists whatever a listing says. */
   answered: Set<string>;
+  /** Items that aren't requests, denied where the storage can't keep a record: hidden here only. */
+  hidden: AccountIdSet;
+  /** How many of the newest inbox items are read. */
+  limit: number;
   /** The owner dismissed the note about unreadable inbox items for this session. */
   unreadableDismissed: boolean;
   listeners: Set<() => void>;
 }
+
+const HIDDEN_ITEMS_PREFIX = "suite.requests.hidden.v1:";
+const MAX_HIDDEN = 500;
 
 const stores = new WeakMap<typeof globalThis.fetch, RequestsStore>();
 
@@ -72,6 +93,12 @@ function storeFor(session: PodSession): RequestsStore {
       loadedAt: 0,
       generation: 0,
       answered: new Set(),
+      hidden: createAccountIdSet(
+        `${HIDDEN_ITEMS_PREFIX}${session.webId}`,
+        session.webId,
+        MAX_HIDDEN,
+      ),
+      limit: MAX_MEMBERS,
       unreadableDismissed: false,
       listeners: new Set(),
     };
@@ -91,7 +118,18 @@ export function requestOptions(session: PodSession) {
     fetch: session.fetch,
     webId: session.webId,
     storage: session.storageUrl,
-    ...(session.mode === "extension" ? { publicFetch: session.publicFetch } : {}),
+    // The person who asked, and often their inbox, is on another server: it is reached without
+    // the owner's sign-in. The demo's people have no server.
+    ...(session.mode === "demo" ? {} : { publicFetch: session.publicFetch }),
+  };
+}
+
+/** For a request about one file or folder: the files its app needs, and the owner's name for it. */
+function resourceOptions(session: PodSession, entry: AccessRequestEntry) {
+  if (entry.status === "unreadable" || !entry.resources?.length) return {};
+  return {
+    companions: (resource: string, role: "viewer" | "editor") =>
+      askedCompanions(session, resource, role),
   };
 }
 
@@ -102,8 +140,11 @@ function load(store: RequestsStore, session: PodSession): Promise<void> {
   const loading = (async () => {
     try {
       const shared = sharedInboxStore(session);
-      const { entries, shares } = await listInboxRequests(requestOptions(session), shared.current);
-      if (generation === store.generation) publish(store, { status: "ready", entries, shares });
+      const listing = await listInboxRequests(
+        { ...requestOptions(session), limit: store.limit },
+        shared.current,
+      );
+      if (generation === store.generation) publish(store, { status: "ready", ...listing });
     } catch {
       // A failed refresh keeps the requests already shown.
       if (generation === store.generation && store.snapshot.status !== "ready")
@@ -119,7 +160,10 @@ function load(store: RequestsStore, session: PodSession): Promise<void> {
 
 export interface RequestsBinding extends RequestLists {
   status: RequestsSnapshot["status"];
+  truncated: RequestsSnapshot["truncated"];
   refresh(): Promise<void>;
+  /** Read more of an inbox that `truncated` says was left out. */
+  showOlder(): Promise<void>;
   /**
    * One SDK decision; the inbox is re-listed afterwards whatever the outcome. A decided request
    * leaves the waiting lists as soon as the decision resolves, so it can't be decided twice while
@@ -129,7 +173,7 @@ export interface RequestsBinding extends RequestLists {
     entry: AccessRequestEntry,
     decision: RequestDecision,
     expected?: DecisionPreview,
-  ): Promise<DecisionResult>;
+  ): Promise<RequestOutcome>;
   /**
    * What `decision` would grant, read-only (GET/HEAD only). Pass the result to `decide` as
    * `expected` so the decision refuses (DecisionPreviewConflictError) if the access it would
@@ -146,7 +190,9 @@ export interface RequestsBinding extends RequestLists {
   /**
    * Deny an inbox item that couldn't be read (§5.4) through pod-access `denyUnreadable`, which
    * records the owner's denial so later listings leave it out. Like `decide`, the item leaves the
-   * list as soon as the denial resolves and the inbox is re-listed whatever the outcome.
+   * list as soon as the denial resolves and the inbox is re-listed whatever the outcome. Where the
+   * storage can't keep that record the item is hidden on this device, never deleted: it can be an
+   * invitation or a message, which the tray still shows.
    */
   denyUnreadable?: (entry: UnreadableRequest) => Promise<void>;
 }
@@ -171,6 +217,14 @@ export function useRequests(): RequestsBinding {
     return load(store, session);
   }, [store, session]);
 
+  // Requests are in the inbox: turned on or off, there are others to show.
+  useEffect(() => onInboxChange(() => void refresh()), [refresh]);
+
+  const showOlder = useCallback(() => {
+    store.limit += MAX_MEMBERS;
+    return refresh();
+  }, [store, refresh]);
+
   useEffect(() => {
     if (store.snapshot.status !== "ready" || store.loadedAt === 0) void load(store, session);
     const focus = () => {
@@ -183,10 +237,24 @@ export function useRequests(): RequestsBinding {
   const decide = useCallback(
     async (entry: AccessRequestEntry, decision: RequestDecision, expected?: DecisionPreview) => {
       try {
-        const result = await decideRequest(entry, decision, {
-          ...requestOptions(session),
-          ...(expected && { expected }),
-        });
+        const asked = entry.status === "unreadable" ? undefined : askedResource(entry);
+        // The person is told which file it is by the name its owner gave it.
+        const name =
+          decision.approve && asked
+            ? await readAskedItem(session, asked).then(
+                (item) => item.name,
+                () => undefined,
+              )
+            : undefined;
+        const result: RequestOutcome = decision.approve
+          ? await decideRequest(entry, decision, {
+              ...requestOptions(session),
+              ...resourceOptions(session, entry),
+              ...(name && { resourceName: name }),
+              ...(expected && { expected }),
+            })
+          : // Also where nothing can be approved: the request must not wait for good.
+            await denyRequest(entry, requestOptions(session));
         store.answered.add(entry.id);
         publish(store, { ...store.snapshot });
         return result;
@@ -199,14 +267,21 @@ export function useRequests(): RequestsBinding {
 
   const preview = useCallback(
     (entry: AccessRequestEntry, decision: RequestDecision, signal?: AbortSignal) =>
-      previewDecision(entry, decision, { ...requestOptions(session), ...(signal && { signal }) }),
+      previewDecision(entry, decision, {
+        ...requestOptions(session),
+        ...resourceOptions(session, entry),
+        ...(signal && { signal }),
+      }),
     [session],
   );
 
   const denyUnreadable = useCallback(
     async (entry: UnreadableRequest) => {
       try {
-        await denyUnreadableRequest(entry, requestOptions(session));
+        await denyUnreadableRequest(entry, requestOptions(session)).catch((error: unknown) => {
+          if (!recordsRefused(error)) throw error;
+          store.hidden.save(new Set([entry.id]));
+        });
         store.answered.add(entry.id);
         publish(store, { ...store.snapshot });
       } finally {
@@ -223,14 +298,48 @@ export function useRequests(): RequestsBinding {
 
   return {
     status: snapshot.status,
-    ...splitRequests(snapshot.entries, new Date(), store.answered, snapshot.shares),
+    truncated: snapshot.truncated,
+    ...splitRequests(
+      snapshot.entries,
+      new Date(),
+      store.answered,
+      new Set([...snapshot.shares, ...store.hidden.load()]),
+    ),
     refresh,
+    showOlder,
     decide,
     preview,
     unreadableDismissed: store.unreadableDismissed,
     dismissUnreadable,
     denyUnreadable,
   };
+}
+
+/** The file or folder a request names, read from the owner's storage; absent for data types. */
+export type Asked =
+  | { status: "loading"; url: string }
+  | { status: "ready"; url: string; item: AskedItem }
+  | { status: "error"; url: string };
+export function useAsked(entry: ReadableRequest): Asked | undefined {
+  return useOwnItem(askedResource(entry));
+}
+/** The owner's name for something in their storage. */
+export function useOwnItem(url: string | undefined): Asked | undefined {
+  const session = useHomeSession();
+  const [read, setRead] = useState<Asked>();
+  useEffect(() => {
+    if (!url) return;
+    let live = true;
+    readAskedItem(session, url).then(
+      (item) => live && setRead({ status: "ready", url, item }),
+      () => live && setRead({ status: "error", url }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [session, url]);
+  if (!url) return undefined;
+  return read?.url === url ? read : { status: "loading", url };
 }
 
 /** Capability flags for the Requests surfaces, from the server-provided environment. */

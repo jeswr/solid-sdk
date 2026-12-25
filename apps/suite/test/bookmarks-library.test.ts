@@ -6,10 +6,9 @@ import {
   bookmarkDraft,
   bookmarkEditorFields,
   bookmarkEditPatch,
-  bookmarkImport,
   bookmarkTags,
   bookmarkTitle,
-  importSizeMessage,
+  commonTags,
   localDay,
   rebaseDraft,
   visibleBookmarks,
@@ -64,14 +63,26 @@ describe("bookmark presentation", () => {
       "http",
     );
   });
-  it("uses one friendly message for byte, token and bookmark count limits", () => {
-    expect(bookmarkImport('<a href="https://example.org/">Good</a>').bookmarks).toHaveLength(1);
-    for (const html of [
-      " ".repeat(10_000_001),
-      "<p>".repeat(100_002),
-      '<a href="https://example.org/">One</a>'.repeat(5001),
-    ])
-      expect(() => bookmarkImport(html)).toThrow(importSizeMessage);
+  it("finds words whatever their accents, and links of one site", () => {
+    const cafe = { id: "d", data: { url: "https://www.example.org/d", title: "Le Café" } };
+    const titles = (filters: object) =>
+      visibleBookmarks([...items, cafe], { ...base, ...filters }).map(({ id }) => id);
+    expect(titles({ search: "cafe" })).toEqual(["d"]);
+    expect(titles({ search: "CAFÉ" })).toEqual(["d"]);
+    expect(titles({ site: "example.org" }).sort()).toEqual(["a", "d"]);
+  });
+  it("offers the most used tags first, and always the chosen ones", () => {
+    const tags: [string, number][] = [
+      ["art", 1],
+      ["bread", 9],
+      ["cities", 4],
+      ["dogs", 2],
+    ];
+    expect(commonTags(tags, 2, ["art", "gone"]).map(([name]) => name)).toEqual([
+      "art",
+      "bread",
+      "cities",
+    ]);
   });
   it("validates drafts, defaults titles to the host, trims and deduplicates tags", () => {
     expect(

@@ -43,6 +43,14 @@ describe("shared item presentation", () => {
       `/${route}/${encodeRef(resource)}`,
     );
   });
+  it("opens a list that someone else shared from Music in Music, and the person's own as a folder", () => {
+    const list = "https://friend.example/music/shared/0123456789abcdef/";
+    const announced: SharedItem = { ...item, url: list, source: "inbox", announced: true };
+    expect(sharedItemHref(announced, storage)).toBe(`/music/shared/${encodeRef(list)}`);
+    expect(sharedItemHref(announced)).toBe(`/music/shared/${encodeRef(list)}`);
+    expect(sharedItemHref(announced, "https://friend.example/")).toMatch(/^\/drive\//);
+    expect(sharedItemHref({ ...announced, url: `${list}song.mp3` }, storage)).toMatch(/^\/drive\//);
+  });
   it("uses canonical Tasks metadata for arbitrary tracker URLs", () => {
     expect(
       sharedItemHref(

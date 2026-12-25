@@ -1,0 +1,887 @@
+@prefix dcam: <http://purl.org/dc/dcam/> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix pkghealth: <https://jeswr.org/ns/profiles/pkg-health#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix schema: <https://schema.org/> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix vann: <http://purl.org/vocab/vann/> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+#################################################################
+### Ontology
+#################################################################
+
+<https://jeswr.org/ns/profiles/pkg-health> a owl:Ontology ;
+    owl:versionIRI <https://jeswr.org/ns/profiles/pkg-health/1.0.0> ;
+    owl:versionInfo "1.0.0" ;
+    owl:priorVersion <https://jeswr.org/ns/profiles/pkg-health/0.1.0> ;
+    owl:incompatibleWith <https://jeswr.org/ns/profiles/pkg-health/0.1.0> ;
+    dcterms:title "Health records for a personal assistant"@en ;
+    dcterms:description "Health records a person’s assistant can read from their Solid pod: conditions, allergies, medicines, vaccinations, visits and measurements, and where each of them came from. The terms come from the Solid Health vocabulary and its core, FHIR, OWL-Time, the Web Annotation vocabulary, SKOS, schema.org and the assistant’s own import vocabulary. This says which of them a file that follows this profile has, and in what form. The app that uses it reads incomplete and older records too, so there every rule is advice."@en ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:bibliographicCitation "Health records for a personal assistant. Version 1.0.0. https://jeswr.org/ns/profiles/pkg-health" ;
+    dcterms:issued "2026-12-24"^^xsd:date ;
+    dcterms:license <https://creativecommons.org/licenses/by/4.0/> ;
+    dcterms:modified "2026-12-24"^^xsd:date ;
+    dcterms:type <http://www.w3.org/ns/dx/prof/Profile> ;
+    vann:preferredNamespacePrefix "pkghealth" ;
+    vann:preferredNamespaceUri "https://jeswr.org/ns/profiles/pkg-health#"^^xsd:anyURI .
+
+#################################################################
+### Classes
+#################################################################
+
+<http://hl7.org/fhir/AllergyIntolerance> a owl:Class ;
+    rdfs:label "Allergy or intolerance"@en .
+
+<http://www.w3.org/2006/time#Instant> a owl:Class ;
+    rdfs:label "Moment"@en .
+
+<http://www.w3.org/ns/oa#Annotation> a owl:Class ;
+    rdfs:label "Annotation"@en .
+
+<http://www.w3.org/ns/oa#SpecificResource> a owl:Class ;
+    rdfs:label "Specific resource"@en .
+
+<http://www.w3.org/ns/oa#TextQuoteSelector> a owl:Class ;
+    rdfs:label "Quoted text"@en .
+
+<https://jeswr.org/ns/pkg-health/import#AssistantDateFields> a owl:Class ;
+    rdfs:label "Imported dates"@en ;
+    sh:property [ sh:datatype xsd:date ;
+            sh:path <https://jeswr.org/ns/sectors/health#effectiveTime> ] ,
+        [ sh:maxCount 1 ;
+            sh:path <https://jeswr.org/ns/sectors/health#effectiveTime> ] .
+
+<https://jeswr.org/ns/pkg-health/import#AssistantDateTimeFields> a owl:Class ;
+    rdfs:label "Imported dates and times"@en ;
+    sh:property [ sh:datatype xsd:dateTime ;
+            sh:path <https://jeswr.org/ns/sectors/health#effectiveTime> ] ,
+        [ sh:maxCount 1 ;
+            sh:path <https://jeswr.org/ns/sectors/health#effectiveTime> ] .
+
+<https://jeswr.org/ns/pkg-health/import#AssistantOwner> a owl:Class ;
+    rdfs:label "Owner of an imported note"@en .
+
+<https://jeswr.org/ns/pkg-health/import#AssistantSourceMetadata> a owl:Class ;
+    rdfs:label "Imported source details"@en .
+
+<https://jeswr.org/ns/pkg-health/import#AssistantTextFields> a owl:Class ;
+    rdfs:label "Imported text"@en .
+
+<https://jeswr.org/ns/pkg-health/import#AssistantTextValue> a owl:Class ;
+    rdfs:label "Imported text value"@en .
+
+pkghealth:AllergyIntolerance-rules a owl:Class ;
+    rdfs:label "AllergyIntolerance in this profile"@en ;
+    rdfs:comment "Any AllergyIntolerance as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf <http://hl7.org/fhir/AllergyIntolerance> ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#hasCode> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#patient> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#hasCode> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#patient> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/pkg-health> ;
+    sh:targetClass <http://hl7.org/fhir/AllergyIntolerance> .
+
+pkghealth:Annotation-rules a owl:Class ;
+    rdfs:label "Annotation in this profile"@en ;
+    rdfs:comment "Any Annotation as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf <http://www.w3.org/ns/oa#Annotation> ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/ns/oa#hasTarget> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/ns/oa#hasTarget> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/pkg-health> ;
+    sh:targetClass <http://www.w3.org/ns/oa#Annotation> .
+
+pkghealth:AssistantDateFields-rules a owl:Class ;
+    rdfs:label "AssistantDateFields in this profile"@en ;
+    rdfs:comment "Any AssistantDateFields as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/pkg-health/import#AssistantDateFields> ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:validFrom ;
+            owl:allValuesFrom xsd:date ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:validThrough ;
+            owl:allValuesFrom xsd:date ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:validFrom ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:validThrough ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/pkg-health> ;
+    sh:targetClass <https://jeswr.org/ns/pkg-health/import#AssistantDateFields> .
+
+pkghealth:AssistantDateTimeFields-rules a owl:Class ;
+    rdfs:label "AssistantDateTimeFields in this profile"@en ;
+    rdfs:comment "Any AssistantDateTimeFields as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/pkg-health/import#AssistantDateTimeFields> ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:validFrom ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:validThrough ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:validFrom ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:validThrough ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/pkg-health> ;
+    sh:targetClass <https://jeswr.org/ns/pkg-health/import#AssistantDateTimeFields> .
+
+pkghealth:AssistantOwner-rules a owl:Class ;
+    rdfs:label "AssistantOwner in this profile"@en ;
+    rdfs:comment "Any AssistantOwner as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/pkg-health/import#AssistantOwner> ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:additionalProperty ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:additionalProperty ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/pkg-health> ;
+    sh:targetClass <https://jeswr.org/ns/pkg-health/import#AssistantOwner> .
+
+pkghealth:AssistantSourceMetadata-rules a owl:Class ;
+    rdfs:label "AssistantSourceMetadata in this profile"@en ;
+    rdfs:comment "Any AssistantSourceMetadata as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/pkg-health/import#AssistantSourceMetadata> ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:dateCreated ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:instrument ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:dateCreated ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:instrument ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/pkg-health> ;
+    sh:targetClass <https://jeswr.org/ns/pkg-health/import#AssistantSourceMetadata> .
+
+pkghealth:AssistantTextFields-rules a owl:Class ;
+    rdfs:label "AssistantTextFields in this profile"@en ;
+    rdfs:comment "Any AssistantTextFields as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/pkg-health/import#AssistantTextFields> ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:description ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:doseSchedule ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:description ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:doseSchedule ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/pkg-health> ;
+    sh:targetClass <https://jeswr.org/ns/pkg-health/import#AssistantTextFields> .
+
+pkghealth:AssistantTextValue-rules a owl:Class ;
+    rdfs:label "AssistantTextValue in this profile"@en ;
+    rdfs:comment "Any AssistantTextValue as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/pkg-health/import#AssistantTextValue> ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#value> ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#value> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/pkg-health> ;
+    sh:targetClass <https://jeswr.org/ns/pkg-health/import#AssistantTextValue> .
+
+pkghealth:CodeableConcept-rules a owl:Class ;
+    rdfs:label "CodeableConcept in this profile"@en ;
+    rdfs:comment "Any CodeableConcept as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/health#CodeableConcept> ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/core#value> ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty skos:exactMatch ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty skos:exactMatch ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/core#value> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/pkg-health> ;
+    sh:targetClass <https://jeswr.org/ns/sectors/health#CodeableConcept> .
+
+pkghealth:Condition-rules a owl:Class ;
+    rdfs:label "Condition in this profile"@en ;
+    rdfs:comment "Any Condition as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/health#Condition> ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#hasCode> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#patient> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#hasCode> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#patient> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/pkg-health> ;
+    sh:targetClass <https://jeswr.org/ns/sectors/health#Condition> .
+
+pkghealth:DigitalDocument-rules a owl:Class ;
+    rdfs:label "DigitalDocument in this profile"@en ;
+    rdfs:comment "Any DigitalDocument as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf schema:DigitalDocument ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:dateCreated ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:about ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:about ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:dateCreated ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/pkg-health> ;
+    sh:targetClass schema:DigitalDocument .
+
+pkghealth:Encounter-rules a owl:Class ;
+    rdfs:label "Encounter in this profile"@en ;
+    rdfs:comment "Any Encounter as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/health#Encounter> ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#hasCode> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#patient> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#recordedBy> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#hasCode> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#patient> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#recordedBy> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/pkg-health> ;
+    sh:targetClass <https://jeswr.org/ns/sectors/health#Encounter> .
+
+pkghealth:HeartRateObservation-rules a owl:Class ;
+    rdfs:label "HeartRateObservation in this profile"@en ;
+    rdfs:comment "Any HeartRateObservation as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/health#HeartRateObservation> ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#value> ;
+            owl:allValuesFrom xsd:decimal ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#unitCode> ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#hasCode> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#hasUnit> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#patient> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#hasCode> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#hasUnit> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#patient> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#unitCode> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#value> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/pkg-health> ;
+    sh:targetClass <https://jeswr.org/ns/sectors/health#HeartRateObservation> .
+
+pkghealth:Immunization-rules a owl:Class ;
+    rdfs:label "Immunization in this profile"@en ;
+    rdfs:comment "Any Immunization as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/health#Immunization> ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#hasCode> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#medication> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#patient> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#hasCode> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#medication> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#patient> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/pkg-health> ;
+    sh:targetClass <https://jeswr.org/ns/sectors/health#Immunization> .
+
+pkghealth:Instant-rules a owl:Class ;
+    rdfs:label "Instant in this profile"@en ;
+    rdfs:comment "Any Instant as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf <http://www.w3.org/2006/time#Instant> ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2006/time#inXSDDateTime> ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2006/time#inXSDDateTime> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/pkg-health> ;
+    sh:targetClass <http://www.w3.org/2006/time#Instant> .
+
+pkghealth:MedicationStatement-rules a owl:Class ;
+    rdfs:label "MedicationStatement in this profile"@en ;
+    rdfs:comment "Any MedicationStatement as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/health#MedicationStatement> ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#hasCode> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#medication> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#patient> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#hasCode> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#medication> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#patient> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/pkg-health> ;
+    sh:targetClass <https://jeswr.org/ns/sectors/health#MedicationStatement> .
+
+pkghealth:MedicinalProduct-rules a owl:Class ;
+    rdfs:label "MedicinalProduct in this profile"@en ;
+    rdfs:comment "Any MedicinalProduct as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/health#MedicinalProduct> ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/pkg-health> ;
+    sh:targetClass <https://jeswr.org/ns/sectors/health#MedicinalProduct> .
+
+pkghealth:Observation-rules a owl:Class ;
+    rdfs:label "Observation in this profile"@en ;
+    rdfs:comment "Any Observation as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/health#Observation> ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#value> ;
+            owl:allValuesFrom xsd:decimal ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#unitCode> ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#hasCode> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#hasUnit> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#patient> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#hasCode> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#hasUnit> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#patient> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#unitCode> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#value> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/pkg-health> ;
+    sh:targetClass <https://jeswr.org/ns/sectors/health#Observation> .
+
+pkghealth:PropertyValue-rules a owl:Class ;
+    rdfs:label "PropertyValue in this profile"@en ;
+    rdfs:comment "Any PropertyValue as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf schema:PropertyValue ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:propertyID ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:value ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:propertyID ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:value ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/pkg-health> ;
+    sh:targetClass schema:PropertyValue .
+
+pkghealth:SleepObservation-rules a owl:Class ;
+    rdfs:label "SleepObservation in this profile"@en ;
+    rdfs:comment "Any SleepObservation as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/health#SleepObservation> ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#value> ;
+            owl:allValuesFrom xsd:decimal ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#unitCode> ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#hasCode> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#hasUnit> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#patient> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#hasCode> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#hasUnit> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#patient> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#unitCode> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#value> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/pkg-health> ;
+    sh:targetClass <https://jeswr.org/ns/sectors/health#SleepObservation> .
+
+pkghealth:SpecificResource-rules a owl:Class ;
+    rdfs:label "SpecificResource in this profile"@en ;
+    rdfs:comment "Any SpecificResource as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf <http://www.w3.org/ns/oa#SpecificResource> ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/ns/oa#hasSelector> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/ns/oa#hasSource> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/ns/oa#hasSelector> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/ns/oa#hasSource> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/pkg-health> ;
+    sh:targetClass <http://www.w3.org/ns/oa#SpecificResource> .
+
+pkghealth:StepCountObservation-rules a owl:Class ;
+    rdfs:label "StepCountObservation in this profile"@en ;
+    rdfs:comment "Any StepCountObservation as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/health#StepCountObservation> ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#value> ;
+            owl:allValuesFrom xsd:decimal ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#unitCode> ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#hasCode> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#hasUnit> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#patient> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#hasCode> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#hasUnit> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#patient> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#unitCode> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#value> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/pkg-health> ;
+    sh:targetClass <https://jeswr.org/ns/sectors/health#StepCountObservation> .
+
+pkghealth:TextQuoteSelector-rules a owl:Class ;
+    rdfs:label "TextQuoteSelector in this profile"@en ;
+    rdfs:comment "Any TextQuoteSelector as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf <http://www.w3.org/ns/oa#TextQuoteSelector> ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/ns/oa#exact> ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/ns/oa#exact> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/pkg-health> ;
+    sh:targetClass <http://www.w3.org/ns/oa#TextQuoteSelector> .
+
+pkghealth:VitalSign-rules a owl:Class ;
+    rdfs:label "VitalSign in this profile"@en ;
+    rdfs:comment "Any VitalSign as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/health#VitalSign> ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#value> ;
+            owl:allValuesFrom xsd:decimal ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#unitCode> ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#hasCode> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#hasUnit> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#patient> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#hasCode> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#hasUnit> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#patient> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#unitCode> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/health#value> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/pkg-health> ;
+    sh:targetClass <https://jeswr.org/ns/sectors/health#VitalSign> .
+
+<https://jeswr.org/ns/sectors/health#CodeableConcept> a owl:Class ;
+    rdfs:label "Coded concept"@en .
+
+<https://jeswr.org/ns/sectors/health#Condition> a owl:Class ;
+    rdfs:label "Condition"@en .
+
+<https://jeswr.org/ns/sectors/health#Encounter> a owl:Class ;
+    rdfs:label "Encounter"@en ;
+    sh:property [ sh:maxCount 1 ;
+            sh:path <https://jeswr.org/ns/sectors/health#effectiveTime> ] ,
+        [ sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <https://jeswr.org/ns/sectors/health#effectiveTime> ] .
+
+<https://jeswr.org/ns/sectors/health#HeartRateObservation> a owl:Class ;
+    rdfs:label "Heart rate observation"@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/health#VitalSign> ;
+    sh:property [ sh:maxCount 1 ;
+            sh:path <https://jeswr.org/ns/sectors/health#effectiveTime> ] ,
+        [ sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <https://jeswr.org/ns/sectors/health#effectiveTime> ] .
+
+<https://jeswr.org/ns/sectors/health#Immunization> a owl:Class ;
+    rdfs:label "Immunization"@en ;
+    sh:property [ sh:maxCount 1 ;
+            sh:path <https://jeswr.org/ns/sectors/health#effectiveTime> ] ,
+        [ sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <https://jeswr.org/ns/sectors/health#effectiveTime> ] .
+
+<https://jeswr.org/ns/sectors/health#MedicationStatement> a owl:Class ;
+    rdfs:label "Medication statement"@en .
+
+<https://jeswr.org/ns/sectors/health#MedicinalProduct> a owl:Class ;
+    rdfs:label "Medicinal product"@en .
+
+<https://jeswr.org/ns/sectors/health#Observation> a owl:Class ;
+    rdfs:label "Observation"@en ;
+    sh:property [ sh:maxCount 1 ;
+            sh:path <https://jeswr.org/ns/sectors/health#effectiveTime> ] ,
+        [ sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <https://jeswr.org/ns/sectors/health#effectiveTime> ] .
+
+<https://jeswr.org/ns/sectors/health#SleepObservation> a owl:Class ;
+    rdfs:label "Sleep observation"@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/health#Observation> ;
+    sh:property [ sh:maxCount 1 ;
+            sh:path <https://jeswr.org/ns/sectors/health#effectiveTime> ] ,
+        [ sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <https://jeswr.org/ns/sectors/health#effectiveTime> ] .
+
+<https://jeswr.org/ns/sectors/health#StepCountObservation> a owl:Class ;
+    rdfs:label "Step count observation"@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/health#Observation> ;
+    sh:property [ sh:maxCount 1 ;
+            sh:path <https://jeswr.org/ns/sectors/health#effectiveTime> ] ,
+        [ sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <https://jeswr.org/ns/sectors/health#effectiveTime> ] .
+
+<https://jeswr.org/ns/sectors/health#VitalSign> a owl:Class ;
+    rdfs:label "Vital sign"@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/health#Observation> ;
+    sh:property [ sh:maxCount 1 ;
+            sh:path <https://jeswr.org/ns/sectors/health#effectiveTime> ] ,
+        [ sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <https://jeswr.org/ns/sectors/health#effectiveTime> ] .
+
+schema:DigitalDocument a owl:Class ;
+    rdfs:label "Digital document"@en .
+
+schema:PropertyValue a owl:Class ;
+    rdfs:label "Property and value"@en .
+
+#################################################################
+### Object properties
+#################################################################
+
+skos:exactMatch a owl:ObjectProperty ;
+    rdfs:label "exact match"@en .
+
+<http://www.w3.org/ns/oa#hasSelector> a owl:ObjectProperty ;
+    rdfs:label "has selector"@en .
+
+<http://www.w3.org/ns/oa#hasSource> a owl:ObjectProperty ;
+    rdfs:label "has source"@en .
+
+<http://www.w3.org/ns/oa#hasTarget> a owl:ObjectProperty ;
+    rdfs:label "has target"@en .
+
+<https://jeswr.org/ns/sectors/health#hasCode> a owl:ObjectProperty ;
+    rdfs:label "has code"@en .
+
+<https://jeswr.org/ns/sectors/health#hasUnit> a owl:ObjectProperty ;
+    rdfs:label "has unit"@en .
+
+<https://jeswr.org/ns/sectors/health#medication> a owl:ObjectProperty ;
+    rdfs:label "medication"@en .
+
+<https://jeswr.org/ns/sectors/health#patient> a owl:ObjectProperty ;
+    rdfs:label "patient"@en .
+
+<https://jeswr.org/ns/sectors/health#recordedBy> a owl:ObjectProperty ;
+    rdfs:label "recorded by"@en .
+
+schema:about a owl:ObjectProperty ;
+    rdfs:label "about"@en .
+
+schema:additionalProperty a owl:ObjectProperty ;
+    rdfs:label "additional property"@en .
+
+#################################################################
+### Datatype properties
+#################################################################
+
+<http://www.w3.org/2006/time#inXSDDateTime> a owl:DatatypeProperty ;
+    rdfs:label "in XSD date-time"@en .
+
+<http://www.w3.org/ns/oa#exact> a owl:DatatypeProperty ;
+    rdfs:label "exact"@en .
+
+<https://jeswr.org/ns/core#value> a owl:DatatypeProperty ;
+    rdfs:label "value (core)"@en .
+
+<https://jeswr.org/ns/sectors/health#unitCode> a owl:DatatypeProperty ;
+    rdfs:label "unit code"@en .
+
+<https://jeswr.org/ns/sectors/health#value> a owl:DatatypeProperty ;
+    rdfs:label "value"@en .
+
+schema:dateCreated a owl:DatatypeProperty ;
+    rdfs:label "date created"@en .
+
+schema:description a owl:DatatypeProperty ;
+    rdfs:label "description"@en .
+
+schema:doseSchedule a owl:DatatypeProperty ;
+    rdfs:label "dose schedule"@en .
+
+schema:instrument a owl:DatatypeProperty ;
+    rdfs:label "instrument"@en .
+
+schema:name a owl:DatatypeProperty ;
+    rdfs:label "name"@en .
+
+schema:propertyID a owl:DatatypeProperty ;
+    rdfs:label "property ID"@en .
+
+schema:validFrom a owl:DatatypeProperty ;
+    rdfs:label "valid from"@en .
+
+schema:validThrough a owl:DatatypeProperty ;
+    rdfs:label "valid through"@en .
+
+schema:value a owl:DatatypeProperty ;
+    rdfs:label "value (schema.org)"@en .
+
+#################################################################
+### Annotation properties
+#################################################################
+
+dcam:rangeIncludes a owl:AnnotationProperty .
+
+dcterms:bibliographicCitation a owl:AnnotationProperty .
+
+dcterms:created a owl:AnnotationProperty .
+
+dcterms:creator a owl:AnnotationProperty .
+
+dcterms:description a owl:AnnotationProperty .
+
+dcterms:issued a owl:AnnotationProperty .
+
+dcterms:license a owl:AnnotationProperty .
+
+dcterms:modified a owl:AnnotationProperty .
+
+dcterms:title a owl:AnnotationProperty .
+
+dcterms:type a owl:AnnotationProperty .
+
+vann:preferredNamespacePrefix a owl:AnnotationProperty .
+
+vann:preferredNamespaceUri a owl:AnnotationProperty .
+
+skos:definition a owl:AnnotationProperty .
+
+sh:datatype a owl:AnnotationProperty .
+
+sh:maxCount a owl:AnnotationProperty .
+
+sh:nodeKind a owl:AnnotationProperty .
+
+sh:path a owl:AnnotationProperty .
+
+sh:property a owl:AnnotationProperty .
+
+sh:targetClass a owl:AnnotationProperty .
+
+<https://jeswr.org/ns/sectors/health#effectiveTime> a owl:AnnotationProperty ;
+    rdfs:label "effective time"@en ;
+    dcam:rangeIncludes xsd:date , xsd:dateTime , owl:Thing .

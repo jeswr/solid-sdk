@@ -5,6 +5,7 @@
 import { createContext, type ReactNode, useContext, useMemo } from "react";
 import { appFolderFetch } from "@/lib/app-folder";
 import type { PodSession } from "@/lib/session/pod-session";
+import { watchLive } from "@/lib/session/watch-live";
 import { reportUnsaved } from "@/shell/lib/unsaved";
 import type { WorkbookService } from "../lib/contract";
 import { createWorkbookService } from "../lib/workbook";
@@ -26,7 +27,8 @@ export function WorkbookServiceProvider({
         webId: session.webId,
         ...(session.mode === "solid" &&
           session.grantResource && { grantResource: session.grantResource }),
-        subscribe: session.subscribe,
+        // The log is where everyone's edits arrive, in this pod or the one that holds the workbook.
+        subscribe: (listener, log) => watchLive(session, log, listener),
       }),
       onUnsaved: (unsaved) => reportUnsaved(session, unsaved),
     }),

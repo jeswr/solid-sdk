@@ -61,6 +61,9 @@ A pod on the issuer origin stays allowed through `podRoot`.
 `computeAllowedOrigins` keeps its separate default of including the issuer origin. See the
 [proactive API behavior report](./etc/proactive-fetch.api.md) for the helper's contract.
 
+The adapter's `login()` rejects with `ProviderNotIdentifiedError` when the provider's answer does not
+name, in `iss` (RFC 9207), the issuer the sign-in was started with. Its message tells the person what to do.
+
 ## Login panel field label
 
 Set `webid-label` on `<jeswr-login-panel>` or its reflected `webIdLabel` string property

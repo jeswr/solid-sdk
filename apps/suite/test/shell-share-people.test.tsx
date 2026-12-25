@@ -178,12 +178,9 @@ async function pick(typed: string, option: RegExp) {
   fireEvent.change(input, { target: { value: typed } });
   fireEvent.click(await screen.findByRole("option", { name: option }));
 }
-const add = () => fireEvent.click(screen.getByRole("button", { name: "Add" }));
+const add = () => fireEvent.click(screen.getByRole("button", { name: "Share" }));
 async function chooseRole(name: string) {
-  fireEvent.keyDown(screen.getByRole("combobox", { name: "New person's role" }), {
-    key: "ArrowDown",
-  });
-  fireEvent.click(await screen.findByRole("option", { name }));
+  fireEvent.click(await screen.findByRole("radio", { name }));
 }
 
 beforeEach(() => {
@@ -470,7 +467,7 @@ it("never grants a wider role than the one shown once a group is picked", async 
   await chooseRole("Manager");
   await pick("dana", /Dana Finch/);
   await pick("garden", /Garden team/);
-  expect(screen.getByRole("combobox", { name: "New person's role" }).textContent).toBe("Viewer");
+  expect(screen.getByRole<HTMLInputElement>("radio", { name: "Viewer" }).checked).toBe(true);
   add();
   await waitFor(() => expect(share).toHaveBeenCalledWith([TEAM], "viewer"));
   expect(setPerson.mock.calls[0]?.[2]).toBe("viewer");
@@ -546,7 +543,7 @@ it("never saves a group's address as a person while groups are still loading", a
 it("keeps the box focused while Add is pressed, and takes a held Enter as one press", async () => {
   show().open();
   fireEvent.change(await box(), { target: { value: "dana" } });
-  const button = screen.getByRole("button", { name: "Add" });
+  const button = screen.getByRole("button", { name: "Share" });
   expect(fireEvent.mouseDown(button)).toBe(false);
   expect(fireEvent.keyDown(button, { key: "Enter" })).toBe(true);
   expect(fireEvent.keyDown(button, { key: "Enter", repeat: true })).toBe(false);

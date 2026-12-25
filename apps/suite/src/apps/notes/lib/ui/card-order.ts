@@ -26,15 +26,23 @@ export function moveCard<T>(items: readonly T[], from: number, to: number): T[] 
   return next;
 }
 
+/** The address of a card whose note is still being created (`mutations.ts`, `capture-queue.ts`). */
+const STAND_IN = /\/pending-(?:offline-)?[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.ttl$/;
+
 /**
- * The order to keep after one section was rearranged. Other sections keep their places, and
- * addresses of notes that no longer exist are dropped.
+ * The order to keep after one section was rearranged. Every other note keeps its place, also one
+ * that is not `known`: it may not have loaded, or not be on this device while offline, and what
+ * is left out here loses its place on every device. Deleting a note removes its place
+ * (`forgetPreferences`). Only stand-ins for notes that have their own address by now are dropped.
  */
 export function keepOrder(
   section: readonly string[],
   previous: readonly string[],
-  existing: ReadonlySet<string>,
+  known: ReadonlySet<string>,
 ): string[] {
   const moved = new Set(section);
-  return [...section, ...previous.filter((url) => !moved.has(url) && existing.has(url))];
+  return [
+    ...section,
+    ...previous.filter((url) => !moved.has(url) && (known.has(url) || !STAND_IN.test(url))),
+  ];
 }

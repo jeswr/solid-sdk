@@ -118,6 +118,24 @@ describe("reading a confirmation", () => {
     const long = `${html}<p>${"x".repeat(1024 * 1024)}</p>`;
     expect((await readImport(long, today)).bookings).toEqual([]);
   });
+  it.each([
+    ["pasted", (text: string) => text],
+    ["in a message", (text: string) => message("text/plain", text)],
+    ["in a message made as a page", (text: string) => message("text/html", `<pre>${text}</pre>`)],
+  ])("reads the way out and the way back from words %s", async (_, wrap) => {
+    const read = await readImport(
+      wrap(
+        "Flight EX204 LHR to LIS on 8 January 2027, departs 09:30\nReturn EX205 LIS to LHR on 10 January 2027, departs 13:00",
+      ),
+      today,
+    );
+    expect(read.guess).toBeUndefined();
+    expect(read.guessed).toBe(true);
+    expect(read.bookings).toMatchObject([
+      { number: "EX204", start: "2027-01-08T09:30:00", trust: "unverified" },
+      { number: "EX205", start: "2027-01-10T13:00:00", trust: "unverified" },
+    ]);
+  });
   it("reads a message its parser refuses as words", async () => {
     vi.resetModules();
     vi.doMock("@jeswr/pod-connectors/mail/parse", () => ({

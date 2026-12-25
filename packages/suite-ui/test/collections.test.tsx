@@ -503,7 +503,9 @@ it.each([
   const grid = screen.getByRole("grid");
   const alpha = screen.getByRole("row", { name: "Alpha" });
   const widths = alpha.style.gridTemplateColumns;
-  const zone = screen.getByRole("region", { name: "Upload to Projects" });
+  // A landmark around the whole folder would be named after uploading.
+  expect(screen.queryByRole("region", { name: /Upload to/ })).toBeNull();
+  const zone = document.querySelector(".su-drop-zone") as HTMLElement;
   const file = new File(["a"], "one.txt");
   if (source === "drop") {
     fireEvent.drop(zone, {

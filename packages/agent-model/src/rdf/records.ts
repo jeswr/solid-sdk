@@ -117,6 +117,7 @@ export const RECORD_MAPPINGS: Readonly<
       text: f("text", "string", `${AS}content`),
       createdAt: time("createdAt", `${AS}published`),
       refersToProposal: sequence("refersToProposal", "iri"),
+      attachments: sequence("attachments", "iri"),
     },
   },
   "action-proposal": {

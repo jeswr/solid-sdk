@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2-Sol
 // AUTHORED-BY Claude Opus 5.5
+import { matchesGlob } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 import { DurationSequencer } from "./vitest.sequencer";
@@ -9,6 +10,12 @@ import { externalWorkspaceDists } from "./vitest.workspace-deps";
 
 // Recurrence fixtures exercise browser-local calendar arithmetic over UK DST changes.
 process.env.TZ = "Europe/London";
+/** A pull request's run (scripts/check-plan.mjs) measures only the files it changed. */
+const covered = process.env.SUITE_COVERED?.split(" ").map((path) =>
+  path.replace("apps/suite/", ""),
+);
+const coveredOf = (include: string[]) =>
+  covered?.filter((path) => include.some((pattern) => matchesGlob(path, pattern))) ?? include;
 export default defineConfig({
   // Match Next's Yjs singleton when testing the workspace persistence provider.
   resolve: {
@@ -31,7 +38,11 @@ export default defineConfig({
       },
     },
     include: ["test/**/*.test.{ts,mjs}", "test/**/*.test.tsx"],
-    setupFiles: ["test/drive-locks.setup.ts", "test/setup-web-crypto.ts"],
+    setupFiles: [
+      "test/drive-locks.setup.ts",
+      "test/setup-web-crypto.ts",
+      "test/settle-imports.setup.ts",
+    ],
     // CI shards (SUITE_TEST_SHARD) split the files by measured duration; see the sequencer.
     sequence: { sequencer: DurationSequencer },
     // CI safety net: budget tests run slowly under v8 coverage on shared runners (SUITE-T2 bounds them properly).
@@ -39,8 +50,9 @@ export default defineConfig({
     coverage: {
       enabled: true,
       provider: "v8",
-      include: [
+      include: coveredOf([
         "src/lib/profile/**/*.ts",
+        "src/lib/other-pods/agreements.ts",
         "src/apps/bookmarks/lib/**/*.ts",
         "src/apps/bookmarks/state/*.{ts,tsx}",
         "src/apps/forms/lib/**/*.ts",
@@ -114,6 +126,7 @@ export default defineConfig({
         "src/apps/sheets/lib/pending-saves.ts",
         "src/apps/sheets/lib/sharing.ts",
         "src/apps/sheets/lib/routes.ts",
+        "src/shell/pickers/{choices,list-keys,pick,sources}.ts",
         "src/shell/share/verified-wac-adapter.ts",
         "src/shell/share/dependent-adapter.ts",
         "src/apps/sheets/hooks/use-workbook.ts",
@@ -179,13 +192,19 @@ export default defineConfig({
         "src/apps/docs/lib/markdown/**/*.ts",
         "src/apps/docs/lib/outline/**/*.ts",
         "src/apps/drive/lib/files/**/*.ts",
+        "src/apps/drive/lib/find/**/*.ts",
         "src/apps/sheets/lib/refs/**/*.ts",
+        "src/apps/sheets/lib/print/**/*.ts",
         "src/apps/sheets/lib/structure/**/*.ts",
         "src/apps/sheets/lib/csv/**/*.ts",
         "src/apps/sheets/lib/xlsx/**/*.ts",
         "src/apps/sheets/lib/format/**/*.ts",
         "src/apps/sheets/lib/condformat/**/*.ts",
         "src/apps/sheets/lib/charts/**/*.ts",
+        "src/apps/sheets/lib/pivot/**/*.ts",
+        "src/apps/sheets/lib/data/{choice-colours,choices,duplicates,names,spills,split,stats}.ts",
+        "src/apps/sheets/components/chart-layer.tsx",
+        "src/apps/sheets/components/chart-svg.tsx",
         "src/apps/sheets/components/chart-workspace.tsx",
         "src/apps/sheets/components/sheet-data-menus.tsx",
         "src/apps/calendar/lib/layout/**/*.ts",
@@ -257,7 +276,7 @@ export default defineConfig({
         "src/apps/insights/lib/**/*.ts",
         "src/apps/insights/sources/**/*.ts",
         "src/apps/insights/state/**/*.{ts,tsx}",
-      ],
+      ]),
       exclude: ["src/apps/contacts/state/**/*.tsx"],
       reporter: ["text", "json", "json-summary"],
       // A CI shard (SUITE_TEST_SHARD=<index>/<count>) runs part of the files, so it only

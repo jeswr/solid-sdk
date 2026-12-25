@@ -12,7 +12,12 @@ import { Container } from "@solid/object";
 import { containerExists } from "@/lib/existing-container";
 import { createConcurrentMapper } from "@/lib/parallel";
 import { type ContainerOwner, privateContainerCheck } from "@/lib/private-container";
-import { createNameComparator, type LibraryAlbum, type LibraryTrack } from "../library";
+import {
+  createNameComparator,
+  type LibraryAlbum,
+  type LibraryTrack,
+  trackComparator,
+} from "../library";
 import {
   DataFactory,
   InvalidMusicError,
@@ -37,6 +42,8 @@ export interface MusicTrack extends LibraryTrack {
   imageUrl: string | undefined;
   sourceUrl: string | undefined;
   added: string;
+  /** The folder it is in, for a song that someone else shared: it is not in the library. */
+  shared?: string;
 }
 export interface Library {
   tracks: MusicTrack[];
@@ -75,10 +82,7 @@ export async function provision(
   storage: string,
   owner: MusicOwner,
 ): Promise<void> {
-  const root = normalizePodBase(storage);
-  const requirePrivate = privateContainerCheck({ ...owner, fetch, storageUrl: root }, "Music");
-  const scoped = createPodScopedFetch(root, { fetch, maxRedirects: 0 });
-  for (const path of [
+  await createPrivateContainers(fetch, storage, owner, [
     "music/",
     "music/tracks/",
     "music/albums/",
@@ -86,7 +90,19 @@ export async function provision(
     "music/playlists/",
     "music/history/",
     "music/files/",
-  ]) {
+  ]);
+}
+/** Each of these paths in turn: created and closed to others, or proven to be closed already. */
+export async function createPrivateContainers(
+  fetch: typeof globalThis.fetch,
+  storage: string,
+  owner: MusicOwner,
+  paths: readonly string[],
+): Promise<void> {
+  const root = normalizePodBase(storage);
+  const requirePrivate = privateContainerCheck({ ...owner, fetch, storageUrl: root }, "Music");
+  const scoped = createPodScopedFetch(root, { fetch, maxRedirects: 0 });
+  for (const path of paths) {
     const response = await scoped(new URL(path, root).href, {
       method: "PUT",
       headers: {
@@ -142,9 +158,12 @@ export async function loadLibrary(
   }
   const base = musicRoot(root);
   const history = new URL("history/", base).href;
-  // Audio is only read when it plays, and Music's own settings are read by themselves.
+  // Audio is only read when it plays, and Music's own settings are read by themselves. What is
+  // shared with others is a copy of songs that the library already has.
   const apart = new Set(
-    ["files/", "preferences.json", "smart-playlists.json"].map((name) => new URL(name, base).href),
+    ["files/", "shared/", "preferences.json", "smart-playlists.json", "sharing.json"].map(
+      (name) => new URL(name, base).href,
+    ),
   );
   const limited = createConcurrentMapper(READS_AT_ONCE);
   /** A readable document and, for a container, its members being read. */
@@ -236,31 +255,47 @@ export function withLiveState(
   });
 }
 
+/** Names as people type them: "beyonce" finds "Beyoncé" and "dont" finds "Don’t". */
+function fold(text: string): string {
+  return text
+    .normalize("NFKD")
+    .replace(/[\p{Mn}'’‘`]/gu, "")
+    .toLocaleLowerCase();
+}
 /** Every word must appear somewhere in the text, in any order and any case. */
 export function matcher(query: string): (text: string) => boolean {
-  const words = query.toLocaleLowerCase().split(/\s+/u).filter(Boolean);
+  const words = fold(query).split(/\s+/u).filter(Boolean);
   return (text) => {
-    const folded = text.toLocaleLowerCase();
+    const folded = fold(text);
     return words.every((word) => folded.includes(word));
   };
 }
+/** The songs that match, those with the words in their own title first. */
 export function search(library: Library, query: string): MusicTrack[] {
   const matches = matcher(query);
-  return library.tracks.filter((track) =>
-    matches(`${track.title} ${track.artist} ${track.albumTitle}`),
-  );
+  const start = fold(query).trim();
+  const rank = (title: string) => (fold(title).startsWith(start) ? 0 : matches(title) ? 1 : 2);
+  return library.tracks
+    .filter((track) => matches(`${track.title} ${track.artist} ${track.albumTitle}`))
+    .map((track) => ({ track, rank: rank(track.title) }))
+    .sort((a, b) => a.rank - b.rank)
+    .map(({ track }) => track);
 }
-export function sortTracks(
-  tracks: readonly MusicTrack[],
-  by: "title" | "artist" | "albumTitle" | "added",
-): MusicTrack[] {
+export type TrackSort = "title" | "artist" | "albumTitle" | "added";
+export function trackOrder(by: TrackSort): (a: MusicTrack, b: MusicTrack) => number {
   const compare = createNameComparator();
-  return [...tracks].sort((a, b) =>
-    by === "added"
-      ? b.added.localeCompare(a.added) || compare(a.title, b.title)
-      : compare(a[by], b[by]) || compare(a.title, b.title),
-  );
+  // Within an album, songs follow its order; the title only decides between equals.
+  const onAlbum = trackComparator(compare);
+  const inAlbums = (a: MusicTrack, b: MusicTrack) =>
+    compare(a.albumTitle, b.albumTitle) || a.albumId.localeCompare(b.albumId) || onAlbum(a, b);
+  return (a, b) => {
+    if (by === "title") return compare(a.title, b.title) || compare(a.artist, b.artist);
+    if (by === "added") return b.added.localeCompare(a.added) || inAlbums(a, b);
+    return (by === "artist" ? compare(a.artist, b.artist) : 0) || inAlbums(a, b);
+  };
 }
+export const sortTracks = (tracks: readonly MusicTrack[], by: TrackSort): MusicTrack[] =>
+  [...tracks].sort(trackOrder(by));
 
 export function requireEtag(etag: string | null): string {
   if (!etag)

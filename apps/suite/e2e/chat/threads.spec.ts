@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Fable 5.2
 import { expect, type Page, test } from "@playwright/test";
-import { createRoom, resetChatDemo, send } from "./helpers";
+import { createRoom, memberCount, resetChatDemo, send } from "./helpers";
 
 // Threads, attachments and adding people (sst-02tk). One viewport-independent flow per test.
 const BOB = "https://bob.example.org/profile/card#me";
@@ -135,7 +135,7 @@ test("an attached file waits under the draft and the sent message links to it in
 
 test("the room's creator adds a person, who is then counted as a member", async ({ page }) => {
   await createRoom(page, "People room");
-  await expect(page.getByRole("list", { name: "1 member", exact: true })).toBeVisible();
+  await expect(memberCount(page, "1 member")).toBeVisible();
   await page.getByRole("button", { name: "Add people", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Add people", exact: true });
   const submit = dialog.getByRole("button", { name: "Add people", exact: true });
@@ -151,7 +151,7 @@ test("the room's creator adds a person, who is then counted as a member", async 
   await submit.click();
   await expect(dialog).toBeHidden();
   await expect(page.getByText("Added 1 person", { exact: true })).toBeVisible();
-  await expect(page.getByRole("list", { name: "2 members", exact: true })).toBeVisible();
+  await expect(memberCount(page, "2 members")).toBeVisible();
 });
 
 test("a room whose access was never confirmed offers Check access before Add people", async ({
@@ -183,6 +183,34 @@ test("a room whose access was never confirmed offers Check access before Add peo
   await page.getByRole("button", { name: "Add people", exact: true }).click();
   await expect(dialog.getByRole("combobox", { name: "Add people", exact: true })).toBeEnabled();
   await expect(dialog.getByRole("button", { name: "Check access", exact: true })).toHaveCount(0);
+});
+
+test("a room somebody else can still open lets people be added, and offers the check", async ({
+  page,
+}) => {
+  await createRoom(page, "Shared folder room");
+  // The mark left when only a folder's sharing still lets somebody in.
+  await page.evaluate(() => {
+    const pod = window.__suiteDemoPod;
+    if (!pod) throw new Error("Demo pod fixture is unavailable");
+    const webId = `${pod.root}profile/card#me`;
+    const room = `${pod.root}chat/rooms/shared-folder-room/`;
+    localStorage.setItem(
+      `solid-suite:chat:v1:access:${JSON.stringify([webId, room])}`,
+      JSON.stringify({ v: 1, webId, room, data: "elsewhere" }),
+    );
+  });
+  await page.reload();
+  await page.getByRole("button", { name: "Add people", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Add people", exact: true });
+  await expect(
+    dialog.getByText("Someone who isn't a member may still be able to open this room."),
+  ).toBeVisible();
+  await expect(dialog.getByRole("combobox", { name: "Add people", exact: true })).toBeEnabled();
+  await expect(dialog.getByRole("button", { name: "Add people", exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: "Check access", exact: true }).click();
+  await expect(page.getByText("Access now matches the member list", { exact: true })).toBeVisible();
+  await expect(dialog).toBeHidden();
 });
 
 test("the thread takes the room's place when the details leave no space for both", async ({

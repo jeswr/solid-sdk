@@ -2,6 +2,7 @@
 import { filterNotesByLabels, type LabelFilterMode } from "../labels";
 import { orderNotes } from "../ordering";
 import { rankNotes } from "../organise/search";
+import { reminderRound } from "../reminders/repeat";
 import { arrangeCards } from "../ui/card-order";
 import type { Note, NoteLocation } from "./note";
 import type { NotesPreferences } from "./prefs";
@@ -13,6 +14,8 @@ export interface NotesFilter {
   labels?: readonly string[] | undefined;
   labelMode?: LabelFilterMode | undefined;
   query?: string | undefined;
+  /** Find words one slip away from the query's, for a query that finds nothing. */
+  close?: boolean | undefined;
 }
 
 export function hasNoteReminder(note: Pick<Note, "reminder">): boolean {
@@ -26,7 +29,9 @@ export function selectNotes<T extends Note>(
 ): { pinned: T[]; others: T[]; sections?: { title: string; notes: T[] }[] } {
   if (filter.location === "reminders") {
     const now = filter.now ?? Date.now();
-    const reminders = notes.filter((note) => note.location !== "trashed" && hasNoteReminder(note));
+    const reminders = notes
+      .filter((note) => note.location !== "trashed" && hasNoteReminder(note))
+      .map((note) => ({ note, ...reminderRound(note, now) }));
     return {
       pinned: [],
       others: [],
@@ -34,14 +39,16 @@ export function selectNotes<T extends Note>(
         {
           title: "Upcoming",
           notes: reminders
-            .filter((note) => Date.parse(note.reminder as string) > now)
-            .sort((a, b) => Date.parse(a.reminder as string) - Date.parse(b.reminder as string)),
+            .filter(({ next }) => next !== undefined)
+            .sort((a, b) => (a.next as number) - (b.next as number))
+            .map(({ note }) => note),
         },
         {
           title: "Past",
           notes: reminders
-            .filter((note) => Date.parse(note.reminder as string) <= now)
-            .sort((a, b) => Date.parse(b.reminder as string) - Date.parse(a.reminder as string)),
+            .filter(({ next }) => next === undefined)
+            .sort((a, b) => (b.last as number) - (a.last as number))
+            .map(({ note }) => note),
         },
       ],
     };
@@ -63,7 +70,7 @@ export function selectNotes<T extends Note>(
   });
   const ordered = orderNotes(projected);
   const selected = filter.query?.trim()
-    ? rankNotes(ordered, filter.query).map((hit) => hit.note)
+    ? rankNotes(ordered, filter.query, filter.close).map((hit) => hit.note)
     : ordered;
   // The person's own order holds in the main list and its labels; search ranks by relevance.
   const arrange = (list: T[]) =>

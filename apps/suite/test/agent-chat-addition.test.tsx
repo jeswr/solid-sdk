@@ -11,6 +11,7 @@ import {
   waitFor,
 } from "../../../packages/suite-ui/node_modules/@testing-library/react";
 import { Thread, type ThreadRequests } from "../src/apps/agent/components/chat-thread";
+import type { AgentClient } from "../src/apps/agent/lib/client";
 import { addEntries } from "../src/apps/calendar/state/add-to-calendar";
 import { discoverCalendars } from "../src/apps/calendar/state/repository";
 import { TaskStore } from "../src/apps/tasks/lib/model/store";
@@ -54,6 +55,7 @@ const show = (turns: ConversationTurn[], over: Partial<PodSession> = {}) =>
       pending={[]}
       requests={requests}
       session={{ ...session, ...over } as PodSession}
+      client={{} as AgentClient}
       now={Date.parse("2026-12-24T10:00:00Z")}
       waiting={false}
       notice={null}

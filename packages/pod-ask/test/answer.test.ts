@@ -24,7 +24,7 @@ describe("time", () => {
   });
   it("reads an instant in the reader's own zone", () => {
     expect(text("When is the call with Tokyo?", [flight])).toBe(
-      "“Call with Tokyo” is from Wednesday 23 to Thursday 24 December.",
+      "“Call with Tokyo” is today, Wednesday 23 December, from 23:30 to 00:30 the next day.",
     );
     expect(text("When is the call with Tokyo?", [flight], { timeZone: "Asia/Tokyo" })).toBe(
       "“Call with Tokyo” is today, Thursday 24 December, from 08:30 to 09:30.",

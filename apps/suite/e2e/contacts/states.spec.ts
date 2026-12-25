@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
-import { expect } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import {
   accessible,
   contactCount,
@@ -16,10 +16,13 @@ test("first-run empty state offers New contact and Import and passes axe", async
   await openContacts(page, "contacts-empty");
   const list = page.getByRole("region", { name: "All contacts", exact: true });
   await expect(list.getByRole("heading", { name: "No contacts yet", exact: true })).toBeVisible();
-  await expect(list).toContainText("Add a contact or import a vCard file.");
+  await expect(list).toContainText(
+    "Add the people you know, or import them from Google, iPhone or Outlook.",
+  );
   await expect(list.getByRole("link", { name: "Import", exact: true })).toBeVisible();
   await accessible(page);
-  await list.getByRole("link", { name: "New contact", exact: true }).click();
+  const empty = list.locator(".suite-async-state");
+  await empty.getByRole("link", { name: "New contact", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "Full name", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(list.getByRole("heading", { name: "No contacts yet", exact: true })).toBeVisible();
@@ -47,7 +50,8 @@ test("empty search can be cleared without losing the selected label", async ({ p
   await accessible(page);
 });
 
-test("unreachable pod shows an accessible error and Retry recovers the list", async ({ page }) => {
+/** Contacts, opened while the pod can't be reached and with nothing saved on this device. */
+async function openUnreachable(page: Page) {
   await openContacts(page);
   // The demo fetch checks navigator.onLine. Keep the app server reachable while
   // making its pod transport fail on a fresh load, without a production test hook.
@@ -72,11 +76,26 @@ test("unreachable pod shows an accessible error and Retry recovers the list", as
   const list = page.getByRole("region", { name: "All contacts", exact: true });
   const error = list.getByRole("alert");
   await expect(error.getByRole("heading", { name: "Can't reach your storage" })).toBeVisible();
+  return { list, error };
+}
+
+test("contacts load by themselves when the connection returns", async ({ page }) => {
+  const { error } = await openUnreachable(page);
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "onLine", { configurable: true, get: () => true });
+    window.dispatchEvent(new Event("online"));
+  });
+  await expect(contactCount(page)).toHaveText("40 contacts");
+  await expect(error).toBeHidden();
+});
+
+test("unreachable pod shows an accessible error and Retry recovers the list", async ({ page }) => {
+  const { list, error } = await openUnreachable(page);
   await expect(error).toContainText(
     "We couldn't load your contacts. Check your connection and try again.",
   );
   await expect(list.getByRole("heading", { name: "No contacts yet", exact: true })).toBeHidden();
-  await expect(list.getByRole("button", { name: "Create address book", exact: true })).toBeHidden();
+  await expect(list.getByRole("link", { name: "New contact", exact: true })).toBeHidden();
   await accessible(page);
   const retry = error.getByRole("button", { name: "Retry", exact: true });
   await retry.focus();
@@ -90,13 +109,11 @@ test("unreachable pod shows an accessible error and Retry recovers the list", as
   await expect(page.getByRole("status", { name: "Loading contacts" })).toBeHidden();
   await expect(error.getByRole("heading", { name: "Can't reach your storage" })).toBeVisible();
   await expect(retry).toBeVisible();
-  // Contacts also loads by itself once the device says it is online, which can take Retry away
-  // before a key reaches it. So the button is pressed in the same step, before anything is said.
-  await retry.evaluate((button: HTMLButtonElement) => {
+  // Without the browser's "online" event, which would load the list before Retry is pressed.
+  await page.evaluate(() => {
     Object.defineProperty(navigator, "onLine", { configurable: true, get: () => true });
-    button.click();
-    window.dispatchEvent(new Event("online"));
   });
+  await retry.press("Enter");
   await expect(contactCount(page)).toHaveText("40 contacts");
   await expect(error).toBeHidden();
   await expect(contactRow(page, "Ada Fern")).toBeVisible();

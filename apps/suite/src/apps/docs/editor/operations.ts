@@ -11,12 +11,15 @@ import {
 import type { TrashEntry } from "../../drive/lib/operations/trash-index";
 import { docContainerUrls, isDirectChild } from "../lib/model";
 import { compactDocumentLog } from "./compact";
+import { comparingVersions } from "./version-fetch";
 
+const podFetch = (session: PodSession) =>
+  comparingVersions(createPodScopedFetch(session.storageUrl, { fetch: session.fetch }));
 function clientFor(session: PodSession) {
   return createSolidDriveClient({
     storageUrl: session.storageUrl,
     webId: session.webId,
-    fetch: createPodScopedFetch(session.storageUrl, { fetch: session.fetch }),
+    fetch: podFetch(session),
   });
 }
 function driveRoot(session: PodSession) {
@@ -35,8 +38,11 @@ function assertRecords(entries: readonly TrashEntry[], session: PodSession) {
     assertDocument(url, session);
   }
 }
-/** One Drive batch durably records both intents before removing either source. */
-export async function deleteDocument(url: string, session: PodSession) {
+/**
+ * One Drive batch durably records both intents before removing either source. Both records carry
+ * the document's `title`, and name each other as their pair, so that Trash can show them as one.
+ */
+export async function deleteDocument(url: string, session: PodSession, title?: string) {
   const layout = assertDocument(url, session);
   const client = clientFor(session);
   const [document, companion] = await Promise.all([
@@ -47,13 +53,12 @@ export async function deleteDocument(url: string, session: PodSession) {
     }),
   ]);
   const items = companion ? [document, companion] : [document];
-  if (items.length > 1)
-    await compactDocumentLog(
-      client,
-      layout.updateLog,
-      createPodScopedFetch(session.storageUrl, { fetch: session.fetch }),
-    );
-  return trashItems(client, driveRoot(session), items, { webId: session.webId, now: new Date() });
+  if (items.length > 1) await compactDocumentLog(client, layout.updateLog, podFetch(session));
+  // Trash lists what an app made by its title; the files keep their own names.
+  const named = title
+    ? items.map((item) => ({ ...item, name: title, app: "docs" as const }))
+    : items;
+  return trashItems(client, driveRoot(session), named, { webId: session.webId, now: new Date() });
 }
 /** Undo uses the exact Drive records returned by the delete batch. */
 export async function restoreDocument(entries: readonly TrashEntry[], session: PodSession) {

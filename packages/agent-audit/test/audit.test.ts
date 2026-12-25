@@ -48,6 +48,20 @@ it("walks the signed authority chain and runs the zero-credential CLI", async ()
     expect(new Headers(init.headers).has("authorization")).toBe(false);
   }
 });
+// Keys were compared with today's date, so replacing one failed the audit of everything before it.
+it("accepts what a key signed before it was revoked, and nothing after", async () => {
+  const card = new URL("profile/card", f.root).href;
+  const profile = required(f.pod.resources.get(card)).body;
+  const revoke = (at: string) =>
+    f.pod.put(
+      card,
+      `${profile}\n<${f.p256.verificationMethod}> <https://w3id.org/security#revoked> "${at}"^^<http://www.w3.org/2001/XMLSchema#dateTime>.`,
+    );
+  revoke(new Date(Date.parse(AT) + 60_000).toISOString());
+  expect(await audit()).toMatchObject({ ok: true, breaches: [] });
+  revoke(new Date(Date.parse(AT) - 60_000).toISOString());
+  expect((await audit()).ok).toBe(false);
+});
 it("binds the private proposal commitment without exposing its preimage", async () => {
   const terms = { ...f.terms, proposalDigest: digestOf("private proposal, carrier and expiry") };
   for (const record of f.records) {

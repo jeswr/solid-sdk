@@ -3,7 +3,13 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { type PageData, pageUrl, type StoredPage, type StoredSite } from "@jeswr/solid-publish";
+import {
+  homePage,
+  type PageData,
+  pageUrl,
+  type StoredPage,
+  type StoredSite,
+} from "@jeswr/solid-publish";
 import {
   Button,
   DropdownMenu,
@@ -18,11 +24,11 @@ import {
 } from "@jeswr/suite-ui";
 import { ArrowDown, ArrowUp, Ellipsis, ExternalLink, Eye, Settings2 } from "lucide-react";
 import { type ReactNode, useMemo, useState } from "react";
-import { formatDay } from "@/lib/dates";
+import { formatAge, formatDateTime, formatDay } from "@/lib/dates";
 import { AppHeading } from "@/shell/app-frame";
 import { useNeedsConnection } from "@/shell/sync/requires-online";
 import { pageIdOf, siteKeyOf } from "../lib/address";
-import { working } from "../lib/editor";
+import { copyOf, working } from "../lib/editor";
 import { previewPages } from "../lib/preview";
 import { usePublish } from "../state/publish-context";
 import { Confirm, type Question, questions } from "./confirm";
@@ -36,12 +42,23 @@ import { SiteDialog } from "./site-settings";
 export function startPage(siteUrl: string, kind: PageData["kind"]) {
   goTo({ site: siteKeyOf(siteUrl), page: crypto.randomUUID(), fresh: kind });
 }
-/** The day it was here. Swedish writes a date as `formatDay` takes it. */
-export const dayOf = (date: Date) => formatDay(date.toLocaleDateString("sv"));
 export const changed = (page: StoredPage) => working(page).modified;
+/**
+ * Taking a page down is several requests, and until the last one readers can still open it. So
+ * nothing says that it is private before it is.
+ */
+export async function tellUnpublished(work: Promise<boolean>): Promise<void> {
+  const notice = toast.loading("Unpublishing… Readers can still open it for a moment.");
+  if (await work) toast.success("Unpublished. It is a private draft again.", { id: notice });
+  else toast.dismiss(notice);
+}
 /** Whether readers can reach the site, or publishing it stopped part of the way. */
-export function siteStatus(site: StoredSite, pages: readonly StoredPage[]) {
-  if (site.data.publicUrl) return "public";
+export function siteStatus(
+  site: StoredSite,
+  pages: readonly StoredPage[],
+  closed: readonly string[],
+) {
+  if (site.data.publicUrl) return closed.includes(site.url) ? "closed" : "public";
   return pages.some((page) => page.data.status === "published") ? "unfinished" : "private";
 }
 /** The state of the public copy, and one button to finish it if something went wrong. */
@@ -49,12 +66,32 @@ function Freshness({ site, pages }: { site: StoredSite; pages: readonly StoredPa
   const { workspace, snapshot } = usePublish();
   const offline = useNeedsConnection();
   const behind = snapshot.outdated.includes(site.url);
-  const unfinished = siteStatus(site, pages) === "unfinished";
+  const status = siteStatus(site, pages, snapshot.closed);
+  const unfinished = status === "unfinished";
   if (snapshot.pending && (behind || unfinished))
     return (
       <p className="pub-notice" role="status">
         Updating your public site…
       </p>
+    );
+  if (status === "closed")
+    return (
+      <div className="pub-notice" role="status">
+        <p>
+          Readers can't open this site, because it was made private outside Publish. What you change
+          here stays private too, until you make it public again with every published page.
+        </p>
+        <Button
+          size="sm"
+          disabled={offline.disabled || snapshot.pending > 0}
+          title={offline.disabled ? offline.reason : undefined}
+          onClick={async () => {
+            if (await workspace.reopen(site.url)) toast.success("Your site is public again.");
+          }}
+        >
+          Make it public again
+        </Button>
+      </div>
     );
   if (!behind && !unfinished) return null;
   async function finish() {
@@ -84,27 +121,31 @@ function Freshness({ site, pages }: { site: StoredSite; pages: readonly StoredPa
   );
 }
 export function SiteView({ site, pages }: { site: StoredSite; pages: StoredPage[] }) {
-  const { workspace, repository, session } = usePublish();
+  const { workspace, repository, session, snapshot } = usePublish();
   const offline = useNeedsConnection();
   const [settings, showSettings] = useState(false);
   const [preview, setPreview] = useState<{ slug?: string }>();
   const [question, setQuestion] = useState<Question>();
   const [find, setFind] = useState("");
   const root = repository.publicUrl(site);
-  const status = siteStatus(site, pages);
+  // Until readers can't open a page any more, it stays where it was.
+  const [leaving, setLeaving] = useState<ReadonlyMap<string, StoredPage>>(new Map());
+  const status = leaving.size ? "public" : siteStatus(site, pages, snapshot.closed);
   const demo = session.mode === "demo";
   const content = useMemo(() => previewPages(pages), [pages]);
   const shown = pages.filter((page) =>
     working(page).title.toLocaleLowerCase().includes(find.trim().toLocaleLowerCase()),
   );
-  const drafts = shown
+  const listed = shown.map((page) => leaving.get(page.url) ?? page);
+  const drafts = listed
     .filter((page) => page.data.status === "draft")
     .sort((a, b) => Number(changed(b)) - Number(changed(a)));
-  const live = shown.filter((page) => page.data.status === "published");
+  const live = listed.filter((page) => page.data.status === "published");
   const posts = live
     .filter((page) => page.data.kind === "post")
     .sort((a, b) => Number(b.data.published) - Number(a.data.published));
   const menu = live.filter((page) => page.data.kind === "page");
+  const home = homePage(pages.map((page) => page.data));
 
   function move(url: string, step: number) {
     const ordered = pages.filter((page) => page.data.kind === "page").map((page) => page.url);
@@ -117,12 +158,25 @@ export function SiteView({ site, pages }: { site: StoredSite; pages: StoredPage[
     void workspace.reorder(site.url, ordered);
   }
   async function unpublish(page: StoredPage) {
-    if (await workspace.savePage(site.url, page.url, page.data, "unpublish"))
-      toast.success("Unpublished. It is a private draft again.");
+    setLeaving((all) => new Map(all).set(page.url, page));
+    await tellUnpublished(workspace.savePage(site.url, page.url, page.data, "unpublish"));
+    setLeaving((all) => new Map([...all].filter(([url]) => url !== page.url)));
   }
   async function remove(page: StoredPage) {
     if (await workspace.deletePage(site.url, page.url))
       toast.success(`Deleted “${page.data.title}”`);
+  }
+  /** A private draft with the same words and pictures, to start another from. */
+  async function duplicate(page: StoredPage) {
+    const copy = copyOf(working(page), pages);
+    const { url, saved } = workspace.createPage(site.url, crypto.randomUUID(), copy);
+    if (await saved)
+      toast.success(`Made “${copy.title}”`, {
+        action: {
+          label: "Open",
+          onClick: () => goTo({ site: siteKeyOf(site.url), page: pageIdOf(url) }),
+        },
+      });
   }
   async function removeSite() {
     goTo({}, "replace");
@@ -140,6 +194,11 @@ export function SiteView({ site, pages }: { site: StoredSite; pages: StoredPage[
           </PlaceLink>
           <p className="pub-muted">
             {meta}
+            {leaving.has(page.url) && (
+              <span className="pub-status" data-state="published">
+                Unpublishing…
+              </span>
+            )}
             {page.changes && (
               <span className="pub-status" data-state="changes">
                 Unpublished changes
@@ -155,7 +214,7 @@ export function SiteView({ site, pages }: { site: StoredSite; pages: StoredPage[
             </IconButton>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            {published && (
+            {published && status === "public" && (
               <>
                 {demo ? (
                   <DropdownMenuItem onSelect={() => setPreview({ slug: page.data.slug })}>
@@ -172,16 +231,19 @@ export function SiteView({ site, pages }: { site: StoredSite; pages: StoredPage[
                   Copy link
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  disabled={offline.disabled}
-                  onSelect={() =>
-                    setQuestion(questions.unpublish(title, () => void unpublish(page)))
-                  }
-                >
-                  Unpublish
-                </DropdownMenuItem>
               </>
             )}
+            {published && (
+              <DropdownMenuItem
+                disabled={offline.disabled || leaving.has(page.url)}
+                onSelect={() => setQuestion(questions.unpublish(title, () => void unpublish(page)))}
+              >
+                Unpublish
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuItem disabled={offline.disabled} onSelect={() => void duplicate(page)}>
+              Duplicate
+            </DropdownMenuItem>
             <DropdownMenuItem
               variant="destructive"
               disabled={offline.disabled}
@@ -260,7 +322,7 @@ export function SiteView({ site, pages }: { site: StoredSite; pages: StoredPage[
                   onSelect={() =>
                     setQuestion({
                       title: `Delete “${site.data.name}”?`,
-                      body: `The site and ${pages.length === 1 ? "its one page" : `all ${pages.length} of its pages`} are deleted for good, along with their pictures. Its public address stops working.`,
+                      body: `The site and ${pages.length === 1 ? "its one page" : `all ${pages.length} of its pages`} are deleted, along with their pictures, and its public address stops working. This can't be undone.`,
                       action: "Delete site",
                       run: () => void removeSite(),
                     })
@@ -300,7 +362,7 @@ export function SiteView({ site, pages }: { site: StoredSite; pages: StoredPage[
                   page,
                   <>
                     {page.data.kind === "post" ? "Post" : "Page"}, last changed{" "}
-                    {dayOf(changed(page))}
+                    <When date={changed(page)} />
                   </>,
                 ),
               )}
@@ -321,7 +383,7 @@ export function SiteView({ site, pages }: { site: StoredSite; pages: StoredPage[
               {menu.map((page, index) =>
                 row(
                   page,
-                  "In the menu",
+                  page.data === home ? "Your front page, until you publish a post" : "In the menu",
                   menu.length > 1 && !find.trim() && (
                     <div className="pub-order">
                       <IconButton
@@ -367,6 +429,14 @@ export function SiteView({ site, pages }: { site: StoredSite; pages: StoredPage[
       />
       <Confirm question={question} close={() => setQuestion(undefined)} />
     </>
+  );
+}
+/** How long ago something changed here, with the moment itself a pointer away. */
+export function When({ date }: { date: Date }) {
+  return (
+    <time dateTime={date.toISOString()} title={formatDateTime(date)}>
+      {formatAge(date)}
+    </time>
   );
 }
 function PageGroup({

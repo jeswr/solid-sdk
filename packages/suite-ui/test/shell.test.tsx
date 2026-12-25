@@ -736,3 +736,30 @@ it("names the frame's buttons in the person's language and still returns focus t
   fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
   await waitFor(() => expect(document.activeElement).toBe(toggle));
 });
+
+// A question over the details on a phone used to go together with them on a quick Escape.
+it("hands an Escape to what has just opened over the sheet", async () => {
+  desktop = false;
+  render(<Frame />);
+  fireEvent.click(screen.getByRole("button", { name: "Toggle details pane" }));
+  // Radix knows nothing of this one, as of a real one in its first moment.
+  const question = document.createElement("div");
+  question.setAttribute("role", "alertdialog");
+  question.dataset.state = "open";
+  document.body.append(question);
+  const heard = vi.fn();
+  question.addEventListener("keydown", (event) => heard(event.key));
+  const pressEscape = () => fireEvent.keyDown(document.body, { key: "Escape" });
+  pressEscape();
+  await waitFor(() => expect(heard).toHaveBeenCalledWith("Escape"));
+  expect(document.querySelector(".suite-sheet")).toBeTruthy();
+  // Gone before its turn comes: the key goes nowhere else.
+  heard.mockClear();
+  pressEscape();
+  question.remove();
+  await new Promise((resolve) => requestAnimationFrame(resolve));
+  expect(heard).not.toHaveBeenCalled();
+  expect(document.querySelector(".suite-sheet")).toBeTruthy();
+  pressEscape();
+  await waitFor(() => expect(document.querySelector(".suite-sheet")).toBeNull());
+});

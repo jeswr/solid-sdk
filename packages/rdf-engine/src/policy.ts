@@ -68,28 +68,35 @@ function identifiedPolicy(data: DatasetCore, policy: OdrlPolicy): OdrlPolicy {
       identify(q.object, "duty", duties);
     }
   }
-  // solid-odrl drops nodes with no recognized action. Align its projected arrays
-  // with the same valid references, retaining all other semantics in its model.
-  function references(owner: Term, relation: string): Term[] {
-    return [...data.match(owner, DataFactory.namedNode(ODRL + relation))]
-      .map((q) => q.object)
-      .filter((node) =>
-        [...data.match(node, DataFactory.namedNode(`${ODRL}action`))].some(
-          (q) => q.object.termType === "NamedNode" && Object.hasOwn(IRI_TO_ACTION, q.object.value),
-        ),
+  const names = (owner: Term, relation: string): Term[] =>
+    [...data.match(owner, DataFactory.namedNode(ODRL + relation))].map((q) => q.object);
+  // solid-odrl leaves out permissions with no recognized action (their own, or else the
+  // policy's) and keeps every duty. Align its projected arrays with the same references,
+  // retaining all other semantics in its model.
+  function references(owner: Term, relation: string, count: number): Term[] {
+    const terms = names(owner, relation).filter((node) => {
+      if (relation === "duty" || relation === "obligation") return true;
+      const own = names(node, "action");
+      return (own.length > 0 ? own : names(root, "action")).some(
+        (action) => action.termType === "NamedNode" && Object.hasOwn(IRI_TO_ACTION, action.value),
       );
+    });
+    if (terms.length !== count) throw new Error(`Policy ${relation} nodes cannot be identified`);
+    return terms;
   }
   function dutyIds(
     values: readonly OdrlDuty[] | undefined,
     owner: Term,
     relation: string,
   ): OdrlDuty[] {
-    const terms = references(owner, relation);
-    return (values ?? []).map((duty, i) => ({ ...duty, id: duties.get(key(terms[i] as Term)) }));
+    if (values === undefined) return [];
+    const terms = references(owner, relation, values.length);
+    return values.map((duty, i) => ({ ...duty, id: duties.get(key(terms[i] as Term)) }));
   }
   function ruleIds(values: readonly OdrlRule[] | undefined, relation: string): OdrlRule[] {
-    const terms = references(root, relation);
-    return (values ?? []).map((rule, i) => {
+    if (values === undefined) return [];
+    const terms = references(root, relation, values.length);
+    return values.map((rule, i) => {
       const term = terms[i] as Term;
       return {
         ...rule,

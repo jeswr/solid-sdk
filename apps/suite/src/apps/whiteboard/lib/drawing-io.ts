@@ -54,7 +54,7 @@ export class BoardCanvasError extends Error {
   }
 }
 /** `<id>.ttl` keeps its drawing in `<id>.excalidraw` beside it; some servers add an extension. */
-function namedTogether(descriptor: string, canvas: string): boolean {
+export function namedTogether(descriptor: string, canvas: string): boolean {
   const from = new URL(descriptor);
   const to = new URL(canvas);
   const id = from.pathname.slice(from.pathname.lastIndexOf("/") + 1).replace(/\.ttl$/, "");
@@ -75,20 +75,28 @@ export function isBoardEntry(entry: Pick<Entry, "kind" | "url" | "types">): bool
     (entry.url.endsWith(".ttl") || entry.types.includes(DRAW_SCENE_IRI))
   );
 }
+const isTaken = (error: unknown) =>
+  error instanceof StorageError && ["conflict", "precondition-failed"].includes(error.code);
 /** In a canvas file: the board it belongs to, kept when the server chose the files' names. */
 const BOARD_KEY = "board";
 export interface DrawingAccess {
   read(url: string): Promise<Board>;
-  create(title: string, scene?: Scene): Promise<Board>;
+  create(title: string, scene?: Scene, name?: string): Promise<Board>;
   save(board: Board, scene: Scene, keepalive?: boolean): Promise<Board>;
   rename(board: Board, title: string): Promise<Board>;
   remove(board: Board): Promise<void>;
 }
 /** The public storage API exposes a stream but no bounded text reader. */
-async function boundedText(body: ReadableStream<Uint8Array> | null, url: string): Promise<string> {
+export async function boundedText(
+  body: ReadableStream<Uint8Array> | null,
+  url: string,
+  most: number = LIMITS.bytes,
+  /** Whether text that is not UTF-8 is refused, and not read as well as it can be. */
+  strict = true,
+): Promise<string> {
   if (!body) return "";
   const reader = body.getReader();
-  const decoder = new TextDecoder("utf-8", { ignoreBOM: true, fatal: true });
+  const decoder = new TextDecoder("utf-8", { ignoreBOM: true, fatal: strict });
   let size = 0;
   let text = "";
   try {
@@ -96,7 +104,7 @@ async function boundedText(body: ReadableStream<Uint8Array> | null, url: string)
       const { done, value } = await reader.read();
       if (done) return text + decoder.decode();
       size += value.byteLength;
-      if (size > LIMITS.bytes) {
+      if (size > most) {
         throw new StorageError("payload-too-large", { url, method: "GET" });
       }
       text += decoder.decode(value, { stream: true });
@@ -215,9 +223,26 @@ export class DrawingIO implements DrawingAccess {
       metadata,
     };
   }
-  async create(title: string, scene: Scene = emptyScene()): Promise<Board> {
+  /** The version of a board's drawing now in the pod, without reading it. */
+  async version(board: Board): Promise<string | null> {
+    return (await this.storage.head(board.blob, freshRead)).etag;
+  }
+  /**
+   * `name` stands for one new board, so asking twice makes one: the second time gives back what
+   * the first one made, with the drawing it was made with.
+   */
+  async create(title: string, scene: Scene = emptyScene(), name?: string): Promise<Board> {
+    try {
+      return await this.make(title, scene, name ?? newId());
+    } catch (error) {
+      if (!name || !isTaken(error)) throw error;
+      const made = await this.read(new URL(`${name}.ttl`, this.container).href).catch(() => null);
+      // Given up half way: what is there is no board, so this one goes under another name.
+      return made ?? this.make(title, scene, newId());
+    }
+  }
+  private async make(title: string, scene: Scene, id: string): Promise<Board> {
     const titleValue = title.trim().slice(0, 200) || "Untitled board";
-    const id = newId();
     let json = serializeScene(scene);
     let blob: WriteResult = await this.storage.create(this.container, json, {
       name: `${id}.excalidraw`,

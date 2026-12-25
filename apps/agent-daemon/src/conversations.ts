@@ -2,8 +2,16 @@
 // AUTHORED-BY Claude Opus 5.6
 import type { AuditRecord } from "@jeswr/agent-audit";
 import type { AgentMemory } from "@jeswr/agent-memory";
-import { type ConversationTurn, digestOf, podRecordSchema } from "@jeswr/agent-model";
 import {
+  attachmentName,
+  attachmentType,
+  type ConversationTurn,
+  digestOf,
+  MAX_PICTURE_BYTES,
+  podRecordSchema,
+} from "@jeswr/agent-model";
+import {
+  type ConversationFile,
   type ConversationInput,
   type Gateway,
   GatewayError,
@@ -12,6 +20,7 @@ import {
 } from "@jeswr/agent-model-gateway";
 import type { TaskContext } from "./instrumentation.js";
 import { scrubLog } from "./logging.js";
+import { createProgressWriter } from "./progress.js";
 import { checkedProposalResult } from "./proposal-results.js";
 import { checkRememberFact, MAX_REMEMBER_FACT_LENGTH, rememberClaim } from "./remember-command.js";
 import type { ConversationReply, ProposalResult, ProposalResults } from "./types.js";
@@ -21,6 +30,10 @@ import type { PodWorkspace } from "./workspace.js";
 export const CONTEXT_TURNS = 20;
 /** Characters kept of each earlier turn; the owner turn being answered is passed whole. */
 export const CONTEXT_TEXT_LIMIT = 2_000;
+/** Files given to the model for one answer, those of earlier turns included. */
+export const CONTEXT_FILES = 10;
+/** Their size together, in bytes. Encoded, they still fit in one request to a provider. */
+export const CONTEXT_FILE_BYTES = 15 * 1024 * 1024;
 /** Turn resources read per conversation and pass, ignored turns included. */
 export const MAX_TURN_READS = 40;
 /**
@@ -167,6 +180,12 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
     return current;
   };
   const spent = (key: string, at: number) => (budget(key, at)?.count ?? 0) >= MAX_ATTEMPTS;
+  const progress = createProgressWriter(o);
+  /**
+   * Turns whose files the provider wouldn't take, a damaged PDF for instance. They aren't sent
+   * again, so one file doesn't spoil the rest of its conversation.
+   */
+  const refusedFiles = new Set<string>();
   /** Conversations checked in this process, for the order of unchanged ones. */
   let checks = 0;
   /** Conversations with nothing left to do, by container URL. */
@@ -206,6 +225,47 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
       if (kept.length >= count) break;
     }
     return kept;
+  }
+  /**
+   * The files of these turns, for the model: the newest message's first, then earlier ones while
+   * they fit. Those of the newest message that can't be used are named without content, so that
+   * the answer says so; what an earlier turn brought was already answered, so the first of those
+   * that doesn't fit ends the reading.
+   */
+  async function filesOf(
+    conversation: string,
+    turns: readonly ConversationTurn[],
+    withhold: boolean,
+  ): Promise<ConversationFile[]> {
+    const files: ConversationFile[] = [];
+    let left = CONTEXT_FILE_BYTES;
+    let full = false;
+    for (let turn = turns.length - 1; turn >= 0 && !full; turn--) {
+      const { id, role, attachments = [] } = turns[turn] as ConversationTurn;
+      const newest = turn === turns.length - 1;
+      const refused = withhold || refusedFiles.has(id);
+      if (role !== "owner" || (refused && !newest)) continue;
+      const mine: ConversationFile[] = [];
+      for (const url of attachments) {
+        if (files.length + mine.length >= CONTEXT_FILES) break;
+        const name = attachmentName(conversation, url);
+        if (!name) continue;
+        const bytes = refused ? undefined : await o.workspace.attachment(conversation, url, left);
+        const type = bytes && attachmentType(bytes);
+        const fits =
+          !type?.startsWith("image/") || (bytes as Uint8Array).byteLength <= MAX_PICTURE_BYTES;
+        if (bytes && type && fits) {
+          left -= bytes.byteLength;
+          mine.push({ name, turn, content: { type, bytes } });
+        } else if (newest) mine.push({ name, turn });
+        else if (bytes === null) {
+          full = true;
+          break;
+        }
+      }
+      files.unshift(...mine);
+    }
+    return files;
   }
   /** Write the reply after the newest turn, unless a newer owner turn superseded it. */
   async function write(
@@ -259,6 +319,8 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
     giveUp?: AuditRecord;
     /** Set when the owner turn's budget is spent: it is read again once the budget is renewed. */
     spent?: boolean;
+    /** What the owner sees meanwhile. */
+    progress?: ReturnType<typeof progress.follow>;
   }
   /**
    * Answer the owner turn `request`, the newest kept turn of `numbered`. True when nothing is
@@ -340,6 +402,14 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
         // Context is read only for a turn that still needs the model.
         const below = numbered.filter(({ n }) => n <= request.n);
         const context = (await recent(below, CONTEXT_TURNS)).reverse();
+        // A file can also make every try run out of time. After a first window of those, the last
+        // try of each goes without files, so that the owner isn't left without an answer.
+        const failed = budget(key, o.now());
+        const files = await filesOf(
+          conversation,
+          context.map((row) => row.turn),
+          !!failed?.windows && failed.count >= MAX_ATTEMPTS - 1,
+        );
         const input: ConversationInput = {
           kind: "owner-conversation",
           mode: command.mode,
@@ -348,13 +418,28 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
             text: t.id === turn.id ? t.text : t.text.slice(0, CONTEXT_TEXT_LIMIT),
             createdAt: t.createdAt,
           })),
+          ...(files.length && { files }),
         };
+        const follow = progress.follow(turn.id);
+        attempt.progress = follow;
         try {
-          generated = await o.converse(input, o.proposerContext);
+          generated = await o.converse(input, {
+            ...o.proposerContext,
+            onProgress: (doing) => follow.report(doing),
+          });
         } catch (error) {
           // A failed model call writes no turn and no partial result; its counters are audited.
           if (!(error instanceof GatewayError)) throw error;
           await o.recordCalls(error.calls, task);
+          if (error.reason === "request-refused") {
+            // Any file can be why. The next try goes without the earlier ones, and the one after
+            // without the newest message's too, so the owner hears of it instead of nothing.
+            const sent = files.flatMap((file) =>
+              file.content ? [(context[file.turn] as { turn: ConversationTurn }).turn.id] : [],
+            );
+            const earlier = sent.filter((id) => id !== turn.id);
+            for (const id of earlier.length ? earlier : sent) refusedFiles.add(id);
+          }
           return giveUp(attempt, "Conversation model call failed; nothing was written");
         }
         text = generated.reply;
@@ -447,6 +532,7 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
      */
     async pass(): Promise<void> {
       const observed = o.now();
+      await progress.clear();
       const newestFirst = (a: { at?: number }, b: { at?: number }) =>
         (b.at ?? Number.MIN_SAFE_INTEGER) - (a.at ?? Number.MIN_SAFE_INTEGER);
       // Only settled conversations are unchanged, so `memo` is set for both.
@@ -488,6 +574,9 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
           settled.delete(url);
           if (await giveUp(attempt, "Conversation pass failed; left for the next pass"))
             settled.set(url, { ...seen, newest: Number.NaN });
+        } finally {
+          // Only now: until then the reply so far stands in for the one being saved.
+          await attempt.progress?.finish();
         }
       }
     },

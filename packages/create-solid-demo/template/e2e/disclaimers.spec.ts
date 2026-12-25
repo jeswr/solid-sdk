@@ -4,21 +4,26 @@
  * asserted copy can never drift), the consent interstitial, and axe (WCAG 2.1 AA)
  * on the landing + every chapter page.
  */
-import walkthroughJson from "@__CSD_SLUG__/app-tour/content/walkthrough.json";
+import { readFileSync } from "node:fs";
 import { documentDisclaimerPack, parseWalkthrough } from "@jeswr/solid-showcase";
 import { disclaimerAssertions } from "@jeswr/solid-showcase-kit/testing";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { baseUrl } from "./playwright.config.ts";
 
-const doc = parseWalkthrough(walkthroughJson);
+// Read with fs, not an import: Playwright runs this file as an ES module, where Node
+// refuses a JSON import without a type attribute.
+const doc = parseWalkthrough(
+  JSON.parse(
+    readFileSync(new URL("../apps/tour/content/walkthrough.json", import.meta.url), "utf8"),
+  ),
+);
 const pack = documentDisclaimerPack(doc);
 const consentCookie = `${doc.branding.consentCookiePrefix ?? `${doc.deploy.slug}-demo-consent-`}tour`;
 
 /** Pre-set the consent cookie so non-interstitial tests start past the overlay. */
 async function openWithConsent(page: Page, path: string) {
-  await page
-    .context()
-    .addCookies([{ name: consentCookie, url: "http://localhost:3000", value: "1" }]);
+  await page.context().addCookies([{ name: consentCookie, url: baseUrl, value: "1" }]);
   const response = await page.goto(path);
   expect(response?.status()).toBe(200);
 }

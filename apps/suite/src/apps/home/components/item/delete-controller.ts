@@ -39,7 +39,7 @@ interface Tombstone {
 }
 interface PendingDelete {
   tombstone: Tombstone;
-  /** This page's captured copy; a resumed entry has none because nothing was removed yet. */
+  /** This page's captured copy; a resumed entry, or a large file's, has none. */
   restore?: { body: string | Uint8Array<ArrayBuffer>; contentType: string };
   /** Whether the tombstone reached browser storage, so other tabs can cancel it. */
   durable: boolean;
@@ -478,10 +478,13 @@ export function createDeleteController(
           return false;
         const target = assertWithinPodScope(session.storageUrl, item.url);
         const tombstone = { url: target, etag: read.item.etag, deleteAt: Date.now() + UNDO_MS };
-        const entry = schedule(tombstone, onError, {
-          body: read.body,
-          contentType: read.contentType,
-        });
+        // A file too large to read has no copy to put back: until it is deleted, Undo only has to
+        // withdraw the deletion, as for one resumed from an earlier page.
+        const entry = schedule(
+          tombstone,
+          onError,
+          read.body === undefined ? undefined : { body: read.body, contentType: read.contentType },
+        );
         // Without browser storage the deletion still runs from this page's timer.
         entry.durable = await queue.update((entries) => [
           ...entries.filter((other) => other.url !== target),

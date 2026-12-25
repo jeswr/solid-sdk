@@ -11,18 +11,21 @@ import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-sessio
 import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
 import { useCreateIntent } from "@/shell/create-intent";
 import { ShortcutsProvider } from "@/shell/shortcuts/provider";
+import { movedNote } from "../lib/links";
 import type { NoteFailure, StoredNote } from "../lib/model/store";
 import { noteSearchHref, parseNoteSearch } from "../lib/search-filters";
-import { noteLink } from "../lib/shared-note";
+import { noteHref, noteLink } from "../lib/shared-note";
 import { focusCapture } from "../state/focus-capture";
 import { NotesBehind, NotesProvider, useNotesContext } from "../state/notes-context";
 import { useNoteReminders } from "../state/reminders";
 import { NoteDialog } from "./note-dialog";
 import { NoteFailures } from "./note-failures";
 import { NotesGrid } from "./notes-grid";
-import { NotesDeviceStatus, NotesLoadError, NotesMissingState } from "./notes-states";
+import { NotesDeviceStatus, NotesLoadError, NotesMissingState, NotesUnread } from "./notes-states";
 import { SharedNote } from "./shared-note";
+import { SharedNotes } from "./shared-notes";
 import { NotesSidebar } from "./sidebar";
+import { WaitingElsewhere } from "./waiting-elsewhere";
 
 const purged = new Set<string>();
 function NotesRoutes() {
@@ -55,7 +58,13 @@ function NotesRoutes() {
     !active.error &&
     !archived.error &&
     !trashed.error;
-  if (reference && (invalid || (ready && !selected))) return <NotesMissingState />;
+  // A link written before its note was archived, deleted or brought back still opens it.
+  const moved = ready && url && !selected ? movedNote(notes, url)?.url : undefined;
+  const router = useRouter();
+  useEffect(() => {
+    if (moved) router.replace(noteHref(moved), { scroll: false });
+  }, [moved, router]);
+  if (reference && (invalid || (ready && !selected && !moved))) return <NotesMissingState />;
   if (reference && !selected)
     return (
       <div className="notes-workspace">
@@ -67,6 +76,7 @@ function NotesRoutes() {
         )}
       </div>
     );
+  if (pathname === "/notes/shared") return <SharedNotes />;
   let label: string | undefined;
   if (pathname.startsWith("/notes/label/")) {
     try {
@@ -103,13 +113,15 @@ function NotesRoutes() {
 function NotesChrome({ children }: { children: ReactNode }) {
   const filters = parseNoteSearch(useSearchParams());
   const router = useRouter();
-  const { store, session, refresh, notes, openNote, offline, offlineChanges } = useNotesContext();
+  const { store, session, refresh, notes, openNote, offline, offlineChanges, elsewhere, unread } =
+    useNotesContext();
   const [purgeFailures, setPurgeFailures] = useState<NoteFailure[]>([]);
   useNoteReminders(
     session.webId,
     notes,
     (note) => openNote(note, document.getElementById("main-content") ?? document.body),
     store,
+    () => router.push("/notes/reminders"),
   );
   useEffect(() => {
     const key = `suite.notes.purged.${session.webId}.${store.containers.active}`;
@@ -155,6 +167,7 @@ function NotesChrome({ children }: { children: ReactNode }) {
     >
       <NotesDeviceStatus
         savedAt={offline.fromDevice}
+        missing={offline.missing}
         queued={offline.queued}
         changes={offlineChanges.changes}
         sending={offline.sending || offlineChanges.sending}
@@ -171,6 +184,8 @@ function NotesChrome({ children }: { children: ReactNode }) {
           if (entry) offlineChanges.discard(entry);
         }}
       />
+      <WaitingElsewhere waiting={elsewhere} />
+      <NotesUnread count={unread} retry={() => void refresh()} />
       <NotesRoutes />
       <NoteFailures failures={purgeFailures} />
       {children}
@@ -199,6 +214,7 @@ function SessionGate({ children }: { children: ReactNode }) {
                     id: state.session.accountId ?? state.session.webId,
                     fetch: state.session.fetch,
                     grant: state.session.grantResource,
+                    session: state.session,
                   },
                 })}
             />
@@ -234,7 +250,11 @@ function SessionGate({ children }: { children: ReactNode }) {
       </div>
     );
   return (
-    <NotesProvider key={state.session.webId} session={state.session}>
+    // One WebID can move to another storage, and what one storage's notes keep never mixes.
+    <NotesProvider
+      key={`${state.session.webId} ${state.session.storageUrl}`}
+      session={state.session}
+    >
       <NotesChrome>{children}</NotesChrome>
     </NotesProvider>
   );

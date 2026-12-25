@@ -1,5 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { defaultSearchFilters, filterSearchResults } from "../src/shell/lib/search-filters";
 import {
   emptySearchMessage,
@@ -157,6 +157,32 @@ describe("local index adapter", () => {
     expect((await source.search("absent", { signal })).results).toEqual([]);
     if (all.results[0]) all.results[0].title = "Changed";
     expect((await source.search("project", { signal })).results[0]?.title).not.toBe("Changed");
+  });
+  // Thousands of photos stopped a slow phone for a second when its search box was opened.
+  it("indexes a long list in parts, so that the page can answer in between", async () => {
+    let clock = 0;
+    const now = vi.spyOn(performance, "now").mockImplementation(() => (clock += 5));
+    try {
+      const source = createLocalSearchSource(
+        Array.from({ length: 1_050 }, (_, index) => result(`${index}`)),
+      );
+      const { signal } = new AbortController();
+      let answered = 0;
+      const timer = setInterval(() => {
+        answered += 1;
+      });
+      const leaving = new AbortController();
+      const left = source.search("project", { signal: leaving.signal });
+      leaving.abort();
+      await expect(left).rejects.toMatchObject({ name: "AbortError" });
+      clearInterval(timer);
+      expect(answered).toBeGreaterThan(0);
+      // Someone who types on uses the same index.
+      const { results } = await source.search("1049", { signal });
+      expect(results.map(({ id }) => id)).toEqual(["1049"]);
+    } finally {
+      now.mockRestore();
+    }
   });
   it("propagates aborts and supports empty accounts", async () => {
     const source = createLocalSearchSource([]);

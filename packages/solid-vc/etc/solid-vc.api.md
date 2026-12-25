@@ -197,8 +197,10 @@ export function dataIntegrityHash(documentQuads: readonly Quad[], proofOptionsQu
 
 // @public
 export interface DataIntegrityProof {
+    readonly challenge?: string;
     readonly created?: string;
     readonly cryptosuite: string;
+    readonly domain?: string;
     readonly proofPurpose: string;
     readonly proofValue: string;
     readonly type: "DataIntegrityProof";
@@ -212,6 +214,8 @@ export class DataIntegritySuite implements ProofSuite {
     readonly cryptosuite: string;
     // (undocumented)
     sign(documentQuads: readonly Quad[], options: ProofSignOptions): Promise<DataIntegrityProof>;
+    // (undocumented)
+    readonly signedMembers: string[];
     // (undocumented)
     verify(documentQuads: readonly Quad[], proof: DataIntegrityProof, options: ProofVerifyOptions): Promise<boolean>;
 }
@@ -327,6 +331,9 @@ export interface Presentation {
 }
 
 // @public
+export type PresentationErrorCode = VerificationErrorCode | "HOLDER_MISMATCH" | "CHALLENGE_MISMATCH" | "DOMAIN_MISMATCH" | "CREDENTIAL_INVALID";
+
+// @public
 export class PresentationNode extends TermWrapper {
     // (undocumented)
     get credentials(): Set<CredentialNode>;
@@ -336,6 +343,23 @@ export class PresentationNode extends TermWrapper {
     get proofs(): Set<ProofNode>;
     // (undocumented)
     get types(): Set<TermWrapper>;
+}
+
+// @public
+export function presentationToRdf(presentation: Presentation): Quad[];
+
+// @public
+export interface PresentationVerificationError {
+    readonly code: PresentationErrorCode;
+    readonly message: string;
+}
+
+// @public
+export interface PresentationVerificationResult {
+    readonly credentials: readonly VerificationResult[];
+    readonly errors: readonly PresentationVerificationError[];
+    readonly holder?: string;
+    readonly verified: boolean;
 }
 
 // @public
@@ -365,7 +389,10 @@ export function proofOptionsQuads(proof: Omit<DataIntegrityProof, "proofValue">)
 
 // @public
 export interface ProofSignOptions {
+    readonly challenge?: string;
     readonly created: Date;
+    // (undocumented)
+    readonly domain?: string;
     readonly key: unknown;
     readonly proofPurpose: string;
 }
@@ -374,12 +401,13 @@ export interface ProofSignOptions {
 export interface ProofSuite {
     readonly cryptosuite: string;
     sign(documentQuads: readonly Quad[], options: ProofSignOptions): Promise<DataIntegrityProof>;
+    readonly signedMembers?: readonly string[];
     verify(documentQuads: readonly Quad[], proof: DataIntegrityProof, options: ProofVerifyOptions): Promise<boolean>;
 }
 
 // @public
 export interface ProofVerifyOptions {
-    resolveKey(verificationMethod: string): Promise<CryptoKey | undefined> | CryptoKey | undefined;
+    resolveKey(verificationMethod: string, proofPurpose?: string): Promise<CryptoKey | undefined> | CryptoKey | undefined;
 }
 
 // @public
@@ -431,11 +459,17 @@ export interface ResolvedWebIdKey {
 }
 
 // @public
-export function resolveWebIdKey(webId: string, keyId: string, options?: ResolveWebIdKeyOptions): Promise<ResolvedWebIdKey | undefined>;
+export interface ResolveOneWebIdKeyOptions extends ResolveWebIdKeyOptions {
+    readonly proofPurpose?: string;
+}
+
+// @public
+export function resolveWebIdKey(webId: string, keyId: string, options?: ResolveOneWebIdKeyOptions): Promise<ResolvedWebIdKey | undefined>;
 
 // @public
 export interface ResolveWebIdKeyOptions {
     readonly fetch?: typeof globalThis.fetch;
+    readonly now?: Date;
 }
 
 // @public
@@ -458,6 +492,19 @@ export function serialize(quads: readonly Quad[], format?: string): Promise<stri
 
 // @public
 export function setStatusBit(bits: Uint8Array, index: number, value: boolean): void;
+
+// @public
+export function signPresentation(input: SignPresentationInput): Promise<VerifiablePresentation>;
+
+// @public
+export interface SignPresentationInput {
+    readonly challenge: string;
+    readonly created?: Date;
+    readonly domain: string;
+    readonly key: KeyPair | unknown;
+    readonly presentation: Presentation;
+    readonly suite?: ProofSuite;
+}
 
 // @public
 export const STATUS: "https://www.w3.org/ns/credentials/status#";
@@ -509,6 +556,12 @@ export const SVC: "https://jeswr.org/ns/solid-vc#";
 
 // @public
 export const SVC_AGENT_AUTHORIZATION: "https://jeswr.org/ns/solid-vc#AgentAuthorizationCredential";
+
+// @public
+export type TypedLiteral = {
+    readonly "@value": string;
+    readonly "@type": string;
+};
 
 // @public
 export type ValidCredentialResult = {
@@ -576,7 +629,8 @@ export function verifyCredential(vc: VerifiableCredential, options: VerifyCreden
 
 // @public
 export interface VerifyCredentialOptions extends VerifyOptions {
-    readonly isControlledBy?: (verificationMethod: string, issuer: string) => boolean | Promise<boolean>;
+    readonly allowUncheckedStatus?: boolean;
+    readonly isControlledBy?: (verificationMethod: string, issuer: string, proofPurpose?: string) => boolean | Promise<boolean>;
     readonly presentedResources?: Readonly<Record<string, PresentedResourceContent>>;
     readonly registry?: SuiteRegistry;
     readonly resolveKey: ProofVerifyOptions["resolveKey"];
@@ -591,13 +645,27 @@ export interface VerifyOptions {
 }
 
 // @public
+export function verifyPresentation(vp: VerifiablePresentation, options: VerifyPresentationOptions): Promise<PresentationVerificationResult>;
+
+// @public
+export interface VerifyPresentationOptions extends Omit<VerifyCredentialOptions, "expectedProofPurpose"> {
+    readonly challenge: string;
+    readonly domain: string;
+    readonly expectedHolder?: string;
+    readonly isHolderControlledBy?: VerifyCredentialOptions["isControlledBy"];
+}
+
+// @public
 export function verifyRelatedResources(credential: Credential_2, presentedResources: Readonly<Record<string, PresentedResourceContent>>): Promise<VerificationResult>;
 
 // @public
 export interface WebIdKeyResolver {
-    readonly isControlledBy: (verificationMethod: string, issuer: string) => Promise<boolean>;
-    readonly resolveKey: (verificationMethod: string) => Promise<CryptoKey | undefined>;
+    readonly isControlledBy: (verificationMethod: string, issuer: string, proofPurpose?: string) => Promise<boolean>;
+    readonly resolveKey: (verificationMethod: string, proofPurpose?: string) => Promise<CryptoKey | undefined>;
 }
+
+// @public
+export function withoutEmptyMembers(credential: Credential_2): Credential_2;
 
 // @public
 export function withStatusBit(credential: Credential_2 | VerifiableCredential, index: number, value: boolean): Promise<Credential_2>;

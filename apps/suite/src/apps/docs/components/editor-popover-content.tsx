@@ -33,7 +33,9 @@ export function EditorPopoverContent({
       }}
       onCloseAutoFocus={(event) => {
         event.preventDefault();
-        if (!outside.current) restoreFocus();
+        // Somebody typing in the title while a picture was on its way stays there.
+        const field = document.activeElement?.matches("input, textarea");
+        if (!outside.current && !field) restoreFocus();
       }}
     />
   );

@@ -8,6 +8,8 @@ import { toast } from "@jeswr/suite-ui";
 import type { Editor } from "@tiptap/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useChipSearch } from "@/components/chips";
+import { oneAtATime } from "@/lib/one-at-a-time";
+import { watchLive } from "@/lib/session/watch-live";
 import { useSuiteEnvironment } from "@/shell/environment";
 import type { Unsaved } from "@/shell/lib/unsaved";
 import { useLeftUnsaved } from "@/shell/unsaved/use-left-unsaved";
@@ -39,6 +41,7 @@ import {
   commentDisabledReason,
   commentError,
   commentGone,
+  commentsLoadError,
   type DocumentComment,
   DocumentCommentStore,
 } from "../lib/model/comments";
@@ -99,10 +102,15 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
   const [error, setError] = useState<string>();
   const [loadError, setLoadError] = useState<string>();
   const [filter, setFilter] = useState<CommentFilter>("open");
+  const [said, setSaid] = useState("");
+  /** The same words twice are only read twice if they differ. */
+  const say = (words: string) => setSaid((last) => (last === words ? `${words}\u00a0` : words));
   const [, redraw] = useState(0);
   const origin = useRef<HTMLElement | null>(null);
   const pending = useRef(false);
   const request = useRef(0);
+  /** The newest request that has been shown, or given up. An older answer never replaces it. */
+  const settled = useRef(0);
   const reason =
     runtime.trashed ||
     (runtime.readOnly && runtime.store && resource?.startsWith(runtime.store.legacyContainer))
@@ -147,12 +155,16 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
           ? resolveCommentAnchor(editor.state, comment.anchor, comment.url)?.from
           : undefined,
       );
-      if (sequence === request.current) {
+      if (sequence > settled.current) {
+        settled.current = sequence;
         setThreads(rows);
         setLoadError(undefined);
       }
     } catch (cause) {
-      if (sequence === request.current) setLoadError(commentError(cause));
+      if (sequence > settled.current) {
+        settled.current = sequence;
+        setLoadError(commentsLoadError(cause));
+      }
     }
   }, [store, editor]);
   useEffect(() => {
@@ -161,7 +173,7 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
     setActive(undefined);
     void refresh();
     return () => {
-      request.current++;
+      settled.current = ++request.current;
     };
   }, [refresh]);
   useEffect(() => {
@@ -175,9 +187,20 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
     return () => {
       window.removeEventListener("focus", focus);
       window.clearInterval(timer);
-      request.current++;
     };
   }, [open, refresh]);
+  // Others' comments, as they are posted, whether or not the list is open.
+  useEffect(() => {
+    if (!resource || runtime.session.mode === "demo") return;
+    let ended = false;
+    // Reading many comments can take longer than the time between two changes.
+    const look = oneAtATime(() => (ended ? undefined : refresh()));
+    const stop = watchLive(runtime.session, docContainerUrls(resource).comments, () => void look());
+    return () => {
+      ended = true;
+      stop();
+    };
+  }, [resource, runtime.session, refresh]);
   const writable =
     !!editor && !editor.isDestroyed && editor.isEditable && !runtime.readOnly && !reason;
 
@@ -405,6 +428,9 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
     setFocusRequest({ url: thread.root.url, focus: false });
     setOpen(true);
     reveal(thread.root);
+    say(
+      `Comment ${anchored.indexOf(thread) + 1} of ${anchored.length}, ${authorName(thread.root.creator)}: ${thread.root.text}`,
+    );
     return true;
   };
   const copyLink = async (root: DocumentComment) => {
@@ -425,6 +451,7 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
         count={threads.filter(({ root }) => !root.resolved).length}
         open={open}
         toggle={toggle}
+        said={said}
       />
     ),
     sidebar: open ? (
@@ -461,6 +488,8 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
                 restoreCommentMarks(editor, [root]);
               await posted(current.document, root);
               setActive(root.url);
+              // It won't appear in a list this account can't read.
+              if (loadError) toast.success("Comment added");
             },
             wrote("comment", text),
           )
@@ -482,8 +511,8 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
               wrote("edited comment", text),
               true,
             ),
-          delete: (comment) =>
-            act(
+          delete: async (comment) => {
+            const done = await act(
               async (current) => {
                 const result = await current.delete(comment, runtime.session.webId);
                 if (
@@ -497,12 +526,21 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
               },
               { act: "delete", what: "comment" },
               true,
-            ),
-          resolve: (root, resolved) =>
+            );
+            if (done) say(comment.kind === "root" ? "Comment deleted" : "Reply deleted");
+            return done;
+          },
+          resolve: async (root, resolved) => {
             // Not done again later: someone may have answered or resolved it since.
-            act((current) => current.setResolved(root, resolved, runtime.session.webId), {
-              what: resolved ? "resolved comment" : "reopened comment",
-            }),
+            const done = await act(
+              (current) => current.setResolved(root, resolved, runtime.session.webId),
+              {
+                what: resolved ? "resolved comment" : "reopened comment",
+              },
+            );
+            if (done) say(resolved ? "Comment resolved" : "Comment reopened");
+            return done;
+          },
           copyLink: (root) => void copyLink(root),
         }}
         orphan={(comment) => !anchors.has(comment)}

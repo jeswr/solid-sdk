@@ -5,6 +5,7 @@ export {
   bookingFromEvent,
   bookingFromText,
   bookingsFromMarkup,
+  bookingsFromText,
   type MarkupNode,
 } from "../src/index.js";
 /** Whether an imported booking can be stored as it is. */

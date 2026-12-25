@@ -44,7 +44,7 @@ export function NotesSelectionToolbar({
     };
   }, []);
   const { selected, selection, busy, run, online } = state;
-  const { prefs } = useNotesContext();
+  const { prefs, labels = [] } = useNotesContext();
   const colours = selected.map((note) => prefs.colours[note.url] ?? "default");
   const commonColour = colours.every((colour) => colour === colours[0]) ? colours[0] : undefined;
   const [picker, setPicker] = useState<"colour" | "labels">();
@@ -52,6 +52,9 @@ export function NotesSelectionToolbar({
   const [deleting, setDeleting] = useState(false);
   const actions: ToolbarAction[] = [
     { id: "clear", label: "Clear selection", disabled: busy, onSelect: selection.clear },
+    ...(state.all
+      ? []
+      : [{ id: "all", label: "Select all", disabled: busy, onSelect: state.selectAll }]),
     ...notesBulkActions(selected)
       .filter((type) => type !== "removeLabel")
       .map((type) => ({
@@ -80,7 +83,7 @@ export function NotesSelectionToolbar({
   ];
   return (
     <div className="notes-selection-heading" ref={root}>
-      <h1>{selected.length} selected</h1>
+      <h1 data-page-title="off">{selected.length} selected</h1>
       <Toolbar label="Selected notes" actions={actions} />
       {!online && (
         <p role="status">
@@ -129,7 +132,7 @@ export function NotesSelectionToolbar({
                   onChange={(event) => setLabel(event.target.value)}
                 />
                 <datalist id="notes-bulk-labels">
-                  {[...new Set(selected.flatMap((note) => note.labels))].map((name) => (
+                  {labels.map((name) => (
                     <option key={name} value={name} />
                   ))}
                 </datalist>

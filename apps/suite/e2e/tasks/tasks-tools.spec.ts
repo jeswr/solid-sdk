@@ -11,10 +11,10 @@ test.beforeEach(async ({ page }) => {
 /** Open the seeded project whose name appears in the sidebar, whatever the width. */
 async function openProject(page: Page, name: string) {
   await page.goto("/tasks/today");
-  const phone = (page.viewportSize()?.width ?? 0) < 768;
+  const width = page.viewportSize()?.width ?? 0;
+  const phone = width < 768;
   // The sidebar is a drawer on a tablet too.
-  if ((page.viewportSize()?.width ?? 0) < 1024)
-    await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
+  if (width < 1024) await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
   await page.getByRole("link", { name: new RegExp(`^${name}`) }).click();
   await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
   return phone;

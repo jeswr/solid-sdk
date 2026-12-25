@@ -57,7 +57,7 @@ export const questions = {
   }),
   deletePublished: (title: string, run: () => void): Question => ({
     title: `Delete “${title}”?`,
-    body: "It is taken off your public site and deleted for good. To keep the writing, unpublish it instead.",
+    body: "It is taken off your public site and deleted, with its pictures. This can't be undone. To keep the writing, unpublish it instead.",
     action: "Delete",
     run,
   }),

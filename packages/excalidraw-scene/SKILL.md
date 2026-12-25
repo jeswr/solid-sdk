@@ -33,6 +33,10 @@ call `fitLabels` and then `followArrows` after resizing a shape, and use `withou
 a hit on a label into its shape. Pictures come only from `imageSource`, which accepts raster data
 held in the scene and nothing else.
 
+Frames hold shapes through `frameId`: call `settleFrames` after moving or resizing shapes or sections.
+Use `checkEdited` for the limits while editing and `serializeScene` for the file itself. `embedSite` gives
+a site name to show; never load an embed's address.
+
 Build with the package build script; typecheck includes tests. Run the package lint,
 typecheck and coverage-enabled test scripts after changes. See [README](./README.md) for
 format limits and rendering omissions.

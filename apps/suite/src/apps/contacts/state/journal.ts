@@ -1,18 +1,23 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import { DurableJournal, type IntentStorage } from "@jeswr/solid-offline/journal";
 import type { SavedDocument } from "../lib/model/intent";
 import type { MergeSelection } from "./merge";
 
 export interface Intent {
   id: string;
-  kind: "create" | "delete" | "restore" | "migrate" | "book" | "merge";
+  kind: "create" | "delete" | "restore" | "migrate" | "book" | "merge" | "import";
   startedAt: string;
   bookUrl: string;
   destination: string;
   destinations: string[];
   person?: SavedDocument;
+  /** Import only: the contacts added together, listed in the index by one write. */
+  people?: SavedDocument[];
+  /** Import only: the picture stored for a contact, by its document. Its contact is saved after it. */
+  photos?: Record<string, string>;
   source?: SavedDocument;
   /** Delete only: the trash copy, created before anything is unlinked or deleted. */
   trash?: SavedDocument;

@@ -2,15 +2,19 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Claude Opus 5.5 (L2 S1)
 // AUTHORED-BY Claude Opus 5.6
+
 import {
   type Account,
   type ActionProposal,
+  attachmentName,
   type ConversationTurn,
   canonicalJson,
   digestOf,
   fromRdf,
+  MAX_ATTACHMENT_BYTES,
   recordToTurtle,
 } from "@jeswr/agent-model";
+import type { ConversationProgress } from "@jeswr/agent-model-gateway";
 import { buildOwnerOnlyAclTurtle, messageSlug } from "@jeswr/agentic-legacy-bridge";
 import { parseRdf } from "@jeswr/fetch-rdf";
 import type { PodAuth } from "@jeswr/pod-auth";
@@ -43,6 +47,7 @@ const MEMORY_CONTAINERS = ["memory/", "memory/pending/"];
 const DESCRIPTORS = "descriptors/";
 const AGENT_DESCRIPTOR = `${DESCRIPTORS}agent.ttl`;
 const HEARTBEAT = "control/heartbeat.ttl";
+const PROGRESS = "progress.ttl";
 /** Listing bounds for the conversation watcher (bytes per page, members kept). */
 const LISTING_BYTES = 1024 * 1024;
 const MAX_LISTED = 4096;
@@ -127,11 +132,15 @@ export class PodWorkspace {
       return false;
     }
   }
-  private async put(url: string, body: string) {
+  private async put(url: string, body: string, signal?: AbortSignal) {
     this.assertScope(url);
     try {
       // These snapshots (ACL, triage, descriptor, heartbeat) were unconditional PUTs.
-      await this.storage.write(url, body, { contentType: "text/turtle", ifMatch: "*" });
+      await this.storage.write(url, body, {
+        contentType: "text/turtle",
+        ifMatch: "*",
+        ...(signal && { signal }),
+      });
     } catch (error) {
       throw this.failure(
         error instanceof StorageError && error.status === 412
@@ -178,6 +187,16 @@ export class PodWorkspace {
         return { store: new Store(), etag: null, missing: true };
       throw this.failure("Pod read failed", error);
     }
+    const body = await this.body(response, 1024 * 1024);
+    if (!body) throw new Error("Pod document exceeds bound");
+    const type = response.contentType?.split(";")[0];
+    if (!type || !["text/turtle", "application/trig", "application/n-triples"].includes(type))
+      throw new Error("Unsupported pod document");
+    const store = new Store(await parseRdf(body.toString("utf8"), type, { baseIRI: url }));
+    return { store, etag: response.etag, missing: false };
+  }
+  /** A response's bytes, or undefined once there are more than `limit`. */
+  private async body(response: ReadResult, limit: number): Promise<Buffer | undefined> {
     if (!response.body) throw new Error("Pod read failed");
     const reader = response.body.getReader();
     const buffers: Uint8Array[] = [];
@@ -185,21 +204,14 @@ export class PodWorkspace {
     try {
       for (;;) {
         const part = await reader.read();
-        if (part.done) break;
+        if (part.done) return Buffer.concat(buffers);
         size += part.value.byteLength;
-        if (size > 1024 * 1024) throw new Error("Pod document exceeds bound");
+        if (size > limit) return undefined;
         buffers.push(part.value);
       }
     } finally {
       await reader.cancel();
     }
-    const type = response.contentType?.split(";")[0];
-    if (!type || !["text/turtle", "application/trig", "application/n-triples"].includes(type))
-      throw new Error("Unsupported pod document");
-    const store = new Store(
-      await parseRdf(Buffer.concat(buffers).toString("utf8"), type, { baseIRI: url }),
-    );
-    return { store, etag: response.etag, missing: false };
   }
   private async container(url: string): Promise<ReadResult | undefined> {
     this.assertScope(url);
@@ -260,9 +272,15 @@ export class PodWorkspace {
   async initialize(): Promise<void> {
     const reserved = new Set([
       new URL(this.index).href,
-      ...["", ...CONTAINERS, ...MEMORY_CONTAINERS, DESCRIPTORS, AGENT_DESCRIPTOR, HEARTBEAT].map(
-        (path) => this.url(path).replace(/\/$/, ""),
-      ),
+      ...[
+        "",
+        ...CONTAINERS,
+        ...MEMORY_CONTAINERS,
+        DESCRIPTORS,
+        AGENT_DESCRIPTOR,
+        HEARTBEAT,
+        PROGRESS,
+      ].map((path) => this.url(path).replace(/\/$/, "")),
     ]);
     // The first nonempty write locks the workspace, before any inbox or audit content.
     await this.ownerOnlyContainer(this.url(""), reserved);
@@ -368,6 +386,29 @@ export class PodWorkspace {
       ? record
       : undefined;
   }
+  /**
+   * The bytes of a file that came with a message of this conversation. Only the conversation's own
+   * folder is read, whatever address the message gives. Undefined when the file is gone or
+   * anywhere else, and null when it is larger than `limit`; a pod that can't be reached is an error.
+   */
+  async attachment(
+    conversation: string,
+    url: string,
+    limit = MAX_ATTACHMENT_BYTES,
+  ): Promise<Uint8Array | null | undefined> {
+    if (!this.isConversation(conversation)) throw new Error("Invalid conversation");
+    if (attachmentName(conversation, url) === undefined) return undefined;
+    this.assertScope(url);
+    let response: ReadResult;
+    try {
+      response = await this.storage.read(url, { accept: "*/*" });
+    } catch (error) {
+      if (error instanceof StorageError && (error.status === 404 || error.status === 410))
+        return undefined;
+      throw this.failure("Pod read failed", error);
+    }
+    return (await this.body(response, Math.min(limit, MAX_ATTACHMENT_BYTES))) ?? null;
+  }
   /** Reserve the turn's numbered name; false when another writer took it first (412). */
   async appendTurn(turn: ConversationTurn): Promise<boolean> {
     const conversation = turn.conversation;
@@ -457,6 +498,21 @@ export class PodWorkspace {
     resource.text(`${AGENT}state`, state);
     for (const control of applied) resource.iris(`${AGENT}appliedControl`).add(control);
     await this.put(resource.value, await turtle(store));
+  }
+  /** What the agent is doing for the owner turn it answers now; nothing at all without one. */
+  async progress(
+    now?: ConversationProgress & { readonly turn: string },
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const store = new Store();
+    const resource = node(store, this.url(PROGRESS));
+    resource.iri(`${RDF}type`, `${AGENT}Progress`);
+    if (now) {
+      resource.iri(`${AGENT}answering`, now.turn);
+      resource.text(`${AGENT}step`, now.step);
+      if (now.text) resource.text(`${AGENT}partialReply`, now.text);
+    }
+    await this.put(resource.value, await turtle(store), signal);
   }
   private async register(reserved: ReadonlySet<string>) {
     // Explicit private index is provisioned/discovered by the host; no public registration.

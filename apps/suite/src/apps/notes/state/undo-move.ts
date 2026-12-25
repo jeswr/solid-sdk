@@ -49,7 +49,10 @@ export function useMoveWithUndo() {
               waiting.shift();
               // Trash clears a note's reminder, so undoing it sets the reminder again.
               if (action === "trash" && before.reminder && !back.reminder)
-                await mutations.save(back, { reminder: before.reminder });
+                await mutations.save(back, {
+                  reminder: before.reminder,
+                  repeat: before.repeat ?? null,
+                });
             }
           }, "Couldn't undo this");
         },

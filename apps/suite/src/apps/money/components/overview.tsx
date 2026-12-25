@@ -32,7 +32,7 @@ import { overview } from "../lib/data/overview";
 import { recurringPayments } from "../lib/data/recurring";
 import {
   presetPeriods,
-  recordedIn,
+  recordedLastMonth,
   reportCurrencies,
   reportRows,
   skippedIn,
@@ -43,7 +43,15 @@ import { useAddTransaction } from "./add-transaction";
 import { BudgetSummary } from "./budget";
 import { CategoryIcon, categoryLook, paymentLook } from "./category-look";
 import { PaceChart, WorthChart } from "./charts";
-import { closedText, dayHeading, dayText, monthName, monthTitle, untilText } from "./format";
+import {
+  closedText,
+  dayHeading,
+  dayText,
+  monthName,
+  monthTitle,
+  recordsStartText,
+  untilText,
+} from "./format";
 import { AccountDialog, Amount, amountText, MoneySelect } from "./money-forms";
 import { IncompleteNotice, SkippedNotice, WithheldBalance } from "./money-states";
 import { PriceChange } from "./recurring";
@@ -210,8 +218,10 @@ function Spending({ currency }: { currency: string }) {
             <Sum value={pace.spent} />
           </p>
           <p className="mon-hint">
-            {!pace.comparable
-              ? `Nothing recorded in ${names[1]} to compare with yet.`
+            {pace.recorded !== "all"
+              ? pace.since && pace.since < month
+                ? recordsStartText(pace.recorded, pace.since, "the same days last month")
+                : `Nothing recorded in ${names[1]} to compare with yet.`
               : change === 0
                 ? `The same as this point in ${names[1]}`
                 : `${text(size(pace.change))} ${change > 0 ? "more" : "less"} than this point in ${names[1]}`}
@@ -293,7 +303,7 @@ function TopCategories({ currency }: { currency: string }) {
       const all = reportRows(transactions, categories, currency, true);
       return {
         rows: categoryChanges(all, currency, today),
-        comparable: recordedIn(all, presetPeriods("month", today).previous).recorded === "all",
+        comparable: recordedLastMonth(all, today).recorded === "all",
       };
     } catch {
       return {};

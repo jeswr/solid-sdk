@@ -20,7 +20,13 @@ export function LeaveDialog() {
   const [leave, setLeave] = useState<{ go: () => void }>();
   useEffect(() => answerLeaving((go) => setLeave({ go })), []);
   return (
-    <AlertDialog open={!!leave} onOpenChange={(open) => !open && setLeave(undefined)}>
+    // Without a history entry of its own: taking that away would overtake the Back that "Leave"
+    // does. The phone's Back closes it by itself.
+    <AlertDialog
+      open={!!leave}
+      backLayer={false}
+      onOpenChange={(open) => !open && setLeave(undefined)}
+    >
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>Leave without saving?</AlertDialogTitle>

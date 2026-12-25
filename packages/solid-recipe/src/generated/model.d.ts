@@ -9,24 +9,66 @@ export interface MealPlanData {
   "name": string;
   "startDate"?: Date;
   "friday"?: string;
+  "fridayAlso"?: string[];
+  "fridayBreakfast"?: string[];
+  "fridayLunch"?: string[];
   "monday"?: string;
+  "mondayAlso"?: string[];
+  "mondayBreakfast"?: string[];
+  "mondayLunch"?: string[];
   "saturday"?: string;
+  "saturdayAlso"?: string[];
+  "saturdayBreakfast"?: string[];
+  "saturdayLunch"?: string[];
   "sunday"?: string;
+  "sundayAlso"?: string[];
+  "sundayBreakfast"?: string[];
+  "sundayLunch"?: string[];
   "thursday"?: string;
+  "thursdayAlso"?: string[];
+  "thursdayBreakfast"?: string[];
+  "thursdayLunch"?: string[];
   "tuesday"?: string;
+  "tuesdayAlso"?: string[];
+  "tuesdayBreakfast"?: string[];
+  "tuesdayLunch"?: string[];
   "wednesday"?: string;
+  "wednesdayAlso"?: string[];
+  "wednesdayBreakfast"?: string[];
+  "wednesdayLunch"?: string[];
 }
 
 export interface MealPlanWrapper extends EntityWrapper {
   "name"?: string;
   "startDate"?: Date;
   "friday"?: string;
+  readonly "fridayAlso": Set<string>;
+  readonly "fridayBreakfast": Set<string>;
+  readonly "fridayLunch": Set<string>;
   "monday"?: string;
+  readonly "mondayAlso": Set<string>;
+  readonly "mondayBreakfast": Set<string>;
+  readonly "mondayLunch": Set<string>;
   "saturday"?: string;
+  readonly "saturdayAlso": Set<string>;
+  readonly "saturdayBreakfast": Set<string>;
+  readonly "saturdayLunch": Set<string>;
   "sunday"?: string;
+  readonly "sundayAlso": Set<string>;
+  readonly "sundayBreakfast": Set<string>;
+  readonly "sundayLunch": Set<string>;
   "thursday"?: string;
+  readonly "thursdayAlso": Set<string>;
+  readonly "thursdayBreakfast": Set<string>;
+  readonly "thursdayLunch": Set<string>;
   "tuesday"?: string;
+  readonly "tuesdayAlso": Set<string>;
+  readonly "tuesdayBreakfast": Set<string>;
+  readonly "tuesdayLunch": Set<string>;
   "wednesday"?: string;
+  readonly "wednesdayAlso": Set<string>;
+  readonly "wednesdayBreakfast": Set<string>;
+  readonly "wednesdayLunch": Set<string>;
 }
 
 export interface MealPlanEntity {
@@ -49,6 +91,40 @@ export interface MealPlanEntity {
   ): Promise<MealPlanData | undefined>;
 }
 
+export interface ShoppingListData {
+  "modified"?: Date;
+  "gotItems"?: string[];
+  "mealAmounts"?: string[];
+  "ownItems"?: string[];
+}
+
+export interface ShoppingListWrapper extends EntityWrapper {
+  "modified"?: Date;
+  readonly "gotItems": Set<string>;
+  readonly "mealAmounts": Set<string>;
+  readonly "ownItems": Set<string>;
+}
+
+export interface ShoppingListEntity {
+  readonly name: "ShoppingList";
+  readonly typeIri: string;
+  readonly Wrapper: new (
+    term: string | Term,
+    dataset: DatasetCore,
+    factory: DataFactory,
+  ) => ShoppingListWrapper;
+  subject(resourceUrl: string): string;
+  build(resourceUrl: string, data: ShoppingListData): Store;
+  parse(resourceUrl: string, dataset: DatasetCore, options?: ParseOptions): ShoppingListData | undefined;
+  serialize(resourceUrl: string, data: ShoppingListData): Promise<string>;
+  storeToTurtle(store: Store): Promise<string>;
+  parseDocument(
+    resourceUrl: string,
+    body: string,
+    contentType?: string | null,
+  ): Promise<ShoppingListData | undefined>;
+}
+
 export interface RecipeData {
   "created"?: Date;
   "modified"?: Date;
@@ -67,6 +143,7 @@ export interface RecipeData {
   "totalTime"?: string;
   "url"?: string;
   "favourite"?: boolean;
+  "note"?: string;
   "orderedIngredients"?: string[];
   "orderedInstructions"?: string[];
   "calories"?: string;
@@ -91,6 +168,7 @@ export interface RecipeWrapper extends EntityWrapper {
   "totalTime"?: string;
   "url"?: string;
   "favourite"?: boolean;
+  "note"?: string;
   readonly "orderedIngredients": Set<string>;
   readonly "orderedInstructions": Set<string>;
 }
@@ -148,6 +226,7 @@ export interface RecipeRecipeNodeWrapper extends EntityWrapper {
   "totalTime"?: string;
   "url"?: string;
   "favourite"?: boolean;
+  "note"?: string;
   readonly "orderedIngredients": Set<string>;
   readonly "orderedInstructions": Set<string>;
 }
@@ -178,6 +257,7 @@ export interface GeneratedModel {
   readonly prefixes: Record<string, string>;
   readonly entities: {
   readonly MealPlan: MealPlanEntity;
+  readonly ShoppingList: ShoppingListEntity;
   readonly Recipe: RecipeEntity;
   };
 }

@@ -61,7 +61,11 @@ The shared normalizer strips lone surrogates and Cf except emoji ZWJs and valid
 subdivision tags (two country letters, then 1–4 lowercase letters/digits). It also strips
 variation selectors except FE0E/FE0F on emoji bases/modifiers or in complete keycaps;
 follow the exact rule in [the chat skill](../solid-chat-interop/SKILL.md).
-Keep opaque stable IDs and never use raw session IDs as paths. Reuse ChatWriter for
+Keep opaque stable IDs and never use raw session IDs as paths. Rows and exports without a
+source ID are identified by their unredacted content, so fingerprint them with
+`keyedDigest` and the owner's local key (`identity-key.ts`), never a plain hash. The key
+stays in the private queue directory. `legacyMessageIds` and `isImported` keep IDs already
+captured with the plain hash; never queue or upload them. Reuse ChatWriter for
 AS2, owner-only ACL-first writes and create-only idempotence. Reuse MCP-12's config
 loader and DPoP fetch; do not duplicate auth or weaken config permissions/read-only
 checks. The default HTTP transport is guarded-fetch/node with DNS pinning; explicit

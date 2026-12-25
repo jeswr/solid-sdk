@@ -43,3 +43,109 @@ this/following from replacement recurrence without changing the saved write plan
 Fallback snapshots learn persistent deletions, including those observed after a quota failure,
 without replacing dirty checkpoints with old storage values. An ordinary save queued during
 a compound edit waits for a new recovery-ordered drain after the compound settles.
+
+# Shared calendars
+
+A calendar is a document and a folder with one file per event. `CalendarSharingAdapter`
+(`sharing.ts`) gives both the same access. The folder's rule covers events added later. Access
+that is taken away leaves the folder first, and access that is given reaches it last, so a change
+that stops halfway leaves no events open. An event with rules of its own keeps them; after a
+removal the dialog looks for such events and offers to remove the person there too. Anyone with a
+link can only view: a link that lets anyone write would let anyone fill the pod.
+
+What other apps add by themselves still goes only into a calendar that is the owner's alone
+(`isPrivateCalendar`). By hand, a person may add to any calendar they can write to, and the
+editor says who else sees it.
+
+## Calendars that other people keep
+
+`/calendar/shared?calendar=<ref>` opens one. Nothing there tells the other pod who is reading
+until the person agrees, for that calendar's document and folder. Whether they may change it is what
+the folder's `WAC-Allow` says. Where that says nothing about them (as on servers with ACP), the calendar
+document is asked with `withWriteAccess`, once they agreed; still not known, it is shown as view only.
+
+"Add to my calendars" writes a registration into the person's private Type Index (`added.ts`).
+Calendar reads that index anyway when it opens, only its owner can read it, and it follows them to
+another device. Whether it is hidden is one of the account's settings (below); its reminders are turned on for each device.
+
+Each added calendar is opened and read on its own (`shared-calendars.ts`), beside the person's own
+and never before it is shown, with limits on time, events and dates. After a new sign-in one
+button agrees for all of them. The copy kept for offline use is under its own key, so it never
+pushes out the person's own, and it goes at sign-out with theirs.
+
+Changes to someone else's calendar are sent at once or refused, and never wait in the outbox. The
+agreement to use the person's account there ends with the sign-in, and a change that waited could
+arrive long after the owner had taken the access back.
+
+## Events the person hosts
+
+`hosted-events.ts` shows the published events in the person's own `events/` folder as one more
+layer, "Events", that is never written to: like an imported calendar it is not among `calendars`,
+`known` or `writable`. It is read through the Events package's own listing, which `hosted-source.ts`
+brings in, after the first view has its events. Nobody who hosts nothing sees a trace of it, and a
+failure is one line above the calendar. An event with the same `uid` in one of the person's own
+calendars, which is what "Add to calendar" and publishing write, is shown there and not twice.
+
+Answers to other people's events are not in the person's pod: Events sends them to the host and
+keeps a receipt on the device. So an event somebody said yes to is shown once it is added to a calendar.
+
+## Undo
+
+Deleting an event reads its document and its access rules first (`deletion.ts`). Undo puts back
+the same document with the same rules, the rules before the contents. When the rules can't be read,
+or the calendar is someone else's, there is no Undo and the message says so. A deletion that is
+still waiting in the outbox is taken out of it instead.
+
+Moving or resizing an event, and deleting one date of a series, also offer Undo (`undo-change.ts`).
+It writes the event as it was over exactly the version that change wrote. A later change, by anybody
+or from this same tab, makes it refuse. A pod that names no version when it saves is asked for it
+right after the change, and what is there must be what the change wrote. A change still waiting in
+the outbox is taken out of it. A repeat that became an event of its own is deleted once the series
+is whole again, unless it was changed meanwhile: then both stay as they are.
+
+## Trash
+
+An event that is deleted altogether from one of the person's own calendars is kept in
+`calendar/.trash/` for 30 days, one document each: its own statements and a record of where it was
+and when it went, in the form Contacts uses (`trash-store.ts`). The folder is made for the owner
+alone and checked before each copy. When the pod refuses it, is full or shows that others can see it,
+the event is deleted without a copy and the message says so. When the pod can't be asked just now
+(no connection, or an answer such as 503), the event stays. Calendars don't look in the folder.
+
+The copy is made as the deletion is sent (`trash.ts`), so the deletion in the outbox carries its
+address and one made offline is kept too. The copy comes first and the deletion second. If the
+deletion is refused, the copy goes again only once the event has been seen to be still there; after
+an answer that leaves it open, such as 504, the copy stays. Undo puts
+the event back, then takes the copy away.
+
+Restoring writes the event into its calendar as it was, or moves it into one the person picks when that is gone, and then
+takes the copy away. It has the access the calendar gives now; what the event had of its own is not
+kept. It never overwrites: when something else has the address, the event gets a new one, and when
+the same event is there already only the copy goes. Trying again after a lost
+answer makes no second event, because the new address is named after the copy. Copies that are too
+old go when Trash is opened and once a day as something is deleted, each only after it was read, and
+only when the pod's clock agrees with this device's: a document written then (`clock.ttl`) says what
+time it is there.
+
+A repeat taken out of a series, an event in someone else's calendar, one that never reached the pod
+and the events of a calendar that is deleted whole are not kept.
+
+## Inviting people
+
+`invite.ts` opens the form of the Events app with an event's details in the address. Nothing is saved
+there until the person does, and the event in the calendar stays. It is offered in the details, and in
+the message about a new event saved out of sight.
+
+## Settings
+
+`pod-settings.ts` keeps the account's settings (default view, first day of the week, default
+reminder, second time zone, tasks, hidden calendars) in `settings/suite/calendar.json` through
+`@/lib/app-settings`, which merges what two devices changed and writes only where nobody else is
+shown to be able to read. Each device keeps its own copy in localStorage and paints from it. The
+view last looked at, the calendar last used and reminders stay on the device.
+
+## The first calendar
+
+An account with no calendar is offered "My calendar" (`first-calendar.ts`) as the one to save in.
+`createFirst` makes it when the first event is saved or a file is imported, not before. It makes none
+while one of the person's calendars is there but can't be read: the form says so, with Retry.

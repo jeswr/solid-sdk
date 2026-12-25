@@ -19,6 +19,11 @@ const fixtures = vi.hoisted(() => ({
   warning: vi.fn(),
 }));
 vi.mock("../../src/apps/slides/lib/data/connect", () => ({ connectSlides: fixtures.connect }));
+// Reading what a save replaces has its own tests (versions.test.ts); here only the saves are timed.
+vi.mock("../../src/apps/slides/lib/data/versions", () => ({
+  DeckVersions: class {},
+  keepingVersions: (repository: unknown) => repository,
+}));
 vi.mock("../../src/apps/slides/demo/sample", () => ({ seedSlides: fixtures.seed }));
 vi.mock("@jeswr/suite-ui", () => ({ toast: { error: fixtures.error, warning: fixtures.warning } }));
 
@@ -43,7 +48,11 @@ function node(given: PodSession | null = session) {
     session: given,
     children: (opening) =>
       opening
-        ? h("button", { onClick: opening.retry }, opening.error ? "Retry" : "Opening")
+        ? h(
+            "button",
+            { onClick: opening.retry },
+            opening.error ? `Retry ${opening.error}` : "Opening",
+          )
         : h(Reader),
   });
 }
@@ -182,6 +191,18 @@ it("waits without a session, and shows nothing of the last one when it changes",
   expect(fixtures.connect).toHaveBeenCalledTimes(2);
   await view.unmount();
 });
+// A refusal used to read as a lost connection, so people were told to reconnect.
+it("tells being turned away from being offline", async () => {
+  for (const [failure, shown] of [
+    [Object.assign(new Error("no"), { code: "forbidden" }), "Retry forbidden"],
+    [new Error("offline"), "Retry unreachable"],
+  ] as const) {
+    fixtures.connect.mockRejectedValueOnce(failure);
+    const view = await mount(node());
+    expect(view.host.textContent).toBe(shown);
+    await view.unmount();
+  }
+});
 it("surfaces boot errors, retries and cleans up an opening session", async () => {
   fixtures.connect.mockRejectedValueOnce(new Error("offline")).mockResolvedValue(repository());
   const view = await mount(node());
@@ -248,6 +269,21 @@ it("lists broken files beside the decks, and flushes hidden tabs without a teard
   await act(async () => window.dispatchEvent(new Event("pagehide")));
   expect(flush).toHaveBeenLastCalledWith(true, true);
   visibility.mockRestore();
+  await view.unmount();
+});
+it("keeps earlier versions again for someone who decided to stay on the page", async () => {
+  fixtures.connect.mockResolvedValue(repository());
+  const view = await mount(node());
+  const { versions } = current;
+  vi.useFakeTimers();
+  try {
+    window.dispatchEvent(new Event("pagehide"));
+    expect(versions.leaving).toBe(true);
+    vi.advanceTimersByTime(5000);
+    expect(versions.leaving).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
   await view.unmount();
 });
 it("saves edits before the account signs out", async () => {

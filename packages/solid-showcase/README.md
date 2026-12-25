@@ -75,8 +75,8 @@ export const metadata = showcaseMetadata(walkthrough);
 
 `envMatrix(doc)` returns the full per-project env-var matrix: one zone-URL var per zone
 app (set on the shell project; read at build time), and
-`{envPrefix}_TRUST_FORWARDED_HEADERS=1` on every app that declares `podRoutes` — behind a
-proxy, authenticated pod routes must compute their bound request URL from the public host.
+`{envPrefix}_PUBLIC_ORIGIN` on every app that declares `podRoutes` — the public address that
+callers' proofs are made for, which an app behind a proxy cannot know by itself.
 `appVercelJson(app, doc)` emits the per-app `vercel.json` (framework pin, workspace turbo
 build, turbo-ignore).
 

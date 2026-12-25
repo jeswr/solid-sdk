@@ -153,6 +153,6 @@ describe("one unreadable event does not hide the others", () => {
     );
     expect(result.events.map((e) => e.url)).toEqual([good]);
     expect(result.warnings).toHaveLength(1);
-    expect(result.warnings[0]?.title).toContain(bad);
+    expect(result.warnings[0]?.title).toBe("Some events in Work could not be read");
   });
 });

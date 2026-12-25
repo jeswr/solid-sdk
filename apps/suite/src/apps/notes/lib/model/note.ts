@@ -26,6 +26,7 @@ import {
   TermWrapper,
 } from "@rdfjs/wrapper";
 import { DataFactory, type Store } from "n3";
+import { type NoteRepeat, noteRepeats } from "../reminders/repeat";
 import { assertLabels } from "../validation";
 
 /** Notes reminders retain the scheduling wire namespace specified for this model. */
@@ -46,6 +47,8 @@ export interface Note
   labels: string[];
   reminder?: string | undefined;
   reminderId?: string | undefined;
+  /** How often the reminder comes round after its first time. */
+  repeat?: NoteRepeat | undefined;
   location: NoteLocation;
   trashedAt?: string | undefined;
   previous?: "active" | "archived" | undefined;
@@ -97,10 +100,40 @@ export class NoteDoc extends DocumentDoc {
     const node = new TermWrapper(link, this.dataset, this.factory);
     OptionalAs.object(node, `${NS.DCT}identifier`, value, LiteralFrom.string);
   }
+  get repeat(): NoteRepeat | undefined {
+    const link = OptionalFrom.subjectPredicate(this, `${SCHED}hasReminder`, TermAs.term);
+    if (link?.termType !== "NamedNode") return undefined;
+    const reminder = new TermWrapper(link, this.dataset, this.factory);
+    const rule = OptionalFrom.subjectPredicate(reminder, `${SCHED}recurrence`, TermAs.term);
+    if (rule?.termType !== "NamedNode") return undefined;
+    const node = new TermWrapper(rule, this.dataset, this.factory);
+    const frequency = OptionalFrom.subjectPredicate(node, `${SCHED}frequency`, TermAs.term);
+    // Rules that say more than how often (an end, every second week) are not this app's.
+    if (frequency?.termType !== "Literal" || [...this.dataset.match(rule)].length > 2)
+      return undefined;
+    return noteRepeats.find((repeat) => repeat.toUpperCase() === frequency.value);
+  }
+  /** Set after the reminder, which it belongs to and goes with. */
+  set repeat(value: NoteRepeat | undefined) {
+    const link = OptionalFrom.subjectPredicate(this, `${SCHED}hasReminder`, TermAs.term);
+    if (link?.termType !== "NamedNode") return;
+    const reminder = new TermWrapper(link, this.dataset, this.factory);
+    const id = `${this.value.split("#")[0]}#reminder-repeat`;
+    const rule = new TermWrapper(id, this.dataset, this.factory);
+    OptionalAs.object(
+      rule,
+      `${NS.RDF}type`,
+      value && `${SCHED}RecurrenceRule`,
+      NamedNodeFrom.string,
+    );
+    OptionalAs.object(rule, `${SCHED}frequency`, value?.toUpperCase(), LiteralFrom.string);
+    OptionalAs.object(reminder, `${SCHED}recurrence`, value && id, NamedNodeFrom.string);
+  }
   set reminder(value: Date | undefined) {
     if (value !== undefined && !Number.isFinite(value.getTime()))
       throw new RangeError("Invalid reminder date");
     const reminderId = this.reminderId;
+    this.repeat = undefined;
     const links = SetFrom.subjectPredicate(
       this,
       `${SCHED}hasReminder`,
@@ -143,6 +176,7 @@ export interface BuildNoteInput extends Omit<BuildDocumentInput, "format" | "pri
   labels?: readonly string[] | undefined;
   reminder?: Date | string | null | undefined;
   reminderId?: string | undefined;
+  repeat?: NoteRepeat | null | undefined;
   trashedAt?: Date | string | undefined;
   previousContainer?: string | undefined;
 }
@@ -239,6 +273,7 @@ export function buildNote(url: string, input: BuildNoteInput): Store {
   doc.trashedAt = input.trashedAt === undefined ? undefined : new Date(input.trashedAt);
   doc.previousContainer = input.previousContainer;
   doc.reminder = input.reminder == null ? undefined : new Date(input.reminder);
+  doc.repeat = input.repeat ?? undefined;
   if (input.reminderId !== undefined) doc.reminderId = input.reminderId;
   return dataset;
 }
@@ -263,6 +298,7 @@ export function parseNote(
     labels: [...doc.labels],
     reminder: doc.reminder?.toISOString(),
     reminderId: doc.reminderId,
+    repeat: doc.repeat,
     location,
     trashedAt: location === "trashed" ? doc.trashedAt?.toISOString() : undefined,
     previous:

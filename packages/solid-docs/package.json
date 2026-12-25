@@ -1,6 +1,7 @@
 {
   "name": "@jeswr/solid-docs",
   "version": "0.1.0",
+  "securityCritical": false,
   "description": "Generated RDF document, revision, comment and version models for Solid Docs",
   "type": "module",
   "license": "MIT",

@@ -74,14 +74,14 @@ export interface DescriptorEntity {
 }
 
 export interface ColumnData {
-  "additionalType": "http://www.w3.org/2001/XMLSchema#string" | "http://www.w3.org/2001/XMLSchema#double" | "http://www.w3.org/2001/XMLSchema#dateTime";
+  "additionalType": "http://www.w3.org/2001/XMLSchema#dateTime" | "http://www.w3.org/2001/XMLSchema#double" | "http://www.w3.org/2001/XMLSchema#string";
   "encodingFormat": "text" | "number" | "date-time";
   "name": string;
   "position": number;
 }
 
 export interface ColumnWrapper extends EntityWrapper {
-  "additionalType"?: "http://www.w3.org/2001/XMLSchema#string" | "http://www.w3.org/2001/XMLSchema#double" | "http://www.w3.org/2001/XMLSchema#dateTime";
+  "additionalType"?: "http://www.w3.org/2001/XMLSchema#dateTime" | "http://www.w3.org/2001/XMLSchema#double" | "http://www.w3.org/2001/XMLSchema#string";
   "encodingFormat"?: "text" | "number" | "date-time";
   "name"?: string;
   "position"?: number;

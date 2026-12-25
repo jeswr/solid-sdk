@@ -43,6 +43,24 @@ export function generalAccessOptions(caps: ShareCapabilities) {
     },
   ];
 }
+/** What the choice under "General access" means, said where it was made. */
+export function generalAccessNote({ mode, role }: SharingState["general"]): string | undefined {
+  if (mode === "restricted") return undefined;
+  const can =
+    role === "editor" ? "see and change" : role === "commenter" ? "see and comment on" : "see";
+  return mode === "link"
+    ? `Anyone who has the link can ${can} this, without signing in.`
+    : `Anyone who is signed in can ${can} this.`;
+}
+/** The ways of sharing that this storage lacks, by the names they have in the dialog. */
+export function unavailableSharing(caps: ShareCapabilities): string {
+  return new Intl.ListFormat("en-GB").format([
+    ...generalAccessOptions(caps)
+      .filter(({ disabled }) => disabled)
+      .map(({ label }) => `“${label}”`),
+    ...(caps.grantExpiry ? [] : ["end dates"]),
+  ]);
+}
 export function grantExpires(
   duration: "until-revoked" | "day" | "month" | "year" | "custom",
   custom: string,

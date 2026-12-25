@@ -107,7 +107,7 @@ test("the quick sort in the cells' own menu asks in the same dialog", async ({ p
   await canvas(page).click({ position: { x: 150, y: 60 }, button: "right" });
   await page.getByText("Sort", { exact: true }).last().hover();
   // On a phone the engine opens this list past the edge of the screen.
-  await page.getByText("Descending", { exact: true }).dispatchEvent("click");
+  await page.getByText("Z to A…", { exact: true }).dispatchEvent("click");
   const dialog = page.getByRole("dialog", { name: "Sort range" });
   await expect(dialog).toContainText("Puts the rows of A1:C5 in order.");
   await expect(dialog.getByLabel("Order")).toHaveValue("desc");

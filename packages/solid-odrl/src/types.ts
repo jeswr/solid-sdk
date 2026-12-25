@@ -122,7 +122,9 @@ export interface RequestContext {
    * The values the request asserts for each constrainable left-operand, used to
    * evaluate constraints. e.g. `{ dateTime: "2026-06-16T10:00:00Z", purpose:
    * "https://w3id.org/dpv#ResearchAndDevelopment", count: 1 }`. A constraint whose
-   * left-operand is absent here is treated as UNSATISFIED (fail-closed). A boolean
+   * left-operand is absent here never satisfies a permission or duty, and leaves a
+   * prohibition undecided, which denies. In a list every value must satisfy a
+   * permission's constraint; any one value brings a prohibition's into play. A boolean
    * value is used for duty-discharge flags (`"fulfilled:<action>": true`).
    */
   readonly attributes?: Readonly<

@@ -56,7 +56,12 @@ export function PhoneChrome() {
       });
   }, [resolvedTheme]);
 
-  useEffect(() => (isNativeApp() ? trackKeyboard() : undefined), []);
+  // On a computer a window made shorter while typing would look like a keyboard.
+  useEffect(
+    () =>
+      isNativeApp() || window.matchMedia("(pointer: coarse)").matches ? trackKeyboard() : undefined,
+    [],
+  );
 
   /** With nothing open: goes back, or to the start page, or calls `leave` from the first page. */
   const goBack = useRef((canGoBack: boolean, leave: () => void) => {

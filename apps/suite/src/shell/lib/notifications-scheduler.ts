@@ -13,7 +13,8 @@ export function startNotificationUpdates(
   const stops: (() => void)[] = [];
   let needsPolling = false;
   for (const source of sources) {
-    if (liveUpdates && source.subscribe) {
+    if (source.live) needsPolling = true;
+    if ((liveUpdates || source.live) && source.subscribe) {
       try {
         stops.push(source.subscribe(refresh));
       } catch {

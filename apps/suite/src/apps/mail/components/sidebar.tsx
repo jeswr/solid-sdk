@@ -183,7 +183,7 @@ export function MailSidebar() {
         aria-current={pathname === "/mail/settings" ? "page" : undefined}
       >
         <Settings size={18} aria-hidden="true" />
-        Your addresses
+        Mail settings
       </Link>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent>

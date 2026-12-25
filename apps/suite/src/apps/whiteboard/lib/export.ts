@@ -39,6 +39,12 @@ export async function scenePng(scene: Scene): Promise<Blob> {
     URL.revokeObjectURL(url);
   }
 }
+/** Takes the picture while it is still being drawn: Safari allows copying only from the click. */
+export async function copyPicture(picture: Promise<Blob>): Promise<void> {
+  // A copy refused at once would leave the picture's own failure with nobody to hear it.
+  picture.catch(() => {});
+  await navigator.clipboard.write([new ClipboardItem({ "image/png": picture })]);
+}
 export async function downloadBoard(blob: Blob, title: string, extension: string): Promise<void> {
   const name = `${title.replace(/[^\p{L}\p{N} _-]/gu, "_").slice(0, 100) || "whiteboard"}.${extension}`;
   if (process.env.NEXT_PUBLIC_SUITE_TARGET === "native") {

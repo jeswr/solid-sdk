@@ -1,0 +1,352 @@
+/* AUTHORED-BY Claude Opus 5.6 */
+/* The print window. It fills the screen. */
+.sht-print-dialog[data-slot="dialog-content"] {
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  width: 100vw;
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  translate: none;
+  transform: none;
+}
+.sht-print-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  padding-top: max(var(--space-3), env(safe-area-inset-top));
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+.sht-print-bar > h2 {
+  margin: 0;
+}
+.sht-print-bar > p {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+.sht-print-buttons {
+  display: flex;
+  gap: var(--space-2);
+}
+.sht-print-layout {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  min-height: 0;
+}
+.sht-print-preview {
+  position: relative;
+  min-height: 0;
+  overflow: auto;
+  background: var(--surface-3);
+}
+.sht-print-preview:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.sht-print-preview[data-empty] {
+  display: grid;
+  place-content: center;
+  padding: var(--space-6);
+  color: var(--foreground-muted);
+  text-align: center;
+}
+.sht-print-preview[data-empty] p {
+  max-width: 36ch;
+  margin: 0;
+}
+.sht-print-sheet {
+  position: absolute;
+  left: 50%;
+  overflow: hidden;
+  transform: translateX(-50%);
+  background: white;
+  box-shadow: var(--shadow-2);
+}
+.sht-print-sheet > div {
+  transform-origin: 0 0;
+}
+.sht-print-settings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-4);
+  padding-bottom: max(var(--space-6), env(safe-area-inset-bottom));
+  border-inline-start: 1px solid var(--border);
+  background: var(--surface);
+  font-size: var(--text-sm);
+}
+.sht-print-field {
+  display: grid;
+  gap: var(--space-1);
+}
+.sht-print-field > label,
+.sht-print-group > legend {
+  padding: 0;
+  font-weight: 600;
+}
+.sht-print-field :is(select, input) {
+  width: 100%;
+  min-height: 36px;
+  padding-inline: var(--space-2);
+  border: 1px solid var(--input);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--foreground);
+  font-size: var(--text-sm);
+}
+.sht-print-field input[aria-invalid="true"] {
+  border-color: var(--destructive);
+}
+.sht-print-field > p {
+  margin: 0;
+  color: var(--destructive);
+}
+.sht-print-group {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.sht-print-group > legend {
+  margin-bottom: var(--space-2);
+}
+.sht-print-group > label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.sht-print-group input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  accent-color: var(--primary);
+}
+.sht-print-turn {
+  grid-template-columns: repeat(2, auto);
+  justify-content: start;
+  column-gap: var(--space-6);
+}
+.sht-print-turn > legend {
+  grid-column: 1 / -1;
+}
+.sht-print-note {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}
+@media (max-width: 767px) {
+  .sht-print-layout {
+    grid-template-rows: minmax(180px, 45%) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sht-print-settings {
+    border-block-start: 1px solid var(--border);
+    border-inline-start: 0;
+  }
+  .sht-print-bar {
+    gap: var(--space-3);
+    padding-inline: var(--space-3);
+  }
+}
+@media (pointer: coarse) {
+  .sht-print-group > label,
+  .sht-print-field :is(select, input) {
+    min-height: 44px;
+  }
+  .sht-print-field :is(select, input) {
+    /* Smaller, and a phone zooms in on it. */
+    font-size: 16px;
+  }
+  .sht-print-group {
+    row-gap: 0;
+  }
+}
+
+/* Paper, in the preview and on the printer. */
+.sht-paper {
+  position: relative;
+  box-sizing: border-box;
+  overflow: hidden;
+  background: white;
+  color: black;
+  color-scheme: light;
+  direction: ltr;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+.sht-paper-line {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  margin: 0;
+  color: var(--foreground-muted);
+  font-size: 9pt;
+  line-height: 1.2;
+}
+.sht-paper-line[data-at="top"] {
+  top: 0;
+}
+.sht-paper-line[data-at="bottom"] {
+  bottom: 0;
+}
+.sht-paper-line span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sht-paper-cells {
+  position: absolute;
+  transform-origin: 0 0;
+}
+.sht-print-lines {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: none;
+  overflow: visible;
+}
+.sht-print-clip {
+  position: absolute;
+  overflow: hidden;
+}
+.sht-print-text {
+  position: absolute;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  line-height: normal;
+  white-space: pre;
+}
+.sht-print-clip > .sht-print-text {
+  overflow: visible;
+}
+.sht-print-text > * {
+  flex: none;
+}
+/* Part of its text, not a button: links elsewhere are made as high as a finger. */
+.sht-paper .sht-print-text a {
+  display: inline;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+}
+.sht-print-text img {
+  max-width: none;
+}
+.sht-print-turned {
+  position: absolute;
+  width: max-content;
+}
+.sht-print-chip {
+  border-radius: 8px;
+}
+.sht-print-cut {
+  margin: 0.75in;
+  font-size: 12pt;
+}
+
+/* The pages for the printer are never on the screen. */
+.sht-print {
+  display: none;
+}
+@media print {
+  /* Named: a plain @page would set every app's paper, as styles stay loaded between apps. */
+  @page suite-sheets-a4-tall {
+    size: A4 portrait;
+    margin: 0;
+  }
+  @page suite-sheets-a4-wide {
+    size: A4 landscape;
+    margin: 0;
+  }
+  @page suite-sheets-letter-tall {
+    size: letter portrait;
+    margin: 0;
+  }
+  @page suite-sheets-letter-wide {
+    size: letter landscape;
+    margin: 0;
+  }
+  @page suite-sheets-a3-tall {
+    size: A3 portrait;
+    margin: 0;
+  }
+  @page suite-sheets-a3-wide {
+    size: A3 landscape;
+    margin: 0;
+  }
+  @page suite-sheets-legal-tall {
+    size: legal portrait;
+    margin: 0;
+  }
+  @page suite-sheets-legal-wide {
+    size: legal landscape;
+    margin: 0;
+  }
+  body:has(> .sht-print[data-paper="a4-tall"]) {
+    page: suite-sheets-a4-tall;
+  }
+  body:has(> .sht-print[data-paper="a4-wide"]) {
+    page: suite-sheets-a4-wide;
+  }
+  body:has(> .sht-print[data-paper="letter-tall"]) {
+    page: suite-sheets-letter-tall;
+  }
+  body:has(> .sht-print[data-paper="letter-wide"]) {
+    page: suite-sheets-letter-wide;
+  }
+  body:has(> .sht-print[data-paper="a3-tall"]) {
+    page: suite-sheets-a3-tall;
+  }
+  body:has(> .sht-print[data-paper="a3-wide"]) {
+    page: suite-sheets-a3-wide;
+  }
+  body:has(> .sht-print[data-paper="legal-tall"]) {
+    page: suite-sheets-legal-tall;
+  }
+  body:has(> .sht-print[data-paper="legal-wide"]) {
+    page: suite-sheets-legal-wide;
+  }
+  /* The open window locks the page's scrolling, which would cut the print off after a page. */
+  html body:has(> .sht-print) {
+    position: static !important;
+    height: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    background: white !important;
+  }
+  body:has(> .sht-print) > :not(.sht-print) {
+    display: none !important;
+  }
+  .sht-print {
+    display: block;
+  }
+  .sht-print > .sht-paper {
+    break-after: page;
+    break-inside: avoid;
+  }
+  .sht-print > .sht-paper:last-child {
+    break-after: auto;
+  }
+}

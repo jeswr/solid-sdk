@@ -27,6 +27,8 @@ export function serializeTrip(trip: Trip): Promise<string> {
 }
 /** The exact projection checked before the graph can be persisted. */
 export function prepareTrip(trip: Trip) {
+  // Dates in order are asked only of what is written. As a rule of the model it would also hide
+  // stored trips that break it.
   if (
     !trip.name.trim() ||
     !/^\d{4}-\d{2}-\d{2}$/.test(trip.startDate) ||
@@ -47,6 +49,13 @@ export function prepareTrip(trip: Trip) {
     throw new TypeError("Invalid trip dates");
   return { graph, trip: parsed };
 }
+/** A price that can be shown and added up. Another app may write one without a currency. */
+export const isPrice = (price: unknown, currency: unknown): boolean =>
+  typeof price === "number" &&
+  price >= 0 &&
+  price <= 1e9 &&
+  typeof currency === "string" &&
+  /^[A-Z]{3}$/.test(currency);
 const target = {
   FlightReservation: "Flight",
   TrainReservation: "TrainTrip",
@@ -183,6 +192,8 @@ export function parseReservations(
         provider,
         underName,
         source: root.source,
+        notes: root.notes,
+        ...(isPrice(root.price, root.currency) && { price: root.price, currency: root.currency }),
         modified:
           root.modified?.toISOString() ??
           (() => {
@@ -248,6 +259,11 @@ export function buildReservation(url: string, input: ReservationInput) {
 }
 export function prepareReservation(url: string, input: ReservationInput) {
   if (!reservationKinds.includes(input.kind)) throw new TypeError("Unknown reservation type");
+  if (
+    (input.price !== undefined || input.currency !== undefined) &&
+    !isPrice(input.price, input.currency)
+  )
+    throw new TypeError("A price needs an amount and a three-letter currency");
   const id = `${url}#it`,
     booking = `${url}#booking`,
     provider = `${url}#provider`,

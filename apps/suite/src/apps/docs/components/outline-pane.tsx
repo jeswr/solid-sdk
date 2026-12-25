@@ -4,7 +4,7 @@ import { Button, IconButton } from "@jeswr/suite-ui";
 import type { Editor } from "@tiptap/react";
 import { X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { focusDocument } from "../editor/focus";
+import { documentHeadings, goToHeading } from "../editor/headings";
 import { useDocumentChanges } from "../hooks/use-editor-changes";
 export function OutlinePane({
   editor,
@@ -19,20 +19,10 @@ export function OutlinePane({
   const revision = useDocumentChanges(editor, 250);
   const [active, setActive] = useState(-1);
   // biome-ignore lint/correctness/useExhaustiveDependencies: revision re-reads the changed document
-  const headings = useMemo(() => {
-    const found: { text: string; level: number; index: number }[] = [];
-    editor?.state.doc.descendants((node) => {
-      if (node.type.name === "heading")
-        found.push({
-          text: node.textContent.trim(),
-          level: Number(node.attrs.level),
-          index: found.length,
-        });
-      return !node.isTextblock;
-    });
-    // An empty heading has nothing to show; the others keep their place in the document.
-    return found.filter((heading) => heading.text);
-  }, [editor, revision]);
+  const headings = useMemo(
+    () => (editor ? documentHeadings(editor.state.doc) : []),
+    [editor, revision],
+  );
   // biome-ignore lint/correctness/useExhaustiveDependencies: revision re-reads heading elements
   useEffect(() => {
     if (!editor) return;
@@ -68,13 +58,7 @@ export function OutlinePane({
               style={{ paddingInlineStart: 12 + (level - 1) * 12 }}
               aria-current={active === index ? "location" : undefined}
               onClick={() => {
-                if (!editor) return;
-                const element = editor.view.dom.querySelectorAll("h1,h2,h3")[index];
-                element?.scrollIntoView({ block: "center" });
-                if (element) {
-                  editor.commands.setTextSelection(editor.view.posAtDOM(element, 0));
-                  focusDocument(editor, { scrollIntoView: false });
-                }
+                if (editor) goToHeading(editor, index);
                 picked?.();
               }}
             >

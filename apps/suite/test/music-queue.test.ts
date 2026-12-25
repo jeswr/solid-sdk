@@ -175,7 +175,7 @@ describe("seeded Fisher-Yates shuffle", () => {
     reducePlayQueue(queue, { type: "shuffle", enabled: true, seed });
   const restore = (queue: PlayQueue) =>
     reducePlayQueue(queue, { type: "shuffle", enabled: false, seed: 0 });
-  it("preserves membership, current position and reversibility across arbitrary seeds and queues", () => {
+  it("preserves membership, begins with the current entry and is reversible across arbitrary seeds and queues", () => {
     fc.assert(
       fc.property(
         fc.array(fc.integer(), { maxLength: 40 }),
@@ -192,9 +192,7 @@ describe("seeded Fisher-Yates shuffle", () => {
           const result = shuffle(queue, seed);
           expect([...ids(result)].sort()).toEqual([...ids(queue)].sort());
           expect(result.currentId).toBe(queue.currentId);
-          expect(ids(result).indexOf(queue.currentId as string)).toBe(
-            ids(queue).indexOf(queue.currentId as string),
-          );
+          if (queue.currentId) expect(ids(result)[0]).toBe(queue.currentId);
           expect(restore(result)).toEqual(queue);
           expect(shuffle(queue, seed)).toEqual(result);
           expect(ids(queue)).toEqual(entries.map((entry) => entry.id));
@@ -203,10 +201,11 @@ describe("seeded Fisher-Yates shuffle", () => {
       { seed: 261026, numRuns: 200 },
     );
   });
-  it("has a fixed known permutation, pins current at any index and restores order after navigation", () => {
+  // The current entry used to keep its place, so whatever landed before it was never played.
+  it("has a fixed known permutation, puts current first and restores order after navigation", () => {
     const queue = { ...initial(), currentId: "c" };
     const shuffled = shuffle(queue);
-    expect(ids(shuffled)).toEqual(["d", "e", "c", "a", "b"]);
+    expect(ids(shuffled)).toEqual(["c", "d", "e", "a", "b"]);
     expect(shuffle(queue)).toEqual(shuffled);
     expect(shuffle(queue, 0)).not.toEqual(shuffled);
     expect(shuffle(queue, 0xffffffff).unshuffledOrder).toEqual(ids(queue));
@@ -219,8 +218,7 @@ describe("seeded Fisher-Yates shuffle", () => {
     for (const currentId of ["a", "e", null]) {
       const input = { ...queue, currentId };
       const result = shuffle(input);
-      if (currentId !== null)
-        expect(ids(result).indexOf(currentId)).toBe(ids(input).indexOf(currentId));
+      if (currentId !== null) expect(ids(result)[0]).toBe(currentId);
       expect([...ids(result)].sort()).toEqual(ids(queue));
       expect(restore(result)).toEqual(input);
     }
@@ -228,10 +226,25 @@ describe("seeded Fisher-Yates shuffle", () => {
       expect(restore(shuffle(input))).toEqual(input);
     }
   });
+  it("keeps entries that are alike apart for as long as there are others", () => {
+    const entries = [..."aaaabbbc"].map((artist, i) => ({ id: `${i}`, artist }));
+    for (let seed = 0; seed < 200; seed++) {
+      const result = reducePlayQueue(createPlayQueue(entries), {
+        type: "shuffle",
+        enabled: true,
+        seed,
+        apart: (entry) => entry.artist,
+      });
+      expect(result.entries.map(({ id }) => id).sort()).toEqual(entries.map(({ id }) => id));
+      const artists = result.entries.map(({ artist }) => artist);
+      const repeated = artists.findIndex((artist, i) => i > 0 && artist === artists[i - 1]);
+      if (repeated > 0) expect(new Set(artists.slice(repeated - 1)).size).toBe(1);
+    }
+  });
   it("maintains the saved order through additions and removals; moves are temporary", () => {
     let queue = shuffle({ ...initial(), currentId: "c" });
     queue = reducePlayQueue(queue, { type: "play-next", entries: [{ id: "x" }, { id: "y" }] });
-    expect(ids(queue).slice(2, 5)).toEqual(["c", "x", "y"]);
+    expect(ids(queue).slice(0, 3)).toEqual(["c", "x", "y"]);
     queue = reducePlayQueue(queue, { type: "add-to-end", entries: [{ id: "z" }] });
     queue = reducePlayQueue(queue, { type: "remove", id: "b" });
     queue = reducePlayQueue(queue, { type: "move", id: "a", toIndex: 0 });

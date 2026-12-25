@@ -64,19 +64,24 @@ import type { DataFactory as DataFactoryType, DatasetCore, Quad } from "@rdfjs/t
 import { TermWrapper } from "@rdfjs/wrapper";
 import { base64url, exportJWK } from "jose";
 import { DataFactory } from "n3";
+import { dateTimeInstant } from "./datetime.js";
 import { safeHttpIri } from "./iri.js";
 import { importPublicKey, type SuiteKeyType } from "./keys.js";
 import { base58btcDecode, base58btcEncode } from "./multibase.js";
+import { purposeIri } from "./proof.js";
 import { serialize } from "./serialize.js";
 import type { KeyPair } from "./types.js";
 import {
   RDF_TYPE,
   SEC_ASSERTION_METHOD,
   SEC_CONTROLLER,
+  SEC_EXPIRATION,
   SEC_MULTIBASE,
   SEC_MULTIKEY,
   SEC_PUBLIC_KEY_MULTIBASE,
+  SEC_REVOKED,
   SEC_VERIFICATION_METHOD,
+  XSD,
 } from "./vocab.js";
 import { GraphBuilder, type TermWrapperType } from "./wrappers.js";
 
@@ -218,8 +223,9 @@ function hasPrefix(bytes: Uint8Array, prefix: Uint8Array): boolean {
 
 /** A typed view of a controller (WebID) node in ITS OWN profile document. */
 class ControllerNode extends TermWrapper {
-  get assertionMethods(): Set<TermWrapperType> {
-    return objectTerms(this, SEC_ASSERTION_METHOD);
+  /** The methods the controller lists under a verification relationship. */
+  methodsFor(relationship: string): Set<TermWrapperType> {
+    return objectTerms(this, relationship);
   }
 }
 
@@ -234,7 +240,32 @@ class VerificationMethodNode extends TermWrapper {
   get publicKeyMultibases(): Set<TermWrapperType> {
     return objectTerms(this, SEC_PUBLIC_KEY_MULTIBASE);
   }
+  /**
+   * Whether the method may still be used at `now`: every end the document gives it
+   * (`sec:revoked`, `sec:expiration`) is one readable `xsd:dateTime` in the future.
+   */
+  usableAt(now: number): boolean {
+    return [SEC_REVOKED, SEC_EXPIRATION].every((property) => {
+      const [end, ...more] = objectTerms(this, property);
+      if (end === undefined) return true;
+      if (more.length > 0 || end.termType !== "Literal" || !DATE_TIMES.has(end.datatype.value)) {
+        return false;
+      }
+      const instant = dateTimeInstant(end.value);
+      return instant !== undefined && now < instant;
+    });
+  }
 }
+
+const DATE_TIMES: ReadonlySet<string> = new Set([`${XSD}dateTime`, `${XSD}dateTimeStamp`]);
+
+/** The verification relationships under which a signing key can be listed, by purpose IRI. */
+const SIGNING_RELATIONSHIPS: ReadonlySet<string> = new Set([
+  SEC_ASSERTION_METHOD,
+  purposeIri("authentication"),
+  purposeIri("capabilityInvocation"),
+  purposeIri("capabilityDelegation"),
+]);
 
 // --- publishVerificationMethod (G5 — the write side) ------------------------
 
@@ -338,7 +369,7 @@ function isKeyPair(key: KeyPair | CryptoKey): key is KeyPair {
 
 // --- resolveWebIdKey (G4 — the read side) ------------------------------------
 
-/** Options for {@link resolveWebIdKey} / {@link createWebIdKeyResolver}. */
+/** Options for {@link createWebIdKeyResolver}, shared with {@link resolveWebIdKey}. */
 export interface ResolveWebIdKeyOptions {
   /**
    * The `fetch` used to dereference the WebID / key documents. DEFAULT: a
@@ -349,6 +380,17 @@ export interface ResolveWebIdKeyOptions {
    * any redirected or cross-URL response an injected fetch lets through.
    */
   readonly fetch?: typeof globalThis.fetch;
+  /**
+   * The instant at which the key must be neither revoked nor expired (default: the time of
+   * each call). Set it to check a signature as of an earlier moment.
+   */
+  readonly now?: Date;
+}
+
+/** Options for {@link resolveWebIdKey}. */
+export interface ResolveOneWebIdKeyOptions extends ResolveWebIdKeyOptions {
+  /** The purpose the WebID must list the key under (default `assertionMethod`). */
+  readonly proofPurpose?: string;
 }
 
 /** A WebID-document-resolved verification method (see {@link resolveWebIdKey}). */
@@ -467,23 +509,27 @@ function literalValues(terms: ReadonlySet<TermWrapperType>): Set<string> {
 async function resolveWebIdKeyInternal(
   webId: string,
   keyId: string,
+  options: ResolveOneWebIdKeyOptions,
   fetchImpl: typeof globalThis.fetch,
   cache?: DocumentCache,
 ): Promise<ResolvedWebIdKey | undefined> {
+  const relationship = purposeIri(options.proofPurpose ?? "assertionMethod");
+  if (!SIGNING_RELATIONSHIPS.has(relationship)) return undefined;
+  const now = (options.now ?? new Date()).getTime();
   // 0. Both identities must be absolute http(s) IRIs — anything else (did:,
   //    file:, javascript:, relative) is refused BEFORE any request is issued.
   const controller = safeHttpIri(webId);
   const verificationMethod = safeHttpIri(keyId);
   if (controller === undefined || verificationMethod === undefined) return undefined;
 
-  // 1. The WebID's OWN document must list the key id under sec:assertionMethod —
-  //    the controller-side authorisation. Read ONLY from the document at the
+  // 1. The WebID's OWN document must list the key id under the purpose asked
+  //    for (sec:assertionMethod by default), the controller-side authorisation. Read ONLY from the document at the
   //    WebID's fragment-stripped URL (authoritative-document discipline).
   const controllerDocUrl = documentUrlOf(controller);
   const controllerDoc = await fetchDocument(controllerDocUrl, fetchImpl, cache);
   if (controllerDoc === undefined) return undefined;
   const controllerNode = new ControllerNode(controller, controllerDoc, factory);
-  if (!containsIri(controllerNode.assertionMethods, verificationMethod)) return undefined;
+  if (!containsIri(controllerNode.methodsFor(relationship), verificationMethod)) return undefined;
 
   // 2. The key id's OWN document must bind the key back: `a sec:Multikey`,
   //    `sec:controller` = EXACTLY the WebID (no foreign / extra controller),
@@ -503,6 +549,13 @@ async function resolveWebIdKeyInternal(
   if (multibases.size !== 1) return undefined;
   const [publicKeyMultibase] = multibases;
   if (publicKeyMultibase === undefined) return undefined;
+  //    Its owner may have ended its use, in the key's document or in the controller's own.
+  const endedByController = !new VerificationMethodNode(
+    verificationMethod,
+    controllerDoc,
+    factory,
+  ).usableAt(now);
+  if (endedByController || !vmNode.usableAt(now)) return undefined;
 
   // 3. Decode + import the multikey (fail-closed on any malformed value).
   const decoded = await decodeMultikey(publicKeyMultibase);
@@ -520,12 +573,14 @@ async function resolveWebIdKeyInternal(
  * Resolve a verification method (key id) from a WebID, DOCUMENT-RESOLVED and
  * FAIL-CLOSED (G4): returns the key ONLY when
  *
- *   1. the WebID's own document lists `keyId` under `sec:assertionMethod`
- *      (the WebID actually authorises this key for assertion proofs), AND
+ *   1. the WebID's own document lists `keyId` under the purpose asked for,
+ *      `sec:assertionMethod` by default (the WebID authorises this key for it), AND
  *   2. the key id's own document types it `sec:Multikey` and asserts
  *      `sec:controller` = exactly that WebID (the key binds back — no foreign
  *      or ambiguous controller), AND
- *   3. its single `sec:publicKeyMultibase` decodes to an Ed25519 / P-256 key.
+ *   3. neither document gives the key a `sec:revoked` or `sec:expiration` that has
+ *      been reached at `now`, or that cannot be read as one `xsd:dateTime`, AND
+ *   4. its single `sec:publicKeyMultibase` decodes to an Ed25519 / P-256 key.
  *
  * Every other outcome — an unlisted key, an absent key id, a controller
  * mismatch, extra controllers, conflicting multibase values, a redirect, any
@@ -537,11 +592,11 @@ async function resolveWebIdKeyInternal(
 export async function resolveWebIdKey(
   webId: string,
   keyId: string,
-  options: ResolveWebIdKeyOptions = {},
+  options: ResolveOneWebIdKeyOptions = {},
 ): Promise<ResolvedWebIdKey | undefined> {
   try {
     const fetchImpl = options.fetch ?? (await guardedFetchDefault());
-    return await resolveWebIdKeyInternal(webId, keyId, fetchImpl);
+    return await resolveWebIdKeyInternal(webId, keyId, options, fetchImpl);
   } catch {
     return undefined;
   }
@@ -556,16 +611,23 @@ export interface WebIdKeyResolver {
    * document-resolved public key, or `undefined` (fail-closed). The controller
    * is discovered FROM the key document (`sec:controller`, required unique) and
    * the full two-directional control check then runs against that controller's
-   * own document.
+   * own document, for `proofPurpose` (default `assertionMethod`).
    */
-  readonly resolveKey: (verificationMethod: string) => Promise<CryptoKey | undefined>;
+  readonly resolveKey: (
+    verificationMethod: string,
+    proofPurpose?: string,
+  ) => Promise<CryptoKey | undefined>;
   /**
    * `VerifyCredentialOptions.isControlledBy`: whether the ISSUER's own WebID
-   * document authorises the verification method AND the key document binds back
-   * to the issuer — the document-resolved replacement for the default prefix
+   * document authorises the verification method for `proofPurpose` (default
+   * `assertionMethod`) AND the key document binds back to the issuer — the document-resolved replacement for the default prefix
    * heuristic. Fail-closed `false` on any anomaly.
    */
-  readonly isControlledBy: (verificationMethod: string, issuer: string) => Promise<boolean>;
+  readonly isControlledBy: (
+    verificationMethod: string,
+    issuer: string,
+    proofPurpose?: string,
+  ) => Promise<boolean>;
 }
 
 /**
@@ -581,7 +643,10 @@ export function createWebIdKeyResolver(options: ResolveWebIdKeyOptions = {}): We
   const fetchOf = async (): Promise<typeof globalThis.fetch> =>
     options.fetch ?? (await guardedFetchDefault());
 
-  const resolveKey = async (verificationMethod: string): Promise<CryptoKey | undefined> => {
+  const forPurpose = (proofPurpose?: string): ResolveOneWebIdKeyOptions =>
+    proofPurpose === undefined ? options : { ...options, proofPurpose };
+
+  const resolveKey: WebIdKeyResolver["resolveKey"] = async (verificationMethod, proofPurpose) => {
     try {
       const fetchImpl = await fetchOf();
       const vm = safeHttpIri(verificationMethod);
@@ -594,17 +659,33 @@ export function createWebIdKeyResolver(options: ResolveWebIdKeyOptions = {}): We
       const controllers = [...vmNode.controllers].filter((t) => t.termType === "NamedNode");
       if (controllers.length !== 1) return undefined;
       const controller = (controllers[0] as TermWrapperType).value;
-      const resolved = await resolveWebIdKeyInternal(controller, vm, fetchImpl, cache);
+      const resolved = await resolveWebIdKeyInternal(
+        controller,
+        vm,
+        forPurpose(proofPurpose),
+        fetchImpl,
+        cache,
+      );
       return resolved?.publicKey;
     } catch {
       return undefined;
     }
   };
 
-  const isControlledBy = async (verificationMethod: string, issuer: string): Promise<boolean> => {
+  const isControlledBy: WebIdKeyResolver["isControlledBy"] = async (
+    verificationMethod,
+    issuer,
+    proofPurpose,
+  ) => {
     try {
       const fetchImpl = await fetchOf();
-      const resolved = await resolveWebIdKeyInternal(issuer, verificationMethod, fetchImpl, cache);
+      const resolved = await resolveWebIdKeyInternal(
+        issuer,
+        verificationMethod,
+        forPurpose(proofPurpose),
+        fetchImpl,
+        cache,
+      );
       return resolved !== undefined;
     } catch {
       return false;

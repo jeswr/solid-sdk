@@ -38,7 +38,7 @@ vi.mock("@/lib/session/pod-session", () => ({
 }));
 vi.mock("@/shell/sync/connection-state", () => ({ useConnectionState: () => mocks.connection }));
 vi.mock("../../src/apps/ask/lib/pod-items", () => ({ readPodItems: mocks.read }));
-vi.mock("../../src/apps/ask/lib/demo-health", () => ({ fillDemoHealth: async () => {} }));
+vi.mock("../../src/apps/ask/lib/demo-samples", () => ({ fillDemoSamples: async () => {} }));
 
 import { AskApp, AskWorkspace } from "../../src/apps/ask/components/ask-app";
 import { AskModelError } from "../../src/apps/ask/lib/model";
@@ -411,4 +411,26 @@ it("answers the question in the address again after coming back from a source", 
     render(<AskApp />);
   });
   expect(box().value).toBe("");
+});
+
+it("opens the app that can do what Ask only answers questions about", async () => {
+  await open();
+  fireEvent.change(box(), { target: { value: "Remind me to call Dana" } });
+  fireEvent.submit(box().form as HTMLFormElement);
+  const answer = screen.getByRole("region", { name: "Answer" });
+  expect(within(answer).getByRole("link", { name: "Open Tasks" }).getAttribute("href")).toBe(
+    "/tasks",
+  );
+  // It was understood, so other words are no help.
+  expect(answer.textContent).not.toContain("Try a name");
+});
+
+it("gives no advice on wording when the answer is that there is nothing", async () => {
+  await open();
+  fireEvent.change(box(), { target: { value: "Do I have any trips in May?" } });
+  fireEvent.submit(box().form as HTMLFormElement);
+  const answer = screen.getByRole("region", { name: "Answer" });
+  expect(answer.textContent).toContain("no trips");
+  expect(answer.textContent).not.toContain("Try a name");
+  expect(within(answer).queryByRole("link")).toBeNull();
 });

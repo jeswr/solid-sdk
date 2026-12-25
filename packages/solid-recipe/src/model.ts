@@ -1,22 +1,16 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 
 import { entities, type RecipeData as GeneratedRecipe } from "./generated/model.js";
 
 export { type MealPlanData, parseMealPlan, serializeMealPlan } from "./meal-plan.js";
+export { DAYS, type Day } from "./meals.js";
 
 export const RECIPE_CLASS = "http://schema.org/Recipe";
 export const MEAL_PLAN_CLASS = "https://jeswr.org/ns/recipe#MealPlan";
-export const DAYS = [
-  "monday",
-  "tuesday",
-  "wednesday",
-  "thursday",
-  "friday",
-  "saturday",
-  "sunday",
-] as const;
-export type Day = (typeof DAYS)[number];
+/** The longest notes a recipe can hold, in characters. */
+export const MAX_NOTE_LENGTH = 10_000;
 
 type OptionalRecipeFields = Omit<
   GeneratedRecipe,
@@ -30,9 +24,14 @@ export type RecipeData = {
   instructions: string[];
 };
 
+/** Something about a recipe that the person can put right, in words for them. */
+export class RecipeInputError extends TypeError {
+  override name = "RecipeInputError";
+}
+
 /** RDF sets do not preserve order or duplicates. Prefix each literal before generation. */
 export function encodeOrdered(lines: readonly string[]): string[] {
-  if (lines.length > 2000) throw new TypeError("Too many recipe lines (maximum 2,000)");
+  if (lines.length > 2000) throw new RecipeInputError("Too many recipe lines (maximum 2,000)");
   return lines.map((line, index) => `${String(index).padStart(6, "0")}:${line}`);
 }
 
@@ -68,7 +67,11 @@ export function validateRecipe(data: RecipeData): void {
   const url = "https://recipe.invalid/check";
   const raw = toGenerated(data);
   const parsed = entities.Recipe.parse(url, entities.Recipe.build(url, raw));
-  if (!parsed || !data.name.trim()) throw new TypeError("Give your recipe a name");
+  if (!parsed || !data.name.trim()) throw new RecipeInputError("Give your recipe a name");
+  if (data.note !== undefined && data.note.length > MAX_NOTE_LENGTH)
+    throw new RecipeInputError(
+      `Keep your notes to ${MAX_NOTE_LENGTH.toLocaleString("en")} characters`,
+    );
   // Optional invalid values otherwise drop silently in the runtime. A form must report them.
   for (const key of [
     "image",
@@ -81,7 +84,7 @@ export function validateRecipe(data: RecipeData): void {
     "modified",
   ] as const) {
     if (data[key] !== undefined && parsed[key] === undefined)
-      throw new TypeError(`Check the recipe ${key}`);
+      throw new RecipeInputError(`Check the recipe ${key}`);
   }
 }
 export async function serializeRecipe(url: string, data: RecipeData): Promise<string> {
@@ -104,6 +107,7 @@ export function fromGenerated(data: GeneratedRecipe | undefined): RecipeData | u
         name: data.name,
         ingredients: reconcileOrdered(data.ingredients, orderedIngredients),
         instructions: reconcileOrdered(data.instructions, orderedInstructions),
+        ...(data.note !== undefined && { note: data.note.slice(0, MAX_NOTE_LENGTH) }),
       }
     : undefined;
 }

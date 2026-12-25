@@ -99,7 +99,7 @@ describe("naming and measuring bookings", () => {
     [{ kind: "LodgingReservation" }, "Somewhere to stay"],
     [{ kind: "FoodEstablishmentReservation" }, "Table reservation"],
     [{ kind: "EventReservation", provider: "Box office" }, "Box office"],
-    [{ kind: "EventReservation" }, "Event"],
+    [{ kind: "EventReservation" }, "Activity"],
     [{ kind: "RentalCarReservation" }, "Hire car"],
     [{ kind: "RentalCarReservation", provider: "Example Cars" }, "Hire car from Example Cars"],
   ] as const)("calls %o %s", (booking, name) => {

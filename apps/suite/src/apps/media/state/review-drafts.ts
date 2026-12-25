@@ -2,6 +2,8 @@
 import type { MediaEntry, MediaRecord } from "@jeswr/solid-media-log";
 import { StorageError } from "@jeswr/storage-client";
 
+/** What is written about an item: a review, or a note that is nobody else's business. */
+export type DraftField = "review" | "privateNote";
 /** Why a review isn't in the pod: a save failed, another device changed it, or its item went. */
 export type ReviewState = "idle" | "saving" | "failed" | "conflict" | "gone";
 export interface ReviewDraft {
@@ -33,7 +35,7 @@ const saved = (text: string | undefined) => text?.trim() || undefined;
 export const isUnsaved = (draft: ReviewDraft) => saved(draft.text) !== saved(draft.base);
 
 /**
- * Reviews that are being written. They are kept apart from the page that shows them, so that a
+ * Reviews, or private notes, that are being written. They are kept apart from the page that shows them, so that a
  * save which fails after the person has moved on loses nothing and can be tried again.
  */
 export class ReviewDrafts {
@@ -43,6 +45,7 @@ export class ReviewDrafts {
   private library: ReviewLibrary | undefined;
   private closed = true;
   private warning = false;
+  constructor(readonly field: DraftField = "review") {}
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
     return () => {
@@ -100,7 +103,7 @@ export class ReviewDrafts {
   keepMine(record: MediaRecord): Promise<void> {
     const draft = this.find(record);
     if (!draft) return Promise.resolve();
-    this.put({ ...draft, base: record.data.review, state: "idle" });
+    this.put({ ...draft, base: record.data[this.field], state: "idle" });
     return this.save(draft.id);
   }
   /** Take a draft away, such as with its item. Returned so that undo can put it back. */
@@ -116,8 +119,8 @@ export class ReviewDrafts {
 
   private start(record: MediaRecord): ReviewDraft {
     const { id, url, data } = record;
-    const { title, review } = data;
-    return { id, url, title, text: review ?? "", base: review, focused: true, state: "idle" };
+    const base = data[this.field];
+    return { id, url, title: data.title, text: base ?? "", base, focused: true, state: "idle" };
   }
   private put(draft: ReviewDraft) {
     const others = this.drafts.filter(({ id }) => id !== draft.id);
@@ -160,18 +163,18 @@ export class ReviewDrafts {
     };
     if (draft.state === "conflict") return stop("conflict");
     if (library.offline()) return stop("idle");
-    const review = saved(draft.text);
+    const text = saved(draft.text);
     const find = () =>
       library
         .records()
         .find((record) => record.id === draft.id || (!!draft.url && record.url === draft.url));
     const record = find();
     if (!record) return stop(library.loaded() ? "gone" : "idle");
-    const other = saved(record.data.review);
-    if (other !== saved(draft.base) && other !== review) return stop("conflict");
+    const other = saved(record.data[this.field]);
+    if (other !== saved(draft.base) && other !== text) return stop("conflict");
     this.put({ ...draft, state: "saving" });
     try {
-      await library.change(record, { review });
+      await library.change(record, { [this.field]: text });
     } catch (error) {
       if (!find()) return stop("gone");
       return stop(
@@ -182,10 +185,10 @@ export class ReviewDrafts {
     }
     const current = this.drafts.find((later) => later.id === id);
     if (!current) return;
-    this.put({ ...current, url: find()?.url ?? current.url, base: review, state: "idle" });
+    this.put({ ...current, url: find()?.url ?? current.url, base: text, state: "idle" });
     // Typing that went on meanwhile is saved at its own pause, or at once if the box was left.
     if (!current.focused) return this.save(id);
-    if (saved(current.text) !== review) this.later(id);
+    if (saved(current.text) !== text) this.later(id);
   }
 }
 function warn(event: BeforeUnloadEvent) {
@@ -195,11 +198,12 @@ function warn(event: BeforeUnloadEvent) {
 
 const accounts = new Map<string, ReviewDrafts>();
 /** One account's drafts, kept in memory until the tab closes and never shown to another account. */
-export function reviewDraftsFor(account: string): ReviewDrafts {
-  let drafts = accounts.get(account);
+export function reviewDraftsFor(account: string, field: DraftField = "review"): ReviewDrafts {
+  const key = `${field} ${account}`;
+  let drafts = accounts.get(key);
   if (!drafts) {
-    drafts = new ReviewDrafts();
-    accounts.set(account, drafts);
+    drafts = new ReviewDrafts(field);
+    accounts.set(key, drafts);
   }
   return drafts;
 }

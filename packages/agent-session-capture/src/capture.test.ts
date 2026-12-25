@@ -196,6 +196,36 @@ describe("capture with real ChatWriter and client credentials", {
       [...transport.resources.keys()].filter((url) => url.endsWith("_conversation.ttl")),
     ).toHaveLength(2);
   });
+  it("never writes a guessable ID for text it redacted (sst-4e8a)", async () => {
+    const at = "2026-10-25T12:00:00.000Z";
+    const content = "My key is sk-fixture-capture-secret";
+    await writeFile(
+      transcript,
+      JSON.stringify({
+        type: "user",
+        sessionId: "no-ids",
+        cwd,
+        timestamp: at,
+        message: { role: "user", content },
+      }),
+    );
+    expect(await runRealPortCapture(["claude", "--transcript", transcript], options)).toBe(0);
+    const written = [...transport.resources].flat().join("\n");
+    expect(written).toContain("My key is");
+    expect(written).not.toContain("sk-fixture-capture-secret");
+    // What the ID was before: a plain hash, so a reader could test guesses at the secret.
+    const plain = digest([
+      ["claude-fallback", digest([at, "user", [["text", content]]]), 0],
+      0,
+    ]).slice(8);
+    expect(written).not.toContain(plain);
+    const before = new Map(transport.resources);
+    await runRealPortCapture(["claude", "--transcript", transcript], options);
+    expect(transport.resources).toEqual(before);
+    // The key and the earlier ID both stay on this device.
+    const key = (await readdir(queue())).find((name) => name.startsWith(".identity-key-"));
+    expect(written).not.toContain(await readFile(join(queue(), key as string), "utf8"));
+  });
   it("writes private redacted AS2 with DPoP and re-runs idempotently", async () => {
     const text = await readFile(transcript, "utf8");
     await writeFile(

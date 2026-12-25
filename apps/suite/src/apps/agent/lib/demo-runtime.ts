@@ -29,6 +29,7 @@ import { storyDates } from "../../../lib/demo-pod/story/facts";
 import type { PodSession } from "../../../lib/session/pod-session";
 import { accountBinding, readAccountSettings } from "./accounts";
 import { readArchive } from "./archive";
+import { messageWords } from "./attachments";
 import { plainText } from "./chips";
 import { type AgentClient, ConflictError } from "./client";
 import { nextTurnNumber, TURN_TEXT_LIMIT } from "./conversation";
@@ -367,6 +368,10 @@ export function createDemoRuntime({
    */
   async function respond(turn: ConversationTurn, unanswered: ReadonlySet<string>) {
     const state = await requests();
+    if (turn.attachments?.length)
+      return {
+        text: "I'm the demo's agent and follow fixed rules, so I can't look at pictures or files. An agent of your own can: it reads pictures, PDFs and text files. Send me the words on their own and I'll answer those.",
+      };
     const own = requestId(turn);
     const replaced = state.proposals.find(({ id }) => id === own)?.intent.parameters.replaces;
     const earlier = state.proposals.filter(({ id }) => !unanswered.has(id));
@@ -417,7 +422,7 @@ export function createDemoRuntime({
     return turns
       .map((turn, index) => {
         const text = texts[index] as string;
-        return `“${shorten(plainText(turn.text).trim().replace(/\s+/g, " "), QUOTE)}”\n${text.length > room ? shorten(plainText(text), room) : text}`;
+        return `“${shorten(plainText(messageWords(turn)).trim().replace(/\s+/g, " "), QUOTE)}”\n${text.length > room ? shorten(plainText(text), room) : text}`;
       })
       .join("\n\n");
   }

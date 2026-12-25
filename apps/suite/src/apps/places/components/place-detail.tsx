@@ -11,22 +11,28 @@ import {
   type VisitData,
 } from "@jeswr/solid-places";
 import { Button, IconButton } from "@jeswr/suite-ui";
-import { ArrowUpRight, CalendarPlus, Pencil, Star, Trash2 } from "lucide-react";
+import { ArrowUpRight, CalendarPlus, NotebookPen, Pencil, Star, Trash2 } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { capital, duration, plural, shortDate, time } from "../lib/format";
+import type { ListChange, PlaceList } from "../lib/lists";
 import { CategoryIcon, placeMarker } from "./common";
 import { PlaceForm } from "./place-form";
+import { AddToList, InLists } from "./place-lists";
 import { PlaceMap } from "./place-map";
+import { Directions, SharePlace } from "./place-share";
 
 const FIRST_VISITS = 8;
 export function PlaceDetail({
   webId,
   place,
   snapshot,
+  lists,
   offline,
   editing,
   edit,
   save,
+  relist,
+  showList,
   logVisit,
   editVisit,
   removeVisit,
@@ -36,6 +42,8 @@ export function PlaceDetail({
   webId: string;
   place: RecordValue<PlaceData>;
   snapshot: PlacesSnapshot;
+  /** Every list there is, to choose from. */
+  lists: readonly PlaceList[];
   offline: boolean;
   /** Set while the form is open; `place` is then the version it was opened with. */
   editing?:
@@ -48,6 +56,8 @@ export function PlaceDetail({
     | undefined;
   edit: () => void;
   save: (patch: PlacePatch) => void;
+  relist: (change: ListChange) => void;
+  showList: (list: string) => void;
   logVisit: () => void;
   editVisit: (visit: RecordValue<VisitData>) => void;
   removeVisit: (visit: RecordValue<VisitData>) => void;
@@ -57,11 +67,14 @@ export function PlaceDetail({
   const open = !!editing;
   const wasEditing = useRef(false);
   const section = useRef<HTMLElement>(null);
+  const forNotes = useRef(false);
   // The button and the form replace each other: hand the keyboard over.
   useEffect(() => {
     if (open === wasEditing.current) return;
     wasEditing.current = open;
-    section.current?.querySelector<HTMLElement>(open ? "input" : "[data-edit]")?.focus();
+    const field = forNotes.current ? "[data-notes]" : "input";
+    forNotes.current = false;
+    section.current?.querySelector<HTMLElement>(open ? field : "[data-edit]")?.focus();
   }, [open]);
   const [all, setAll] = useState(false);
   const marker = useMemo(() => [placeMarker(place)], [place]);
@@ -111,11 +124,15 @@ export function PlaceDetail({
           <CategoryIcon category={data.category} />
         </span>
         <div>
-          <h2>{data.name}</h2>
+          {/* Takes the keyboard when the place is opened with it. */}
+          <h2 tabIndex={-1} data-place-heading="">
+            {data.name}
+          </h2>
           <p className="pl-muted">{data.address ?? capital(data.category)}</p>
         </div>
       </header>
       <div className="pl-actions">
+        <Directions data={data} />
         <Button variant="outline" size="sm" disabled={offline} onClick={logVisit}>
           <CalendarPlus size={16} aria-hidden="true" />
           New visit
@@ -130,6 +147,8 @@ export function PlaceDetail({
         >
           <Star size={16} aria-hidden="true" fill={data.saved ? "currentColor" : "none"} />
         </IconButton>
+        <AddToList data={data} lists={lists} disabled={offline} relist={relist} />
+        <SharePlace data={data} />
         <IconButton
           label="Edit place"
           data-edit=""
@@ -150,7 +169,24 @@ export function PlaceDetail({
           <Trash2 size={16} aria-hidden="true" />
         </IconButton>
       </div>
-      {data.notes && <p className="pl-notes">{data.notes}</p>}
+      <InLists data={data} show={showList} />
+      {data.notes ? (
+        <p className="pl-notes">{data.notes}</p>
+      ) : (
+        <Button
+          variant="link"
+          size="sm"
+          className="pl-quiet"
+          disabled={offline}
+          onClick={() => {
+            forNotes.current = true;
+            edit();
+          }}
+        >
+          <NotebookPen size={16} aria-hidden="true" />
+          Add a note
+        </Button>
+      )}
       <PlaceMap webId={webId} label={`Map of ${data.name}`} markers={marker} embedded />
       <a
         className="pl-link"

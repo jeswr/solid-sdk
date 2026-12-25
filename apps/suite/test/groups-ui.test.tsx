@@ -7,6 +7,7 @@ import {
   GROUP_UNSUPPORTED,
   GROUPS_UNVERIFIED,
   type GroupDirectory,
+  type UnreadableGroup,
   type UnverifiedFolder,
 } from "@jeswr/suite-groups";
 import { PeoplePicker, type SharingPerson } from "@jeswr/suite-ui";
@@ -144,6 +145,8 @@ function setup() {
   const directory = {
     container: `${root}groups/`,
     list: vi.fn(async () => [...groups]),
+    unreadable: [] as UnreadableGroup[],
+    listing: async () => ({ groups: await directory.list(), unreadable: directory.unreadable }),
     create: vi.fn(async (name: string, members: string[]) => {
       const group = { id: `${root}groups/new.ttl#this`, name, members, family: false };
       groups.push(group);
@@ -1174,4 +1177,41 @@ it("offers a group again while it has access to only part of the item", async ()
     />,
   );
   await waitFor(() => expect(onChoices).toHaveBeenLastCalledWith([], [named, { webId: other }]));
+});
+
+// AUTHORED-BY Claude Opus 5.6
+it("lists the groups that work and names the ones that don't (sst-bbsh C-24)", async () => {
+  const directory = setup();
+  directory.unreadable = [
+    { id: `${root}groups/book%20club.ttl#this`, reason: "content" },
+    { id: `${root}groups/%E0.ttl#this`, reason: "content" },
+    { id: `${root}groups/2.ttl#this`, name: "Choir", reason: "access" },
+  ];
+  renderSettings();
+  await screen.findByRole("region", { name: "Family" });
+  const notice = screen.getByText("book club.ttl couldn't be read.").parentElement as HTMLElement;
+  expect(notice.getAttribute("role")).toBe("status");
+  expect(notice.textContent).toContain("%E0.ttl couldn't be read.");
+  expect(notice.textContent).toContain('"Choir" can\'t be used');
+  expect(notice.textContent).toContain("Your other groups work as usual.");
+  expect(screen.queryByRole("alert")).toBeNull();
+  // It is no group, so it can't be edited, shared with or made the family.
+  expect(screen.queryByRole("region", { name: "Choir" })).toBeNull();
+});
+it("still shares with a working group while another can't be read (sst-bbsh C-24)", async () => {
+  const directory = setup();
+  directory.unreadable = [{ id: `${root}groups/2.ttl#this`, name: "Choir", reason: "content" }];
+  const onChoices = vi.fn();
+  render(
+    <AccountsContext.Provider value={context}>
+      <GroupSharing session={session} url={`${root}drive/notes.md`} onChoices={onChoices} />
+    </AccountsContext.Provider>,
+  );
+  expect(await screen.findByText('"Choir" couldn\'t be read.')).toBeTruthy();
+  await waitFor(() =>
+    expect(onChoices).toHaveBeenLastCalledWith(
+      [expect.objectContaining({ webId: `${root}groups/family.ttl#this` })],
+      [],
+    ),
+  );
 });

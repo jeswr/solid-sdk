@@ -32,6 +32,23 @@ export class NotOwnerOnlyError extends PodChatError {
   }
 }
 
+/**
+ * The private Type Index could not be shown to be the owner's alone (shared, public, or its
+ * access unreadable), so Pod Chat did not record there where the rooms are kept.
+ */
+export class TypeIndexNotPrivateError extends PodChatError {
+  constructor(
+    readonly url: string,
+    options?: ErrorOptions,
+  ) {
+    super(
+      `Chat keeps a list of where your rooms are in ${url}, and other people may be able to see that file. Make it private to you, then try again.`,
+      options,
+    );
+    this.name = "TypeIndexNotPrivateError";
+  }
+}
+
 /** A resource could not be written (non-2xx PUT). `status === 412` = precondition. */
 export class ResourceWriteError extends PodChatError {
   constructor(
@@ -70,4 +87,3 @@ export class OutOfScopeError extends PodChatError {
     this.name = "OutOfScopeError";
   }
 }
-

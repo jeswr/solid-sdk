@@ -24,10 +24,13 @@ vi.mock("@jeswr/app-session", async (original) => ({
   ...(await original<typeof import("@jeswr/app-session")>()),
   publicFetch: seams.open,
 }));
-vi.mock("./auth/pod-auth", async (original) => ({
-  ...(await original<typeof import("./auth/pod-auth")>()),
-  verifiedStorages: async () => seams.storages ?? [(seams.current ?? session).podRoot],
-}));
+// The provider keeps one array per account, so the fixture must not make a new one per render.
+const ownRoot = new Map<string, string[]>();
+function verified(): string[] {
+  const { podRoot } = seams.current ?? session;
+  if (!ownRoot.has(podRoot)) ownRoot.set(podRoot, [podRoot]);
+  return seams.storages ?? ownRoot.get(podRoot) ?? [];
+}
 vi.mock("@jeswr/app-session/react", async (original) => ({
   ...(await original<typeof import("@jeswr/app-session/react")>()),
   // This test supplies a signed-in fixture; App.extension.test.tsx exercises the real gate.
@@ -40,6 +43,7 @@ vi.mock("@jeswr/app-session/react", async (original) => ({
     webId: (seams.current ?? session).webId,
     session: seams.current ?? session,
     fetch: seams.fetch,
+    verifiedStorages: verified(),
     logout: vi.fn(),
     restoringSession: false,
     ready: true,

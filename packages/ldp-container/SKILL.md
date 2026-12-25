@@ -16,16 +16,18 @@ limits reject with `code: "PARSE_LIMIT"`, and abort rejects with `AbortError` ev
 bodies. Cancel missing/non-ok response bodies best effort, without awaiting cancellation.
 
 Use `parseContainerMembers(dataset, containerUrl, { scope, allowRoot? })` after custom reads
-such as y-solid's capped streaming read. Membership must come from `ContainerDataset`;
+such as y-solid's capped streaming read. Membership must come from `containedResources`;
 never match triples by hand. Resolve and guard every entry inside its own try/catch, use
 the canonical value returned by `assertWithinPodScope`, and preserve listing order while
 deduplicating by URL. Accept only NamedNodes. Guard members against both `scope` and
 `containerUrl` with `{ allowRoot: false }` for the latter: ancestors, siblings, and all
 self aliases must be skipped, even when they are inside the broader scope. `allowRoot`
 only controls the overall scope check. Encoded `%2F`/`%5C` paths are refused by guarded-fetch.
-Supply a single-container dataset: the first `ldp:contains` subject selected by
-`ContainerDataset` supplies membership, independently of `containerUrl`. Mixed-container
-datasets are unsupported; `containerUrl` is the resolution base and containment boundary.
+Only statements about `containerUrl` count, under the requested spelling or, failing that, one that
+differs only in trailing slash or percent-encoding. Statements about other subjects are ignored.
+Never select the container with `ContainerDataset.container`: it returns whichever subject the
+dataset yields first. `containedResources(dataset, containerUrl)` gives the unchecked, typed
+`Resource`s for callers that need listed metadata; check every URL it returns.
 
 Keep scope guards in `@jeswr/guarded-fetch`; do not re-export them here. Keep stricter
 compatibility filters, sorting, non-container filters, and read caps in callers. Never

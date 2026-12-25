@@ -2,7 +2,7 @@
 export { formatDuration, totalDuration } from "./duration";
 export { groupAlbums, groupArtists, VARIOUS_ARTISTS } from "./grouping";
 export { mostPlayed, recentlyPlayed } from "./history";
-export { createNameComparator, orderTracks, sortName } from "./sorting";
+export { createNameComparator, orderTracks, sortName, trackComparator } from "./sorting";
 export type {
   LibraryAlbum,
   LibraryArtist,

@@ -76,10 +76,7 @@ export function JournalApp({ children }: { children: ReactNode }) {
     if (!accounts || accounts.status === "loading") return;
     purgeDrafts(
       () => localStorage,
-      (draft) =>
-        accounts.accounts.some(
-          (account) => account.webId === draft.webId && account.storageUrl === draft.storageUrl,
-        ),
+      (webId) => accounts.accounts.some((account) => account.webId === webId),
     );
   }, [accounts]);
   return (

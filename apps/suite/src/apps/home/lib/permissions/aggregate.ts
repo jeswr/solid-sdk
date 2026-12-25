@@ -70,6 +70,8 @@ export function aggregateHoldings(
     /** Places whose contents or access couldn't be read. */
     unread?: ReadonlySet<string>;
     storage?: string;
+    /** The photos in an album, by the addresses of their documents. */
+    photosOf?(album: string): readonly string[] | undefined;
   },
 ): Omit<PermissionsSnapshot, "failures" | "truncated" | "warnings"> {
   nodes = nodes.map((node) => ({
@@ -227,7 +229,11 @@ export function aggregateHoldings(
             existing.signature = grantSignature({ ...grant, modes: new Set(existing.modes) });
           } else {
             const name = ctx.nameOf?.(node.url);
-            const from = leftOver(node, grant, subject);
+            // The profile stays public on purpose, whatever its folder does.
+            const from =
+              subject.kind === "public" && node.url === ctx.webId.split("#")[0]
+                ? undefined
+                : leftOver(node, grant, subject);
             line.resources.push({
               url: node.url,
               ...(name ? { name } : {}),

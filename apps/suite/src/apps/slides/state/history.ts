@@ -52,6 +52,24 @@ export class DeckHistory {
     this.last = undefined;
     return next;
   }
+  /**
+   * Brings someone else's change into every step, so that undo takes back only what was done here.
+   * A step it can't be brought into is forgotten, and so are those beyond it.
+   */
+  rebase(bring: (step: Deck) => Deck | undefined) {
+    const nearest = (steps: Deck[]) => {
+      const kept: Deck[] = [];
+      for (const step of [...steps].reverse()) {
+        const next = bring(step);
+        if (!next) break;
+        kept.unshift(next);
+      }
+      return kept;
+    };
+    this.past = nearest(this.past);
+    this.future = nearest(this.future);
+    this.last = undefined;
+  }
 }
 
 const content = ({ position: _position, ...rest }: Deck["slides"][number]) => JSON.stringify(rest);

@@ -46,6 +46,7 @@ describe("mail drafts", () => {
     ).toEqual({
       to: ["bob@example.org"],
       cc: ["carol@example.net"],
+      bcc: [],
       subject: "Line break",
       text: "Body",
     });

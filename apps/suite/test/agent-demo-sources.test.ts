@@ -1,15 +1,15 @@
 // AUTHORED-BY Claude Opus 5.6
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DEMO_READING_MS, demoSources } from "../src/apps/agent/lib/demo-sources";
-import { fillDemoHealth } from "../src/apps/ask/lib/demo-health";
+import { fillDemoSamples } from "../src/apps/ask/lib/demo-samples";
 import { readPodItems } from "../src/apps/ask/lib/pod-items";
 import type { PodSession } from "../src/lib/session/pod-session";
 
 vi.mock("../src/apps/ask/lib/pod-items", () => ({ readPodItems: vi.fn() }));
 const ROOT = "https://alice.demo.pod/";
-vi.mock("../src/apps/ask/lib/demo-health", () => ({ fillDemoHealth: vi.fn(async () => {}) }));
+vi.mock("../src/apps/ask/lib/demo-samples", () => ({ fillDemoSamples: vi.fn(async () => {}) }));
 const read = vi.mocked(readPodItems);
-const fill = vi.mocked(fillDemoHealth);
+const fill = vi.mocked(fillDemoSamples);
 const listeners = new Set<(url: string) => void>();
 const session = () =>
   ({

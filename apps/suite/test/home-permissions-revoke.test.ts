@@ -343,6 +343,17 @@ describe("WAC revocation and inverse plans", () => {
     await pod.apply(redo);
     await same(await pod.graph(), body(""));
   });
+  it("removes a group's line and undo restores it", async () => {
+    const group = `${ROOT}groups/family#us`;
+    const shared = `<#bob> a acl:Authorization; acl:agentGroup <${group}>; acl:accessTo <${ROOT}>; acl:mode acl:Read.`;
+    const pod = fixture(body(shared));
+    const { undo } = await pod.apply({
+      changes: [change({ subject: { kind: "group", group } })],
+    });
+    await same(await pod.graph(), body(""));
+    await pod.apply(undo);
+    await same(await pod.graph(), body(shared));
+  });
   it("keeps unrelated principals and all foreign annotations on a shared authorization", async () => {
     const shared = `<#bob> a acl:Authorization; acl:agent <${BOB}>, <${CAROL}>; acl:accessTo <${ROOT}>; acl:mode acl:Read; <urn:purpose> "shared".`;
     const pod = fixture(body(shared));

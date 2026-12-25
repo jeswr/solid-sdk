@@ -4,6 +4,7 @@
 import type { PlacesRepository } from "@jeswr/solid-places";
 import { beforeEach, expect, it, vi } from "vitest";
 import { sampleWeek } from "../src/apps/places/demo/sample";
+import { NO_FILTER } from "../src/apps/places/lib/address";
 import { dayTitle, time } from "../src/apps/places/lib/format";
 import { placesController } from "../src/apps/places/state/controller";
 import { act, click, deferred, h, mount } from "./drive-ui-dom";
@@ -13,9 +14,7 @@ vi.mock("@jeswr/suite-native", () => ({ isNativeApp: () => mocks.native }));
 vi.mock("../src/apps/places/lib/import-worker", () => ({ readTimeline: mocks.read }));
 const { ImportView } = await import("../src/apps/places/components/import-view");
 const { PlaceDetail } = await import("../src/apps/places/components/place-detail");
-const { MapView, NO_FILTER, PlacesList } = await import(
-  "../src/apps/places/components/places-list"
-);
+const { MapView, PlacesList } = await import("../src/apps/places/components/places-list");
 const { TimelineView } = await import("../src/apps/places/components/timeline-view");
 const { StatsView } = await import("../src/apps/places/components/stats-view");
 const { allowMapImages } = await import("../src/apps/places/state/map-images");
@@ -58,8 +57,17 @@ const unused = () => ({
   removeJourney: vi.fn(),
   restore: vi.fn(),
 });
-const importView = { offline: false, showDay: vi.fn(), showMap: vi.fn() };
+const importView = {
+  offline: false,
+  showDay: vi.fn(),
+  showMap: vi.fn(),
+  places: snapshot.places,
+  find: vi.fn(),
+  addToLists: vi.fn(),
+};
 const text = () => document.body.textContent ?? "";
+// jsdom lays nothing out, so there is nowhere to scroll.
+window.HTMLElement.prototype.scrollIntoView = () => {};
 vi.stubGlobal("HTMLFormElement", window.HTMLFormElement);
 vi.stubGlobal("DocumentFragment", window.DocumentFragment);
 beforeEach(() => {
@@ -74,9 +82,12 @@ const detail = (props: object = {}) =>
     webId,
     place,
     snapshot,
+    lists: [],
     offline: false,
     edit: vi.fn(),
     save: vi.fn(),
+    relist: vi.fn(),
+    showList: vi.fn(),
     logVisit: vi.fn(),
     editVisit: vi.fn(),
     removeVisit: vi.fn(),
@@ -96,6 +107,7 @@ const day = (props: object = {}) =>
     editVisit: vi.fn(),
     removeVisit: vi.fn(),
     removeJourney: vi.fn(),
+    showImport: vi.fn(),
     ...props,
   });
 it("shows a place before its form, and saves only what changed", async () => {
@@ -126,9 +138,14 @@ const listProps = {
   search: vi.fn(),
   filter: NO_FILTER,
   setFilter: vi.fn(),
+  clear: vi.fn(),
+  lists: [],
+  renameList: vi.fn(),
+  deleteList: vi.fn(),
   selected: undefined,
   select: vi.fn(),
   newPlace: vi.fn(),
+  showImport: vi.fn(),
   offline: false,
 };
 it("lists places with words for their visits, and filters by every word typed", async () => {
@@ -172,7 +189,9 @@ it("fetches map images only once allowed, and stops when that is taken back", as
   expect(images()).toHaveLength(0);
   await click(button("Not now"));
   expect(images()).toHaveLength(0);
-  await click(button("Show map images"));
+  // Put away for good, on every map: only a small button among the map's own is left.
+  expect(document.querySelector(".pl-map-invite")).toBeNull();
+  await click(named("Show map images"));
   await click(button("Load map images"));
   expect(text()).not.toContain("which then sees");
   expect(images().length).toBeGreaterThan(0);
@@ -320,5 +339,81 @@ it.each([
     expect(text()).not.toContain("raw location");
     expect(text()).toContain("could not be used. Anything");
   }
+  controller.dispose();
+});
+
+it("lists the places a file has no position for, and which of them are there by now", async () => {
+  const controller = placesController(
+    {
+      base: "x",
+      ...unused(),
+      initialize: async () => ({}),
+      load: async () => snapshot,
+      importTimeline: vi.fn(),
+    },
+    false,
+    vi.fn(),
+  );
+  const heron = { name: "Heron bridge", notes: "At dusk", lists: ["Want to go"] };
+  mocks.read.mockResolvedValue({
+    places: [],
+    visits: [],
+    journeys: [],
+    skipped: 0,
+    traces: 0,
+    unplaced: [
+      heron,
+      { name: "Heron bridge", url: "https://www.google.com/maps/place/Heron/data=!1s0x3:0x4" },
+      { name: place.data.name, lists: ["Want to go", "Tea"] },
+    ],
+  });
+  await controller.readFile(new File(["x"], "Want to go.csv"));
+  const find = vi.fn();
+  const addToLists = vi.fn();
+  await mount(h(ImportView, { controller, ...importView, find, addToLists }));
+  expect(text()).toContain("3 places without a position");
+  expect(text()).not.toContain("Nothing to import");
+  expect(document.querySelectorAll(".pl-unplaced button")).toHaveLength(4);
+  // One that is saved already can join the list it is in here, or be another place of that name.
+  await click(named(`Add to list Want to go and Tea: ${place.data.name}`));
+  expect(addToLists).toHaveBeenCalledExactlyOnceWith(place.url, ["Want to go", "Tea"]);
+  expect(named(`Find ${place.data.name}`)).toBeDefined();
+  await click(named("Find Heron bridge"));
+  expect(find).toHaveBeenCalledExactlyOnceWith(heron);
+  controller.dispose();
+});
+// Saving one of two places with one name used to mark both of them as saved, with no way to the other.
+it("says which names are saved, and still finds another place with that name", async () => {
+  const controller = placesController(
+    {
+      base: "x",
+      ...unused(),
+      initialize: async () => ({}),
+      load: async () => snapshot,
+      importTimeline: vi.fn(),
+    },
+    false,
+    vi.fn(),
+  );
+  const { name } = place.data;
+  mocks.read.mockResolvedValue({
+    places: [],
+    visits: [],
+    journeys: [],
+    skipped: 0,
+    traces: 0,
+    unplaced: [
+      { name, url: "x", lists: ["Tea"] },
+      { name, url: "y", lists: ["Tea"] },
+    ],
+  });
+  await controller.readFile(new File(["x"], "Tea.csv"));
+  const saved = { ...place, data: { ...place.data, lists: ["Tea"] } };
+  const shown = async (places: (typeof place)[]) => {
+    const view = await mount(h(ImportView, { controller, ...importView, places }));
+    return [...view.host.querySelectorAll(".pl-unplaced li")].map((item) => item.textContent);
+  };
+  expect(await shown([saved])).toEqual([`${name}SavedFind`, `${name}SavedFind`]);
+  expect(await shown([])).toEqual([`${name}Find`, `${name}Find`]);
   controller.dispose();
 });

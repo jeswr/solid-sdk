@@ -7,6 +7,7 @@ import type { Page } from "@playwright/test";
 import { LiteralFrom, RequiredAs, TermWrapper } from "@rdfjs/wrapper";
 import { DataFactory, Writer } from "n3";
 import { encodeRef } from "../../src/lib/refs";
+import { historySettled } from "../history";
 import {
   type AccountName,
   accessible,
@@ -221,6 +222,8 @@ test("scenario 5: switch Alice/Bob with isolated data and keep Bob signed in whe
     await accountButton(page, "bob").click();
     await expect(page.getByRole("region", { name: "Switch account", exact: true })).toHaveCount(0);
     await page.keyboard.press("Escape");
+    // On a narrow window the menu's step in the history goes first, or it stops the reload.
+    await historySettled(page);
     await page.reload();
     await isolated(page, fixture, "bob");
     await accountButton(page, "bob").click();
@@ -268,10 +271,8 @@ test("scenario 5: switching to Bob preserves Alice's shared-folder deep link", a
     await picker.fill(cssAccount("bob").webId);
     await picker.press("Enter");
     // Viewer is the new person's default role.
-    await expect(
-      dialog.getByRole("combobox", { name: "New person's role", exact: true }),
-    ).toContainText("Viewer");
-    await dialog.getByRole("button", { name: "Add", exact: true }).click();
+    await expect(dialog.getByRole("radio", { name: "Viewer", exact: true })).toBeChecked();
+    await dialog.getByRole("button", { name: "Share", exact: true }).click();
     const bobRow = dialog.locator(`[data-share-row="${cssAccount("bob").webId}"]`);
     await expect(bobRow.getByRole("combobox")).toContainText("Viewer");
     await expect(bobRow.getByRole("combobox")).toBeEnabled();

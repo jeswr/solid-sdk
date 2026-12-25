@@ -16,6 +16,22 @@ async function setup() {
 }
 
 describe("comment lifecycle with projects and task moves", () => {
+  // A move left them behind, under a task that no longer existed (sst-f2dd).
+  it("moves replies whose first comment is gone, together", async () => {
+    const { store, pod, source, target, task, comments, root, reply } = await setup();
+    const second = await comments.reply(root, "Second");
+    pod.files.delete(root.url);
+    const moved = await store.moveTaskToProject(task, source, target);
+    expect(pod.files.has(reply.url) || pod.files.has(second.url)).toBe(false);
+    const threads = await store.comments(target, moved).list();
+    expect(threads).toHaveLength(1);
+    expect(threads[0]).toMatchObject({
+      orphaned: true,
+      replies: [{ text: "Reply" }, { text: "Second" }],
+    });
+    expect(threads[0]?.root.url.startsWith(`${target.tracker.stateStore}comments/`)).toBe(true);
+  });
+
   it("conditionally empties comments and auxiliary ACLs before deleting the project containers", async () => {
     const { store, pod, source, comments, root, reply } = await setup();
     for (const url of [root.url, reply.url, comments.container]) pod.seed(`${url}.acl`, "");

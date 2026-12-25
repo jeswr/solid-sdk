@@ -12,7 +12,7 @@ All domain entities are generated. Change the model in Concord and take the new 
 
 `parseGoogleTimeline(jsonText)` is a pure synchronous parser intended for the future Timeline connector as well as the Places app. It accepts on-device semanticSegments and old monthly timelineObjects, returns stable canonical keys with Date-valued data, performs no I/O and enforces byte, record and path-point caps. Use it in a worker for browser file imports. Do not add geocoding, Google requests or browser-specific APIs to the parser.
 
-`parsePlacesFile(text)` also accepts GeoJSON, KML and GPX saved places, chosen by content. Its XML reader must stay a bounded forward pass that refuses a DOCTYPE.
+`parsePlacesFile(text, filename)` also accepts GeoJSON, KML and GPX saved places, chosen by content, and a Google Takeout list as CSV, whose name only the file has. Places that a list gives no position for come back in `unplaced`; never look them up here. Its XML reader must stay a bounded forward pass that refuses a DOCTYPE.
 
 Every write to one record goes through `requireCurrent` (own folder, owner-only now, unchanged version) and is conditional. Delete a place's visits before the place.
 

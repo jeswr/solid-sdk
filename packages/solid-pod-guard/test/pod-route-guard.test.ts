@@ -527,6 +527,67 @@ describe("the authenticated happy path derives everything from the token", () =>
   }, 60_000);
 });
 
+describe("the address a proof is checked against (L1)", () => {
+  const PublicOrigin = "http://localhost:4321";
+
+  /** A request as a server behind a proxy sees it, with a proof made for `htu`. */
+  async function proxied(htu: string, headers: Record<string, string> = {}): Promise<Request> {
+    return new Request(apiUrl("/pod"), {
+      headers: { ...(await borrower.authHeaders("GET", htu)), ...headers },
+    });
+  }
+  const guardWith = (extra: Partial<PodGuardConfig>) =>
+    createPodRouteGuard({
+      ownerSeams: { podFetch: storageRootFetch },
+      config: { ...config, ...extra },
+      // As in Next.js, the handler's request has lost the app's base path.
+      publicRequestUrl: (request) => request.url.replace("/api/", "/shop/api/"),
+    });
+
+  test("a proof for the configured origin passes whatever the forwarded headers say", async () => {
+    const configured = guardWith({ publicOrigin: PublicOrigin, trustForwardedHeaders: true });
+    for (const host of [
+      undefined,
+      "localhost:4321",
+      "other.example",
+      "other.example, localhost:4321",
+    ]) {
+      const request = await proxied(
+        `${PublicOrigin}/shop/api/pod`,
+        host === undefined ? {} : { "x-forwarded-host": host, "x-forwarded-proto": "https" },
+      );
+      const response = await configured.handle(request, echoHandler);
+      expect(response.status).toBe(200);
+      expect(((await response.json()) as { webid: string }).webid).toBe(borrower.webid);
+    }
+  });
+
+  test("a proof for another origin is 401, with one forwarded host or several", async () => {
+    const configured = guardWith({ publicOrigin: PublicOrigin, trustForwardedHeaders: true });
+    for (const host of ["other.example", "other.example, localhost:4321"]) {
+      const request = await proxied("https://other.example/shop/api/pod", {
+        "x-forwarded-host": host,
+        "x-forwarded-proto": "https",
+      });
+      expect((await configured.handle(request, echoHandler)).status).toBe(401);
+    }
+  });
+
+  test("without a configured origin, one forwarded host is used and several are 401", async () => {
+    const trusting = guardWith({ trustForwardedHeaders: true });
+    const send = async (host: string) =>
+      trusting.handle(
+        await proxied("https://app.example/shop/api/pod", {
+          "x-forwarded-host": host,
+          "x-forwarded-proto": "https",
+        }),
+        echoHandler,
+      );
+    expect((await send("app.example")).status).toBe(200);
+    expect((await send("app.example, proxy.example")).status).toBe(401);
+  });
+});
+
 describe("resolveAuthorizedPod over real pod HTTP (L2)", () => {
   test("pod-rooted WebIDs: the owner-controlled card serves forward claim AND acknowledgment", async () => {
     const account = await pods.provisionAccount();

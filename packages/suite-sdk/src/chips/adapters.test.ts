@@ -58,7 +58,19 @@ it("adapts shell search types and combines contacts, including an absent source"
   const search = vi.fn(async () => ({
     source: "local" as const,
     results: [
-      ...["calendar", "notes", "sheets", "docs", "tasks", "contacts", "drive"].map((app) => ({
+      ...[
+        "calendar",
+        "notes",
+        "sheets",
+        "docs",
+        "tasks",
+        "contacts",
+        "drive",
+        "events",
+        "slides",
+        "forms",
+        "mail",
+      ].map((app) => ({
         id: `https://pod.example/${app}`,
         title: app,
         type: "file",
@@ -74,7 +86,9 @@ it("adapts shell search types and combines contacts, including an absent source"
   }));
   const refs = await createChipSearch({ search })("", signal);
   expect(refs.map((ref) => ref.kind).sort()).toEqual(
-    ["event", "note", "sheet", "doc", "task", "person", "file", "link"].sort(),
+    ["event", "note", "sheet", "doc", "task", "person", "file", "link"]
+      .concat("event", "presentation", "form", "email")
+      .sort(),
   );
   expect(search).toHaveBeenCalledWith("", { signal });
 });
@@ -143,4 +157,38 @@ it("maps chip routes using the caller's encoder and preserves external and unsaf
   }
   expect(chipHref({ ...ref, kind: "link", app: "docs" }, encode)).toContain("/docs/d/");
   expect(chipHref({ ...ref, app: "unknown" }, encode)).toContain("/docs/d/");
+});
+
+it("asks again while the index is being built, and says what was found so far", async () => {
+  vi.useFakeTimers();
+  const file = { id: "https://pod.example/report.pdf", title: "Report.pdf", type: "file" };
+  const search = vi
+    .fn()
+    .mockResolvedValueOnce({ source: "local", indexing: true, results: [] })
+    .mockResolvedValueOnce({ source: "local", indexing: true, results: [] })
+    .mockResolvedValue({ source: "local", results: [file] });
+  const early = vi.fn();
+  const refs = createChipSearch({ search }, async () => [{ ...bob, label: "Bob Report" }])(
+    "report",
+    new AbortController().signal,
+    early,
+  );
+  await vi.advanceTimersByTimeAsync(1000);
+  // A person with the word in their name comes first.
+  expect((await refs).map((ref) => ref.label)).toEqual(["Bob Report", "Report.pdf"]);
+  expect(early).toHaveBeenCalledTimes(2);
+  expect(early.mock.lastCall?.[0]).toEqual([{ ...bob, label: "Bob Report" }]);
+  expect(search).toHaveBeenCalledTimes(3);
+});
+it("stops asking once the query is given up", async () => {
+  vi.useFakeTimers();
+  const search = vi.fn(async () => ({ source: "local" as const, indexing: true, results: [] }));
+  const abort = new AbortController();
+  const refs = createChipSearch({ search })("report", abort.signal);
+  const refused = expect(refs).rejects.toThrow();
+  await vi.advanceTimersByTimeAsync(100);
+  abort.abort();
+  await vi.advanceTimersByTimeAsync(5000);
+  await refused;
+  expect(search).toHaveBeenCalledTimes(1);
 });

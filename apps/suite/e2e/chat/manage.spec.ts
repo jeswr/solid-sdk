@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 import { expect, type Page, test } from "@playwright/test";
-import { createRoom, resetChatDemo } from "./helpers";
+import { createRoom, memberCount, resetChatDemo, toggleDetails } from "./helpers";
 
 // Removing people and deleting attachments from the room's details pane.
 const BOB = "https://bob.example.org/profile/card#me";
@@ -11,7 +11,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 async function openDetails(page: Page) {
-  await page.getByRole("button", { name: "Toggle details pane", exact: true }).click();
+  await toggleDetails(page);
   await expect(
     page.getByRole("heading", { name: "Conversation details", exact: true }),
   ).toBeVisible();
@@ -30,7 +30,7 @@ test("the room's creator removes a person, who is then no longer a member", asyn
   await expect(
     page.getByText("Share the invite link with the people you added.", { exact: true }),
   ).toBeVisible();
-  await expect(page.getByRole("list", { name: "2 members", exact: true })).toBeVisible();
+  await expect(memberCount(page, "2 members")).toBeVisible();
   const details = await openDetails(page);
   // The creator has no Remove for themselves; each Remove is named for its person.
   await expect(details.getByRole("button", { name: /^Remove / })).toHaveCount(1);
@@ -50,7 +50,7 @@ test("the room's creator removes a person, who is then no longer a member", asyn
   // On a phone the details cover the room's header.
   if ((page.viewportSize()?.width ?? 1280) < 1024)
     await page.getByRole("button", { name: "Close details", exact: true }).click();
-  await expect(page.getByRole("list", { name: "1 member", exact: true })).toBeVisible();
+  await expect(memberCount(page, "1 member")).toBeVisible();
 });
 
 test("a person deletes a file they attached from the Files list", async ({ page }) => {

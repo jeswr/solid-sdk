@@ -2,14 +2,17 @@
 import {
   fitLabels,
   followArrows,
+  isPolygonKind,
   isRenderable,
+  polygonOf,
   type Scene,
   type SceneElement,
+  shapeArrow,
   updateElements,
   withLabels,
   writtenIn,
 } from "@jeswr/excalidraw-scene";
-import { INK } from "../lib/palette";
+import { HIGHLIGHTS, INK } from "../lib/palette";
 import { measureRow } from "../lib/text-metrics";
 import { editText } from "./history";
 
@@ -28,6 +31,8 @@ export interface DrawStyle {
   textAlign: "left" | "center" | "right";
   startArrowhead: string | null;
   endArrowhead: string | null;
+  /** How an arrow or line gets from one end to the other. */
+  path: "straight" | "curved" | "elbow";
 }
 export const DEFAULT_DRAW_STYLE: DrawStyle = {
   strokeColor: INK,
@@ -42,28 +47,42 @@ export const DEFAULT_DRAW_STYLE: DrawStyle = {
   textAlign: "left",
   startArrowhead: null,
   endArrowhead: "arrow",
+  path: "straight",
 };
 export type StyleKey = keyof DrawStyle;
-const BOXES = ["rectangle", "ellipse", "diamond"];
+const isBox = (type: string) =>
+  ["rectangle", "ellipse", "diamond"].includes(type) || isPolygonKind(type);
 /** Notes are ordinary filled rectangles, marked in the field Excalidraw keeps for other apps. */
 export const NOTE_DATA = { whiteboard: "note" };
-export const kindOf = (e: SceneElement): string =>
-  e.type === "rectangle" && (e.customData as { whiteboard?: unknown } | null)?.whiteboard === "note"
-    ? "note"
-    : e.type;
+export const kindOf = (e: SceneElement): string => {
+  const mark = (e.customData as { whiteboard?: unknown } | null | undefined)?.whiteboard;
+  if (e.type === "rectangle" && mark === "note") return "note";
+  return e.type === "freedraw" && mark === "highlighter" ? "highlighter" : (polygonOf(e) ?? e.type);
+};
+/** A highlighter stroke is an ordinary pen stroke: wide, even and see-through. */
+export const HIGHLIGHTER_DATA = { whiteboard: "highlighter" };
+/** What the pens draw with, apart from the shapes. Each keeps its own colour and width. */
+export const PEN_STYLES: Record<"freedraw" | "highlighter", Partial<DrawStyle>> = {
+  freedraw: { strokeWidth: 1, strokeColor: INK, opacity: 100 },
+  highlighter: { strokeWidth: 4, strokeColor: HIGHLIGHTS[0].hex, opacity: 50 },
+};
+export const isPen = (type: string): type is keyof typeof PEN_STYLES =>
+  Object.hasOwn(PEN_STYLES, type);
 /** Which choices mean something for a kind of shape. */
 export function stylesFor(type: string): StyleKey[] {
-  if (type === "image") return ["opacity"];
+  if (type === "frame") return [];
+  if (type === "image" || type === "embeddable") return ["opacity"];
   if (type === "text") return ["strokeColor", "fontSize", "textAlign", "opacity"];
-  if (type === "freedraw") return ["strokeColor", "strokeWidth", "opacity"];
+  if (isPen(type)) return ["strokeColor", "strokeWidth", "opacity"];
   if (type === "note") return ["strokeColor", "backgroundColor", "fontSize", "opacity"];
   return [
     "strokeColor",
-    ...(BOXES.includes(type) ? (["backgroundColor", "fillStyle"] as const) : []),
+    ...(isBox(type) ? (["backgroundColor", "fillStyle"] as const) : []),
     "strokeWidth",
     "strokeStyle",
     "roughness",
     ...(type === "rectangle" ? (["rounded"] as const) : []),
+    ...(["line", "arrow"].includes(type) ? (["path"] as const) : []),
     ...(type === "arrow" ? (["startArrowhead", "endArrowhead"] as const) : []),
     "opacity",
   ];
@@ -71,7 +90,11 @@ export function stylesFor(type: string): StyleKey[] {
 /** The element fields for one kind of shape, so a pen stroke never carries a text size. */
 export function elementStyle(style: Partial<DrawStyle>, type: string): Partial<SceneElement> {
   const allowed = new Set<string>(stylesFor(type));
-  const { rounded, ...fields } = Object.fromEntries(
+  const {
+    rounded,
+    path: _,
+    ...fields
+  } = Object.fromEntries(
     Object.entries(style).filter(([key]) => allowed.has(key)),
   ) as Partial<DrawStyle>;
   // A note has no outline: its colour is that of its text.
@@ -98,6 +121,7 @@ export function styleOf(e: SceneElement): DrawStyle {
     ...known,
     roughness: (known.roughness ?? 0) > 0 ? 1 : 0,
     rounded: !!e.roundness,
+    path: e.elbowed === true ? "elbow" : e.roundness && e.points ? "curved" : "straight",
   };
 }
 /** Restyles the chosen shapes, each with the parts that apply to it, and their labels. */
@@ -116,6 +140,17 @@ export function restyle(scene: Scene, ids: readonly string[], style: Partial<Dra
     },
     preview,
   );
+  if (style.path) {
+    const lines = next.elements.filter(
+      (e) => chosen.has(e.id) && stylesFor(kindOf(e)).includes("path"),
+    );
+    next = shapeArrow(
+      next,
+      lines.map((e) => e.id),
+      style.path,
+      preview,
+    );
+  }
   if (style.fontSize !== undefined) {
     for (const e of next.elements)
       if (all.includes(e.id) && e.type === "text" && !e.containerId && isRenderable(e))

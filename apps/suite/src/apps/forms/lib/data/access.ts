@@ -20,7 +20,8 @@ export type Audience =
   | { kind: "people"; webIds: readonly string[] };
 export type FormAccess =
   /** `unopened`: nobody has ever been able to answer it. */
-  | { status: "closed"; unopened?: true }
+  /** `was`: who could answer until it closed just now, to offer them again. */
+  | { status: "closed"; unopened?: true; was?: Audience }
   | { status: "open"; audience: Audience }
   /** Shared some other way, such as from Files. Nothing is changed until the owner says so. */
   | { status: "custom" };

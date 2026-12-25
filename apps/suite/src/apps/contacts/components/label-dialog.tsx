@@ -9,6 +9,7 @@ import {
   Input,
 } from "@jeswr/suite-ui";
 import { useId, useState } from "react";
+import { STARRED_LABEL } from "../state/data";
 
 /** Names a new label, or renames one. Mount it to open it, so each use starts afresh. */
 export function LabelDialog({
@@ -48,7 +49,8 @@ export function LabelDialog({
             event.stopPropagation();
             const next = name.trim();
             if (!next) return;
-            const same = taken.find(
+            // Starred is a label too, which its own view and buttons look after.
+            const same = [...taken, STARRED_LABEL].find(
               (label) => label.toLocaleLowerCase() === next.toLocaleLowerCase(),
             );
             if (same !== undefined) {

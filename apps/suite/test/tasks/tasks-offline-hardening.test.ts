@@ -132,8 +132,11 @@ it("an offline refusal reads as itself, not as a transport failure (sst-3j3j)", 
     refusal.message,
   );
   expect(failureMessage(new ModelError(0, "https://pod.test/x"))).toBe(
-    "Tasks resource request failed (0).",
+    "That wasn't saved: your storage can't be reached. Try again when you're connected.",
   );
+  // Never the request's own words, whatever the storage answered.
+  for (const status of [401, 403, 404, 409, 410, 412, 418, 500, 507])
+    expect(failureMessage(new ModelError(status, "https://pod.test/x"))).not.toContain("request");
   expect(failureMessage("nope")).toBe("Couldn't save your changes");
 });
 

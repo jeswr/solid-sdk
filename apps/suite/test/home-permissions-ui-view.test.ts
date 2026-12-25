@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import type { AgentRow, PermissionLine } from "../src/apps/home/lib/permissions";
 import {
   accessLeft,
-  accessRequestsEnabled,
   accountLine,
   agentHref,
   agentId,
@@ -27,6 +26,7 @@ import {
   uncheckedNotice,
   visibleRows,
 } from "../src/apps/home/lib/permissions/view";
+import { accessRequestsEnabled } from "../src/shell/share/requests-on";
 
 const root = "https://pod.test/";
 const resource = {
@@ -421,7 +421,7 @@ describe("permission copy and navigation", () => {
     expect(visibleRows([bob], "people", "work", root)).toHaveLength(1);
     expect(placesText(shared("Launch plan").lines, root)).toBe("Launch plan");
   });
-  it("hides the Requests tab unless the explicit capability is true", () => {
+  it("shows the Requests tab unless the capability is switched off", () => {
     for (const json of [
       undefined,
       "",
@@ -429,10 +429,10 @@ describe("permission copy and navigation", () => {
       "null",
       "{}",
       '{"accessRequests":"true"}',
-      '{"accessRequests":false}',
+      '{"accessRequests":true}',
     ])
-      expect(accessRequestsEnabled(json)).toBe(false);
-    expect(accessRequestsEnabled('{"accessRequests":true}')).toBe(true);
+      expect(accessRequestsEnabled(json)).toBe(true);
+    expect(accessRequestsEnabled('{"accessRequests":false}')).toBe(false);
   });
 });
 

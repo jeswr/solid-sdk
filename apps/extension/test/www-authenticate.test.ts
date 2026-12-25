@@ -100,3 +100,9 @@ it('skips orphan parameters and punctuation and unescapes quoted parameters', ()
   );
   expect(challenges).toEqual([{ scheme: 'DPoP', params: new Map([['realm', 'a"b']]) }]);
 });
+
+it('does not read a bare word that is no auth scheme as a challenge', () => {
+  expect(parseWwwAuthenticate('123, DPoP realm="pod"')).toEqual([
+    { scheme: 'DPoP', params: new Map([['realm', 'pod']]) },
+  ]);
+});

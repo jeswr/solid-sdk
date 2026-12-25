@@ -23,13 +23,21 @@ export function hasStoredValue(
 }
 /**
  * Whether a message shows in a folder: mail in Trash or Spam shows only there, whatever else it is
- * filed under, so its labels and Sent are still in place when it is put back.
+ * filed under, so its labels and Sent are still in place when it is put back. Inbox and Archive
+ * may still list a message that says it is kept elsewhere, when a move stopped half way; the
+ * message is right.
  */
 function shownIn(folder: string): (message: Message) => boolean {
   const container = folder.slice(0, folder.lastIndexOf("/") + 1);
-  const away = ["trash", "spam"].map((key) => `${container}system%3A${key}.ttl#it`);
+  const place = (key: string) => `${container}system%3A${key}.ttl#it`;
+  const away = ["trash", "spam"].map(place);
   if (away.includes(folder)) return () => true;
-  return (message) => !away.some((iri) => message.folderIris.has(iri));
+  const elsewhere = ["inbox", "archive"].map(place).filter((iri) => iri !== folder);
+  return (message) =>
+    !away.some((iri) => message.folderIris.has(iri)) &&
+    (elsewhere.length > 1 ||
+      message.folderIris.has(folder) ||
+      !elsewhere.some((iri) => message.folderIris.has(iri)));
 }
 /** Counts describe the loaded snapshot; dangling membership is counted but not assumed unread. */
 export function folderCounts(mailbox: MailboxDataset) {

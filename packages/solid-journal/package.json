@@ -1,6 +1,7 @@
 {
   "name": "@jeswr/solid-journal",
   "version": "0.1.0",
+  "securityCritical": false,
   "description": "Generated private journal entries, pod persistence and journal statistics.",
   "type": "module",
   "license": "MIT",

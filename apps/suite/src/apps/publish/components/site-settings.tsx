@@ -73,7 +73,7 @@ export function SiteDialog({
           <DialogTitle>{site ? "Site settings" : "Create a site"}</DialogTitle>
           <DialogDescription>
             {site
-              ? site.data.publicUrl
+              ? site.data.publicUrl && !snapshot.closed.includes(site.url)
                 ? "Your public site changes as soon as you save."
                 : "Nothing is public until you publish a page."
               : "Pick a name and a look. You can change both later, and nothing is public yet."}

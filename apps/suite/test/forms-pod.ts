@@ -4,6 +4,7 @@ import { readAcp, readWac, writeAcp, writeWac } from "@jeswr/pod-access";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import type { PodSession } from "../src/lib/session/pod-session";
 
+const ACP = "http://www.w3.org/ns/solid/acp#";
 export const HOST = "https://pod.example/";
 export const ALICE = `${HOST}alice/profile/card#me`;
 export const BOB = "https://bob.example/profile/card#me";
@@ -125,6 +126,7 @@ export function overAcp(transport: typeof fetch): typeof fetch {
     headers.delete("wac-allow");
     const link = headers.get("link");
     if (link) headers.set("link", link.replace(/\.acl>/g, ".acr>"));
+    if (document) headers.append("link", `<${ACP}AccessControlResource>; rel="type"`);
     let body: BodyInit | null = [204, 205, 304].includes(response.status) ? null : response.body;
     if (document && response.ok && (init?.method ?? "GET") === "GET") {
       const rules = await parseRdf(await response.text(), "text/turtle", { baseIRI: wacAt(url) });

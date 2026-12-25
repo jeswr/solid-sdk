@@ -5,7 +5,7 @@ import { expect, it, vi } from "vitest";
 import { RsvpPanel } from "../../src/apps/events/components/rsvp-panel";
 import { act, deferred, h, mount } from "../drive-ui-dom";
 
-const notices = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+const notices = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn() }));
 vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<typeof import("@jeswr/suite-ui")>()),
   toast: notices,
@@ -95,6 +95,74 @@ it("sends the note and extra guests, and fills them in again on the next visit",
   const again = await mount(h(RsvpPanel, { event, fetch, onReply }));
   expect(again.host.textContent).toContain("You replied: Going");
   expect(again.host.querySelector("textarea")?.value).toBe("No nuts");
+});
+
+const sent = (input: RequestInfo | URL) =>
+  new Response(null, {
+    status: 201,
+    headers: { location: new URL("one.ttl", String(input)).href },
+  });
+const named = () =>
+  localStorage.setItem(
+    `events:reply:anonymous:${event.url}`,
+    JSON.stringify({ guestKey: "k", displayName: "Tavi" }),
+  );
+it("says who will see the answer above the button that sends it", async () => {
+  localStorage.clear();
+  const shown = async (patch: Partial<Invitation>, props = {}) => {
+    const view = await mount(
+      h(RsvpPanel, { event: { ...event, ...patch }, fetch: vi.fn(), onReply: vi.fn(), ...props }),
+    );
+    const text = view.host.querySelector("form")?.textContent ?? "";
+    await view.unmount();
+    return text;
+  };
+  const listed = "Anyone with the link can see your name and answer";
+  expect(await shown({})).toMatch(/Only the host can see your reply\.Send reply$/);
+  expect(await shown({ guestListVisible: true })).toMatch(new RegExp(`${listed}.*Send reply$`));
+  expect(await shown({}, { own: true })).not.toContain("can see");
+  expect(await shown({ guestListVisible: true }, { own: true })).toContain(listed);
+});
+it.each([
+  ["the guest list is shown now", { guestListVisible: true }],
+  ["the time moved", { startDate: new Date("2027-02-01T19:00:00Z") }],
+  ["the place changed", { location: "The long barn" }],
+  ["it was called off", { eventStatus: EVENT_STATUS.cancelled }],
+  ["it isn't out any more", { publication: "draft" }],
+] satisfies [string, Partial<Invitation>][])("doesn't send an answer when %s", async (_, patch) => {
+  localStorage.clear();
+  named();
+  notices.warning.mockClear();
+  const fetch = vi.fn(async (input: RequestInfo | URL) => sent(input));
+  const onReply = vi.fn();
+  const again = vi.fn(async () => ({ ...event, ...patch }));
+  const view = await mount(h(RsvpPanel, { event, fetch, onReply, again }));
+  await act(() => submit(view.host.querySelector("form") as HTMLFormElement));
+  await vi.waitFor(() => expect(notices.warning).toHaveBeenCalled());
+  expect(fetch).not.toHaveBeenCalled();
+  expect(onReply).not.toHaveBeenCalled();
+  expect(view.host.textContent).toContain("Will you be there?");
+});
+it("sends the answer when nothing that matters changed, or less is shown than before", async () => {
+  for (const [before, now] of [
+    [event, { ...event, name: "Dinner", etag: '"two"' }],
+    [{ ...event, guestListVisible: true }, event],
+  ] as const) {
+    localStorage.clear();
+    named();
+    const onReply = vi.fn();
+    const view = await mount(
+      h(RsvpPanel, {
+        event: before,
+        fetch: vi.fn(async (input: RequestInfo | URL) => sent(input)),
+        onReply,
+        again: async () => now,
+      }),
+    );
+    await act(() => submit(view.host.querySelector("form") as HTMLFormElement));
+    await vi.waitFor(() => expect(onReply).toHaveBeenCalled());
+    await view.unmount();
+  }
 });
 
 it("limits additional guests to twenty in the RSVP form", async () => {

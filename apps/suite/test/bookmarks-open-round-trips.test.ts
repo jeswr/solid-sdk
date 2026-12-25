@@ -14,7 +14,9 @@ async function open(session: PodSession) {
     current = useBookmarkSnapshot();
     return null;
   }
-  const view = await mount(h(BookmarksProvider, { session, children: h(Consumer) }));
+  const view = await mount(
+    h(BookmarksProvider, { session, fallback: () => null, children: h(Consumer) }),
+  );
   await until(() => current?.status === "ready");
   return { view, snapshot: () => current as ReturnType<typeof useBookmarkSnapshot> };
 }

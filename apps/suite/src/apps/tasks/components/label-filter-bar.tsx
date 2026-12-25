@@ -2,8 +2,7 @@
 "use client";
 import Link from "next/link";
 import { useRoutePathname } from "@/lib/route-params";
-import { unionLabels } from "../lib/model/tracker";
-import { labelColour } from "../lib/views/label-colours";
+import { labelColour, projectLabels } from "../lib/views/label-colours";
 import { useTasks } from "../state/tasks-context";
 import { LabelDot } from "./label-chip";
 
@@ -11,10 +10,8 @@ import { LabelDot } from "./label-chip";
 export function LabelFilterBar({ projectUrl }: { projectUrl?: string | undefined }) {
   const tasks = useTasks();
   const path = useRoutePathname();
-  const labels = unionLabels(
-    tasks.projects
-      .filter((project) => !projectUrl || project.url === projectUrl)
-      .map((project) => project.tracker),
+  const labels = projectLabels(
+    tasks.projects.filter((project) => !projectUrl || project.url === projectUrl),
   );
   if (!labels.size) return null;
   return (

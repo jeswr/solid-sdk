@@ -97,3 +97,28 @@ export function assessLoginProbe(outcome: LoginProbeOutcome): LoginAssessment {
   }
   return { ok: false, reason: "error", message: `Login probe failed: ${status}` };
 }
+
+/**
+ * Where to probe next when the storage root answered without asking for a login.
+ *
+ * Many servers, the Community Solid Server included, let anyone read a storage root, so
+ * that probe never starts the login. The root's access-control document is readable only
+ * by whoever controls the storage, and the server names it in a `Link: <…>; rel="acl"`
+ * header. Returns its address, or null when the server names none or names one on
+ * another origin (a login must never be steered to a server the storage is not on).
+ */
+export function privateProbeUrl(link: string | null, storageRoot: string): string | null {
+  for (const match of (link ?? "").matchAll(/<([^>]*)>([^<]*)/g)) {
+    const rel = /;\s*rel\s*=\s*(?:"([^"]*)"|([^\s";,]+))/i.exec(match[2] ?? "");
+    const relations = (rel?.[1] ?? rel?.[2] ?? "").toLowerCase().split(/\s+/);
+    if (!relations.includes("acl")) continue;
+    let target: URL;
+    try {
+      target = new URL(match[1] ?? "", storageRoot);
+    } catch {
+      continue;
+    }
+    if (target.origin === new URL(storageRoot).origin) return target.toString();
+  }
+  return null;
+}

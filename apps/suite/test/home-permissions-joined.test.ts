@@ -516,6 +516,33 @@ describe("an account nobody has used yet", () => {
   });
 });
 
+describe("an album and its photos", () => {
+  const Album = `${ROOT}photos/albums/trip.ttl`;
+  const Photo = `${ROOT}photos/items/a.ttl`;
+  const kept = (nodes: WalkedAccess[], photosOf?: () => string[]) =>
+    aggregateHoldings(nodes, {
+      webId: OWNER,
+      storage: ROOT,
+      classify: () => undefined,
+      ...(photosOf ? { photosOf } : {}),
+    }).rows.find((row) => row.id === BOB) as AgentRow;
+
+  it("stay apart when the album couldn't be read, or gives access in another way", () => {
+    const app = [
+      [
+        { kind: "agent" as const, webId: BOB },
+        { kind: "origin" as const, origin: "https://app.test" },
+      ],
+    ];
+    const both = [place(Album, read), place(Photo, read)];
+    expect(urls(kept(both, () => [Photo]))).toEqual([[Album, Photo]]);
+    expect(kept(both).lines.map(({ item }) => item?.kind)).toEqual(["album", "photo"]);
+    const other = kept([place(Album, read), place(Photo, read, { who: app })], () => [Photo]);
+    expect(urls(other)).toEqual([[Album], [Photo]]);
+    expect(other.lines[1]?.item).toBeUndefined();
+  });
+});
+
 it("takes a shared document away whole, comments included, and Undo gives it back", async () => {
   const pod = createDemoPod({
     root: DEMO_ROOT,

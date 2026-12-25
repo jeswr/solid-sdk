@@ -7,8 +7,14 @@ import {
   numeric,
   type SvgChartModel,
   seriesColour,
+  suggestTitle,
 } from "../src/apps/sheets/lib/charts/model";
-import { chartSource, chartValues, parseChartRange } from "../src/apps/sheets/lib/charts/range";
+import {
+  chartSource,
+  chartValues,
+  parseChartRange,
+  specValues,
+} from "../src/apps/sheets/lib/charts/range";
 import {
   type ChartSpec,
   chartSpecSchema,
@@ -116,6 +122,31 @@ describe("chart A1 sources", () => {
     expect(readCharts(deleted, true)).toEqual({ charts: [{ ...spec, range: null }], issues: [] });
     expect(readCharts({ ...deleted, sheets: {} }, true).charts).toEqual([]);
   });
+});
+
+// A column of dates used to be drawn as amounts of 46,034.
+it("reads dates as their text, except along a scatter chart", () => {
+  const cell = (v: unknown, pattern?: string) => ({ v, ...(pattern && { s: { n: { pattern } } }) });
+  const book = {
+    styles: { day: { n: { pattern: "dd/mm/yyyy" } } },
+    sheets: {
+      data: {
+        name: "Data",
+        rowCount: 9,
+        columnCount: 9,
+        cellData: {
+          0: { 0: { v: 46_034, s: "day" }, 1: cell(46_034, "mmm yyyy"), 2: cell(5, "0.0") },
+          1: { 0: cell(0.5, "hh:mm"), 1: cell(1e20, "d/m"), 2: cell("x", "d/m") },
+        },
+      },
+    },
+  } as unknown as Snapshot;
+  const all = { ...spec, range: "A1:C2" };
+  expect(specValues(book, all)).toEqual([
+    ["12 Jan 2026", "Jan 2026", 5],
+    [0.5, 1e20, "x"],
+  ]);
+  expect(specValues(book, { ...all, type: "scatter" })[0]?.[0]).toBe(46_034);
 });
 
 describe("headers and numeric data", () => {
@@ -269,14 +300,22 @@ describe("pure SVG models", () => {
     const rows = Array.from({ length: 40 }, (_, i) => [`Accommodation ${i}`, i * 12_345]);
     const texts = (type: "column" | "bar") =>
       chartModel({ ...spec, type }, rows).labels.map(({ text }) => text);
-    expect(texts("column")).toHaveLength(2 + 6);
-    expect(texts("column")).toContain("481k");
+    const named = (type: "column" | "bar") => texts(type).filter((text) => /^A/.test(text));
+    expect(named("column")).toHaveLength(6);
+    expect(texts("column").slice(0, 4)).toEqual(["0", "200k", "400k", "600k"]);
     expect(texts("column")).toContain("Accom…");
-    expect(texts("bar")).toHaveLength(2 + 8);
+    expect(named("bar")).toHaveLength(8);
     expect(texts("bar")).toContain("Accommodatio…");
     const numbers = (value: number) => chartModel({ ...spec, type: "line" }, [["a", value]]);
-    expect(numbers(1234.567).labels[0]?.text).toBe("1235");
-    expect(numbers(1.234e20).labels[0]?.text).toBe("1.23E20");
+    const axis = (value: number) =>
+      numbers(value)
+        .labels.map(({ text }) => text)
+        .filter((text) => text !== "a");
+    expect(axis(1234.567)).toEqual(["0", "500", "1000", "1500"]);
+    expect(axis(0.3)).toEqual(["0", "0.1", "0.2", "0.3"]);
+    expect(axis(-7)).toEqual(["-8", "-6", "-4", "-2", "0"]);
+    expect(axis(1.234e20)).toEqual(["0", "5E19", "1E20", "1.5E20"]);
+    expect(axis(0)).toEqual(["0", "1"]);
   });
 
   it("draws columns and bars across zero and retains independent series", () => {
@@ -290,7 +329,89 @@ describe("pure SVG models", () => {
     expect(bars.marks.every((m) => m.kind === "rect" && m.width >= 0 && m.height > 0)).toBe(true);
     expect(bars.labels.map((l) => l.text)).toContain("Jan");
     expect(columns.legend.map((l) => l.name)).toEqual(["Sales", "Costs"]);
+    const smallest = chartModel(spec, [
+      ["", "Sales"],
+      ["Jan", Number.MIN_VALUE],
+    ]);
+    expect(smallest.marks).toHaveLength(1);
+    expect(smallest.grid.every(({ y1 }) => Number.isFinite(y1))).toBe(true);
   });
+  it("stacks columns and bars, up and down from zero", () => {
+    const rows = [
+      ["Month", "A", "B", "C"],
+      ["Jan", 10, 20, -5],
+      ["Feb", null, 5, -5],
+    ];
+    const rects = (type: "column" | "bar") => {
+      const model = chartModel({ ...spec, type, stacked: true }, rows);
+      expectFiniteGeometry(model);
+      return model.marks.filter((mark) => mark.kind === "rect");
+    };
+    const [a, b, c] = rects("column").filter(({ says }) => says?.startsWith("Jan"));
+    if (!a || !b || !c) throw new Error("missing parts");
+    expect([b.x, b.width]).toEqual([a.x, a.width]);
+    expect(b.y + b.height).toBeCloseTo(a.y);
+    expect(b.height).toBeCloseTo(2 * a.height);
+    expect(c.y).toBeCloseTo(a.y + a.height);
+    const [left, right] = rects("bar").filter(({ says }) => says?.startsWith("Jan"));
+    expect(right?.x).toBeCloseTo((left?.x ?? 0) + (left?.width ?? 0));
+    // Lines are never stacked.
+    expect(chartModel({ ...spec, type: "line", stacked: true }, rows).marks).toEqual(
+      chartModel({ ...spec, type: "line" }, rows).marks,
+    );
+  });
+
+  it("has a line for each number on an axis, and says what every part shows", () => {
+    const columns = chartModel(spec, values);
+    expect(columns.grid.map(({ y1 }) => y1)).toEqual(
+      columns.labels.filter(({ text }) => /\d/.test(text)).map(({ y }) => y - 5),
+    );
+    expect(columns.marks.map(({ says }) => says)).toContain("Feb, Sales: 20");
+    const bars = chartModel({ ...spec, type: "bar" }, values);
+    expect(bars.grid.every(({ x1, x2 }) => x1 === x2)).toBe(true);
+    const pie = chartModel({ ...spec, type: "pie" }, [
+      ["Rent", 1234.5],
+      ["Food", 1234.5],
+    ]);
+    expect(pie.marks[0]?.says).toBe("Rent: 1,234.5 (50%)");
+    expect(chartModel({ ...spec, type: "pie" }, [["All", 1]]).marks[0]?.says).toBe("All: 1 (100%)");
+    const dots = chartModel({ ...spec, type: "scatter" }, [
+      ["X", "Y"],
+      [1, 10],
+      [2, 20],
+    ]);
+    expect(dots.marks[1]?.says).toBe("Y: 2, 20");
+  });
+
+  it("names a chart after its headings", () => {
+    const named = (rows: unknown[][]) => suggestTitle({ ...spec, title: "" }, rows);
+    expect(named(values)).toBe("Sales and Costs by Month");
+    expect(
+      named([
+        ["", "Sales"],
+        ["Jan", 1],
+      ]),
+    ).toBe("Sales");
+    expect(
+      named([
+        ["M", "A", "B", "C"],
+        ["Jan", 1, 2, 3],
+      ]),
+    ).toBe("A, B and C by M");
+    expect(
+      named([
+        ["M", "A", "B", "C", "D"],
+        ["Jan", 1, 2, 3, 4],
+      ]),
+    ).toBe("");
+    expect(
+      named([
+        [1, 2],
+        [3, 4],
+      ]),
+    ).toBe("");
+  });
+
   it("breaks lines at missing values and keeps isolated points visible", () => {
     const model = chartModel({ ...spec, type: "line" }, [[1], [null], [2], [3]]);
     expect(model.marks.filter((m) => m.kind === "circle")).toHaveLength(3);

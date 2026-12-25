@@ -335,6 +335,7 @@ async function expectValidSignature(vc: VerifiableCredential) {
       now: base.now,
       resolveKey: base.registry.resolveKey,
       isControlledBy: base.registry.isControlledBy,
+      allowUncheckedStatus: true, // the signature is what is asked about here
     }),
   ).toMatchObject({ verified: true });
 }

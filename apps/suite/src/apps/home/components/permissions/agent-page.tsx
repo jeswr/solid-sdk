@@ -20,6 +20,7 @@ import {
   PermissionViewToggle,
   usePermissionPreferences,
 } from "./permissions-page";
+import { ProfileRepair } from "./profile-repair";
 
 export function ClientCard({ metadata }: { metadata: ClientMetadata }) {
   // What was resolved, and for which logo address: a document that later names another logo
@@ -116,6 +117,7 @@ export function PermissionAgentPage({ agentRef }: { agentRef: string }) {
       <Link className="hm-permission-back" href="/permissions">
         All permissions
       </Link>
+      <ProfileRepair session={session} check={binding.busy} />
       {binding.status === "loading" ? (
         <>
           <AppHeading>Permissions</AppHeading>

@@ -1017,3 +1017,81 @@ it('skips a private index if its credential-origin lookup fails', async () => {
     `${pod}/contacts/`,
   ]);
 });
+
+/** A body whose stream already failed: cancelling it rejects with the stream's own error. */
+function failedBody() {
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.error(new Error('connection reset'));
+    },
+  });
+}
+
+describe('bodies that cannot be cancelled', () => {
+  // Vitest fails the run on an unhandled rejection, so these also prove each one is contained.
+  it('follows a redirect whose own body has failed', async () => {
+    const next = `${pod}/moved`;
+    const h = harness({ [next]: 'moved text' });
+    h.read.allowDocument(next, false);
+    h.send.mockResolvedValueOnce(
+      new Response(failedBody(), { status: 302, headers: { location: '/moved' } }),
+    );
+    expect(await h.read.fetch(webId, false)).toMatchObject({ ok: true, text: 'moved text' });
+  });
+
+  it('reports an error response whose body has failed as a failed read', async () => {
+    const h = harness();
+    h.send.mockResolvedValue(new Response(failedBody(), { status: 500 }));
+    expect(await h.read.fetch(webId, false)).toEqual({ url: webId, ok: false, text: '' });
+  });
+
+  it('stops on cancellation while the next hop is pending after a failed redirect body', async () => {
+    const controller = new AbortController();
+    const h = harness({}, controller.signal);
+    h.read.allowDocument(`${pod}/moved`, false);
+    h.send
+      .mockResolvedValueOnce(
+        new Response(failedBody(), { status: 302, headers: { location: '/moved' } }),
+      )
+      .mockImplementation(() => new Promise(() => {}));
+    const pending = h.read.fetch(webId, false);
+    await vi.waitFor(() => expect(h.send).toHaveBeenCalledTimes(2));
+    controller.abort();
+    expect(await pending).toMatchObject({ ok: false, text: '' });
+  });
+
+  it('stops on cancellation while reading a body that refuses to cancel', async () => {
+    const controller = new AbortController();
+    const h = harness({}, controller.signal);
+    const cancel = vi.fn(() => Promise.reject(new Error('cancel refused')));
+    const pull = vi.fn(() => new Promise<void>(() => {}));
+    h.send.mockResolvedValue(
+      new Response(new ReadableStream({ pull, cancel }, { highWaterMark: 0 })),
+    );
+    const pending = h.read.fetch(webId, false);
+    await vi.waitFor(() => expect(pull).toHaveBeenCalled());
+    controller.abort();
+    expect(await pending).toMatchObject({ ok: false, text: '' });
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it('discards a failed body delivered after cancellation', async () => {
+    const controller = new AbortController();
+    const h = harness({}, controller.signal);
+    let release!: (response: Response) => void;
+    h.send.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+    );
+    const pending = h.read.fetch(webId, false);
+    controller.abort();
+    expect(await pending).toMatchObject({ ok: false, text: '' });
+    const late = new Response(failedBody());
+    const cancel = vi.spyOn(late.body!, 'cancel');
+    release(late);
+    await vi.waitFor(() => expect(cancel).toHaveBeenCalledOnce());
+    await expect(cancel.mock.results[0].value).rejects.toThrow('connection reset');
+  });
+});

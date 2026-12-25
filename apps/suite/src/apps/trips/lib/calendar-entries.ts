@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import { bookingName, isAllDay, type Reservation, type Trip } from "@jeswr/solid-trips";
 import type { CalendarEntry } from "@/apps/calendar/components/add-to-calendar";
+import { readWords } from "./packing";
 import { instant } from "./when";
 
 export const placeOf = (item: Reservation) =>
@@ -15,6 +16,7 @@ export function bookingEntry(item: Reservation): CalendarEntry | undefined {
     item.number,
     item.provider,
     item.reservationNumber && `Confirmation ${item.reservationNumber}`,
+    item.notes,
   ].filter(Boolean);
   return {
     source: item.id,
@@ -34,7 +36,7 @@ export function tripEntries(trip: Trip, bookings: readonly Reservation[]): Calen
       start: trip.startDate,
       end: trip.endDate,
       location: trip.destination,
-      description: trip.notes,
+      description: readWords(trip).text.trim() || undefined,
     },
     ...bookings.map(bookingEntry).filter((entry): entry is CalendarEntry => !!entry),
   ];

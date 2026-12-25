@@ -27,11 +27,10 @@ import { PhotoGallery } from "@jeswr/pod-photos/ui";
 // chrome components above.) Plain Vite/CSR React has no SSR step, so the client-only
 // custom elements need no mount-gating here.
 import { Loading } from "@jeswr/solid-elements/react";
-import { verifiedStorages } from "./auth/pod-auth";
 import { type PhotosRoot, resolvePhotosRoot } from "./photos-root";
 
 export function App() {
-  const { session, fetch, logout } = useSession();
+  const { session, fetch, logout, verifiedStorages } = useSession();
   // Resolve the photos container under the derived pod root once a session exists. A
   // logout/identity change resets it to null so a stale discovery can't render; the
   // fallback is the conventional container, never stranding the gallery on an error.
@@ -44,10 +43,10 @@ export function App() {
         podRoot: s.podRoot,
         fetchImpl: fetch,
         publicFetch,
-        credentialRoots: await verifiedStorages(s.webId),
+        credentialRoots: verifiedStorages,
       }),
     (s) => ({ rootUrl: `${s.podRoot}photos/`, isFallback: true, reason: "unreadable" }),
-    [fetch],
+    [fetch, verifiedStorages],
   );
 
   return (

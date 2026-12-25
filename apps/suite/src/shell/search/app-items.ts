@@ -41,7 +41,8 @@ export function withAppItems(base: SearchSource, opened: readonly AppItems[]): S
       if (only) return only.source.search(query, options);
       const [rest, ...found] = await Promise.all([
         base.search(query, options),
-        ...asked.map(({ source }) => source.search(query, options)),
+        // Already the ones asked for. Drive lists documents that belong to other apps.
+        ...asked.map(({ source }) => source.search(query, { signal: options.signal })),
       ]);
       const from = (extra: boolean) =>
         found.flatMap(({ results }, position) =>

@@ -1,8 +1,10 @@
 // AUTHORED-BY Claude Opus 5.6
 import type { Invitation } from "@jeswr/solid-events";
 import { decodeRef, encodeRef } from "@/lib/refs";
-import { period } from "./format";
-import type { EventFilter } from "./forms";
+import { period, zone } from "./format";
+import { defaultTimes, type EventFilter } from "./forms";
+import { planChange, planOf } from "./invitations";
+import type { KeptForm } from "./kept-form";
 
 export type EventsView = EventFilter | "invited";
 export const VIEWS: readonly { view: EventsView; label: string; heading: string }[] = [
@@ -44,6 +46,48 @@ export function readPlace(query: Pick<URLSearchParams, "get">): Place {
   };
 }
 
+/** What a link to a new event can fill in. Times are ISO dates. */
+export interface NewEventDetails {
+  name?: string | undefined;
+  start?: string | undefined;
+  end?: string | undefined;
+  place?: string | undefined;
+  description?: string | undefined;
+}
+/** The longest that the form takes of each. */
+const LONGEST = { name: 200, place: 500, description: 20_000 };
+/**
+ * The details of a new event that a link such as /events?new=1&name=…&start=… asks for. They only
+ * fill in the form: nothing is saved, and nobody is invited, until the person says so.
+ */
+export function readNewEvent(
+  query: Pick<URLSearchParams, "get">,
+): KeptForm["template"] | undefined {
+  if (!query.get("new")) return undefined;
+  const text = (key: keyof typeof LONGEST) =>
+    query.get(key)?.trim().slice(0, LONGEST[key]) || undefined;
+  const date = (key: "start" | "end") => {
+    const text = query.get(key) ?? "";
+    // A day by itself is that day here, not in Greenwich.
+    const value = new Date(/^\d{4}-\d\d-\d\d$/.test(text) ? `${text}T00:00` : text);
+    return Number.isNaN(+value) ? undefined : value;
+  };
+  const usual = defaultTimes(new Date());
+  const startDate = date("start");
+  const end = date("end");
+  return {
+    name: text("name"),
+    location: text("place"),
+    description: text("description"),
+    startDate: startDate ?? usual.start,
+    endDate: startDate ? (end && end > startDate ? end : undefined) : usual.end,
+  };
+}
+
+/** A street address on a map. */
+export const mapHref = (place: string): string =>
+  `https://www.openstreetmap.org/search?${new URLSearchParams({ query: place })}`;
+
 /** The page a guest opens, signed in or not. */
 export function guestPage(url: string, origin: string): string {
   const page = new URL("/events/view", origin);
@@ -71,7 +115,7 @@ export function invitationEmail(
   const place = [event.location, event.address].filter(Boolean).join(", ");
   return addressed(to, `Invitation: ${event.name}`, [
     `You're invited to ${event.name}.`,
-    `When: ${period(event)}`,
+    `When: ${period(event)} (${zone(event.startDate)})`,
     place && `Where: ${place}`,
     event.visibility === "link"
       ? `See the details and reply here, no account needed:\n${link}`
@@ -82,8 +126,28 @@ export function invitationEmail(
 export function cancellationEmail(event: Invitation, to: readonly string[] = []): string {
   return addressed(to, `Cancelled: ${event.name}`, [
     `${event.name} is cancelled.`,
-    `It was planned for: ${period(event)}`,
+    `It was planned for: ${period(event)} (${zone(event.startDate)})`,
   ]);
+}
+/** The same, to say what is different now from the event as it was. */
+export function changeEmail(
+  before: Invitation,
+  event: Invitation,
+  link: string,
+  to: readonly string[] = [],
+): string {
+  const change = planChange(planOf(before), event);
+  const now = planOf(event).where;
+  return addressed(to, `Changed: ${event.name}`, [
+    `The plan for ${event.name} has changed.`,
+    `When: ${period(event)} (${zone(event.startDate)})${change?.when ? ` (it was ${period(before)})` : ""}`,
+    now && `Where: ${now}`,
+    `See the details, and change your reply if you need to:\n${link}`,
+  ]);
+}
+/** An empty note to the guests, with the link at the end. */
+export function noteEmail(event: Invitation, link: string, to: readonly string[] = []): string {
+  return addressed(to, event.name, ["\n", `The event page:\n${link}`]);
 }
 /** A file name for an event's calendar file, on any system. */
 export function calendarFileName(name: string): string {

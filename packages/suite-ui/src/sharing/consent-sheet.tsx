@@ -3,6 +3,7 @@
 
 import { Dialog } from "radix-ui";
 import { useId, useRef } from "react";
+import { useBackLayerRoot } from "../lib/back-layer.js";
 import { DurationChips, type DurationChipsProps } from "./duration-chips.js";
 import { Button, CheckField, ConfirmAction } from "./primitives.js";
 import { hasSharingContent, type SharingState, SharingStatus } from "./state.js";
@@ -72,6 +73,7 @@ export function ConsentSheet({
 }: ConsentSheetProps) {
   const id = useId();
   const returnFocus = useRef<HTMLElement | null>(null);
+  const layer = useBackLayerRoot({ open, onOpenChange }, true);
   const [selectedCount, total] = [
     dataTypes.filter((item) => selected.includes(item.id)).length,
     dataTypes.length,
@@ -85,7 +87,7 @@ export function ConsentSheet({
   const invalidDate =
     duration.value === "custom" && !/^\d{4}-\d{2}-\d{2}$/.test(duration.customDate ?? "");
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+    <Dialog.Root {...layer}>
       <Dialog.Portal>
         <Dialog.Overlay className="su-overlay" />
         <Dialog.Content

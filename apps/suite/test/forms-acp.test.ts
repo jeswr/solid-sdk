@@ -13,7 +13,15 @@ import { ALICE, BOB, createWacPod, overAcp } from "./forms-pod";
 vi.mock("../src/lib/private-container", () => ({
   ownerOnlyContainers: () => ({ require: async () => {} }),
 }));
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+/** Folder rules changed elsewhere are seen two seconds later (see `createWacView`). */
+const later = () => {
+  const now = Date.now() + 2_000;
+  vi.spyOn(Date, "now").mockReturnValue(now);
+};
 
 const anyone: Audience = { kind: "anyone" };
 const TTL = { "content-type": "text/turtle" };
@@ -116,6 +124,7 @@ it("says so when the folder forms are kept in is what is shared", async () => {
         acl:mode acl:Read.`,
   });
   expect(shared.ok).toBe(true);
+  later();
   await expect(access.close(shape)).rejects.toMatchObject({ problem: "folder-shared" });
 });
 
@@ -126,6 +135,7 @@ it("takes a form for open when its answers folder can't be looked for either", a
   });
   await access.open(shape, anyone);
   Object.assign(server, { above: 404, asked: false });
+  later();
   // The server stops answering once it has shown that everyone can read the pod.
   gone = () => server.asked;
   await expect(access.read(shape)).rejects.toMatchObject({ problem: "unknown" });

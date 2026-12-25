@@ -58,5 +58,7 @@ limits (`DELIMITED_IMPORT_LIMITS` in `import.ts`).
 
 `import.ts` is what the app's CSV/TSV import calls: `readDelimited` (strict parse with a
 tolerant fallback and user-facing `CsvLimitError`/`CsvSyntaxError`), `tableCells` (typed
-engine cells), `fileDelimiter` and `importTitle`. `archive.ts` zips one CSV per sheet with
-safe, unique file names. See the app README for the behaviour.
+engine cells), `readDelimitedText` (UTF-8, UTF-16 or Windows-1252 text of a file), `fileDelimiter`
+and `importTitle`. It has rules of its own, looser than `inferColumnTypes`; see the app README.
+`numberCells` applies those for numbers to a column split off another. `archive.ts` zips one CSV per sheet with
+safe, unique file names.

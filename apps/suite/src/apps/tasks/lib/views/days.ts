@@ -1,5 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-import { readerLocale } from "../format/locale";
+import { formatLocal, readerLocale } from "../format/locale";
 import { requireDate } from "../model/rdf";
 
 export type WeekStart = "monday" | "sunday" | "locale";
@@ -47,7 +47,7 @@ export function startOfWeek(date: Date, weekStart: WeekStart): Date {
 
 /** "Sat 7 Nov", or "7 Nov 2027" with its year, in the reader's own order. */
 export function shortDayLabel(date: Date, includeYear = false): string {
-  return date.toLocaleDateString(readerLocale(), {
+  return formatLocal(date, readerLocale(), {
     day: "numeric",
     month: "short",
     ...(includeYear ? { year: "numeric" } : { weekday: "short" }),

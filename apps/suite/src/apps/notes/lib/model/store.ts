@@ -3,13 +3,16 @@
 // AUTHORED-BY Claude Opus 5.5
 import { parseRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { normalizePodBase, refuseRedirects } from "@jeswr/guarded-fetch";
+import { containedResources } from "@jeswr/ldp-container";
 import { documentSubject, type Revision } from "@jeswr/solid-docs/document";
 import { isDirectChild, toSlug } from "@jeswr/solid-docs/layout";
 import { DOCUMENT_CLASS, NS, PREFIXES } from "@jeswr/solid-docs/vocab";
 import { wacAllowOf } from "@jeswr/storage-client";
 import { NamedNodeAs, NamedNodeFrom, SetFrom } from "@rdfjs/wrapper";
-import { AclResource, Container, ContainerDataset } from "@solid/object";
+import { AclResource, Container } from "@solid/object";
 import { DataFactory, Store } from "n3";
+import { listedSize } from "../../../../lib/listed-size";
+import { mapConcurrent } from "../../../../lib/parallel";
 import { wacView } from "../../../../lib/wac-view";
 import { wacOnlyFetch } from "../../../../shell/share/verified-wac-adapter";
 import { uploadPodImage } from "../../../docs/lib/editor/image-upload";
@@ -29,9 +32,12 @@ import { verifyPrivateIndexAccess } from "../../../docs/lib/model/type-index-acc
 import { readSharing } from "../../../drive/lib/sharing";
 import { NoteImageCleanup } from "../image-cleanup";
 import { notesMediaContainer } from "../images";
-import { markUnreachable } from "../offline/snapshot";
+import { mergeNotes } from "../merge";
+import type { NoteCopies, NoteCopy } from "../offline/copies";
+import { isNetworkFailure, markUnreachable } from "../offline/snapshot";
 import { deleteLabel, mergeLabels } from "../organise/labels";
 import { createBrowserFiredStore, type FiredReminderStore } from "../reminders/fired-store";
+import type { NoteRepeat } from "../reminders/repeat";
 import { reminderKey } from "../reminders/scheduler";
 import { type NoteAction, reduceNoteState } from "../state";
 import {
@@ -66,6 +72,14 @@ export interface NoteChanges {
   body?: string;
   labels?: readonly string[];
   reminder?: string | null;
+  /** How often the reminder comes round; with a new reminder, absent means once. */
+  repeat?: NoteRepeat | null;
+}
+/** What a note brought from another app already was there. */
+export interface NoteOrigin {
+  created?: string | undefined;
+  updated?: string | undefined;
+  archived?: boolean;
 }
 export interface NoteFailure {
   url: string;
@@ -77,9 +91,29 @@ export interface NotesStoreOptions {
   webId: string;
   now?: () => Date;
   fired?: FiredReminderStore;
+  /** Notes read before, kept on this device; without them every note is read on opening. */
+  copies?: NoteCopies;
   /** Told after this store saved version `from` of a note as version `to` (null: unknown). */
   saved?: (url: string, from: string, to: string | null) => void;
+  /**
+   * Told when the pod has `after` where this store knew `before`: after a save from here, which
+   * sent the text `sent`, or when a list finds a note changed.
+   */
+  changed?: (before: Note, after: StoredNote, sent?: string) => void;
+  /** Told after a note was deleted for good. */
+  deleted?: (url: string) => void;
 }
+
+/** Reads under way at once while a folder is opened. */
+const LIST_READS = 8;
+/**
+ * A folder's times can be as coarse as a second and come from another clock, so a note changed
+ * this recently is read again: the listing can't yet tell its next change from this one.
+ */
+const SETTLED_MS = 60_000;
+
+/** How often a save starts again when the note changes elsewhere while it is being merged. */
+const MERGE_ATTEMPTS = 3;
 
 /** Where a move leaves a note; throws for a move that doesn't fit where it is. */
 function stateAfter(note: StoredNote, action: NoteAction) {
@@ -91,6 +125,18 @@ function stateAfter(note: StoredNote, action: NoteAction) {
   );
 }
 
+/**
+ * Whether a note may be behind this error. A file that isn't a note, or was deleted since its
+ * folder was listed, is none; a refusal or a server in trouble says nothing about what is there.
+ */
+function mayBeThere(error: unknown): boolean {
+  const { status = 0 } = error as { status?: number };
+  // 501: Community Solid Server has the file, and can't turn its kind into a note's.
+  return [401, 403, 429].includes(status) || (status >= 500 && status !== 501);
+}
+/** How long a server that answered with an error is left alone before it is asked once more. */
+const SECOND_TRY_MS = 500;
+
 /** Account-scoped I/O; every caller and listing URL is checked before it is used. */
 export class NotesStore {
   readonly containers: Readonly<Record<NoteLocation, string>>;
@@ -101,14 +147,29 @@ export class NotesStore {
   private readonly webId: string;
   private initialization?: Promise<void>;
   private generation = 0;
+  /** What was last sent for a note without an answer: it may have been saved all the same. */
+  private readonly unanswered = new Map<string, Pick<Note, "title" | "body">>();
   private readonly fired: FiredReminderStore | undefined;
   private readonly onSaved: NotesStoreOptions["saved"];
+  private readonly onDeleted: NotesStoreOptions["deleted"];
+  private readonly onChanged: NotesStoreOptions["changed"];
+  private readonly copies: NoteCopies | undefined;
+  private known?: Promise<Map<string, NoteCopy>>;
+  /** Each note as this page last read or saved it. */
+  private readonly seen = new Map<string, StoredNote>();
+  /** Notes that the newest list of a folder left out, because they couldn't be read. */
+  private readonly unread = new Set<string>();
+  /** The list of each folder that was started last: an earlier one is never shown. */
+  private readonly newest = new Map<NoteLocation, object>();
 
   constructor(options: NotesStoreOptions) {
     this.podRoot = normalizePodBase(options.podRoot);
     this.webId = options.webId;
     this.fired = options.fired;
     this.onSaved = options.saved;
+    this.onDeleted = options.deleted;
+    this.onChanged = options.changed;
+    this.copies = options.copies;
     this.fetchImpl = refuseRedirects(markUnreachable(options.fetch));
     this.now = options.now ?? (() => new Date());
     const active = new URL("notes/", this.podRoot).href;
@@ -137,7 +198,28 @@ export class NotesStore {
     throw new OutOfScopeError(url, this.containers[location ?? "active"]);
   }
 
+  /** How many notes the lists read last left out, because they couldn't be read. */
+  get incomplete(): number {
+    return this.unread.size;
+  }
+
+  /**
+   * Whichever part of Notes reads a note tells of what others changed in it: the open note is
+   * looked at every few seconds, and the lists may never see the version in between.
+   */
   async read(url: string): Promise<StoredNote | undefined> {
+    const note = await this.readNote(url);
+    if (!note) return note;
+    const before = this.seen.get(url);
+    // An answer that was overtaken by a later read or save says nothing new.
+    if (before && (before.localGeneration as number) > (note.localGeneration as number))
+      return note;
+    this.seen.set(url, note);
+    if (before) this.onChanged?.(before, note);
+    return note;
+  }
+
+  private async readNote(url: string): Promise<StoredNote | undefined> {
     const location = this.scope(url);
     const localGeneration = ++this.generation;
     let readOnly: boolean | undefined;
@@ -154,32 +236,97 @@ export class NotesStore {
     );
   }
 
-  async list(location: NoteLocation): Promise<StoredNote[]> {
-    let listing: ContainerDataset;
-    try {
-      const { dataset } = await readRdf(this.containers[location], this.fetchImpl);
-      listing = new ContainerDataset(dataset, DataFactory);
-    } catch (error) {
-      if (error instanceof RdfFetchError && error.status === 404) return [];
-      throw error;
-    }
-    const children = [...(listing.container?.contains ?? [])].filter(
-      (resource) => isDirectChild(resource.id, this.containers[location]) && !resource.isContainer,
+  private async loadCopies(): Promise<Map<string, NoteCopy>> {
+    const kept = (await this.copies?.load()) ?? [];
+    return new Map(
+      kept.map(({ url, stamp, note }) => [
+        url,
+        { url, stamp, note: { ...note, localGeneration: ++this.generation } },
+      ]),
     );
-    const notes: StoredNote[] = [];
-    for (let index = 0; index < children.length; index += 4) {
-      const batch = await Promise.all(
-        children.slice(index, index + 4).map(async (child) => {
-          try {
-            return await this.read(child.id);
-          } catch {
-            return undefined;
-          }
-        }),
-      );
-      for (const note of batch) if (note) notes.push(note);
+  }
+
+  /** The notes of a folder. A note it lists as it was when last read is not read again. */
+  list(location: NoteLocation): Promise<StoredNote[]> {
+    const turn = {};
+    this.newest.set(location, turn);
+    return this.readFolder(location, (missed) => {
+      if (this.newest.get(location) !== turn) return;
+      for (const url of this.unread)
+        if (isDirectChild(url, this.containers[location])) this.unread.delete(url);
+      for (const url of missed) this.unread.add(url);
+    });
+  }
+
+  /** `tell` hears what was left out, for a list that is shown. */
+  private async readFolder(
+    location: NoteLocation,
+    tell?: (missed: readonly string[]) => void,
+  ): Promise<StoredNote[]> {
+    this.known ??= this.loadCopies();
+    const known = await this.known;
+    const container = this.containers[location];
+    let listing: ReturnType<typeof containedResources>;
+    try {
+      const { dataset } = await readRdf(container, this.fetchImpl);
+      listing = containedResources(dataset, container);
+    } catch (error) {
+      if (!(error instanceof RdfFetchError && error.status === 404)) throw error;
+      tell?.([]);
+      return [];
     }
-    return notes;
+    const children = listing.filter(
+      (resource) => isDirectChild(resource.id, container) && !resource.isContainer,
+    );
+    const settled = Date.now() - SETTLED_MS;
+    const fresh: NoteCopy[] = [];
+    const missed: string[] = [];
+    const read = await mapConcurrent(
+      children,
+      async (child) => {
+        const url = child.id;
+        const modified = child.modified?.getTime() ?? Number.NaN;
+        // Without a time in the listing, nothing says whether the note changed.
+        const stamp =
+          modified < settled ? JSON.stringify([modified, listedSize(child) ?? null]) : "";
+        const copy = known.get(url);
+        // Also when it is not read now: the open note is, and is compared with this.
+        if (copy && !this.seen.has(url)) this.seen.set(url, copy.note);
+        if (stamp && copy?.stamp === stamp) return copy.note;
+        try {
+          const note = await this.read(url).catch(async (error) => {
+            if (!mayBeThere(error)) throw error;
+            await new Promise((resolve) => setTimeout(resolve, SECOND_TRY_MS));
+            return this.read(url);
+          });
+          // Access can change without the note's own time changing.
+          if (note && stamp && !note.readOnly) {
+            const entry = { url, stamp, note };
+            known.set(url, entry);
+            fresh.push(entry);
+          }
+          return note;
+        } catch (error) {
+          // A lost connection says nothing about the note: leaving it out would show a list
+          // without it, or no notes at all. The caller shows this device's copy instead.
+          if (isNetworkFailure(error)) throw error;
+          if (mayBeThere(error)) missed.push(url);
+          return undefined;
+        }
+      },
+      LIST_READS,
+    );
+    const listed = new Set(children.map((child) => child.id));
+    const gone = [...known.keys()].filter(
+      (url) => isDirectChild(url, container) && !listed.has(url),
+    );
+    for (const url of gone) {
+      known.delete(url);
+      this.seen.delete(url);
+    }
+    tell?.(missed);
+    this.copies?.save(fresh, gone);
+    return read.filter((note) => note !== undefined);
   }
 
   private async register(): Promise<void> {
@@ -236,6 +383,29 @@ export class NotesStore {
     return this.initialization;
   }
 
+  /**
+   * A note just written. Some servers (Community Solid Server) name no version in their answer,
+   * and without one the note could not be changed again: it is read back, and its version taken
+   * only while the pod still has these same words.
+   */
+  private async stored(note: Note, etag: string | null): Promise<StoredNote> {
+    const localGeneration = ++this.generation;
+    if (etag !== null) {
+      const saved = { ...note, etag, localGeneration };
+      this.seen.set(note.url, saved);
+      return saved;
+    }
+    const same = ({ title, body, modified, labels, reminder, repeat }: Note) =>
+      JSON.stringify([title, body, modified, [...labels].sort(), reminder, repeat]);
+    // The note is saved whatever this finds: without a version, its next save merges.
+    const latest = await this.read(note.url).catch(() => undefined);
+    return {
+      ...note,
+      etag: latest && same(latest) === same(note) ? latest.etag : null,
+      localGeneration,
+    };
+  }
+
   private async allocate(
     container: string,
     filename: string,
@@ -254,11 +424,7 @@ export class NotesStore {
           fetchImpl: this.fetchImpl,
           prefixes: PREFIXES,
         });
-        return {
-          ...(parseNote(url, dataset, location) as Note),
-          etag,
-          localGeneration: ++this.generation,
-        };
+        return await this.stored(parseNote(url, dataset, location) as Note, etag);
       } catch (error) {
         if (error instanceof ResourceWriteError && error.status === 412) continue;
         throw error;
@@ -266,10 +432,17 @@ export class NotesStore {
     }
   }
 
-  async create(input: NoteChanges = {}): Promise<StoredNote> {
+  async create(input: NoteChanges = {}, origin: NoteOrigin = {}): Promise<StoredNote> {
     await this.ensureContainers();
-    return this.allocate(this.containers.active, `${toSlug(input.title) || "note"}.ttl`, (url) =>
-      buildNote(url, { ...input, title: input.title ?? "", creator: this.webId, now: this.now() }),
+    const container = this.containers[origin.archived ? "archived" : "active"];
+    return this.allocate(container, `${toSlug(input.title) || "note"}.ttl`, (url) =>
+      buildNote(url, {
+        ...input,
+        title: input.title ?? "",
+        creator: this.webId,
+        created: origin.created,
+        now: origin.updated === undefined ? this.now() : new Date(origin.updated),
+      }),
     );
   }
 
@@ -299,11 +472,7 @@ export class NotesStore {
           fetchImpl: this.fetchImpl,
           prefixes: PREFIXES,
         });
-        return {
-          ...(parseNote(url, dataset, "active") as Note),
-          etag,
-          localGeneration: ++this.generation,
-        };
+        return await this.stored(parseNote(url, dataset, "active") as Note, etag);
       } catch (error) {
         if (!(error instanceof ResourceWriteError && error.status === 412)) throw error;
       }
@@ -338,12 +507,74 @@ export class NotesStore {
     })().catch(() => {});
   }
 
+  /**
+   * Save changes made to `note`. When the note was changed elsewhere since, both sets of changes
+   * are kept where they touch different paragraphs, items, ticks or labels (see `../merge`); the
+   * answer then differs from what was sent. Otherwise it is a `NoteConflictError`.
+   */
   async save(note: Note, input: NoteChanges, etag: string | null): Promise<StoredNote> {
-    const saved = await this.write(note, input, etag);
+    let from = etag;
+    let saved: StoredNote;
+    try {
+      // Never `null` to the pod: with no known version, look at what is there first.
+      if (etag === null) throw new NoteConflictError(note.url);
+      saved = await this.write(note, input, etag);
+    } catch (error) {
+      // A restored version replaces the whole note, so there is nothing to merge.
+      if (!(error instanceof NoteConflictError) || input.preserveCurrent) throw error;
+      ({ saved, from } = await this.saveMerged(note, input, error));
+    }
     this.recordOverdueIdentity(note, saved);
     // A save always sends the version it replaces (writeRdf refuses one without).
-    this.onSaved?.(note.url, etag as string, saved.etag);
+    this.onSaved?.(note.url, from as string, saved.etag);
+    this.seen.set(saved.url, saved);
+    this.onChanged?.(note, saved, input.body);
     return saved;
+  }
+
+  private async saveMerged(
+    note: Note,
+    input: NoteChanges,
+    conflict: NoteConflictError,
+  ): Promise<{ saved: StoredNote; from: string | null }> {
+    let sent = this.unanswered.get(note.url);
+    for (let attempt = 1; ; attempt++) {
+      const latest = await this.read(note.url).catch((error) => {
+        // Moved or deleted since: the person decides, as for any other change they can't share.
+        if (error instanceof RdfFetchError && error.status === 404) throw conflict;
+        throw error;
+      });
+      if (!latest) throw conflict;
+      // Two people set different reminders: neither can stand for the other.
+      if (
+        input.reminder !== undefined &&
+        (latest.reminder !== note.reminder || latest.repeat !== note.repeat) &&
+        (latest.reminder !== (input.reminder ?? undefined) ||
+          latest.repeat !== (input.repeat ?? undefined))
+      )
+        throw conflict;
+      // An earlier save of these same words, whose answer was lost, is not someone else's change.
+      const base = sent?.title === latest.title && sent.body === latest.body ? latest : note;
+      const merged = mergeNotes(
+        base,
+        {
+          title: input.title ?? note.title,
+          body: input.body ?? note.body,
+          labels: input.labels ?? note.labels,
+        },
+        latest,
+      );
+      if (!merged) throw conflict;
+      try {
+        return {
+          saved: await this.write(latest, { ...input, ...merged }, latest.etag),
+          from: latest.etag,
+        };
+      } catch (error) {
+        if (!(error instanceof NoteConflictError) || attempt === MERGE_ATTEMPTS) throw error;
+        sent = undefined;
+      }
+    }
   }
 
   /** The scheduler identifies through the same guarded write, then claims delivery. */
@@ -361,25 +592,25 @@ export class NotesStore {
     this.scope(note.url, note.location);
     const dataset = buildNote(note.url, {
       ...this.input(note),
+      ...(input.reminder === undefined ? {} : { repeat: undefined }),
       ...input,
       beforeRestore: input.preserveCurrent ? { title: note.title, body: note.body } : undefined,
     });
+    const sent = { title: input.title ?? note.title, body: input.body ?? note.body };
     try {
       const written = await writeRdf(note.url, dataset, {
         etag,
         fetchImpl: this.fetchImpl,
         prefixes: PREFIXES,
       });
-      return {
-        ...(parseNote(note.url, dataset, note.location) as Note),
-        etag: written.etag,
-        localGeneration: ++this.generation,
-      };
+      this.unanswered.delete(note.url);
+      return await this.stored(parseNote(note.url, dataset, note.location) as Note, written.etag);
     } catch (error) {
       if (error instanceof ResourceWriteError && error.status === 412)
         throw new NoteConflictError(note.url, { cause: error });
       if (error instanceof ResourceWriteError && error.status === 403)
         throw new NotePermissionError(note.url, ++this.generation, error);
+      this.unanswered.set(note.url, sent);
       throw error;
     }
   }
@@ -515,6 +746,7 @@ export class NotesStore {
     this.validator(url, etag);
     await this.assertUnshared(url);
     await this.remove(url, etag);
+    this.onDeleted?.(url);
   }
 
   /** Remove only a verified owner-only own ACL before returning to private inheritance. */
@@ -587,7 +819,7 @@ export class NotesStore {
     const cutoff = this.now().getTime() - olderThanDays * 86_400_000;
     const deleted: string[] = [];
     const failed: NoteFailure[] = [];
-    for (const note of await this.list("trashed")) {
+    for (const note of await this.readFolder("trashed")) {
       if (note.trashedAt === undefined || !(Date.parse(note.trashedAt) < cutoff)) continue;
       try {
         await this.deleteForever(note.url, note.etag);
@@ -602,7 +834,7 @@ export class NotesStore {
   private async labels(
     change: (notes: readonly StoredNote[]) => StoredNote[],
   ): Promise<NoteFailure[]> {
-    const notes = [...(await this.list("active")), ...(await this.list("archived"))];
+    const notes = [...(await this.readFolder("active")), ...(await this.readFolder("archived"))];
     const changed = change(notes);
     const failed: NoteFailure[] = [];
     for (const [index, note] of changed.entries()) {

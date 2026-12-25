@@ -24,7 +24,8 @@ const TYPED_APPS = new Set(["calendar", "contacts", "docs", "drive", "music", "n
 function appItem(iri: string, storageUrl: string): Partial<SearchResult> | undefined {
   const page = appItemPage(iri, storageUrl);
   if (!page) return undefined;
-  if (page.app === "sheets" || page.app === "slides") return { ...page, type: "document" };
+  if (page.app === "sheets" || page.app === "slides" || page.app === "forms")
+    return { ...page, type: "document" };
   return page.app === "photos" && page.href.startsWith("/photos/p/")
     ? { ...page, type: "file" }
     : page;

@@ -5,7 +5,6 @@ import { isNativeApp } from "@jeswr/suite-native";
 import { Button, EmptyState, LoadingSkeleton } from "@jeswr/suite-ui";
 import { ArrowUpRight, MapPin } from "lucide-react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
 import { useMemo, useState } from "react";
 import { AppHeading } from "@/shell/app-frame";
 import { collectionPhotos, countItems, dateRange } from "../lib/data/collections";
@@ -13,6 +12,7 @@ import type { LibraryPhoto } from "../lib/data/library";
 import type { PhotoPlace } from "../lib/geo/places";
 import { usePhotos } from "../state/photos-context";
 import { usePlaceNames } from "../state/places";
+import { usePageAddress } from "./address";
 import { PhotoCollection } from "./collections";
 import { LibraryState } from "./library-state";
 import { PhotoImage } from "./photo-image";
@@ -21,7 +21,7 @@ import { placeHref } from "./place-href";
 export function PlacesScreen() {
   const { photos, albums, favourites, session } = usePhotos();
   const { status, places } = usePlaceNames(session, photos);
-  const key = useSearchParams().get("place");
+  const key = usePageAddress().search.get("place");
   const groups = useMemo(() => {
     const found = new Map<string, { place: PhotoPlace; photos: LibraryPhoto[] }>();
     for (const photo of photos) {

@@ -10,7 +10,14 @@ import { validateImportFile } from "../lib/convert/import-file";
 import { importTransaction } from "../lib/convert/import-transaction";
 import { importMarkdown } from "../lib/convert/markdown";
 import { importHtml, importPlainText } from "../lib/convert/schema";
+import type { SkippedItem } from "../lib/convert/skipped";
 import { wordCount } from "../lib/editor/logic";
+import {
+  embeddedPageSetup,
+  embedPageSetup,
+  type PageSetup,
+  writePageSetup,
+} from "../lib/editor/page-setup";
 import { createDocsStore, docContainerUrls, type StoredDocument } from "../lib/model";
 import {
   DocumentReplacedError,
@@ -53,7 +60,14 @@ export async function convertImport(
   session: PodSession,
   uploadImage: (data: ArrayBuffer, type: string) => Promise<string>,
   progress: (value: ImportProgress) => void,
-) {
+): Promise<{
+  json: JSONContent;
+  html: string;
+  skipped: SkippedItem[];
+  title: string;
+  /** How the file prints its pages, when it says. */
+  page?: PageSetup | undefined;
+}> {
   validateImportFile(file);
   const extensions = baseExtensions(session.fetch);
   if (/\.docx$/i.test(file.name)) {
@@ -65,11 +79,16 @@ export async function convertImport(
       ...mapped,
       html: generateHTML(mapped.json, extensions),
       title: file.name.replace(/\.docx$/i, "").slice(0, 200),
+      page: "page" in result ? result.page : undefined,
     };
   }
   const source = await file.text();
   const result = /\.html?$/i.test(file.name)
-    ? { ...importHtml(source), title: file.name.replace(/\.[^.]+$/, "").slice(0, 200) }
+    ? {
+        ...importHtml(source),
+        page: embeddedPageSetup(source.split("</body>")[0] as string),
+        title: file.name.replace(/\.[^.]+$/, "").slice(0, 200),
+      }
     : /\.txt$/i.test(file.name)
       ? { ...importPlainText(source), title: file.name.replace(/\.[^.]+$/, "").slice(0, 200) }
       : importMarkdown(source, file.name);
@@ -120,8 +139,9 @@ export async function importDocument(
       );
       result.html = generateHTML(result.json, baseExtensions(session.fetch));
     }
+    const page = result.page ?? {};
     const snapshot = {
-      body: result.html,
+      body: embedPageSetup(result.html, page),
       format: "text/html",
       wordCount: wordCount(result.json).words,
     };
@@ -137,6 +157,7 @@ export async function importDocument(
       "prosemirror",
     );
     doc.getMap("document").set("instanceId", stored.data.instanceId);
+    writePageSetup(doc, page);
     mirror = incarnationMirror(stored, stored.data.updateLog as string, session.webId);
     const local = new IndexeddbPersistence(mirror, doc);
     const expected = stored;

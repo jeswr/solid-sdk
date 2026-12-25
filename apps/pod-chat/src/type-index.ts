@@ -23,7 +23,7 @@ import {
   TermWrapper,
 } from "@rdfjs/wrapper";
 import { DataFactory, Store } from "n3";
-import { PodChatError, ResourceWriteError } from "./errors.js";
+import { PodChatError, ResourceWriteError, TypeIndexNotPrivateError } from "./errors.js";
 import { readRdf, writeRdf } from "./rdf-io.js";
 import { NS, RDF_TYPE } from "./vocab.js";
 
@@ -191,15 +191,29 @@ async function createIndexDocument(indexUrl: string, fetchImpl?: typeof fetch): 
  * unlinked index document is left behind. Idempotent: existing registrations
  * are left untouched.
  *
+ * An "unlisted" index is not access-controlled by being unlisted. So before it is linked from the
+ * profile or given registrations, `verifyOwnerOnly` must show it to be the owner's alone; a
+ * refusal or a failure to tell rejects with {@link TypeIndexNotPrivateError} and records nothing.
+ *
  * @param fetchImpl - pod-auth's `auth.fetch` for authenticated pod access; defaults to public global fetch.
  */
 export async function ensureTypeRegistrations(opts: {
   webId: string;
   podRoot: string;
   registrations: DesiredRegistration[];
+  /** Resolves true only when the URL's effective access is shown to be the owner's alone. */
+  verifyOwnerOnly: (url: string) => Promise<boolean>;
   fetchImpl?: typeof fetch;
 }): Promise<EnsureRegistrationsResult> {
-  const { webId, podRoot, registrations, fetchImpl } = opts;
+  const { webId, podRoot, registrations, fetchImpl, verifyOwnerOnly } = opts;
+  const assertPrivate = async (url: string) => {
+    let cause: unknown;
+    const shown = await verifyOwnerOnly(url).catch((error: unknown) => {
+      cause = error;
+      return false;
+    });
+    if (shown !== true) throw new TypeIndexNotPrivateError(url, { cause });
+  };
 
   const { dataset: profileDs, etag: profileEtag } = await readRdf(webId, fetchImpl);
   const links = typeIndexLinks(webId, profileDs);
@@ -235,6 +249,7 @@ export async function ensureTypeRegistrations(opts: {
     }
     indexUrl = new URL("settings/privateTypeIndex.ttl", podRoot).toString();
     await createIndexDocument(indexUrl, fetchImpl);
+    await assertPrivate(indexUrl);
     const anchor = new ProfileTypeIndexAnchor(webId, profileDs, DataFactory);
     anchor.privateIndex = indexUrl;
     await writeRdf(documentUrl(webId), profileDs, { etag: profileEtag, fetchImpl });
@@ -262,6 +277,7 @@ export async function ensureTypeRegistrations(opts: {
   }
 
   if (added > 0) {
+    if (!bootstrapped) await assertPrivate(indexUrl);
     await writeRdf(indexUrl, dataset, { etag: indexEtag, fetchImpl, prefixes: INDEX_PREFIXES });
   }
   return { indexUrl, added, bootstrapped };

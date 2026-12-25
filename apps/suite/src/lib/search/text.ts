@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 
 export type SearchIndexErrorCode =
   | "invalid-input"
@@ -55,6 +56,12 @@ function fold(value: string): string {
 }
 
 /**
+ * Text with a character beyond ASCII, with its ASCII neighbours: one may join a grapheme on either
+ * side. Between these stretches every character is a grapheme of its own.
+ */
+const BEYOND_ASCII = /\p{ASCII}?\P{ASCII}+(?:\p{ASCII}\P{ASCII}+)*\p{ASCII}?/gu;
+
+/**
  * Words only; punctuation and emoji are separators. No stemming or query syntax.
  * Segment after folding so equivalent normalized text has identical word boundaries.
  * Each folded UTF-16 unit maps to its entire source grapheme, including removed marks
@@ -66,14 +73,29 @@ export function tokenize(text: string): SearchToken[] {
   let normalized = "";
   const starts: number[] = [];
   const ends: number[] = [];
-  for (const part of segmenter("grapheme").segment(text)) {
-    const folded = fold(part.segment);
-    normalized += folded;
-    for (let offset = 0; offset < folded.length; offset++) {
-      starts.push(part.index);
-      ends.push(part.index + part.segment.length);
+  let done = 0;
+  // Most text is plain ASCII, where looking for graphemes takes far longer than the rest.
+  const plain = (end: number) => {
+    normalized += text.slice(done, end).toLowerCase();
+    for (; done < end; done++) {
+      starts.push(done);
+      ends.push(done + 1);
     }
+  };
+  const graphemes = segmenter("grapheme");
+  for (const { 0: stretch, index } of text.matchAll(BEYOND_ASCII)) {
+    plain(index);
+    for (const part of graphemes.segment(stretch)) {
+      const folded = fold(part.segment);
+      normalized += folded;
+      for (let offset = 0; offset < folded.length; offset++) {
+        starts.push(index + part.index);
+        ends.push(index + part.index + part.segment.length);
+      }
+    }
+    done = index + stretch.length;
   }
+  plain(text.length);
   for (const part of segmenter("word").segment(normalized)) {
     if (part.isWordLike) {
       tokens.push({
@@ -84,6 +106,26 @@ export function tokenize(text: string): SearchToken[] {
     }
   }
   return tokens;
+}
+
+/** Characters taken at once, so that a very long text never holds the page up. */
+const PIECE = 50_000;
+
+/** The words of a long text a piece at a time, cut between words; the same as `tokenize` gives. */
+export function* tokenizePieces(text: string): Generator<SearchToken[]> {
+  let start = 0;
+  do {
+    const gap = /\s(?=[\p{L}\p{N}])/gu;
+    gap.lastIndex = start + PIECE;
+    const end = gap.exec(text)?.index ?? text.length;
+    const tokens = tokenize(text.slice(start, end));
+    for (const token of tokens) {
+      token.start += start;
+      token.end += start;
+    }
+    yield tokens;
+    start = end;
+  } while (start < text.length);
 }
 
 export function queryTerms(query: string): string[] {

@@ -148,17 +148,22 @@ it("toggles all of my matching Likes while counting each person once and preserv
   const reactions = async (reader = client) =>
     (await reader.messages(room.url)).messages[0]?.reactions;
   expect(await reactions()).toEqual([
-    { emoji: "❤️", count: 1, reactedByMe: true },
-    { emoji: "👍", count: 2, reactedByMe: true },
+    { emoji: "❤️", count: 1, reactedByMe: true, people: [ME] },
+    { emoji: "👍", count: 2, reactedByMe: true, people: [ME, BOB] },
   ]);
   expect(await reactions(bob)).toEqual([
-    { emoji: "❤️", count: 1, reactedByMe: false },
-    { emoji: "👍", count: 2, reactedByMe: true },
+    { emoji: "❤️", count: 1, reactedByMe: false, people: [ME] },
+    { emoji: "👍", count: 2, reactedByMe: true, people: [BOB, ME] },
+  ]);
+  // Somebody blocked is neither counted nor named.
+  bob.setBlocked(new Set([ME]));
+  expect(await reactions(bob)).toEqual([
+    { emoji: "👍", count: 1, reactedByMe: true, people: [BOB] },
   ]);
   await client.react(room.url, message.id, "👍");
   expect(await reactions()).toEqual([
-    { emoji: "❤️", count: 1, reactedByMe: true },
-    { emoji: "👍", count: 1, reactedByMe: false },
+    { emoji: "❤️", count: 1, reactedByMe: true, people: [ME] },
+    { emoji: "👍", count: 1, reactedByMe: false, people: [BOB] },
   ]);
   const document = await loadChat(pod.fetch, room.url, message.id.split("#")[0] as string);
   expect(
@@ -170,7 +175,7 @@ it("toggles all of my matching Likes while counting each person once and preserv
   await client.react(room.url, message.id, "❤️");
   expect(await reactions()).toEqual([]);
   await client.react(room.url, message.id, "👍");
-  expect(await reactions()).toEqual([{ emoji: "👍", count: 1, reactedByMe: true }]);
+  expect(await reactions()).toEqual([{ emoji: "👍", count: 1, reactedByMe: true, people: [ME] }]);
 });
 it("never lets forged triples in one day replace another day's reactions", async () => {
   const room = await client.createRoom({ name: "Two days", members: [] });
@@ -194,7 +199,7 @@ it("never lets forged triples in one day replace another day's reactions", async
   const copies = messages.filter((message) => message.id === second.id);
   expect(copies.length).toBeGreaterThan(0);
   for (const copy of copies)
-    expect(copy.reactions).toEqual([{ emoji: "👍", count: 1, reactedByMe: true }]);
+    expect(copy.reactions).toEqual([{ emoji: "👍", count: 1, reactedByMe: true, people: [ME] }]);
 });
 it("refuses reactions on missing, tombstoned and foreign-deleted messages, and propagates read failures", async () => {
   const room = await client.createRoom({ name: "Deleted reactions", members: [] });
@@ -291,7 +296,7 @@ it("resolves slug collisions, folds to ASCII, caps the slug and propagates nonco
 });
 it("counts the live newest page, excludes tombstones, and advances read markers monotonically", async () => {
   const room = await client.createRoom({ name: "Unread", members: [BOB] });
-  await client.send(room.url, "My own message");
+  await client.send(room.url, "My own message", { at: new Date(NOW.getTime() - 1) });
   expect(await client.unreadCounts([room])).toEqual({ [room.url]: 0 });
   const other = new ChatClient(pod.fetch, ROOT, BOB);
   const first = await other.send(room.url, "one");
@@ -336,6 +341,33 @@ it("reads a SolidOS LongChat day via interop and supports authorless, timeless a
   expect(page.messages.some((m) => m.content === "Meet at noon")).toBe(true);
   expect(page.messages.find((m) => m.id.endsWith("#deleted"))?.content).toBe("Message deleted");
   expect(await client.unreadCounts([{ url: room }])).toEqual({ [room]: 2 });
+});
+// One message dated years ahead used to be taken as read up to then: nothing after it was new.
+it("takes no message to be from later than now, whatever its writer's clock says", async () => {
+  const room = `${ROOT}clocks/`;
+  const day = `${room}2026/11/01.ttl`;
+  await pod.fetch(`${room}index.ttl#it`, {
+    method: "PUT",
+    headers: { "content-type": "text/turtle" },
+    body: "@prefix meeting: <http://www.w3.org/ns/pim/meeting#>. <#it> a meeting:LongChat.",
+  });
+  const note = (id: string, at: string) =>
+    `<#${id}> a sioc:Note; sioc:content "${id}"; dct:created "${at}"^^<http://www.w3.org/2001/XMLSchema#dateTime>; foaf:maker <${BOB}>.`;
+  await pod.fetch(day, {
+    method: "PUT",
+    headers: { "content-type": "text/turtle" },
+    body: `@prefix sioc: <http://rdfs.org/sioc/ns#>. @prefix dct: <http://purl.org/dc/terms/>. @prefix foaf: <http://xmlns.com/foaf/0.1/>. @prefix meeting: <http://www.w3.org/ns/pim/meeting#>. <> a meeting:LongChat; meeting:message <#early>, <#ahead>. ${note("early", "2026-11-01T10:00:00Z")} ${note("ahead", "9999-01-01T00:00:00Z")}`,
+  });
+  await client.join(room);
+  const { messages } = await client.messages(room);
+  expect(messages.map(({ content, published }) => [content, published])).toEqual([
+    ["early", "2026-11-01T10:00:00.000Z"],
+    ["ahead", NOW.toISOString()],
+  ]);
+  // And that stays its time: read again later, it would otherwise be new again.
+  vi.setSystemTime(NOW.getTime() + 1_000);
+  const [, again] = (await client.messages(room)).messages;
+  expect(again?.published).toBe(NOW.toISOString());
 });
 it("encodes share links and caches parsed profile names, including vcard and the plain fallback", async () => {
   const room = await client.createRoom({ name: "Links", members: [] });

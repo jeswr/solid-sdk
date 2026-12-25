@@ -2,9 +2,11 @@
 import { type ChipRef, chipText } from "@jeswr/suite-sdk/chips/core";
 import {
   createRoom,
+  memberContainer,
   react,
   roomContainer,
   saveJoinedRoom,
+  saveSeen,
   sendMessage,
 } from "@/apps/chat/lib/model";
 import { daysAgo, type StoryContext } from "./context";
@@ -24,11 +26,22 @@ interface StoryMessage {
 export async function seedChat(story: StoryContext): Promise<void> {
   const { dates, now, session } = story;
   const { bob, carol, dana, maya, sam, alex } = PEOPLE;
-  const rooms: { slug: string; name: string; people: Person[]; messages: StoryMessage[] }[] = [
+  const rooms: {
+    slug: string;
+    name: string;
+    people: Person[];
+    messages: StoryMessage[];
+    /** Who read up to which message (its position), and how many days ago. */
+    seen: readonly (readonly [Person, number, number])[];
+  }[] = [
     {
       slug: "harbour-map",
       name: "Harbour Map",
       people: [bob, sam],
+      seen: [
+        [bob, 6, 0.2],
+        [sam, 7, 0.04],
+      ],
       messages: [
         { from: sam, ago: 6.1, text: ["Harbour office is happy with the ferry wording."] },
         {
@@ -84,6 +97,11 @@ export async function seedChat(story: StoryContext): Promise<void> {
       slug: "lisbon-weekend",
       name: "Lisbon weekend",
       people: [maya, bob],
+      // Maya has yet to see the last message.
+      seen: [
+        [maya, 6, 1.38],
+        [bob, 7, 1.3],
+      ],
       messages: [
         {
           from: maya,
@@ -133,6 +151,10 @@ export async function seedChat(story: StoryContext): Promise<void> {
       slug: "little-lantern",
       name: "Little Lantern",
       people: [dana, alex],
+      seen: [
+        [dana, 4, 1],
+        [alex, 4, 0.8],
+      ],
       messages: [
         {
           from: dana,
@@ -161,6 +183,7 @@ export async function seedChat(story: StoryContext): Promise<void> {
       slug: "carol",
       name: "",
       people: [carol],
+      seen: [[carol, 1, 16.85]],
       messages: [
         { from: carol, ago: 17, text: ["Did you put the photos somewhere?"] },
         {
@@ -174,7 +197,7 @@ export async function seedChat(story: StoryContext): Promise<void> {
       ],
     },
   ];
-  for (const { slug, name, people, messages } of rooms) {
+  for (const { slug, name, people, messages, seen } of rooms) {
     const first = messages[0]?.ago ?? 0;
     story.setClock(daysAgo(now, first, 1));
     const { url } = await createRoom(session.fetch, session.storageUrl, slug, {
@@ -209,6 +232,12 @@ export async function seedChat(story: StoryContext): Promise<void> {
           emoji,
           at: new Date(story.clock().getTime() + 60_000),
         });
+    }
+    for (const [{ webId: owner }, index, ago] of seen) {
+      story.setClock(daysAgo(now, ago));
+      const folder = { url: await memberContainer(room, owner), owner };
+      const upTo = new Date(daysAgo(now, messages[index]?.ago ?? 0));
+      await saveSeen(session.fetch, room, folder, upTo, story.clock());
     }
   }
 }

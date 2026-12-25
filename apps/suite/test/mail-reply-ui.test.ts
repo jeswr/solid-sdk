@@ -11,7 +11,11 @@ import { act, click, h, key, mount } from "./drive-ui-dom";
 
 const mocks = vi.hoisted(() => ({
   params: new URLSearchParams(),
-  session: { mode: "demo" },
+  session: {
+    mode: "demo",
+    storageUrl: "https://mail.example/",
+    subscribe: () => () => undefined,
+  },
   router: { push: vi.fn(), replace: vi.fn() },
   invalidate: vi.fn(),
   toast: vi.fn(),
@@ -48,6 +52,7 @@ const MBOX = [
   "From sender@example.org Thu Jan 01 00:00:00 2026",
   "Message-ID: <first@example.org>",
   "Delivered-To: sam@example.net",
+  "Received: from mx.example.org by mx.example.net; Sun, 01 Mar 2026 10:00:00 +0000",
   "From: Mira Vale <mira@example.org>",
   "To: Sam Owner <sam@example.net>",
   "Cc: Alex Moss <alex@example.org>",
@@ -102,12 +107,16 @@ async function type(input: HTMLInputElement | HTMLTextAreaElement, value: string
 
 it("links Reply, Reply all and Forward to a prefilled compose", async () => {
   expect(replyHref(first, "all")).toBe(`/mail/compose?reply=${encodeRef(first)}&mode=all`);
-  const many = await mount(h(ReplyActions, { iri: first, others: 2, details: null }));
+  const many = await mount(
+    h(ReplyActions, { iri: first, others: 2, subject: "Garden rota", thread, details: null }),
+  );
   const links = [...many.host.querySelectorAll("a")].map((a) => a.textContent);
   expect(links).toEqual(["Reply", "Reply all", "Forward"]);
   expect(many.host.querySelector("nav")?.getAttribute("aria-label")).toBe("Answer this message");
   await many.unmount();
-  const one = await mount(h(ReplyActions, { iri: first, others: 1, details: null }));
+  const one = await mount(
+    h(ReplyActions, { iri: first, others: 1, subject: "Garden rota", thread, details: null }),
+  );
   expect([...one.host.querySelectorAll("a")].map((a) => a.textContent)).toEqual([
     "Reply",
     "Forward",
@@ -467,4 +476,58 @@ it("does not accept a suggestion while the field is read-only", async () => {
   await click(view.host.querySelector('[role="option"]')!);
   expect(value).toBe("a");
   await view.unmount();
+});
+
+it("puts the cursor above the quoted text of a reply, a reply to all and a forward", async () => {
+  // The focus used to be on nothing, and what was typed next was lost.
+  for (const mode of ["reply", "all", "forward"]) {
+    mocks.params = new URLSearchParams({ reply: encodeRef(first), mode });
+    const view = await mount(h(ComposePage));
+    await settle();
+    const message = field(view.host, "Message");
+    expect(message.value).toContain("Who waters on Thursday?");
+    expect(document.activeElement).toBe(message);
+    expect([message.selectionStart, message.selectionEnd]).toEqual([0, 0]);
+    await view.unmount();
+  }
+});
+it("opens a draft in its text and a new message at To", async () => {
+  const input = { to: [], cc: [], subject: "Rota", text: "Dear all," };
+  const draft = await client.saveDraft("personal", input);
+  mocks.params = new URLSearchParams({ draft: encodeRef(draft.iri) });
+  const edit = await mount(h(ComposePage));
+  await settle();
+  const message = field(edit.host, "Message");
+  expect(document.activeElement).toBe(message);
+  expect(message.selectionStart).toBe("Dear all,".length);
+  await edit.unmount();
+  mocks.params = new URLSearchParams();
+  const view = await mount(h(ComposePage));
+  expect(document.activeElement).toBe(field(view.host, "To"));
+  await view.unmount();
+});
+
+it("returns to the conversation once the email app has sent an answer, also one begun earlier", async () => {
+  mocks.session.mode = "solid";
+  const saved = await client.saveDraft("personal", {
+    to: ["mira@example.org"],
+    cc: [],
+    subject: "Re: Garden rota",
+    text: "I do.",
+    inReplyTo: first,
+  });
+  mocks.params.set("draft", encodeRef(saved.iri));
+  const view = await mount(h(ComposePage));
+  await settle();
+  await click(button(view.host, "Send"));
+  await settle();
+  const sent = [...document.querySelectorAll("button")].find(
+    (node) => node.textContent === "Mark as sent",
+  );
+  await act(() => sent!.click());
+  await vi.waitFor(() =>
+    expect(mocks.router.push).toHaveBeenCalledExactlyOnceWith(`/mail/t/${encodeRef(thread)}`),
+  );
+  await view.unmount();
+  mocks.session.mode = "demo";
 });

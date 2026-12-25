@@ -37,6 +37,7 @@ import {
   sceneToSvg,
   serializeScene,
   setLabel,
+  shapeArrow,
   snapBox,
   snapGuides,
   text,
@@ -560,7 +561,8 @@ it("draws sketched, hatched, rounded and curved shapes the same way every time",
   const round = { roundness: { type: 2 } };
   expect(svg(line(0, 0, [...bend], round))).toContain('<path d="M0,0C');
   expect(svg(arrow(0, 0, [...bend], { ...round, elbowed: true }))).toContain("<polyline");
-  expect(svg(freedraw(0, 0, [...bend], rough))).toContain("<polyline");
+  // Even strokes made here before pressure was kept stay as they were.
+  expect(svg(freedraw(0, 0, [...bend]))).toContain("<polyline");
 });
 
 it("draws every arrowhead, monospace text and a clear gap behind an arrow's label", () => {
@@ -611,4 +613,120 @@ it("arranges many shapes in one step, so an arrow between two of them is drawn a
   expect(get(aligned, "arrow").version).toBe(version + 1);
   expect(alignElements(aligned, ids, "top")).toBe(aligned);
   expect(distributeElements(aligned, ids, "x")).toBe(aligned);
+});
+
+it("writes the place an elbow arrow holds even when its path is already right", () => {
+  // Excalidraw lets go of an elbow arrow whose binding has no fixedPoint. One between two shapes in
+  // line needed no new path, so it was written without.
+  const path = arrow(0, 0, [[0, 0] as const, [1, 1] as const], { id: "arrow" });
+  let s = scene(
+    rectangle(0, 0, 100, 60, { id: "a" }),
+    rectangle(300, 0, 100, 60, { id: "b" }),
+    path,
+  );
+  s = attachArrow(attachArrow(s, "arrow", "startBinding", "a"), "arrow", "endBinding", "b");
+  s = shapeArrow(followArrows(s, ["arrow"]), ["arrow"], "elbow");
+  expect(get(s, "arrow")).toMatchObject({
+    elbowed: true,
+    startIsSpecial: null,
+    endIsSpecial: null,
+    startBinding: { elementId: "a", fixedPoint: [1, 0.5001] },
+    endBinding: { elementId: "b", fixedPoint: [0, 0.5001] },
+  });
+  expect(followArrows(s, ["arrow"])).toBe(s);
+  // Straight arrows say so too, as Excalidraw's own do.
+  expect(path.elbowed).toBe(false);
+});
+
+it("keeps an arrow from outside a section on the section's edge", () => {
+  const s = scene(
+    createElement("frame", 200, 0, 100, 100, { id: "frame" }),
+    rectangle(0, 0, 100, 100, { id: "a" }),
+    arrow(105, 50, [[0, 0] as const, [90, 0] as const], {
+      id: "arrow",
+      startBinding: { elementId: "a", focus: 0, gap: 5 },
+      endBinding: { elementId: "frame", focus: 0, gap: 5 },
+    }),
+  );
+  const moved = moveElements(s, ["frame"], 200, 0);
+  expect(absolutePoints(get(moved, "arrow")).at(-1)?.[0]).toBeCloseTo(395);
+  // And one that starts at the section.
+  const back = scene(
+    createElement("frame", 200, 0, 100, 100, { id: "frame" }),
+    arrow(195, 50, [[0, 0] as const, [-90, 0] as const], {
+      id: "arrow",
+      startBinding: { elementId: "frame", focus: 0, gap: 5 },
+    }),
+  );
+  const gone = moveElements(back, ["frame"], 200, 0);
+  expect(absolutePoints(get(gone, "arrow"))[0]?.[0]).toBeCloseTo(395);
+});
+it("leaves an arrow's end on the section that its other end is in", () => {
+  // It used to jump to the middle of the section when the shape inside was moved.
+  const inside = (elbow: boolean) => {
+    const s = scene(
+      createElement("frame", 0, 0, 1000, 600, { id: "frame" }),
+      rectangle(100, 0, 100, 100, { id: "a" }),
+      arrow(205, 50, [[0, 0] as const, [785, 0] as const], {
+        id: "arrow",
+        startBinding: { elementId: "a", focus: 0, gap: 5 },
+        endBinding: { elementId: "frame", focus: 0, gap: 10 },
+      }),
+    );
+    return elbow ? shapeArrow(s, ["arrow"], "elbow") : s;
+  };
+  for (const elbow of [false, true])
+    expect(absolutePoints(get(moveElements(inside(elbow), ["a"], 0, 5), "arrow")).at(-1)).toEqual([
+      990, 50,
+    ]);
+});
+it("knows by the shapes, not the old arrow, whether it is inside the section", () => {
+  const dragged = scene(
+    createElement("frame", 0, 0, 1000, 600, { id: "frame" }),
+    rectangle(1200, 0, 100, 100, { id: "a" }),
+    arrow(1195, 50, [[0, 0] as const, [-190, 0] as const], {
+      id: "arrow",
+      startBinding: { elementId: "a", focus: 0, gap: 5 },
+      endBinding: { elementId: "frame", focus: 0, gap: 5 },
+    }),
+  );
+  const into = moveElements(dragged, ["a"], -900, 0);
+  expect(absolutePoints(get(into, "arrow")).at(-1)).toEqual([1005, 50]);
+  // A section that takes its shape along, far enough to leave the old arrow behind.
+  const carried = scene(
+    createElement("frame", 0, 0, 1000, 600, { id: "frame" }),
+    rectangle(100, 0, 100, 100, { id: "a", frameId: "frame" }),
+    arrow(205, 50, [[0, 0] as const, [785, 0] as const], {
+      id: "arrow",
+      startBinding: { elementId: "a", focus: 0, gap: 5 },
+      endBinding: { elementId: "frame", focus: 0, gap: 10 },
+    }),
+  );
+  // A loose end is where the arrow has it.
+  const loose = scene(
+    createElement("frame", 0, 0, 1000, 600, { id: "frame" }),
+    arrow(205, 50, [[0, 0] as const, [785, 0] as const], {
+      id: "arrow",
+      endBinding: { elementId: "frame", focus: 0, gap: 10 },
+    }),
+  );
+  const nudged = moveElements(loose, ["frame"], 5, 0);
+  expect(absolutePoints(get(nudged, "arrow")).at(-1)).toEqual([990, 50]);
+  const along = moveElements(carried, ["frame", "a"], 400, 0);
+  expect(absolutePoints(get(along, "arrow")).at(-1)).toEqual([990, 50]);
+});
+it("keeps an arrow that Excalidraw attached to a web page or a section on it", () => {
+  // The arrow used to stay behind, so the file showed it hanging in the air.
+  const page = createElement("embeddable", 200, 0, 100, 100, { id: "page" });
+  let s = scene(
+    rectangle(0, 0, 100, 100, { id: "a" }),
+    page,
+    arrow(105, 50, [[0, 0] as const, [90, 0] as const], {
+      id: "arrow",
+      startBinding: { elementId: "a", focus: 0, gap: 5 },
+      endBinding: { elementId: "page", focus: 0, gap: 5 },
+    }),
+  );
+  s = moveElements(s, ["page"], 200, 0);
+  expect(absolutePoints(get(s, "arrow")).at(-1)?.[0]).toBeCloseTo(395);
 });

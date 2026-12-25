@@ -41,7 +41,7 @@ async function controllerFetch(
     authFlow: {
       getCode: async (url) => {
         nonce = url.searchParams.get("nonce") ?? "";
-        return `https://app.example/callback?code=code&state=${url.searchParams.get("state")}`;
+        return `https://app.example/callback?code=code&state=${url.searchParams.get("state")}&iss=${encodeURIComponent(ISSUER)}`;
       },
     },
     publicFetch: async (input, init) => {

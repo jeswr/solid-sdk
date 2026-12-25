@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
+import { BackLayerProvider, useBackLayer } from "@jeswr/suite-ui";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   act,
@@ -8,8 +9,8 @@ import {
 } from "../../../../packages/suite-ui/node_modules/@testing-library/react";
 import {
   openLayer,
+  openSharedLayer,
   settleAfterLoad,
-  useBackLayer,
   watchLayers,
 } from "../../src/shell/lib/back-layer";
 
@@ -77,6 +78,10 @@ function navigationApi(paths: string[]) {
       return new URL(current.url).pathname;
     },
   });
+  const rewrite = (path: string) => {
+    current.path = path;
+    current.url = `https://suite.example${path}`;
+  };
   const push = (path: string, state: unknown = null) => {
     list.splice(current.index + 1);
     const next = entry(path, state);
@@ -88,6 +93,12 @@ function navigationApi(paths: string[]) {
       return current.state;
     },
     pushState: (state: unknown) => push(current.path, state),
+    replaceState: (state: unknown, _title: string, url: string) => {
+      const { pathname, search } = new URL(url, "https://suite.example");
+      current.state = state;
+      rewrite(`${pathname}${search}`);
+      go(current, "replace");
+    },
   });
   watchLayers();
   return {
@@ -98,6 +109,7 @@ function navigationApi(paths: string[]) {
     replaceState: (state: unknown) => {
       current.state = state;
     },
+    rewrite,
     visit: async (delta: number) => {
       go(list[current.index + delta] as Entry, "traverse");
       await later();
@@ -247,14 +259,92 @@ it("lets the router follow a Back that also changes the page's address", async (
   expect(router).toHaveBeenCalledOnce();
 });
 
-it("tells the router when the address changed while the layer was open", async () => {
+it("a choice made in the layer keeps the page's new address, however the layer closes", async () => {
   const { release } = layer();
   await later();
-  history.replaceState(history.state, "", "/drive?sort=date");
+  history.replaceState({ ...history.state, page: "by date" }, "", "/drive?sort=date");
   release();
   await later();
-  expect(place()).toBe("/drive?sort=name");
-  expect(router).toHaveBeenCalledOnce();
+  expect(place()).toBe("/drive?sort=date");
+  expect(history.state).toEqual({ page: "by date" });
+  expect(router).not.toHaveBeenCalled();
+  await move(-1);
+  expect(place()).toBe("/home");
+});
+
+it("a choice whose address is written while the closed layer's entry is going stays", async () => {
+  // On a slow phone the filter was applied, but Media's address went back to the one without it.
+  const api = navigationApi(["/home", "/drive"]);
+  const { release } = layer();
+  await later();
+  const traverse = api.navigation.traverseTo.getMockImplementation() as (key: string) => {
+    committed: Promise<void>;
+    finished: Promise<void>;
+  };
+  api.navigation.traverseTo.mockImplementationOnce((key) => {
+    const move = traverse(key);
+    history.replaceState({ page: "by date" }, "", "/drive?sort=date");
+    return move;
+  });
+  release();
+  await later();
+  await later();
+  expect(api.at()).toEqual(["/drive?sort=date", 1]);
+  expect(history.state).toEqual({ page: "by date" });
+  expect(router).not.toHaveBeenCalled();
+});
+
+it("a choice made in the upper layer keeps the lower layer's entry", async () => {
+  const lower = layer();
+  await later();
+  const upper = layer();
+  await later();
+  history.replaceState(history.state, "", "/drive?sort=date");
+  upper.release();
+  await later();
+  expect(place()).toBe("/drive?sort=date");
+  expect(history.state).toMatchObject({ suiteLayer: { depth: 1 } });
+  await move(-1);
+  expect(lower.close).toHaveBeenCalledOnce();
+});
+
+it("Back keeps the choice too, where the browser names the address that was left", async () => {
+  const api = navigationApi(["/home", "/drive"]);
+  const { close } = layer();
+  await later();
+  api.rewrite("/drive?sort=date");
+  await api.visit(-1);
+  expect(close).toHaveBeenCalledOnce();
+  expect(api.at()).toEqual(["/drive?sort=date", 1]);
+  expect(router).not.toHaveBeenCalled();
+});
+
+const shared = (options: { always?: boolean; page?: boolean } = {}) => {
+  const release = openSharedLayer(vi.fn(), { always: false, page: false, ...options });
+  if (release) releases.push(release);
+  return !!release;
+};
+const screen = (small: boolean) =>
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: small && query.includes("coarse") }));
+
+it("shared menus and dialogs are layers on small and touch screens only, unless always", () => {
+  screen(false);
+  expect(shared()).toBe(false);
+  expect(shared({ always: true, page: true })).toBe(true);
+  screen(true);
+  expect(shared()).toBe(true);
+});
+
+it("a dialog that its page's address opened is no layer, and one that a press opened is", async () => {
+  screen(true);
+  document.body.click();
+  history.pushState({ page: "note" }, "", "/notes/n/1");
+  expect(shared({ page: true })).toBe(false);
+  expect(shared()).toBe(true);
+  await later();
+  // Over the menu, the page is still the same one.
+  document.body.click();
+  expect(shared({ page: true })).toBe(true);
 });
 
 it("a removal that never arrives does not swallow a later Back", async () => {
@@ -346,10 +436,14 @@ it("the hook follows `open` and always calls the newest `close`", async () => {
   const old = vi.fn();
   const close = vi.fn();
   function Preview(props: { open: boolean; close: () => void }) {
-    useBackLayer(props.open, props.close);
+    useBackLayer(props.open, props.close, { always: true });
     return null;
   }
-  const view = render(<Preview open={false} close={old} />);
+  const view = render(<Preview open={false} close={old} />, {
+    wrapper: ({ children }) => (
+      <BackLayerProvider value={openSharedLayer}>{children}</BackLayerProvider>
+    ),
+  });
   await later();
   expect(history.state).toEqual({ page: "drive" });
   view.rerender(<Preview open close={old} />);
@@ -361,6 +455,20 @@ it("the hook follows `open` and always calls the newest `close`", async () => {
   view.rerender(<Preview open={false} close={close} />);
   await later();
   expect(history.state).toEqual({ page: "drive" });
+});
+
+it("a layer that opens while the page under it is being left stays, over the page before it", async () => {
+  const { close } = layer();
+  // The move arrives before the layer has an entry, so it cannot be meant for the layer.
+  window.dispatchEvent(new PopStateEvent("popstate", { state: null }));
+  expect(close).not.toHaveBeenCalled();
+  expect(router).toHaveBeenCalledOnce();
+  await later();
+  // It has an entry from then on.
+  await move(-1);
+  expect(close).toHaveBeenCalledOnce();
+  expect(router).toHaveBeenCalledOnce();
+  expect(place()).toBe("/drive?sort=name");
 });
 
 it("does without the browser's entries where a push does not move them, as in WebKitGTK", async () => {
@@ -387,4 +495,29 @@ it("does without the browser's entries where a push does not move them, as in We
   expect(place()).toBe("/music");
   expect(traverseTo).not.toHaveBeenCalled();
   vi.unstubAllGlobals();
+});
+
+it("a plain link in the layer loads its page: no move of the history cancels that", async () => {
+  const api = navigationApi(["/home", "/drive"]);
+  const { release } = layer();
+  await later();
+  expect(api.at()).toEqual(["/drive", 2]);
+  const navigate = (sameDocument: boolean, navigationType: string) =>
+    api.navigation.dispatchEvent(
+      Object.assign(new Event("navigate"), { destination: { sameDocument }, navigationType }),
+    );
+  navigate(true, "push");
+  navigate(false, "traverse");
+  vi.useFakeTimers();
+  navigate(false, "push");
+  navigate(false, "replace");
+  release();
+  vi.advanceTimersByTime(2_000);
+  expect(api.navigation.traverseTo).not.toHaveBeenCalled();
+  // It was a download: the page is still here, and the closed layer's entry goes after all.
+  vi.advanceTimersByTime(1_500);
+  expect(api.navigation.traverseTo).toHaveBeenCalledOnce();
+  vi.useRealTimers();
+  await later();
+  expect(api.at()).toEqual(["/drive", 1]);
 });

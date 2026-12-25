@@ -836,7 +836,7 @@ describe("validation", () => {
   });
   it.each([
     "0",
-    "5",
+    "6",
     "-1",
     "1.5",
     "01",
@@ -912,6 +912,25 @@ describe("validation", () => {
     ["1.0000000000000001", "minute"],
   ])("rejects duration %j %j", (duration, durationUnit) => {
     error(csv([task({ DURATION: duration, DURATION_UNIT: durationUnit })]), "INVALID_DURATION");
+  });
+  // Any of these used to stop the whole file: every export has them.
+  it("reads the rows and columns a Todoist export adds", () => {
+    const names = "TYPE,CONTENT,DESCRIPTION,PRIORITY,INDENT,AUTHOR,RESPONSIBLE,DATE,DATE_LANG";
+    const result = parseTodoistCsv(
+      [
+        `${names},TIMEZONE,DURATION,DURATION_UNIT,DEADLINE,DEADLINE_LANG`,
+        "meta,view_style=list,,,,,,,,,,,,",
+        "task,One,,4,1,,,,,,None,None,2026-12-31,en",
+        ",,,,,,,,,,,,,",
+        "section,Later,,,,,,,,,,,,",
+        ...[1, 2, 3, 4, 5].map((level) => `task,Level ${level},,4,${level},,,,,,None,None,,`),
+      ].join("\r\n"),
+      options,
+    );
+    expect(result.warnings).toEqual([]);
+    expect(result.tasks[0]).toMatchObject({ title: "One", deadline: "2026-12-31" });
+    expect(result.tasks[0]).not.toHaveProperty("duration");
+    expect(result.tasks.at(-1)?.parentId).toBe(result.tasks.at(-2)?.id);
   });
   it("keeps errors free of private row data", () => {
     try {

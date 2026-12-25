@@ -34,6 +34,10 @@ interface ListFocus {
 const POPUP = '[role="menu"], [role="alertdialog"], [role="dialog"]';
 const ListFocusContext = createContext<ListFocus | undefined>(undefined);
 export const useTaskListFocus = () => useContext(ListFocusContext);
+const noFocus = () => undefined;
+const ListFocusNowContext = createContext<() => ListFocus | undefined>(noFocus);
+/** Reads the list's cursor and selection when a row acts, without drawing the row at each change. */
+export const useListFocusNow = () => useContext(ListFocusNowContext);
 
 /** Own one cursor in a persistent parent, across sections and smart-view groups alike. */
 export function TaskListFocus({
@@ -169,77 +173,83 @@ export function TaskListFocus({
     rows.find((row) => row.dataset.tskRow === to)?.focus();
     announce(`${next.size} selected`);
   };
+  const value: ListFocus = {
+    activeUrl,
+    refresh,
+    selection,
+    selectedUrls: () =>
+      new Set(
+        visibleRows()
+          .map((row) => row.dataset.tskRow as string)
+          .filter((url) => selection.has(url)),
+      ),
+    toggleSelection: (url) => {
+      // The toggled row anchors a later Shift+↑/↓ or Shift+click range.
+      anchor.current = { url, base: [...selection].filter((item) => item !== url) };
+      dispatch({ type: "toggle", url });
+    },
+    clearSelection: () => {
+      anchor.current = undefined;
+      dispatch({ type: "clear" });
+    },
+    selectAll: () => {
+      const urls = visibleRows().map((row) => row.dataset.tskRow as string);
+      dispatch({ type: "add", urls });
+      announce(`Selected ${urls.length} ${urls.length === 1 ? "task" : "tasks"}`);
+    },
+    selectRange,
+    extendSelection: (url, direction) => {
+      const urls = visibleRows().map((row) => row.dataset.tskRow as string);
+      const to = urls[urls.indexOf(url) + direction];
+      if (to) selectRange(url, to);
+    },
+    announce,
+    onFocus: setActive,
+    onMove: (url, direction) => {
+      const rows = visibleRows();
+      const index = rows.findIndex((row) => row.dataset.tskRow === url);
+      rows[Math.max(0, Math.min(rows.length - 1, index + direction))]?.focus();
+    },
+  };
+  const current = useRef(value);
+  useLayoutEffect(() => {
+    current.current = value;
+  });
+  const [latest] = useState(() => () => current.current);
   return (
-    <ListFocusContext.Provider
-      value={{
-        activeUrl,
-        refresh,
-        selection,
-        selectedUrls: () =>
-          new Set(
-            visibleRows()
-              .map((row) => row.dataset.tskRow as string)
-              .filter((url) => selection.has(url)),
-          ),
-        toggleSelection: (url) => {
-          // The toggled row anchors a later Shift+↑/↓ or Shift+click range.
-          anchor.current = { url, base: [...selection].filter((item) => item !== url) };
-          dispatch({ type: "toggle", url });
-        },
-        clearSelection: () => {
-          anchor.current = undefined;
-          dispatch({ type: "clear" });
-        },
-        selectAll: () => {
-          const urls = visibleRows().map((row) => row.dataset.tskRow as string);
-          dispatch({ type: "add", urls });
-          announce(`Selected ${urls.length} ${urls.length === 1 ? "task" : "tasks"}`);
-        },
-        selectRange,
-        extendSelection: (url, direction) => {
-          const urls = visibleRows().map((row) => row.dataset.tskRow as string);
-          const to = urls[urls.indexOf(url) + direction];
-          if (to) selectRange(url, to);
-        },
-        announce,
-        onFocus: setActive,
-        onMove: (url, direction) => {
-          const rows = visibleRows();
-          const index = rows.findIndex((row) => row.dataset.tskRow === url);
-          rows[Math.max(0, Math.min(rows.length - 1, index + direction))]?.focus();
-        },
-      }}
-    >
-      <div
-        ref={root}
-        className={className}
-        onFocusCapture={(event) => {
-          const element = event.target as HTMLElement;
-          const row = element.closest<HTMLElement>("[data-tsk-row]");
-          if (row?.dataset.tskRow)
-            focused.current = {
-              element,
-              url: row.dataset.tskRow,
-              order: visibleRows().map((row) => row.dataset.tskRow as string),
-            };
-          else if (event.currentTarget.contains(element)) focused.current = undefined;
-        }}
-        onBlurCapture={(event) => {
-          const next = event.relatedTarget;
-          if (
-            next instanceof HTMLElement &&
-            next !== document.body &&
-            !event.currentTarget.contains(next) &&
-            !next.closest(POPUP)
-          )
-            focused.current = undefined;
-        }}
-      >
-        {children}
-        <span className="suite-sr-only" role="status" aria-live="polite" aria-atomic="true">
-          {announcement}
-        </span>
-      </div>
-    </ListFocusContext.Provider>
+    <ListFocusNowContext.Provider value={latest}>
+      <ListFocusContext.Provider value={value}>
+        <div
+          ref={root}
+          className={className}
+          onFocusCapture={(event) => {
+            const element = event.target as HTMLElement;
+            const row = element.closest<HTMLElement>("[data-tsk-row]");
+            if (row?.dataset.tskRow)
+              focused.current = {
+                element,
+                url: row.dataset.tskRow,
+                order: visibleRows().map((row) => row.dataset.tskRow as string),
+              };
+            else if (event.currentTarget.contains(element)) focused.current = undefined;
+          }}
+          onBlurCapture={(event) => {
+            const next = event.relatedTarget;
+            if (
+              next instanceof HTMLElement &&
+              next !== document.body &&
+              !event.currentTarget.contains(next) &&
+              !next.closest(POPUP)
+            )
+              focused.current = undefined;
+          }}
+        >
+          {children}
+          <span className="suite-sr-only" role="status" aria-live="polite" aria-atomic="true">
+            {announcement}
+          </span>
+        </div>
+      </ListFocusContext.Provider>
+    </ListFocusNowContext.Provider>
   );
 }

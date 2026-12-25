@@ -49,14 +49,9 @@ export async function createFromTemplate(
       podRoot: session.storageUrl,
       webId: session.webId,
     });
-    if (template.source === "builtin" && template.content.format === "grid") {
-      const { gridToCsv } = await import("../../apps/sheets/lib/model/grid");
-      const columns = [...(template.content.rows[0] ?? [])];
-      const rows = template.content.rows.slice(1).map((row) => [...row]);
-      const result = await service.createFromCsv({
-        title: name,
-        csv: gridToCsv({ columns, rows }),
-      });
+    if (template.source === "builtin" && template.content.format === "workbook") {
+      const { templateSnapshot } = await import("../../apps/sheets/lib/templates");
+      const result = await service.create({ title: name, snapshot: templateSnapshot(template.id) });
       return `/sheets/s/${encodeRef(result.container)}`;
     }
     if (!content) throw new Error("Missing template content");

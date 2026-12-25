@@ -14,7 +14,7 @@ import userEvent from "../../../packages/suite-ui/node_modules/@testing-library/
 
 vi.mock("@/shell/app-frame", () => ({ AppHeading: "h1" }));
 vi.mock("../src/apps/home/components/home-app", () => ({
-  useHomeSession: () => ({ storageUrl: "https://pod.test/" }),
+  useHomeSession: () => ({ mode: "demo", storageUrl: "https://pod.test/" }),
 }));
 vi.mock("../src/apps/home/components/permissions/signing-keys", () => ({
   SigningKeys: () => null,

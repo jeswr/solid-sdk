@@ -123,7 +123,9 @@ Private, loopback, link-local, metadata, malformed, and disallowed redirect targ
 rejected when they can be classified. Without a DNS resolver, public-looking hostnames
 are allowed in positively identified browsers, or with `allowUnresolvedHosts: true` in
 other runtimes; their resolved addresses cannot be checked there. Private IP literals
-and denied hostnames remain blocked. Loopback HTTP access is an explicit development-only
+and denied hostnames remain blocked. `localhost`, `*.localhost` and `*.local` are refused by name in
+every runtime before any DNS lookup, so a resolver that maps one to a public address changes
+nothing; `allowLoopback` re-permits the two localhost forms, never `.local`. Loopback HTTP access is an explicit development-only
 option.
 
 The SSRF and pod-scope fetches honour the captured `Request`/init `redirect` mode:
@@ -133,6 +135,9 @@ their body size and total deadline enforced. Compositions such as
 `createPodScopedFetch(base, { fetch: createGuardedFetch(opts) })` let the outer scope
 guard check every hop; `refuseRedirects(nodeGuardedFetch)` sees and refuses the first
 redirect. Underlying transports must honour `redirect: "manual"`.
+
+Browsers hide the target of a manual redirect, so there no hop can be checked: `follow` and
+`error` both reject with `SsrfError`/`PodScopeError`, and `manual` returns the opaque response.
 
 An absent or undefined init `redirect` inherits the captured Request's mode.
 Guard-generated transport and DNS errors keep sanitised message diagnostics and discard

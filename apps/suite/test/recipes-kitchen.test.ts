@@ -18,16 +18,14 @@ import {
   toggleIngredient,
 } from "../src/apps/recipes/lib/kitchen";
 import { methodSteps } from "../src/apps/recipes/lib/method";
+import { subjectOf } from "../src/apps/recipes/lib/recipes";
 import {
   changeList,
-  EMPTY_LIST,
   itemsFor,
-  type ListMemory,
   listText,
   parseShopping,
   type ShoppingTasks,
   sendToShopping,
-  subjectOf,
   weekMeals,
 } from "../src/apps/recipes/lib/shopping";
 
@@ -53,6 +51,7 @@ describe("recipe addresses", () => {
       cuisine: "Thai",
       tag: "quick",
       favourites: true,
+      within: 30,
       sort: "rating",
     };
     const href = routeHref(route);
@@ -62,7 +61,9 @@ describe("recipe addresses", () => {
   });
   it("ignores what it can't understand", () => {
     expect(
-      parse("view=oven&recipe=%25&cook=1&x=-2&week=2026-13-45&sort=toString&favourites=yes"),
+      parse(
+        "view=oven&recipe=%25&cook=1&x=-2&week=2026-13-45&sort=toString&favourites=yes&time=31",
+      ),
     ).toEqual({ ...HOME, recipe: undefined, week: undefined });
     expect(parse("x=1000").factor).toBe(1);
     expect(parse("week=tomorrow").week).toBeUndefined();
@@ -185,8 +186,8 @@ describe("shopping list", () => {
       sunday: "https://pod.example/recipes/gone#it",
     },
   };
-  const meals = (list: ListMemory = EMPTY_LIST) =>
-    weekMeals(plan, [soup, stew], "2026-12-23", "2026-12-23", list);
+  const meals = (amounts: Record<string, number> = {}) =>
+    weekMeals(plan, [soup, stew], "2026-12-21", "2026-12-23", amounts);
   it("shops for today and later unless told otherwise, and scales each meal", () => {
     expect(meals().map(({ day, included, factor }) => [day, included, factor])).toEqual([
       ["2026-12-21", false, 1],
@@ -194,15 +195,11 @@ describe("shopping list", () => {
       ["2026-12-25", true, 1],
     ]);
     const [monday, , friday] = meals().map((meal) => meal.key) as [string, string, string];
-    const changed = meals({
-      ...EMPTY_LIST,
-      include: { [monday]: true, [friday]: false },
-      factors: { [monday]: 2 },
-    });
+    const changed = meals({ [monday]: 2, [friday]: 0 });
     expect(changed.map((meal) => meal.included)).toEqual([true, true, false]);
     expect(itemsFor(changed)[0]).toMatchObject({ amount: "700 g", from: ["soup", "stew"] });
     expect(listText(itemsFor(changed))).toContain("700 g");
-    expect(weekMeals(undefined, [soup], "2026-12-23", "2026-12-23", EMPTY_LIST)).toEqual([]);
+    expect(weekMeals(undefined, [soup], "2026-12-21", "2026-12-23", {})).toEqual([]);
     expect(subjectOf({ url: "local:1" })).toBeUndefined();
   });
   it("remembers a dozen lists and reads back only what makes sense", () => {

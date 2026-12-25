@@ -100,3 +100,27 @@ it("falls back after subscription failure and defers hidden polling until visibl
   expect(refresh).toHaveBeenCalledTimes(2);
   stopEmpty();
 });
+// AUTHORED-BY Claude Opus 5.6
+it("subscribes to a source that finds out about live updates itself, and polls it as well (sst-51df)", () => {
+  vi.useFakeTimers();
+  const document = new Visibility(),
+    refresh = vi.fn(),
+    unsubscribe = vi.fn();
+  let change = () => {};
+  const live: NotificationSource = {
+    ...source,
+    live: true,
+    subscribe(fn) {
+      change = fn;
+      return unsubscribe;
+    },
+  };
+  const stop = startNotificationUpdates([live], false, document, refresh);
+  expect(refresh).toHaveBeenCalledTimes(1);
+  change();
+  expect(refresh).toHaveBeenCalledTimes(2);
+  vi.advanceTimersByTime(60_000);
+  expect(refresh).toHaveBeenCalledTimes(3);
+  stop();
+  expect(unsubscribe).toHaveBeenCalledOnce();
+});

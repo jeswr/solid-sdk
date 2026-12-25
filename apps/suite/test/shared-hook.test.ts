@@ -27,6 +27,7 @@ import {
   subscribeSharedProjectRemoval,
   useTasksPreferences,
 } from "../src/apps/tasks/state/preferences";
+import { readAgreements } from "../src/lib/other-pods/agreements";
 import { clearHiddenSharedForAccount, hideSharedForAccount } from "../src/lib/shared/hidden";
 import { useSharedItems } from "../src/lib/shared/use-shared-items";
 
@@ -73,8 +74,14 @@ it("merges inbox, Drive and Tasks sources and keeps hidden resources out", async
   const view = await mount(h(Probe));
   expect(result.items.map((item) => item.name)).toEqual(["Rich name", "Team tasks"]);
   expect(result.items[0]?.role).toBe("Editor");
+  localStorage.setItem(
+    `suite.agreed-addresses.v1:${JSON.stringify([session.webId, session.storageUrl])}`,
+    JSON.stringify([{ url: note.object, kind: "file", addresses: [note.object], agreed: 1 }]),
+  );
   await act(async () => result.remove(note.object as string));
   expect(result.items.map((item) => item.name)).toEqual(["Team tasks"]);
+  // Taking it off the list also takes back the agreement to open it with the account.
+  expect(readAgreements(session)).toEqual([]);
   await view.unmount();
 });
 

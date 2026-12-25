@@ -467,7 +467,7 @@ describe("questions that a reviewer got wrong answers to", () => {
       "I didn't understand “renew”, so I can't answer that.",
     ],
     ["What did my pulse survey say?", "Nothing in your pod mentions “pulse”."],
-    ["Where is my sleep playlist?", "I didn't understand “playlist”, so I can't answer that."],
+    ["Where is my sleep playlist?", "I couldn't find an answer to that in your pod."],
     ["How is my new tablet?", "“Loratadine” says: “For hay fever.”"],
     ["When did I go to sleep last night?", "I didn't understand “night”, so I can't answer that."],
     ["How many readings of my weight are there?", "“Weight” is the closest match."],

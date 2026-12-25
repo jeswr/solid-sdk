@@ -10,7 +10,7 @@ import {
 } from "@jeswr/suite-ui";
 import { Ellipsis } from "lucide-react";
 import { useState } from "react";
-import { unionLabels } from "../lib/model/tracker";
+import { projectLabels } from "../lib/views/label-colours";
 import { projectColour } from "../lib/views/project-colours";
 import { setLabelColour } from "../state/label-colour";
 import { useTasks } from "../state/tasks-context";
@@ -21,8 +21,7 @@ import { ColourPicker } from "./colour-picker";
 export function LabelColourPicker({ name, menu = false }: { name: string; menu?: boolean }) {
   const tasks = useTasks();
   const [open, setOpen] = useState(false);
-  const labels =
-    unionLabels(tasks.projects.map((project) => project.tracker)).get(name.toLowerCase()) ?? [];
+  const labels = projectLabels(tasks.projects).get(name.toLowerCase()) ?? [];
   const colour = labels[0]?.color;
   const inconsistent = labels.some(
     (label) => projectColour(label.color)?.hex !== projectColour(colour)?.hex,

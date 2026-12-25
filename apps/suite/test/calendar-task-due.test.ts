@@ -254,7 +254,7 @@ describe("tasks in the calendar", () => {
       "Task: 09:30 Untitled task in Home",
     ]);
     expect(links[0]?.getAttribute("href")).toBe(taskHref(P1, `${S1}Pay rent.ttl`));
-    expect(notice()).toBe("Some task lists couldn't be read, so some tasks may be missing.");
+    expect(notice()).toBe("Some task lists couldn't be read, so some tasks may be missing.Retry");
     // Stepping to another week and back filters the same load instead of re-reading tasks.
     const listed = vi.spyOn(mocks.store as NonNullable<typeof mocks.store>, "listProjects");
     mocks.date = "2026-11-09";
@@ -320,8 +320,97 @@ describe("tasks in the calendar", () => {
     await settle();
     await click(toggle);
     await settle();
-    expect(notice()).toBe("Couldn't load your tasks, so the ones due are not shown.");
+    expect(notice()).toBe("Couldn't load your tasks, so the ones due are not shown.Retry");
     await mounted.unmount();
+  });
+
+  const retryButton = () =>
+    [...document.querySelectorAll<HTMLElement>(".cal-warning button")].find(
+      (button) => button.textContent === "Retry",
+    ) as HTMLElement;
+  const whole = () => ({
+    listProjects: async () => [project(P1, S1, "Home")],
+    listTasks: async () => [task("Pay rent", new Date(2026, 10, 3), { allDay: "2026-11-03" })],
+  });
+  const failing = (error: Error) => ({
+    listProjects: async () => {
+      throw error;
+    },
+    listTasks: async () => [],
+  });
+
+  it("reads the tasks again when asked, after a failure and after a partial answer", async () => {
+    mocks.store = failing(new Error("broken"));
+    const mounted = await mount(screen());
+    await settle();
+    expect(notice()).toContain("Couldn't load your tasks");
+    mocks.store = {
+      ...whole(),
+      listProjects: async (onError) => {
+        onError("https://elsewhere.example/tasks/", new Error("gone"));
+        return [project(P1, S1, "Home")];
+      },
+    };
+    await click(retryButton());
+    await settle();
+    expect(chips()).toHaveLength(1);
+    expect(notice()).toContain("Some task lists couldn't be read");
+    mocks.store = whole();
+    await click(retryButton());
+    await settle();
+    expect(chips()).toHaveLength(1);
+    expect(notice()).toBeUndefined();
+    await mounted.unmount();
+  });
+
+  it("loads the tasks by itself once the connection is back", async () => {
+    const online = vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(false);
+    mocks.store = failing(new TypeError("Failed to fetch"));
+    const mounted = await mount(screen());
+    await settle();
+    expect(notice()).toContain("Couldn't load your tasks");
+    mocks.store = whole();
+    online.mockReturnValue(true);
+    await act(() => {
+      window.dispatchEvent(new window.Event("online"));
+    });
+    await settle();
+    expect(chips()).toHaveLength(1);
+    expect(notice()).toBeUndefined();
+    await mounted.unmount();
+    online.mockRestore();
+  });
+
+  it("keeps the tasks already shown while the pod can't be reached", async () => {
+    mocks.store = whole();
+    const mounted = await mount(screen());
+    await settle();
+    expect(chips()).toHaveLength(1);
+    mocks.store = failing(new TypeError("Failed to fetch"));
+    await act(() => notify(S1));
+    await settle();
+    expect(chips()).toHaveLength(1);
+    expect(notice()).toBeUndefined();
+    mocks.store = { ...whole(), listTasks: async () => [] };
+    await act(() => notify(S1));
+    await settle();
+    expect(chips()).toHaveLength(0);
+    await mounted.unmount();
+  });
+
+  it("lets a newer load stand when an older one fails late", async () => {
+    const session = { ...(mocks.session as PodSession) };
+    const source = { listProjects: async () => [], listTasks: async () => [] };
+    await sessionDueTasks(session, 1, () => source);
+    const late = deferred<never>();
+    const old = sessionDueTasks(session, 2, () => ({
+      ...source,
+      listProjects: () => late.promise,
+    }));
+    const newer = sessionDueTasks(session, 3, () => source);
+    late.reject(new TypeError("Failed to fetch"));
+    expect(await old).toEqual({ tasks: [], incomplete: false });
+    expect(sessionDueTasks(session, 3, () => source)).toBe(newer);
   });
 
   it("builds a read-only Tasks store that leaves out archived projects and Issues", async () => {

@@ -1,5 +1,4 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-import { useSyncExternalStore } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { serialize } from "../../src/apps/tasks/lib/model/rdf";
 import type { StoredProject, TaskStore } from "../../src/apps/tasks/lib/model/store";
@@ -29,16 +28,15 @@ vi.mock("../../src/apps/tasks/components/dnd/use-task-drag", () => ({
     over: false,
   }),
 }));
-vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
-  useTasks: () => ({
-    ...useSyncExternalStore(cache.subscribe, cache.getSnapshot),
+vi.mock("../../src/apps/tasks/state/tasks-context", async () =>
+  (await import("./tasks-context-mock")).tasksContext(() => ({
     cache,
     inboxUrl: cache.inboxUrl,
     archiveProject: cache.archiveProject,
     deleteProject: cache.deleteProject.bind(cache),
     moveProject: cache.moveProject.bind(cache),
-  }),
-}));
+  })),
+);
 
 import { ProjectBreadcrumb } from "../../src/apps/tasks/components/project-nesting";
 import { TasksSidebar } from "../../src/apps/tasks/components/sidebar";

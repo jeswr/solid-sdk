@@ -37,6 +37,7 @@ import { domainHref } from "../home-sidebar";
 import { type ItemRead, ItemReadError, readExternalProfile, readItem } from "./data";
 import { DetailView } from "./detail-view";
 import { EditForm } from "./edit-form";
+import { LargeFile, largeFileSize } from "./large-file";
 import { openShare } from "./open-share";
 import { itemShortcut } from "./shortcuts";
 import { useItemActions } from "./use-item-actions";
@@ -332,7 +333,12 @@ export function ItemPage({ domain, itemRef }: { domain: string; itemRef: string 
                   onCancel={() => setEditing(false)}
                 />
               ) : (
-                <DetailView data={state.view} />
+                <>
+                  {read.binary && read.body === undefined ? (
+                    <LargeFile read={read} session={session} online={online} />
+                  ) : null}
+                  <DetailView data={state.view} />
+                </>
               )}
               <WhoCanSee
                 url={read.item.url}
@@ -371,7 +377,13 @@ export function ItemPage({ domain, itemRef }: { domain: string; itemRef: string 
                 </div>
                 <div>
                   <dt>Size</dt>
-                  <dd>{state.cached ? "Unknown" : `${read.size.toLocaleString()} bytes`}</dd>
+                  <dd>
+                    {state.cached
+                      ? "Unknown"
+                      : read.binary && read.body === undefined
+                        ? largeFileSize(read)
+                        : `${(read.size ?? 0).toLocaleString()} bytes`}
+                  </dd>
                 </div>
                 <div>
                   <dt>Source</dt>

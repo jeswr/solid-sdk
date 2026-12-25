@@ -22,9 +22,12 @@ function signature(line: string, { item }: Entry, author = item.from): boolean {
 }
 /** The readable lines of an entry, without the greeting and the signature of a letter. */
 export const linesOf = (entry: Entry, author?: string): string[] =>
-  passages(entry.item.text ?? "").filter(
-    (line) => !GREETING.test(line) && !signature(line, entry, author),
-  );
+  passages(entry.item.text ?? "").flatMap((typed) => {
+    const line = typed.replace(/^#{1,6}\s+/u, "");
+    // A heading that repeats the title says nothing new.
+    const again = line !== typed && fold(line).trim() === fold(entry.item.title).trim();
+    return again || GREETING.test(line) || signature(line, entry, author) ? [] : [line];
+  });
 
 /** How much a set of words has of what was asked, with the words of the title counting less. */
 const weigh = (
@@ -96,7 +99,7 @@ export function bestPassage(entry: Entry, terms: readonly string[], corpus: Corp
 }
 
 /** A sentence that ends in a quotation has a full stop, inside the quotation or after it. */
-const ended = (text: string) => (/[^.!?…]”$/u.test(text) ? `${text}.` : text);
+export const ended = (text: string) => (/[^.!?…]”$/u.test(text) ? `${text}.` : text);
 
 export function excerptOf(entry: Entry, terms: readonly string[], corpus: Corpus): string {
   const { item } = entry;

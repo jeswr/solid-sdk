@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 
+import { readFile } from "node:fs/promises";
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { ownerPolicy, writeWac } from "@jeswr/pod-access";
 import { serialize } from "@jeswr/rdf-serialize";
@@ -126,7 +127,14 @@ it("seeds fictional entries once, with an on-this-day memory, and doesn't seed l
   const one = ensureSample(session, store, NOW);
   expect(ensureSample(session, store, NOW)).toBe(one);
   await one;
-  expect((await store.list()).length).toBe(sampleEntries(NOW).length);
+  const entries = await store.list();
+  expect(entries.length).toBe(sampleEntries(NOW).length);
+  // Its photos are the demo camera roll's own, and really there to be read.
+  const photos = entries.flatMap(({ images = [] }) => images);
+  expect(photos).toHaveLength(7);
+  vi.stubGlobal("fetch", async (path: string) => new Response(await readFile(`public${path}`)));
+  for (const url of photos) expect((await store.photo(url)).size).toBeGreaterThan(10_000);
+  vi.unstubAllGlobals();
   const other = { ...session, fetch: vi.fn(session.fetch) };
   await ensureSample(other, store, NOW);
   expect((await store.list()).length).toBe(sampleEntries(NOW).length);

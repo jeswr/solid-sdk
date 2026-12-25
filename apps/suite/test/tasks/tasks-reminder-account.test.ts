@@ -109,7 +109,8 @@ describe("sign-out cleanup bound (sst-1wq3)", () => {
         indexedDB: { databases } as unknown as IDBFactory,
       }),
     ).resolves.toBeUndefined();
-    expect(databases).toHaveBeenCalledOnce();
+    // Once for the claims, once for the saved documents.
+    expect(databases).toHaveBeenCalledTimes(2);
   });
   it("never holds sign-out past its bound when IndexedDB does not answer", async () => {
     vi.useFakeTimers();

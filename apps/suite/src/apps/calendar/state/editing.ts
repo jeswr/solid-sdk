@@ -13,23 +13,37 @@ import {
   type StoredItem,
   wallClock,
 } from "../lib/model";
-import { EventQuickAddError, parseEventQuickAdd } from "../lib/quickadd";
+import { EventQuickAddError, namesClock, parseEventQuickAdd } from "../lib/quickadd";
 import { isEntryDocument } from "./add-to-calendar";
+import type { WrittenChange } from "./outbox";
 import type { CalendarAccount, EventWrite } from "./repository";
-import type { CalendarInfo, Occurrence } from "./view";
+import { accountOf, type CalendarInfo, dateKey, type Occurrence } from "./view";
 
+/** The calendar whose events folder an address is in. */
+export const calendarHolding = (
+  calendars: readonly CalendarInfo[],
+  url: string,
+): CalendarInfo | undefined =>
+  calendars.find((c) => podScopedUrl(c.container, url, { allowRoot: false }));
+/** The account that reads and writes the event at an address. */
+export const accountHolding = (
+  account: CalendarAccount,
+  calendars: readonly CalendarInfo[],
+  url: string,
+): CalendarAccount => accountOf(account, calendarHolding(calendars, url) ?? {});
 export function eventDocument(
   url: string,
   pod: string,
   calendars: readonly CalendarInfo[],
 ): string {
   const parsed = new URL(url);
+  const calendar = calendarHolding(calendars, url);
   if (
     parsed.hash ||
     parsed.search ||
     parsed.pathname.endsWith("/") ||
-    !podScopedUrl(pod, url, { allowRoot: false }) ||
-    !calendars.some((c) => podScopedUrl(c.container, url, { allowRoot: false }))
+    !calendar ||
+    !podScopedUrl(calendar.shared?.account.storageUrl ?? pod, url, { allowRoot: false })
   )
     throw new TypeError("Event is outside your calendars");
   return parsed.href;
@@ -57,6 +71,7 @@ export function newEventHref(
     return: returnTo,
   })}`;
 }
+/** The event the words make, or an event called that at the time chosen (`timeUnread`). */
 export function quickDraft(
   title: string,
   slot: CalendarEvent,
@@ -64,7 +79,7 @@ export function quickDraft(
   tz: string,
 ): CalendarEvent {
   try {
-    const parsed = parseEventQuickAdd(title, { now, tz });
+    const parsed = parseEventQuickAdd(title, { now, tz, date: dateKey(slot.start) });
     const start = parsed.allDay ? parsed.start : new Date(parsed.start);
     const end = parsed.end
       ? parsed.allDay
@@ -87,14 +102,47 @@ export function quickDraft(
       recurrence,
     };
   } catch (error) {
-    if (
-      error instanceof EventQuickAddError &&
-      (error.code === "missing-date" || error.code === "missing-title")
-    )
+    // Words that make no time, "Review the 2027 plan", are what the event is called. When it is
+    // stays as chosen, and the form says so.
+    if (error instanceof EventQuickAddError && error.code !== "invalid-input")
       return { ...slot, name: title.trim() };
     throw error;
   }
 }
+/**
+ * What a typed title says about when the event is, on top of what the form holds; undefined when
+ * it says nothing, or repeats an event that already repeats. A place already filled in stays, and
+ * the one in the title stays in the title.
+ */
+export function readTitle(
+  title: string,
+  slot: CalendarEvent,
+  now: Date,
+  tz: string,
+): CalendarEvent | undefined {
+  let read: CalendarEvent;
+  try {
+    read = quickDraft(title, slot, now, tz);
+    validateEvent({ ...read, inCalendar: undefined });
+  } catch {
+    return undefined;
+  }
+  // `quickDraft` gives back the title itself when it found no time in it.
+  if (read.name === title.trim() || (read.recurrence && slot.recurrence)) return undefined;
+  return {
+    ...read,
+    recurrence: read.recurrence ?? slot.recurrence,
+    ...(slot.location
+      ? {
+          location: slot.location,
+          name: read.location ? `${read.name} at ${read.location}` : read.name,
+        }
+      : {}),
+  };
+}
+/** The words name a time of day that `quickDraft` could not use, so it isn't when the event is. */
+export const timeUnread = (title: string, draft: Pick<CalendarEvent, "name">): boolean =>
+  draft.name === title.trim() && namesClock(title);
 export type SeriesMode = "this" | "following" | "all";
 export interface SeriesPlan {
   original: CalendarEvent | null;
@@ -223,8 +271,21 @@ export interface SeriesMutations {
     data: CalendarEvent,
     etag: string,
     requireConfirmation?: boolean,
+    /** Replaces the version named and no other, whatever this tab has saved since. */
+    exact?: boolean,
   ): Promise<void>;
-  delete(url: string, etag: string, requireConfirmation?: boolean): Promise<void>;
+  delete(
+    url: string,
+    etag: string,
+    requireConfirmation?: boolean,
+    exact?: boolean,
+    /** Where in Trash a copy goes first. */
+    keep?: string,
+  ): Promise<void>;
+  /** The change that saved exactly this data at this address from here. */
+  written?(url: string, data: CalendarEvent): WrittenChange | undefined;
+  /** What takes back a deletion that has not been sent; undefined when none is waiting. */
+  withdrawal?(url: string): (() => boolean) | undefined;
   /** Display a write without sending it; returns the function that removes the preview. */
   preview?(write: EventWrite): () => void;
 }
@@ -272,8 +333,9 @@ export async function applySeriesPlan({
     plan.original.inCalendar !== source.data.inCalendar &&
     mode === "all";
   // An event added from another app keeps its name and source when it moves to another calendar,
-  // so that adding it again there finds it instead of making a second.
-  const added = moving && isEntryDocument(source.url);
+  // so that adding it again there finds it instead of making a second. In someone else's calendar
+  // nothing says where in the person's own storage it came from.
+  const added = moving && !target.shared && isEntryDocument(source.url);
   const createUrl = () =>
     new URL(added ? (source.url.split("/").at(-1) as string) : `${newId()}.ttl`, target.container)
       .href;
@@ -341,14 +403,17 @@ export async function applySeriesPlan({
   }
   replacement.current = undefined;
 }
-/** The latest local intent for an event: its item, null once deleted, undefined if none. */
+/**
+ * The latest local intent for an event: its item, null while its deletion is under way, undefined
+ * if there is none. Once deleted, only the pod knows: it may have been put back since.
+ */
 export function localEventItem(
   url: string,
   writes: readonly EventWrite[],
 ): StoredItem<CalendarEvent> | null | undefined {
   const local = [...writes].reverse().find((w) => w.url === url);
   if (!local) return undefined;
-  if (local.kind === "delete") return null;
+  if (local.kind === "delete") return local.confirmation ? undefined : null;
   return {
     url,
     etag: local.confirmation?.etag ?? (local.kind === "update" ? local.etag : null),
@@ -360,14 +425,11 @@ export function withSourceCalendar(
   item: StoredItem<CalendarEvent>,
   calendars: readonly CalendarInfo[],
 ): StoredItem<CalendarEvent> {
-  const source = calendars.find((c) => podScopedUrl(c.container, item.url, { allowRoot: false }));
-  return {
-    ...item,
-    data: {
-      ...item.data,
-      inCalendar: item.data.inCalendar ?? (source ? `${source.url}#it` : undefined),
-    },
-  };
+  const source = calendarHolding(calendars, item.url);
+  const held = source ? `${source.url}#it` : undefined;
+  // In another person's calendar, what an event says about its calendar is not relied on.
+  const inCalendar = source?.shared ? held : (item.data.inCalendar ?? held);
+  return { ...item, data: { ...item.data, inCalendar } };
 }
 /** The stored event, or undefined when there is none there any more. */
 export async function storedEvent(
@@ -391,7 +453,8 @@ export async function occurrenceSource(
 ): Promise<StoredItem<CalendarEvent>> {
   if (!data.recurrence) return withSourceCalendar({ url, etag, data }, calendars);
   const local = localEventItem(url, writes);
-  const item = local === undefined ? await storedEvent(account, url) : local;
+  const item =
+    local === undefined ? await storedEvent(accountHolding(account, calendars, url), url) : local;
   if (!item) throw new Error("This event is no longer here.");
   return withSourceCalendar(item, calendars);
 }

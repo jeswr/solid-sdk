@@ -14,6 +14,12 @@ import {
   type InsideWalk,
   useInsideAccess,
 } from "../../../shell/share/use-inside-access";
+import {
+  CLOSE_PROFILE,
+  holdsProfile,
+  PROFILE_STAYS_PUBLIC,
+  profileOf,
+} from "../../home/lib/permissions/public-profile";
 import type { DriveItem } from "../lib/client/client";
 import {
   type applySharing,
@@ -153,6 +159,7 @@ export function DriveShareDialog(props: DriveShareDialogProps) {
         if (change === "group") latest.current.onSaved();
       }}
       selfWebId={session.webId}
+      {...(item.url === profileOf(session.webId) ? { restrictWarning: CLOSE_PROFILE } : {})}
       {...(snapshot?.needsSave && snapshot.canManage
         ? { additionalAction: { label: "Save", run: (signal) => adapter.repair(item.url, signal) } }
         : {})}
@@ -162,6 +169,9 @@ export function DriveShareDialog(props: DriveShareDialogProps) {
           {disabledReason && <p role="status">{disabledReason}</p>}
           {snapshot?.notice && <p role="note">{snapshot.notice}</p>}
           {snapshot && (snapshot.contentsDiffer || folder) && <p role="note">{CONTENTS_DIFFER}</p>}
+          {snapshot && snapshot.state.link !== "none" && holdsProfile(item.url, session.webId) && (
+            <p role="note">{PROFILE_STAYS_PUBLIC}</p>
+          )}
           {general?.inherited && (
             <p>
               General access is inherited from {general.sources.join(", ")}. Change it at the

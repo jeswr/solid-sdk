@@ -13,6 +13,7 @@ import { NS } from "@jeswr/suite-vocab";
 import { DataFactory, Writer } from "n3";
 import { useContext, useEffect, useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { podCapabilities, sharePodDescription } from "../src/lib/session/pod-client";
 import type { SearchResponse, SearchSource } from "../src/shell/lib/search-results";
 import { ShellSearchProvider, useShellSearchSource } from "../src/shell/search/search-context";
 import { AccountsContext } from "../src/shell/session/accounts-context";
@@ -173,7 +174,10 @@ it("uses the advertised server and account fetch, reusing one discovery cache", 
     }),
   );
   const options = vi.mocked(createPodClient).mock.calls[0]?.[0];
-  expect(options?.capabilities).toBeDefined();
+  // The apps of this account and its search know the same about the pod.
+  const inApp = (async () => new Response()) as typeof fetch;
+  sharePodDescription(inApp, alice);
+  expect(options?.capabilities).toBe(podCapabilities(inApp));
   await options?.fetch(alice.storageUrl, { method: "HEAD" });
   expect(accounts.current.fetch).toHaveBeenCalledTimes(2);
   await source.search("again", { signal: signal() });

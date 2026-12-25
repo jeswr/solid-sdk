@@ -103,7 +103,7 @@ test("sheet: every state, retries, conflict actions, axe and screenshots", async
     if (scenario === "Offline with changes") {
       await expect(sheet.getByRole("button", { name: "Retry all" })).toBeDisabled();
       // Focus shows a tooltip only to someone using the keyboard.
-      await page.keyboard.press("Shift");
+      await page.keyboard.press("Tab");
       await sheet.getByRole("group", { name: "Reconnect to retry" }).focus();
       await expect(page.getByRole("tooltip")).toHaveText("Reconnect to retry");
       await sheet.getByRole("heading", { name: "Sync status", exact: true }).focus();

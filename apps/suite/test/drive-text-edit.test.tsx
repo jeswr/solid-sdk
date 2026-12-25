@@ -37,7 +37,10 @@ vi.mock("../src/apps/drive/state/outbox", async (original) => ({
   ...(await original<typeof import("../src/apps/drive/state/outbox")>()),
   useDriveOutbox: () => mocks.outbox,
 }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: mocks.push }) }));
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/drive/my",
+  useRouter: () => ({ push: mocks.push }),
+}));
 vi.mock("../src/apps/docs/hooks/open-with-docs", () => ({ openWithDocs: mocks.convert }));
 vi.mock("../src/apps/drive/lib/open-with/docs", async (original) => ({
   ...(await original<typeof import("../src/apps/drive/lib/open-with/docs")>()),
@@ -306,11 +309,15 @@ test("a save without a returned validator requires Reload before another save", 
   expect(get.queryByRole("textbox")).toBeNull();
 });
 
-test.each([
-  "missing",
-  "weak",
-] as const)("a %s ETag disables Save with a reason and never permits a conditional write", async (etag) => {
-  const { get } = await setup({ preview: true, etag });
+test("a weak ETag allows Save, and says what the storage can't promise", async () => {
+  const { get } = await setup({ preview: true, etag: "weak" });
+  await editText(get);
+  expect((get.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(false);
+  expect(get.getByText(/can't hold a file still while it is saved/)).not.toBeNull();
+});
+
+test("a missing ETag disables Save with a reason and never permits a conditional write", async () => {
+  const { get } = await setup({ preview: true, etag: "missing" });
   const write = vi.spyOn(drive.client, "write");
   await editText(get);
   const button = get.getByRole("button", { name: "Save" }) as HTMLButtonElement;

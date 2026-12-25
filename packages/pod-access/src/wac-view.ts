@@ -37,10 +37,21 @@ export interface WacViewOptions {
   root: string;
   /** Asks, without credentials, what the folders above the pod give everyone. */
   publicFetch?: Fetch | undefined;
+  /**
+   * A number that is another one after each write to the pod that did not go through this view, and
+   * after each notice of a change. Folder rules read before it changed are not used again.
+   */
+  changes?: (() => number) | undefined;
 }
 
 /** The view's own reads: always from the server, and never at another address. */
 const OWN_READ = { cache: "no-store", redirect: "manual" } as const;
+/**
+ * How long a reading may use what the folders above were just seen to give: one action checks many
+ * resources in the same few folders, one after the other. Any write through the view ends this, so
+ * a check made after a write always asks. Access documents are never written on the strength of it.
+ */
+const RECENT_MS = 2_000;
 const NO_BODY = new Set([204, 205, 304]);
 const PRINCIPALS = new Set<Subject["kind"]>(["agent", "public", "authenticated"]);
 const viewed = (acr: string) => acr.replace(/\.acr$/, ".acl");
@@ -103,6 +114,16 @@ function toPolicy(access: Iterable<Access>, url: string): EffectivePolicy {
   return { grants, denials: [] };
 }
 
+/** `work`, or the signal's reason once that is aborted. */
+function unlessAborted<T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (!signal) return work;
+  return new Promise((resolve, reject) => {
+    const stop = () => reject(signal.reason);
+    signal.addEventListener("abort", stop, { once: true });
+    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", stop));
+  });
+}
+
 /** A short name for what the folders pass down: another one when any of it changes. */
 async function fingerprint(access: AccessByPrincipal): Promise<string> {
   const stated = [...access]
@@ -137,10 +158,12 @@ async function unnamed(turtle: string): Promise<string> {
  * `folder/.acr` appears as `folder/.acl`, in the `Link` header and as an address:
  * - Reading it gives the COMPLETE access to the resource: its own rules and, because ACP adds
  *   rules up, those every folder above passes down. It is 404 while the resource has no document
- *   of its own, as in WAC. Its ETag changes with the folders' rules too, so an unchanged ETag
- *   means unchanged access.
+ *   of its own, as in WAC. Its ETag also changes when what the folders pass on does.
  * - Writing it (conditionally, after reading it) replaces the resource's own rules. A document
  *   that takes away what a folder above gives is refused: ACP could not honour it.
+ * - A reading may use folder rules read up to two seconds before, so a change made elsewhere shows
+ *   that much later, in the ETag too. Writing an access document always reads them again, and so
+ *   does the first reading after any write through the view or announced by `changes`.
  * - Where folders above the pod let everyone in, both are refused. What those folders give to
  *   signed-in or named people cannot be seen from the pod and is not shown.
  *
@@ -151,6 +174,7 @@ export function createWacView({
   fetch,
   root,
   publicFetch = globalThis.fetch,
+  changes = () => 0,
 }: WacViewOptions): Fetch {
   /** Access documents by the resource they govern, and the reverse by the address shown. */
   const documents = new Map<string, string>();
@@ -159,6 +183,11 @@ export function createWacView({
   const readable = new Map<string, { etag: string; passed: string }>();
   /** What the folders passed on when a resource was last seen without rules of its own. */
   const absent = new Map<string, string>();
+  /** What was last asked about the folders above, by folder. */
+  const recent = new Map<
+    string,
+    { since: number; at: number; before: number; answer: Promise<unknown> }
+  >();
   if (!new URL(root).pathname.endsWith("/")) throw new TypeError("A pod's address ends in a slash");
   let wac = false;
 
@@ -251,11 +280,39 @@ export function createWacView({
     }
   }
 
+  /**
+   * The answer to `ask`, or the one a reading got just before. It belongs to every reading that
+   * waits for it, so no caller's signal ends it, and a failure is not kept.
+   */
+  function shortly<T>(key: string, again: boolean, ask: () => Promise<T>): Promise<T> {
+    const last = recent.get(key);
+    // The time of day also passes while the device sleeps, but it can be set back.
+    const [since, at] = [Date.now(), performance.now()];
+    const before = changes();
+    const isRecent = (age: number) => age >= 0 && age < RECENT_MS;
+    if (!again && last?.before === before && isRecent(since - last.since) && isRecent(at - last.at))
+      return last.answer as Promise<T>;
+    const entry = { since, at, before, answer: ask() };
+    recent.set(key, entry);
+    entry.answer.catch(() => {
+      if (recent.get(key) === entry) recent.delete(key);
+    });
+    return entry.answer;
+  }
+
+  /** Send a write: what was read before it ended says nothing about access after it. */
+  async function changing(change: () => Promise<Response>): Promise<Response> {
+    try {
+      return await change();
+    } finally {
+      recent.clear();
+    }
+  }
+
   /** Refuse where the folders above the pod let everyone in: nothing in it can be kept private. */
-  async function requireClosedAbove(signal: AbortSignal | undefined): Promise<void> {
+  async function requireClosedAbove(): Promise<void> {
     const ask = (folder: string) =>
-      publicFromAbove(root, publicFetch, signal, folder).catch((cause) => {
-        signal?.throwIfAborted();
+      publicFromAbove(root, publicFetch, undefined, folder).catch((cause) => {
         throw refuse("unavailable", cause);
       });
     let above = await ask(root);
@@ -264,32 +321,35 @@ export function createWacView({
     if (above !== "closed") throw refuse(above === "public" ? "open" : "unavailable");
   }
 
-  /** What every folder of the pod above `resource` passes down to it. */
+  /** The rules a folder has for what is inside it. */
+  async function passedDown(folder: string): Promise<EffectivePolicy[]> {
+    const document = await documentOf(folder);
+    if (!document) return [];
+    const response = await fetch(document, { headers: { accept: "text/turtle" }, ...OWN_READ });
+    if (response.status === 404) return [];
+    if (!response.ok) throw refuse("unavailable", response.status);
+    const { grants, denials } = await parse(folder, document, response);
+    // A denial or a condition on the folder alone does not reach what is inside it.
+    const reaches = ({ appliesTo }: Grant) => appliesTo !== "resource";
+    return [{ grants: grants.filter(reaches), denials: denials.filter(reaches) }];
+  }
+
+  /** What every folder of the pod above `resource` passes down to it; `again` for a write. */
   async function inherited(
     resource: string,
     signal: AbortSignal | undefined,
+    again = false,
   ): Promise<AccessByPrincipal> {
-    const init = signal ? { signal } : {};
+    signal?.throwIfAborted();
     const folders: string[] = [];
     for (let at = parent(resource, root); at; at = parent(at, root)) folders.push(at);
-    const [, ...rules] = await Promise.all([
-      requireClosedAbove(signal),
-      ...folders.map(async (folder) => {
-        const document = await documentOf(folder, init);
-        if (!document) return [];
-        const response = await fetch(document, {
-          ...init,
-          headers: { accept: "text/turtle" },
-          ...OWN_READ,
-        });
-        if (response.status === 404) return [];
-        if (!response.ok) throw refuse("unavailable", response.status);
-        const { grants, denials } = await parse(folder, document, response);
-        // A denial or a condition on the folder alone does not reach what is inside it.
-        const reaches = ({ appliesTo }: Grant) => appliesTo !== "resource";
-        return [{ grants: grants.filter(reaches), denials: denials.filter(reaches) }];
-      }),
-    ]);
+    const [, ...rules] = await unlessAborted(
+      Promise.all([
+        shortly("above", again, requireClosedAbove),
+        ...folders.map((folder) => shortly(folder, again, () => passedDown(folder))),
+      ]),
+      signal,
+    );
     const access = byPrincipal(rules.flat());
     for (const entry of access.values()) {
       entry.own = new Set(entry.members);
@@ -369,7 +429,7 @@ export function createWacView({
     } catch (cause) {
       throw refuse("unsupported", cause);
     }
-    const passed = await inherited(resource, init.signal ?? undefined);
+    const passed = await inherited(resource, init.signal ?? undefined, true);
     const digest = await fingerprint(passed);
     // A folder that changed since would make its old access this resource's own.
     if (digest !== (seen ? seen.passed : (absent.get(document) ?? digest))) return failed(address);
@@ -384,7 +444,9 @@ export function createWacView({
     }
     const body = await writeAcp(toPolicy(wanted.values(), document), resource, document, "css");
     headers.set("content-type", "text/turtle");
-    const response = await fetch(document, { ...init, headers, body, redirect: "manual" });
+    const response = await changing(() =>
+      fetch(document, { ...init, headers, body, redirect: "manual" }),
+    );
     if (response.type === "opaqueredirect") throw refuse("unavailable");
     const answered = new Headers(response.headers);
     answered.delete("link");
@@ -425,15 +487,12 @@ export function createWacView({
         const sent = new Headers(init?.headers);
         const seen = readable.get(`${document} ${sent.get("if-match")}`);
         if (!seen) throw refuse("stale");
-        const passed = await inherited(resource, init?.signal ?? undefined);
+        const passed = await inherited(resource, init?.signal ?? undefined, true);
         if ((await fingerprint(passed)) !== seen.passed) return failed(address);
         sent.set("if-match", seen.etag);
-        const response = await fetch(document, {
-          ...init,
-          method,
-          headers: sent,
-          redirect: "manual",
-        });
+        const response = await changing(() =>
+          fetch(document, { ...init, method, headers: sent, redirect: "manual" }),
+        );
         if (response.type === "opaqueredirect") throw refuse("unavailable");
         const headers = new Headers(response.headers);
         headers.delete("link");
@@ -441,7 +500,9 @@ export function createWacView({
       }
     }
     // A plain call stays one: the transport sees exactly what the caller sent.
-    const response = await (init === undefined ? fetch(input) : fetch(input, init));
+    const send = () => (init === undefined ? fetch(input) : fetch(input, init));
+    const reads = method === "GET" || method === "HEAD";
+    const response = await (reads ? send() : changing(send));
     return wac ? response : translateLinks(address, response, method === "HEAD");
   };
 }

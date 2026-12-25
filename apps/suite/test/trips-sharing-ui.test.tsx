@@ -1,0 +1,415 @@
+// AUTHORED-BY Claude Opus 5.6
+// @vitest-environment jsdom
+// Sharing a trip from its page, and opening one that someone else shared.
+import type { Reservation } from "@jeswr/solid-trips";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { readAgreements } from "../src/lib/other-pods/agreements";
+import type { PodSession } from "../src/lib/session/pod-session";
+import type { ShareDialogProps } from "../src/shell/share";
+import { ANNA, dinner, documentOf, MAIL, stay, tripsPod } from "./trips-pod";
+
+const mocks = vi.hoisted(() => ({
+  session: undefined as unknown,
+  search: "",
+  online: "online",
+  replace: vi.fn(),
+  share: undefined as unknown,
+  entries: [] as { source: string }[],
+}));
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/trips",
+  useRouter: () => ({ push: () => {}, replace: mocks.replace }),
+  useSearchParams: () => new URLSearchParams(mocks.search),
+}));
+vi.mock("@/lib/session/pod-session", () => ({
+  PodSessionProvider: ({ children }: { children: ReactNode }) => children,
+  usePodSessionState: () => ({ status: "ready", session: mocks.session }),
+}));
+vi.mock("@/shell/app-frame", () => ({
+  AppSessionGuard: ({ children }: { children: ReactNode }) => children,
+  AppHeading: ({ children }: { children: ReactNode }) => <h1>{children}</h1>,
+  AppFrame: ({ children }: { children: ReactNode }) => <main>{children}</main>,
+}));
+vi.mock("@/shell/sync/connection-state", () => ({ useConnectionState: () => mocks.online }));
+vi.mock("@/apps/calendar/components/add-to-calendar", () => ({
+  AddToCalendar: ({ entries }: { entries: { source: string }[] }) => {
+    mocks.entries = entries;
+    return <button type="button">Add to calendar</button>;
+  },
+}));
+vi.mock("@/apps/drive/state/foreign-owner", () => ({
+  useForeignOwner: (_session: unknown, _url: string, ask: boolean) => (ask ? "Olga" : undefined),
+}));
+vi.mock("@/shell/share", async (original) => ({
+  ...(await original<object>()),
+  // The dialog has tests of its own. These are about what Trips gives it.
+  ShareDialog: (props: ShareDialogProps) => {
+    mocks.share = props;
+    return (
+      <div role="dialog" aria-label={`Share ${props.name}`}>
+        {props.notice}
+        <button type="button" onClick={() => props.onOpenChange(false)}>
+          Done
+        </button>
+      </div>
+    );
+  },
+}));
+const { TripsApp } = await import("../src/apps/trips/components/trips-app");
+
+type Kit = Awaited<ReturnType<typeof tripsPod>>;
+let kit: Kit;
+let id: string;
+beforeEach(async () => {
+  vi.stubGlobal("matchMedia", () => ({
+    matches: false,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
+  localStorage.clear();
+  mocks.online = "online";
+  mocks.replace.mockClear();
+  kit = await tripsPod();
+  id = await kit.make("Lisbon", [{ ...stay, underName: "Olga Reis" }]);
+});
+afterEach(cleanup);
+
+const dialogProps = () => mocks.share as ShareDialogProps;
+const press = (name: string | RegExp) =>
+  act(async () => {
+    fireEvent.click(screen.getByRole("button", { name }));
+  });
+/** The trip's page as its owner sees it. */
+async function openOwn(search = new URLSearchParams({ trip: documentOf(id) }).toString()) {
+  mocks.session = kit.session;
+  mocks.search = search;
+  render(<TripsApp />);
+  await screen.findByRole("heading", { level: 1, name: "Lisbon" });
+}
+const sharing = () => screen.queryByRole("region", { name: "Sharing" });
+async function shareWithAnna() {
+  for (const item of [...kit.trip(id).reservations, id]) await kit.allow(item, ANNA);
+  await kit.state.lookAgain(id);
+}
+
+it("shares from the trip's page, naming each booking with its confirmation number and name", async () => {
+  await openOwn();
+  expect(sharing()).toBeNull();
+  await press("Share");
+  const dialog = screen.getByRole("dialog", { name: "Share Lisbon" });
+  const listed = within(dialog).getByRole("list", { name: "Bookings that are shared" });
+  expect(listed.textContent).toBe("Casa Azulconfirmation HOTEL7, booked under Olga Reis");
+  expect(dialog.textContent).toContain("change or cancel a booking");
+  const { url, roles, adapter, suiteHref, additionalAction, onSaved } = dialogProps();
+  expect(url).toBe(documentOf(id));
+  expect(roles).toEqual(["viewer"]);
+  const link = new URL(suiteHref);
+  expect(link.searchParams.get("trip")).toBe(documentOf(id));
+  expect(link.searchParams.getAll("with")).toHaveLength(1);
+  await act(async () => {
+    await adapter.load(url, new AbortController().signal);
+    await adapter.setPerson(url, ANNA, "viewer");
+    onSaved?.({ url, change: "people" });
+  });
+  expect(await screen.findByText("Shared with 1 person")).toBeDefined();
+  await act(async () => additionalAction?.run());
+  expect(await kit.who(kit.trip(id).reservations[0] as string)).toEqual([ANNA]);
+  await press("Done");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await act(async () => kit.open(id));
+  await press("Share");
+  await press("Done");
+  expect(await screen.findByText("Anyone with the link can view it")).toBeDefined();
+});
+
+it("lists the cost and the notes that go along with each booking", async () => {
+  const [first] = kit.trip(id).reservations as [string];
+  kit.state.editBooking(first, {
+    ...stay,
+    price: 240.5,
+    currency: "EUR",
+    notes: "Door code 4471",
+  });
+  await vi.waitFor(() => expect(kit.state.getSnapshot().saving).toBe(0));
+  await openOwn();
+  await press("Share");
+  const listed = screen.getByRole("list", { name: "Bookings that are shared" });
+  expect(listed.textContent).toContain("costs €240.50, with your notes on it");
+});
+it("says which bookings aren't shared yet and shares them with one press", async () => {
+  await shareWithAnna();
+  kit.state.addBooking(id, dinner);
+  await kit.settle();
+  await openOwn();
+  expect(sharing()?.textContent).toContain("1 booking isn't shared yet: Marisol.");
+  await press("Share 1 booking");
+  await waitFor(() => expect(sharing()).toBeNull());
+  const added = kit.trip(id).reservations.at(-1) as string;
+  expect(await kit.who(added)).toEqual([ANNA]);
+});
+
+it("offers to close a booking that people who can't open the trip can open", async () => {
+  const item = kit.trip(id).reservations[0] as string;
+  await kit.allow(item, ANNA);
+  await openOwn();
+  expect(sharing()?.textContent).toContain("can be opened by people who can't open this trip");
+  await press("Remove their access");
+  await waitFor(() => expect(sharing()).toBeNull());
+  expect(await kit.who(item)).toEqual([]);
+});
+
+it("says when it can't tell who has access, and looks again", async () => {
+  await kit.allow(id, ANNA, "editor");
+  await openOwn();
+  expect(sharing()?.textContent).toContain("couldn't check who can open this trip");
+  await press("See who has access");
+  await press("Done");
+  await kit.allow(id, ANNA, null);
+  await kit.allow(kit.trip(id).reservations[0] as string, ANNA, "editor");
+  await press("Check again");
+  await waitFor(() => expect(sharing()?.textContent).toContain("who can open Casa Azul"));
+  cleanup();
+  mocks.online = "offline";
+  await openOwn();
+  expect(sharing()).toBeNull();
+  expect(screen.getByRole("button", { name: "Share" }).hasAttribute("disabled")).toBe(true);
+});
+
+it("never offers to share a booking from Mail, only a copy of it", async () => {
+  await kit.pod.fetch(documentOf(MAIL), {
+    method: "PUT",
+    headers: { "content-type": "text/turtle" },
+    body: `@prefix s: <http://schema.org/>. <#it> a s:FlightReservation; s:reservationNumber "MAIL9".`,
+  });
+  const mail: Reservation = { id: MAIL, kind: "FlightReservation", reservationNumber: "MAIL9" };
+  kit.state.link(id, [mail]);
+  await kit.settle();
+  await shareWithAnnaOwn();
+  await openOwn();
+  const read = kit.state.getSnapshot().reservations.find((item) => item.id === MAIL);
+  expect(read).toBeDefined();
+  await waitFor(() =>
+    expect(sharing()?.textContent).toContain("1 booking from Mail isn't shared."),
+  );
+  await press("Share");
+  const listed = screen.getByRole("list", { name: "Bookings that aren't shared" });
+  expect(listed.textContent).toContain("Flight");
+  await press("Done");
+  await press("Copy Flight into Trips");
+  await waitFor(() => expect(sharing()?.textContent).toContain("isn't shared yet: Flight"));
+});
+async function shareWithAnnaOwn() {
+  for (const item of kit.trip(id).reservations) if (item !== MAIL) await kit.allow(item, ANNA);
+  await kit.allow(id, ANNA);
+}
+
+/** Anna's account, whose requests the pod answers by its own rules once she agrees to be known. */
+function anna(overrides: Partial<Record<keyof PodSession, unknown>> = {}) {
+  const granted = new Set<string>();
+  const asked: string[] = [];
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    asked.push(url);
+    const rules = await kit.pod.fetch(`${url}.acl`);
+    const text = rules.ok ? await rules.text() : "";
+    const open = text.includes("foaf/0.1/Agent") || (granted.has(url) && text.includes(ANNA));
+    if (!open) return new Response(null, { status: granted.has(url) ? 403 : 401 });
+    return kit.pod.fetch(input, init);
+  };
+  const session = {
+    mode: "solid",
+    webId: ANNA,
+    displayName: "Anna",
+    storageUrl: "https://anna.example/",
+    fetch,
+    publicFetch: fetch,
+    subscribe: () => () => {},
+    grantResource: async (url: string) => {
+      granted.add(url);
+      return { revoke: () => granted.delete(url) };
+    },
+    ...overrides,
+  } as unknown as PodSession;
+  return { session, granted, asked };
+}
+async function openTheirs(session: PodSession, names?: string[], trip = documentOf(id)) {
+  mocks.session = session;
+  const query = new URLSearchParams({ trip });
+  for (const name of names ?? kit.trip(id).reservations.map((item) => item.split(/[/#]/).at(-2)))
+    query.append("with", name as string);
+  mocks.search = query.toString();
+  render(<TripsApp />);
+}
+const list = () => {
+  cleanup();
+  mocks.search = "";
+  render(<TripsApp />);
+};
+
+it("opens a trip someone shared after asking once, to view, and remembers it", async () => {
+  await shareWithAnna();
+  const { session, granted, asked } = anna();
+  await openTheirs(session);
+  expect(await screen.findByText("This trip is private")).toBeDefined();
+  await press("Open with your account");
+  await screen.findByRole("heading", { level: 1, name: "Lisbon" });
+  expect([...granted].sort()).toEqual([id, ...kit.trip(id).reservations].map(documentOf).sort());
+  expect(document.body.textContent).toContain(
+    `Olga (${new URL(id).host}) shared this trip. You can view it, and not change it.`,
+  );
+  const card = screen.getByRole("article", { name: "Casa Azul" });
+  expect(card.textContent).toContain("HOTEL7");
+  expect(card.textContent).toContain("Booked under Olga Reis");
+  for (const name of [/^Actions for/, /^Add a booking/, "Share", "Add bookings", /^More actions/])
+    expect(screen.queryByRole("button", { name })).toBeNull();
+  expect(mocks.entries.map(({ source }) => source)).toEqual([id, kit.trip(id).reservations[0]]);
+  // Nothing is set up or written in Anna's own pod.
+  expect(asked.some((url) => url.startsWith("https://anna.example/"))).toBe(false);
+
+  // Another visit asks nothing, also when the address names no booking.
+  cleanup();
+  const later = anna();
+  await openTheirs(later.session, []);
+  await screen.findByRole("article", { name: "Casa Azul" });
+  expect(screen.queryByRole("button", { name: "Open with your account" })).toBeNull();
+  expect(later.granted.size).toBe(2);
+  expect(readAgreements(later.session).map(({ name }) => name)).toEqual(["Lisbon"]);
+
+  // Her own list of trips has it, and lets go of it.
+  const { OpenedTrips } = await import("../src/apps/trips/components/opened-trips");
+  cleanup();
+  render(<OpenedTrips session={later.session} />);
+  const link = screen.getByRole("link", { name: "Lisbon" });
+  expect(new URL(link.getAttribute("href") as string, location.href).searchParams.get("trip")).toBe(
+    documentOf(id),
+  );
+  await press("Remove Lisbon from this list");
+  expect(screen.queryByRole("heading", { name: "Opened from other people" })).toBeNull();
+  expect(localStorage).toHaveLength(0);
+  // Removed from the list, it asks again.
+  expect(later.granted.size).toBe(0);
+  cleanup();
+  await openTheirs(anna().session);
+  await screen.findByText("This trip is private");
+});
+
+it("shows the list of trips opened from other people under the reader's own", async () => {
+  localStorage.setItem(
+    `trips:shared:${kit.session.webId}`,
+    JSON.stringify([{ url: "https://ben.example/trips/a.ttl", name: "Porto", opened: 1 }]),
+  );
+  mocks.session = kit.session;
+  list();
+  expect(await screen.findByRole("link", { name: "Porto" })).toBeDefined();
+});
+
+it("says which bookings aren't shared with the reader, and asks for a private one by name", async () => {
+  await shareWithAnna();
+  kit.state.addBookings(id, [dinner, { ...dinner, title: "Museum" }]);
+  await kit.settle();
+  const [, museum] = kit.trip(id).reservations.slice(1) as [string, string];
+  await kit.allow(museum, ANNA);
+  const { session } = anna();
+  await openTheirs(session, [
+    documentOf(kit.trip(id).reservations[0] as string)
+      .split("/")
+      .at(-1) as string,
+  ]);
+  await screen.findByText("This trip is private");
+  await press("Open with your account");
+  await screen.findByRole("heading", { level: 1, name: "Lisbon" });
+  expect(document.body.textContent).toContain("2 bookings on this trip are private.");
+  await press("Open with your account");
+  await screen.findByRole("article", { name: "Museum" });
+  expect(document.body.textContent).toContain(
+    "1 booking on this trip isn't shared with you. Ask Olga",
+  );
+  expect(screen.queryByRole("button", { name: "Open with your account" })).toBeNull();
+});
+
+it("tells a booking that has gone from one that couldn't be read, and tries again", async () => {
+  await kit.open(id);
+  for (const item of kit.trip(id).reservations) await kit.open(item);
+  await kit.state.lookAgain(id);
+  kit.state.addBookings(id, [dinner, { ...dinner, title: "Museum" }]);
+  await kit.settle();
+  const [first, gone, flaky] = kit.trip(id).reservations.map(documentOf) as [
+    string,
+    string,
+    string,
+  ];
+  const { session } = anna({ mode: "extension" });
+  const { fetch } = session;
+  let down = true;
+  const answering: typeof fetch = async (input, init) => {
+    const url = String(input);
+    if (url === gone) return new Response(null, { status: 404 });
+    if (url === flaky)
+      return down ? new Response(null, { status: 500 }) : kit.pod.fetch(input, init);
+    return fetch(input, init);
+  };
+  await openTheirs({ ...session, publicFetch: answering } as PodSession);
+  await screen.findByRole("heading", { level: 1, name: "Lisbon" });
+  expect(first).toBeDefined();
+  expect(document.body.textContent).toContain("1 booking on this trip isn't there any more.");
+  expect(document.body.textContent).toContain("1 booking on this trip couldn't be read.");
+  down = false;
+  await press("Try again");
+  await screen.findByRole("article", { name: "Museum" });
+  expect(document.body.textContent).not.toContain("couldn't be read");
+});
+
+it("marks a booking its owner hasn't checked", async () => {
+  await kit.open(id);
+  await kit.state.lookAgain(id);
+  kit.state.addBooking(id, { ...dinner, trust: "unverified" });
+  await kit.settle();
+  for (const item of kit.trip(id).reservations) await kit.open(item);
+  await openTheirs(anna().session);
+  const card = await screen.findByRole("article", { name: "Marisol" });
+  expect(card.textContent).toContain("Not checked by its owner");
+  expect(screen.getByRole("article", { name: "Casa Azul" }).textContent).not.toContain("checked");
+});
+
+it.each([
+  ["http://192.168.1.4/trips/a.ttl", "This link can't be opened"],
+  ["https://ben.example/trips/gone.ttl", "This trip isn't here any more"],
+  ["https://ben.example/trips/list.ttl", "This isn't a trip"],
+  ["https://ben.example/trips/down.ttl", "Couldn't open this trip"],
+])("explains why %s doesn't open", async (url, title) => {
+  const { session } = anna();
+  const fetch = vi.fn(async (input: RequestInfo | URL) => {
+    const name = String(input);
+    if (name.includes("gone")) return new Response(null, { status: 404 });
+    if (name.includes("down")) return new Response(null, { status: 503 });
+    return new Response("<#it> a <http://schema.org/ItemList>.", {
+      headers: { "content-type": "text/turtle" },
+    });
+  });
+  await openTheirs({ ...session, fetch } as unknown as PodSession, [], url);
+  expect(await screen.findByText(title)).toBeDefined();
+  if (url.startsWith("http:")) expect(fetch).not.toHaveBeenCalled();
+  if (url.includes("down")) {
+    const before = fetch.mock.calls.length;
+    await press("Try again");
+    await waitFor(() => expect(fetch.mock.calls.length).toBeGreaterThan(before));
+  }
+  expect(localStorage).toHaveLength(0);
+});
+
+it("leaves no note of a trip for an account that has been signed out", async () => {
+  await kit.open(id);
+  await openTheirs(anna({ active: () => false }).session, []);
+  await screen.findByRole("heading", { level: 1, name: "Lisbon" });
+  expect(localStorage).toHaveLength(0);
+});
+
+it("the owner's own link opens the trip to edit, at its usual address", async () => {
+  await openOwn(new URLSearchParams({ trip: documentOf(id), with: "a.ttl" }).toString());
+  expect(screen.getByRole("button", { name: "Add bookings" })).toBeDefined();
+  expect(mocks.replace).toHaveBeenCalledWith(
+    `/trips?trip=${encodeURIComponent(documentOf(id).split("/").at(-1) as string)}`,
+  );
+});

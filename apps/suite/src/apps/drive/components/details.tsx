@@ -117,7 +117,7 @@ export function DetailsPane({
   const item = detailsItems[0];
   const owner = useItemOwner(detailsItems.length === 1 ? item?.url : undefined);
   const { session } = useDrive();
-  const access = useItemAccess(detailsItems.length === 1 ? item?.url : undefined);
+  const access = useItemAccess(detailsItems.length === 1 ? (item?.target ?? item?.url) : undefined);
   const people = access.people.slice(0, PEOPLE_SHOWN);
   const personName = useDisplayNames(
     people.map((person) => person.webId),

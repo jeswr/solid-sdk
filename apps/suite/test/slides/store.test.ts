@@ -223,6 +223,33 @@ describe("delete with undo", () => {
     store.dispose();
     next.store.dispose();
   });
+  // The next visit used to stop at saving, so what belonged to the presentation stayed shared.
+  it("carries on with a deletion that a closing page interrupted after the last save", async () => {
+    const { store, repo, persist } = setup();
+    vi.mocked(repo.remove).mockReturnValueOnce(new Promise(() => {}));
+    store.edit(item().url, newDeck("Edited"));
+    const written = () => persist.mock.calls.at(-1)?.[0] as string;
+    store.remove(item().url);
+    const unsaved = written();
+    await vi.advanceTimersByTimeAsync(6000);
+    const once = setup([]);
+    once.store.restore(written());
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(once.repo.save).not.toHaveBeenCalled();
+    expect(once.repo.remove).toHaveBeenCalledOnce();
+    // Even if that wasn't written down: the file is in Trash, so there is nothing to save.
+    const late = setup([]);
+    vi.mocked(late.repo.save).mockRejectedValue(
+      Object.assign(new Error("gone"), { code: "not-found" }),
+    );
+    late.store.restore(unsaved);
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(late.repo.remove).toHaveBeenCalledOnce();
+    expect(late.report).not.toHaveBeenCalled();
+    expect(late.store.getSnapshot().decks).toEqual([]);
+    once.store.dispose();
+    late.store.dispose();
+  });
   it("moves a file once, and can't take it back while it moves", async () => {
     const { store, repo, report } = setup();
     const move = deferred<void>();
@@ -503,6 +530,11 @@ describe("overlapping saves", () => {
     await store.flush();
     expect(repo.save).toHaveBeenCalledTimes(1);
     expect(store.getSnapshot().conflict?.local.name).toBe("Mine");
+    // Until the person has answered, nothing else is taken over.
+    const read = vi.fn();
+    Object.assign(repo, { read });
+    await store.refresh(item().url);
+    expect(read).not.toHaveBeenCalled();
     store.dispose();
   });
   it("stops retrying its own versions after a bounded number of attempts", async () => {
@@ -519,6 +551,78 @@ describe("overlapping saves", () => {
     await store.flush();
     expect(repo.save).toHaveBeenCalledTimes(3);
     expect(store.getSnapshot().conflict?.local.name).toBe("Mine-4");
+    store.dispose();
+  });
+  /** A store whose presentation has two slides, and the same saved by someone else meanwhile. */
+  const shared = () => {
+    const slides = ["one", "two"].map((id, position) => ({ ...newSlide(id), title: id, position }));
+    const from = { ...item(), deck: { ...item().deck, slides } };
+    const titled = (deck: Deck, id: string, title: string): Deck => ({
+      ...deck,
+      slides: deck.slides.map((slide) => (slide.id === id ? { ...slide, title } : slide)),
+    });
+    const made = setup([from, { ...item("Another"), url: `${container}two.ttl` }]);
+    const read = vi.fn();
+    Object.assign(made.repo, { read });
+    const titles = () => made.store.getSnapshot().decks[0]?.deck.slides.map(({ title }) => title);
+    const theirs = (title = "Theirs", etag = '"9"') => ({
+      ...from,
+      etag,
+      deck: titled(from.deck, "two", title),
+    });
+    return { ...made, from, titled, read, titles, theirs };
+  };
+  it("saves over someone else's version with both changes in it, and undoes only its own", async () => {
+    const { store, repo, from, titled, titles, theirs, report } = shared();
+    vi.mocked(repo.save).mockImplementationOnce(async (_current, deck) => {
+      throw new DeckConflictError(deck, theirs());
+    });
+    store.edit(from.url, titled(from.deck, "one", "Mine"));
+    await store.flush();
+    expect(repo.save).toHaveBeenLastCalledWith(
+      expect.objectContaining({ etag: '"9"' }),
+      expect.anything(),
+      false,
+    );
+    expect(titles()).toEqual(["Mine", "Theirs"]);
+    expect(store.getSnapshot()).toMatchObject({ pending: 0, conflict: null });
+    expect(report).not.toHaveBeenCalled();
+    store.undoEdit(from.url);
+    expect(titles()).toEqual(["one", "Theirs"]);
+    store.redoEdit(from.url);
+    expect(titles()).toEqual(["Mine", "Theirs"]);
+    store.dispose();
+  });
+  it("shows what someone else saved, but never over an edit not saved yet", async () => {
+    const { store, from, titled, read, titles, theirs } = shared();
+    read.mockResolvedValue(theirs());
+    await store.refresh(from.url);
+    expect(titles()).toEqual(["one", "Theirs"]);
+    // The same version again, and a presentation that isn't open, change nothing.
+    const shown = store.getSnapshot();
+    await store.refresh(from.url);
+    await store.refresh(`${container}other.ttl`);
+    expect(store.getSnapshot()).toBe(shown);
+    // An edit made while the pod was being asked stays.
+    read.mockImplementationOnce(async () => {
+      store.edit(from.url, titled(from.deck, "one", "Mine"));
+      return theirs("Later", '"10"');
+    });
+    await store.refresh(from.url);
+    expect(titles()).toEqual(["Mine", "two"]);
+    read.mockClear();
+    await store.refresh(from.url);
+    expect(read).not.toHaveBeenCalled();
+    store.dispose();
+  });
+  it("forgets steps that someone else's change has overtaken", async () => {
+    const { store, from, titled, read, titles, theirs } = shared();
+    store.edit(from.url, titled(from.deck, "two", "Mine"));
+    await store.flush();
+    read.mockResolvedValue(theirs());
+    await store.refresh(from.url);
+    expect(titles()).toEqual(["one", "Theirs"]);
+    expect(store.canUndoEdit(from.url)).toBe(false);
     store.dispose();
   });
   it("explains when the pod gives no strong version to save with", async () => {
@@ -790,6 +894,45 @@ it("swaps a presentation's pictures for its own copies without adding an undo st
   expect(store.canUndoEdit(item().url)).toBe(false);
   store.replacePictures("https://pod.example/slides/gone.ttl", new Map());
   expect(store.getSnapshot().pending).toBe(1);
+  await store.dispose();
+});
+it("keeps to a presentation's own copies of pictures when an edit is undone or redone", async () => {
+  // Undo used to bring back the addresses that the copies were made from.
+  const theirs = "https://a.example/1.png";
+  const own = `${container}own.png`;
+  const deck = { ...newDeck("A"), slides: [{ ...newSlide("a"), image: theirs }] };
+  const { store } = setup([{ ...item(), deck }]);
+  const { url } = item();
+  const image = () => store.getSnapshot().decks[0]?.deck.slides[0]?.image;
+  store.edit(url, { ...deck, name: "B" });
+  store.edit(url, { ...deck, name: "C" });
+  store.undoEdit(url);
+  store.replacePictures(url, new Map([[theirs, own]]));
+  expect(image()).toBe(own);
+  store.undoEdit(url);
+  expect(image()).toBe(own);
+  store.redoEdit(url);
+  store.redoEdit(url);
+  expect(store.getSnapshot().decks[0]?.deck.name).toBe("C");
+  expect(image()).toBe(own);
+  await store.dispose();
+});
+it("undoing the deletion of a slide never takes back what someone else wrote on it since", async () => {
+  // The deleted slide used to come back as it was, over the other person's words.
+  const [a, b] = [newSlide("a"), newSlide("b")];
+  const deck = { ...newDeck("Plan", new Date(0)), slides: [a, b] };
+  const { store, repo } = setup([{ ...item(), deck }]);
+  const { url } = item();
+  const theirs = { ...deck, slides: [a, { ...b, position: 1, body: "Theirs" }] };
+  store.edit(url, { ...deck, slides: [a] });
+  vi.mocked(repo.save).mockRejectedValueOnce(
+    new DeckConflictError(deck, { url, etag: '"5"', deck: theirs }),
+  );
+  await store.flush();
+  const body = () => store.getSnapshot().decks[0]?.deck.slides[1]?.body;
+  expect(body()).toBe("Theirs");
+  store.undoEdit(url);
+  expect(body()).toBe("Theirs");
   await store.dispose();
 });
 describe("edit history", () => {
@@ -1116,4 +1259,17 @@ describe("presentations outside the collection", () => {
     expect(store.getSnapshot().conflict).toMatchObject({ url, local: { name: "Mine" } });
     expect(report).toHaveBeenCalledTimes(1);
   });
+});
+it("says whether the pod has every edit, before an earlier version replaces them", async () => {
+  const { store, repo } = setup([item()]);
+  const { url } = item();
+  await expect(store.settle(url)).resolves.toBe(true);
+  expect(repo.save).not.toHaveBeenCalled();
+  store.edit(url, newDeck("Edited"));
+  // Going back used to continue after a failed save, and what was on screen was kept nowhere.
+  vi.mocked(repo.save).mockRejectedValue(new Error("offline"));
+  await expect(store.settle(url)).resolves.toBe(false);
+  vi.mocked(repo.save).mockImplementation(async (current, deck) => ({ ...current, deck }));
+  await expect(store.settle(url)).resolves.toBe(true);
+  await store.dispose();
 });

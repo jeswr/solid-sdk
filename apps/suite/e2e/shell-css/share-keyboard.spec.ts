@@ -153,10 +153,13 @@ test("scenario 7: keyboard-only file share and revoke keep visible focus and res
     await page.keyboard.type(cssAccount("bob").webId);
     await visibleFocus(page);
     await key(page, "Enter");
-    const role = dialog.getByRole("combobox", { name: "New person's role", exact: true });
-    await choose(page, role, "Editor");
-    await expect(role).toContainText("Editor");
-    await activate(page, dialog.getByRole("button", { name: "Add", exact: true }));
+    // Tab stops at the role that is chosen; the arrow keys choose another.
+    await reach(page, dialog.getByRole("radio", { name: "Viewer", exact: true }));
+    const editor = dialog.getByRole("radio", { name: "Editor", exact: true });
+    for (let step = 0; step < 4 && !(await editor.isChecked()); step++)
+      await page.keyboard.press("ArrowRight");
+    await expect(editor).toBeChecked();
+    await activate(page, dialog.getByRole("button", { name: "Share", exact: true }));
     const bobRow = dialog.locator(`[data-share-row="${cssAccount("bob").webId}"]`);
     const bobRole = bobRow.getByRole("combobox");
     await expect(bobRole).toContainText("Editor");

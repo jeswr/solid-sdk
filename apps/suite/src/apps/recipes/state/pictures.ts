@@ -6,6 +6,8 @@ import { rasterBlobUrl } from "@jeswr/suite-ui/blob-url";
 export interface RecipePictures {
   /** Whether a picture is in the person's own pod, so that showing it contacts nobody else. */
   owned(url: string): boolean;
+  /** A picture in the person's own pod, as the file it is. */
+  read(url: string): Promise<Blob>;
   /** An address for an <img>. Each picture is fetched once while Recipes is open. */
   show(url: string): Promise<string>;
   /** Fetch a picture from another website. Only after the person asked for it. */
@@ -43,6 +45,7 @@ export function createPictures(
   };
   return {
     owned: store.ownsPicture,
+    read: store.readPicture,
     fetchWeb,
     show(url) {
       const known = shown.get(url);

@@ -10,4 +10,4 @@ export type {
   WebhookTopic,
 } from "./webhook-subscriptions.js";
 // AUTHORED-BY Codex GPT-6
-export { createWebhookSubscriptions } from "./webhook-subscriptions.js";
+export { createWebhookSubscriptions, WebhookCleanupError } from "./webhook-subscriptions.js";

@@ -125,7 +125,17 @@ export async function afterCommentPosted(
       return "Comment saved. The document owner needs to set its permissions before you can edit it.";
     return "Comment saved. We couldn't verify its permissions. Check sharing before continuing.";
   }
-  if (!notifyAgents || !session.publicFetch) return;
+  return notifyAgents ? notifyMentioned(session, document, comment, notifier) : undefined;
+}
+
+/** Tells the people a comment names, and answers what to say if one couldn't be told. */
+export async function notifyMentioned(
+  session: PodSession,
+  document: string,
+  comment: DocumentComment,
+  notifier = createNotify,
+): Promise<string | undefined> {
+  if (session.mode === "demo" || !session.publicFetch) return;
   let failed = false;
   for (const person of new Set(comment.mentions)) {
     if (person === session.webId || session.active?.() === false) continue;

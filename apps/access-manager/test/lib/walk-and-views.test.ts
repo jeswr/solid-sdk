@@ -3,10 +3,11 @@
 // Storage walk (progressive, bounded, .acl-skipping, degrades on errors) +
 // dashboard aggregations (by-resource / by-agent, public flagged, owner
 // excluded, inherited marked) + the data-class grouping and summary.
+import { fetchRdf } from "@jeswr/fetch-rdf";
 import { describe, expect, it } from "vitest";
 import { byAgent, byResource, PUBLIC_AGENT } from "../../src/lib/grants.js";
 import { resolveAgentDisplay, storageRoots } from "../../src/lib/profile.js";
-import { type WalkedNode, walkStorage } from "../../src/lib/storage-walk.js";
+import { containerMembers, type WalkedNode, walkStorage } from "../../src/lib/storage-walk.js";
 import {
   classAccessSummary,
   classLabel,
@@ -30,6 +31,20 @@ describe("walkStorage", () => {
     expect(urls).toContain(`${POD}contacts/alice.ttl`);
     expect(urls).toContain(`${POD}docs/report.ttl`);
     expect(urls.some((u) => u.endsWith(".acl"))).toBe(false);
+  });
+
+  it("lists only the members stated of the container itself", async () => {
+    const { dataset } = await fetchRdf(POD, {
+      fetch: async () =>
+        new Response(
+          "<#note> <http://www.w3.org/ns/ldp#contains> <other>. <> <http://www.w3.org/ns/ldp#contains> <a>, <b/>.",
+          { headers: { "content-type": "text/turtle" } },
+        ),
+    });
+    expect(containerMembers(dataset, POD)).toEqual([
+      { url: `${POD}a`, isContainer: false },
+      { url: `${POD}b/`, isContainer: true },
+    ]);
   });
 
   it("marks inherited vs own ACLs on nodes", async () => {

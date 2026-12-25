@@ -123,6 +123,12 @@ export interface Outgoing extends Message {
   /** Failed because it was written over a day ago and waits for the user's Retry (#601 F7). */
   stale?: true | undefined;
 }
+export interface SendDetails {
+  /** When it was written: now, unless two messages sent together have to keep their order. */
+  at?: Date;
+  /** Passed on from another conversation (see `ChatMessage.forwarded`). */
+  forwarded?: boolean;
+}
 export interface ChatOutboxConnection {
   outbox: Outbox;
   storage(): Promise<StorageClient>;
@@ -176,6 +182,7 @@ const sendOptions = (item: Outgoing) => ({
   id: item.localId,
   at: item.at,
   ...(item.inReplyTo !== undefined ? { inReplyTo: item.inReplyTo } : {}),
+  ...(item.forwarded ? { forwarded: item.forwarded } : {}),
 });
 /**
  * Chat presentation and delivery policy over the SDK's durable, cross-tab queue. Without a
@@ -308,6 +315,7 @@ export class ChatOutbox {
       new Date(value.at),
       value.inReplyTo,
     );
+    if (value.forwarded === true) item.forwarded = true;
     if (item.id.split("#")[0] !== url) throw new TypeError("Chat intent destination mismatch");
     return item;
   }
@@ -426,6 +434,7 @@ export class ChatOutbox {
         localId: item.localId,
         at: item.at.toISOString(),
         ...(item.inReplyTo !== undefined ? { inReplyTo: item.inReplyTo } : {}),
+        ...(item.forwarded ? { forwarded: item.forwarded } : {}),
       }),
       contentType: "application/vnd.solid-suite.chat-intent+json",
       label: "Send chat message",
@@ -487,6 +496,7 @@ export class ChatOutbox {
       draft: item.draft,
       status: "sending",
       ...(item.inReplyTo !== undefined ? { inReplyTo: item.inReplyTo } : {}),
+      ...(item.forwarded ? { forwarded: item.forwarded } : {}),
       // Another tab leaves the copy alone while this tab is open (sst-5c53).
       ...(holdDirectLock() ? { tab: TAB } : {}),
     };
@@ -842,8 +852,14 @@ export class ChatOutbox {
     if (!this.unreachable && this.online() && this.deliverable(connection)) void this.flush();
   }
   /** Queue a message; `inReplyTo` makes it a reply in that message's thread. */
-  send = async (room: string, draft: string, inReplyTo?: string): Promise<void> => {
-    const item = this.outgoing(room, draft, crypto.randomUUID(), new Date(), inReplyTo);
+  send = async (
+    room: string,
+    draft: string,
+    inReplyTo?: string,
+    { at = new Date(), forwarded = false }: SendDetails = {},
+  ): Promise<void> => {
+    const item = this.outgoing(room, draft, crypto.randomUUID(), at, inReplyTo);
+    if (forwarded) item.forwarded = true;
     // Never enqueued: solid-offline could store it but never replay it (the SDK scope check).
     if (!this.queueable(item)) {
       item.unsaved = true;

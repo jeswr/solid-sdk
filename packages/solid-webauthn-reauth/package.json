@@ -1,6 +1,7 @@
 {
   "name": "@jeswr/solid-webauthn-reauth",
   "version": "0.1.0",
+  "securityCritical": true,
   "description": "Redirect-free Solid-OIDC re-authentication with a WebAuthn (passkey) assertion: the app is the WebAuthn Relying Party, the resource server is untouched, and one origin-bound assertion attests BOTH the user and the app. A framework-agnostic browser client (passkey registration + RFC 8693 token-exchange re-auth + DPoP binding) plus a pure isomorphic wire-format protocol subexport for the IdP verifier. Complements @jeswr/solid-dpop and @jeswr/solid-session-restore.",
   "type": "module",
   "license": "MIT",
@@ -46,7 +47,8 @@
       "import": {
         "types": "./dist/esm/index.d.ts",
         "default": "./dist/esm/index.js"
-      }
+      },
+      "default": "./dist/esm/index.js"
     },
     "./protocol": {
       "import": {

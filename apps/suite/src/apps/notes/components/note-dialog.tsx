@@ -10,14 +10,12 @@ import {
   DialogDescription,
   DialogTitle,
   IconButton,
-  Input,
   Popover,
-  PopoverAnchor,
   PopoverContent,
   PopoverTrigger,
   toast,
 } from "@jeswr/suite-ui";
-import { EditorContent, useEditor } from "@tiptap/react";
+import { EditorContent, isMacOS, useEditor } from "@tiptap/react";
 import {
   Archive,
   ArchiveRestore,
@@ -28,31 +26,49 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { FindBar } from "@/apps/docs/components/find-bar";
 import { ImageUpload } from "@/apps/docs/components/image-upload";
+import { FindDecorations } from "@/apps/docs/editor/find-plugin";
 import { imageTransfer, type RichImageTransfer } from "@/apps/docs/editor/image-transfer";
-import { validateImage, validLink } from "@/apps/docs/lib/editor/logic";
+import { validateImage } from "@/apps/docs/lib/editor/logic";
 import { ChipEditorTools, suiteChipExtension } from "@/components/chips";
+import { linkPastedItems } from "@/components/paste-item";
 import { SaveTemplateDialog } from "@/components/templates/save-template-dialog";
 import { dateLocale, formatDay } from "@/lib/dates";
+import { chooseFiles } from "@/shell/pickers/pick";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { ChecklistTools, NotesTaskItem, showCaret } from "../editor/checklist";
 import { notesExtensions } from "../editor/extensions";
+import { syncBody } from "../editor/sync-body";
 import { notesMediaContainer } from "../lib/images";
+import { movedNote, notesLinkingTo } from "../lib/links";
+import { noteVersion, noticesFetch } from "../lib/live-note";
 import { NoteMoveBlockedError } from "../lib/model/errors";
 import type { NoteRevision } from "../lib/model/note";
 import type { StoredNote } from "../lib/model/store";
+import { noteText } from "../lib/model/text";
 import { queueErrorMessage } from "../lib/offline/change-queue";
 import { reminderInput } from "../lib/reminders/dates";
+import { noteHref } from "../lib/shared-note";
+import { captureTitle } from "../lib/ui/capture";
 import { checklistItems } from "../lib/ui/checklist";
+import { downloadFile } from "../lib/ui/download";
 import { getPendingDrafts } from "../state/draft-registry";
+import { useFoundWord } from "../state/found-word";
 import { useNotesContext } from "../state/notes-context";
 import { offerReminderPermission } from "../state/reminders";
+import { sharePictureOnceSaved } from "../state/share-pictures";
 import { type NoteMove, useMoveWithUndo } from "../state/undo-move";
+import { goneFrom, lookAtNote, useLiveNote } from "../state/use-live-note";
 import { useNoteDraft } from "../state/use-note-draft";
 import { ChecklistActions } from "./checklist-actions";
 import { ColourPicker, ConfirmDialog, LabelChips, LabelPicker } from "./controls";
+import { LinkPopover } from "./link-popover";
 import { NoteDocsActions } from "./note-docs-actions";
+import { NoteItemSuggestions } from "./note-item-suggestions";
+import { NoteNews, NotePeople } from "./note-news";
 import { NoteToolbar } from "./note-toolbar";
 import { NotesAvailability } from "./notes-states";
 import { ReminderChip, ReminderPicker } from "./reminder-picker";
@@ -61,10 +77,13 @@ import { ShareNote } from "./share-note";
 import { NoteVersionHistory, restoredTitle } from "./version-history";
 
 const WEEK = 7 * 24 * 60;
+const PHOTOS = "image/png,image/jpeg,image/webp";
+const IMAGES = `${PHOTOS},image/gif,image/svg+xml`;
 
 export function NoteDialog({ note }: { note: StoredNote }) {
   const {
     store,
+    notes = [],
     commit,
     create,
     session,
@@ -72,39 +91,77 @@ export function NoteDialog({ note }: { note: StoredNote }) {
     updatePrefs,
     pin,
     colour,
+    openNote,
+    cameFrom,
     closeNote,
     opener,
     mutations,
     refreshSharing,
     reportError,
     offlineChanges,
+    sharedNotes,
+    collaborators,
+    wantSharing,
   } = useNotesContext();
   const { moveWithUndo } = useMoveWithUndo();
   const connection = useConnectionState();
-  const { draft, change, flush, resolve, accept, status, modified, viewOnly } = useNoteDraft(
-    note,
-    store,
-    (saved) => commit(undefined, saved),
-    getPendingDrafts(session.webId),
-  );
+  const shared = sharedNotes?.[note.url] === true;
+  const { draft, change, flush, resolve, accept, status, modified, viewOnly, arrival } =
+    useNoteDraft(
+      note,
+      store,
+      (saved) => commit(undefined, saved),
+      getPendingDrafts(session.webId),
+      undefined,
+      shared,
+    );
+  useEffect(() => wantSharing?.([note.url]), [wantSharing, note.url]);
+  // The demo pod tells of its changes itself.
+  useLiveNote({
+    url: note.url,
+    enabled: shared && session.mode !== "demo",
+    notices: noticesFetch(note.url, session.storageUrl, session.fetch),
+    look: (signal) =>
+      lookAtNote({
+        signal,
+        note,
+        http: session.fetch,
+        store,
+        pending: getPendingDrafts(session.webId),
+        flush,
+        found: (latest) => commit(undefined, latest),
+      }),
+  });
   const [busy, setBusy] = useState(false);
   const [savingTemplate, setSavingTemplate] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const moreButton = useRef<HTMLButtonElement>(null);
+  const reviewChoice = useRef<HTMLButtonElement>(null);
   const actionPending = useRef(false);
   const [sharing, setSharing] = useState<StoredNote>();
   const [deleting, setDeleting] = useState(false);
   /** What a checklist move did, for screen readers. */
   const [announcement, announce] = useState("");
   const [sendingTasks, setSendingTasks] = useState(false);
-  const checklist = useMemo(() => checklistItems(draft.body), [draft.body]);
+  // Counting items reads the whole note, so in a long one it follows the typing.
+  const counted = useDeferredValue(draft.body);
+  const checklist = useMemo(() => checklistItems(counted), [counted]);
+  // Which notes link here can't change while this one is open, except from another tab.
+  const others = useDeferredValue(notes);
+  const backlinks = useMemo(() => notesLinkingTo(others, note.url), [others, note.url]);
   const [image, setImage] = useState<{ file: File | null; transfer?: RichImageTransfer }>();
   const imageInput = useRef<HTMLInputElement>(null);
+  const cameraInput = useRef<HTMLInputElement>(null);
   const transfers = useRef<(data: DataTransfer | null, position?: number) => boolean>(() => false);
   const [linkOpen, setLinkOpen] = useState(false);
-  const [url, setUrl] = useState("");
-  const [linkError, setLinkError] = useState(false);
+  const [finding, setFinding] = useState(false);
+  const findInput = useRef<HTMLInputElement>(null);
+  const openFind = () => {
+    setMoreOpen(false);
+    setFinding(true);
+    findInput.current?.focus();
+  };
   const [now, setNow] = useState(() => Date.now());
   const titleInput = useRef<HTMLTextAreaElement>(null);
   const trashed = note.location === "trashed";
@@ -113,6 +170,8 @@ export function NoteDialog({ note }: { note: StoredNote }) {
   canRestore.current = !trashed && !viewOnly;
   const handler = useRef(change);
   handler.current = change;
+  /** The body this editor last reported, which is what it shows. */
+  const typed = useRef<string>(undefined);
   const ticked = useRef({ shown: !!prefs.showTicked, show: (_shown: boolean) => {} });
   ticked.current = {
     shown: !!prefs.showTicked,
@@ -126,7 +185,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
           extension.name === "chip"
             ? suiteChipExtension()
             : extension.name === "taskItem"
-              ? NotesTaskItem.configure({ nested: true })
+              ? NotesTaskItem.configure(extension.options)
               : extension,
         ),
         ChecklistTools.configure({
@@ -134,6 +193,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
           onShow: (shown) => ticked.current.show(shown),
           announce,
         }),
+        FindDecorations,
       ],
       content: draft.body,
       editable: !readOnly,
@@ -151,12 +211,19 @@ export function NoteDialog({ note }: { note: StoredNote }) {
           spellcheck: "true",
         },
       },
-      onUpdate: ({ editor }) => {
-        if (!actionPending.current && !readOnly) handler.current({ body: editor.getHTML() });
+      onUpdate: ({ editor, transaction }) => {
+        // The editor adds an empty line under a closing list at the first click or search in it.
+        // Nobody wrote that, so it saves nothing.
+        if (!transaction.docChanged) return;
+        if (actionPending.current || readOnly) return;
+        const shown = typed.current;
+        typed.current = editor.getHTML();
+        handler.current({ body: typed.current }, shown);
       },
     },
     [note.url],
   );
+  useFoundWord(editor, () => cameFrom?.(), announce);
   const chooseImage = (file: File, transfer?: RichImageTransfer) => {
     if (readOnly || image) return false;
     const error = (transfer?.images.map((item) => item.file) ?? [file])
@@ -187,13 +254,10 @@ export function NoteDialog({ note }: { note: StoredNote }) {
     editor?.setEditable(!readOnly, false);
   }, [editor, readOnly]);
   useEffect(() => {
-    if (editor && draft.body !== editor.getHTML())
-      // Someone else's text, or a restored version, is not this person's step to undo.
-      editor
-        .chain()
-        .setMeta("addToHistory", false)
-        .setContent(draft.body, { emitUpdate: false })
-        .run();
+    // What was typed here is already in the editor; writing out a long note to see that is dear.
+    if (!editor || draft.body === typed.current) return;
+    typed.current = draft.body;
+    if (draft.body !== editor.getHTML()) syncBody(editor, draft.body);
   }, [draft.body, editor]);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 60_000);
@@ -227,14 +291,19 @@ export function NoteDialog({ note }: { note: StoredNote }) {
     editor?.setEditable(!locked, false);
     setBusy(false);
   };
-  const close = async () => {
-    if (!lock()) return;
-    try {
-      if (!viewOnly) await flush();
-      closeNote();
-    } catch {
-      unlock();
+  /**
+   * What was typed is already kept on this device, and its writer outlives this dialog: closing
+   * waits for no answer, so a slow or lost connection can't hold a person in the note. The card
+   * says when a change is still not saved. Changes that need a review keep the note open.
+   */
+  const close = () => {
+    if (status === "conflict" && !viewOnly) {
+      reviewChoice.current?.focus();
+      return;
     }
+    if (!lock()) return;
+    if (!viewOnly) void flush().catch(() => {});
+    closeNote();
   };
   const act = (work: (saved: StoredNote) => Promise<unknown>) => {
     if (!lock()) return Promise.resolve();
@@ -283,6 +352,39 @@ export function NoteDialog({ note }: { note: StoredNote }) {
       unlock();
     }
   };
+  /** The note isn't in the pod any more, so there is nothing to keep these words in or load. */
+  const [missing, setMissing] = useState(false);
+  useEffect(() => {
+    setMissing(false);
+    if (status !== "conflict") return;
+    let alive = true;
+    void noteVersion(note.url, session.fetch).then(
+      (at) => {
+        if (alive) setMissing(goneFrom(at) === "missing");
+      },
+      () => {},
+    );
+    return () => {
+      alive = false;
+    };
+  }, [status, note.url, session.fetch]);
+  const letGo = async (keep: boolean) => {
+    if (!lock()) return;
+    try {
+      if (keep)
+        await create(
+          { title: draft.title, body: draft.body, labels: draft.labels },
+          prefs.pinned.includes(note.url),
+          prefs.colours[note.url] ?? "default",
+        );
+      getPendingDrafts(session.webId).discard(note.url);
+      commit(note, undefined);
+      closeNote();
+    } catch {
+      toast.error("Couldn't save a new note. Your words are still here.");
+      unlock();
+    }
+  };
   const retry = async () => {
     if (!lock()) return;
     try {
@@ -323,6 +425,11 @@ export function NoteDialog({ note }: { note: StoredNote }) {
       Version history
     </Button>
   );
+  const findButton = (
+    <Button variant="ghost" disabled={busy} onClick={openFind}>
+      Find in note
+    </Button>
+  );
   const age = Math.max(0, Math.floor((now - Date.parse(modified ?? "")) / 60_000));
   const ago = new Intl.RelativeTimeFormat(dateLocale());
   const relative =
@@ -350,7 +457,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open) void close();
+        if (!open) close();
       }}
     >
       <DialogContent
@@ -358,6 +465,28 @@ export function NoteDialog({ note }: { note: StoredNote }) {
         aria-hidden={historyOpen || undefined}
         data-note-colour={prefs.colours[note.url] ?? "default"}
         showCloseButton={false}
+        onEscapeKeyDown={(event) => {
+          // Escape in the search closes the search, and the note stays open.
+          if ((event.target as Element).closest?.(".notes-find")) event.preventDefault();
+        }}
+        onKeyDown={(event) => {
+          if (event.key.toLowerCase() !== "f" || event.shiftKey || event.altKey) return;
+          if (!(isMacOS() ? event.metaKey : event.ctrlKey) || !editor) return;
+          // The browser's own search can't see the ticked items that are folded away.
+          event.preventDefault();
+          openFind();
+        }}
+        onClickCapture={(event) => {
+          // A chip whose note was archived or deleted finds nothing at the old address and links
+          // to the bare file. The note is still here, under its new address.
+          const link = (event.target as Element).closest("a");
+          if (!link || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+          if (editor?.isEditable && editor.view.dom.contains(link)) return;
+          const target = movedNote(notes, link.href);
+          if (!target) return;
+          event.preventDefault();
+          openNote(target, opener.current ?? document.body);
+        }}
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           // On a phone, focusing the title would cover the note with the keyboard.
@@ -393,6 +522,8 @@ export function NoteDialog({ note }: { note: StoredNote }) {
               )}
             </span>
             <span className="notes-dialog-edited">Edited {relative}</span>
+            {shared && <NotePeople webIds={collaborators?.[note.url] ?? []} session={session} />}
+            <NoteNews arrival={arrival} session={session} />
           </p>
           {!viewOnly && !trashed && (
             <IconButton
@@ -409,7 +540,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
               )}
             </IconButton>
           )}
-          <IconButton label="Close" variant="ghost" disabled={busy} onClick={() => void close()}>
+          <IconButton label="Close" variant="ghost" disabled={busy} onClick={() => close()}>
             <X size={20} aria-hidden="true" />
           </IconButton>
         </div>
@@ -434,25 +565,39 @@ export function NoteDialog({ note }: { note: StoredNote }) {
             if (editor) showCaret(editor.view);
           }}
         />
-        <input
-          ref={imageInput}
-          type="file"
-          hidden
-          aria-label="Choose note image"
-          accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml"
-          onChange={(event) => {
-            const file = event.target.files?.[0];
-            if (file) chooseImage(file);
-            event.target.value = "";
-          }}
-        />
+        {[
+          { ref: imageInput, "aria-label": "Choose note image", accept: IMAGES },
+          // Opens the phone's own camera, which asks for no permission.
+          {
+            ref: cameraInput,
+            "aria-label": "Photo from the camera",
+            accept: PHOTOS,
+            capture: "environment" as const,
+          },
+        ].map((props) => (
+          <input
+            key={props["aria-label"]}
+            {...props}
+            type="file"
+            hidden
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              if (file) chooseImage(file);
+              event.target.value = "";
+            }}
+          />
+        ))}
         {image && editor && (
           <ImageUpload
             editor={editor}
             className="notes-image-upload"
             file={image.file}
             transfer={image.transfer}
-            uploadFile={(file) => store.uploadImage(file)}
+            uploadFile={async (file) => {
+              const added = await store.uploadImage(file);
+              sharePictureOnceSaved(note.url, added, session);
+              return added;
+            }}
             close={() => setImage(undefined)}
           />
         )}
@@ -460,79 +605,70 @@ export function NoteDialog({ note }: { note: StoredNote }) {
           <NoteToolbar
             editor={editor}
             announce={announce}
-            onImage={() => imageInput.current?.click()}
+            onImage={() => chooseFiles(imageInput.current, { maxBytes: 20 * 1024 * 1024 })}
+            onCamera={() => cameraInput.current?.click()}
             onImageAlt={() => setImage({ file: null })}
-            onLink={() => {
-              setUrl(editor.getAttributes("link").href ?? "");
-              setLinkOpen(true);
-            }}
+            onLink={() => setLinkOpen(true)}
           />
         )}
+        {!readOnly && editor && <NoteItemSuggestions editor={editor} />}
         <p className="sr-only" aria-live="polite">
           {announcement}
         </p>
-        <Popover open={linkOpen} onOpenChange={setLinkOpen}>
-          <PopoverAnchor asChild>
-            <span className="sr-only" aria-hidden="true" />
-          </PopoverAnchor>
-          <PopoverContent
-            className="notes-popover"
-            aria-label="Insert link"
-            onCloseAutoFocus={(event) => {
-              event.preventDefault();
-              editor?.commands.focus();
-            }}
-          >
-            <form
-              onSubmit={(event) => {
-                event.preventDefault();
-                const href = validLink(url);
-                if (!href) {
-                  setLinkError(true);
-                  return;
-                }
-                editor
-                  ?.chain()
-                  .focus()
-                  .extendMarkRange("link")
-                  .setLink({ href, rel: "noopener noreferrer" })
-                  .run();
-                setLinkError(false);
-                setLinkOpen(false);
-              }}
-            >
-              <Input
-                aria-label="Link URL"
-                placeholder="https://"
-                value={url}
-                onChange={(event) => setUrl(event.target.value)}
-              />
-              {linkError && <p role="alert">Enter a valid web or email URL.</p>}
-              <Button type="submit">Apply link</Button>
-              <Button
-                variant="ghost"
-                onClick={() => {
-                  editor?.chain().focus().unsetLink().run();
-                  setLinkOpen(false);
-                }}
-              >
-                Remove link
-              </Button>
-            </form>
-          </PopoverContent>
-        </Popover>
+        {editor && <LinkPopover editor={editor} open={linkOpen} onOpenChange={setLinkOpen} />}
+        {finding && editor && (
+          <div className="notes-find">
+            <FindBar editor={editor} close={() => setFinding(false)} inputRef={findInput} />
+          </div>
+        )}
         <div className="notes-editor">
-          <ChipEditorTools editor={editor} session={session} />
+          <ChipEditorTools editor={editor} session={session} linkPasted={linkPastedItems} />
           {editor ? <EditorContent editor={editor} /> : <p>Opening note…</p>}
           <div className="notes-dialog-meta">
-            <ReminderChip value={note.reminder} now={new Date(now)} />
+            <ReminderChip value={note.reminder} repeat={note.repeat} now={new Date(now)} />
             <LabelChips links={false} labels={draft.labels} />
           </div>
+          {backlinks.length > 0 && (
+            <nav className="notes-backlinks" aria-label="Notes that link here">
+              <h2>Linked from</h2>
+              <ul>
+                {backlinks.map((from) => (
+                  <li key={from.url}>
+                    <Link href={noteHref(from.url)} scroll={false}>
+                      {from.title || captureTitle(noteText(from.body), 60) || "Untitled note"}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </nav>
+          )}
         </div>
-        {status === "conflict" && !viewOnly && (
+        {status === "conflict" && !viewOnly && missing && (
           <div role="alert" className="notes-conflict">
-            <p>This note changed somewhere else</p>
-            <Button variant="outline" disabled={busy} onClick={() => void review(false)}>
+            <p>
+              This note was deleted or moved somewhere else. What you wrote since is only on this
+              device.
+            </p>
+            <Button ref={reviewChoice} disabled={busy} onClick={() => void letGo(true)}>
+              Save as a new note
+            </Button>
+            <Button variant="outline" disabled={busy} onClick={() => void letGo(false)}>
+              Discard my changes
+            </Button>
+          </div>
+        )}
+        {status === "conflict" && !viewOnly && !missing && (
+          <div role="alert" className="notes-conflict">
+            <p>
+              This note changed somewhere else, in the same words as yours. Keep mine keeps your
+              words there and all other changes. Load latest drops what isn't saved here.
+            </p>
+            <Button
+              ref={reviewChoice}
+              variant="outline"
+              disabled={busy}
+              onClick={() => void review(false)}
+            >
               Load latest
             </Button>
             <Button disabled={busy} onClick={() => void review(true)}>
@@ -557,16 +693,9 @@ export function NoteDialog({ note }: { note: StoredNote }) {
             </Button>
             <Button
               variant="outline"
-              onClick={() => {
-                const url = URL.createObjectURL(
-                  new Blob([`${draft.title}\n${draft.body}`], { type: "text/plain" }),
-                );
-                const link = document.createElement("a");
-                link.href = url;
-                link.download = "note.txt";
-                link.click();
-                URL.revokeObjectURL(url);
-              }}
+              onClick={() =>
+                downloadFile("note.txt", "text/plain", `${draft.title}\n${draft.body}`)
+              }
             >
               Download local changes
             </Button>
@@ -589,9 +718,10 @@ export function NoteDialog({ note }: { note: StoredNote }) {
                 className="notes-popover notes-more-menu"
                 aria-label="More note actions"
                 onCloseAutoFocus={(event) => {
-                  if (historyOpen) event.preventDefault();
+                  if (historyOpen || finding) event.preventDefault();
                 }}
               >
+                {findButton}
                 {versionHistoryButton}
               </PopoverContent>
             </Popover>
@@ -614,9 +744,14 @@ export function NoteDialog({ note }: { note: StoredNote }) {
               <ReminderPicker
                 disabled={busy}
                 value={note.reminder}
-                onChange={(reminder) =>
+                repeat={note.repeat}
+                note={{ url: note.url, title: draft.title, reminderId: note.reminderId }}
+                onChange={(reminder, repeat) =>
                   void act(async (saved) => {
-                    const updated = await mutations.save(saved, { reminder });
+                    const updated = await mutations.save(saved, {
+                      reminder,
+                      ...(repeat ? { repeat } : {}),
+                    });
                     accept(updated);
                     if (reminder) offerReminderPermission(session.webId);
                     unlock();
@@ -639,7 +774,10 @@ export function NoteDialog({ note }: { note: StoredNote }) {
                 disabled={busy}
                 onClick={() =>
                   void act(async (saved) => {
-                    setSharing(saved);
+                    // What another device added since, a picture say, is shared and taken back too.
+                    const latest = await store.read(saved.url);
+                    if (!latest) throw new Error("This note isn't here any more");
+                    setSharing(latest);
                     unlock();
                   })
                 }
@@ -674,9 +812,10 @@ export function NoteDialog({ note }: { note: StoredNote }) {
                 onOpenChange={setMoreOpen}
                 triggerRef={moreButton}
                 onCloseAutoFocus={(event) => {
-                  if (historyOpen) event.preventDefault();
+                  if (historyOpen || finding) event.preventDefault();
                 }}
               >
+                {findButton}
                 {hasOpenItems(checklist) && (
                   <Button
                     variant="ghost"
@@ -747,7 +886,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
           session={session}
           onClose={() => {
             setSharing(undefined);
-            refreshSharing?.();
+            refreshSharing?.(sharing.url);
           }}
         />
       )}

@@ -713,6 +713,33 @@ describe("typed readers", () => {
       expect(loaded[0]?.state).toBe(state === "unknown" ? undefined : state);
     }
   });
+  it("reads how far an answer is, and nothing from what is not one", async () => {
+    const turn = `${DEMO_ROOT}agent/conversations/one/0.ttl`;
+    const read = async (...said: (readonly [string, string])[]) => {
+      const progress = await meta("agent/progress.ttl", (node) => {
+        node.setIri(`${RDF}type`, `${AGENT}Progress`);
+        for (const [name, value] of said)
+          if (name === "answering") node.setIri(`${AGENT}${name}`, value);
+          else node.setText(`${AGENT}${name}`, value);
+      });
+      const pod = createDemoPod({ root: DEMO_ROOT, seed: [progress] });
+      return readers.readProgress(clientFor(pod.fetch));
+    };
+    const about = ["answering", turn] as const;
+    expect(await read(about, ["step", "looking"])).toEqual({
+      answering: turn,
+      step: "looking",
+      text: "",
+    });
+    expect(await read(about, ["step", "writing"], ["partialReply", "You have"])).toMatchObject({
+      text: "You have",
+    });
+    expect(await read()).toBeUndefined();
+    expect(await read(about, ["step", "dancing"])).toBeUndefined();
+    expect(await read(["step", "looking"])).toBeUndefined();
+    const none = createDemoPod({ root: DEMO_ROOT, seed: [] });
+    expect(await readers.readProgress(clientFor(none.fetch))).toBeNull();
+  });
   it("orders all supported timestamp families newest first, preserving unreadable rows", () => {
     const timestamps = [
       "createdAt",

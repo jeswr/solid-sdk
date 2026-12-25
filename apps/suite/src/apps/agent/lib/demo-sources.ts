@@ -4,7 +4,7 @@ import { answerQuestion, type PodItem } from "@jeswr/pod-ask";
 import { dateLocale } from "../../../lib/dates";
 import { ALICE } from "../../../lib/demo-pod/story/facts";
 import type { PodSession } from "../../../lib/session/pod-session";
-import { fillDemoHealth } from "../../ask/lib/demo-health";
+import { fillDemoSamples } from "../../ask/lib/demo-samples";
 import { readPodItems } from "../../ask/lib/pod-items";
 import type { DemoSources } from "./demo-runtime";
 
@@ -25,7 +25,7 @@ function items(session: PodSession): Promise<readonly PodItem[]> {
   let filling = true;
   const reading: Reading = {
     at: Date.now(),
-    items: fillDemoHealth(session).then(async () => {
+    items: fillDemoSamples(session).then(async () => {
       filling = false;
       return (await readPodItems(session, { signal: new AbortController().signal })).items;
     }),

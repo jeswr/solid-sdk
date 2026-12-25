@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+
 import { readFile } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
 import { recordToTurtle } from "@jeswr/agent-model";
@@ -18,6 +19,7 @@ import { loadedRecords, readAccounts, readControl } from "../../src/apps/agent/l
 import { createAgentVerifier } from "../../src/apps/agent/lib/verify";
 import { DEMO_ROOT, DEMO_WEBID } from "../../src/lib/demo-pod/constants";
 import { seedDemoSession } from "../demo-session";
+import { historySettled } from "../history";
 import { daemonDouble } from "./daemon-double";
 
 async function registryFixture(page: Page) {
@@ -331,6 +333,7 @@ test("12: account details show account-specific scopes and copy the exact host c
     .toBe("awp login test-profile");
   await page.keyboard.press("Escape");
   await expect(connect).toBeFocused();
+  await historySettled(page);
   await page.reload();
   await expect(page.locator(".agent-scopes li")).toHaveText(descriptor.grantedScopes);
 });

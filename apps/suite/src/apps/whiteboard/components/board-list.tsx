@@ -16,6 +16,7 @@ import {
 import { Copy, Ellipsis, Pencil, Plus, Trash2, Upload, X } from "lucide-react";
 import { memo, useMemo, useRef, useState } from "react";
 import { boardUpdated, recentBoards, searchBoards, shapeCount, updatedLabel } from "../lib/boards";
+import { withoutComments } from "../lib/comments";
 import type { Board } from "../lib/repository";
 import { NameDialog } from "./name-dialog";
 
@@ -39,6 +40,7 @@ function summary(board: Board): string {
 export function BoardList({
   boards,
   ready,
+  keyOf,
   query,
   onSearch,
   onOpen,
@@ -49,6 +51,8 @@ export function BoardList({
 }: {
   boards: Board[];
   ready: boolean;
+  /** What a board was called before it had an address, so its open menu stays when it gets one. */
+  keyOf: (board: Board) => string;
   /** What the header's search box asked for. */
   query: string;
   onSearch: (query: string) => void;
@@ -103,7 +107,7 @@ export function BoardList({
                 (json) => {
                   onCreate(
                     file.name.replace(/\.excalidraw$/i, "") || "Imported board",
-                    parseScene(json),
+                    withoutComments(parseScene(json)),
                   );
                 },
                 () => toast.error("Couldn't read this file."),
@@ -131,7 +135,7 @@ export function BoardList({
       ) : (
         <div className="wb-grid">
           {shown.map((board) => (
-            <article className="wb-card" aria-label={board.title} key={board.id}>
+            <article className="wb-card" aria-label={board.title} key={keyOf(board)}>
               <button
                 type="button"
                 className="wb-preview"
@@ -164,7 +168,9 @@ export function BoardList({
                     <DropdownMenuItem
                       // Its pictures are still in the pod, so a copy made now would lack them.
                       disabled={!!board.awaiting?.length}
-                      onSelect={() => onCreate(`${board.title} — copy`, board.scene)}
+                      onSelect={() =>
+                        onCreate(`${board.title} — copy`, withoutComments(board.scene))
+                      }
                     >
                       <Copy size={16} aria-hidden="true" />
                       Duplicate

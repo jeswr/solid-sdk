@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 export { MimeParseError } from "./errors";
-export { sanitizeMessageHtml } from "./html";
+export { readMessageHtml, sanitizeMessageHtml, webImageUrl } from "./html";
+export { inlineImages } from "./inline";
 export type {
   MimeAddress,
   MimeAttachment,

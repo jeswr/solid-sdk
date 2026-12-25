@@ -120,6 +120,15 @@ class DocumentNode extends TermWrapper {
       this.text("http://schema.org/name")
     );
   }
+  /** When it was last changed: its file gets a new date when it is copied or restored. */
+  get modified(): Date | undefined {
+    const value =
+      this.text(`${NS.DCT}modified`) ??
+      this.text(`${NS.SCHEMA}dateModified`) ??
+      this.text("http://schema.org/dateModified");
+    const date = value === undefined ? undefined : new Date(value);
+    return date && !Number.isNaN(date.getTime()) ? date : undefined;
+  }
   get body(): string | undefined {
     return this.text(`${NS.POD_DOCS}body`);
   }
@@ -145,13 +154,19 @@ function firstWords(html: string): string {
 export interface DocumentText {
   readonly title?: string;
   readonly excerpt?: string;
+  /** The date the document gives itself. */
+  readonly modified?: Date;
 }
 
 export function documentText(dataset: DatasetCore, url: string): DocumentText {
   const node = new DocumentNode(`${url}#it`, dataset, DataFactory);
-  const { title, body } = node;
+  const { title, body, modified } = node;
   const excerpt = body && firstWords(body);
-  return { ...(title ? { title } : {}), ...(excerpt ? { excerpt } : {}) };
+  return {
+    ...(title ? { title } : {}),
+    ...(excerpt ? { excerpt } : {}),
+    ...(modified ? { modified } : {}),
+  };
 }
 
 /** A larger document keeps its readable file name: a listing should not cost its whole text. */
@@ -178,9 +193,13 @@ export interface DocumentList {
  * Every document made in Docs, Sheets, Slides and Notes, one request for each app's folder. An
  * app that has not been used has no folder; one that cannot be read leaves the others showing.
  */
-export async function listDocuments(client: DriveClient): Promise<DocumentList> {
+export async function listDocuments(
+  client: DriveClient,
+  wanted: (folder: string) => boolean = () => true,
+): Promise<DocumentList> {
   const failed: { folder: string; error: unknown }[] = [];
-  const listings = await mapConcurrent(documentFolders(client.storageUrl), async (folder) => {
+  const folders = documentFolders(client.storageUrl).filter(wanted);
+  const listings = await mapConcurrent(folders, async (folder) => {
     const items = await client.list(folder).catch((error: unknown) => {
       if (!isMissingItem(error)) failed.push({ folder, error });
       return [];

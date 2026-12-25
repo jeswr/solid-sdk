@@ -19,12 +19,15 @@ export function ImageStage({
   name,
   loading = false,
   onStep,
+  onUndrawable,
 }: {
   src: string | undefined;
   name: string;
   /** `src` is a small stand-in while the full picture loads. */
   loading?: boolean;
   onStep?: ((delta: 1 | -1) => void) | undefined;
+  /** Called with `src` when the browser can't draw it. */
+  onUndrawable?: ((src: string) => void) | undefined;
 }) {
   const frame = useRef<HTMLDivElement>(null);
   const image = useRef<HTMLImageElement>(null);
@@ -148,6 +151,7 @@ export function ImageStage({
           src={src}
           alt={loading ? "" : name}
           draggable={false}
+          onError={() => onUndrawable?.(src)}
           style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}
         />
       ) : null}

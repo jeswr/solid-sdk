@@ -8,7 +8,9 @@
 
 import { Zip, ZipPassThrough } from "fflate";
 import { type DriveClient, type DriveItem, ReadLimitError } from "../client/client";
+import { whenMade } from "../client/source-operations";
 import { isWorkbookLike } from "../client/workbook";
+import { isShortcut } from "../files/paths";
 import { isHidden } from "../operations/operations";
 import { normalizeUploadName, suffixedName } from "../upload";
 
@@ -59,6 +61,8 @@ export interface ZipLimits {
    * to the OS, as single-file native saves do).
    */
   readonly ownStorage?: boolean;
+  /** Hears of each document of another app that is left out: its folder only points to it. */
+  readonly onDocument?: () => void;
 }
 
 type ZipItem = Pick<DriveItem, "url" | "name" | "kind" | "size" | "modified"> &
@@ -98,6 +102,7 @@ export async function planZip(
     maxBytes = ZIP_MAX_BYTES,
     maxDepth = ZIP_MAX_DEPTH,
     bytesLabel,
+    onDocument,
   }: ZipLimits = {},
 ): Promise<ZipEntry[]> {
   const entries: ZipEntry[] = [];
@@ -108,6 +113,10 @@ export async function planZip(
     for (const item of level) {
       signal?.throwIfAborted();
       if (isWorkbookLike(item)) continue;
+      if (isShortcut(item.url)) {
+        onDocument?.();
+        continue;
+      }
       const kind = item.kind;
       const path = `${prefix}${uniqueZipName(item.name, kind, taken)}`;
       if (kind === "file") {
@@ -181,6 +190,8 @@ export async function buildZip(
         continue;
       }
       let blob: Blob | undefined;
+      await whenMade(entry.url, signal);
+      signal?.throwIfAborted();
       try {
         blob = await client.read(entry.url, {
           limit: maxBytes - bytes,

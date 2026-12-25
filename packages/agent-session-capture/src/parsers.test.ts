@@ -3,7 +3,18 @@ import { chatConversationId } from "@jeswr/solid-chat-interop";
 // biome-ignore lint/style/useNodejsImportProtocol: agent imports allow only bare package names or relative paths
 import { readFileSync } from "fs";
 import { describe, expect, it } from "vitest";
-import { digest, parseClaudeTranscript, parseCodexTranscript } from "./parsers.js";
+import {
+  digest,
+  parseClaudeTranscript as parseClaude,
+  parseCodexTranscript as parseCodex,
+} from "./parsers.js";
+
+// Rows without a source ID are identified by a fingerprint keyed with the owner's secret.
+const identityKey = new Uint8Array(32).fill(7);
+const parseClaudeTranscript: typeof parseClaude = (text, source, options) =>
+  parseClaude(text, source, { identityKey, ...options });
+const parseCodexTranscript: typeof parseCodex = (text, source, options) =>
+  parseCodex(text, source, { identityKey, ...options });
 
 const stamp = "2026-10-25T12:00:00.000Z";
 const jsonl = (values: unknown[]) => values.map((v) => JSON.stringify(v)).join("\r\n");
@@ -452,5 +463,54 @@ describe("real-shaped redacted JSONL", () => {
       codexRow({ type: "function_call", name: "bad tool" }),
     ];
     expect(parseCodexTranscript(jsonl(payloads)).conversation.messages).toEqual([]);
+  });
+});
+
+describe("identity of rows without a source ID", () => {
+  const secret = "hunter2";
+  const row = { type: "user", timestamp: stamp, message: { role: "user", content: secret } };
+  const claude = jsonl([{ ...row, sessionId: "s", cwd: "/p" }]);
+  const codexPayload = {
+    type: "message",
+    role: "user",
+    content: [{ type: "input_text", text: secret }],
+  };
+  const codex = jsonl([codexMeta("s"), codexRow(codexPayload)]);
+  const plainClaude = digest([
+    ["claude-fallback", digest([stamp, "user", [["text", secret]]]), 0],
+    0,
+  ]);
+  const plainCodex = digest([digest([stamp, codexPayload]), 0]);
+
+  // The ID goes to the pod beside the redacted text. When it was a plain hash, anyone who could
+  // read the pod could test a guess at what had been redacted.
+  it.each([
+    ["claude", parseClaude, claude, plainClaude],
+    ["codex", parseCodex, codex, plainCodex],
+  ] as const)("keys the %s fingerprint with the owner's secret", (_name, parse, text, plain) => {
+    const read = (fill: number) =>
+      parse(text, "source", { identityKey: new Uint8Array(32).fill(fill) });
+    const mine = read(1);
+    const id = mine.conversation.messages[0]?.id as string;
+    expect(id).toMatch(/^[a-f0-9]{64}$/);
+    expect(id).not.toBe(plain);
+    expect(read(1).conversation.messages[0]?.id).toBe(id);
+    expect(read(2).conversation.messages[0]?.id).not.toBe(id);
+    // The earlier ID stays known locally, outside the conversation that is uploaded.
+    expect(mine.legacyMessageIds).toEqual({ [id]: plain });
+    expect(JSON.stringify(mine.conversation)).not.toContain(plain);
+  });
+
+  it("refuses content without an ID when there is no usable key", () => {
+    for (const options of [undefined, {}, { identityKey: new Uint8Array(16) }]) {
+      expect(() => parseClaude(claude, "source", options)).toThrow("identity key");
+      expect(() => parseCodex(codex, "source", options)).toThrow("identity key");
+    }
+  });
+
+  it("needs no key when every row has an ID", () => {
+    const parsed = parseClaude(jsonl([{ ...row, uuid: "u", sessionId: "s", cwd: "/p" }]), "source");
+    expect(parsed.conversation.messages).toHaveLength(1);
+    expect(parsed.legacyMessageIds).toBeUndefined();
   });
 });

@@ -1,11 +1,17 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { EVENT_STATUS, type Invitation, validateHttpUrl } from "@jeswr/solid-events";
+import {
+  EVENT_STATUS,
+  type Invitation,
+  isEventPicture,
+  validateHttpUrl,
+} from "@jeswr/solid-events";
 import { Badge, Button } from "@jeswr/suite-ui";
 import { CalendarDays, Globe2, MapPin, UserRound } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { AppHeading } from "@/shell/app-frame";
 import { period } from "../lib/format";
+import { mapHref } from "../lib/links";
 
 /** What an event's state is called, or undefined for one that is simply on. */
 export function statusOf(event: Invitation, now = new Date()): string | undefined {
@@ -15,6 +21,7 @@ export function statusOf(event: Invitation, now = new Date()): string | undefine
   return (event.endDate ?? event.startDate) < now ? "Ended" : undefined;
 }
 function coverOf(event: Invitation): string | undefined {
+  if (event.image && isEventPicture(event.image)) return event.image;
   try {
     return event.image ? validateHttpUrl(event.image).href : undefined;
   } catch {
@@ -45,10 +52,12 @@ export function EventHeader({
     if (focus) title.current?.focus();
   }, [focus]);
   const image = coverOf(event);
+  // A picture kept in the event came with it: showing it asks nobody for anything.
+  const shown = own || showImage || !!image?.startsWith("data:");
   const status = statusOf(event);
   return (
     <header className="ev-head">
-      {image && (own || showImage) && (
+      {image && shown && (
         // biome-ignore lint/performance/noImgElement: foreign pod images must load in the browser without a server image proxy
         <img
           className="ev-cover-image"
@@ -58,50 +67,60 @@ export function EventHeader({
           loading="lazy"
         />
       )}
-      {status && (
-        <Badge variant={status === "Cancelled" ? "destructive" : "secondary"}>{status}</Badge>
-      )}
-      <AppHeading ref={title} tabIndex={-1} className="ev-title">
-        {event.name}
-      </AppHeading>
-      <ul className="ev-facts">
-        <li>
-          <CalendarDays size={18} aria-hidden="true" />
-          <time dateTime={event.startDate.toISOString()}>{period(event)}</time>
-        </li>
-        {(event.location || event.address) && (
-          <li>
-            <MapPin size={18} aria-hidden="true" />
-            <span>{[event.location, event.address].filter(Boolean).join(", ")}</span>
-          </li>
+      <div className="ev-head-text">
+        {status && (
+          <Badge variant={status === "Cancelled" ? "destructive" : "secondary"}>{status}</Badge>
         )}
-        {event.onlineUrl && (
+        <AppHeading ref={title} tabIndex={-1} className="ev-title">
+          {event.name}
+        </AppHeading>
+        <ul className="ev-facts">
           <li>
-            <Globe2 size={18} aria-hidden="true" />
-            <a href={event.onlineUrl} target="_blank" rel="noreferrer">
-              Join online at {new URL(event.onlineUrl).host}
-            </a>
+            <CalendarDays size={18} aria-hidden="true" />
+            <time dateTime={event.startDate.toISOString()}>{period(event)}</time>
           </li>
-        )}
-        {host && (
-          <li>
-            <UserRound size={18} aria-hidden="true" />
-            <span>{host}</span>
-          </li>
-        )}
-      </ul>
-      {(actions || (image && !own && !showImage)) && (
-        <div className="ev-actions">
-          {actions}
-          {image && !own && !showImage && (
-            // An invitation from someone else names an image anywhere on the web: loading it would
-            // tell that host who opened the invitation, so it waits for a click (C-9).
-            <Button variant="ghost" onClick={() => setShowImage(true)}>
-              Load cover image from {new URL(image).host}
-            </Button>
+          {(event.location || event.address) && (
+            <li>
+              <MapPin size={18} aria-hidden="true" />
+              <span>
+                {event.location && <span className="ev-place">{event.location}</span>}
+                {event.address && (
+                  <a href={mapHref(event.address)} target="_blank" rel="noreferrer">
+                    {event.address}
+                    <span className="sr-only"> (opens a map)</span>
+                  </a>
+                )}
+              </span>
+            </li>
           )}
-        </div>
-      )}
+          {event.onlineUrl && (
+            <li>
+              <Globe2 size={18} aria-hidden="true" />
+              <a href={event.onlineUrl} target="_blank" rel="noreferrer">
+                Join online at {new URL(event.onlineUrl).host}
+              </a>
+            </li>
+          )}
+          {host && (
+            <li>
+              <UserRound size={18} aria-hidden="true" />
+              <span>{host}</span>
+            </li>
+          )}
+        </ul>
+        {(actions || (image && !shown)) && (
+          <div className="ev-actions">
+            {actions}
+            {image && !shown && (
+              // An invitation from someone else names an image anywhere on the web: loading it would
+              // tell that host who opened the invitation, so it waits for a click (C-9).
+              <Button variant="ghost" onClick={() => setShowImage(true)}>
+                Load cover image from {new URL(image).host}
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
     </header>
   );
 }

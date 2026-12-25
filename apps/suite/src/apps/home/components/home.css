@@ -507,6 +507,37 @@
 .hm-get-started li {
   grid-template-columns: 1.25rem minmax(0, 1fr);
 }
+.hm-today-card li:has(> .hm-today-tick) {
+  grid-template-columns: 2.75rem 4.5rem minmax(0, 1fr);
+  gap: var(--space-2);
+  align-items: center;
+  padding-block: 0;
+}
+.hm-today-tick {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-inline-start: -11px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: none;
+  color: var(--foreground-muted);
+  cursor: pointer;
+}
+.hm-today-tick[aria-checked="true"] {
+  color: var(--primary);
+}
+.hm-today-card li[data-done] .hm-today-what > a {
+  color: var(--foreground-muted);
+  text-decoration: line-through;
+}
+.hm-create [role="menuitem"] {
+  min-height: 48px;
+  padding-inline: var(--space-4) var(--space-6);
+  gap: var(--space-3);
+  font-size: var(--text-base);
+}
 .hm-today-when {
   color: var(--foreground-muted);
   font-size: var(--text-sm);

@@ -7,6 +7,7 @@ import {
   enqueueCapture,
   isQueuedNote,
   listQueuedCaptures,
+  PICTURE_TRIES,
   type QueuedCapture,
   queuedCaptureNote,
   removeQueuedCapture,
@@ -20,6 +21,8 @@ import {
   isNetworkFailure,
   markUnreachable,
   NOTES_SNAPSHOT_LIMIT,
+  type NotesSnapshot,
+  notesOnDevice,
   notesSnapshotKey,
   PodUnreachableError,
   purgeStaleNotesSnapshots,
@@ -106,6 +109,27 @@ describe("notes snapshot", () => {
       readNotesSnapshot(localStorage, { webId: "https://x.example/#me", podRoot: POD }),
     ).toBeUndefined();
     expect(readNotesSnapshot(undefined, account)).toBeUndefined();
+  });
+
+  it("adds the older notes this device read before, and counts those it has not", () => {
+    const notes = Array.from({ length: NOTES_SNAPSHOT_LIMIT + 5 }, (_, index) => note(index));
+    writeNotesSnapshot(localStorage, account, notes, new Date());
+    const read = readNotesSnapshot(localStorage, account) as NotesSnapshot;
+    expect(read.total).toBe(NOTES_SNAPSHOT_LIMIT + 5);
+    expect(notesOnDevice(read, []).missing).toBe(5);
+    // A note in both is shown as the newer copy has it.
+    const shown = notesOnDevice(read, [
+      { note: note(3) },
+      { note: note(9, { title: "Older words" }) },
+    ]);
+    expect(shown.missing).toBe(4);
+    expect(shown.notes).toHaveLength(NOTES_SNAPSHOT_LIMIT + 1);
+    expect(shown.notes.map((item) => item.title)).not.toContain("Older words");
+    // Written by a version that did not count.
+    const key = notesSnapshotKey(WEBID, POD);
+    const { total: _total, ...earlier } = JSON.parse(localStorage.getItem(key) as string);
+    localStorage.setItem(key, JSON.stringify(earlier));
+    expect(readNotesSnapshot(localStorage, account)?.total).toBe(NOTES_SNAPSHOT_LIMIT);
   });
 
   it("ignores missing, corrupt, mismatched and foreign stored copies", () => {
@@ -222,6 +246,7 @@ describe("capture queue", () => {
     pinned: false,
     colour: "default" as const,
     queuedAt,
+    podRoot: POD,
   });
 
   it("keeps captures per account in the order they were made", () => {
@@ -260,6 +285,38 @@ describe("capture queue", () => {
     expect(listQueuedCaptures(blocked, WEBID)).toEqual([]);
   });
 
+  // An account keeps its id when its storage changes: its notes were sent to whichever was open.
+  it("sends a note to the storage it was written for and to no other", async () => {
+    const { podRoot: _here, ...unknown } = capture("cccccccc-3", "2026-12-10T08:00:02Z", "Unknown");
+    enqueueCapture(localStorage, capture("aaaaaaaa-1", "2026-12-10T08:00:00Z", "Here"));
+    enqueueCapture(localStorage, {
+      ...capture("bbbbbbbb-2", "2026-12-10T08:00:01Z", "There"),
+      podRoot: "https://elsewhere.example/",
+    });
+    // Queued by a release that did not record the storage.
+    enqueueCapture(localStorage, unknown);
+    const sent: string[] = [];
+    const drain = (podRoot: string) =>
+      drainCaptureQueue({
+        storage: localStorage,
+        webId: WEBID,
+        podRoot,
+        create: async (entry) => sent.push(entry.input.title),
+        unreachable: () => false,
+        retryFailed: true,
+      });
+    await drain(POD);
+    expect(sent).toEqual(["Here"]);
+    expect(listQueuedCaptures(localStorage, WEBID).map((entry) => entry.input.title)).toEqual([
+      "There",
+      "Unknown",
+    ]);
+    // Signing out still counts all of them.
+    expect(countQueuedNotesFor(WEBID, localStorage)).toEqual({ notes: 2, changes: 0 });
+    await drain("https://elsewhere.example/");
+    expect(sent).toEqual(["Here", "There"]);
+  });
+
   it("drains in order, stops when unreachable and marks other failures", async () => {
     const first = enqueueCapture(localStorage, capture("aaaaaaaa-1", "2026-12-10T08:00:00Z", "A"));
     enqueueCapture(localStorage, capture("bbbbbbbb-2", "2026-12-10T08:00:01Z", "B"));
@@ -275,7 +332,13 @@ describe("capture queue", () => {
       created.push(entry.input.title);
     });
     expect(
-      await drainCaptureQueue({ storage: localStorage, webId: WEBID, create, unreachable }),
+      await drainCaptureQueue({
+        storage: localStorage,
+        webId: WEBID,
+        podRoot: POD,
+        create,
+        unreachable,
+      }),
     ).toEqual({ created: 1, failed: 1, stopped: true });
     const left = listQueuedCaptures(localStorage, WEBID);
     expect(left.map((entry) => [entry.input.title, entry.error])).toEqual([
@@ -285,13 +348,20 @@ describe("capture queue", () => {
     expect(left).not.toContainEqual(first);
     // A failed capture waits for the person, unless they ask to retry it.
     expect(
-      await drainCaptureQueue({ storage: localStorage, webId: WEBID, create, unreachable }),
+      await drainCaptureQueue({
+        storage: localStorage,
+        webId: WEBID,
+        podRoot: POD,
+        create,
+        unreachable,
+      }),
     ).toEqual({ created: 1, failed: 0, stopped: false });
     create.mockImplementation(async () => {});
     expect(
       await drainCaptureQueue({
         storage: localStorage,
         webId: WEBID,
+        podRoot: POD,
         create,
         unreachable,
         retryFailed: true,
@@ -311,6 +381,7 @@ describe("capture queue", () => {
       drainCaptureQueue({
         storage: localStorage,
         webId: WEBID,
+        podRoot: POD,
         create,
         unreachable: (error) => error === "offline",
         retryFailed,
@@ -328,6 +399,64 @@ describe("capture queue", () => {
     expect(listQueuedCaptures(localStorage, WEBID)).toEqual([]);
   });
 
+  // A proxy that cuts off a picture it finds too large looks just like a pod that is gone.
+  it("goes past a note whose picture never arrives, and in the end leaves it to the person", async () => {
+    const picture = { id: "p", alt: "" };
+    enqueueCapture(localStorage, {
+      ...capture("aaaaaaaa-1", "2026-12-10T08:00:00Z", "Photo"),
+      pictures: [picture],
+    });
+    let answers = false;
+    const create = vi.fn(async (entry: QueuedCapture) => {
+      if (entry.pictures || !answers) throw "offline";
+    });
+    const drain = (retryFailed = false) =>
+      drainCaptureQueue({
+        storage: localStorage,
+        webId: WEBID,
+        podRoot: POD,
+        create,
+        unreachable: (error) => error === "offline",
+        answers: async () => answers,
+        retryFailed,
+      });
+    const add = (id: string, title: string) =>
+      enqueueCapture(localStorage, capture(id, "2026-12-10T08:00:01Z", title));
+    const left = () =>
+      listQueuedCaptures(localStorage, WEBID).map((entry) => [
+        entry.input.title,
+        entry.error !== undefined,
+      ]);
+    add("bbbbbbbb-2", "Next");
+    // While the pod answers nothing at all, it is not the picture's fault.
+    for (let attempt = 0; attempt < 20; attempt++)
+      expect(await drain()).toEqual({ created: 0, failed: 0, stopped: true });
+    expect(create).toHaveBeenCalledTimes(20);
+    answers = true;
+    expect(await drain()).toEqual({ created: 1, failed: 0, stopped: true });
+    expect(left()).toEqual([["Photo", false]]);
+    for (let attempt = 2; attempt < PICTURE_TRIES; attempt++)
+      expect(await drain()).toEqual({ created: 0, failed: 0, stopped: true });
+    expect(await drain()).toEqual({ created: 0, failed: 1, stopped: false });
+    expect(left()).toEqual([["Photo", true]]);
+    // It is not sent again by itself, and a Retry says at once that it didn't work.
+    expect(await drain()).toEqual({ created: 0, failed: 0, stopped: false });
+    expect(await drain(true)).toEqual({ created: 0, failed: 1, stopped: false });
+    expect(left()).toEqual([["Photo", true]]);
+    // A note whose pictures the pod has waits like any other.
+    localStorage.clear();
+    enqueueCapture(localStorage, {
+      ...capture("aaaaaaaa-1", "2026-12-10T08:00:00Z", "Sent"),
+      pictures: [{ ...picture, src: `${POD}notes/media/p.png` }],
+    });
+    add("bbbbbbbb-2", "Next");
+    expect(await drain()).toEqual({ created: 0, failed: 0, stopped: true });
+    expect(left()).toEqual([
+      ["Sent", false],
+      ["Next", false],
+    ]);
+  });
+
   it("puts a failed capture back to waiting when a retry finds the pod unreachable", async () => {
     enqueueCapture(localStorage, capture("aaaaaaaa-1", "2026-12-10T08:00:00Z", "Once"));
     const create = vi.fn(async () => {
@@ -335,13 +464,20 @@ describe("capture queue", () => {
     });
     const unreachable = (error: unknown) => error === "offline";
     expect(
-      await drainCaptureQueue({ storage: localStorage, webId: WEBID, create, unreachable }),
+      await drainCaptureQueue({
+        storage: localStorage,
+        webId: WEBID,
+        podRoot: POD,
+        create,
+        unreachable,
+      }),
     ).toEqual({ created: 0, failed: 1, stopped: false });
     create.mockRejectedValue("offline");
     expect(
       await drainCaptureQueue({
         storage: localStorage,
         webId: WEBID,
+        podRoot: POD,
         create,
         unreachable,
         retryFailed: true,
@@ -357,6 +493,7 @@ describe("capture queue", () => {
     const result = await drainCaptureQueue({
       storage: localStorage,
       webId: WEBID,
+      podRoot: POD,
       create: async (entry) => {
         created.push(entry.input.title);
         // The person discards the next capture while this one is being sent.
@@ -372,6 +509,7 @@ describe("capture queue", () => {
     await drainCaptureQueue({
       storage: localStorage,
       webId: WEBID,
+      podRoot: POD,
       create: async (entry) => {
         removeQueuedCapture(localStorage, entry);
         throw new Error("refused");
@@ -396,6 +534,7 @@ describe("capture queue", () => {
           removeItem: vi.fn(),
         },
         webId: WEBID,
+        podRoot: POD,
         create,
         unreachable: () => false,
       }),
@@ -420,6 +559,7 @@ describe("capture queue", () => {
     const result = await drainCaptureQueue({
       storage: stubborn,
       webId: WEBID,
+      podRoot: POD,
       create: async () => {
         throw new Error("refused");
       },

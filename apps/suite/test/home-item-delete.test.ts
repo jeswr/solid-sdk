@@ -1270,3 +1270,42 @@ it("a watching tab keeps the card hidden after Undo marks the tombstone undone, 
   expect(sends(fetch, "DELETE")).toBe(1);
   tabC.dispose();
 });
+
+// AUTHORED-BY Claude Opus 5.6
+it("deletes a file too large to copy, and Undo keeps it without writing anything back (sst-97f6)", async () => {
+  vi.useFakeTimers();
+  const file = `${root}drive/film.mp4`;
+  const pod = createDemoPod({
+    root,
+    seed: [{ path: "drive/film.mp4", body: new Uint8Array([7]), contentType: "video/mp4" }],
+  });
+  const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+    const response = await pod.fetch(input, init);
+    if (init?.method !== "HEAD" || String(input) !== file) return response;
+    const headers = new Headers(response.headers);
+    headers.set("content-length", "90000000");
+    return new Response(null, { status: response.status, headers });
+  });
+  const session = {
+    mode: "demo",
+    storageUrl: root,
+    webId: `${root}profile/card#me`,
+    displayName: "Alice",
+    fetch,
+    subscribe: pod.subscribe,
+    reset: async () => {},
+  } as const;
+  const { item } = await readItem(session, file);
+  const controller = createDeleteController(session, async () => {});
+  const onError = vi.fn();
+  expect(await controller.remove(item, onError)).toBe(true);
+  expect(controller.getSnapshot().has(file)).toBe(true);
+  expect(await controller.undo(file)).toBe(true);
+  await vi.advanceTimersByTimeAsync(UNDO_MS * 2);
+  expect(fetch.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
+  expect(new Uint8Array(await (await pod.fetch(file)).arrayBuffer())).toEqual(new Uint8Array([7]));
+  expect(await controller.remove(item, onError)).toBe(true);
+  await vi.advanceTimersByTimeAsync(UNDO_MS + 1);
+  await vi.waitFor(async () => expect((await pod.fetch(file)).status).toBe(404));
+  expect(onError).not.toHaveBeenCalled();
+});

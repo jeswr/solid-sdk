@@ -132,9 +132,9 @@ const manifest = {
           "minCount": 1,
           "maxCount": 1,
           "in": [
-            "http://www.w3.org/2001/XMLSchema#string",
+            "http://www.w3.org/2001/XMLSchema#dateTime",
             "http://www.w3.org/2001/XMLSchema#double",
-            "http://www.w3.org/2001/XMLSchema#dateTime"
+            "http://www.w3.org/2001/XMLSchema#string"
           ],
           "guards": {
             "requiredFailClosed": true

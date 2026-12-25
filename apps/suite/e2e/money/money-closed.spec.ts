@@ -1,6 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
+
 import { expect, type Page, test } from "@playwright/test";
 import { seedDemoSession } from "../demo-session";
+import { historySettled } from "../history";
 import { openMoney } from "./open";
 
 test.use({ locale: "en-GB" });
@@ -70,6 +72,7 @@ test("an account with history is closed, leaves what is current and keeps its pa
   await expect(page.getByRole("option", { name: /Savings/ })).toHaveCount(0);
   await page.keyboard.press("Escape");
 
+  await historySettled(page);
   await page.goto("/money/transactions");
   // On a phone the filters are folded away.
   const filters = page.getByRole("button", { name: "Filters", exact: true });
