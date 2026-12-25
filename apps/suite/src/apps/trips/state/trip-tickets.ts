@@ -20,11 +20,13 @@ interface Parts {
   store: Pick<TripsStore, "addTicket" | "readTicket" | "removeUnusedTickets" | "ownsTicket">;
   /** Absent where nothing is kept on this device. */
   copies?: TicketCopies | undefined;
+  /** Whether new copies are made. */
+  keep: boolean;
   /** Absent where no file is deleted, as while saved trips are shown. */
   spare?: ReturnType<typeof spareTickets> | undefined;
   now?: () => Date;
 }
-export function createTripTickets({ store, copies, spare, now = () => new Date() }: Parts) {
+export function createTripTickets({ store, copies, keep, spare, now = () => new Date() }: Parts) {
   let named = new Set<string>();
   let last: Shown | undefined;
   let keeping = Promise.resolve();
@@ -52,7 +54,7 @@ export function createTripTickets({ store, copies, spare, now = () => new Date()
       const left = [...named].filter((url) => !next.has(url));
       if (left.length) spare?.note(left, now().getTime());
       named = next;
-      if (!copies) return;
+      if (!copies || !keep) return;
       const needed = neededTickets(last, now()).filter(store.ownsTicket);
       keeping = keeping.then(() => copies.keep(needed, read)).catch(() => {});
     },

@@ -138,12 +138,14 @@ export function TripsProvider({
     if (!ready) return undefined;
     const { webId, storageUrl } = ready.session;
     const saved = ready.savedAt !== undefined;
-    const copies = copyable && keep ? ticketCopies(webId, storageUrl) : undefined;
+    const copies = copyable && keep !== false ? ticketCopies(webId, storageUrl) : undefined;
     return {
       copies,
       ...createTripTickets({
         store: ready.store,
         copies,
+        // Until the settings are known, copies are only read.
+        keep: keep === true,
         spare: copyable && !saved ? spareTickets(device, webId, storageUrl) : undefined,
       }),
     };
