@@ -1,4 +1,5 @@
 // AUTHORED-BY GPT-6.3 Astra
+import { DataFactory, Store } from "n3";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   createPodHttp,
@@ -6,13 +7,101 @@ import {
   finalizePlan,
   planMigration,
 } from "../../src/engine/index.js";
+import { serialize } from "../../src/engine/rdf.js";
+import { readResourceBytes } from "../../src/engine/resource-body.js";
+import { pauseFor } from "../../src/engine/retry.js";
 import { acl, grant, pods, policy, resolve } from "./helpers.js";
+import { RdfNode } from "./rdf-node.js";
 
 const root = "https://pod.example/user/";
 const file = `${root}x`;
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
+});
+
+function brokenDownload() {
+  return new Response(
+    new ReadableStream({
+      start(controller) {
+        controller.error(new TypeError("network error"));
+      },
+    }),
+    { headers: { "content-type": "text/plain" } },
+  );
+}
+
+it.each([
+  "old access",
+  "new access",
+  "new file",
+  "new stream",
+  "old stream",
+])("pauses during a comparison or access check on loss of %s", async (place) => {
+  const { source, target } = await pods("acp", "wac");
+  const from = `${source.root}note`;
+  const to = `${target.root}note`;
+  source.store(from, "mine");
+  target.store(to, "theirs");
+  if (place === "old access") source.denied.set(`GET ${source.acl(source.root)}`, 401);
+  if (place === "new access") target.denied.set(`GET ${target.acl(to)}`, 401);
+  if (place === "new file") target.denied.set(`GET ${to}`, 401);
+  if (place === "new stream") target.responses.set(`GET ${to}`, brokenDownload);
+  if (place === "old stream") source.responses.set(`GET ${from}`, brokenDownload);
+  await expect(
+    planMigration({ source: source.side(), target: target.side() }),
+  ).rejects.toMatchObject({
+    reason: place.includes("stream") ? "network" : "signin",
+  });
+  expect(target.requests.every(({ method }) => method === "GET" || method === "HEAD")).toBe(true);
+});
+
+it.each([
+  "signin",
+  "network",
+])("preserves a %s pause during the independent read of a non-ASCII document", async (reason) => {
+  const store = new Store();
+  new RdfNode(file, store, DataFactory).add("https://example.org/see", "https://example.org/café");
+  const text = await serialize(store);
+  expect(text).toContain("é");
+  const get = vi.fn(async () => {
+    if (reason === "network") throw new TypeError("Failed to fetch");
+    return new Response(null, { status: 401 });
+  });
+  const response = new Response(text, { headers: { "content-type": "text/turtle" } });
+  const error = await readResourceBytes(response, file, { http: { get } }).catch(
+    (error: unknown) => error,
+  );
+  expect(pauseFor(error)?.reason).toBe(reason);
+  expect(get).toHaveBeenCalledOnce();
+});
+
+it.each([
+  "same",
+  "different type",
+  "lost stream",
+])("checks a conditional string PUT against its actual response (%s)", async (answer) => {
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+    .mockResolvedValueOnce(
+      answer === "lost stream"
+        ? brokenDownload()
+        : new Response("ok", {
+            headers: {
+              "content-type": answer === "same" ? "text/plain" : "application/octet-stream",
+              etag: '"new"',
+            },
+          }),
+    );
+  const request = createPodHttp({ root, fetch }).put(file, "ok", {
+    contentType: "text/plain",
+    ifMatch: '"old"',
+  });
+  if (answer === "lost stream")
+    expect(pauseFor(await request.catch((e: unknown) => e))?.reason).toBe("network");
+  else expect((await request).status).toBe(answer === "same" ? 205 : 412);
+  expect(fetch.mock.calls.map(([, init]) => init?.method)).toEqual(["PUT", "GET"]);
 });
 
 it("waits for Retry-After seconds and dates and bounds transient read retries", async () => {

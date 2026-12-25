@@ -3,7 +3,7 @@
 import { extractMediaType, parseRdf, SUPPORTED_RDF_MEDIA_TYPES } from "@jeswr/fetch-rdf";
 import type { Store } from "n3";
 import { isomorphic } from "./isomorphism.js";
-import { pauseFor } from "./retry.js";
+import { PauseError, pauseFor } from "./retry.js";
 import type { PodHttp } from "./types.js";
 
 /** Hash the exact byte range before releasing a file, including a rewritten one. */
@@ -48,6 +48,7 @@ async function independentGraph(
   signal?: AbortSignal,
 ): Promise<Store> {
   const response = await http.get(url, { accept, signal });
+  if (response.status === 401) throw new PauseError("signin", "Please sign in again");
   if (
     extractMediaType(response.headers.get("content-type")) !== accept ||
     (accept !== "application/ld+json" && response.headers.has("content-length"))

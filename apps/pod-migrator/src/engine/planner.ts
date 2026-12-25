@@ -650,6 +650,7 @@ async function buildPlan(opts: {
   /** Whether the new pod's file is this very file, or an empty one an interrupted run left. */
   const compare = async (from: string, to: string): Promise<"same" | "empty" | "different"> => {
     const holds = async (there: Response, expected: Uint8Array, contentType: string) => {
+      requireOk(there);
       if (extractMediaType(there.headers.get("content-type")) !== extractMediaType(contentType))
         return false;
       try {
