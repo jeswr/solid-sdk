@@ -85,6 +85,15 @@ const missing = async (pod: Awaited<ReturnType<typeof start>>, at = list) =>
     (error: StorageError) => error.code === "not-found",
   );
 
+/** A promise to be resolved from outside. */
+function signal() {
+  let resolve = () => {};
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
 describe("what the list says", () => {
   it("has names and answers, by answer and then by name", () => {
     expect(
@@ -570,7 +579,7 @@ describe("when something fails", () => {
     const shown = await pod.repository.showGuestList(event);
     const bo = { name: "Bo", response: yes };
     await pod.repository.updateGuestList(shown, () => [bo]);
-    const [sent, arrive] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    const [sent, arrive] = [signal(), signal()];
     const write = pod.storage.write.bind(pod.storage);
     pod.storage.write = async (...args) => {
       sent.resolve();
@@ -600,6 +609,35 @@ describe("when something fails", () => {
       vi.useRealTimers();
     }
     expect(await missing(pod)).toBe(true);
+  });
+  it("puts right what a very slow earlier update writes after a later one", async () => {
+    const { pod, event } = await broken();
+    const shown = await pod.repository.showGuestList(event);
+    const write = pod.storage.write.bind(pod.storage);
+    let land = () => {};
+    vi.spyOn(pod.storage, "write").mockImplementationOnce(async (...args) => {
+      await new Promise<void>((resolve) => {
+        land = resolve;
+      });
+      return write(...args);
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const slow = pod.repository.updateGuestList(shown, () => [
+        { name: "Mallory", response: yes },
+      ]);
+      const later = pod.repository.updateGuestList(shown, () => []);
+      await vi.advanceTimersByTimeAsync(12_000);
+      vi.useRealTimers();
+      expect((await later)?.guests).toEqual([]);
+      land();
+      expect((await slow)?.guests).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+    await vi.waitFor(async () =>
+      expect((await pod.repository.guestList(shown))?.guests).toEqual([]),
+    );
   });
   it("a list made anew goes away with its event", async () => {
     const { pod, event } = await broken();
@@ -646,7 +684,7 @@ describe("when something fails", () => {
     const { pod, event } = await broken();
     const shown = await pod.repository.showGuestList(event);
     let arrive = () => {};
-    const sent = Promise.withResolvers<void>();
+    const sent = signal();
     remaking(pod, () => {
       sent.resolve();
       return new Promise<void>((resolve) => {

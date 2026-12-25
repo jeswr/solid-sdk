@@ -205,6 +205,8 @@ it("keeps the steps that go on after a note in the middle of the method", () => 
       "It is sticky.",
       "Bake.",
     ]);
+  // Notes may have more numbers of their own than there were steps before them.
+  expect(read("1. Mix.\n2. Rest.\nNotes\n1. a\n2. b\n3. c\n3. Bake.\n4. Cool.")).toContain("Bake.");
   // Neither ratings nor numbered comments are steps.
   expect(read("1\nMix.\n2\nBake.\nReviews\n5\nLovely!\n3\nToo dry.")).toEqual(["Mix.", "Bake."]);
   expect(read("1. Mix.\n2. Bake.\nComments\n4. Ann\n3. Bob")).toEqual(["Mix.", "Bake."]);
