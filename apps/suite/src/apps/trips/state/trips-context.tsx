@@ -94,32 +94,26 @@ export function TripsProvider({
       ? preferences.preferences.offline
       : undefined;
   const key = savedTripsKey(session.webId, session.storageUrl);
-  // The demo's pod is on this device already.
-  const copyable = session.mode !== "demo";
   const connection = useConnectionState();
   const shown = useRef(ready);
   shown.current = ready;
   /** Whether changes made with no connection are kept here: not with Settings > Offline off. */
   const keeps = useRef(false);
-  keeps.current = copyable && keep === true;
+  keeps.current = keep === true;
   const changes = useMemo(
     () => keptChanges(device, tripChangesKey(session.webId, session.storageUrl)),
     [session],
   );
-  const uploads = useMemo(
-    () => (copyable ? ticketUploads(session.webId, session.storageUrl) : undefined),
-    [copyable, session],
-  );
+  const uploads = useMemo(() => ticketUploads(session.webId, session.storageUrl), [session]);
   useEffect(() => {
-    if (!uploads) return;
     void uploads
       .tidy(() => namedTickets(changes.read()?.now ?? { reservations: [] }))
       .catch(() => {});
     return () => uploads.close();
   }, [uploads, changes]);
   const report = useCallback(() => {
-    if (copyable) reportAppQueue("trips", queued(changes.read()));
-  }, [changes, copyable]);
+    reportAppQueue("trips", queued(changes.read()));
+  }, [changes]);
   useEffect(() => {
     report();
     return () => void reportAppQueue("trips", []);
@@ -142,7 +136,7 @@ export function TripsProvider({
     if (!now || now.session !== session) return;
     if (connection === "online") {
       if (now.savedAt !== undefined) retry();
-    } else if (connection === "offline" && now.savedAt === undefined && keep && copyable) {
+    } else if (connection === "offline" && now.savedAt === undefined && keep) {
       const { state } = now;
       const move = () => {
         const { trips, reservations, saving } = state.getSnapshot();
@@ -160,9 +154,9 @@ export function TripsProvider({
       move();
       return stop;
     }
-  }, [connection, retry, session, keep, copyable, changes, showKept]);
+  }, [connection, retry, session, keep, changes, showKept]);
   useEffect(() => {
-    if (!copyable || keep === undefined) return;
+    if (keep === undefined) return;
     if (!keep) {
       void ticketCopies(session.webId, session.storageUrl)
         .forget()
@@ -187,7 +181,7 @@ export function TripsProvider({
     };
     save();
     return state.subscribe(save);
-  }, [ready, session, copyable, keep, key]);
+  }, [ready, session, keep, key]);
   // A failed request can be the only indication of an outage. Browsers need not send an
   // offline event for it. Try again here when connectivity returns or this tab is revisited.
   useEffect(() => {
@@ -220,7 +214,7 @@ export function TripsProvider({
       await openTrips(session).then(
         async ({ store, snapshot }) => {
           if (!active) return;
-          const waiting = copyable ? changes.read() : undefined;
+          const waiting = changes.read();
           state = createTripsState(
             store,
             snapshot,
@@ -230,14 +224,12 @@ export function TripsProvider({
             tripAccess(session),
             {
               seen: waiting?.base,
-              prepareTickets:
-                uploads &&
-                ((input) =>
-                  uploads.prepare(
-                    input,
-                    store,
-                    spareTickets(device, session.webId, session.storageUrl),
-                  )),
+              prepareTickets: (input) =>
+                uploads.prepare(
+                  input,
+                  store,
+                  spareTickets(device, session.webId, session.storageUrl),
+                ),
               keepUnsent: (confirmed, now) => {
                 if (!keeps.current) return false;
                 const after = addressed(now, session.storageUrl);
@@ -275,7 +267,7 @@ export function TripsProvider({
         },
         (cause) => {
           if (!active) return;
-          const saved = copyable && unreachable(cause) ? recallTrips(device, key) : undefined;
+          const saved = unreachable(cause) ? recallTrips(device, key) : undefined;
           if (!saved) {
             setReady(undefined);
             return setFailed(true);
@@ -287,7 +279,7 @@ export function TripsProvider({
       );
     };
     // Take the lock before reading, so even a reopen in another tab sees the previous write.
-    const load = copyable && changes.read() ? inOrder(key, open) : open();
+    const load = changes.read() ? inOrder(key, open) : open();
     void load.catch(() => {
       if (active) setFailed(true);
     });
@@ -296,12 +288,12 @@ export function TripsProvider({
       stop.abort();
       if (state !== shown.current?.state) state?.dispose();
     };
-  }, [session, attempt, copyable, key, retry, changes, showKept, report, uploads]);
+  }, [session, attempt, key, retry, changes, showKept, report, uploads]);
   const following = useMemo(() => {
     if (!ready) return undefined;
     const { webId, storageUrl } = ready.session;
     const saved = ready.savedAt !== undefined;
-    const copies = copyable && keep !== false ? ticketCopies(webId, storageUrl) : undefined;
+    const copies = keep !== false ? ticketCopies(webId, storageUrl) : undefined;
     return {
       copies,
       ...createTripTickets({
@@ -311,10 +303,10 @@ export function TripsProvider({
         offline: saved,
         // Until the settings are known, copies are only read.
         keep: keep === true,
-        spare: copyable && !saved ? spareTickets(device, webId, storageUrl) : undefined,
+        spare: !saved ? spareTickets(device, webId, storageUrl) : undefined,
       }),
     };
-  }, [ready, copyable, keep, uploads]);
+  }, [ready, keep, uploads]);
   useEffect(() => {
     if (!following || !ready) return;
     // The copies are all there is while the pod can't be reached.

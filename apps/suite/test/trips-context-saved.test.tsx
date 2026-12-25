@@ -834,3 +834,29 @@ it("reports a failure to get the browser lock without discarding any change", as
     vi.unstubAllGlobals();
   }
 });
+
+it("treats the demo pod as unavailable offline and shows only confirmed or queued changes", async () => {
+  const demo = { ...session, mode: "demo" as const };
+  vi.mocked(openTrips).mockResolvedValueOnce(opened());
+  await act(async () => {
+    chosen.settings = { ready: true, preferences: { offline: true } };
+    root.render(
+      <ConnectionContext value={context}>
+        <TripsProvider session={demo} fallback={() => null}>
+          <Shown />
+        </TripsProvider>
+      </ConnectionContext>,
+    );
+  });
+  expect(text()).toBe("Porto live edit");
+  await setConnection("offline");
+  expect(text()).toBe("Porto saved edit");
+  await press("Rename");
+  expect(host.querySelector("output")?.textContent).toBe("away waiting");
+  const remote = opened();
+  vi.mocked(openTrips).mockResolvedValueOnce(remote);
+  await setConnection("online");
+  expect(text()).toBe("Faro live edit");
+  expect(remote.store.saveTrip).toHaveBeenCalledTimes(1);
+  expect(host.querySelector("output")?.textContent).toBe("there saved");
+});

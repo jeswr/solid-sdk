@@ -1,0 +1,178 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+import { readFileSync } from "node:fs";
+import AxeBuilder from "@axe-core/playwright";
+import { expect, type Page, test } from "@playwright/test";
+import { seedDemoSession } from "./demo-session";
+
+const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+const press = (page: Page, name: string) => button(page, name).press("Enter");
+const field = (page: Page, name: string) =>
+  page.getByRole("dialog").getByLabel(name, { exact: true });
+async function choose(page: Page, action: string, item: string) {
+  await press(page, action);
+  await page.getByRole("menuitem", { name: item, exact: true }).press("Enter");
+}
+const pending = (page: Page) =>
+  page.evaluate(
+    () => Object.keys(localStorage).filter((key) => key.startsWith("trips:changes:")).length,
+  );
+const message = (page: Page) =>
+  page.getByText(/^We couldn't reach your pod, so these are your trips/);
+async function disconnect(page: Page) {
+  await page.context().setOffline(true);
+  await expect(message(page)).toContainText("You can make changes here");
+}
+async function caughtUp(page: Page) {
+  await expect(message(page)).toBeHidden();
+  await expect.poll(() => pending(page)).toBe(0);
+  await expect(page.getByText("Saving to your pod…", { exact: true })).toBeHidden();
+}
+async function lisbon(page: Page) {
+  await page.getByRole("link", { name: "A long weekend in Lisbon", exact: true }).click();
+  await expect(page.getByRole("article", { name: "Flight to Lisbon", exact: true })).toBeVisible();
+}
+async function rename(page: Page, name: string) {
+  await choose(page, "More actions for this trip", "Edit trip");
+  await field(page, "Trip name").fill(name);
+  await press(page, "Save changes");
+  await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
+}
+test.beforeEach(async ({ page }) => {
+  await seedDemoSession(page);
+  await page.goto("/trips");
+  await expect(button(page, "New trip")).toBeEnabled();
+  await page.evaluate(async () => void (await navigator.serviceWorker.ready));
+  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+});
+
+test("an offline ticket opens after reloading and reaches only the owner's ticket files", async ({
+  page,
+  context,
+}) => {
+  await lisbon(page);
+  await page.reload();
+  await expect(button(page, "Actions for Flight to Lisbon")).toBeVisible();
+  await disconnect(page);
+  await choose(page, "Actions for Flight to Lisbon", "Edit");
+  await field(page, "Confirmation number").fill("WALK91");
+  const buffer = readFileSync("public/samples/drive/flight-ex4q8r.pdf");
+  await page.getByRole("dialog").locator("input[type=file]").setInputFiles({
+    buffer,
+    name: "Weekend pass.pdf",
+    mimeType: "application/pdf",
+  });
+  await expect(page.getByRole("dialog")).toContainText("On this device");
+  await press(page, "Save changes");
+  await expect(message(page)).toContainText("Your changes are on this device");
+  await expect.poll(() => pending(page)).toBe(1);
+  await page.reload();
+  const flight = page.getByRole("article", { name: "Flight to Lisbon", exact: true });
+  await expect(flight).toContainText("WALK91");
+  const open = async () => {
+    await press(page, "Ticket for Flight to Lisbon");
+    const pdf = page.getByRole("link", { name: "Open PDF in a new tab" });
+    await expect(pdf).toHaveAttribute("href", /^blob:/);
+    expect(
+      await pdf.evaluate(
+        async (link: HTMLAnchorElement) => (await (await fetch(link.href)).blob()).size,
+      ),
+    ).toBe(buffer.length);
+    await page.keyboard.press("Escape");
+  };
+  await open();
+  await context.setOffline(false);
+  await caughtUp(page);
+  await page.reload();
+  await expect(flight).toContainText("WALK91");
+  await open();
+  const files = await page.evaluate(() => {
+    const items = window.__suiteDemoPod?.snapshot().resources ?? [];
+    const read = (part: string) =>
+      items
+        .filter(([url]) => url.includes("/trips/" + part + "/") && !url.endsWith(".acl"))
+        .map(([, file]) => new TextDecoder().decode(file.body));
+    return {
+      booking: read("reservations").find((text) => text.includes("WALK91")),
+      lists: read("ticket-lists"),
+      tickets: read("tickets").length,
+    };
+  });
+  expect(files.tickets).toBe(1);
+  expect(files.booking).toBeTruthy();
+  expect(files.booking).not.toMatch(/Weekend pass|ticketToken|pending-ticket:|\/tickets\//);
+  expect(files.lists).toHaveLength(1);
+  expect(files.lists[0]).toContain("Weekend pass");
+  expect(files.lists[0]).not.toContain("pending-ticket:");
+});
+
+test("a new trip, packing list and booking survive offline and are sent once", async ({
+  page,
+  context,
+}) => {
+  await disconnect(page);
+  await press(page, "New trip");
+  await field(page, "Trip name").fill("Alpine walk");
+  await field(page, "First day").fill("2035-08-01");
+  await field(page, "Last day").fill("2035-08-05");
+  await press(page, "Create trip");
+  const heading = page.getByRole("heading", { level: 1, name: "Alpine walk" });
+  await expect(heading).toBeVisible();
+  await page.getByText("Packing list", { exact: true }).click();
+  const input = page.getByLabel("Add to the packing list", { exact: true });
+  await input.fill("Raincoat");
+  await input.press("Enter");
+  const coat = page.getByRole("checkbox", { name: "Raincoat", exact: true });
+  await coat.press("Space");
+  await expect(coat).toBeChecked();
+  await choose(page, "Add bookings", "Enter the details");
+  await field(page, "To").fill("Zurich");
+  await field(page, "Flight number").fill("EX 14");
+  await field(page, "Confirmation number").fill("ZRH93");
+  await press(page, "Add booking");
+  const flight = page.getByRole("article", { name: "Flight to Zurich", exact: true });
+  await expect(flight).toContainText("ZRH93");
+  await expect(message(page)).toContainText("Your changes are on this device");
+  await expect.poll(() => pending(page)).toBe(1);
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await context.setOffline(false);
+  await caughtUp(page);
+  await expect(heading).toBeVisible();
+  await page.reload();
+  await expect(flight).toContainText("ZRH93");
+  await page.getByText("Packing list", { exact: true }).click();
+  await expect(coat).toBeChecked();
+  await page.getByRole("link", { name: "Upcoming", exact: true }).first().click();
+  await expect(page.getByRole("link", { name: "Alpine walk", exact: true })).toHaveCount(1);
+});
+
+test("a refused change can be retried without leaving the trip", async ({ page, context }) => {
+  await lisbon(page);
+  await disconnect(page);
+  await rename(page, "Try Lisbon again");
+  await expect(message(page)).toContainText("Your changes are on this device");
+  await page.evaluate(() => {
+    const pod = window.__suiteDemoPod;
+    if (!pod) throw new Error("Missing fixture");
+    const send = pod.fetch;
+    let next = true;
+    const wrapped: typeof fetch = async (input, init) => {
+      const request = new Request(input, init);
+      if (next && request.method === "PUT" && /\/trips\/[^/]+$/.test(request.url)) {
+        next = false;
+        return new Response(null, { status: 403 });
+      }
+      return send(input, init);
+    };
+    Object.assign(pod, { fetch: wrapped });
+  });
+  await context.setOffline(false);
+  const failed = page
+    .locator("[data-sonner-toast]")
+    .filter({ hasText: /changes you made offline aren't in your pod/ });
+  await expect(failed).toBeVisible();
+  expect(await pending(page)).toBe(1);
+  await failed.getByRole("button", { name: "Try again" }).press("Enter");
+  await caughtUp(page);
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Try Lisbon again", level: 1 })).toBeVisible();
+});

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 // Trips at the airport: the pod can't be reached, and the bookings are needed all the same.
 
@@ -26,7 +27,7 @@ test.afterAll(() => ana?.close());
 const press = (page: Page, name: string) =>
   page.getByRole("button", { name, exact: true }).first().click();
 
-test("a trip opens again with no connection, to read, and can be changed once there is one", async () => {
+test("a trip reopens with no connection and sends the new booking on reconnect", async () => {
   const page = await ana.context.newPage();
   await page.goto("/trips");
   await press(page, "New trip");
@@ -55,11 +56,27 @@ test("a trip opens again with no connection, to read, and can be changed once th
     page.getByText(/^We couldn't reach your pod, so these are your trips/),
   ).toBeVisible();
   await expect(flight).toContainText("WALK01");
-  await expect(page.getByRole("button", { name: "Add bookings", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Add bookings", exact: true })).toBeEnabled();
+  await press(page, "Add bookings");
+  await page.getByRole("menuitem", { name: "Enter the details", exact: true }).click();
+  await page.getByLabel("Flight number", { exact: true }).fill("EX 10");
+  await page.getByLabel("To", { exact: true }).fill("Porto");
+  await page.getByLabel("Confirmation number", { exact: true }).fill("WALK02");
+  await press(page, "Add booking");
+  const onward = page.getByRole("article", { name: "Flight to Porto", exact: true });
+  await expect(onward).toContainText("WALK02");
+  await expect(page.getByText(/Your changes are on this device/)).toBeVisible();
+  await page.reload();
+  await expect(onward).toContainText("WALK02");
 
   await ana.context.setOffline(false);
   await expect(page.getByText(/^We couldn't reach your pod/)).toHaveCount(0);
   await expect(flight).toContainText("WALK01");
   await expect(page.getByRole("button", { name: "Add bookings", exact: true })).toBeEnabled();
+  await expect(onward).toContainText("WALK02");
+  await settled(page);
+  await page.reload();
+  await expect(onward).toContainText("WALK02");
+  await expect(flight).toContainText("WALK01");
   await page.close();
 });

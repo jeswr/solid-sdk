@@ -92,6 +92,11 @@ test("keeps the confirmation number through a refused file and lets the person c
   await input.setInputFiles(pdf);
   await expect(button(page, "Remove Boarding pass")).toBeVisible();
   await button(page, "Cancel").click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Keep editing" }).press("Enter");
+  await expect(number).toHaveValue("TYPED");
+  await button(page, "Cancel").click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Discard" }).press("Enter");
+  await expect(dialog(page)).toBeHidden();
   await expect(button(page, "Ticket for Flight to Lisbon")).toBeHidden();
   await edit(page);
   await expect(number).toHaveValue(before);
