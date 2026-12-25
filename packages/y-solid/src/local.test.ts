@@ -538,6 +538,105 @@ it("opens the same with the document's state in hand, also when the copy holds m
   await expect(again()).rejects.toBeInstanceOf(LocalMirrorError);
 });
 
+/** The document of a pod, and the openings of its copy on this device. */
+function device(name: string) {
+  const pod = new Doc();
+  pod.getText("body").insert(0, "Pod");
+  const rows = async (mirror: IndexeddbPersistence) =>
+    new Promise<Uint8Array[]>((resolve) => {
+      const request = (mirror.db as IDBDatabase)
+        .transaction("updates")
+        .objectStore("updates")
+        .getAll();
+      request.onsuccess = () => resolve(request.result);
+    });
+  const reopen = async (typed?: string) => {
+    const doc = new Doc();
+    const state = encodeStateAsUpdate(pod);
+    applyUpdate(doc, state);
+    const mirror = await openLocalMirror(name, doc, state);
+    const stored = await rows(mirror);
+    const unsent = await hasUnconfirmedLocalState(mirror, async () => state, state);
+    if (typed) doc.getText("body").insert(doc.getText("body").length, typed);
+    const send = () => applyUpdate(pod, encodeStateAsUpdate(doc));
+    const close = async () => {
+      await rows(mirror);
+      await mirror.destroy();
+    };
+    return { stored, state, unsent, send, close, text: doc.getText("body").toString() };
+  };
+  return { pod, reopen };
+}
+
+// A long sheet's copy held the sheet as it was and every edit since, all read three times over
+// at the next opening, although the pod had every one of them.
+it("keeps only the pod's document once the pod has every edit in the copy", async () => {
+  const { reopen } = device("sent");
+  for (const typed of [" one", " two", " three"]) {
+    const screen = await reopen(typed);
+    screen.send();
+    await screen.close();
+  }
+  const screen = await reopen();
+  // The one that is kept, and the one that opening always adds.
+  expect(screen.stored).toEqual([screen.state, screen.state]);
+  expect(screen).toMatchObject({ text: "Pod one two three", unsent: false });
+  await screen.close();
+});
+
+it("keeps every edit the pod does not have, also beside others that it does", async () => {
+  const { pod, reopen } = device("unsent");
+  const sent = await reopen(" sent");
+  sent.send();
+  await sent.close();
+  await (await reopen(" kept")).close();
+  pod.getText("body").insert(0, "Theirs. ");
+  for (let time = 0; time < 3; time++) {
+    const screen = await reopen();
+    expect(screen).toMatchObject({ text: "Theirs. Pod sent kept", unsent: true });
+    await screen.close();
+  }
+});
+
+it("keeps what another tab writes, or everything, when the older copies are replaced", async () => {
+  const { reopen } = device("shared");
+  const first = await reopen(" one");
+  first.send();
+  await first.close();
+  const typing = new Doc();
+  typing.getText("notes").insert(0, "Another tab");
+  // The other tab's edit lands after the copies were read and before they go.
+  const { transaction } = FakeDatabase.prototype;
+  const spy = vi
+    .spyOn(FakeDatabase.prototype as IDBDatabase, "transaction")
+    .mockImplementation(function (this: IDBDatabase, ...args) {
+      if (args[1] === "readwrite" && spy.mock.calls.length === 2)
+        transaction.apply(this, args).objectStore("updates").add(encodeStateAsUpdate(typing));
+      return transaction.apply(this, args);
+    });
+  const second = await reopen();
+  spy.mockRestore();
+  expect(second.stored).toContainEqual(encodeStateAsUpdate(typing));
+  expect(second).toMatchObject({ text: "Pod one", unsent: true });
+  await second.close();
+
+  const refused = device("refused");
+  const before = await refused.reopen(" one");
+  before.send();
+  await before.close();
+  const remove = vi.spyOn(FakeObjectStore.prototype, "delete").mockImplementation(function (this: {
+    transaction: IDBTransaction;
+  }) {
+    this.transaction.abort();
+  });
+  const after = await refused.reopen();
+  expect(remove).toHaveBeenCalledOnce();
+  // The first document, the edit, and what this opening adds.
+  expect(after.stored).toHaveLength(3);
+  expect(after).toMatchObject({ text: "Pod one", unsent: false });
+  await after.close();
+});
+
 it("says a copy is unavailable when another tab clears it while it opens", async () => {
   // Folding it threw an error that callers do not expect, and stopped the whole document opening.
   // The probe reads, the copy loads, then a check that it is stored, and for a long one the fold.
