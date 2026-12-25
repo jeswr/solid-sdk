@@ -128,6 +128,18 @@ describe("what the person changed", () => {
   });
 });
 
+it("leaves a list without the item as it is", () => {
+  const gone = withTrip({ checklist: undefined });
+  for (const kind of ["tick", "unpack"] as const)
+    expect(apply(gone, { kind, id: porto.id, text: "Passport", nth: 0, done: true })).toEqual(gone);
+});
+it("takes changes to an item among the notes, where lists were kept at first", () => {
+  const notes = "Hi\n\n- [ ] Passport";
+  const old = withTrip({ notes, checklist: "- [ ] Passport" });
+  const now = withTrip({ notes: "Hi\n\n- [x] Passport", checklist: "- [ ] Passport" });
+  expect(differences(old, now).reduce(apply, old)).toEqual(now);
+});
+
 describe("how a change stands against the pod", () => {
   const only = (now: Records) => differences(base, now)[0] as ReturnType<typeof differences>[0];
   const stands = (now: Records, latest: Records) => standing(only(now), base, latest);
@@ -396,9 +408,22 @@ describe("saving the changes once the pod answers", () => {
     expect(t.trip(t.id).reservations).toEqual([]);
     expect(t.state.getSnapshot().reservations.some(({ id }) => id === casa.id)).toBe(false);
   });
+  it("keeps the marks of a booking from an email, new or changed", async () => {
+    const store = offlineStore(ROOT, base, () => true);
+    const mail = { ...dinner, trust: "unverified" as const };
+    const added = await store.addReservation(mail);
+    expect(added).not.toHaveProperty("origin");
+    const changed = await store.updateReservation(added, { ...mail, title: "Tasca" });
+    expect(changed).toMatchObject({ id: added.id, title: "Tasca", trust: "unverified" });
+    expect(await store.load()).toEqual({ ...base, reservations: [lunch, changed] });
+  });
   it("says so when the device can't keep a change", async () => {
     const told = vi.fn();
-    const state = createTripsState(offlineStore(ROOT, base, () => false), base, told);
+    const state = createTripsState(
+      offlineStore(ROOT, base, () => false),
+      base,
+      told,
+    );
     state.edit(porto.id, { name: "Oporto" });
     await vi.waitFor(() => expect(told).toHaveBeenCalledOnce());
     expect(state.getSnapshot().trips[0]?.name).toBe("Porto");

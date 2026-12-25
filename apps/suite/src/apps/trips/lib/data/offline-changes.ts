@@ -37,6 +37,9 @@ export type Operation =
   | { kind: "take off"; id: string; item: Reservation }
   | { kind: "delete trip"; id: string; trip: Trip };
 
+/** A change to a trip's details, notes or packing list. */
+type Edit = Extract<Operation, { kind: "field" | "pack" | "unpack" | "tick" }>;
+
 const byId = <T extends { id: string }>(records: readonly T[], id: string) =>
   records.find((record) => record.id === id);
 const valueIn = (trip: Trip, field: Field): Value => {
@@ -49,7 +52,7 @@ const patchFor = (trip: Trip, field: Field, to: Value): Partial<Trip> => {
     const [startDate, endDate] = (to as string).split(" ") as [string, string];
     return { startDate, endDate };
   }
-  if (field === "notes") return { notes: writeText(trip.notes, (to as string) ?? "") };
+  if (field === "notes") return { notes: writeText(trip.notes, (to as string | undefined) ?? "") };
   return { [field]: to };
 };
 /** The name of one change, the same each time it is worked out. */
@@ -132,9 +135,8 @@ export function differences(base: Records, now: Records): Operation[] {
 }
 
 /** A trip with one change to its details, notes or packing list made. */
-function change(trip: Trip, op: Operation): Trip {
+function change(trip: Trip, op: Edit): Trip {
   if (op.kind === "field") return { ...trip, ...patchFor(trip, op.field, op.to) };
-  if (op.kind !== "pack" && op.kind !== "unpack" && op.kind !== "tick") return trip;
   const { text, done } = op;
   const items = like(trip, text);
   const item = items[op.nth];
@@ -261,10 +263,11 @@ export function addressed(records: Records, storageUrl: string): Records {
       .filter(({ id }) => id.startsWith("pending:"))
       .map(({ id }) => [id, `${folder}${crypto.randomUUID()}.ttl#it`] as const);
   const created = new Date().toISOString();
-  return [
+  const addresses = [
     ...fresh(records.trips, base),
     ...fresh(records.reservations, `${base}reservations/`),
-  ].reduce((all, [from, to]) => readdressed(all, from, to), {
+  ];
+  return addresses.reduce<Records>((all, [from, to]) => readdressed(all, from, to), {
     ...records,
     trips: records.trips.map((trip) => ({ created, ...trip })),
   });
@@ -463,7 +466,7 @@ export function send(
   else if (op.kind === "take off") state.removeBooking(op.item.id, op.id);
   else if (isWords(op))
     state.editWords(op.id, (now) =>
-      ops.reduce(
+      (ops as readonly Edit[]).reduce(
         (words, each) => {
           if (each.kind === "field" && !chosen) {
             const value = valueIn(words, each.field);
@@ -481,11 +484,8 @@ export function send(
   else
     state.edit(
       op.id,
-      ops.reduce(
-        (patch, each) =>
-          each.kind === "field"
-            ? { ...patch, ...patchFor(trip as Trip, each.field, each.to) }
-            : patch,
+      (ops as readonly Extract<Operation, { kind: "field" }>[]).reduce(
+        (patch, { field, to }) => ({ ...patch, ...patchFor(trip as Trip, field, to) }),
         {},
       ),
     );

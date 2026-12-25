@@ -4,12 +4,12 @@ import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { tripChangesKey } from "../src/apps/trips/lib/data/offline-key";
 import { calendarCacheKey } from "../src/apps/calendar/state/offline-cache";
 import { contactsCacheKey } from "../src/apps/contacts/state/offline-cache";
 import { readTodayCopy, saveTodayCopy } from "../src/apps/home/state/today-copy";
 import { HOME_TODAY_PREFIX } from "../src/apps/home/state/today-copy-key";
 import { CACHE_PREFIX as TASKS_CACHE_PREFIX } from "../src/apps/tasks/state/offline-cache-key";
+import { tripChangesKey } from "../src/apps/trips/lib/data/offline-key";
 import { walletCacheKey } from "../src/apps/wallet/state/offline-cache-key";
 import {
   DEVICE_DATABASES,
