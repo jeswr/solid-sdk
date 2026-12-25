@@ -266,12 +266,15 @@
 .agent-turn-foot button {
   color: var(--foreground-muted);
 }
-/* With a mouse, copying appears on the message that is pointed at. */
+/* With a mouse, these appear on the newest answer and on the message that is pointed at. */
 @media (hover: hover) and (pointer: fine) {
   .agent-turn-foot button {
     opacity: 0;
   }
   .agent-turns li:hover .agent-turn-foot button,
+  .agent-turns li[data-role="agent"]:last-child .agent-turn-foot button,
+  .agent-turn-foot button[data-reading],
+  .agent-turn-foot button[data-state="open"],
   .agent-turn-foot button:focus-visible {
     opacity: 1;
   }

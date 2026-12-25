@@ -159,6 +159,13 @@ export async function storeFiles(
 const taken = (error: unknown) => {
   if (!(error instanceof ConflictError)) throw error;
 };
+/** Put a file of a deleted conversation back. One that is there is left as it is. */
+export async function restoreFile(client: AgentClient, url: string, blob: Blob) {
+  await client
+    .create(url, blob, blob.type, AbortSignal.timeout(uploadTime(blob.size)))
+    .catch(taken);
+  keep(client, url, Promise.resolve(blob));
+}
 /** Where a file stands that was sent, but whose message may never have been. */
 export const storedAt = (file: DraftFile) => stored.get(file);
 /** Take such a file away again, once no message has it. */

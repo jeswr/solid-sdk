@@ -114,8 +114,17 @@ test("Agent keeps a conversation, its new name, and nothing of it once it is del
 
   await list.getByRole("button", { name: "Options for Spring planting" }).click();
   await page.getByRole("menuitem", { name: "Delete" }).click();
-  await page.getByRole("alertdialog").getByRole("button", { name: "Delete" }).click();
-  await expect(page.getByText("Conversation deleted", { exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/\/agent\/chat$/);
+  // It comes back whole, and then goes for good.
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(page).toHaveURL(conversation, { timeout: 30_000 });
+  await expect(page.getByRole("log").getByText("Two kilos of Charlotte")).toBeVisible({
+    timeout: 30_000,
+  });
+  if (!(await list.isVisible()))
+    await page.getByRole("link", { name: "All conversations", exact: true }).click();
+  await list.getByRole("button", { name: "Options for Spring planting" }).click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
   await expect(page).toHaveURL(/\/agent\/chat$/);
   // Sending from the other tab doesn't bring it back, and the words are not lost.
   const nothing = other.getByRole("heading", { name: "There is nothing here" });

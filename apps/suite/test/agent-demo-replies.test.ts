@@ -1,8 +1,10 @@
 // AUTHORED-BY Claude Opus 5.6
+
 import type { ActionProposal } from "@jeswr/agent-model";
 import { exampleRecords } from "@jeswr/agent-model/testing";
 import type { PodAnswer, PodItem } from "@jeswr/pod-ask";
 import { describe, expect, it, vi } from "vitest";
+import { ANOTHER_ANSWER } from "@/apps/agent/lib/another-answer";
 import { plainText } from "../src/apps/agent/lib/chips";
 import {
   COURIER,
@@ -631,4 +633,9 @@ describe("what is about Health, or can't be read", () => {
   ])("says what to do about “%s”", async (message, part) => {
     expect((await say(message)).text).toContain(part);
   });
+});
+
+it("says why it has no other answer", async () => {
+  for (const { words } of ANOTHER_ANSWER)
+    expect((await say(words)).text).toContain("My answers come from fixed rules");
 });

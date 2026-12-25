@@ -1,0 +1,102 @@
+// AUTHORED-BY Claude Opus 5.6
+import { expect, type Page, test } from "@playwright/test";
+import { agentScreenshot, openAgent } from "./helpers";
+
+/** Browsers under test bring no voices, so these stand in. What was said is kept on the page. */
+async function giveVoices(page: Page, voices: { lang: string; localService: boolean }[]) {
+  await page.addInitScript((known) => {
+    const said: { text: string; lang: string }[] = [];
+    const engine = {
+      onvoiceschanged: null,
+      getVoices: () => known.map((voice) => ({ ...voice, default: false, name: voice.lang })),
+      speak: (one: { text: string; lang: string }) => said.push({ text: one.text, lang: one.lang }),
+      cancel: () => said.push({ text: "(stopped)", lang: "" }),
+    };
+    Object.defineProperty(window, "speechSynthesis", { value: engine, configurable: true });
+    Object.defineProperty(window, "SpeechSynthesisUtterance", {
+      value: class {
+        lang = "";
+        voice = null;
+        constructor(readonly text: string) {}
+      },
+      configurable: true,
+    });
+    Object.assign(window, { said });
+  }, voices);
+}
+const said = (page: Page) =>
+  page.evaluate(() => (window as unknown as { said: { text: string; lang: string }[] }).said);
+async function askInNew(page: Page, words: string) {
+  await openAgent(page, "chat?new=1");
+  const box = page.getByRole("textbox", { name: "Message your agent" });
+  await box.fill(words);
+  await box.press("Enter");
+  await expect(page.getByRole("log").getByRole("button", { name: "Copy message" })).toHaveCount(2);
+}
+
+test("an answer is read aloud with the device's own voice, and stops when asked", async ({
+  page,
+}, info) => {
+  await giveVoices(page, [
+    { lang: "en-US", localService: false },
+    { lang: "en-GB", localService: true },
+  ]);
+  await askInNew(page, "What can you do?");
+  const log = page.getByRole("log");
+  // The owner's own message has no such button.
+  await expect(log.getByRole("button", { name: "Read aloud" })).toHaveCount(1);
+  await log.getByRole("button", { name: "Read aloud" }).click();
+  const stop = log.getByRole("button", { name: "Stop reading" });
+  await expect(stop).toBeFocused();
+  const first = await said(page);
+  expect(first).toHaveLength(1);
+  expect(first[0]?.lang).toBe("en-GB");
+  expect(first[0]?.text).not.toBe("");
+  await agentScreenshot(page, info, "chat-reading");
+  await stop.click();
+  await expect(log.getByRole("button", { name: "Read aloud" })).toBeFocused();
+  expect((await said(page)).at(-1)?.text).toBe("(stopped)");
+  // Leaving the conversation stops it too.
+  await log.getByRole("button", { name: "Read aloud" }).click();
+  await expect(stop).toBeVisible();
+  const before = (await said(page)).length;
+  await page.evaluate(() => {
+    const link = document.querySelector<HTMLAnchorElement>('a[href="/agent/chat/c/welcome"]');
+    link?.click();
+  });
+  await expect(page).toHaveURL(/\/chat\/c\/welcome/);
+  await expect.poll(async () => (await said(page)).length).toBe(before + 1);
+  expect((await said(page)).at(-1)?.text).toBe("(stopped)");
+});
+
+test("nothing is read aloud when every voice would send the words away", async ({ page }) => {
+  await giveVoices(page, [{ lang: "en-GB", localService: false }]);
+  await askInNew(page, "What can you do?");
+  await expect(page.getByRole("button", { name: "Copy message" }).last()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Read aloud" })).toHaveCount(0);
+});
+
+test("the newest answer can be asked for again, shorter or in more detail", async ({
+  page,
+}, info) => {
+  await askInNew(page, "What can you do?");
+  const log = page.getByRole("log");
+  const another = log.getByRole("button", { name: "Another answer" });
+  await expect(another).toHaveCount(1);
+  await another.click();
+  await expect(page.getByRole("menuitem")).toHaveText(["Try again", "Shorter", "More detail"]);
+  await agentScreenshot(page, info, "chat-another-answer");
+  // Closing the menu gives the focus back.
+  await page.keyboard.press("Escape");
+  await expect(another).toBeFocused();
+  const box = page.getByRole("textbox", { name: "Message your agent" });
+  await box.fill("Something I am still writing");
+  await another.click();
+  await page.getByRole("menuitem", { name: "Shorter" }).click();
+  await expect(log.getByText("Make that answer shorter.", { exact: true })).toBeVisible();
+  await expect(box).toBeFocused();
+  await expect(box).toHaveValue("Something I am still writing");
+  await expect(log.getByText("My answers come from fixed rules", { exact: false })).toBeVisible();
+  // Only the newest answer has it.
+  await expect(another).toHaveCount(1);
+});

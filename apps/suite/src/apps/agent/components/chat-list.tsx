@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
+import type { ConversationTurn } from "@jeswr/agent-model";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -25,9 +26,11 @@ import {
 } from "@jeswr/suite-ui";
 import { MoreHorizontal, SquarePen, X } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { askWhileSaving } from "../../../lib/ask-while-saving";
 import { keepSearch, searchedFor, takeFocusNew } from "../lib/chat-work";
 import type { Row } from "../lib/client";
+import { collection, metadataOf } from "../lib/collections";
 import { type ConversationSummary, isConversationUnread } from "../lib/conversation";
 import {
   deleteConversation,
@@ -48,14 +51,29 @@ import {
 } from "../lib/hooks";
 import { resourceSlug } from "../lib/paths";
 import { loadedRecords } from "../lib/readers";
+import {
+  hiddenConversations,
+  keepConversation,
+  restoreConversation,
+} from "../lib/restore-conversation";
+import { whileSaving } from "../lib/while-saving";
 import { QueryRows } from "./states";
 
 /** From this many letters on, a search looks in every message. */
 const SEARCH_FROM = 2;
 const optionsId = (slug: string) => `agent-chat-options-${slug}`;
 
+/** What can be undone of a deletion on the screen beside the list. */
+export interface LeftConversation {
+  /** The messages saved from there, of which the last may have come after it was read. */
+  saved(): readonly ConversationTurn[];
+  back(): void;
+}
+/** Long enough to read a name and think again. */
+const UNDO_MS = 10_000;
+
 export function ConversationList({
-  query,
+  query: listed,
   current,
   markers,
   now,
@@ -66,10 +84,28 @@ export function ConversationList({
   /** When each conversation was last read on this device, by its address. */
   markers: Record<string, number>;
   now: number;
-  /** A conversation is gone, and may be the one on the screen. */
-  deleted(slug: string): void;
+  /** A conversation is going, and may be the one on the screen. */
+  deleted(slug: string): LeftConversation;
 }) {
   const { client, session } = useAgentWorkspace();
+  const hidden = hiddenConversations(session);
+  const hiding = useSyncExternalStore(hidden.subscribe, hidden.get, hidden.get);
+  const query = useMemo(
+    () =>
+      listed.status === "ready" && hiding.size
+        ? {
+            ...listed,
+            data: collection(
+              listed.data.filter(({ url }) => !hiding.has(url)),
+              metadataOf(listed.data),
+            ),
+          }
+        : listed,
+    [listed, hiding],
+  );
+  useEffect(() => {
+    if (listed.status === "ready") hidden.listed(listed.data.map(({ url }) => url));
+  }, [listed, hidden]);
   const invalidate = useAgentInvalidate();
   const [typed, setWords] = useState(() => searchedFor(session));
   const setTyped = (words: string) => {
@@ -116,7 +152,7 @@ export function ConversationList({
     return found;
   }, [searching, query, turns, words]);
   const opened = useRef("");
-  const ask = (row: ConversationSummary, to: "rename" | "delete") => {
+  const ask = (row: ConversationSummary, to: "rename") => {
     opened.current = resourceSlug(row.id) as string;
     // The menu gives the focus back first, and then the dialog takes it.
     requestAnimationFrame(() => setAsked({ row, to }));
@@ -128,6 +164,69 @@ export function ConversationList({
     const row = removed.current ? null : document.getElementById(optionsId(opened.current));
     removed.current = false;
     (row ?? newButton.current)?.focus();
+  };
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  /** At once, with Undo. Only what couldn't be brought back is asked about first. */
+  const remove = async (row: ConversationSummary) => {
+    const { id, title } = row;
+    opened.current = resourceSlug(id) as string;
+    hidden.hide(id);
+    newButton.current?.focus();
+    const kept = await whileSaving(keepConversation(client, id));
+    if (!kept) {
+      hidden.show(id);
+      if (mounted.current) setAsked({ row, to: "delete" });
+      else toast.error(`“${title}” wasn't deleted. Try again.`);
+      return;
+    }
+    const left = deleted(resourceSlug(id) as string);
+    const going = whileSaving(deleteConversation(client, id));
+    const ask = askWhileSaving();
+    let undone = false;
+    const undo = async () => {
+      undone = true;
+      ask(true);
+      // What is still being deleted would go after it had come back.
+      await going.catch(() => {});
+      try {
+        await restoreConversation(client, kept, left.saved());
+        ask(false);
+        left.back();
+      } catch {
+        // Until it is whole again, the rest is only in this tab.
+        toast.error(`“${title}” wasn't brought back completely.`, {
+          duration: Number.POSITIVE_INFINITY,
+          action: { label: "Try again", onClick: () => void undo() },
+          onDismiss: () => ask(false),
+        });
+      }
+      hidden.show(id);
+      invalidate(id, true);
+    };
+    const action = { label: "Undo", onClick: () => void undo() };
+    const said = toast(`Deleted “${title}”`, { duration: UNDO_MS, action });
+    going.then(
+      () => {
+        hidden.deleted(id);
+        invalidate(client.paths.conversations, true);
+      },
+      () => {
+        if (undone) return;
+        hidden.show(id);
+        invalidate(id, true);
+        toast.error(`“${title}” wasn't deleted completely. Delete it again, or undo.`, {
+          id: said,
+          duration: Number.POSITIVE_INFINITY,
+          action,
+        });
+      },
+    );
   };
   useEffect(() => {
     if (takeFocusNew(session)) newButton.current?.focus();
@@ -237,7 +336,10 @@ export function ConversationList({
                       <DropdownMenuItem onSelect={() => ask(row, "rename")}>
                         Rename
                       </DropdownMenuItem>
-                      <DropdownMenuItem onSelect={() => ask(row, "delete")}>
+                      <DropdownMenuItem
+                        // The menu gives the focus back first, to a row that is about to go.
+                        onSelect={() => requestAnimationFrame(() => void remove(row))}
+                      >
                         Delete
                       </DropdownMenuItem>
                     </DropdownMenuContent>

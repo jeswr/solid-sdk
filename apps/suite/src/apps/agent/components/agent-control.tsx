@@ -17,6 +17,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useAgentWorkspace } from "../lib/hooks";
 import { AGENT_COMMANDS, WHERE_TO_TYPE } from "../lib/setup-steps";
 import { createAgentSigner } from "../lib/sign";
+import { whileSaving } from "../lib/while-saving";
 import { useApprovalDevice } from "./approval-key-setup-sheet";
 
 export function AgentControl({
@@ -66,7 +67,7 @@ export function AgentControl({
     setBusy(true);
     setError(false);
     try {
-      await createAgentSigner(session, client).signControl(resume ? "Resume" : "Halt");
+      await whileSaving(createAgentSigner(session, client).signControl(resume ? "Resume" : "Halt"));
       setOpen(false);
     } catch {
       setError(true);

@@ -45,6 +45,7 @@ import { loadVerifiedMandate, mandateNamesBinding } from "../lib/mandates";
 import { resourceSlug } from "../lib/paths";
 import { loadedRecords, readDescriptors } from "../lib/readers";
 import { WHERE_TO_TYPE } from "../lib/setup-steps";
+import { whileSaving } from "../lib/while-saving";
 import { useApprovalDevice } from "./approval-key-setup-sheet";
 import { Command } from "./command";
 import { DetailScreen, QueryRows, Screen, useNarrow } from "./states";
@@ -345,7 +346,7 @@ function AccountCard({
   const change = (patch: AccountPatch, options?: PersistOptions & { renew?: boolean }) =>
     void device.requireKey(() => {
       setSave("Saving…");
-      void queue.change(patch, options).then(
+      void whileSaving(queue.change(patch, options)).then(
         () => setSave("Saved"),
         (error) => {
           const message =

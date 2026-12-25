@@ -106,16 +106,26 @@ export async function appendOwnerTurn(
       refersToProposal,
       ...(attachments && { attachments }),
     };
-    const graph = toRdf(turn);
-    const body = await serialize([...graph], { format: "text/turtle" });
     try {
-      keep(client, turn, await client.create(turn.id, body));
+      await writeTurn(client, turn);
       return turn;
     } catch (error) {
       if (!(error instanceof ConflictError)) throw error;
     }
   }
   throw new Error("Conversation is busy. Try again.");
+}
+async function writeTurn(client: AgentClient, turn: ConversationTurn) {
+  const body = await serialize([...toRdf(turn)], { format: "text/turtle" });
+  keep(client, turn, await client.create(turn.id, body));
+}
+/** Put a message of a deleted conversation back. One that is there is left as it is. */
+export async function restoreTurn(client: AgentClient, turn: ConversationTurn): Promise<void> {
+  try {
+    await writeTurn(client, turn);
+  } catch (error) {
+    if (!(error instanceof ConflictError)) throw error;
+  }
 }
 /**
  * Delete what a conversation holds: its files first, then its messages. The newest goes last: it
@@ -198,7 +208,7 @@ export function forgetTurns(client: AgentClient, conversation: string) {
   const turns = turnsOf(client);
   for (const url of [...turns.keys()]) if (url.startsWith(conversation)) turns.delete(url);
 }
-async function readTurn(client: AgentClient, url: string): Promise<Row<ConversationTurn>> {
+export async function readTurn(client: AgentClient, url: string): Promise<Row<ConversationTurn>> {
   const turns = turnsOf(client);
   const known = turns.get(url);
   if (known) return known;

@@ -22,6 +22,7 @@ import {
   type StoredMemory,
 } from "../lib/memory";
 import { createAgentSigner } from "../lib/sign";
+import { whileSaving } from "../lib/while-saving";
 import { useApprovalDevice } from "./approval-key-setup-sheet";
 import { ApprovedNote, useKeptPlace } from "./approved-note";
 import { useAgentClock } from "./use-agent-clock";
@@ -64,7 +65,9 @@ export function useMemoryDecisions(requests: readonly MemoryRequest[]) {
       working.current = true;
       setBusy(true);
       setFailed(false);
-      void decideMemory(client, request, decision, createAgentSigner(session, client).signMemory)
+      void whileSaving(
+        decideMemory(client, request, decision, createAgentSigner(session, client).signMemory),
+      )
         .then(
           () =>
             setDecided((current) =>

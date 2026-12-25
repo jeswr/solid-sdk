@@ -7,8 +7,10 @@ import {
   attachmentType,
   type ConversationTurn,
   digestOf,
+  dueTime,
   MAX_PICTURE_BYTES,
   podRecordSchema,
+  type Repeat,
 } from "@jeswr/agent-model";
 import {
   type ConversationFile,
@@ -86,6 +88,9 @@ export const REPLIES = {
   draftOff:
     "I haven't prepared a message, because drafting is turned off for this kind of account or its settings couldn't be read. You can change that under Accounts.",
 } as const;
+/** Added to the model's instructions when it answers a question at the time its owner set for it. */
+export const REPEAT_INSTRUCTIONS =
+  "The owner asked for this question to be answered again by itself at a set time, and that time has come. The owner may not be here, so answer with what you can find now and don't ask anything back.";
 /** The refusal reason of a proposal for an account whose Draft switch is off. */
 export const DRAFT_OFF_REASON = "account-draft-off";
 /** The stored length of a reply (checkedProposalResult). */
@@ -212,6 +217,55 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
     turn.role === "owner" && turn.attributedTo === o.ownerWebId;
   const agent = (turn: ConversationTurn) =>
     turn.role === "agent" && turn.attributedTo === o.agentWebId;
+  /** Where the answer to an owner turn is kept. */
+  const keyOf = (turn: ConversationTurn) =>
+    digestOf({ conversationTurn: turn.id, digest: digestOf(turn) });
+  /** The audit trail names conversations by digest, as it does channel threads. */
+  const taskOf = (key: string, conversation: string): TaskContext =>
+    Object.freeze({
+      taskId: `task-${key.slice(8)}`,
+      conversation: `urn:sha256:${digestOf({ conversation }).slice(8)}`,
+      agent: o.agentWebId,
+      owner: o.ownerWebId,
+    });
+  /** What the model answered, as it is kept until the reply is written. */
+  const pendingResult = (
+    source: ConversationTurn,
+    text: string,
+    { calls, proposals }: Pick<Awaited<ReturnType<typeof o.converse>>, "calls" | "proposals">,
+    named = (id: string) => id,
+  ): ProposalResult =>
+    checkedProposalResult({
+      calls,
+      proposals: proposals.map((untrusted) =>
+        podRecordSchema.parse({
+          ...untrusted,
+          type: "action-proposal",
+          id: o.workspace.proposalLocation(named(untrusted.id)),
+          state: "proposed",
+          wasGeneratedBy:
+            calls.find((call) => call.id === untrusted.wasGeneratedBy)?.id ??
+            `urn:sha256:${digestOf({ source: source.id, id: untrusted.id }).slice(8)}`,
+        }),
+      ),
+      reply: { text, state: "pending" },
+    });
+  /** The next turn of the conversation, in the agent's name. */
+  const agentTurn = (
+    conversation: string,
+    numbered: readonly { n: number }[],
+    text: string,
+    proposals: ProposalResult["proposals"],
+  ): ConversationTurn => ({
+    type: "conversation-turn",
+    id: `${conversation}${Math.max(-1, ...numbered.map(({ n }) => n)) + 1}.ttl`,
+    conversation,
+    attributedTo: o.agentWebId,
+    role: "agent",
+    text,
+    createdAt: new Date(o.now()).toISOString(),
+    refersToProposal: proposals.map(({ id }) => id),
+  });
   /** Kept turns of `numbered`, newest first, reading at most MAX_TURN_READS resources. */
   async function recent(numbered: readonly { n: number; url: string }[], count: number) {
     const kept: { n: number; turn: ConversationTurn }[] = [];
@@ -293,17 +347,7 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
       if (after.some(({ turn }) => agent(turn))) return done("written");
       // A newer owner turn is answered instead, with this one as context.
       if (after.some(({ turn }) => owner(turn))) return done("skipped");
-      const n = Math.max(-1, ...numbered.map((t) => t.n)) + 1;
-      const turn: ConversationTurn = {
-        type: "conversation-turn",
-        id: `${conversation}${n}.ttl`,
-        conversation,
-        attributedTo: o.agentWebId,
-        role: "agent",
-        text: reply.text,
-        createdAt: new Date(o.now()).toISOString(),
-        refersToProposal: result.proposals.map(({ id }) => id),
-      };
+      const turn = agentTurn(conversation, numbered, reply.text, result.proposals);
       // A 412 means another writer reserved the name: re-list, as appendOwnerTurn does.
       if (await o.workspace.appendTurn(turn)) {
         touch(conversation, o.now());
@@ -334,7 +378,7 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
   ): Promise<boolean> {
     const { turn } = request;
     const turnDigest = digestOf(turn);
-    const key = digestOf({ conversationTurn: turn.id, digest: turnDigest });
+    const key = keyOf(turn);
     let result = await o.results.get(key);
     if (result) result = checkedProposalResult(result);
     if (result?.reply && result.reply.state !== "pending") return true;
@@ -342,13 +386,7 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
       attempt.spent = true;
       return true;
     }
-    // The audit trail names conversations by digest, as it does channel threads.
-    const task: TaskContext = Object.freeze({
-      taskId: `task-${key.slice(8)}`,
-      conversation: `urn:sha256:${digestOf({ conversation }).slice(8)}`,
-      agent: o.agentWebId,
-      owner: o.ownerWebId,
-    });
+    const task = taskOf(key, conversation);
     attempt.key = key;
     // Visible once the budget is spent: no turn is written, but the give-up is audited.
     attempt.giveUp = {
@@ -446,21 +484,7 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
       }
       const calls = generated?.calls ?? [];
       try {
-        result = checkedProposalResult({
-          calls,
-          proposals: (generated?.proposals ?? []).map((untrusted) =>
-            podRecordSchema.parse({
-              ...untrusted,
-              type: "action-proposal",
-              id: o.workspace.proposalLocation(untrusted.id),
-              state: "proposed",
-              wasGeneratedBy:
-                calls.find((call) => call.id === untrusted.wasGeneratedBy)?.id ??
-                `urn:sha256:${digestOf({ source: turn.id, id: untrusted.id }).slice(8)}`,
-            }),
-          ),
-          reply: { text, state: "pending" },
-        });
+        result = pendingResult(turn, text, { calls, proposals: generated?.proposals ?? [] });
       } catch (error) {
         // Model calls that were made are audited even when their output fails validation.
         await o.recordCalls(calls, task);
@@ -519,69 +543,251 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
     });
     return true;
   }
-  return {
-    /**
-     * One pass over the conversations, answering each whose newest kept turn is the owner's.
-     * A conversation that settled and whose container's (trusted) modified time is unchanged is
-     * skipped without a request until RECHECK_MS passes. At most MAX_CONVERSATIONS_PER_PASS are
-     * listed per pass; unchanged ones least recently checked first, so on a server whose
-     * listing gives no modified times every conversation is listed within a few passes. A
-     * failure in one conversation is counted against its turn (or, before a turn is known,
-     * its listing) and does not stop the others; audit and gate failures (`fatal`) end the
-     * pass.
-     */
-    async pass(): Promise<void> {
-      const observed = o.now();
-      await progress.clear();
-      const newestFirst = (a: { at?: number }, b: { at?: number }) =>
-        (b.at ?? Number.MIN_SAFE_INTEGER) - (a.at ?? Number.MIN_SAFE_INTEGER);
-      // Only settled conversations are unchanged, so `memo` is set for both.
-      const leastRecentlyChecked = (a: { memo?: Settled }, b: { memo?: Settled }) => {
-        const [x, y] = [a.memo as Settled, b.memo as Settled];
-        return x.checkedAt - y.checkedAt || x.order - y.order;
-      };
-      const entries = (await o.workspace.conversations()).map(({ url, modified }) => {
-        const at = modified?.getTime();
-        const memo = settled.get(url);
-        return { url, at, memo, changed: !memo || memo.at !== at };
-      });
-      // Never seen first (so the agent's own replies cannot starve them), then changed, then
-      // the rest. Most recently modified first in the first two groups; least recently checked
-      // first in the last, so the cap rotates through conversations that all look unchanged.
-      const order = [
-        ...entries.filter((e) => !e.memo).sort(newestFirst),
-        ...entries.filter((e) => e.memo && e.changed).sort(newestFirst),
-        ...entries.filter((e) => !e.changed).sort(leastRecentlyChecked),
-      ];
-      let listed = 0;
-      for (const { url, at, memo, changed } of order) {
-        if (!changed && memo?.trusted && observed - memo.checkedAt < RECHECK_MS) continue;
-        const attempt: Attempt = { key: `conversation:${url}:${at ?? ""}` };
-        if (spent(attempt.key, observed)) continue;
-        if (listed >= MAX_CONVERSATIONS_PER_PASS) return;
-        if (!(await o.running())) return;
-        listed++;
-        const seen = {
-          at,
-          trusted: at !== undefined && observed - at >= MODIFIED_MARGIN_MS,
-          checkedAt: observed,
-          order: ++checks,
-        };
-        try {
-          if (!(await handle(url, seen, attempt))) settled.delete(url);
-        } catch (error) {
-          if (o.fatal?.(error)) throw error;
-          settled.delete(url);
-          if (await giveUp(attempt, "Conversation pass failed; left for the next pass"))
-            settled.set(url, { ...seen, newest: Number.NaN });
-        } finally {
-          // Only now: until then the reply so far stands in for the one being saved.
-          await attempt.progress?.finish();
-        }
+  /** More questions whose time has come: the next pass follows at once. */
+  let moreDue = false;
+  /**
+   * Whether an answer may follow the newest kept turn. One of the owner's that is still to be
+   * answered comes first: an agent turn after it would pass for its answer.
+   */
+  async function open(numbered: readonly { n: number; url: string }[]): Promise<boolean> {
+    const [newest] = await recent(numbered, 1);
+    if (!newest || agent(newest.turn)) return true;
+    const key = keyOf(newest.turn);
+    const reply = (await o.results.get(key))?.reply;
+    if (reply && reply.state !== "pending") return true;
+    // Its last failure window is spent, so this process won't answer it any more.
+    const failed = failures.get(key);
+    return !!failed && failed.count >= MAX_ATTEMPTS && failed.windows + 1 >= MAX_WINDOWS;
+  }
+  /** Write the answer to a repeated question as the newest turn, once for each due time. */
+  async function writeRepeat(
+    { conversation, question }: Repeat,
+    key: string,
+    /** As the model gave it: until the answer stands there, a later try publishes from this. */
+    result: ProposalResult,
+    published: ProposalResult,
+  ): Promise<boolean> {
+    const kept = result.reply as ConversationReply;
+    const { text } = withDraftNote(published).reply as ConversationReply;
+    const written = (turn: string) =>
+      o.results.put(key, { ...published, reply: { text, state: "written", turn } });
+    // The name an earlier try was about to take. If the answer stands there, only word of it was lost.
+    if (kept.turn) {
+      const earlier = await o.workspace.turn(kept.turn);
+      if (earlier && agent(earlier) && earlier.text === text) {
+        await written(kept.turn);
+        return true;
       }
+    }
+    for (let attempt = 0; attempt < MAX_RESERVATIONS; attempt++) {
+      if (!(await o.running())) return false;
+      const numbered = await o.workspace.turns(conversation);
+      // Deleted meanwhile, or the owner wrote something that is answered first.
+      if (!numbered.some(({ url }) => url === question) || !(await open(numbered))) return false;
+      const turn = agentTurn(conversation, numbered, text, published.proposals);
+      await o.results.put(key, { ...result, reply: { ...kept, turn: turn.id } });
+      if (await o.workspace.appendTurn(turn)) {
+        touch(conversation, o.now());
+        await written(turn.id);
+        return true;
+      }
+    }
+    o.log?.(scrubLog("Conversation busy; reply left for the next pass"));
+    return false;
+  }
+  /**
+   * Answer a repeated question whose time has come. The model gets that question alone, with its
+   * files and as if asked now. "waiting" when it has to wait for something else and cost nothing,
+   * "done" when nothing is left to do for this time, and "answered" when it was answered now.
+   */
+  async function answerRepeat(
+    repeat: Repeat,
+    key: string,
+    attempt: Attempt,
+  ): Promise<"waiting" | "done" | "answered"> {
+    const { conversation, question } = repeat;
+    let result = await o.results.get(key);
+    if (result) result = checkedProposalResult(result);
+    if ((result?.reply && result.reply.state !== "pending") || spent(key, o.now())) return "done";
+    const numbered = await o.workspace.turns(conversation);
+    if (!numbered.some(({ url }) => url === question)) return "waiting";
+    const turn = await o.workspace.turn(question);
+    // Only what the owner asked. A command is meant for the moment it was written.
+    if (!turn || !owner(turn)) return "waiting";
+    const command = parseCommand(turn.text);
+    if (command.kind !== "converse" || command.mode !== "reply") return "waiting";
+    if (!(await open(numbered)) || !(await o.running())) return "waiting";
+    const messageDigest = digestOf(turn);
+    const task = taskOf(key, conversation);
+    attempt.giveUp = {
+      type: "conversation",
+      id: `urn:sha256:${digestOf({ repeat: key, event: "gave-up" }).slice(8)}`,
+      status: "not-sent",
+      reason: "retry-budget-exhausted",
+      messageDigest,
+      ...task,
+    };
+    await o.append({
+      type: "ingest",
+      id: `urn:sha256:${digestOf({ repeat: key }).slice(8)}`,
+      messageDigest,
+      ...task,
+    });
+    if (!result?.reply) {
+      const failed = budget(key, o.now());
+      const files = await filesOf(
+        conversation,
+        [turn],
+        !!failed?.windows && failed.count >= MAX_ATTEMPTS - 1,
+      );
+      let generated: Awaited<ReturnType<typeof o.converse>>;
+      try {
+        generated = await o.converse(
+          {
+            kind: "owner-conversation",
+            mode: "reply",
+            turns: [{ role: "owner", text: turn.text, createdAt: new Date(o.now()).toISOString() }],
+            ...(files.length && { files }),
+          },
+          {
+            ...o.proposerContext,
+            instructions: [o.proposerContext.instructions, REPEAT_INSTRUCTIONS]
+              .filter(Boolean)
+              .join("\n"),
+          },
+        );
+      } catch (error) {
+        if (!(error instanceof GatewayError)) throw error;
+        await o.recordCalls(error.calls, task);
+        if (error.reason === "request-refused" && files.some(({ content }) => content))
+          refusedFiles.add(turn.id);
+        await giveUp(attempt, "Repeated question: model call failed; nothing was written");
+        return "waiting";
+      }
+      try {
+        // The model names its proposals, and may well name next week's as it did this one.
+        result = pendingResult(
+          turn,
+          generated.reply,
+          generated,
+          (id) => `urn:sha256:${digestOf({ repeat: key, id }).slice(8)}`,
+        );
+      } catch (error) {
+        await o.recordCalls(generated.calls, task);
+        throw error;
+      }
+      // Durable before any proposal, audit record or turn escapes, as for an ordinary answer.
+      await o.results.put(key, result);
+    }
+    // Stopped or deleted while the model ran: nothing is asked of the owner either.
+    if (!(await o.running())) return "waiting";
+    if (!(await o.workspace.turns(conversation)).some(({ url }) => url === question))
+      return "waiting";
+    const published = await o.publish(key, result, task);
+    return (await writeRepeat(repeat, key, result, published)) ? "answered" : "waiting";
+  }
+  /**
+   * Answer the first of the owner's repeated questions whose time has come. One in a pass, so that
+   * what the owner writes meanwhile doesn't wait for all of them.
+   */
+  async function repeatPass(): Promise<void> {
+    if (!(await o.running())) return;
+    let repeats: Repeat[];
+    try {
+      repeats = await o.workspace.repeats();
+    } catch {
+      o.log?.(scrubLog("Repeated questions could not be read; left for the next pass"));
+      return;
+    }
+    let answered = false;
+    for (const repeat of repeats) {
+      const due = repeat.owner === o.ownerWebId ? dueTime(repeat, new Date(o.now())) : undefined;
+      if (!due) continue;
+      if (answered) {
+        moreDue = true;
+        return;
+      }
+      const { conversation, question } = repeat;
+      const key = digestOf({ repeat: question, conversation, due });
+      const attempt: Attempt = { key };
+      try {
+        answered = (await answerRepeat(repeat, key, attempt)) === "answered";
+      } catch (error) {
+        if (o.fatal?.(error)) throw error;
+        await giveUp(attempt, "Repeated question failed; left for the next pass");
+      }
+    }
+  }
+  /**
+   * One pass over the conversations, answering each whose newest kept turn is the owner's.
+   * A conversation that settled and whose container's (trusted) modified time is unchanged is
+   * skipped without a request until RECHECK_MS passes. At most MAX_CONVERSATIONS_PER_PASS are
+   * listed per pass; unchanged ones least recently checked first, so on a server whose
+   * listing gives no modified times every conversation is listed within a few passes. A
+   * failure in one conversation is counted against its turn (or, before a turn is known,
+   * its listing) and does not stop the others; audit and gate failures (`fatal`) end the
+   * pass.
+   */
+  async function answerNew(): Promise<void> {
+    const observed = o.now();
+    await progress.clear();
+    const newestFirst = (a: { at?: number }, b: { at?: number }) =>
+      (b.at ?? Number.MIN_SAFE_INTEGER) - (a.at ?? Number.MIN_SAFE_INTEGER);
+    // Only settled conversations are unchanged, so `memo` is set for both.
+    const leastRecentlyChecked = (a: { memo?: Settled }, b: { memo?: Settled }) => {
+      const [x, y] = [a.memo as Settled, b.memo as Settled];
+      return x.checkedAt - y.checkedAt || x.order - y.order;
+    };
+    const entries = (await o.workspace.conversations()).map(({ url, modified }) => {
+      const at = modified?.getTime();
+      const memo = settled.get(url);
+      return { url, at, memo, changed: !memo || memo.at !== at };
+    });
+    // Never seen first (so the agent's own replies cannot starve them), then changed, then
+    // the rest. Most recently modified first in the first two groups; least recently checked
+    // first in the last, so the cap rotates through conversations that all look unchanged.
+    const order = [
+      ...entries.filter((e) => !e.memo).sort(newestFirst),
+      ...entries.filter((e) => e.memo && e.changed).sort(newestFirst),
+      ...entries.filter((e) => !e.changed).sort(leastRecentlyChecked),
+    ];
+    let listed = 0;
+    for (const { url, at, memo, changed } of order) {
+      if (!changed && memo?.trusted && observed - memo.checkedAt < RECHECK_MS) continue;
+      const attempt: Attempt = { key: `conversation:${url}:${at ?? ""}` };
+      if (spent(attempt.key, observed)) continue;
+      if (listed >= MAX_CONVERSATIONS_PER_PASS) return;
+      if (!(await o.running())) return;
+      listed++;
+      const seen = {
+        at,
+        trusted: at !== undefined && observed - at >= MODIFIED_MARGIN_MS,
+        checkedAt: observed,
+        order: ++checks,
+      };
+      try {
+        if (!(await handle(url, seen, attempt))) settled.delete(url);
+      } catch (error) {
+        if (o.fatal?.(error)) throw error;
+        settled.delete(url);
+        if (await giveUp(attempt, "Conversation pass failed; left for the next pass"))
+          settled.set(url, { ...seen, newest: Number.NaN });
+      } finally {
+        // Only now: until then the reply so far stands in for the one being saved.
+        await attempt.progress?.finish();
+      }
+    }
+  }
+  return {
+    /** Answer what the owner wrote, then what is to be answered again at a set time. */
+    async pass(): Promise<void> {
+      moreDue = false;
+      await answerNew();
+      await repeatPass();
     },
     /** How long until the conversations in use should be looked at again, if there are any. */
     nextPoll(): number | undefined {
+      if (moreDue) return 0;
       const at = o.now();
       const [latest] = polled(at);
       if (!latest) return undefined;
@@ -592,7 +798,7 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
      * next pass then answers with every ordinary check. An unreadable listing changes nothing.
      */
     async changed(): Promise<boolean> {
-      let found = false;
+      let found = moreDue;
       for (const [conversation] of polled(o.now())) {
         const memo = settled.get(conversation);
         // Not settled, or to be read again anyway: that is the ordinary pass's work.

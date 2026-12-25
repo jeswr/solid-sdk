@@ -1,0 +1,249 @@
+// AUTHORED-BY Claude Opus 5.6
+import "./drive-ui-dom";
+
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { type DraftFile, readFile } from "../src/apps/agent/lib/attachments";
+import {
+  bringBackChatWork,
+  chatWork,
+  dropChatWork,
+  type PendingTurn,
+} from "../src/apps/agent/lib/chat-work";
+import { type AgentClient, createAgentClient } from "../src/apps/agent/lib/client";
+import {
+  appendOwnerTurn,
+  newConversation,
+  readConversationList,
+  readThread,
+} from "../src/apps/agent/lib/conversation";
+import { deleteConversation, renameConversation } from "../src/apps/agent/lib/conversation-names";
+import { loadedRecords } from "../src/apps/agent/lib/readers";
+import {
+  hiddenConversations,
+  KEEP_BYTES,
+  KEEP_TURNS,
+  type KeptConversation,
+  keepConversation,
+  restoreConversation,
+} from "../src/apps/agent/lib/restore-conversation";
+import { whileSaving } from "../src/apps/agent/lib/while-saving";
+import { createDemoPod } from "../src/lib/demo-pod/pod";
+import { DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
+
+const BASE = `${DEMO_ROOT}agent/`;
+const GARDEN = `${BASE}conversations/garden/`;
+type Answer = (method: string, url: string) => Response | undefined;
+
+async function garden() {
+  const pod = createDemoPod({ root: DEMO_ROOT });
+  const asked: string[] = [];
+  let answer: Answer = () => undefined;
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    const url = input instanceof Request ? input.url : String(input);
+    const method = init?.method ?? "GET";
+    asked.push(`${method} ${url.replace(GARDEN, "")}`);
+    return answer(method, url) ?? pod.fetch(input, init);
+  };
+  const connect = () => createAgentClient({ fetch, storage: DEMO_ROOT, workspace: BASE });
+  const client = connect();
+  await newConversation(client, "garden");
+  const say = (text: string, files: DraftFile[] = []) =>
+    appendOwnerTurn(client, "garden", DEMO_WEBID, text, undefined, [], {}, files);
+  return {
+    client,
+    connect,
+    say,
+    asked,
+    through: (next: Answer) => {
+      answer = next;
+    },
+  };
+}
+const note = (words = "Beans"): DraftFile => ({
+  key: "a".repeat(32),
+  name: "Beds.txt",
+  blob: new Blob([words], { type: "text/plain" }),
+});
+const texts = async (client: AgentClient) =>
+  loadedRecords(await readThread(client, "garden")).map(({ text }) => text);
+
+afterEach(() => vi.restoreAllMocks());
+
+describe("bringing a deleted conversation back", () => {
+  it("writes its files, its newest message, the others and its name again", async () => {
+    const { client, connect, say, asked } = await garden();
+    const first = await say("Plan the garden", [note()]);
+    for (const text of ["And the greenhouse?", "When do beans go out?"]) await say(text);
+    await renameConversation(client, GARDEN, "Spring plans");
+    // A file that was sent with no message stays behind.
+    await client.create(`${GARDEN}files/${"b".repeat(32)}-Loose.txt`, "Loose", "text/plain");
+    const kept = (await keepConversation(client, GARDEN)) as KeptConversation;
+    expect(kept.files.map(({ url }) => url)).toEqual(first.attachments);
+    await deleteConversation(client, GARDEN);
+    expect(await texts(client)).toEqual([]);
+
+    asked.length = 0;
+    await restoreConversation(client, kept);
+    const written = asked.filter((line) => /^PUT (files\/.|\d)/.test(line));
+    expect(written[0]).toContain("Beds.txt");
+    expect(written[1]).toBe("PUT 2.ttl");
+    expect(written.slice(2).sort()).toEqual(["PUT 0.ttl", "PUT 1.ttl"]);
+    // Read by another device, it is what it was.
+    const other = connect();
+    expect(loadedRecords(await readThread(other, "garden"))).toEqual(
+      [...kept.turns].sort((a, b) => a.id.localeCompare(b.id)),
+    );
+    expect(await (await readFile(other, String(first.attachments?.[0]))).text()).toBe("Beans");
+    expect(loadedRecords(await readConversationList(other))).toContainEqual(
+      expect.objectContaining({ id: GARDEN, title: "Spring plans" }),
+    );
+    // Once more changes nothing.
+    await restoreConversation(client, kept);
+    expect(await texts(connect())).toHaveLength(3);
+  });
+  it("can be tried again after the pod refused a part, and brings what came late", async () => {
+    const { client, connect, say, through } = await garden();
+    await say("Plan the garden");
+    await say("And the greenhouse?");
+    const kept = (await keepConversation(client, GARDEN)) as KeptConversation;
+    const late = await say("One more thing");
+    await deleteConversation(client, GARDEN);
+    for (const part of ["/garden/", "/2.ttl"]) {
+      through((method, url) =>
+        method === "PUT" && url.endsWith(part) ? new Response(null, { status: 507 }) : undefined,
+      );
+      await expect(restoreConversation(client, kept, [late])).rejects.toThrow("507");
+    }
+    through(() => undefined);
+    await restoreConversation(client, kept, [late]);
+    expect(await texts(connect())).toEqual([
+      "Plan the garden",
+      "And the greenhouse?",
+      "One more thing",
+    ]);
+  });
+  it("brings back an empty one, without a name", async () => {
+    const { client } = await garden();
+    const kept = (await keepConversation(client, GARDEN)) as KeptConversation;
+    expect(kept).toMatchObject({ turns: [], files: [] });
+    await deleteConversation(client, GARDEN);
+    await restoreConversation(client, kept);
+    expect((await client.list(client.paths.conversations)).map(({ url }) => url)).toContain(GARDEN);
+  });
+});
+
+describe("what can't be brought back", () => {
+  it("is a conversation with something else in it", async () => {
+    const { client, say } = await garden();
+    await say("Plan the garden");
+    await client.createContainer(`${GARDEN}drawings/`);
+    expect(await keepConversation(client, GARDEN)).toBeUndefined();
+    await client.discard(`${GARDEN}drawings/`);
+    expect(await keepConversation(client, GARDEN)).toBeDefined();
+    await client.create(`${GARDEN}notes.ttl`, "");
+    expect(await keepConversation(client, GARDEN)).toBeUndefined();
+  });
+  it("is one with a message, a file or a name that can't be read", async () => {
+    const { client, connect, say, through } = await garden();
+    await say("Plan the garden", [note()]);
+    await renameConversation(client, GARDEN, "Spring plans");
+    for (const part of ["/0.ttl", "Beds.txt", "/names.ttl"]) {
+      through((_, url) => (url.endsWith(part) ? new Response(null, { status: 500 }) : undefined));
+      expect(await keepConversation(connect(), GARDEN)).toBeUndefined();
+    }
+    through(() => undefined);
+    expect(await keepConversation(connect(), GARDEN)).toBeDefined();
+  });
+  it("is one that is too large to hold", async () => {
+    const { client, say } = await garden();
+    await say("Plan the garden", [note()]);
+    vi.spyOn(Blob.prototype, "size", "get").mockReturnValue(KEEP_BYTES + 1);
+    expect(await keepConversation(client, GARDEN)).toBeUndefined();
+    vi.restoreAllMocks();
+    const { list } = client;
+    client.list = async (url) =>
+      url === GARDEN
+        ? Array.from({ length: KEEP_TURNS + 1 }, (_, n) => ({
+            url: `${GARDEN}${n}.ttl`,
+            container: false,
+          }))
+        : list(url);
+    expect(await keepConversation(client, GARDEN)).toBeUndefined();
+  });
+});
+
+describe("what was being written in it", () => {
+  const pending: PendingTurn = {
+    key: "p",
+    text: "Not sent",
+    at: "2026-12-25T08:00:00.000Z",
+    failed: false,
+  };
+  it("comes back, and a message on its way can be tried again", () => {
+    const session = {};
+    chatWork(session, "garden").set({ text: "Half a thou", pending: [pending] });
+    const work = dropChatWork(session, "garden");
+    bringBackChatWork(session, "garden", work);
+    expect(chatWork(session, "garden")).toBe(work);
+    expect(work.dropped).toBe(false);
+    expect(work.get()).toMatchObject({
+      text: "Half a thou",
+      pending: [{ key: "p", failed: true }],
+    });
+    // A second time changes nothing.
+    bringBackChatWork(session, "garden", work);
+    expect(work.get().text).toBe("Half a thou");
+  });
+  it("joins what was typed on its empty screen meanwhile", () => {
+    const session = {};
+    chatWork(session, "garden").set({ text: "Before", pending: [pending] });
+    const work = dropChatWork(session, "garden");
+    const opened = chatWork(session, "garden");
+    opened.set({ text: "After" });
+    bringBackChatWork(session, "garden", work);
+    expect(chatWork(session, "garden")).toBe(opened);
+    expect(opened.get()).toMatchObject({
+      text: "Before\n\nAfter",
+      pending: [{ key: "p", failed: true }],
+    });
+  });
+});
+
+describe("a conversation on its way out", () => {
+  it("is hidden until it is shown again, or gone from the pod's list", () => {
+    const session = {};
+    const hidden = hiddenConversations(session);
+    expect(hiddenConversations(session)).toBe(hidden);
+    const changed = vi.fn();
+    const stop = hidden.subscribe(changed);
+    hidden.hide("a");
+    hidden.hide("b");
+    expect([...hidden.get()]).toEqual(["a", "b"]);
+    hidden.show("a");
+    hidden.show("a");
+    expect(changed).toHaveBeenCalledTimes(3);
+    // The list was read before the last message had gone.
+    hidden.listed([]);
+    expect([...hidden.get()]).toEqual(["b"]);
+    hidden.deleted("b");
+    hidden.listed(["b"]);
+    expect([...hidden.get()]).toEqual(["b"]);
+    hidden.listed(["c"]);
+    expect([...hidden.get()]).toEqual([]);
+    stop();
+    hidden.hide("c");
+    expect(changed).toHaveBeenCalledTimes(4);
+  });
+});
+
+it("asks before the page closes until something is saved, or could not be", async () => {
+  const asks = () => !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+  const saved = Promise.withResolvers<string>();
+  const saving = whileSaving(saved.promise);
+  expect(asks()).toBe(true);
+  saved.resolve("done");
+  expect(await saving).toBe("done");
+  expect(asks()).toBe(false);
+  await expect(whileSaving(Promise.reject(new Error("no")))).rejects.toThrow("no");
+  expect(asks()).toBe(false);
+});

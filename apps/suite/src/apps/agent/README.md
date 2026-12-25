@@ -89,6 +89,22 @@ in plain words before anyone is added. The grant is view-only on all four contai
 grant rolls back by narrowing only (it never re-issues a wider role), and the owner's own access
 is never changed from this dialog.
 
+## Answers in Chat
+
+- **Read aloud** (`lib/read-aloud.ts`) uses only voices that are on the device
+  (`localService`). A browser's other voices send the words to its maker, and an answer is about
+  the owner's pod. Without such a voice the button isn't there.
+- **Another answer** (`lib/another-answer.ts`) sends an ordinary message in the owner's words, so
+  it is kept in the conversation and any agent can answer it. It is offered on the newest answer
+  only, and not on a request to approve, which is changed on its card.
+- **A deleted conversation** goes at once, with Undo (`lib/restore-conversation.ts`). All of it is
+  read into this tab's memory before the first message is deleted. If a part can't be read, isn't
+  known or is too large to hold, the owner is asked first instead, because it can't be brought
+  back. Undo writes the files, then the newest message, then the others: the newest says whether
+  the agent owes an answer, so an earlier question is never answered twice.
+- **Leaving while something is saved**: every signed change (`lib/while-saving.ts`), a message on
+  its way and a deletion or its Undo make the browser ask before the page closes.
+
 ## What the agent remembers (`lib/memory.ts`)
 
 - **Requests** wait in `agent/memory/pending/`. `useApprovalWork()` reads them beside the

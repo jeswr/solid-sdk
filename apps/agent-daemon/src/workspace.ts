@@ -12,7 +12,10 @@ import {
   digestOf,
   fromRdf,
   MAX_ATTACHMENT_BYTES,
+  REPEATS_NAME,
+  type Repeat,
   recordToTurtle,
+  repeatsIn,
 } from "@jeswr/agent-model";
 import type { ConversationProgress } from "@jeswr/agent-model-gateway";
 import { buildOwnerOnlyAclTurtle, messageSlug } from "@jeswr/agentic-legacy-bridge";
@@ -349,6 +352,12 @@ export class PodWorkspace {
     return (await this.members(parent))
       .filter((entry) => entry.kind === "container")
       .map(({ url, modified }) => ({ url, modified }));
+  }
+  /** The questions to be answered again at a set time, whoever they are attributed to. */
+  async repeats(): Promise<Repeat[]> {
+    const url = this.url(`conversations/${REPEATS_NAME}`);
+    const { store } = await this.document(url);
+    return repeatsIn(store, url);
   }
   /** Numbered turn resources (`<n>.ttl`) of one conversation, ascending; others are ignored. */
   async turns(conversation: string): Promise<{ n: number; url: string }[]> {

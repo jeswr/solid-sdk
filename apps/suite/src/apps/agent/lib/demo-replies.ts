@@ -6,6 +6,7 @@
  */
 import { checkRememberFact, MAX_REMEMBER_FACT_LENGTH } from "@jeswr/agent-memory/contract";
 import type { ActionProposal } from "@jeswr/agent-model";
+import { asksAnother } from "./another-answer";
 import { plainText } from "./chips";
 import {
   type Addition,
@@ -533,10 +534,13 @@ async function fromPod(text: string, k: DemoKnowledge): Promise<DemoReply> {
     text: `${answer.text}${sources.length ? `\n\n${bullets(sources)}` : ""}${keptInMind(facts)}`,
   };
 }
+const SAME_ANSWER =
+  "I'm the demo agent. My answers come from fixed rules, so I would only say the same again. An agent that you run yourself can answer in another way, shorter or in more detail.";
 const lead = (text: string, command: string) => text.slice(command.length).trim();
 /** Answer one message from the owner. */
 export async function replyTo(message: string, k: DemoKnowledge): Promise<DemoReply> {
   let text = message.trim();
+  if (asksAnother(text)) return { text: SAME_ANSWER };
   if (/^\/remember(?=\s|$)/i.test(text)) return remember(lead(text, "/remember"));
   if (/^change\s*:/i.test(text)) return change(text.slice(text.indexOf(":") + 1), k.changing);
   const proposing = /^\/propose(?=\s|$)/i.test(text);

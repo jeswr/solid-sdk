@@ -43,6 +43,7 @@ import {
 } from "../lib/attachments";
 import {
   asChange,
+  bringBackChatWork,
   chatWork,
   dropChatWork,
   focusNew,
@@ -86,6 +87,7 @@ import { RESTART_STEPS, SETUP_STEPS } from "../lib/setup-steps";
 import { createAgentSigner } from "../lib/sign";
 import { useRequestRecords } from "../lib/use-requests";
 import { createAgentVerifier } from "../lib/verify";
+import { whileSaving } from "../lib/while-saving";
 import { AgentControl } from "./agent-control";
 import { useApprovalDevice } from "./approval-key-setup-sheet";
 import { useOutlook } from "./approved-note";
@@ -431,8 +433,7 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
     (proposal: ActionProposal, decision: "approve" | "deny") =>
       void device.requireKey(() => {
         setDeciding(true);
-        void createAgentSigner(session, client)
-          .signApproval(proposal, decision)
+        void whileSaving(createAgentSigner(session, client).signApproval(proposal, decision))
           .then(hold, () => toast.error("Your decision wasn't saved. Try again."))
           .finally(() => setDeciding(false));
       }),
@@ -621,11 +622,22 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
         markers={markers}
         now={now}
         deleted={(slug) => {
-          dropChatWork(session, slug);
+          const written = dropChatWork(session, slug);
           // Another conversation may have been opened while this one was being deleted.
-          if (slug !== id || !mounted.current) return;
-          focusNew(session);
-          router.replace("/agent/chat");
+          const open = slug === id && mounted.current;
+          if (open) {
+            focusNew(session);
+            router.replace("/agent/chat");
+          }
+          return {
+            saved: () => written.get().saved,
+            back: () => {
+              bringBackChatWork(session, slug, written);
+              // Someone who has gone on to something else stays there.
+              if (open && location.pathname === "/agent/chat" && !location.search)
+                router.push(`/agent/chat/c/${slug}`);
+            },
+          };
         }}
       />
       <div className="agent-chat-main" {...drop.area}>
@@ -737,6 +749,7 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
             }}
             discard={discard}
             again={again}
+            ask={send}
           />
         ) : (
           <div className="agent-chat-scroller agent-chat-welcome">

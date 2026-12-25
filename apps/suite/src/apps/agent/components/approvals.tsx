@@ -64,6 +64,7 @@ import {
 import { loadedRecords, readAccounts } from "../lib/readers";
 import { createAgentSigner } from "../lib/sign";
 import { type ApprovalWork, useApprovalWork } from "../lib/use-queue";
+import { whileSaving } from "../lib/while-saving";
 import { AgentControl } from "./agent-control";
 import { useApprovalDevice } from "./approval-key-setup-sheet";
 import { ApprovedNote, useKeptPlace, useOutlook } from "./approved-note";
@@ -685,7 +686,7 @@ export function ApprovalsScreen({ id }: { id?: string }) {
         setSelected(new Map());
         if (bulk) setSelecting(false);
       };
-      void run()
+      void whileSaving(run())
         .catch((error) => {
           if (error instanceof PendingRevocation) setPendingRevocation(error);
           else setError(true);

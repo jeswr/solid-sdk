@@ -8,6 +8,7 @@ import Link from "next/link";
 import { Fragment, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { PodSession } from "../../../lib/session/pod-session";
 import { additionFor } from "../lib/additions";
+import { canAnswerAgain } from "../lib/another-answer";
 import { type Outlook, proposalSentence } from "../lib/approval-details";
 import { messageFiles } from "../lib/attachments";
 import type { PendingTurn } from "../lib/chat-work";
@@ -19,6 +20,7 @@ import { resourceSlug } from "../lib/paths";
 import type { ProposalProgress } from "../lib/proposal-state";
 import type { AnswerProgress } from "../lib/readers";
 import type { Lookup } from "../lib/use-requests";
+import { AnotherAnswer, ReadAloud } from "./answer-actions";
 import { MessageFiles } from "./chat-files";
 import { ProposalCard } from "./chat-proposal";
 import { MessageText } from "./chat-text";
@@ -81,6 +83,7 @@ export function Thread({
   retry,
   discard,
   again,
+  ask,
 }: {
   /** Oldest first. */
   turns: ConversationTurn[];
@@ -101,6 +104,8 @@ export function Thread({
   discard(turn: PendingTurn): void;
   /** Put a sent message back in the box, to change it and ask again. */
   again(turn: ConversationTurn): void;
+  /** Send words that the owner chose from a menu. */
+  ask(words: string): void;
 }) {
   const storage = session.storageUrl;
   const box = useRef<HTMLDivElement>(null);
@@ -272,6 +277,12 @@ export function Thread({
                         >
                           <Copy size={14} aria-hidden="true" />
                         </IconButton>
+                      )}
+                      {turn.role === "agent" && turn.text.trim() && (
+                        <ReadAloud message={turn.id} text={turn.text} />
+                      )}
+                      {turn === newest && !pending.length && canAnswerAgain(turns) && (
+                        <AnotherAnswer ask={ask} />
                       )}
                     </div>
                   </li>
