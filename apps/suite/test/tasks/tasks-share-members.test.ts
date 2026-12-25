@@ -331,17 +331,23 @@ it("forgets a project that couldn't be opened once its page closes", async () =>
   expect(cache.getSnapshot().tasks[url]).toBeUndefined();
   await expect(cache.refreshCompletedDeletion()).resolves.toBeDefined();
 
-  // The same when the page closes before the answer comes.
-  let refuse = (_: Response) => {};
-  answer = new Promise((resolve) => {
-    refuse = resolve;
-  });
-  const opening = cache.openProject(url);
-  await vi.waitFor(() => expect(cache.getSnapshot().tasks[url]).toBeDefined());
-  cache.leaveProject(url);
-  refuse(new Response(null, { status: 403 }));
-  await opening;
-  expect(cache.getSnapshot().tasks[url]).toBeUndefined();
+  // The same when the page closes before the answer comes: the first one, that of a look in the
+  // background, or that of "Try again".
+  for (const read of ["first", "again", "retry"]) {
+    cache.allowSharedProject(url);
+    answer = Promise.resolve(new Response(null, { status: 403 }));
+    if (read !== "first") await cache.openProject(url);
+    let refuse = (_: Response) => {};
+    answer = new Promise((resolve) => {
+      refuse = resolve;
+    });
+    const opening = read === "retry" ? cache.retryProject(url) : cache.openProject(url);
+    await vi.waitFor(() => expect(cache.getSnapshot().tasks[url]).toBeDefined());
+    cache.leaveProject(url);
+    refuse(new Response(null, { status: 403 }));
+    await opening;
+    expect(cache.getSnapshot().tasks[url], read).toBeUndefined();
+  }
 
   // One that is in the list stays.
   const own = cache.getSnapshot().projects[0]?.url as string;

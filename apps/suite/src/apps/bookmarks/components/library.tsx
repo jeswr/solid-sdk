@@ -219,6 +219,13 @@ export function Library() {
     const undo = () => {
       for (const item of unsent) holdUnsent(key, item);
       restore();
+      // Its save may have ended before Undo. One that failed is not in the list, and stays held.
+      if (unsent.length)
+        void store.settled().then(() => {
+          const listed = store.getSnapshot().items;
+          for (const { id } of unsent)
+            if (listed.some((item) => item.id === id)) dropUnsent(key, id);
+        });
     };
     stopSelecting();
     const what = ids.length === 1 && only ? `'${bookmarkTitle(only.data)}'` : plural(ids.length);
