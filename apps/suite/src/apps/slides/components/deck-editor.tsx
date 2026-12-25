@@ -68,6 +68,7 @@ import { DeckPrint } from "./deck-print";
 import { deleteWithUndo } from "./delete-deck";
 import { EditorToolbar } from "./editor-toolbar";
 import { Filmstrip, type SlideActions, slideName } from "./filmstrip";
+import { useKeptCaret } from "./kept-caret";
 import { Presenter } from "./presenter";
 import { SaveState } from "./save-state";
 import { ShareDeck } from "./share-deck";
@@ -263,6 +264,8 @@ export function DeckEditor({
     [],
   );
   const slide = deck.slides.find((entry) => entry.id === selected) ?? deck.slides[0];
+  const notesField = useRef<HTMLTextAreaElement>(null);
+  useKeptCaret(notesField, slide?.notes ?? "");
   // How large the slide's own picture is by itself, so that it can be moved from where it is.
   const [size, setSize] = useState<{ image: string; width: number; height: number }>();
   const [describing, setDescribing] = useState(false);
@@ -970,6 +973,7 @@ export function DeckEditor({
             <div className="sld-notes">
               <Label htmlFor={notesId}>Speaker notes</Label>
               <Textarea
+                ref={notesField}
                 id={notesId}
                 rows={3}
                 readOnly={readOnly}

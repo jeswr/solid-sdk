@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it } from "vitest";
-import { mergeText } from "../../src/apps/slides/lib/merge-text";
+import { mergeText, movedPlace } from "../../src/apps/slides/lib/merge-text";
 
 describe("two people's words", () => {
   it.each([
@@ -25,6 +25,23 @@ describe("two people's words", () => {
     ["", "By the ga", "By the gate", "By the gate"],
     ["", "By the gate", "By the ga", "By the gate"],
     ["a b", "a", "a b c", "a c"],
+    // Words that both wrote are there once.
+    [
+      "We recieve guests",
+      "We gladly receive guests",
+      "We receive guests",
+      "We gladly receive guests",
+    ],
+    ["", "- tea\n- milk\n- cake", "- tea\n- cake", "- tea\n- milk\n- cake"],
+    ["", "- tea\n- cake", "- tea\n- milk\n- cake", "- tea\n- milk\n- cake"],
+    ["", "- tea\n- cake", "- cake", "- tea\n- cake"],
+    ["", " tea", "cake", "cake tea"],
+    ["", "tea\ncake", "cake", "tea\ncake"],
+    ["", "- tea", "- cake\n- milk", "- cake\n- milk\n- tea"],
+    ["Meet at 5", "Meet at 6 on Friday", "Meet at 6 sharp", "Meet at 6 sharp on Friday"],
+    ["", "Bring cake for everyone", "Bring cake and tea", "Bring cake and tea for everyone"],
+    // Words that a deletion brings together stay apart.
+    ["one two three four", "one two THREE four", "one", "one THREE"],
   ])("%j with %j and %j", (before, mine, theirs, joined) => {
     expect(mergeText(before, mine, theirs)).toBe(joined);
   });
@@ -41,4 +58,18 @@ describe("two people's words", () => {
     );
     expect(joined).toBe(`x start ${words("b")} end`);
   });
+});
+
+it.each([
+  ["The gate opens", "The gate opens at noon", 14, 14],
+  ["The gate opens", "Today the gate opens", 14, 20],
+  ["The gate opens", "Today: The gate opens", 5, 12],
+  ["The gate opens", "Maybe The big gate opens soon", 8, 18],
+  ["Open the gate", "Open gate", 7, 5],
+  ["Open the gate", "Open thee gate", 8, 8],
+  ["Open the gate", "Open a gate", 8, 6],
+  ["Open the gate", "Open the gate", 3, 3],
+  ["one\ntwo", "one more\ntwo", 7, 12],
+])("a cursor in %j stays beside its words in %j", (before, after, place, moved) => {
+  expect(movedPlace(before, after, place)).toBe(moved);
 });

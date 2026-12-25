@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
 import { newDeck, newSlide } from "@jeswr/solid-slides";
+import type { Editor } from "@tiptap/react";
 import { use } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, deferred, h, mount } from "../drive-ui-dom";
@@ -20,7 +21,7 @@ vi.mock("@jeswr/solid-slides", async (original) => ({
 }));
 
 import { SlideCanvas } from "../../src/apps/slides/components/slide-canvas";
-import { SlideTextField } from "../../src/apps/slides/components/slide-fields";
+import { SlideTextField, SlideTitleField } from "../../src/apps/slides/components/slide-fields";
 import {
   DRAWING_ALT,
   SharedDeckContext,
@@ -286,4 +287,51 @@ it("fits text to its box again once it is there: on opening a slide, and after a
   given?.();
   expect(onFit).toHaveBeenCalledOnce();
   await fitted.unmount();
+});
+
+// The cursor went to the end of a title, and from a paragraph into the next one.
+it("keeps the cursor beside its words when someone else's arrive in the same text", async () => {
+  const title = (value: string) =>
+    h(SlideTitleField, { value, onChange: () => {}, onEnter: () => {} });
+  const heading = await mount(title("The gate opens"));
+  const field = heading.host.querySelector("textarea") as HTMLTextAreaElement;
+  field.focus();
+  field.setSelectionRange(4, 8);
+  await heading.render(title("Today: The gate opens at noon"));
+  expect([field.selectionStart, field.selectionEnd]).toEqual([11, 15]);
+  await heading.unmount();
+
+  const onChange = vi.fn();
+  let editor: Editor | null = null;
+  const body = (value: string) =>
+    h(SlideTextField, {
+      value,
+      label: "Slide text",
+      placeholder: "",
+      onChange,
+      onEditor: (next: Editor | null) => {
+        editor = next;
+      },
+      onLink: () => {},
+    });
+  const view = await mount(body("The gate opens\n\nSecond paragraph"));
+  const goTo = (place: number) =>
+    act(async () => {
+      editor?.commands.setTextSelection(place);
+    });
+  await goTo(15);
+  await view.render(body("The gate opens at noon\n\nSecond paragraph"));
+  await act(async () => {
+    editor?.view.dispatch(editor.state.tr.insertText("!"));
+  });
+  expect(onChange).toHaveBeenLastCalledWith("The gate opens! at noon\n\nSecond paragraph");
+  await goTo(33);
+  await view.render(body("Bring tea\n\nThe gate opens! at noon\n\nSecond paragraph"));
+  await act(async () => {
+    editor?.view.dispatch(editor.state.tr.insertText("?"));
+  });
+  expect(onChange.mock.lastCall?.[0]).toMatch(
+    /^Bring tea\n\nThe gate opens! at noon\n\nSecond.*\?/,
+  );
+  await view.unmount();
 });

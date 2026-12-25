@@ -624,6 +624,15 @@ export class WorkbookCollaboration {
     return { ...checkpoint(this.doc), stateVector: this.confirmedVector };
   }
 
+  /** What a snapshot says of the log, brought up to what has been sent since it was taken. */
+  stamp(snapshot: Snapshot): Snapshot {
+    const { collaboration } = snapshot;
+    if (!collaboration) return snapshot;
+    const sent = { ...(collaboration as object), stateVector: this.confirmedVector };
+    const next = { ...snapshot, collaboration: sent };
+    return covers(savedVector(next), savedVector(snapshot)) ? next : snapshot;
+  }
+
   private async assertCurrent() {
     if (this.retired) throw this.retired;
     const currency = await this.instance?.currency();

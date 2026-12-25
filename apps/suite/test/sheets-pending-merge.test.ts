@@ -155,3 +155,21 @@ it("leaves the screen alone when an edit, a deletion or a restore overtakes the 
   expect(f.entry.behind).toBe(false);
   expect(f.entry.workbook.version.snapshotEtag).toBe('"2"');
 });
+
+// The next merge has to know what the file counts of the log, or cells that another program
+// writes in it afterwards look like old news and are put back.
+it("starts the next merge from as much of the log as the last save counted", async () => {
+  const f = setup();
+  const typed = { ...snap("mine"), collaboration: { sheets: {}, stateVector: "before" } };
+  f.save.mockResolvedValueOnce({
+    ...book("", '"2"', { version: { snapshotEtag: '"2"', logged: "after" } as never }),
+    snapshot: undefined,
+  });
+  f.entry.schedule(() => typed);
+  await f.entry.flush();
+  await f.entry.refresh('"7"');
+  expect(f.merge.mock.lastCall?.[1]).toEqual({
+    ...typed,
+    collaboration: { sheets: {}, stateVector: "after" },
+  });
+});
