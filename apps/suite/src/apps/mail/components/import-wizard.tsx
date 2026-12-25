@@ -96,7 +96,7 @@ export function ImportWizard() {
           : new MailFileError().message,
     );
   };
-  useHandedFile("mail", true, pick);
+  useHandedFile("mail", true, (file) => pick([file]));
   useEffect(() => {
     alive.current = true;
     return () => {

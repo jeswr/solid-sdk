@@ -3,8 +3,8 @@
 import type { CommentThread } from "@jeswr/solid-docs/comments";
 import type { Deck } from "@jeswr/solid-slides";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { sharedTransport } from "@/lib/other-pods/transport";
 import { reloadOnChange } from "@/lib/pod-reloads";
-import { sharedTransport } from "../lib/data/shared-transport";
 import { openComments, threadsBySlide } from "../lib/slide-comments";
 import { useSlides } from "../state/slides-context";
 

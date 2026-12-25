@@ -11,6 +11,7 @@ import { isWithinBase } from "@jeswr/agentic-legacy-bridge";
 import { fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { containedResources } from "@jeswr/ldp-container";
 import type { DatasetCore } from "@rdfjs/types";
+import { DataFactory } from "n3";
 import type { PodFetch } from "../config.js";
 import { RDF_TYPE } from "../vocab.js";
 
