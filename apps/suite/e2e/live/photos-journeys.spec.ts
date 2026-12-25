@@ -88,3 +88,28 @@ test("Photos keeps several photos in order, an album of them, and a deleted one"
   await page.goto("/photos");
   await expect(photo(page, "ivy")).toBeVisible({ timeout: 45_000 });
 });
+
+test("Photos crops a photo and keeps the copy beside the original", async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.goto("/photos");
+  await page.getByRole("button", { name: "Upload", exact: true }).first().waitFor();
+  await page
+    .getByLabel("Upload photos and videos", { exact: true })
+    .setInputFiles(await pictures(page, ["birch.png"]));
+  await photo(page, "birch.png").click({ timeout: 90_000 });
+  const viewer = page.getByRole("dialog", { name: "birch.png", exact: true });
+  await viewer.getByRole("button", { name: "More actions", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
+  const editor = page.getByRole("dialog", { name: "Edit photo", exact: true });
+  await editor.getByRole("radio", { name: "Square", exact: true }).check();
+  await editor.getByRole("button", { name: "Save copy", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "birch (edited).png", exact: true })).toBeVisible({
+    timeout: 60_000,
+  });
+  await settled(page);
+  await page.goto("/photos");
+  await expect(photo(page, "birch.png")).toBeVisible({ timeout: 45_000 });
+  await photo(page, "birch \\(edited\\).png").click();
+  await page.getByRole("button", { name: "Show information", exact: true }).click();
+  await expect(page.getByText(/^64 × 64 · /)).toBeVisible();
+});
