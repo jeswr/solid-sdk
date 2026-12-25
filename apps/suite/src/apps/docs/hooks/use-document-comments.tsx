@@ -92,6 +92,7 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
     };
   }, [canManage, open, runtime.session, runtime.online]);
   const [threads, setThreads] = useState<CommentThread[]>([]);
+  const [canPost, setCanPost] = useState<boolean>();
   const authorName = useCommentAuthors(runtime.session, threads);
   const [active, setActive] = useState<string>();
   // A new object per highlight click, so re-clicking the active thread refocuses it.
@@ -115,7 +116,10 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
     runtime.trashed ||
     (runtime.readOnly && runtime.store && resource?.startsWith(runtime.store.legacyContainer))
       ? "This document is read-only."
-      : commentDisabledReason(!!resource, runtime.online);
+      : (commentDisabledReason(!!resource, runtime.online) ??
+        (runtime.readOnly && canPost === false
+          ? "Ask the owner for permission to comment."
+          : undefined));
   const search = useCallback<MentionSearch>(
     async (query, signal) => {
       const matches = await searchPeople(query, signal).catch(() => []);
@@ -150,25 +154,33 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
     const sequence = ++request.current;
     if (!store || !editor) return;
     try {
-      const rows = await store.list((comment) =>
-        comment.anchor
-          ? resolveCommentAnchor(editor.state, comment.anchor, comment.url)?.from
-          : undefined,
+      let posting: boolean | undefined;
+      const rows = await store.list(
+        (comment) =>
+          comment.anchor
+            ? resolveCommentAnchor(editor.state, comment.anchor, comment.url)?.from
+            : undefined,
+        (allowed) => {
+          posting = allowed;
+        },
       );
       if (sequence > settled.current) {
         settled.current = sequence;
+        setCanPost(posting);
         setThreads(rows);
         setLoadError(undefined);
       }
     } catch (cause) {
       if (sequence > settled.current) {
         settled.current = sequence;
+        setCanPost(undefined);
         setLoadError(commentsLoadError(cause));
       }
     }
   }, [store, editor]);
   useEffect(() => {
     setThreads([]);
+    setCanPost(undefined);
     setComposer(undefined);
     setActive(undefined);
     void refresh();
@@ -445,6 +457,7 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
     add,
     toggle,
     step,
+    canPost,
     reason: selectionReason,
     controls: (
       <CommentsToggle

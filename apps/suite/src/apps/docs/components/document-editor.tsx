@@ -1075,10 +1075,12 @@ function HydratedEditor({
           <div className="docs-view-only">
             <p>
               {openWithAccount
-                ? "View only. If its owner made you an editor, open it with your account to edit."
+                ? "View only. If its owner made you an editor or a commenter, open it with your account."
                 : runtime.stored?.url.startsWith(runtime.session.storageUrl)
                   ? "View only. This document was made in an older version of Docs. Make a copy to edit it."
-                  : "View only. You can read, copy and download it. Ask its owner if you need to edit."}
+                  : comments.canPost
+                    ? "You can comment on this document. Ask its owner if you need to edit."
+                    : "View only. You can read, copy and download it. Ask its owner if you need to edit."}
             </p>
             {openWithAccount && (
               <Button size="sm" onClick={() => setAskingAccount(true)}>
@@ -1095,7 +1097,7 @@ function HydratedEditor({
             <DialogContent>
               <DialogTitle>Open with your account</DialogTitle>
               <DialogDescription>
-                You can edit this document if its owner made you an editor.
+                You can edit or comment if the owner gave you access.
               </DialogDescription>
               <OpenSharedLink
                 {...openWithAccount}

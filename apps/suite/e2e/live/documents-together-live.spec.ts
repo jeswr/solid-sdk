@@ -107,3 +107,38 @@ test("one person alone in a document asks the pod for little", async () => {
   expect(sent.some((request) => request.startsWith("PUT "))).toBe(true);
   if (process.env.SHOW) console.log(sent.join("\n"));
 });
+
+test("commenting access keeps the text read-only", async () => {
+  const page = await people.alice.context.newPage();
+  await page.goto("/docs/new");
+  await body(page).fill("Please check this line");
+  await expect(page.getByText(/^Saved/).first()).toBeVisible({ timeout: 45_000 });
+  await expect(page).toHaveURL(/\/docs\/d\//);
+  await page.getByRole("button", { name: "Share", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: /^Share / });
+  if (process.env.SUITE_CSS_ACCESS?.startsWith("acp")) {
+    const picker = dialog.getByRole("combobox", { name: "Add people", exact: true });
+    await picker.fill(people.bob.person.webId);
+    await picker.press("Enter");
+    await expect(dialog.getByRole("radio", { name: "Viewer" })).toBeVisible();
+    await expect(dialog.getByRole("radio", { name: "Commenter" })).toHaveCount(0);
+    return;
+  }
+  await people.shareWithBob(page, dialog, "Commenter");
+  const link = await copiedLink(page, dialog);
+  const reader = await people.openAsBob(link);
+  await expect(body(reader)).toHaveText("Please check this line");
+  await expect(body(reader)).toHaveAttribute("contenteditable", "false");
+  await expect(reader.getByText(/^You can comment on this document/)).toBeVisible();
+  await body(reader).selectText();
+  await reader.getByRole("menuitem", { name: "Insert", exact: true }).click();
+  await reader.getByRole("menuitem", { name: /^Comment/ }).click();
+  const note = reader.getByRole("textbox", { name: "Add comment", exact: true });
+  await note.fill("This looks right");
+  await note.press("ControlOrMeta+Enter");
+  await expect(note).toBeHidden();
+  await page.getByRole("button", { name: "Comments, 1 open" }).click();
+  await expect(page.getByText("This looks right", { exact: true })).toBeVisible();
+  await expect(body(page)).toHaveText("Please check this line");
+  await expect(body(reader)).toHaveAttribute("contenteditable", "false");
+});

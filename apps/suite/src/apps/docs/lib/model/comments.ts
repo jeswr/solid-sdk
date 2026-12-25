@@ -47,6 +47,7 @@ export class DocumentCommentStore {
   }
   async list(
     position: (comment: DocumentComment) => number | undefined = () => undefined,
+    posting?: (canPost: boolean) => void,
   ): Promise<CommentThread[]> {
     let listing: Awaited<ReturnType<typeof readRdf>>;
     try {
@@ -55,6 +56,10 @@ export class DocumentCommentStore {
       if (error instanceof RdfFetchError && error.status === 404) return [];
       throw error;
     }
+    // The folder advertises who may add a comment. The document can be read-only.
+    // Check again on posting, as access may change while somebody writes.
+    const allow = wacAllowOf(listing.headers);
+    if (allow) posting?.(allow.write || allow.append);
     const entries: DocumentComment[] = [];
     for (const child of new Container(this.container, listing.dataset, DataFactory).contains) {
       const url = child.id;

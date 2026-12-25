@@ -1002,3 +1002,31 @@ it("puts the threads back in the order of the text once typing pauses", async ()
   await act(async () => new Promise((resolve) => setTimeout(resolve, 260)));
   expect(order()).toEqual(["About Before", "About after"]);
 });
+
+it("distinguishes readers and commenters from the current folder response", async () => {
+  const rights = { value: 'user="read append"' };
+  const get = vi.spyOn(runtime.session, "fetch").mockImplementation(
+    async () =>
+      new Response("", {
+        headers: {
+          "content-type": "text/turtle",
+          ...(rights.value ? { "WAC-Allow": rights.value } : {}),
+        },
+      }),
+  );
+  const hook = renderHook(() => useDocumentComments(runtime, editor));
+  await waitFor(() => expect(hook.result.current.canPost).toBe(true));
+  expect(hook.result.current.reason).toBeUndefined();
+  expect(get).toHaveBeenCalledOnce();
+  rights.value = 'user="read"';
+  fireEvent.focus(window);
+  await waitFor(() => expect(hook.result.current.canPost).toBe(false));
+  expect(hook.result.current.reason).toContain("Ask the owner");
+  rights.value = 'user="read write"';
+  fireEvent.focus(window);
+  await waitFor(() => expect(hook.result.current.canPost).toBe(true));
+  rights.value = "";
+  fireEvent.focus(window);
+  await waitFor(() => expect(hook.result.current.canPost).toBeUndefined());
+  expect(hook.result.current.reason).toBeUndefined();
+});
