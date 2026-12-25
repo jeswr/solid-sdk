@@ -254,7 +254,7 @@ it("stops when asked elsewhere in the suite, and when the person leaves the acco
       ({ signal, onProgress }) =>
         new Promise((resolve) => {
           onProgress(0, "");
-          signal.addEventListener("abort", () => resolve(outcome));
+          signal?.addEventListener("abort", () => resolve(outcome));
         }),
     );
   const first = begin();

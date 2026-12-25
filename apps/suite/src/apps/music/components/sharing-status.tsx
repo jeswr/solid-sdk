@@ -1,8 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 /** What an album or playlist page says about its sharing, and what can be done about it there. */
-import { Button, Progress } from "@jeswr/suite-ui";
-import { Share2 } from "lucide-react";
+import { Button, IconButton, Progress } from "@jeswr/suite-ui";
+import { Share2, Square } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { PrivateContainerError } from "@/lib/private-container-error";
@@ -89,11 +89,20 @@ export function SharingStatus({ target }: { target: ShareTarget }) {
             <p className="mus-muted" role="status">
               Copying the songs. {soFar(progress)}
             </p>
-            <Progress
-              value={progress.done}
-              max={Math.max(1, progress.total)}
-              aria-label="Songs copied so far"
-            />
+            <span className="mus-sharing-progress">
+              <Progress
+                value={progress.done}
+                max={Math.max(1, progress.total)}
+                aria-label="Songs copied so far"
+              />
+              <IconButton
+                label="Stop copying"
+                variant="ghost"
+                onClick={() => void keeper.stop(target.id).catch(() => {})}
+              >
+                <Square size={14} aria-hidden="true" fill="currentColor" />
+              </IconButton>
+            </span>
           </>
         ) : job?.state === "failed" ? (
           <p role="alert">
@@ -112,11 +121,7 @@ export function SharingStatus({ target }: { target: ShareTarget }) {
         ) : null}
       </div>
       <div className="mus-sharing-actions">
-        {busy ? (
-          <Button variant="outline" onClick={() => void keeper.stop(target.id).catch(() => {})}>
-            Stop copying
-          </Button>
-        ) : job?.state === "failed" ? (
+        {busy ? null : job?.state === "failed" ? (
           <Button variant="outline" disabled={offline} onClick={() => keeper.retry(target.id)}>
             Try again
           </Button>

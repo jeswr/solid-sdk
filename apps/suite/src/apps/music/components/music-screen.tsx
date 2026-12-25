@@ -11,10 +11,10 @@ import {
   EmptyState,
   IconButton,
 } from "@jeswr/suite-ui";
-import { ArrowRight, MoreHorizontal, Music2, Sparkles } from "lucide-react";
+import { ArrowRight, MoreHorizontal, Music2, Share2, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type ReactNode, useMemo, useRef, useState } from "react";
+import { lazy, type ReactNode, Suspense, useMemo, useRef, useState } from "react";
 import { decodeRef } from "@/lib/refs";
 import { AppHeading } from "@/shell/app-frame";
 import { LIKED, playlistSongs, type SmartList, smartLists } from "../lib/collections";
@@ -279,7 +279,11 @@ function NewSmartPlaylist() {
 }
 function Playlists({ snapshot }: { snapshot: MusicSnapshot }) {
   const { storage } = useMusic();
-  const own = listPlaylistCards(snapshot);
+  const { sharing, keeper } = useSharing();
+  const own = listPlaylistCards(snapshot).map((list) => ({
+    ...list,
+    detail: facts(list.detail, sharing && keeper.folder(list.id) && "Shared"),
+  }));
   return (
     <>
       {own.length ? (
@@ -291,6 +295,9 @@ function Playlists({ snapshot }: { snapshot: MusicSnapshot }) {
           primaryAction={<CreatePlaylist />}
         />
       )}
+      <Suspense fallback={null}>
+        <SharedPlaylists />
+      </Suspense>
       {/* They would all be empty until there are songs to choose from. */}
       {snapshot.library.tracks.length > 0 && (
         <section className="mus-section mus-section-next" aria-labelledby="mus-smart-title">
@@ -506,6 +513,23 @@ function CollectionMenu({
   );
 }
 
+/** Sharing is one press away, not a menu away. */
+function ShareButton({ target }: { target: ShareTarget }) {
+  const { sharing, share } = useSharing();
+  const { folder } = useShared(target.id);
+  const { snapshot } = useMusic();
+  return (
+    <IconButton
+      label={folder ? `Manage sharing of ${target.name}` : `Share ${target.name}`}
+      variant="ghost"
+      disabled={!sharing || Boolean(snapshot?.offline)}
+      onClick={() => share(target)}
+    >
+      <Share2 size={20} aria-hidden="true" />
+    </IconButton>
+  );
+}
+
 /** An album, artist or playlist: its picture, its facts and what can be done with it. */
 interface Detail {
   title: string;
@@ -530,6 +554,7 @@ function albumDetail(snapshot: MusicSnapshot, album: LibraryAlbum): Detail {
     actions: (
       <PlayCollection tracks={tracks}>
         <DownloadButton id={album.id} name={album.title} tracks={tracks} />
+        <ShareButton target={share} />
         <CollectionMenu
           name={album.title}
           tracks={tracks}
@@ -664,6 +689,7 @@ function PlaylistActions(props: { playlist: MusicPlaylist; tracks: readonly Musi
   return (
     <PlayCollection tracks={played} total={playlist.tracks.length}>
       <DownloadButton id={playlist.id} name={playlist.name} tracks={tracks} />
+      <ShareButton target={{ id: playlist.id, name: playlist.name, kind: "playlist" }} />
       <PlaylistMenu playlist={playlist} tracks={played} />
     </PlayCollection>
   );
@@ -764,6 +790,10 @@ function detailOf(
   return undefined;
 }
 
+// The suite's list of shared things reads the inbox, for which the library doesn't wait.
+const SharedPlaylists = lazy(() =>
+  import("./shared-with-you").then(({ SharedPlaylists }) => ({ default: SharedPlaylists })),
+);
 const FIRST_RUN: Partial<Record<MusicView, readonly [string, string]>> = {
   home: ["No music yet", "Add your songs to play them here and see what you listen to."],
   tracks: ["No songs yet", "Add your music files to start your library."],

@@ -219,9 +219,9 @@ it("shares a playlist: says what is copied, waits for access, copies, follows ed
   expect(folder).toMatch(/^https:\/\/owner\.test\/music\/shared\/[A-Za-z0-9-]+\/$/u);
   expect(mocks.dialog?.suiteHref).toBe(`https://suite.example${sharedHref(folder)}`);
   await until(() =>
-    expect(words(view.host)).toMatch(/Sharing copies 3 songs \(.+B\) within your pod/u),
+    expect(words(view.host)).toMatch(/They get copies of 3 songs \(.+B\) to play/u),
   );
-  expect(words(view.host)).toContain("Send people the link");
+  expect(words(view.host)).toContain("so send them the link");
   // Nothing is in it while nobody else can open it.
   expect((await pod.http(`${folder}list.ttl`)).status).toBe(404);
   expect(document.querySelector('section[aria-label="Sharing"]')).toBeNull();
@@ -294,7 +294,7 @@ it("says why a playlist could not be made ready, and tries again", async () => {
   expect(document.querySelector('[role="dialog"] [role="alert"]')).not.toBeNull();
   refuse = false;
   await click(named("Try again"));
-  await until(() => expect(words(view.host)).toContain("Sharing copies"));
+  await until(() => expect(words(view.host)).toContain("They get copies of"));
 });
 
 it("stops copying, says how far it is, and goes on when asked", async () => {

@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 // What people do most in a music app, from the first press to the result.
+import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { seedDemoSession } from "../demo-session";
 import { editSavedPod } from "../demo-storage";
@@ -416,4 +417,44 @@ test("a song with a corrected track or disc number moves to its place on the alb
   await expect(page.locator(".mus-save")).toBeHidden();
   await page.reload();
   await expect(rows(page).last().locator("strong")).toHaveText(before[1] as string);
+});
+
+test("a song is found in a playlist, which can be seen and played in another order", async ({
+  page,
+}) => {
+  await openPlaylist(page, "After hours");
+  const list = page.getByRole("list", { name: "Playlist songs", exact: true });
+  const titles = list.locator(".mus-track-name strong");
+  await expect(titles).toHaveCount(8);
+  const own = await titles.allTextContents();
+  await page.getByRole("combobox", { name: "Sort playlist", exact: true }).selectOption("title");
+  const sorted = [...own].sort((a, b) => a.localeCompare(b));
+  await expect(titles).toHaveText(sorted);
+  await page.locator(".mus-hero").getByRole("button", { name: "Play", exact: true }).click();
+  await expect(player(page)).toContainText(sorted[0] as string);
+
+  await page.getByRole("button", { name: "Find in this playlist", exact: true }).click();
+  const field = page.getByRole("textbox", { name: "Find in this playlist", exact: true });
+  await expect(field).toBeFocused();
+  await field.fill("small hours");
+  await expect(page.locator(".mus-found")).toHaveText(/^\d of 8$/);
+  await expect(titles.first()).toHaveText(/Small Hours|Sleepless City|Passing Trains/);
+  expect(
+    (await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze()).violations,
+  ).toEqual([]);
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+    ),
+  ).toBe(true);
+  await field.fill("no such song");
+  await page.getByRole("button", { name: "Show all songs", exact: true }).click();
+  await expect(field).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(
+    page.getByRole("button", { name: "Find in this playlist", exact: true }),
+  ).toBeFocused();
+  // The playlist itself has kept its order.
+  await page.getByRole("combobox", { name: "Sort playlist", exact: true }).selectOption("own");
+  await expect(titles).toHaveText(own);
 });

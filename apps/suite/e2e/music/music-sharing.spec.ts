@@ -74,9 +74,9 @@ test("a playlist is shared, follows its edits, and is closed again", async ({ pa
   await expect(heading(page, "Evening walk")).toBeVisible();
   await expect(rows(page)).toHaveCount(1);
 
-  await choose(page, "Evening walk", "Share…");
+  await page.getByRole("button", { name: "Share Evening walk", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: /^Share/ });
-  await expect(dialog.getByText(/^Sharing copies 1 song \(.+B\) within your pod/)).toBeVisible();
+  await expect(dialog.getByText(/^They get copies of 1 song \(.+B\) to play/)).toBeVisible();
   await dialog.getByRole("combobox", { name: "Add people", exact: true }).fill(CAROL);
   await dialog.getByRole("button", { name: "Add", exact: true }).click();
   await expect(
@@ -122,7 +122,7 @@ test("closing the dialog without choosing anyone shares and copies nothing", asy
   await expect(heading(page, "Soft Horizons")).toBeVisible();
   await choose(page, "Soft Horizons", "Share…");
   const dialog = page.getByRole("dialog", { name: /^Share/ });
-  await expect(dialog.getByText(/^Sharing copies 5 songs/)).toBeVisible({ timeout: 30_000 });
+  await expect(dialog.getByText(/^They get copies of 5 songs/)).toBeVisible({ timeout: 30_000 });
   // Back closes a dialog that fills a phone's screen, Escape one in the middle of a page.
   if (isPhone(page)) await page.goBack();
   else await page.keyboard.press("Escape");
@@ -140,6 +140,7 @@ test("a friend's playlist is in the sidebar, plays, and gives a song to keep", a
     timeout: 30_000,
   });
   const link = page
+    .getByRole("navigation", { name: "Music", exact: true })
     .getByRole("list", { name: "Shared with you", exact: true })
     .getByRole("link", { name: "Songs for the road", exact: true });
   const sidebar = page.getByRole("button", { name: "Toggle sidebar", exact: true });
@@ -219,6 +220,19 @@ test("a link from elsewhere asks first, then says what it found", async ({ page 
   }
   await page.goto("/music/shared/not-an-address");
   await expect(page.getByRole("heading", { name: "This link isn’t a shared list" })).toBeVisible();
+});
+
+test("lists from other people are also beside one's own playlists, where a phone shows them", async ({
+  page,
+}) => {
+  await page.goto("/music/playlists");
+  await page
+    .locator(".mus-content")
+    .getByRole("list", { name: "Shared with you", exact: true })
+    .getByRole("link", { name: /^Songs for the road/ })
+    .click({ timeout: 30_000 });
+  await expect(heading(page, "Songs for the road")).toBeVisible();
+  await expect(rows(page)).toHaveCount(4);
 });
 
 test("a list that a friend stopped sharing says so", async ({ page }) => {

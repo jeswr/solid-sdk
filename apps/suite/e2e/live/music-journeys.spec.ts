@@ -148,7 +148,7 @@ test.describe("two people", () => {
     await page.getByRole("button", { name: "More actions for Tones for Bob", exact: true }).click();
     await page.getByRole("menuitem", { name: "Share…", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: /^Share / });
-    await expect(dialog.getByText(/^Sharing copies 2 songs \(.+B\) within your pod/)).toBeVisible();
+    await expect(dialog.getByText(/^They get copies of 2 songs \(.+B\) to play/)).toBeVisible();
     const picker = dialog.getByRole("combobox", { name: "Add people", exact: true });
     await picker.fill(bob.person.webId);
     await picker.press("Enter");

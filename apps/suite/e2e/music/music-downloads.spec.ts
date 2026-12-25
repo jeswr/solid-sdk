@@ -73,6 +73,34 @@ test("someone who opens Music without a connection finds and plays what was down
   await expect(later.getByText("No connection. Your downloaded songs still play.")).toBeHidden();
 });
 
+test("a downloaded playlist keeps up with songs added to it, also at the next visit", async ({
+  page,
+}) => {
+  test.slow();
+  await page.goto("/music/playlists");
+  await page
+    .getByRole("list", { name: "Your playlists", exact: true })
+    .getByRole("link", { name: /^Slow mornings/ })
+    .click({ timeout: 30_000 });
+  await expect(page.getByRole("heading", { level: 1, name: "Slow mornings" })).toBeVisible();
+  const songs = await rows(page).count();
+  await page.getByRole("button", { name: "Download Slow mornings", exact: true }).click();
+  const downloaded = page.getByRole("button", { name: "Remove the download of Slow mornings" });
+  await expect(downloaded).toBeVisible({ timeout: 60_000 });
+  await page.reload();
+  await expect(downloaded).toBeVisible({ timeout: 30_000 });
+  await page.getByRole("button", { name: "Add songs", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("textbox").fill("Night Bloom");
+  await dialog.getByRole("checkbox").first().click();
+  await dialog.getByRole("button", { name: /^Add/ }).click();
+  await expect(rows(page)).toHaveCount(songs + 1);
+  await expect(
+    rows(page).filter({ hasText: "Night Bloom" }).getByRole("img", { name: "Downloaded" }),
+  ).toBeVisible({ timeout: 60_000 });
+  await expect(downloaded).toBeVisible();
+});
+
 test("signing out takes the downloads and the pages that name them along", async ({ page }) => {
   await downloadAlbum(page);
   expect(await databases(page)).toHaveLength(1);

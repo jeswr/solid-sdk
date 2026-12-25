@@ -25,6 +25,7 @@ import {
   ListMusic,
   Music2,
   Settings2,
+  Share2,
   Sparkles,
   Users,
 } from "lucide-react";
@@ -39,7 +40,7 @@ import { smartId } from "../lib/smart/saved";
 import { DownloadsProvider } from "../state/downloads-context";
 import { MusicProvider, useMusic } from "../state/music-context";
 import { PlayerProvider } from "../state/player-context";
-import { SharingProvider } from "../state/sharing-context";
+import { SharingProvider, useSharing } from "../state/sharing-context";
 import { useMusicSearchItems } from "../state/use-search-items";
 import { AddingStatus, AddMenu, AddMusicProvider } from "./add-files";
 import { useDownloadsKeepUp } from "./downloads";
@@ -63,6 +64,7 @@ const navigation = [
 function Sidebar({ session }: { session: PodSession }) {
   const pathname = useRoutePathname();
   const music = useMusic();
+  const { sharing, keeper } = useSharing();
   const downloaded = music.snapshot?.downloaded?.size
     ? playlistHref(smartId(music.storage, DOWNLOADED))
     : undefined;
@@ -112,6 +114,14 @@ function Sidebar({ session }: { session: PodSession }) {
             >
               <Icon size={16} aria-hidden="true" />
               <span className="mus-truncate">{name}</span>
+              {sharing && keeper.folder(id) && (
+                <Share2
+                  size={14}
+                  className="mus-shared-mark"
+                  role="img"
+                  aria-label="Shared by you"
+                />
+              )}
             </Link>
           </li>
         ))}

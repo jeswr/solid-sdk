@@ -192,13 +192,14 @@ function Notice({
   const much = size?.bytes ? ` (${size.unknown ? "at least " : ""}${formatBytes(size.bytes)})` : "";
   return (
     <ul className="mus-share-notice">
+      {!tells && <li>They aren’t told, so send them the link. It opens in Solid Suite.</li>}
       {!amount ? (
         <li>Counting the songs…</li>
       ) : amount.songs ? (
         <li>
           {shared
-            ? `People can play ${songs(amount.songs)}${much} from copies in your pod.`
-            : `Sharing copies ${songs(amount.songs)}${much} within your pod, and people play the copies.`}{" "}
+            ? `They play copies of ${songs(amount.songs)}${much}.`
+            : `They get copies of ${songs(amount.songs)}${much} to play, kept in your pod.`}{" "}
           The rest of your library stays private.
         </li>
       ) : (
@@ -211,11 +212,7 @@ function Notice({
             : `${amount.unplayable} songs have no audio file in your library, so they aren’t shared.`}
         </li>
       )}
-      <li>
-        Changes that you make to this {target.kind} reach them too. When you stop sharing, the
-        copies are deleted.
-      </li>
-      {!tells && <li>Send people the link: they aren’t told. It opens in Solid Suite.</li>}
+      <li>Later changes to this {target.kind} reach them too, until you stop sharing it.</li>
     </ul>
   );
 }

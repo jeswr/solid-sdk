@@ -413,6 +413,19 @@
   display: grid;
   gap: var(--space-1);
 }
+.mus-sharing-progress {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.mus-sharing-progress [data-slot="progress"] {
+  flex: 1;
+}
+.mus-shared-mark {
+  flex: none;
+  margin-inline-start: auto;
+  color: var(--foreground-muted);
+}
 .mus-sharing-actions {
   display: flex;
   flex-wrap: wrap;
@@ -420,9 +433,10 @@
 }
 .mus-share-notice {
   display: grid;
-  gap: var(--space-1);
+  gap: var(--space-2);
   margin: 0;
-  padding-inline-start: var(--space-4);
+  padding: 0;
+  list-style: none;
   color: var(--foreground-muted);
   font-size: var(--text-sm);
 }
