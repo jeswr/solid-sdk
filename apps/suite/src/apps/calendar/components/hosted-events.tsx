@@ -12,6 +12,7 @@ import { MoreHorizontal } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { useCalendarState } from "../state/calendar-context";
+import { hostedFolder } from "../state/hosted-events";
 import type { CalendarInfo } from "../state/view";
 import { ColourDialog } from "./shared-calendars";
 
@@ -47,8 +48,8 @@ export function HostedCalendarMenu({ calendar }: { calendar: CalendarInfo }) {
 }
 /** Said only when hosted events may be missing; the calendar itself goes on without them. */
 export function HostedNotice() {
-  const { hosted, reload } = useCalendarState();
-  if (!hosted.problem) return null;
+  const { hosted, prefs, reload, session } = useCalendarState();
+  if (!hosted.problem || prefs.hidden.includes(hostedFolder(session.storageUrl))) return null;
   return (
     <div className="cal-warning" role="status">
       <p>{hosted.problem}</p>

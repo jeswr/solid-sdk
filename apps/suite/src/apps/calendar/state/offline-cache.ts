@@ -80,9 +80,12 @@ export class CalendarReadCache {
     this.copy = new OfflineReadCache(storage, key, {
       ...options,
       evict: true,
-      // An import can be larger than everything else together: it never costs the person the
-      // copy of their own calendars.
-      expendable: (url) => url.startsWith(new URL("integrations/", account.storageUrl).href),
+      // An import, or hosted events with their pictures, can be larger than everything else
+      // together: they never cost the person the copy of their own calendars.
+      expendable: (url) =>
+        ["integrations/", "events/"].some((folder) =>
+          url.startsWith(new URL(folder, account.storageUrl).href),
+        ),
     });
     this.account = {
       ...account,

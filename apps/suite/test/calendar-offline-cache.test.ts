@@ -275,3 +275,27 @@ it("drops the least recently read events over the cap, never the calendar list o
     await cache.track((account) => account.fetch(event(month)), "window");
   expect(saved(storage)).toEqual([WORK, event(2), event(3), event(4), event(5)]);
 });
+
+it.each([
+  "integrations/google-calendar/calendar/",
+  "events/",
+])("keeps the person's calendars when the documents in %s are larger than the whole copy", async (folder) => {
+  const storage = new MemoryStorage();
+  const large = "x".repeat(160_000);
+  const fetch = vi.fn(
+    async (input: RequestInfo | URL) =>
+      new Response(String(input) === WORK ? `<#it> <#v> "work" .` : `# ${large}`, {
+        headers: { "content-type": "text/turtle", etag: '"1"' },
+      }),
+  );
+  const cache = new CalendarReadCache({ webId: WEBID, storageUrl: ROOT, fetch }, storage, {
+    enabled: true,
+    offline: () => false,
+  });
+  await cache.track(async (account) => (await account.fetch(WORK)).text(), "calendars");
+  await cache.track(async (account) => {
+    for (let index = 0; index < 14; index++)
+      await (await account.fetch(`${ROOT}${folder}${index}.ttl`)).text();
+  }, "hosted");
+  expect(saved(storage)).toContain(WORK);
+});
