@@ -6,6 +6,7 @@
  */
 import { KNOWN_PROVIDERS } from '@jeswr/pod-auth/directory';
 import type { ActionResult, SessionState, SignInRequest } from '../shared/messages';
+import { plainText } from '../shared/plain-text';
 
 type RecentAccount = SessionState['recentAccounts'][number];
 
@@ -75,6 +76,10 @@ export function mountSignInForm(
   // Static markup only; everything variable below is set as text.
   root.innerHTML = `
     <h2 id="sign-in-title">Sign in</h2>
+    <p class="form-hint">Save pages, recipes and events to your own pod: a place for your things online
+      that you control and other apps can use.</p>
+    <p id="sign-in-error" class="form-error" role="alert"></p>
+    <p id="sign-in-status" class="form-hint" role="status"></p>
     <div id="sign-in-recent" hidden>
       <h3>Used before</h3>
       <ul class="provider-list" aria-label="Accounts used before"></ul>
@@ -89,8 +94,6 @@ export function mountSignInForm(
         <button type="submit" class="primary">Sign in</button>
       </div>
     </form>
-    <p id="sign-in-error" class="form-error" role="alert"></p>
-    <p id="sign-in-status" class="form-hint" role="status"></p>
     <p class="form-hint">New here? <a id="sign-in-new" target="_blank" rel="noopener noreferrer"></a></p>`;
   const get = <T extends HTMLElement>(id: string) => root.querySelector(`#${id}`) as T;
   const input = get<HTMLInputElement>('sign-in-address');
@@ -98,8 +101,13 @@ export function mountSignInForm(
   const status = get('sign-in-status');
   let busy = false;
 
+  // The form is taller than the popup, so what happened may be out of sight.
+  const reveal = (line: HTMLElement) => {
+    if (line.textContent) line.scrollIntoView?.({ block: 'nearest' });
+  };
   const setError = (message: string) => {
     error.textContent = message;
+    reveal(error);
     if (message) input.setAttribute('aria-invalid', 'true');
     else input.removeAttribute('aria-invalid');
   };
@@ -109,6 +117,7 @@ export function mountSignInForm(
     root.setAttribute('aria-busy', 'true');
     setError('');
     status.textContent = `Signing in with ${name}. Finish in the window that opens.`;
+    reveal(status);
     const result = await signIn(address, account);
     busy = false;
     root.removeAttribute('aria-busy');
@@ -142,8 +151,15 @@ export function mountSignInForm(
     setRecent(accounts) {
       const section = get('sign-in-recent');
       section.hidden = accounts.length === 0;
+      // The name comes from the account's own profile, so it may copy another account's.
+      const shown = accounts.slice(0, 3).map(({ webId, name }) => ({
+        webId,
+        name: plainText(name ?? '', 60),
+      }));
+      const sameName = (name: string) =>
+        shown.filter((other) => other.name.toLowerCase() === name.toLowerCase()).length > 1;
       section.querySelector('ul')!.replaceChildren(
-        ...accounts.slice(0, 3).map((account) => {
+        ...shown.map((account) => {
           const button = doc.createElement('button');
           button.type = 'button';
           button.className = 'choice';
@@ -151,7 +167,7 @@ export function mountSignInForm(
           text.className = 'choice-text';
           const name = doc.createElement('strong');
           const small = doc.createElement('small');
-          small.textContent = host(account.webId);
+          small.textContent = sameName(account.name) ? account.webId : host(account.webId);
           name.textContent = account.name || small.textContent;
           text.append(name);
           if (account.name) text.append(' ', small);

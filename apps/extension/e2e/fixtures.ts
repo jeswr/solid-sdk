@@ -15,21 +15,28 @@ export const chromiumChannel = process.env.PW_CHROMIUM
   ? { executablePath: process.env.PW_CHROMIUM }
   : { channel: 'chromium' };
 
+/** What is under test: the production build, or an unpacked store zip named by `EXTENSION_DIR`. */
+export const extensionDir = path.resolve(
+  process.env.EXTENSION_DIR ?? path.join(__dirname, '../dist'),
+);
+
 export const test = base.extend<{
   context: BrowserContext;
   extensionId: string;
+  /** More switches for the browser. */
+  browserArgs: readonly string[];
 }>({
-  // biome-ignore lint/correctness/noEmptyPattern: Playwright's fixture-deps signature.
-  context: async ({}, use) => {
-    const pathToExtension = path.resolve(__dirname, '../dist');
+  browserArgs: [[], { option: true }],
+  context: async ({ browserArgs }, use) => {
     const context = await chromium.launchPersistentContext('', {
       ...chromiumChannel,
       headless: true,
       args: [
         '--disable-crash-reporter',
         '--disable-breakpad',
-        `--disable-extensions-except=${pathToExtension}`,
-        `--load-extension=${pathToExtension}`,
+        `--disable-extensions-except=${extensionDir}`,
+        `--load-extension=${extensionDir}`,
+        ...browserArgs,
       ],
     });
     await use(context);

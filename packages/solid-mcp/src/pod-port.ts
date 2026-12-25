@@ -4,6 +4,7 @@ import { fetchRdf } from "@jeswr/fetch-rdf";
 import { isContainerUrl } from "@jeswr/guarded-fetch";
 import { Container } from "@solid/object";
 import { DataFactory } from "n3";
+import { acpAudience } from "./acp-audience.js";
 import {
   normalizePodRoot,
   podScopedUrlOrUndefined,
@@ -88,6 +89,11 @@ export interface PodPort {
   readonly webId: string;
   /** Read raw bytes. The configured WebID may be read for discovery, even when off-pod. */
   read(url: string, options?: PodReadOptions): Promise<PodReadResult>;
+  /**
+   * Who can reach `url`, or an item made there, where access is managed by ACP. Asked only when
+   * `head` reports ACP; a port without it saves nothing new there.
+   */
+  audience?(url: string, owner: string): Promise<"private" | "shared" | "unverifiable">;
   /** Inspect without redirects; retain auxiliary Links on 404, throw on invalid metadata/errors. */
   head?(url: string): Promise<PodHeadResult>;
   /** List a container's immediate children. */
@@ -167,7 +173,7 @@ export function createFetchPodPort(input: SolidMcpConfig): PodPort {
 /** @internal The built-in fetch adapter always supplies HEAD discovery. */
 export function createFetchPodPortWithHead(
   input: SolidMcpConfig,
-): PodPort & Required<Pick<PodPort, "head">> {
+): PodPort & Required<Pick<PodPort, "head" | "audience">> {
   const config = { ...input, podRoot: normalizePodRoot(input.podRoot) };
   const pod: ReturnType<typeof createFetchPodPortWithHead> = {
     root: config.podRoot,
@@ -193,6 +199,17 @@ export function createFetchPodPortWithHead(
         ...auxiliaryLinks(header, target),
         exists: response.status !== 404,
       };
+    },
+    audience(url, owner) {
+      const { root, head } = pod;
+      const [inside, publicFetch] = [config.fetch, config.publicFetch].map(
+        (transport) => transport && podOperationFetch(transport),
+      );
+      return acpAudience(
+        { root, head, fetch: inside as typeof fetch, publicFetch },
+        requirePodScopedUrl(config, url),
+        owner,
+      );
     },
     async read(url, options: PodReadOptions = {}) {
       // Only the operator-configured identity retains the legacy off-pod exception.

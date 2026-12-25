@@ -39,6 +39,7 @@ const metadata: IntegrationMetadata = {
 export const goodreadsFileAdapter: FileImportAdapter = {
   vocabMap,
   metadata,
+  paged: true,
   accept: ".csv,text/csv",
   fileHint:
     "Goodreads → My Books → Import and export → Export Library. Select goodreads_library_export.csv.",

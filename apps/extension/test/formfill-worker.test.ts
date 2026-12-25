@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 import { readFormFillData } from '../src/background/core/formfill-data';
-import { FormFillWorker, registerFormFillMenu } from '../src/background/formfill';
+import { FormFillWorker, registerFormFillMenu, syncFormFillMenu } from '../src/background/formfill';
 import type {
   FormFillCheck,
   FormFillPreviewRequest,
@@ -487,7 +487,7 @@ describe('form-fill worker boundary and consent', () => {
     expect(settled).toBe(false);
     expect(created).toHaveLength(0);
     await vi.advanceTimersByTimeAsync(1);
-    expect(await response).toEqual({ values: [] });
+    expect(await response).toEqual({ values: [], failed: true });
     release({ data: data('1'), current });
     await vi.advanceTimersByTimeAsync(0);
     expect(created).toHaveLength(0);
@@ -503,7 +503,7 @@ describe('form-fill worker boundary and consent', () => {
     );
     const response = worker.request(request, sender);
     await vi.advanceTimersByTimeAsync(30_000);
-    expect(await response).toEqual({ values: [] });
+    expect(await response).toEqual({ values: [], failed: true });
     release({ profiles, defaultProfileId: '1' });
     await vi.advanceTimersByTimeAsync(0);
     expect(load).not.toHaveBeenCalled();
@@ -666,7 +666,7 @@ describe('form-fill worker boundary and consent', () => {
         profiles: failure === 'no active profile' ? [] : profiles,
         defaultProfileId: failure === 'no default profile' ? null : '1',
       });
-    expect(await worker.request(request, sender)).toEqual({ values: [] });
+    expect(await worker.request(request, sender)).toEqual({ values: [], failed: true });
     expect(created).toHaveLength(0);
   });
   it('cancels pending requests on profile revocation and drops only that profile grants', async () => {
@@ -763,11 +763,18 @@ it('registers an editable menu and routes its click to exactly the clicked tab a
     },
   };
   registerFormFillMenu();
-  expect(chrome.contextMenus.create).toHaveBeenCalledWith({
-    id: 'solid-fill-from-pod',
-    title: 'Fill from pod',
-    contexts: ['editable'],
-  });
+  syncFormFillMenu(false);
+  expect(chrome.contextMenus.create).not.toHaveBeenCalled();
+  syncFormFillMenu(true);
+  expect(chrome.contextMenus.create).toHaveBeenCalledWith(
+    {
+      id: 'solid-fill-from-pod',
+      title: 'Fill from pod',
+      contexts: ['editable'],
+      documentUrlPatterns: ['https://*/*'],
+    },
+    expect.any(Function),
+  );
   click(
     { menuItemId: 'solid-fill-from-pod', frameId: 6 } as chrome.contextMenus.OnClickData,
     { id: 3 } as chrome.tabs.Tab,

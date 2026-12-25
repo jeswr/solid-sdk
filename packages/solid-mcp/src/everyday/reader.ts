@@ -66,6 +66,8 @@ export class AppReader {
   private readonly changed = new Map<string, string>();
   private reads = 0;
   private failure: unknown;
+  /** The private Type Indexes, and those with the public one, read at most once each. */
+  private readonly typeIndexes: (Promise<Store[]> | undefined)[] = [];
   private readonly output: PodOutput;
 
   constructor(
@@ -231,11 +233,7 @@ export class AppReader {
     return found.filter((value) => value !== undefined) as T[];
   }
 
-  /**
-   * In-pod places the owner's Type Indexes register for a class. Discovery only adds places:
-   * a profile, preferences or index that cannot be read leaves the Suite's usual folders.
-   */
-  async registrations(forClass: string, publicToo = false): Promise<Registration[]> {
+  private async readTypeIndexes(publicToo: boolean): Promise<Store[]> {
     if (!this.pod.webId) return [];
     const read = async (url: string): Promise<Store | undefined> => {
       try {
@@ -269,10 +267,17 @@ export class AppReader {
         for (const index of named(preferences, `${SOLID}privateTypeIndex`)) indexes.add(index);
     }
     if (publicToo) for (const url of named(profile, `${SOLID}publicTypeIndex`)) indexes.add(url);
+    return (await Promise.all([...indexes].map(read))).filter((index) => index !== undefined);
+  }
+
+  /**
+   * In-pod places the owner's Type Indexes register for a class. Discovery only adds places:
+   * a profile, preferences or index that cannot be read leaves the Suite's usual folders.
+   */
+  async registrations(forClass: string, publicToo = false): Promise<Registration[]> {
+    this.typeIndexes[publicToo ? 1 : 0] ??= this.readTypeIndexes(publicToo);
     const found: Registration[] = [];
-    for (const index of indexes) {
-      const dataset = await read(index);
-      if (!dataset) continue;
+    for (const dataset of (await this.typeIndexes[publicToo ? 1 : 0]) ?? []) {
       for (const subject of dataset.getSubjects(
         DataFactory.namedNode(`${SOLID}forClass`),
         null,

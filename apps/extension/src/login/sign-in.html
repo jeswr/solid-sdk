@@ -1,0 +1,23 @@
+<!-- AUTHORED-BY Claude Opus 5.6 -->
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in to share</title>
+  <link rel="stylesheet" href="../shared/fonts/onest.css">
+  <link rel="stylesheet" href="../shared/suite-tokens.css">
+  <link rel="stylesheet" href="../shared/account-surface.css">
+  <link rel="stylesheet" href="../save/save.css">
+</head>
+<body class="save-window">
+  <main class="container" aria-labelledby="request-title">
+    <h1 id="request-title" class="request-title"><bdi id="origin">A site</bdi> asks to use your data</h1>
+    <p class="form-hint">Sign in to see what it asks for. Nothing is shared until you say so.</p>
+    <p id="request-error" class="form-error" role="alert"></p>
+    <div id="login-form" hidden></div>
+    <div class="save-actions"><button id="cancel" type="button" class="secondary">Cancel</button></div>
+  </main>
+  <script type="module" src="sign-in.js"></script>
+</body>
+</html>

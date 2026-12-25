@@ -71,6 +71,7 @@ not exist …": the fix is one `memory_remember` call on a writable server
 | Browse | `pod_list` | One container |
 | Read raw | `pod_read` | Any non-personal resource |
 | Write | `pod_write` | Needs a writable server; keep the ETag from a read and pass it back |
+| Remove an event, task, note, contact or saved link | `item_remove` | Only when the person asked for exactly that. `{type, id, title}` as listed, with `occurrence` and `which` for a repeating event. Notes and contacts go to the Trash; events, tasks and links are gone for good |
 | Shared context | `context_read` | No arguments; the owner's shared context card, with card numbers redacted |
 | Remember | `memory_remember` | See epistemic rules below |
 | Recall | `memory_recall` | `{purpose, query?, about?, categories?, include?, limit?}` |
@@ -114,18 +115,15 @@ policy) or create `private/pkg/mcp-policy.ttl` themselves.
 - Anything you worked out yourself is `Inferred`. Never present an inference as a quote.
 - Use a typed `fact` (email, phone, address, preference, condition, allergy, medication,
   relationship) when one fits. Free `text` without a fact becomes an uncategorised
-  `Mentioned` note, and a recall that includes `mentioned` is denied while one exists.
+  `Mentioned` note, which recall always withholds.
 - `about` defaults to the owner. Facts about other people stay attributed to the owner as
   claims.
 
-Recall fails as a whole if any matching fact is denied: the result is
-`purpose denied: <category>` rather than the permitted facts alone. Pass `categories` (for
-example `["https://w3id.org/dpv/pd#Preference"]`) to recall only kinds the policy permits.
-Under the default policy health facts (condition, allergy, medication) are prohibited and
-relationship facts (`SocialNetwork`) have no permit, so one such memory makes a plain
-`memory_recall({purpose})` fail; and `include: ["mentioned"]` is denied as `uncategorized`
-whenever a free-text note exists. When a denial follows such a recall, tell the person which
-category blocked it, not that their request itself was refused.
+Recall returns the facts the policy permits, and adds `withheld: true` when it kept any other
+memory back. The flag doesn't say how many, of what kind, or whether they bear on the
+request. With it, never tell the person that nothing is saved: say that their pod's rules keep
+some memories from you. Under the default policy health facts (condition, allergy,
+medication), relationship facts (`SocialNetwork`) and free-text notes are withheld.
 
 Recall defaults to definitely-true, current facts. Add `include: ["might", "mentioned",
 "past"]` only when the task needs them, and say so when you rely on them. Correct a wrong

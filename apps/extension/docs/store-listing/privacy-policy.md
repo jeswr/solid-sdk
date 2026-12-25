@@ -1,14 +1,12 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
-# Solid — draft privacy policy
+<!-- AUTHORED-BY Claude Opus 5.6 -->
+# Privacy policy for the Solid browser extension
 
-**DRAFT — pending Jesse Wright's review. Not a published policy or a store submission.**
+Effective date: **[Jesse: date of publication]**
 
-Effective date: **[Jesse: fill in before publication]**
-
-Solid connects supported websites to the Solid accounts and data stores you choose. A Solid
-data store is often called a “pod.” This policy describes the extension's own handling of
-your information. Your identity provider, pod provider, and sites you approve have their
-own privacy policies.
+The extension saves pages to your own Solid data store, called a “pod”, and connects websites that
+support Solid to the accounts you choose. This policy covers the extension in every browser it is
+offered for. Your identity provider, pod provider and the sites you approve have their own policies.
 
 ## What stays on your device
 
@@ -60,10 +58,10 @@ results of requests allowed by its access grant. A site without your approval re
 only the ability to ask you to sign in or request access, without your account address or
 pod contents. Ordinary website traffic continues under the browser's normal rules.
 
-On pages you visit, the extension looks at form fields locally, in your browser, to find
+While you are signed in, on pages you visit, the extension looks at form fields locally, in your browser, to find
 ones it could fill. It reads field labels, autocomplete hints, accessible names, field names,
 IDs and placeholders. It does not read what you have typed, and it sends nothing anywhere
-while doing this.
+while doing this. When you are not signed in it does not look at the page at all.
 
 When you open the save form for a page (opening the toolbar popup while signed in does this), the extension reads that page's address, title,
 description, selected text, and any recipe or event details it publishes. It shows them to you to
@@ -86,6 +84,10 @@ just as if you had typed them. The extension never submits the form and does not
 values. Forms are never filled without your request, and password, payment and
 one-time-code fields are never filled.
 
+**Open my pod**, and **Open bookmarks**, **Open recipes** or **Open calendar** after a save, go to the Solid suite at
+solid-suite.vercel.app, a separate website. Nothing is sent to it unless you follow one, and it can
+use your account only if you approve it like any other site.
+
 The extension also reads public account information, profile photos, provider information,
 and application identity documents from the addresses associated with your account or app.
 The extension's own public application identity document may be read from its project
@@ -105,8 +107,9 @@ remote code; its executable code is included in the installed extension.
 We do not sell, rent, or transfer your information to advertisers, data brokers, or other
 third parties. Information is exchanged only to provide the account connections and data
 sharing you choose, as described above. It is not used for unrelated purposes, credit
-decisions, or lending. Its use is limited to the extension's stated purpose and the Chrome
-Web Store's Limited Use requirements.
+decisions, or lending. The use of information received
+from the browser's extension interfaces follows the Chrome Web Store User Data Policy, including
+the Limited Use requirements, wherever the extension was installed from.
 
 ## Your controls and deletion
 
@@ -132,7 +135,7 @@ with the site or provider concerned. They may also retain their own sign-in sess
 
 ## Contact and updates
 
-Privacy contact: **[Jesse: insert a monitored contact email or support URL before publication]**.
+Privacy contact: **[Jesse: an address you read]**.
 
-If the extension's data practices change, this policy and the store disclosures must be
-updated to describe those practices before the change is released.
+If the extension's data practices change, this policy and the store disclosures are
+updated before the change is released.

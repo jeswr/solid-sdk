@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.6
 /**
  * bwc.2-f, the proof for design decision I5 (BWC2-SUITE-INTEGRATION.md): the suite's Drive on
  * the account the installed extension already holds, against the local Community Solid Server.
@@ -6,8 +7,8 @@
  * The suite runs from its PRODUCTION build (`next start`) on a loopback port beside the CSS.
  * The extension path needs no suite-side OIDC, so the development build that the suite's own
  * loopback sign-in needs (apps/suite/playwright.css.config.ts) is not needed here. Build it
- * first: `pnpm --filter @jeswr/app-suite build` (CI does, in extension.yml). The server starts
- * in this file's `beforeAll` and stops in its `afterAll`, so other specs never pay for it.
+ * first: `pnpm --filter @jeswr/app-suite build` (CI does, in extension.yml). Only the specs that
+ * ask for the server (setup/suite-server.ts) pay for it.
  *
  * Where this adapts I5's wording, which was written for Drive's interim demo-card session
  * before the shell's session layer existed (the suite now mounts Drive inside the shell):
@@ -26,19 +27,12 @@
  *    /signin (which offers the extension again). The redirect may already follow the
  *    extension's own state broadcast; focus is the latest moment it can happen.
  */
-import { type ChildProcess, spawn } from 'node:child_process';
-import fs from 'node:fs';
-import { createRequire } from 'node:module';
-import net from 'node:net';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import type { Page } from '@playwright/test';
 import { expect, test } from '../fixtures';
+import { suiteServer } from '../setup/suite-server';
 import { clickClosingControl, performLogin, TEST_WEBID } from './helpers';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const SUITE_DIR = path.resolve(__dirname, '../../../suite');
-/** Set in `beforeAll`: `SUITE_E2E_PORT` when given, otherwise a port that is free right now. */
+/** Set in `beforeAll`, once the suite is serving. */
 let SUITE = '';
 const POD = 'http://localhost:3000/test-pod/';
 
@@ -107,21 +101,6 @@ function looksLikeCredential(entry: string): boolean {
     JWT.test(entry) ||
     hasPrivateJwk(entry)
   );
-}
-
-let suite: ChildProcess | undefined;
-let suiteLog = '';
-
-/** A port nothing listens on, asked of the system on the wildcard address `next start` binds. */
-function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const probe = net.createServer();
-    probe.once('error', reject);
-    probe.listen(0, () => {
-      const { port } = probe.address() as net.AddressInfo;
-      probe.close(() => resolve(port));
-    });
-  });
 }
 
 /**
@@ -198,55 +177,8 @@ async function expectNoStoredCredential(page: Page): Promise<string[]> {
   return kept;
 }
 
-async function reachable(url: string): Promise<boolean> {
-  try {
-    return (await fetch(url, { signal: AbortSignal.timeout(2000) })).ok;
-  } catch {
-    return false;
-  }
-}
-
-test.beforeAll(async () => {
-  if (!fs.existsSync(path.join(SUITE_DIR, '.next/BUILD_ID'))) {
-    throw new Error(
-      'The suite has no production build. Run `pnpm --filter @jeswr/app-suite build` first.',
-    );
-  }
-  const port = process.env.SUITE_E2E_PORT ? Number(process.env.SUITE_E2E_PORT) : await freePort();
-  SUITE = `http://localhost:${port}`;
-  // A server left on a requested port would answer the probe with some other build.
-  if (await reachable(`${SUITE}/signin`)) {
-    throw new Error(`Port ${port} is already in use; stop the server holding it first.`);
-  }
-  // Run Next's entry point directly (not through pnpm) so SIGTERM reaches the server itself.
-  const next = createRequire(path.join(SUITE_DIR, 'package.json')).resolve('next/dist/bin/next');
-  const child = spawn(process.execPath, [next, 'start', '-p', String(port)], {
-    cwd: SUITE_DIR,
-    env: { ...process.env, NODE_ENV: 'production' },
-    stdio: 'pipe',
-  });
-  suite = child;
-  for (const stream of [child.stdout, child.stderr]) {
-    stream?.on('data', (chunk: Buffer) => {
-      suiteLog += chunk.toString();
-    });
-  }
-  const deadline = Date.now() + 60_000;
-  while (!(await reachable(`${SUITE}/signin`))) {
-    if (child.exitCode !== null || Date.now() > deadline) {
-      throw new Error(`The suite did not start on ${SUITE}:\n${suiteLog}`);
-    }
-    await new Promise((resolve) => setTimeout(resolve, 250));
-  }
-});
-
-test.afterAll(async () => {
-  const child = suite;
-  suite = undefined;
-  if (!child || child.exitCode !== null) return;
-  const exited = new Promise((resolve) => child.once('exit', resolve));
-  child.kill('SIGTERM');
-  await exited;
+suiteServer((origin) => {
+  SUITE = origin;
 });
 
 test('the credential scan knows a credential when it sees one', () => {
