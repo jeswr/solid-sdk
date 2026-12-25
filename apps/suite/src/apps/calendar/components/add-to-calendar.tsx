@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 "use client";
-import { Button, Popover, PopoverContent, PopoverTrigger } from "@jeswr/suite-ui";
+import { Button, Popover, PopoverContent, PopoverTrigger, toast } from "@jeswr/suite-ui";
 import { CalendarPlus, Check, Download } from "lucide-react";
 import Link from "next/link";
 import { type ReactNode, useId, useRef, useState } from "react";
@@ -33,6 +34,27 @@ type State =
   | { step: "failed"; message: string; retry: () => void };
 
 const plural = (count: number) => (count === 1 ? "event" : `${count} events`);
+
+/** The second occurrence of a local time when clocks go back can't be written as a
+ * recurring local start. Keep the event visible and never give someone the wrong time. */
+export async function downloadCalendar(entries: readonly CalendarEntry[], name: string) {
+  let file: string;
+  try {
+    file = entriesICal(entries);
+  } catch {
+    toast.error("A calendar file can't represent these dates. Add them to your calendar by hand.");
+    return;
+  }
+  try {
+    await saveBlob(
+      new Blob([file], { type: "text/calendar;charset=utf-8" }),
+      name,
+      "text/calendar",
+    );
+  } catch {
+    toast.error("Couldn't save the calendar file. Try again.");
+  }
+}
 
 /**
  * Adds dated things from another app to the person's calendar. With one calendar the click adds
@@ -114,8 +136,8 @@ export function AddToCalendar({
       show({ step: "removed" });
     });
   const download = () =>
-    void saveBlob(
-      new Blob([entriesICal(entries)], { type: "text/calendar;charset=utf-8" }),
+    void downloadCalendar(
+      entries,
       `${(entries.length === 1 ? entries[0]?.name.replace(/[\\/:*?"<>|]/g, "-") : "") || "events"}.ics`,
     );
   return (

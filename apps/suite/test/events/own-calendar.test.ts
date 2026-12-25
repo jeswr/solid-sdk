@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { calendarIO } from "../../src/apps/calendar/lib/model";
 import {
   addEntries,
+  findAdded,
   isEntryDocument,
   lastCalendarKey,
 } from "../../src/apps/calendar/state/add-to-calendar";
@@ -198,6 +199,8 @@ it("updates a single calendar document for changes to just the rule, its zone or
     timeZone: "Europe/London",
     recurrence: { frequency: "WEEKLY", count: 4 },
   });
+  const found = await findAdded(session, calendars, calendarEntry(live).source);
+  expect(found).toBeDefined();
   const off = await save({ ...live, skippedDates: [dayDate("2027-01-08")] }, nobody, live);
   expect((await entry()).said.recurrence?.exceptDate).toEqual([new Date("2027-01-08T19:00Z")]);
   expect(
@@ -212,6 +215,7 @@ it("updates a single calendar document for changes to just the rule, its zone or
   const { repeats: _rule, timeZone: _zone, skippedDates: _off, ...once } = moved;
   await save(once, nobody, moved);
   expect(await entries()).toHaveLength(1);
+  expect(await findAdded(session, calendars, calendarEntry(once).source)).toEqual(found);
   expect((await entry()).said.recurrence).toBeUndefined();
   expect((await entry()).said.timeZone).toBeUndefined();
 });

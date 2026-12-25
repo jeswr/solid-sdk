@@ -13,11 +13,9 @@ import {
 import { Button, EmptyState, ErrorState, LoadingSkeleton, toast } from "@jeswr/suite-ui";
 import { CalendarPlus, LockKeyhole } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
-import { AddToCalendar } from "@/apps/calendar/components/add-to-calendar";
-import { entriesICal } from "@/apps/calendar/state/add-to-calendar";
+import { AddToCalendar, downloadCalendar } from "@/apps/calendar/components/add-to-calendar";
 import { OpenWithAccount } from "@/components/open-with-account";
 import { isDemoAddress } from "@/lib/demo-pod/constants";
-import { saveBlob } from "@/lib/native/save-file";
 import { useDisplayNames } from "@/lib/profile/use-display-names";
 import type { PodSession } from "@/lib/session/pod-session";
 import { calendarEntry } from "../lib/calendar";
@@ -239,13 +237,7 @@ function ReadyInvitation({
           ) : (
             <Button
               variant="outline"
-              onClick={() => {
-                saveBlob(
-                  new Blob([entriesICal([entry])], { type: "text/calendar" }),
-                  calendarFileName(event.name),
-                  "text/calendar",
-                ).catch(() => toast.error("Couldn't save the calendar file. Try again."));
-              }}
+              onClick={() => void downloadCalendar([entry], calendarFileName(event.name))}
             >
               <CalendarPlus size={16} aria-hidden="true" />
               Add to calendar

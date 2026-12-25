@@ -47,6 +47,8 @@ vi.mock("@/shell/app-frame", () => ({
 vi.mock("../../src/apps/events/state/transport", () => ({
   invitationFetch: () => web,
 }));
+const saveFile = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/native/save-file", () => ({ saveBlob: saveFile }));
 const notices = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn() }));
 vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<typeof import("@jeswr/suite-ui")>()),
@@ -596,6 +598,30 @@ it("shows the guests who may see all replies those that count for the picked dat
   await click(radio(view.host, "2027-01-21"));
   expect(text(view)).toContain("Dee");
 });
+it("reports a clock change a calendar file cannot express instead of downloading a different time", async () => {
+  vi.mocked(readInvitation).mockResolvedValue({
+    ...event,
+    timeZone: "Europe/London",
+    startDate: new Date("2027-10-31T01:30:00Z"),
+    endDate: new Date("2027-10-31T02:30:00Z"),
+  });
+  const view = await mount(h(GuestInvitation, { url: event.url, session: undefined }));
+  await vi.waitFor(() => expect(text(view)).toContain("Add to calendar"));
+  await press(view.host, "Add to calendar");
+  expect(saveFile).not.toHaveBeenCalled();
+  expect(notices.error).toHaveBeenCalledWith(expect.stringContaining("can't represent"));
+});
+it("reports a file that could not be saved, and lets the guest try again", async () => {
+  saveFile.mockRejectedValueOnce(new Error("no space")).mockResolvedValueOnce(true);
+  const view = await mount(h(GuestInvitation, { url: event.url, session: undefined }));
+  await vi.waitFor(() => expect(text(view)).toContain("Add to calendar"));
+  await press(view.host, "Add to calendar");
+  expect(notices.error).toHaveBeenCalledWith("Couldn't save the calendar file. Try again.");
+  await press(view.host, "Add to calendar");
+  expect(saveFile).toHaveBeenCalledTimes(2);
+  expect(notices.error).toHaveBeenCalledTimes(1);
+});
+
 it("shows an event that doesn't repeat as it always was", async () => {
   const { repeats: _repeats, timeZone: _zone, ...once } = event;
   const plain = { ...once, startDate: at("2027-01-14"), endDate: at("2027-01-14", "21:00:00Z") };
