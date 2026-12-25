@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { parseSchedules } from "@jeswr/solid-health";
 import { NS } from "@jeswr/suite-vocab";
 import { DataFactory, Parser, Store, Writer } from "n3";
@@ -20,6 +21,7 @@ import {
   removeDose,
   scheduledDoses,
   stopDay,
+  summaryDoses,
 } from "../src/apps/health/lib/data/doses";
 import { exportHealth, exportRange, toFhirRecords } from "../src/apps/health/lib/data/export";
 import {
@@ -345,6 +347,26 @@ describe("logging doses in the pod", () => {
 });
 
 describe("what became of each dose", () => {
+  it("carries unanswered doses across midnight for less than 24 hours, across months", () => {
+    const now = new Date("2026-11-01T00:10Z");
+    const iron = record({ times: ["00:10", "00:11", "19:00"] });
+    const due = summaryDoses([iron], [dose("2026-10-31", "skipped", "00:11")], now);
+    expect(
+      due.map(({ scheduledAt, state }) => [scheduledAt.toISOString().slice(5, 16), state]),
+    ).toEqual([
+      ["10-31T19:00", "missed"],
+      ["11-01T00:10", "due"],
+      ["11-01T00:11", "later"],
+      ["11-01T19:00", "later"],
+    ]);
+    const answered = dose("2026-10-31", "taken", "19:00");
+    expect(summaryDoses([iron], [answered], now)[0]?.scheduledAt.toISOString()).toBe(
+      "2026-10-31T00:11:00.000Z",
+    );
+    expect(summaryDoses([iron], [], new Date("2026-11-01T19:00Z"))).toEqual(
+      dosesToday([iron], [], new Date("2026-11-01T19:00Z")),
+    );
+  });
   it("tells apart taken, skipped, missed, due and later doses", () => {
     const logged = [dose("2026-11-07"), dose("2026-11-08", "skipped")];
     const states = (now: Date) =>

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { beforeEach, expect, it, vi } from "vitest";
 import type { DiaryEntry } from "../src/apps/health/lib/data/diary";
 import { doseRange, loadDoses, logDoses } from "../src/apps/health/lib/data/doses";
@@ -6,6 +7,7 @@ import { createGoalStore } from "../src/apps/health/lib/data/goals";
 import { loadRecords, type RecordDraft, saveRecord } from "../src/apps/health/lib/data/records";
 import { createHealthDataStore } from "../src/apps/health/lib/data/store";
 import { localZone, shift } from "../src/apps/health/lib/diary-time";
+import { timeLabel } from "../src/apps/health/lib/format";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { act, click, deferred, h, mount } from "./drive-ui-dom";
@@ -99,6 +101,48 @@ const submit = () =>
       .querySelector('[role="dialog"] form')
       ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
   );
+
+it("logs or skips yesterday's evening dose at midnight without answering today's", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    const now = new Date("2026-11-01T00:10Z");
+    vi.setSystemTime(now);
+    const { store, session, add } = await setup();
+    await add("medications", "pill", { times: ["19:00"] });
+    const view = await mount(h(HealthProvider, { session, children: h(MedicationToday) }));
+    await eventually(() => expect(view.host.textContent).toContain("1 not logged yesterday"));
+    const time = timeLabel(new Date("2026-10-31T19:00Z"));
+    const late = (label: string) => button(`${label} Example pill, Yesterday, ${time}`, view.host);
+    const takenAt = new Date();
+    await click(late("Taken"));
+    await eventually(() => expect(document.activeElement).toBe(late("Undo")));
+    const saved = () => loadDoses(store, doseRange(now));
+    await eventually(async () =>
+      expect(await saved()).toMatchObject([
+        {
+          outcome: "taken",
+          scheduledAt: new Date("2026-10-31T19:00Z"),
+          at: takenAt,
+        },
+      ]),
+    );
+    expect(view.host.textContent).toContain("1 later today");
+    await click(late("Undo"));
+    await eventually(async () => expect(await saved()).toEqual([]));
+    await click(late("Skip"));
+    await eventually(async () =>
+      expect(await saved()).toMatchObject([
+        {
+          outcome: "skipped",
+          scheduledAt: new Date("2026-10-31T19:00Z"),
+        },
+      ]),
+    );
+    expect(button("Taken Example pill", view.host)).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 it("logs a due dose in one tap, takes it back and skips it, keeping focus in the row", async () => {
   const { store, session, add } = await setup();

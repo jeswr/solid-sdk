@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import { Button } from "@jeswr/suite-ui";
 import type { MouseEvent } from "react";
@@ -186,7 +187,11 @@ export function MedicationDetail({
                     <span>{day}</span>
                     <span className={state === "missed" ? "hlt-muted" : ""}>
                       {STATE_TEXT[state]}
-                      {state === "taken" && dose ? ` at ${timeLabel(dose.at)}` : ""}
+                      {state === "taken" && dose
+                        ? diaryDay(dose.at) === diaryDay(scheduledAt)
+                          ? ` at ${timeLabel(dose.at)}`
+                          : ` ${momentLabel(dose.at, clock)}`
+                        : ""}
                     </span>
                     <span className="hlt-history-actions">
                       {dose ? (

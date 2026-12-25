@@ -1,29 +1,45 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import { ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
 import { CircleAlert } from "lucide-react";
 import Link from "next/link";
-import { dosesToday, isCurrent } from "../lib/data/doses";
+import { useState } from "react";
+import { isCurrent, summaryDoses } from "../lib/data/doses";
 import { followsSchedule } from "../lib/data/records";
+import { shift } from "../lib/diary-time";
 import { useDoses } from "../state/doses";
 import { useHealth, useRecords } from "../state/health-context";
 import { DoseRow } from "./dose-row";
 import { scheduleText, UNKNOWN_TIME } from "./medication-detail";
 
 function summary(states: readonly string[]) {
+  const missed = states.filter((state) => state === "missed").length;
   const due = states.filter((state) => state === "due").length;
-  if (due) return `${due} to take now`;
   const later = states.filter((state) => state === "later").length;
-  return later ? `${later} later today` : "All done for today";
+  return [
+    missed ? `${missed} not logged yesterday` : "",
+    due
+      ? `${due} to take now`
+      : later
+        ? `${later} later today`
+        : missed
+          ? ""
+          : "All done for today",
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 export function MedicationToday() {
   const { clock, invalidate } = useHealth();
   const records = useRecords("medications");
   const doses = useDoses();
+  const [receipt, setReceipt] = useState<{ statement: string; time: number }>();
+  const midnight = shift(clock, 0);
   const failed = records.status === "error" || doses.status === "error";
   const loading = records.status === "loading" || doses.doses === null;
   const today =
-    failed || loading ? [] : dosesToday(records.data, doses.doses ?? [], new Date(clock));
+    failed || loading ? [] : summaryDoses(records.data, doses.doses ?? [], clock, receipt);
   // Never "nothing to take" for a medication whose due time nobody could work out.
   const untimed =
     failed || loading
@@ -55,9 +71,19 @@ export function MedicationToday() {
                 key={`${entry.record.iri} ${entry.scheduledAt.getTime()}`}
                 entry={entry}
                 now={clock}
-                doses={doses}
+                doses={{
+                  ...doses,
+                  log(record, at, outcome) {
+                    if (at && at < midnight)
+                      setReceipt({ statement: record.iri, time: at.getTime() });
+                    return doses.log(record, at, outcome);
+                  },
+                }}
                 several={today.some(
-                  (other) => other !== entry && other.record.iri === entry.record.iri,
+                  (other) =>
+                    other !== entry &&
+                    other.record.iri === entry.record.iri &&
+                    other.scheduledAt >= midnight,
                 )}
               />
             ))}
