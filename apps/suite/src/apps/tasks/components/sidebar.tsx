@@ -35,6 +35,7 @@ import {
   Ellipsis,
   Inbox,
   Plus,
+  Trash2,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -407,7 +408,9 @@ const ProjectRow = memo(function ProjectRow({
           <AlertDialogHeader>
             <AlertDialogTitle>Delete {name}?</AlertDialogTitle>
             <AlertDialogDescription>
-              This deletes the project and its tasks. This can't be undone.
+              {tasks.cache.isOwnProject(project.url)
+                ? "The project and its tasks go to Trash, where you can restore them for 30 days."
+                : "This deletes the project and its tasks. This can't be undone."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           {hasChildren && (
@@ -764,6 +767,14 @@ export function TasksSidebar() {
             Archived projects
           </Link>
         )}
+        <Link
+          className="tsk-ghost"
+          href="/tasks/trash"
+          aria-current={path === "/tasks/trash" ? "page" : undefined}
+        >
+          <Trash2 size={16} aria-hidden="true" />
+          Trash
+        </Link>
         {creating ? (
           <form
             onSubmit={(event) => {
