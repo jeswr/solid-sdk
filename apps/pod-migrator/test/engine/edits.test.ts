@@ -1,0 +1,195 @@
+// AUTHORED-BY GPT-6.3 Astra
+import { expect, it } from "vitest";
+import {
+  executeMigration,
+  finalizePlan,
+  type MigrationPlan,
+  planMigration,
+} from "../../src/engine/index.js";
+import type { MoveRow } from "../../src/engine/record.js";
+import { contentHash } from "../../src/engine/resource-body.js";
+import { acl, grant, pods, policy, resolve } from "./helpers.js";
+
+function required<T>(value: T | undefined) {
+  if (value === undefined) throw new Error("Missing fixture");
+  return value;
+}
+const name = "photo.jpg";
+async function scenario(beside = false) {
+  const { source, target } = await pods("acp", "wac");
+  const from = source.root + name,
+    original = target.root + name;
+  const to = beside ? `${target.root}photo-from-old-pod.jpg` : original;
+  target.writeEtags = false;
+  const store = (value: string) => source.store(from, value, "image/jpeg");
+  store("v1");
+  if (beside) target.store(original, "already here", "image/jpeg");
+  const rows = new Map<string, MoveRow>();
+  const sides = {
+    source: source.side(),
+    target: target.side(),
+    journal: {
+      previous: rows,
+      put: async (row: MoveRow) => {
+        rows.set(row.sourceUrl, row);
+      },
+    },
+  };
+  const plan = () => planMigration(sides);
+  const run = (p: MigrationPlan, choices = {}) =>
+    executeMigration(finalizePlan(p, resolve(p, choices)), sides);
+  const question = (p: MigrationPlan) =>
+    p.report.find((i) => i.kind === "target-exists" && i.resourceUrl === from);
+  expect(await run(await plan())).toMatchObject({ verified: true, copied: [to] });
+  return { source, target, sides, store, from, original, to, rows, plan, run, question };
+}
+
+it.each([
+  false,
+  true,
+])("suggests updating the last verified version after each edit (beside %s)", async (beside) => {
+  const { source, target, store, from, original, to, rows, plan, run, question } =
+    await scenario(beside);
+  for (const value of ["v2", "v3"]) {
+    expect(rows.get(from)).toMatchObject({
+      stage: "verified",
+      targetUrl: to,
+      sourceVersion: source.data.get(from)?.etag,
+      etag: target.data.get(to)?.etag,
+      aclEtag: target.access.get(target.acl(to))?.etag,
+      hash: await contentHash(required(target.data.get(to)).bytes),
+    });
+    store(value);
+    const p = await plan();
+    expect(question(p)).toMatchObject({ recommended: "overwrite", unchangedCopy: true });
+    expect(p.resources.find((item) => item.sourceUrl === from)?.targetUrl).toBe(to);
+    const answer = { ...resolve(p) };
+    delete answer[required(question(p)).id];
+    expect(() => finalizePlan(p, answer)).toThrow();
+    expect(await run(p)).toMatchObject({ verified: true, copied: [to] });
+    expect(new TextDecoder().decode(target.data.get(to)?.bytes)).toBe(value);
+    if (beside)
+      expect(new TextDecoder().decode(target.data.get(original)?.bytes)).toBe("already here");
+  }
+  expect([...target.data.keys()]).toHaveLength(beside ? 3 : 2);
+});
+
+it.each([
+  "data",
+  "empty",
+  "rules",
+  "weak",
+  "malformed",
+] as const)("keeps both after a change to the target or missing evidence (%s)", async (what) => {
+  const { target, store, from, to, rows, plan, run, question } = await scenario();
+  const old = required(rows.get(from));
+  if (what === "data" || what === "empty")
+    target.store(to, what === "empty" ? "" : "personal", "image/jpeg");
+  if (what === "rules") target.setAcl(to, await acl(target, to, policy(grant())));
+  if (what === "weak" || what === "malformed") {
+    const tag = what === "weak" ? 'W/"v1"' : "*";
+    required(target.data.get(to)).etag = tag;
+    old.etag = tag;
+  }
+  const keep = target.data.get(to);
+  store("v2");
+  const p = await plan();
+  expect(question(p)?.recommended).toBe("per-resource");
+  expect(question(p)?.unchangedCopy).toBeUndefined();
+  expect(await run(p)).toMatchObject({
+    verified: true,
+    copied: [`${target.root}photo-from-old-pod.jpg`],
+  });
+  expect(target.data.get(to)).toBe(keep);
+});
+
+it("does not overwrite even a verified copy if the person chooses to keep both", async () => {
+  const { target, store, to, plan, run, question } = await scenario();
+  store("v2");
+  const p = await plan();
+  expect(question(p)?.recommended).toBe("overwrite");
+  expect(await run(p, { "target-exists": "per-resource" })).toMatchObject({
+    verified: true,
+    copied: [`${target.root}photo-from-old-pod.jpg`],
+  });
+  expect(new TextDecoder().decode(target.data.get(to)?.bytes)).toBe("v1");
+});
+
+it("uses strong version evidence to avoid comparing downloads but still reads the destination for final verification", async () => {
+  const { source, target, from, to, plan, run } = await scenario();
+  source.requests.length = 0;
+  target.requests.length = 0;
+  const p = await plan();
+  expect(p.resources.find((r) => r.sourceUrl === from)?.already).toBe(true);
+  expect(source.requests.some((r) => r.method === "GET" && r.url === from)).toBe(false);
+  expect(target.requests.some((r) => r.method === "GET" && r.url === to)).toBe(false);
+  target.data.get(to)?.bytes.set(new TextEncoder().encode("XX"));
+  const result = await run(p);
+  expect(result).toMatchObject({
+    verified: false,
+    copied: [],
+    failed: [{ url: to, error: "Content verification failed" }],
+  });
+  expect(target.requests.filter((r) => r.method === "GET" && r.url === to)).toHaveLength(1);
+});
+
+it("checks a weak source tag by downloading that file again", async () => {
+  const { source, target, from, to, rows, plan, question } = await scenario();
+  const tag = 'W/"x"';
+  required(source.data.get(from)).etag = tag;
+  required(rows.get(from)).sourceVersion = tag;
+  source.data.get(from)?.bytes.set(new TextEncoder().encode("v2"));
+  source.requests.length = 0;
+  target.requests.length = 0;
+  const p = await plan();
+  expect(question(p)?.recommended).toBe("overwrite");
+  expect(source.requests.filter((r) => r.method === "GET" && r.url === from)).toHaveLength(1);
+  expect(target.requests.some((r) => r.method === "GET" && r.url === to)).toBe(false);
+});
+
+it("shows both modification dates for different versions and rejects unrelated saved paths", async () => {
+  const { target, from, to, store, sides, rows, plan, question } = await scenario();
+  const other = `${target.root}family.jpg`;
+  target.store(other, "v1", "image/jpeg");
+  required(rows.get(from)).targetUrl = other;
+  required(rows.get(from)).etag = target.data.get(other)?.etag;
+  store("v2");
+  for (const [side, url, date] of [
+    [sides.source, from, "Mon, 14 Dec 2026 10:00:00 GMT"],
+    [sides.target, to, "Fri, 25 Dec 2026 10:00:00 GMT"],
+  ] as const) {
+    const head = side.http.head;
+    side.http = {
+      ...side.http,
+      head: async (path, init) => {
+        const response = await head(path, init);
+        if (path === url) response.headers.set("last-modified", date);
+        return response;
+      },
+    };
+  }
+  const p = await plan();
+  expect(p.resources.find((r) => r.sourceUrl === from)?.targetUrl).toBe(to);
+  expect(question(p)).toMatchObject({
+    recommended: "per-resource",
+    dates: { source: "2026-12-14T10:00:00.000Z", target: "2026-12-25T10:00:00.000Z" },
+  });
+});
+
+it.each([
+  "*",
+  '"one", "another"',
+  'W/"weak"',
+])("refuses a non-specific validator for content and access (%s)", async (tag) => {
+  const { target, to, store, plan } = await scenario();
+  required(target.data.get(to)).etag = tag;
+  required(target.access.get(target.acl(target.root))).etag = tag;
+  store("v2");
+  const proposed = await plan();
+  expect(() => finalizePlan(proposed, resolve(proposed, { "target-exists": "overwrite" }))).toThrow(
+    /ETag/,
+  );
+  expect(() => finalizePlan(proposed, resolve(proposed, { "protected-target": "merge" }))).toThrow(
+    /ETag/,
+  );
+});

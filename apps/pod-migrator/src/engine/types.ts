@@ -22,7 +22,12 @@ export type {
 } from "@jeswr/pod-access";
 /** `not-shared`: files that arrived before, and that only their new owner can open. */
 export type ReportKind = PolicyReportKind | "not-shared";
-export type ReportItem = Omit<PolicyReportItem, "kind"> & { kind: ReportKind };
+export type ReportItem = Omit<PolicyReportItem, "kind"> & {
+  kind: ReportKind;
+  /** The previous move wrote and verified this version. Replacement still needs a choice. */
+  unchangedCopy?: true;
+  dates?: { source?: string; target?: string };
+};
 export interface PodHttp {
   readonly root: string;
   get(url: string, init?: { accept?: string; signal?: AbortSignal }): Promise<Response>;

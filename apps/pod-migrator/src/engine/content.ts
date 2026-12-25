@@ -20,6 +20,15 @@ export interface MovedContent {
 export const versionOf = (response: Response) =>
   response.headers.get("etag") || response.headers.get("last-modified") || undefined;
 
+/** If-Match must compare one opaque strong tag. A wildcard or list could replace another version. */
+export function strongTag(value: string | null | undefined): value is string {
+  return typeof value === "string" && /^"[\x21\x23-\x7e\x80-\xff]*"$/.test(value);
+}
+export function modified(response: Response) {
+  const value = Date.parse(response.headers.get("last-modified") ?? "");
+  return Number.isFinite(value) ? new Date(value).toISOString() : undefined;
+}
+
 export class SourceChanged extends Error {}
 
 export async function movedContent(

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
@@ -221,4 +222,29 @@ it("names the copy when both files are kept or a folder gets a new one", async (
   for (const where of screen.getAllByText("Where (1)")) fireEvent.click(where);
   expect(await screen.findByText(/Name of the copy: public-from-old-pod\//)).toBeInTheDocument();
   expect(screen.getAllByText(/Name of the copy/)).toHaveLength(2);
+});
+
+it("distinguishes replacing an unchanged copy from filling an empty file and names the newer version", () => {
+  show([
+    {
+      ...reportItem("target-exists", `${sourceRoot}photo.jpg`, "Previous copy.", [
+        "overwrite",
+        "per-resource",
+        "skip",
+      ]),
+      unchangedCopy: true,
+      dates: { source: "2026-12-14T10:00:00.000Z", target: "2026-12-25T10:00:00.000Z" },
+    },
+  ]);
+  expect(screen.getByText(/hasn’t changed since your last move/)).toBeVisible();
+  expect(screen.getByText(/new pod’s version is newer/)).toBeVisible();
+  expect(screen.queryByText(/file in the new pod is empty/)).not.toBeInTheDocument();
+  expect(screen.getByRole("radio", { name: /Replace it/ })).toHaveAccessibleName(
+    /stay as they are/,
+  );
+  expect(screen.getByText(/replace 1 file/i)).toBeVisible();
+  expect([...document.querySelectorAll("time")].map((t) => t.dateTime)).toEqual([
+    "2026-12-14T10:00:00.000Z",
+    "2026-12-25T10:00:00.000Z",
+  ]);
 });

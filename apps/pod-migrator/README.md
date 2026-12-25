@@ -77,7 +77,7 @@ A new pod is not empty: solidcommunity.net starts one with `public/`, `inbox/`, 
 
 - a folder that is there keeps its own rules and each file gets its own. If more people can look into it, the plan says that they will see the names. A folder left private by a stopped move can finish sharing when the move record matches its lock and no unrelated child would be exposed.
 - a folder where others could change or add things, such as `inbox/`: the old one goes to a new `inbox-from-old-pod/` next to it. Nothing is asked.
-- a file with other content: keep both, the old one as `README-from-old-pod`.
+- a file with other content usually gets a new name like `README-from-old-pod`. The plan shows both dates when the services give them. If the last verified copy and its sharing are unchanged, it suggests replacing that copy. You choose before it writes. A change to either version after review stops the replacement.
 - the same file, as after a move that stopped: it is not copied again. With links updated, a copy that leads to `b-from-old-pod.ttl` where the old file leads to `b.ttl` counts as the same, so that running a move again copies nothing twice.
 - such a file that only the new owner can open, although the old one was shared: when this tab’s own record says that the last run stopped before sharing it, it gets the sharing a new copy would get. Otherwise the person may have made it private, so one question covers all of them and suggests keeping them private. Rules that differ from the ones this app writes are never replaced. Those files, folders that are there, and files whose rules have no ETag are listed as still private.
 - an empty file that a stopped run left: fill it. It gets its sharing too, if its rules are still the ones this app wrote.

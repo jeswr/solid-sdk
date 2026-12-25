@@ -1,12 +1,12 @@
 // AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6
-import { extractMediaType } from "@jeswr/fetch-rdf";
+import { extractMediaType, SUPPORTED_RDF_MEDIA_TYPES } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope, isWithinPodScope, normalizePodBase } from "@jeswr/guarded-fetch";
 import { ExportLimitError, inventoryPod } from "@jeswr/pod-export";
 import { Container, Group } from "@solid/object";
 import { DataFactory } from "n3";
 import { detectAccessSystem, isOwnLock, readAccess } from "./access.js";
-import { type MovedContent, movedContent, versionOf } from "./content.js";
+import { type MovedContent, modified, movedContent, strongTag, versionOf } from "./content.js";
 import { checkCapacity, InventoryLimitError, MAX_ITEMS } from "./inventory-limit.js";
 import {
   isLeftOut,
@@ -218,6 +218,7 @@ async function buildPlan(opts: {
   const unmovable: string[] = [];
   const unavailable = new Map<string, string>();
   const versions = new Map<string, string>();
+  const dates = new Map<string, string>();
   const dollar = target.implementation !== "ess";
   /** Inrupt keeps rules at `?ext=acr`, so there every listed name is the person's own. */
   const ownNames = source.implementation === "ess";
@@ -253,6 +254,8 @@ async function buildPlan(opts: {
       requireOk(head, url);
       const version = versionOf(head);
       if (version) versions.set(url, version);
+      const date = modified(head);
+      if (date) dates.set(url, date);
       // The transport has checked that the answer is from `url`, which the inventory doesn't know.
       return url === input ? head : new Response(null, { headers: head.headers });
     },
@@ -511,8 +514,10 @@ async function buildPlan(opts: {
     return free;
   };
   /** Names next to an item's place that nothing else in this plan wants, in order. */
-  function* namesBeside(resource: PlannedResource): Generator<string, never> {
-    const wanted = resource.targetUrl;
+  function* namesBeside(
+    resource: PlannedResource,
+    wanted = resource.targetUrl,
+  ): Generator<string, never> {
     const holder = parent(resource.sourceUrl, source.root) as string;
     const place = placeOf.get(holder)?.targetUrl as string;
     let used = reserved.get(holder);
@@ -526,7 +531,7 @@ async function buildPlan(opts: {
     }
     for (let attempt = 1; ; attempt++) {
       const url = nameBeside(wanted, attempt);
-      if (!used.has(bare(url)) && !present.has(otherForm(url))) {
+      if (url !== resource.targetUrl && !used.has(bare(url)) && !present.has(otherForm(url))) {
         used.add(bare(url));
         yield url;
       }
@@ -598,6 +603,25 @@ async function buildPlan(opts: {
     !(targetHeads.get(parent(destination, target.root) as string) as Response).ok
   )
     throw new TypeError("Target container parent must already exist");
+  // A receipt can identify a copy beside a clash. It cannot send requests to
+  // an arbitrary saved URL, or take a sibling's new place in this plan.
+  const besideCopies = new Map<string, string>();
+  const wantedNames = new Set(planned.map((r) => bare(r.targetUrl)));
+  for (const resource of planned) {
+    const row = opts.journal?.previous.get(resource.sourceUrl);
+    if (
+      resource.kind === "resource" &&
+      row &&
+      row.sourceUrl === resource.sourceUrl &&
+      nameBefore(row.targetUrl) === resource.targetUrl &&
+      present.has(row.targetUrl) &&
+      !wantedNames.has(bare(row.targetUrl))
+    ) {
+      besideCopies.set(resource.sourceUrl, resource.targetUrl);
+      resource.targetUrl = row.targetUrl;
+      wantedNames.add(bare(row.targetUrl));
+    }
+  }
   const content: MovedContent & { places: Map<string, string> } = {
     source,
     target,
@@ -609,6 +633,7 @@ async function buildPlan(opts: {
   };
   const planAt = new Map([...content.places].map(([from, to]) => [to, from]));
   const matches = new Map<string, { hash: string; contentType: string }>();
+  const unchangedCopies = new Set<string>();
   /** Whether the new pod's file is this very file, or an empty one an interrupted run left. */
   const compare = async (from: string, to: string): Promise<"same" | "empty" | "different"> => {
     const holds = async (there: Response, expected: Uint8Array, contentType: string) => {
@@ -624,12 +649,51 @@ async function buildPlan(opts: {
       }
     };
     try {
+      const head = targetHeads.get(to) as Response;
+      const previous = opts.journal?.previous.get(from);
+      const verified =
+        previous?.sourceUrl === from &&
+        previous.targetUrl === to &&
+        previous.stage === "verified" &&
+        strongTag(previous.etag) &&
+        head.headers.get("etag") === previous.etag &&
+        previous.hash &&
+        previous.contentType
+          ? { hash: previous.hash, contentType: previous.contentType }
+          : undefined;
+      if (
+        verified &&
+        strongTag(previous?.sourceVersion) &&
+        previous.sourceVersion === versions.get(from) &&
+        (!content.rewriteIris ||
+          !SUPPORTED_RDF_MEDIA_TYPES.some((t) => t === extractMediaType(verified.contentType)))
+      ) {
+        // The two strong validators bind the last verified digest to both
+        // representations. The final check still downloads and hashes the copy.
+        matches.set(from, verified);
+        return "same";
+      }
       // What a file says about itself is about the place it is in.
       const changes = new Map([[from, to]]);
       const places = { get: (url: string) => changes.get(url) ?? content.places.get(url) };
       const optsForFile = { ...content, places, version: versions.get(from) };
       const { bytes, contentType } = await movedContent(from, to, optsForFile);
-      const length = (targetHeads.get(to) as Response).headers.get("content-length");
+      if (verified) {
+        if (
+          extractMediaType(verified.contentType) === extractMediaType(contentType) &&
+          (await contentHash(bytes)) === verified.hash
+        ) {
+          matches.set(from, verified);
+          return "same";
+        }
+        unchangedCopies.add(from);
+        if (
+          !content.rewriteIris ||
+          !SUPPORTED_RDF_MEDIA_TYPES.some((t) => t === extractMediaType(contentType))
+        )
+          return "different";
+      }
+      const length = head.headers.get("content-length");
       if (length === "0" && bytes.length) return "empty";
       const there = await target.http.get(to, { accept: contentType, signal: opts.signal });
       if (await holds(content.rewriteIris ? there.clone() : there, bytes, contentType))
@@ -666,7 +730,7 @@ async function buildPlan(opts: {
     const found = await compare(resource.sourceUrl, resource.targetUrl);
     if (found === "empty") empty.add(resource.sourceUrl);
     if (found === "same") resource.already = true;
-    const beside = namesBeside(resource);
+    const beside = namesBeside(resource, besideCopies.get(resource.sourceUrl));
     while (!resource.already && !resource.besideUrl) {
       const url = beside.next().value;
       if (!(await visit(url)).ok) resource.besideUrl = url;
@@ -807,7 +871,10 @@ async function buildPlan(opts: {
       exists && !guarded && !targetUnreadable && admits(owned, targetEffective, proof);
     const targetDocument = targetDocs.get(resource.targetUrl);
     const previous = opts.journal?.previous.get(resource.sourceUrl);
-    const receipt = previous?.targetUrl === resource.targetUrl ? previous : undefined;
+    const receipt =
+      previous?.targetUrl === resource.targetUrl && previous.sourceUrl === resource.sourceUrl
+        ? previous
+        : undefined;
     const untouched =
       !receipt ||
       ((!receipt.acl || receipt.acl === targetAcl) &&
@@ -818,8 +885,8 @@ async function buildPlan(opts: {
     const locked =
       targetPrivate &&
       untouched &&
-      !!targetDocument?.etag &&
-      (resource.kind === "container" || targetHead.headers.has("etag")) &&
+      strongTag(targetDocument?.etag) &&
+      (resource.kind === "container" || strongTag(targetHead.headers.get("etag"))) &&
       (await isOwnLock(target, resource.targetUrl, targetDocument, targetSystem, dialect));
     const needsLock =
       targetPrivate &&
@@ -840,6 +907,11 @@ async function buildPlan(opts: {
       resource.kind === "container" &&
       resource.targetUrl !== target.root &&
       !resumeFolder;
+    const canReplace = noWider && strongTag(targetHead.headers.get("etag")) && !targetUnreadable;
+    const unchangedCopy = canReplace && untouched && unchangedCopies.has(resource.sourceUrl);
+    // Empty files deliberately put there after a completed move are edits too.
+    const fillEmpty =
+      canReplace && untouched && receipt?.stage !== "verified" && empty.has(resource.sourceUrl);
     if (resumeFolder)
       report.push(
         reportItem(
@@ -888,10 +960,14 @@ async function buildPlan(opts: {
               ? ["per-resource", "skip", "abort"]
               : // An empty file where the source has content is what an interrupted copy leaves.
                 // Suggest finishing it only where its permissions and ETag allow that.
-                noWider && targetHead.headers.get("etag") && empty.has(resource.sourceUrl)
+                unchangedCopy || fillEmpty
                 ? ["overwrite", "per-resource", "skip", "abort"]
                 : ["per-resource", "skip", "overwrite", "abort"],
         ),
+        ...(unchangedCopy ? { unchangedCopy: true as const } : {}),
+        ...(resource.kind === "resource"
+          ? { dates: { source: dates.get(resource.sourceUrl), target: modified(targetHead) } }
+          : {}),
         ...widerFolder,
       });
     if (targetUnreadable)
@@ -943,7 +1019,7 @@ async function buildPlan(opts: {
       resource.already &&
       untouched &&
       targetPrivate &&
-      targetHead.headers.has("etag") &&
+      strongTag(targetHead.headers.get("etag")) &&
       (locked || !targetDocument)
     ) {
       const first = translatePolicy(sourceEffective, targetSystem, context).report;
@@ -973,7 +1049,7 @@ async function buildPlan(opts: {
       targetPrivate,
       ...(sharing ? { sharing } : {}),
       needsLock,
-      leftover: (locked || needsLock) && empty.has(resource.sourceUrl),
+      leftover: (locked || needsLock) && fillEmpty,
       targetEtag: targetHead.headers.get("etag") ?? undefined,
       targetUnreadable,
     });
@@ -1232,9 +1308,9 @@ function* review(
     const finishes = replaces && lacksSharing && resourceState.leftover;
     const skip = kept || isOut || (resource.already === true && !shareOnly);
     if (!skip) {
-      if (protectedDecision === "merge" && !resourceState.targetDocument?.etag)
+      if (protectedDecision === "merge" && !strongTag(resourceState.targetDocument?.etag))
         throw new TypeError("Root merge requires an access-document ETag");
-      if (existingDecision === "overwrite" && !resourceState.targetEtag)
+      if (existingDecision === "overwrite" && !strongTag(resourceState.targetEtag))
         throw new TypeError("Overwrite requires a content ETag");
     }
     selected.push({

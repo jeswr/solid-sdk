@@ -156,6 +156,10 @@ Safe reads and conditional PUTs have at most three attempts, with jitter and `Re
 A lost write reply triggers a fresh GET. Only an unchanged precondition and rechecked
 permissions allow a repeat. An already delivered write is acknowledged from the read-back.
 Network loss, sign-in loss, rate limits and exhausted space return a pause for a fresh plan.
+The verified receipt pins the version from the GET, including after a CSS PUT without an
+ETag. Only a verified unchanged copy with suitable controls can be suggested for an update.
+Strong validators can avoid comparison downloads. Weak source tags still need a fresh read,
+and the final check always reads and hashes matched files.
 If a translation decision loses effective permissions the new copy is owner-only. This is
 checked against inherited permissions too. The executor rechecks the children of a shared
 folder and verifies the bytes of files awaiting a grant, including on a resumed move.

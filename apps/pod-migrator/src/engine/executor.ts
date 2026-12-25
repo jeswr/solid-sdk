@@ -4,7 +4,7 @@ import { extractMediaType } from "@jeswr/fetch-rdf";
 import { Group } from "@solid/object";
 import { DataFactory } from "n3";
 import { isOwnLock, readAccess, writeAccess } from "./access.js";
-import { movedContent, SourceChanged, versionOf } from "./content.js";
+import { movedContent, SourceChanged, strongTag, versionOf } from "./content.js";
 import { RUN_RECORD, reasons, refusedFile } from "./places.js";
 import {
   checkRoomAfterMove,
@@ -170,6 +170,7 @@ export async function executeMigration(
     )
       throw new TypeError("Content type verification failed");
     await readResourceBytes(response, url, { expectedHash: copy.hash });
+    return response.headers.get("etag") ?? undefined;
   }
   const written = new Map<string, EffectivePolicy>();
   const oldLinks: string[] = [];
@@ -193,7 +194,7 @@ export async function executeMigration(
   async function takeBack(): Promise<void> {
     const item = created;
     created = undefined;
-    if (item === undefined || !createdTag) return;
+    if (item === undefined || !strongTag(createdTag)) return;
     try {
       const head = await state.target.http.head(item);
       if (
@@ -316,8 +317,8 @@ export async function executeMigration(
       )
         throw new TypeError("Target access document changed after write");
       etag = document.etag ?? undefined;
-      if (!etag) throw new TypeError("Safe access writes require an ETag");
     }
+    if (document && !strongTag(etag)) throw new TypeError("Safe access writes require an ETag");
     const response = await writeAccess(
       state.target,
       url,
@@ -363,7 +364,7 @@ export async function executeMigration(
       !(await isOwnLock(state.target, url, actual, state.targetSystem, state.dialect))
     )
       throw new TypeError("Target access document changed after write");
-    if (!actual.etag) throw new TypeError("Safe access writes require an ETag");
+    if (!strongTag(actual.etag)) throw new TypeError("Safe access writes require an ETag");
     aclEtags.set(url, actual.etag);
     if (entry.opens && url.endsWith("/")) waiting.add(url);
     await record(entry, "locked");
@@ -627,7 +628,7 @@ export async function executeMigration(
         createdTag = etag;
       }
       if (!entry.state.exists || entry.state.needsLock) await lock(entry, etag);
-      if (!etag) throw new TypeError("Safe content writes require an ETag");
+      if (!strongTag(etag)) throw new TypeError("Safe content writes require an ETag");
       checkCancel();
       await record(entry, "copying", { hash, contentType, etag });
       const checkFill = async () => {
@@ -915,9 +916,10 @@ export async function executeMigration(
           !policiesEqual(scopePolicy(expected, "members"), scopePolicy(actual.policy, "members"))
         )
           throw new TypeError("Access verification failed");
+        if (actual.etag) aclEtags.set(current, actual.etag);
       }
-      await verifyContent(current);
-      if (!entry.skipped && !waiting.has(current)) await record(entry, "verified");
+      const etag = await verifyContent(current);
+      if (!entry.skipped && !waiting.has(current)) await record(entry, "verified", { etag });
       progress("verify", index + 1, checked.length, current);
     }
     if (stillPrivate.size) {

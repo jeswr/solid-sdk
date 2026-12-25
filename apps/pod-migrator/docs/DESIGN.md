@@ -467,6 +467,16 @@ controls the target pod.
 | A file or folder of the person's own whose name ends in `.acl`, `.acr` or `.meta` (ESS source) | copied as `name.meta.txt`, a folder as `name.acl-from-old-pod/` | same on CSS; its own name on ESS | info item |
 | Source `.meta` / description resources | not copied | not copied | info item |
 
+After a source edit, an unchanged copy from the last verified move can be updated at its
+existing name, including a name beside an earlier clash. This recommendation needs the
+same strong target version, unchanged sharing evidence and the permission proof. It still
+requires a choice. An edited target, including a file the person emptied, keeps the
+suggestion to keep both. The plan shows each available Last-Modified date. Replacements
+and access edits require a single strong ETag. A weak tag, wildcard or list cannot
+authorize a write. Unchanged strong versions can save both comparison downloads when
+the copy is independent of link placement. A weak source version needs a fresh read.
+All matches still undergo a full final hash check.
+
 Target addresses are never the old path pasted after a new root. `targetUrlFor` (`target-url.ts`)
 gives every path segment the one spelling Community Solid Server accepts
 (`encodeURIComponent(decodeURIComponent(segment))`); it answers 401 for any other, such as a
