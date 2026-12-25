@@ -55,6 +55,21 @@ describe("Chip", () => {
     expect(await screen.findByText("Private or unavailable")).toBeTruthy();
     expect(anchor.querySelector("svg.lucide-lock")).toBeTruthy();
   });
+  it("says that an item is gone, and offers to take its link out", async () => {
+    const remove = vi.fn();
+    const resolve = async () => ({ ...file, readable: false, gone: true, icon: "lock" as const });
+    const view = render(
+      <Chip resolveOnMount reference={file} resolve={resolve} onRemove={remove} />,
+    );
+    const anchor = screen.getByRole("link", { name: file.label });
+    await waitFor(() => expect(anchor.dataset.unreadable).toBe("true"));
+    fireEvent.focus(anchor);
+    expect(await screen.findByText("Deleted, or not shared with you")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Remove link" }));
+    expect(remove).toHaveBeenCalledOnce();
+    view.rerender(<Chip resolveOnMount reference={file} resolve={resolve} />);
+    expect(screen.queryByRole("button", { name: "Remove link" })).toBeNull();
+  });
   it("fences stale resolutions and refuses unsafe links", async () => {
     let finish!: (value: ResolvedChip) => void;
     const resolve = () =>

@@ -994,9 +994,61 @@
   font-weight: 600;
   font-size: 16px;
 }
+.docs-link-items {
+  display: grid;
+  max-height: 200px;
+  overflow-y: auto;
+}
+.docs-link-items > button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 40px;
+  padding: 4px 8px;
+  border-radius: var(--radius-md);
+  font-size: 14px;
+  text-align: start;
+}
+.docs-link-items > button > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.docs-link-items > button:hover,
+.docs-link-items > button[aria-selected="true"] {
+  background: var(--surface-2);
+}
+.docs-link-items small {
+  color: var(--foreground-muted);
+}
 .docs-form-note {
   color: var(--foreground-muted);
   font-size: 13px;
+}
+.docs-picture-question {
+  width: 300px;
+}
+.docs-picture-question-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.docs-picture-question-head > img {
+  width: 56px;
+  height: 56px;
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  object-fit: contain;
+}
+.docs-picture-question-head .docs-form-note {
+  display: block;
+}
+.docs-picture-question-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 .docs-checkbox {
   display: inline-flex;

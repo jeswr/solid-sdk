@@ -42,8 +42,9 @@ describe("chip candidates", () => {
       ],
     }));
     expect(await chipCandidates(" bob ", { search, contacts: [person], limit: 2 })).toEqual([
-      { iri: "https://pod.example/b", kind: "doc", label: "Bob document" },
+      // Someone with the name, before the files named after them.
       person,
+      { iri: "https://pod.example/b", kind: "doc", label: "Bob document" },
     ]);
     expect(search).toHaveBeenCalledWith({ text: "bob", limit: 50 }, { signal: undefined });
     expect(await chipCandidates("", { search, contacts: [] })).toHaveLength(4);
@@ -58,6 +59,18 @@ describe("chip candidates", () => {
       (await chipCandidates("", { search, contacts: refs, limit: 60 })).map((ref) => ref.iri),
     ).toEqual(refs.map((ref) => ref.iri).sort());
     expect(await chipCandidates("bob.example", { search, contacts: refs })).toEqual([refs[0]]);
+  });
+  it("offers a person once, before any number of files with their name", async () => {
+    const results = Array.from({ length: 14 }, (_, index) => ({
+      url: `https://pod.example/replies/${index}.ttl`,
+      title: "Bob Meadow",
+      parent: "",
+      type: "file",
+    }));
+    const search = vi.fn(async () => ({ source: "local" as const, results }));
+    const found = await chipCandidates("bob", { search, contacts: [person, person] });
+    expect(found[0]).toEqual(person);
+    expect(found.filter(({ kind }) => kind === "person")).toHaveLength(1);
   });
   it.each([0, -1, 1.5, 1001])("refuses invalid limit %s", async (limit) => {
     await expect(chipCandidates("", { search: vi.fn(), contacts: [], limit })).rejects.toThrow(
@@ -262,6 +275,10 @@ describe("live resolution", () => {
     await expect(resolveChip("javascript:bad", { fetch })).rejects.toThrow();
   });
   it("preserves each stored label on unreadable resources, and handles readable binary files", async () => {
+    const deleted = await resolveChip(file.iri, {
+      fetch: vi.fn(async () => new Response("", { status: 404 })),
+    });
+    expect(deleted).toMatchObject({ readable: false, gone: true, icon: "lock" });
     const fetch = vi.fn(async () => new Response("Denied", { status: 403 }));
     expect(await resolveChip(file.iri, { fetch, label: "Secret", kind: "file" })).toMatchObject({
       label: "Secret",

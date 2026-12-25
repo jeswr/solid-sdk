@@ -42,9 +42,13 @@ export async function chipCandidates(
     if (needle && !`${ref.label} ${ref.iri}`.toLowerCase().includes(needle)) continue;
     unique.set(ref.iri, ref);
   }
+  /** Someone with that name, before the files that are named after them. */
+  const named = ({ kind, label }: ChipRef) =>
+    !!needle && kind === "person" && label.toLowerCase().includes(needle);
   return [...unique.values()]
     .sort(
       (a, b) =>
+        Number(named(b)) - Number(named(a)) ||
         Number(!a.label.toLowerCase().startsWith(needle)) -
           Number(!b.label.toLowerCase().startsWith(needle)) ||
         a.label.localeCompare(b.label) ||

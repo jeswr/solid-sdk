@@ -130,24 +130,62 @@ test("fills in a table without the mouse, with one more row from Tab", async ({ 
   await expect(table.getByRole("row")).toHaveCount(before + 1);
 });
 
-test("puts a pasted picture in with one key and describes it later", async ({ page }) => {
+test("puts a pasted picture in at once, then goes on writing and describes it later", async ({
+  page,
+}, info) => {
   const body = await start(page);
   await page.keyboard.type("The quay:");
+  await saved(page);
   await paste(page, "quay.png");
-  const question = page.getByRole("dialog", { name: "Image alt text", exact: true });
-  await expect(
-    question.getByLabel("Describe this image for people who can't see it"),
-  ).toBeFocused();
-  await page.keyboard.press("Enter");
   const picture = body.getByRole("img", { name: "Image without a description" });
   await expect(picture).toBeVisible();
+  const question = page.getByRole("dialog", { name: "Describe the picture", exact: true });
+  await expect(question).toBeVisible();
+  await expect(body).toBeFocused();
+  await page.screenshot({ path: `e2e/screenshots/docs-picture-${info.project.name}.png` });
+  await page.keyboard.type("It was busy.");
   await expect(question).toBeHidden();
+  await expect(body.getByText("It was busy.")).toBeVisible();
   await picture.click();
   await page.getByRole("button", { name: "Alt text", exact: true }).click();
-  await question.getByLabel("Describe this image for people who can't see it").fill("The quay");
+  const details = page.getByRole("dialog", { name: "Image alt text", exact: true });
+  await details.getByLabel("Describe this image for people who can't see it").fill("The quay");
   await page.keyboard.press("Enter");
   await expect(body.getByRole("img", { name: "The quay" })).toBeVisible();
   await saved(page);
+});
+
+test("describes a new picture beside it, and one undo takes a picture away", async ({ page }) => {
+  const body = await start(page);
+  await page.keyboard.type("Map");
+  await saved(page);
+  await page.getByLabel("Upload image", { exact: true }).setInputFiles({
+    name: "map.svg",
+    mimeType: "image/svg+xml",
+    buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="200" height="90"/>'),
+  });
+  const question = page.getByRole("dialog", { name: "Describe the picture", exact: true });
+  await question.getByLabel(/Describe this picture/).fill("Map of the harbour");
+  await question.getByRole("button", { name: "Save description", exact: true }).click();
+  await expect(body.getByRole("img", { name: "Map of the harbour" })).toBeVisible();
+  await expect(body).toBeFocused();
+  await paste(page, "second.png");
+  await expect(body.locator(".docs-image")).toHaveCount(2);
+  await page.keyboard.press("Control+z");
+  await expect(body.locator(".docs-image")).toHaveCount(1);
+  await expect(question).toBeHidden();
+  await expect(body).toContainText("Map");
+});
+
+test("shows a pasted picture again after the page is loaded again", async ({ page }) => {
+  const body = await start(page);
+  await page.keyboard.type("Storm");
+  await saved(page);
+  await paste(page, "storm.png");
+  await expect(body.locator('.docs-image img[data-docs-image-state="loaded"]')).toBeVisible();
+  await saved(page);
+  await page.reload();
+  await expect(body.locator('.docs-image img[data-docs-image-state="loaded"]')).toBeVisible();
 });
 
 // With the on-screen keyboard up, half of a phone's screen is left for the page.

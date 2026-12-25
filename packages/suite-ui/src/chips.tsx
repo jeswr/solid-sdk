@@ -32,6 +32,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+import { Button } from "./components/ui/button.js";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "./components/ui/hover-card.js";
 import { Input } from "./components/ui/input.js";
 import { Textarea } from "./components/ui/textarea.js";
@@ -67,6 +68,7 @@ export function Chip({
   resolveOnMount = false,
   selected = false,
   onSelect,
+  onRemove,
 }: {
   reference: ChipRef;
   resolve?: ((ref: ChipRef) => Promise<ResolvedChip>) | undefined;
@@ -80,6 +82,8 @@ export function Chip({
    * the text is only read, and a click opens the item. Also gives focus back from the card.
    */
   onSelect?: (() => boolean) | undefined;
+  /** Takes the link out of the text. Offered once the item is known to be gone. */
+  onRemove?: (() => void) | undefined;
 }) {
   const [live, setLive] = useState<ResolvedChip>();
   const [open, setOpen] = useState(false);
@@ -190,7 +194,9 @@ export function Chip({
         <strong>{label}</strong>
         <p>
           {live?.readable === false
-            ? "Private or unavailable"
+            ? live.gone
+              ? "Deleted, or not shared with you"
+              : "Private or unavailable"
             : kindNames[live?.kind ?? reference.kind]}
         </p>
         {live?.owner && <p>Owner: {live.owner}</p>}
@@ -206,6 +212,11 @@ export function Chip({
         >
           Open {label}
         </a>
+        {live?.gone && onRemove && (
+          <Button size="sm" variant="outline" onClick={onRemove}>
+            Remove link
+          </Button>
+        )}
       </HoverCardContent>
     </HoverCard>
   );

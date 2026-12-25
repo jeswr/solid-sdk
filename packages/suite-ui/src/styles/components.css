@@ -1742,6 +1742,9 @@ a.suite-chip {
 .suite-chip-card p {
   margin-block: var(--space-2);
 }
+.suite-chip-card button {
+  margin-inline-start: 8px;
+}
 .suite-chip-card a {
   color: var(--primary);
   text-decoration: underline;

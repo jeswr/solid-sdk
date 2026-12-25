@@ -14,8 +14,13 @@ import {
 } from "../lib/editor/image-figure";
 import { readPodImage } from "../lib/editor/image-upload";
 import type { ImageConsent } from "./document-fetch";
+import { displayImageBlob } from "./image-blob";
 import { imageHandle } from "./image-handle";
 import { imageLinkFromHtml, normaliseImageLink } from "./image-link";
+import { pictureUpload, watchPictureUpload } from "./picture-uploads";
+
+/** When a picture is asked for again. A co-author can see it before all of it has been saved. */
+const READ_AGAIN = [2_000, 8_000, 30_000];
 
 /** Names the host before anything is requested from it. */
 function imagePrompt(src: string, alt: string, images: ImageConsent): HTMLElement {
@@ -38,6 +43,21 @@ function imagePrompt(src: string, alt: string, images: ImageConsent): HTMLElemen
     button("Load all images in this document", () => images.allowAll()),
   );
   return prompt;
+}
+/** Says that a picture put in here is on this device only, with a way to save it. */
+function unsavedNote(retry: () => void): HTMLElement {
+  const note = document.createElement("span");
+  note.className = "docs-image-prompt";
+  note.contentEditable = "false";
+  note.setAttribute("role", "alert");
+  const text = document.createElement("span");
+  text.textContent = "We couldn't save this picture. Keep this page open until it is saved.";
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = "Try again";
+  button.addEventListener("click", retry);
+  note.append(text, button);
+  return note;
 }
 /** The stored src stays a pod URL; authenticated bytes are displayed only in the node view. */
 export function privateImage(
@@ -98,6 +118,7 @@ export function privateImage(
         caption.className = "docs-image-caption";
         let anchor: HTMLAnchorElement | undefined;
         let prompt: HTMLElement | undefined;
+        let unsaved: HTMLElement | undefined;
         let current = node;
         let selected = false;
         /** A picture waiting for consent is hidden, so it has no size to change. */
@@ -144,6 +165,7 @@ export function privateImage(
           dom.hidden = waiting;
           const parts: Node[] = [anchor ?? dom];
           if (waiting && prompt) parts.push(prompt);
+          if (unsaved) parts.push(unsaved);
           if (text) parts.push(caption);
           if (
             wrapper.childNodes.length !== parts.length ||
@@ -161,12 +183,16 @@ export function privateImage(
         dom.className = "docs-private-image";
         present();
         const src = acceptSource(String(node.attrs.src));
+        let failures = 0;
+        let again: ReturnType<typeof setTimeout> | undefined;
         const load = () => {
+          clearTimeout(again);
           if (!alive || !src) return;
           dom.dataset.docsImageState = "loading";
           present();
           offerResize();
-          void readPodImage(src, fetchImpl, abort.signal)
+          const upload = pictureUpload(src);
+          void (upload ? displayImageBlob(upload.file) : readPodImage(src, fetchImpl, abort.signal))
             .then((blob) => {
               if (alive) {
                 objectUrl = rasterBlobUrl(blob);
@@ -179,6 +205,8 @@ export function privateImage(
               if (!alive) return;
               dom.dataset.docsImageState = "error";
               present();
+              const wait = READ_AGAIN[failures++];
+              if (wait) again = setTimeout(load, wait);
             });
         };
         // Every failed request shares this recovery path. Pending and loaded
@@ -198,7 +226,14 @@ export function privateImage(
         };
         window.addEventListener("online", reconnect);
         let unsubscribe: (() => void) | undefined;
-        if (src && images && !images.allowed(src)) {
+        const showUpload = () => {
+          const upload = src ? pictureUpload(src) : undefined;
+          unsaved = upload?.failed ? unsavedNote(upload.send) : undefined;
+          present();
+        };
+        const unwatch = src ? watchPictureUpload(src, showUpload) : undefined;
+        showUpload();
+        if (src && images && !pictureUpload(src) && !images.allowed(src)) {
           prompt = imagePrompt(src, String(node.attrs.alt ?? ""), images);
           dom.dataset.docsImageState = "waiting";
           present();
@@ -233,9 +268,13 @@ export function privateImage(
           },
           // The handle and the prompt's buttons are controls, so the editor ignores their events.
           stopEvent: ({ target }) =>
-            handle.element.contains(target as Node) || !!prompt?.contains(target as Node),
+            handle.element.contains(target as Node) ||
+            !!prompt?.contains(target as Node) ||
+            !!unsaved?.contains(target as Node),
           destroy() {
             alive = false;
+            clearTimeout(again);
+            unwatch?.();
             handle.hide();
             window.removeEventListener("online", reconnect);
             unsubscribe?.();

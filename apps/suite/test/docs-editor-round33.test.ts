@@ -251,19 +251,8 @@ it.each(
       },
     });
     await act(async () => view.body.dispatchEvent(event));
-    const dialog = document.querySelector('[aria-label="Image alt text"]');
-    expect(dialog?.textContent).toContain("Insert image");
-    expect(dialog?.querySelector<HTMLInputElement>('input:not([type="checkbox"])')?.value).toBe(
-      "Chart",
-    );
-    await act(async () =>
-      dialog
-        ?.querySelector("form")
-        ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
-    );
-    await vi.waitFor(() =>
-      expect(document.querySelector('[aria-label="Image alt text"]')).toBeNull(),
-    );
+    // The picture has a description of its own, so nothing is asked.
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(view.body.textContent).toBe("BeforeAfter");
     expect(view.body.querySelector("strong")?.textContent).toBe("Before");
     expect(view.body.querySelector("a")?.getAttribute("href")).toBe("https://example.org/guide");
@@ -367,8 +356,8 @@ it.each([
 it.each([
   "paste",
   "drop",
-])("round50 %s still offers image insertion for image-only transfers", async (path) => {
-  const view = await mountEditor();
+])("round50 %s puts an image-only transfer in at once and asks about it afterwards", async (path) => {
+  const view = await mountEditor(undefined, "https://pod.test/docs/plan.ttl");
   try {
     Object.defineProperty(document, "elementFromPoint", {
       configurable: true,
@@ -387,10 +376,8 @@ it.each([
     });
     await act(async () => view.body.dispatchEvent(event));
     expect(event.defaultPrevented).toBe(true);
-    expect(document.querySelector('[aria-label="Image alt text"]')?.textContent).toContain(
-      "Insert image",
-    );
-    expect(view.body.textContent).toBe("");
+    expect(view.body.querySelectorAll(".docs-image")).toHaveLength(1);
+    expect(document.querySelector('[aria-label="Describe the picture"]')).not.toBeNull();
   } finally {
     await view.close();
   }
@@ -763,7 +750,7 @@ it.each([
   ["More formatting", "Insert image"],
   ["Tools", "Word count"],
 ])("round36 %s: %s opens its control after the menu closes", async (from, label) => {
-  const view = await mountEditor();
+  const view = await mountEditor(undefined, "https://pod.test/docs/plan.ttl");
   try {
     await menuItem(
       view.host.querySelector<HTMLElement>(`[aria-label="${from}"]`) ?? menu(view, from),
@@ -778,6 +765,9 @@ it.each([
         });
         input.dispatchEvent(new Event("change", { bubbles: true }));
       });
+      expect(view.body.querySelectorAll(".docs-image")).toHaveLength(1);
+      expect(document.querySelector('[aria-label="Describe the picture"]')).not.toBeNull();
+      return;
     }
     await vi.waitFor(() =>
       expect(document.activeElement?.closest('[role="dialog"]')).not.toBeNull(),
