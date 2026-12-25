@@ -196,6 +196,14 @@ describe("what a file can't do", () => {
         problem: "Only the first 2 recipes can be read at once. 1 more was left out.",
       },
     ]);
+    const fewer = await read(
+      paprikaCollection(recipes),
+      "a.paprikarecipes",
+      limited({ recipes: 1 }),
+    );
+    expect(fewer.unread[0]?.problem).toBe(
+      "Only the first 1 recipes can be read at once. 2 more were left out.",
+    );
     const exact = await read(
       paprikaCollection(recipes),
       "a.paprikarecipes",

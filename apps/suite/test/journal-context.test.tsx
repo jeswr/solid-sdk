@@ -9,6 +9,7 @@ import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ensureSample } from "../src/apps/journal/demo/sample";
 import { openJournalData } from "../src/apps/journal/lib/data/store";
+import { createJournalDrafts } from "../src/apps/journal/lib/drafts";
 import { JournalProvider, useDrafts, useJournal } from "../src/apps/journal/state/journal-context";
 import { RELOAD_GAP_MS } from "../src/lib/pod-reloads";
 import type { PodSession } from "../src/lib/session/pod-session";
@@ -419,6 +420,45 @@ it("keeps drafts for the open account and refuses them once it is signed out", a
     expect(host.textContent).toBe("Words 1");
   } finally {
     Reflect.deleteProperty(session, "active");
+    localStorage.clear();
+  }
+});
+
+it("offers drafts of another storage only while nobody uses it here", async () => {
+  localStorage.clear();
+  const draft = {
+    id: "one",
+    updated: 0,
+    created: "2026-12-23T18:00:00.000Z",
+    title: "",
+    text: "Words",
+    tags: [],
+    location: "",
+    weather: "",
+    images: [],
+  };
+  const earlier = "https://earlier.example/";
+  createJournalDrafts(() => localStorage, { ...session, storageUrl: earlier }).put(draft);
+  const account = { id: "one", webId: session.webId, name: "Alice", kind: "demo" };
+  const here = { ...account, storageUrl: session.storageUrl };
+  const signedIn = (...accounts: object[]) =>
+    localStorage.setItem("suite.accounts.v1", JSON.stringify({ accounts, activeId: "one" }));
+  function StrandedProbe() {
+    return <p>{useJournal().drafts.getStranded().length} left behind</p>;
+  }
+  try {
+    // Also in a browser that doesn't list its accounts.
+    for (const list of [() => {}, () => signedIn(here)]) {
+      list();
+      await render(<StrandedProbe />);
+      expect(host.textContent).toBe("1 left behind");
+      await act(async () => root.unmount());
+      root = createRoot(host);
+    }
+    signedIn(here, { ...account, id: "two", storageUrl: earlier });
+    await render(<StrandedProbe />);
+    expect(host.textContent).toBe("0 left behind");
+  } finally {
     localStorage.clear();
   }
 });

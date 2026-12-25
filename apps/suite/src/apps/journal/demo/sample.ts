@@ -159,7 +159,9 @@ const PICTURES: Record<string, readonly SampleSlug[]> = {
 };
 /** Puts a photo in the journal. The pod keeps only a marker for it, so the demo stays small. */
 function attachSample(store: JournalStore, slug: SampleSlug) {
-  const size = SAMPLE_PHOTOS.find((photo) => photo.slug === slug)?.size ?? 0;
+  const { size } = SAMPLE_PHOTOS.find(
+    (photo) => photo.slug === slug,
+  ) as (typeof SAMPLE_PHOTOS)[number];
   const marker = assetMarker({ path: `/samples/photos/${slug}.jpg`, size });
   return store.attach(new Blob([marker], { type: "image/jpeg" }));
 }
@@ -213,7 +215,7 @@ export function ensureSample(
     if ((await store.list()).length) return;
     for (const entry of sampleEntries(now)) {
       const images: string[] = [];
-      for (const slug of PICTURES[entry.title ?? ""] ?? [])
+      for (const slug of PICTURES[entry.title as string] ?? [])
         images.push(await attachSample(store, slug));
       await store.save({ ...entry, images });
     }
