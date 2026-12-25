@@ -107,6 +107,28 @@ from, is left out on purpose: the address of a private conversation says who has
 it is called. Other apps show an ordinary message by its sender. The files it names are copied into
 the target room first (`lib/text/forward.ts`), because its readers can't open the first room's.
 
+## Polls
+
+A poll is an ordinary message whose text carries the question and the answers, so previews, search,
+copies, quotes, forwarding and any other chat app show that text. Beside it the message is an
+`as:Question` with its question as `as:name`, and its answers under `as:oneOf` (choose one) or
+`as:anyOf` (choose several). Each answer is `<message>-answer-<n>`, with its words as `as:name` and
+no type; `<n>` gives the order. A poll has 2 to 10 different answers. One that breaks these rules
+shows as its text.
+
+A vote is an `as:Like` whose `as:object`s are all the answers a person chose. It has no
+`as:content`, so it is never taken for a reaction. It is appended where a reaction would be: in the
+voter's own member folder, on the day of the poll. A new vote replaces the older one of the same
+person, and an `as:Undo` of the newest takes it back. A vote counts only from the voter's own
+folder and day, by one person, with answers of one poll, and one answer where only one may be
+chosen. Anything else is passed over.
+
+Whoever asked can close the poll (`as:closed`). `appendVote` then refuses, and `countVotes` passes
+over votes with a later time. That time is the voter's own, so a vote saved from a device whose
+clock is behind can still count. A poll can't be edited, because people voted on what it says.
+Deleting it removes the question and the answers; the votes stay with the voters and count nowhere.
+A forwarded poll is its text alone.
+
 ## Starred messages
 
 `settings/chat-starred/messages.ttl` in the owner's pod: a `schema:BookmarkAction` for each star,
