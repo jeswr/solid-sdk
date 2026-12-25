@@ -265,3 +265,35 @@ test("search with no matches is distinct from first use", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Clear filters", exact: true })).toBeVisible();
   await accessible(page);
 });
+test("a failed edit of the last search result keeps the payee and note for retry", async ({
+  page,
+}) => {
+  await seed(page);
+  await page.goto("/money/transactions?q=Northbank&period=2026-09");
+  const row = page.getByRole("button", { name: /^Northbank Studio · Salary/ });
+  await expect(row).toHaveCount(1);
+  await row.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "Edit transaction" });
+  const payee = dialog.getByRole("combobox", { name: "Received from" });
+  const note = dialog.getByLabel("Note (optional)");
+  await payee.fill("Workshop");
+  await note.fill("Quarterly pay");
+  const month = await breakDocument(page, "transactions/2026-09.ttl");
+  const notice = page.locator(".mon-read-notice");
+  await expect(notice).toContainText("1 item couldn't be read");
+  const save = dialog.getByRole("button", { name: "Save changes" });
+  await save.press("Enter");
+  await expect(dialog.getByRole("alert")).toContainText("Your changes are still here");
+  await expect(payee).toHaveValue("Workshop");
+  await expect(note).toHaveValue("Quarterly pay");
+  await accessible(page);
+  await repair(page, month);
+  await expect(notice).toHaveCount(0);
+  await save.press("Enter");
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("heading", { name: "No results for 'Northbank'" })).toBeVisible();
+  await page.waitForFunction(() => !history.state?.suiteLayer);
+  await page.goto("/money/transactions?q=Workshop&period=2026-09");
+  await page.getByRole("button", { name: /^Workshop/ }).press("Enter");
+  await expect(note).toHaveValue("Quarterly pay");
+});

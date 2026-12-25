@@ -317,7 +317,11 @@ export function TransactionDialog({
           : undefined,
       );
     }
-    if (!saved || request !== generation.current) return;
+    if (request !== generation.current) return;
+    if (!saved)
+      return setError("root", {
+        message: "Couldn't confirm the save. Your changes are still here.",
+      });
     if (transaction) {
       // It may be gone from the list it was opened in.
       if (own.id !== transaction.account && chosen) toast.success(`Moved to ${chosen.label}`);

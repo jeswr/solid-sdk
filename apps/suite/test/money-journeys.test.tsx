@@ -2358,3 +2358,46 @@ it("pauses a budget move if the budget folder disappears during editing", async 
   await screen.findByText("Moved £3.91 from Ready to assign to Fun");
   await settled();
 });
+it("keeps an edit when it would remove the last search result but the write fails", async () => {
+  navigation.query = "q=Kiosk";
+  const f = await open(() => <TransactionsScreen />, { paid: [["Kiosk", "-7"]] });
+  fireEvent.click(screen.getByText("Kiosk", { selector: ".mon-tx-title" }));
+  const dialog = screen.getByRole("dialog", { name: "Edit transaction" });
+  const payee = within(dialog).getByRole<HTMLInputElement>("combobox", { name: "Paid to" });
+  const note = within(dialog).getByLabelText<HTMLInputElement>("Note (optional)");
+  fireEvent.change(payee, { target: { value: "Station" } });
+  fireEvent.change(note, { target: { value: "Weekly pass" } });
+  const { fetch } = f.session;
+  let attempted = false;
+  const deny: typeof fetch = (input, init) => {
+    if (String(input).endsWith("transactions/2026-12.ttl") && init?.method === "PUT") {
+      attempted = true;
+      return Promise.resolve(new Response(null, { status: 403 }));
+    }
+    return fetch(input, init);
+  };
+  Object.assign(f.session, { fetch: deny });
+  const pod = held(f.session);
+  pod.hold();
+  press("Save changes", dialog);
+  try {
+    await waitFor(() => expect(pod.held()).toBeGreaterThan(0));
+    expect(state.saving).toBe(true);
+    expect(dialog.isConnected).toBe(true);
+  } finally {
+    pod.release();
+  }
+  await waitFor(() => expect(attempted).toBe(true));
+  await settled();
+  expect(state.transactions[0]?.description).toBe("Kiosk");
+  expect(dialog.isConnected).toBe(true);
+  expect(payee.value).toBe("Station");
+  expect(note.value).toBe("Weekly pass");
+  expect(within(dialog).getByRole("alert").textContent).toContain("Your changes are still here");
+  Object.assign(f.session, { fetch });
+  press("Save changes", dialog);
+  await waitFor(() => expect(dialog.isConnected).toBe(false));
+  await settled();
+  expect(state.transactions[0]?.description).toBe("Station\nWeekly pass");
+  expect(screen.getByText("No results for 'Kiosk'")).toBeTruthy();
+});

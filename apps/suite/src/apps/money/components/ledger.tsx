@@ -904,24 +904,23 @@ function LedgerView({
           )}
         </div>
       )}
-      {rows.length ? (
-        <>
-          <TransactionList
-            rows={shown}
-            showAccount={!account && owner === "all"}
-            category={category}
-            selected={choosing ? selection.selectedKeys : undefined}
-            onToggle={selection.toggle}
-          />
-          {rows.length > limit && (
-            <div className="mon-more">
-              <Button variant="outline" onClick={() => setLimit(limit + PAGE)}>
-                Show {Math.min(PAGE, rows.length - limit)} more
-              </Button>
-            </div>
-          )}
-        </>
-      ) : (
+      {/* Editing the last match can empty the list before the write finishes. Keep its
+          dialog mounted so a rejected write leaves the draft open for another try. */}
+      <TransactionList
+        rows={shown}
+        showAccount={!account && owner === "all"}
+        category={category}
+        selected={choosing ? selection.selectedKeys : undefined}
+        onToggle={selection.toggle}
+      />
+      {rows.length > limit && (
+        <div className="mon-more">
+          <Button variant="outline" onClick={() => setLimit(limit + PAGE)}>
+            Show {Math.min(PAGE, rows.length - limit)} more
+          </Button>
+        </div>
+      )}
+      {!rows.length && (
         <EmptyState
           variant={query ? "no-results" : "filtered-empty"}
           title={query ? undefined : "No transactions match this view"}
