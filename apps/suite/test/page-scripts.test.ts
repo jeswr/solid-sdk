@@ -1,9 +1,28 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
 const src = join(import.meta.dirname, "../src");
+const pushModules = vi.hoisted(() => new Set<string>());
+vi.mock("../src/shell/push/topics", () => {
+  pushModules.add("chat rooms");
+  return { discoverPushTopics: vi.fn() };
+});
+vi.mock("../src/shell/push/subscriptions", () => {
+  pushModules.add("subscriptions");
+  return { createPushSubscriptions: vi.fn() };
+});
+
+it("keeps native push subscriptions and chat discovery out of a web visit", async () => {
+  const { createPushRuntime } = await import("../src/shell/push/runtime");
+  expect(
+    await createPushRuntime({ accounts: vi.fn(), relayUrl: "https://relay.example" }),
+  ).toBeNull();
+  expect([...pushModules]).toEqual([]);
+});
+
 const sources = (folder: string) =>
   readdirSync(join(src, folder), { recursive: true, encoding: "utf8" })
     .filter((name) => /\.tsx?$/.test(name))
