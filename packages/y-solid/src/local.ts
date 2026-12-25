@@ -12,13 +12,20 @@ async function persistedUpdates(database: NonNullable<IndexeddbPersistence["db"]
   });
 }
 
-/** The pending marker can abort independently of y-indexeddb's delta transaction. */
+/**
+ * The pending marker can abort independently of y-indexeddb's delta transaction.
+ *
+ * `known`, if given, is a state the pod is known to have: a mirror of nothing but those bytes needs
+ * no other check.
+ */
 export async function hasUnconfirmedLocalState(
   mirror: IndexeddbPersistence,
   loadConfirmed: () => Promise<Uint8Array | undefined> = async () => undefined,
+  known?: Uint8Array,
 ) {
   const database = mirror.db ?? (await mirror._db);
   const updates = database ? await persistedUpdates(database) : [encodeStateAsUpdate(mirror.doc)];
+  if (known && updates.every((update) => sameBytes(update, known))) return false;
   const empty = new Uint8Array([0, 0]);
   // The mirror writes the whole document each time it opens, usually the very bytes confirmed.
   const covered = (base: Uint8Array) => {

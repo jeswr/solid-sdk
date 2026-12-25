@@ -43,16 +43,47 @@ function joined(updates: Uint8Array[]): Uint8Array[] {
   }
 }
 
-/** True when `update` decodes and integrates into an empty throwaway document. */
-export function isDecodableUpdate(update: Uint8Array): boolean {
+/** Why `update` does not decode and integrate into an empty throwaway document, if it does not. */
+function refusal(update: Uint8Array): Error | undefined {
   const probe = new Doc();
   try {
     applyUpdate(probe, update);
-    return true;
-  } catch {
-    return false;
+    return undefined;
+  } catch (cause) {
+    return toError(cause);
   } finally {
     probe.destroy();
+  }
+}
+
+/** True when `update` decodes and integrates into an empty throwaway document. */
+export function isDecodableUpdate(update: Uint8Array): boolean {
+  return refusal(update) === undefined;
+}
+
+/**
+ * What to apply to an empty document, in order, for it to hold all of `updates`: the very bytes a
+ * throwaway document has just taken in that order. Undefined if any update is refused, so that the
+ * caller finds out which.
+ *
+ * The longest update is most of a log: the seed, or the member that replaced what came before.
+ * It goes first, so the empty throwaway document is also its check, and it is not written out
+ * again to be merged with the short ones. Which goes first makes no difference to the result.
+ */
+function rehearse(updates: readonly Uint8Array[]): Uint8Array[] | undefined {
+  const longest = updates.reduce((a, b) => (b.length > a.length ? b : a));
+  const rest = updates.filter((update) => update !== longest);
+  const scratch = new Doc();
+  try {
+    applyUpdate(scratch, longest);
+    if (!rest.every(isDecodableUpdate)) return undefined;
+    const steps = rest.length ? [longest, ...joined(rest)] : [longest];
+    for (const update of steps.slice(1)) applyUpdate(scratch, update);
+    return steps;
+  } catch {
+    return undefined;
+  } finally {
+    scratch.destroy();
   }
 }
 
@@ -83,8 +114,9 @@ export interface ApplyResult {
  *    document then receives only the Yjs-generated diff against its state vector, in one
  *    transaction. That diff is well-formed by construction, so the live document is never left
  *    partially mutated by untrusted bytes. If any scratch step throws, the live document is not
- *    touched and the batch is reported as incomplete. One update for an empty document needs no
- *    second scratch: step 1 has just replayed it on one.
+ *    touched and the batch is reported as incomplete.
+ *
+ * An empty document, as at the first load, needs less: see {@link rehearse}.
  */
 export function applyUntrusted(
   doc: Doc,
@@ -93,20 +125,14 @@ export function applyUntrusted(
 ): ApplyResult {
   const errors: Error[] = [];
   if (updates.length === 0) return { applied: 0, complete: true, errors };
-  const valid: Uint8Array[] = [];
-  // The first load of a log with one member: decoding it on an empty document was the scratch.
-  const alone = updates.length === 1 && isEmpty(doc);
-  for (const update of updates) {
-    const probe = new Doc();
-    try {
-      applyUpdate(probe, update);
-      valid.push(update);
-    } catch (cause) {
-      errors.push(new CorruptUpdateError(toError(cause)));
-    } finally {
-      probe.destroy();
-    }
-  }
+  const steps = isEmpty(doc) ? rehearse(updates) : undefined;
+  const valid = steps
+    ? [...updates]
+    : updates.filter((update) => {
+        const cause = refusal(update);
+        if (cause) errors.push(new CorruptUpdateError(cause));
+        return !cause;
+      });
   let applied = 0;
   if (valid.length > 0) {
     const scratch = new Doc();
@@ -117,9 +143,9 @@ export function applyUntrusted(
         for (const update of joined(valid)) applyUpdate(scratch, update);
         return encodeStateAsUpdate(scratch, liveVector);
       };
-      const diff = alone ? (valid[0] as Uint8Array) : replay();
+      const clean = steps ?? [replay()];
       doc.transact(() => {
-        applyUpdate(doc, diff, origin);
+        for (const update of clean) applyUpdate(doc, update, origin);
       }, origin);
       applied = valid.length;
     } catch (cause) {
