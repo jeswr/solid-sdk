@@ -27,6 +27,7 @@ import {
   summarizeMetric,
   withinDays,
 } from "../lib/data/metrics";
+import { Opening } from "../lib/data/opening";
 import {
   type ClinicalKind,
   type ClinicalRecord,
@@ -54,6 +55,11 @@ interface HealthContextValue extends ReadingActions {
   store: HealthStore;
   revision: number;
   boot: AsyncState<null>;
+  /** The demo's sample is in place, so what is read from now on is what the pod holds. */
+  readable: boolean;
+  /** The summary was asked for first: its reads start as soon as `readable`. */
+  summary: boolean;
+  opening: Opening;
   retryBoot(): void;
   pending: Measurement[];
   clock: Date;
@@ -88,10 +94,12 @@ export function HealthProvider({
   session,
   children,
   enabled = true,
+  summary = false,
 }: {
   session: PodSession;
   children: ReactNode;
   enabled?: boolean;
+  summary?: boolean;
 }) {
   const store = useMemo(
     () => createHealthDataStore(session.fetch, session.storageUrl, session.webId),
@@ -105,6 +113,8 @@ export function HealthProvider({
   }, [enabled]);
   const [revision, setRevision] = useState(0);
   const [boot, setBoot] = useState<AsyncState<null>>({ status: "loading" });
+  const [readable, setReadable] = useState(false);
+  const [opening] = useState(() => new Opening());
   const [attempt, setAttempt] = useState(0);
   const [pending, setPending] = useState<Measurement[]>([]);
   const [recordEdits, setRecordEdits] = useState<(ClinicalRecord & { generation: number })[]>([]);
@@ -132,14 +142,24 @@ export function HealthProvider({
     });
   }, []);
   const queue = useRef(Promise.resolve());
-  const invalidate = useCallback(() => setRevision((value) => value + 1), []);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt retries initialization
+  const invalidate = useCallback(() => {
+    opening.clear();
+    setRevision((value) => value + 1);
+  }, [opening]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt retries initialization; the page asked for first is the one that opens
   useEffect(() => {
     if (!enabled) return;
     let live = true;
     setBoot({ status: "loading" });
+    setReadable(false);
     void ensureSample(session)
-      .then(() => store.initialize())
+      .then(() => {
+        if (live) {
+          setReadable(true);
+          if (summary) opening.start(store);
+        }
+        return store.initialize();
+      })
       .then(
         () => {
           if (live) setBoot({ status: "ready", data: null });
@@ -150,8 +170,13 @@ export function HealthProvider({
       );
     return () => {
       live = false;
+      opening.clear();
     };
   }, [session, store, attempt, enabled]);
+  // Runs after the effects of the page below, which has then asked for all it needs.
+  useEffect(() => {
+    if (boot.status !== "loading") opening.clear();
+  }, [boot, opening]);
   useEffect(() => {
     if (!enabled) return;
     let timer: ReturnType<typeof setTimeout>;
@@ -168,7 +193,7 @@ export function HealthProvider({
       clearTimeout(timer);
     };
   }, [session, store, invalidate, enabled]);
-  useStoredUnits(store, boot.status === "ready", revision);
+  useStoredUnits(store, readable, revision);
   const mutate = useCallback(
     async <T,>(write: () => Promise<T>, message?: string): Promise<T> => {
       setSaving((value) => value + 1);
@@ -309,6 +334,9 @@ export function HealthProvider({
         store,
         revision,
         boot,
+        readable,
+        summary,
+        opening,
         retryBoot: () => setAttempt((value) => value + 1),
         pending,
         clock,
@@ -408,11 +436,13 @@ export function useMetric(kind: MetricKind | null, range: "7d" | "30d" | "1y", b
 }
 const noRecords = (data: { records: ClinicalRecord[] }) => data.records.length === 0;
 export function useRecords(kind: ClinicalKind) {
-  const { store, recordEdits, acknowledgeRecords, recordReadGeneration } = useHealth();
+  const { store, recordEdits, acknowledgeRecords, recordReadGeneration, opening } = useHealth();
   const loader = useCallback(async () => {
     const generation = recordReadGeneration();
-    return { records: await loadRecords(store, kind), generation, kind };
-  }, [store, kind, recordReadGeneration]);
+    const read = () => loadRecords(store, kind);
+    const records = await (kind === "medications" ? opening.take(kind, read) : read());
+    return { records, generation, kind };
+  }, [store, kind, recordReadGeneration, opening]);
   const state = useHealthResource(loader, noRecords);
   const loaded = state.status === "ready" || state.status === "empty" ? state.data : null;
   useEffect(() => {

@@ -245,7 +245,8 @@ function Chrome({ children }: { children: ReactNode }) {
 }
 function SessionGate({ children }: { children: ReactNode }) {
   const state = usePodSessionState();
-  const knowledge = useRoutePathname() === "/health/knowledge";
+  const pathname = useRoutePathname();
+  const knowledge = pathname === "/health/knowledge";
   if (state.status === "loading")
     return (
       <Frame>
@@ -270,7 +271,7 @@ function SessionGate({ children }: { children: ReactNode }) {
       </div>
     );
   return (
-    <HealthProvider session={state.session} enabled={!knowledge}>
+    <HealthProvider session={state.session} enabled={!knowledge} summary={pathname === "/health"}>
       <Chrome>{children}</Chrome>
     </HealthProvider>
   );
