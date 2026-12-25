@@ -483,6 +483,17 @@ it("uses the signed-in session's outbox and flushes it only once its storage is 
   expect(binding?.enqueue({ label: "Note", where: "/" })).toBeNull();
 });
 
+it.each(["events", "recipes"])("keeps the offline hint away from %s form actions", async (app) => {
+  fixture.pathname = `/${app}`;
+  fixture.settings.preferences.offlineHintSeen = false;
+  render(h(OfflineProvider, { children: h(Snapshot) }));
+  await connection("offline");
+  expect(fixture.toast).toHaveBeenCalledWith(expect.stringContaining("Reconnect to save"), {
+    duration: 8000,
+    position: "top-center",
+  });
+});
+
 it("explains offline use once per account, the first time it goes offline", async () => {
   fixture.settings.preferences.offlineHintSeen = false;
   fixture.toast.mockReturnValueOnce("hint");

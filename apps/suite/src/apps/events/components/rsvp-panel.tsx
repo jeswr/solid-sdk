@@ -179,6 +179,9 @@ export function RsvpPanel({
               ...(about && { onDate: dayDate(about) }),
             };
             const generation = ++revision.current;
+            // A persistent failure must leave the button clear for retry. Replace that
+            // message when the retry succeeds, even if the guest has changed dates.
+            const notice = { id: `${id}-reply`, position: "top-center" } as const;
             setSending(true);
             const send = async () => {
               const now = (await again?.()) ?? event;
@@ -192,6 +195,7 @@ export function RsvpPanel({
                 if (!result) {
                   toast.warning(
                     "Your reply wasn't sent, because the host has just changed this event. Check the details, then send it.",
+                    notice,
                   );
                   return;
                 }
@@ -209,12 +213,15 @@ export function RsvpPanel({
                   return next;
                 });
                 onReply(result);
-                toast.success(own ? "You're on the list" : "Your reply has been sent");
+                toast.success(own ? "You're on the list" : "Your reply has been sent", notice);
               },
               () => {
                 if (generation !== revision.current) return;
                 setSending(false);
-                toast.error("Couldn't send your reply. Check your connection and try again.");
+                toast.error(
+                  "Couldn't send your reply. Check your connection and try again.",
+                  notice,
+                );
               },
             );
           }}

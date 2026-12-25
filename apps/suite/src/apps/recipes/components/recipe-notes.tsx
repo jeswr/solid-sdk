@@ -76,6 +76,8 @@ export function useNotes(
           : conflict
             ? "Your note isn't saved, because the recipe's notes changed somewhere else. Open the recipe to choose what to keep."
             : "Your note is kept on this device. Open the recipe when you're online to save it.",
+        // Back can restore the note and its Save button while this is still on screen.
+        { position: "top-center" },
       );
     return true;
   };

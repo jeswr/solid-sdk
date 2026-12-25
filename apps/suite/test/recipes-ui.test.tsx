@@ -554,7 +554,9 @@ describe("notes that are being written", () => {
     expect(document.querySelector("#cook-note")).toBeNull();
     expect((box(view.host) as HTMLTextAreaElement).value).toBe("Less salt");
     await back(view.host);
-    expect(told).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("kept on this device"));
+    expect(told).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("kept on this device"), {
+      position: "top-center",
+    });
     expect(currentStore.update).not.toHaveBeenCalled();
     await view.unmount();
     network.state = "online";
@@ -584,7 +586,9 @@ describe("notes that are being written", () => {
       expect(view.host.querySelector(".recipes-notes")?.textContent).toContain("only in this tab");
       expect(view.host.textContent).not.toContain("stays on this device");
       await back(view.host);
-      expect(told).toHaveBeenCalledWith(expect.stringContaining("only in this tab"));
+      expect(told).toHaveBeenCalledWith(expect.stringContaining("only in this tab"), {
+        position: "top-center",
+      });
       expect(currentStore.update).not.toHaveBeenCalled();
     } finally {
       refused.mockRestore();
