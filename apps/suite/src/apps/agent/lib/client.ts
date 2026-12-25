@@ -38,6 +38,13 @@ export class AgentReadError extends Error {
     this.status = status;
   }
 }
+export class AgentWriteError extends Error {
+  readonly status: number;
+  constructor(status: number) {
+    super(`Couldn't save the record (${status})`);
+    this.status = status;
+  }
+}
 export function createAgentClient(options: {
   fetch: PodSession["fetch"];
   storage: string;
@@ -62,18 +69,20 @@ export function createAgentClient(options: {
   };
   const write = async (
     url: string,
-    body: string,
+    body: string | Blob,
     contentType: string,
     condition: Record<string, string>,
+    signal?: AbortSignal,
   ) => {
     const response = await scoped(check(url), {
       method: "PUT",
       headers: { "content-type": contentType, ...condition },
       body,
+      ...(signal && { signal }),
     });
     if (response.status === 412 || (url.endsWith("/") && containerExists(response)))
       throw new ConflictError();
-    if (!response.ok) throw new Error(`Couldn't save the record (${response.status})`);
+    if (!response.ok) throw new AgentWriteError(response.status);
     return response.headers.get("etag");
   };
   return {
@@ -125,8 +134,16 @@ export function createAgentClient(options: {
         verified: "unchecked",
       };
     },
-    create: (url: string, body: string, contentType = "text/turtle") =>
-      write(url, body, contentType, { "if-none-match": "*" }),
+    /** What is stored there, if it is no longer than `limit`. */
+    async bytes(url: string, limit: number): Promise<Uint8Array<ArrayBuffer>> {
+      const response = await scoped(check(url), { headers: { accept: "*/*" } });
+      if (!response.ok) throw new AgentReadError(response.status);
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      if (bytes.byteLength > limit) throw new Error("This file is too large");
+      return bytes;
+    },
+    create: (url: string, body: string | Blob, contentType = "text/turtle", signal?: AbortSignal) =>
+      write(url, body, contentType, { "if-none-match": "*" }, signal),
     createContainer: (url: string) =>
       write(url, "", "text/turtle", {
         "if-none-match": "*",

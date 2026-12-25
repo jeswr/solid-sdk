@@ -157,6 +157,25 @@ test("a checkbox is named after the linked item beside it", async ({ page }) => 
   await expect(body.getByRole("checkbox", { name: "Report.pdf", exact: true })).toBeVisible();
 });
 
+test("@ finds a file while the pod is still being read", async ({ page }) => {
+  await page.goto("/notes");
+  await page.getByRole("textbox", { name: "Take a note", exact: true }).click();
+  const body = page.getByRole("textbox", { name: "Note text", exact: true });
+  await body.fill("Linked note");
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await page.getByRole("button", { name: "Linked note", exact: true }).click();
+  // On a slow pod, the first look finds nothing. It used to say "No matches" and leave it there.
+  await page.evaluate(() => {
+    const pod = window.__suiteDemoPod as unknown as { fetch: typeof fetch };
+    const real = pod.fetch;
+    pod.fetch = async (...request) => {
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      return real(...request);
+    };
+  });
+  await linkReport(page, page.getByRole("textbox", { name: "Note body", exact: true }));
+});
+
 test("a linked item in a note shows its card without leaving the note", async ({ page }) => {
   await page.goto("/notes");
   await page.getByRole("textbox", { name: "Take a note", exact: true }).click();

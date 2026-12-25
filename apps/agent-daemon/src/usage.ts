@@ -1,6 +1,12 @@
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 // AUTHORED-BY Claude Opus 5.6
-import { type Gateway, GatewayError, type ModelCall } from "@jeswr/agent-model-gateway";
+import {
+  type ConversationInput,
+  FILE_TEXT_LIMIT,
+  type Gateway,
+  GatewayError,
+  type ModelCall,
+} from "@jeswr/agent-model-gateway";
 import { join } from "path";
 import { z } from "zod";
 import { readPrivate, writePrivate } from "./local.js";
@@ -73,8 +79,8 @@ export function createModelBudget(o: ModelBudgetOptions) {
 
   return {
     today: () => serial(today),
-    /** Count a run before it starts. Call the result with what it really used. */
-    open: () =>
+    /** Count a run before it starts, with what it brings. Call the result with its real use. */
+    open: (inputTokens = 0) =>
       serial(async () => {
         let usage: Usage;
         try {
@@ -88,7 +94,10 @@ export function createModelBudget(o: ModelBudgetOptions) {
           throw new DailyLimitError(
             `I've reached today's limit for my AI model (${describeLimit(o.limit)}), so I can't answer questions until tomorrow. The limit protects you from an unexpected bill. To change it, stop me and run awp setup on the computer I run on. You can still use /remember, approve things and stop or resume me.`,
           );
-        const held = { requests: o.reserve.requests, dollars: cost(0, o.reserve.outputTokens) };
+        const held = {
+          requests: o.reserve.requests,
+          dollars: cost(inputTokens, o.reserve.outputTokens),
+        };
         await save({
           ...usage,
           requests: usage.requests + held.requests,
@@ -128,12 +137,27 @@ export function createModelBudget(o: ModelBudgetOptions) {
 }
 export type ModelBudget = ReturnType<typeof createModelBudget>;
 
+/**
+ * Roughly what the files of a message cost to read, held until the provider says. A page of a PDF
+ * is a few thousand tokens and some tens of kilobytes.
+ */
+const fileTokens = (files: ConversationInput["files"] = []) =>
+  files.reduce((sum, { content }) => {
+    if (!content) return sum;
+    const { type, bytes } = content;
+    if (type === "text/plain") return sum + Math.min(bytes.byteLength, FILE_TEXT_LIMIT) / 4;
+    return sum + (type === "application/pdf" ? Math.max(3000, bytes.byteLength / 20) : 3000);
+  }, 0);
+
 /** The same gateway, with every run counted. Past the limit it rejects without a request. */
 export function limitedGateway(gateway: Gateway, budget: ModelBudget): Gateway {
-  async function run<T extends { calls: ModelCall[] }>(work: () => Promise<T>): Promise<T> {
+  async function run<T extends { calls: ModelCall[] }>(
+    work: () => Promise<T>,
+    inputTokens = 0,
+  ): Promise<T> {
     let settle: Awaited<ReturnType<ModelBudget["open"]>>;
     try {
-      settle = await budget.open();
+      settle = await budget.open(inputTokens);
     } catch (error) {
       // A count that can't be saved stops the model too.
       throw error instanceof GatewayError ? error : new GatewayError();
@@ -155,7 +179,9 @@ export function limitedGateway(gateway: Gateway, budget: ModelBudget): Gateway {
     reader: { extract: (input, schema) => run(() => reader.extract(input, schema)) },
     proposer: {
       propose: (turns, ctx) => run(() => proposer.propose(turns, ctx)),
-      ...(converse && { converse: (input, ctx) => run(() => converse(input, ctx)) }),
+      ...(converse && {
+        converse: (input, ctx) => run(() => converse(input, ctx), fileTokens(input.files)),
+      }),
     },
   };
 }

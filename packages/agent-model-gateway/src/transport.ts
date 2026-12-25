@@ -91,7 +91,8 @@ function failure(status: number): GatewayFailure {
   if (status === 401 || status === 403) return "key-refused";
   if (status === 402) return "billing";
   if (status === 404) return "model-not-found";
-  return status === 429 ? "rate-limited" : "unavailable";
+  if (status === 429) return "rate-limited";
+  return [400, 413, 415, 422].includes(status) ? "request-refused" : "unavailable";
 }
 
 /**
