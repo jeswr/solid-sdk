@@ -2,7 +2,7 @@
 import { z } from "zod";
 import { deviceWritesEnded } from "@/lib/session/device-storage";
 import type { PodSession } from "@/lib/session/pod-session";
-import { type DoseRecord, doseIri } from "../data/doses";
+import { type DoseRecord, doseIri, sameAnswer } from "../data/doses";
 import { MOST_IN_A_MONTH } from "../data/import";
 import { changeShard, type HealthStore, MANUAL, readShard } from "../data/metrics";
 import {
@@ -191,13 +191,7 @@ export async function sendEntry(store: HealthStore, owner: string, entry: Pendin
         );
       const stored = doses(document);
       const known = stored.find(({ iri }) => iri === dose.iri);
-      if (
-        known &&
-        known.statement === dose.statement &&
-        known.outcome === dose.outcome &&
-        known.at.getTime() === dose.at.getTime() &&
-        known.scheduledAt?.getTime() === dose.scheduledAt?.getTime()
-      ) {
+      if (known && sameAnswer(known, dose)) {
         await store.confirm(url, undefined);
         return false;
       }

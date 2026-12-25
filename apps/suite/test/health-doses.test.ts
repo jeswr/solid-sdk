@@ -267,6 +267,14 @@ describe("doses another app repeated or wrote loosely", () => {
 });
 
 describe("logging doses in the pod", () => {
+  it("never undoes another device's changed answer to a dose", async () => {
+    const { store } = setup();
+    await logDoses(store, OWNER, [input()]);
+    const [seen] = await loadDoses(store, doseRange(NOW));
+    await logDoses(store, OWNER, [input({ outcome: "skipped" })]);
+    await expect(removeDose(store, seen as DoseRecord)).rejects.toMatchObject({ status: 412 });
+    expect(await loadDoses(store, doseRange(NOW))).toMatchObject([{ outcome: "skipped" }]);
+  });
   it("keeps one owner-only document a month and one outcome for each due dose", async () => {
     const { pod, store } = setup();
     await logDoses(store, OWNER, [

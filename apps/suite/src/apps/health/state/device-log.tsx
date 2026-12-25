@@ -21,11 +21,13 @@ import {
   keepEntry,
   LogConflict,
   type PendingEntry,
+  pendingDose,
   sendEntry,
   stillWaiting,
   waiting,
 } from "../lib/browser/pending";
 import { HEALTH_PENDING_PREFIX } from "../lib/browser/pending-key";
+import type { DoseRecord } from "../lib/data/doses";
 import { CATALOGUE, type HealthStore } from "../lib/data/metrics";
 import { momentLabel, readingText } from "../lib/format";
 import { HealthPrivacyError } from "../lib/model/privacy";
@@ -61,6 +63,7 @@ export function useDeviceLog(
   const [problem, setProblem] = useState("");
   const [list, setList] = useState(none);
   const [sending, setSending] = useState(false);
+  const [sentDoses, setSentDoses] = useState<DoseRecord[]>([]);
   const [failures, setFailures] = useState(new Map<string, string>());
   const busy = useRef(false);
   const tried = useRef(new Set<string>());
@@ -145,6 +148,7 @@ export function useDeviceLog(
       busy.current = true;
       setSending(true);
       const errors = new Map<string, string>();
+      const sent: DoseRecord[] = [];
       try {
         await mutate(
           async () => {
@@ -154,6 +158,7 @@ export function useDeviceLog(
               try {
                 if (!stillWaiting(session, entry)) continue;
                 await sendEntry(store, session.webId, entry);
+                if (entry.type === "dose") sent.push(pendingDose(store, entry));
                 forgetEntry(session, entry);
               } catch (error) {
                 errors.set(
@@ -164,6 +169,7 @@ export function useDeviceLog(
                 );
               }
             }
+            if (sent.length && live.current) setSentDoses(sent);
           },
           undefined,
           true,
@@ -211,7 +217,7 @@ export function useDeviceLog(
       </AlertDialogContent>
     </AlertDialog>
   );
-  return { ...list, offline, sending, failures, keep, send, discard, dialog };
+  return { ...list, offline, sending, sentDoses, failures, keep, send, discard, dialog };
 }
 type DeviceLog = ReturnType<typeof useDeviceLog>;
 function label(entry: PendingEntry, clock: Date) {

@@ -264,6 +264,70 @@ it("keeps a dose offline only by choice and shows that it has yet to reach the p
   }
 });
 
+it.each([
+  "undo during send",
+  "await refresh",
+] as const)("never offers a duplicate dose after reconnecting – %s", async (action) => {
+  const release = deferred<void>();
+  const refreshed = deferred<void>();
+  let putting = false;
+  let reading = false;
+  const { session, store, add } = await setup(async (input, init, next) => {
+    if (/\/doses\/\d{4}-\d{2}\.ttl$/.test(String(input))) {
+      if (init?.method === "PUT" && !putting) {
+        putting = true;
+        await release.promise;
+      } else if (putting && (init?.method ?? "GET") === "GET" && action === "await refresh") {
+        reading = true;
+        await refreshed.promise;
+      }
+    }
+    return next(input, init);
+  });
+  await add("medications", "pill");
+  const view = await mount(h(HealthProvider, { session, children: h(MedicationToday) }));
+  const connection = (online: boolean) =>
+    act(async () => {
+      Object.defineProperty(navigator, "onLine", { configurable: true, value: online });
+      window.dispatchEvent(new Event(online ? "online" : "offline"));
+    });
+  try {
+    await eventually(() => button("Taken Example pill", view.host));
+    await connection(false);
+    await click(button("Taken Example pill", view.host));
+    await eventually(() => click(button("Keep on this device")));
+    await eventually(() => expect(view.host.textContent).toContain("Waiting to send"));
+    await connection(true);
+    await eventually(() => expect(putting).toBe(true));
+    if (action === "undo during send") {
+      await click(button("Undo Example pill", view.host));
+      expect(view.host.textContent).toContain("1 to take now");
+      await act(async () => release.resolve());
+      await eventually(() => expect(localStorage.length).toBe(0));
+      await eventually(async () =>
+        expect(await loadDoses(store, doseRange(new Date()))).toEqual([]),
+      );
+    } else {
+      await act(async () => release.resolve());
+      await eventually(() => expect(reading).toBe(true));
+      await eventually(() => expect(view.host.textContent).not.toContain("Waiting to send"));
+      expect(view.host.textContent).toContain("All done for today");
+      expect(button("Undo Example pill", view.host)).toBeDefined();
+      await act(async () => refreshed.resolve());
+      await eventually(async () =>
+        expect(await loadDoses(store, doseRange(new Date()))).toHaveLength(1),
+      );
+    }
+  } finally {
+    await act(async () => {
+      release.resolve();
+      refreshed.resolve();
+    });
+    await connection(true);
+    Reflect.deleteProperty(navigator, "onLine");
+  }
+});
+
 it("says where to find dose times and never promises a notification", async () => {
   const { session } = await setup();
   const view = await mount(

@@ -7,7 +7,6 @@ import {
   type DoseOutcome,
   type DoseRecord,
   doseIri,
-  loadDoses,
   logDoses,
   medicationOf,
   removeDose,
@@ -32,7 +31,7 @@ const keyOf = (dose: Pick<DoseRecord, "statement" | "scheduledAt" | "iri">) =>
 /** The logged doses of the last two months, with a tap shown at once and undone if it fails. */
 export function useDoses() {
   const { store, session, clock, mutate, opening, device } = useHealth();
-  const { entries, offline, keep, discard } = device;
+  const { entries, offline, keep, discard, sentDoses, sending } = device;
   const local = useMemo(() => {
     const pending = new Map<string, { dose: DoseRecord; entry: PendingDose }>();
     for (const entry of entries)
@@ -44,8 +43,11 @@ export function useDoses() {
   }, [entries, store]);
   const day = diaryDay(clock);
   const loader = useCallback(
-    () => opening.take("doses", () => loadDosesFor(store, day)),
-    [store, day, opening],
+    async () => ({
+      sentDoses,
+      records: await opening.take("doses", () => loadDosesFor(store, day)),
+    }),
+    [store, day, opening, sentDoses],
   );
   const state = useHealthResource(loader, never);
   const [edits, setEdits] = useState<Edit[]>([]);
@@ -58,7 +60,10 @@ export function useDoses() {
   }, [loaded]);
   const doses = useMemo(() => {
     if (!loaded) return null;
-    const byKey = new Map(loaded.map((dose) => [keyOf(dose), dose]));
+    const byKey = new Map(loaded.records.map((dose) => [keyOf(dose), dose]));
+    // After reconnecting, the device copy goes away before the next read
+    // finishes. Keep the confirmed dose visible until that read catches up.
+    if (sentDoses !== loaded.sentDoses) for (const dose of sentDoses) byKey.set(keyOf(dose), dose);
     // A more recent choice on another device takes precedence. The unsent copy can still
     // be reviewed without making it look like the stored outcome.
     for (const { dose } of local.values())
@@ -67,7 +72,7 @@ export function useDoses() {
       if (dose) byKey.set(key, dose);
       else byKey.delete(key);
     return [...byKey.values()];
-  }, [loaded, edits, local]);
+  }, [loaded, edits, local, sentDoses]);
   const apply = useCallback(
     async (key: string, dose: DoseRecord | null, write: () => Promise<unknown>) => {
       const edit: Edit = { key, dose, done: false };
@@ -123,16 +128,14 @@ export function useDoses() {
   const undo = useCallback(
     async (dose: DoseRecord) => {
       const pending = local.get(dose.iri);
-      if (pending) return discard(pending.entry);
+      if (pending && !sending) return discard(pending.entry);
       return apply(keyOf(dose), null, async () => {
-        // The dose may have been saved under another address than the one first shown.
-        const at = dose.scheduledAt ?? dose.at;
-        const stored = await loadDoses(store, { start: at, end: new Date(at.getTime() + 1) });
-        const match = stored.find((entry) => keyOf(entry) === keyOf(dose));
-        if (match) await removeDose(store, match);
+        // A transfer already in flight finishes first on the same write queue.
+        await removeDose(store, dose);
+        if (pending) discard(pending.entry);
       });
     },
-    [store, apply, local, discard],
+    [store, apply, local, discard, sending],
   );
   return { status: state.status, doses, log, undo, local };
 }

@@ -98,8 +98,21 @@ export async function logDoses(
       return changed;
     });
 }
+export const sameAnswer = (a: DoseRecord, b: DoseRecord) =>
+  a.statement === b.statement &&
+  a.outcome === b.outcome &&
+  a.at.getTime() === b.at.getTime() &&
+  a.scheduledAt?.getTime() === b.scheduledAt?.getTime();
+
 export async function removeDose(store: HealthStore, dose: DoseRecord): Promise<void> {
-  await change(store, dose.iri.split("#")[0] as string, (document) => dropDose(document, dose.iri));
+  await change(store, dose.iri.split("#")[0] as string, (document) => {
+    // An optimistic tap may have been saved under an existing address. Check
+    // the answer again at each attempt so Undo never removes a later decision.
+    const match = doses(document).find((other) => other.iri === dose.iri || sameDose(other, dose));
+    if (!match) return false;
+    if (!sameAnswer(match, dose)) throw new HealthIoError(412, "undo dose");
+    return dropDose(document, match.iri);
+  });
 }
 /**
  * Deletes a record and, for a medication, every dose logged for it. The doses go first, so a
