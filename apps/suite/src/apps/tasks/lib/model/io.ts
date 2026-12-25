@@ -187,6 +187,34 @@ export class RdfIO {
       this.requireContainer(raced);
     }
   }
+  /**
+   * Make sure a folder is there; true when this call made it, so it holds nothing yet. For a
+   * folder nobody claims by its validator: `container()` reads back what it made to learn one.
+   */
+  async folder(url: string): Promise<boolean> {
+    // CSS can reject PUT to an existing container before checking If-None-Match.
+    const existing = await this.optional(url);
+    if (existing) {
+      this.requireContainer(existing);
+      return false;
+    }
+    const dataset = new Store();
+    node(url, dataset).types.add(`${NS.LDP}BasicContainer`);
+    try {
+      await this.request(url, {
+        method: "PUT",
+        headers: { "Content-Type": "text/turtle", "If-None-Match": "*" },
+        body: await serialize(dataset),
+      });
+      return true;
+    } catch (error) {
+      if (!(error instanceof ModelError && [409, 412].includes(error.status))) throw error;
+      const raced = await this.optional(url);
+      if (!raced) throw error;
+      this.requireContainer(raced);
+      return false;
+    }
+  }
   private requireContainer(resource: Resource): void {
     const types = node(resource.url, resource.dataset).types;
     if (!types.has(`${NS.LDP}BasicContainer`) && !types.has(`${NS.LDP}Container`))

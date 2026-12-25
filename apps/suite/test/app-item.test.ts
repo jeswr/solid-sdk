@@ -51,3 +51,51 @@ it("opens the room from search and from links in the pod, and a file sent in it 
   for (const url of [ROOM, `${ROOM}index.ttl#it`, day]) expect(link(url)).toBe(page);
   expect(link(file)).toBe(`/drive/p/${encodeRef(file)}`);
 });
+
+it("opens what Health keeps on its own page", () => {
+  const folder = `${POD}health/`;
+  const href = (path: string) => {
+    const page = appItemPage(`${folder}${path}`, POD);
+    expect(page?.app).toBe("health");
+    return page?.href;
+  };
+  for (const kind of ["medications", "conditions", "immunisations"]) {
+    const opened = `/health/${kind}?open=${encodeRef(`${folder}${kind}/iron.ttl#it`)}`;
+    expect(href(`${kind}/iron.ttl#it`)).toBe(opened);
+    expect(href(`${kind}/iron.ttl`)).toBe(opened);
+    expect(href(`${kind}/`)).toBe(`/health/${kind}`);
+  }
+  const workout = (path: string) => `/health/w/${encodeRef(`${folder}${path}`)}`;
+  expect(href("workouts/mine.ttl#it")).toBe(workout("workouts/mine.ttl#it"));
+  expect(href("workouts/mine.ttl")).toBe(workout("workouts/mine.ttl#it"));
+  // An imported one is a folder with its route in it.
+  for (const path of ["index.ttl#it", "index.ttl", "route.gpx", ""])
+    expect(href(`workouts/run/${path}`)).toBe(workout("workouts/run/index.ttl#it"));
+  expect(href("workouts.ttl#a")).toBe(workout("workouts.ttl#a"));
+  expect(href("activities.ttl")).toBe("/health/workouts");
+  // Meals and symptoms, in this app's folders and in the Coeliac app's.
+  for (const path of ["diary/2026-12/soup.ttl", "diary/meals/2026/12/soup.ttl"])
+    expect(href(`${path}#it`)).toBe(`/health/diary?open=${encodeRef(`${folder}${path}`)}`);
+  expect(href("diary/2026-12/")).toBe("/health/diary");
+  expect(href("diary/")).toBe("/health/diary");
+  expect(href("observations/2026-12.ttl#ab-12-heartRate")).toBe("/health/m/heartRate");
+  expect(href("observations/2026-12.ttl#ab-12-diastolic")).toBe("/health/m/blood-pressure");
+  // Nothing in these addresses says what was measured.
+  for (const path of [
+    "observations/2026-12.ttl#apple-0a1b2c",
+    "observations/2026-12.ttl#x-toString",
+    "observations/2026-12.ttl",
+    "goals.ttl#steps",
+    "doses/2026-12.ttl",
+  ])
+    expect(href(path)).toBe("/health");
+});
+
+it("opens a card in Wallet, and what belongs to one at the list", () => {
+  expect(appItemPage(`${POD}wallet/a%20b.ttl`, POD)).toEqual({
+    app: "wallet",
+    href: "/wallet?card=a%2520b.ttl",
+  });
+  for (const part of ["files/scan.pdf", "credentials/one.json", "files/"])
+    expect(appItemPage(`${POD}wallet/${part}`, POD)?.href).toBe("/wallet");
+});

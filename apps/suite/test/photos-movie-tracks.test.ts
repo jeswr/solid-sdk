@@ -106,6 +106,9 @@ function movie(specs: TrackSpec[], more: Uint8Array[] = []) {
   const moov = build(build(0).length + 8);
   return join(moov, box("mdat", media));
 }
+/** An AAC stream's description. */
+const esds = () =>
+  box("esds", zeros(4), Uint8Array.of(3, 18, 0, 1, 0, 4, 13, 0x40, 0x15), zeros(11));
 const video = (extra: Uint8Array[] = []): TrackSpec => ({
   handler: "vide",
   entry: box("avc1", zeros(78)),
@@ -155,11 +158,50 @@ describe("sound that phones record", () => {
       apac(dapa(join(...[..."lat 51.5074 "].map((c) => uint(c.charCodeAt(0), 2))))),
     ],
     ["a configuration too large to be one", apac(dapa(zeros(70_000)))],
+    ...["chan", "btrt"].map(
+      (type) =>
+        [
+          `a position in ${type}`,
+          apac(box("wave", dapa(), box(type, zeros(16), text("+51.5074-000.1278/")))),
+        ] as [string, Uint8Array],
+    ),
   ])("refuses spatial audio with %s, and changes nothing", (_name, entry) => {
     const bytes = movie([video(), sound(entry)]);
     const before = bytes.slice();
     expect(() => removeVideoLocation(bytes)).toThrow("spatial audio track with extra details");
     expect(bytes).toEqual(before);
+  });
+  it("leaves out what follows the fields of a box, and what the end of a list holds", () => {
+    const entry = apac(
+      box(
+        "wave",
+        dapa(),
+        box("chan", zeros(16), text("Mill Lane")),
+        box("\0\0\0\0", text("+51.5074-0.1/")),
+      ),
+      box("btrt", zeros(12), text("Mill Lane")),
+    );
+    for (const spec of [
+      entry,
+      box("mp4a", zeros(28), esds(), box("wave", box("\0\0\0\0", text("+51.5074-0.1/")))),
+    ]) {
+      const { bytes } = removeVideoLocation(movie([sound(spec)]));
+      expect(holds(bytes, "Mill Lane")).toBe(false);
+      expect(holds(bytes, "+51.5074")).toBe(false);
+    }
+  });
+  // They were kept without being read.
+  it("keeps the boxes of spatial audio in spatial audio only", () => {
+    for (const type of ["dapa", "chnl"]) {
+      const place = box(type, text("+51.5074-000.1278/"));
+      for (const spec of [
+        sound(box(".mp3", zeros(28), place)),
+        { ...video(), entry: box("avc1", zeros(78), place) },
+      ]) {
+        const { bytes } = removeVideoLocation(movie([spec]));
+        expect(holds(bytes, "+51.5074")).toBe(false);
+      }
+    }
   });
   it("refuses spatial audio without its configuration", () => {
     expect(() => removeVideoLocation(movie([sound(apac())]))).toThrow(VideoLocationError);

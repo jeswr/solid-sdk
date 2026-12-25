@@ -2,9 +2,10 @@
 import { addGrant } from "@jeswr/pod-access/roles";
 import { FOLLOWED_FULL } from "@jeswr/suite-groups";
 import type { PodSession } from "@/lib/session/pod-session";
+import { wacView } from "@/lib/wac-view";
 import { groupDirectory } from "../../../../shell/groups/client";
 import type { PhotoStorage } from "../model";
-import { endAccess, has, type Principal, sharedWith, union } from "./access";
+import { endAccess, has, type Principal, sharedFromHere, sharedWith, union } from "./access";
 import { shareAddedPhotos } from "./album-groups";
 import { listAlbums, type StoredAlbum } from "./albums";
 import { giveAccess, libraryFiles, type NewShare, photoFiles } from "./photo-access";
@@ -114,12 +115,12 @@ export async function sharingAlbums(
   );
   const read = await collect([...holding.keys()], async (url) => {
     const { name, members } = holding.get(url) as StoredAlbum;
-    return [{ url, name, members: new Set(members), who: await sharedWith(session, url) }];
+    return [{ url, name, members: new Set(members), who: await sharedFromHere(session, url) }];
   });
   for (const { url, error } of read.failures)
     throw new UnreadableAlbumError((holding.get(url) as StoredAlbum).name, error);
   for (const { url, error } of failures) {
-    const open = await sharedWith(session, url).catch((unknown: unknown) => {
+    const open = await sharedFromHere(session, url).catch((unknown: unknown) => {
       throw new UnreadableAlbumError(fileName(url), unknown);
     });
     if (who ? who.some((one) => has(open, one)) : open.length)
@@ -206,7 +207,7 @@ async function close(
 ): Promise<JobResult> {
   const { session, io } = context;
   const photo = job.refs.length === 1 && documentOf(job.refs[0] as string) === job.target;
-  const onTarget = await sharedWith(session, job.target);
+  const onTarget = await sharedFromHere(session, job.target);
   // The photo's own access was not removed after all.
   const who = photo ? job.who.filter((one) => !has(onTarget, one)) : job.who;
   if (!who.length) return DONE;
@@ -312,7 +313,7 @@ async function grant(
         [...files],
         { agent, role: "viewer", inherited: false, source: "" },
         {
-          fetch: session.fetch,
+          fetch: wacView(session.fetch, session.storageUrl),
           root: session.storageUrl,
           webId: session.webId,
           model: "wac",
@@ -344,7 +345,7 @@ async function open(
   context: JobContext,
 ): Promise<JobResult> {
   const { session, io } = context;
-  const now = await sharedWith(session, job.target);
+  const now = await sharedFromHere(session, job.target);
   const who = now.filter((one) =>
     job.groups ? one.type === "group" : !job.who || has(job.who, one),
   );
@@ -394,7 +395,7 @@ async function seal(refs: readonly string[], context: JobContext): Promise<JobRe
       files,
       () => {},
       async ({ ref, file }) => {
-        const who = await sharedWith(session, file);
+        const who = await sharedFromHere(session, file);
         if (!who.length) return;
         found.set(ref, union(found.get(ref) ?? [], who));
         open.push({ file, who });
@@ -477,7 +478,7 @@ async function openAgain(
   if (failures.length || (await grant(context, files, who)))
     throw new Error("A restored photo could not be opened again");
   if (!files.length) return undefined;
-  const access = await Promise.all(files.map((file) => sharedWith(session, file)));
+  const access = await Promise.all(files.map((file) => sharedFromHere(session, file)));
   if (!sealed) return access;
   // Its files were being closed to everyone. That may have stopped halfway, so it is finished here
   // for those who can open neither the photo's document, which its sharing shows, nor an album.

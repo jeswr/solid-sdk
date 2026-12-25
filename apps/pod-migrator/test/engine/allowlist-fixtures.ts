@@ -22,6 +22,7 @@ export const acceptedTargets = [
   "append",
   "write",
   "control-mode",
+  "acp-mode",
   "denial",
   "write-denial",
   "exclusion",
@@ -37,10 +38,9 @@ export const rejectedTargets = [
   "acr-empty",
   "acr-no-read",
   "acr-no-write",
-  "acl-mode",
   "unknown-mode",
   "mixed-modes",
-  "acl-denial",
+  "acp-denial",
   "deny-write",
   "deny-append",
   "public-client",
@@ -109,7 +109,7 @@ export async function targetFixture(pod: FakePod, shape: string): Promise<Store>
   }
   root.add(`${ACP}memberAccessControl`, ac.value);
   ac.add(`${ACP}apply`, p.value);
-  p.add(`${ACP}allow`, `${ACP}Read`);
+  p.add(`${ACP}allow`, `${ACL}Read`);
   p.add(`${ACP}allOf`, m.value);
   m.add(
     `${ACP}agent`,
@@ -130,38 +130,38 @@ export async function targetFixture(pod: FakePod, shape: string): Promise<Store>
       );
     link(root, `${ACP}memberAccessControl`, ac);
     link(ac, `${ACP}apply`, p);
-    p.add(`${ACP}allow`, `${ACP}Read`);
+    p.add(`${ACP}allow`, `${ACL}Read`);
     link(p, `${ACP}allOf`, m);
   }
-  if (["append", "write", "control-mode", "acl-mode", "unknown-mode"].includes(shape)) {
+  if (["append", "write", "control-mode", "acp-mode", "unknown-mode"].includes(shape)) {
     remove(p, `${ACP}allow`);
     p.add(
       `${ACP}allow`,
-      shape === "acl-mode"
-        ? `${ACL}Read`
+      shape === "acp-mode"
+        ? `${ACP}Read`
         : shape === "unknown-mode"
           ? "urn:UnknownMode"
-          : ACP + (shape === "append" ? "Append" : shape === "write" ? "Write" : "Control"),
+          : ACL + (shape === "append" ? "Append" : shape === "write" ? "Write" : "Control"),
     );
   }
   if (shape === "mixed-modes") p.add(`${ACP}deny`, `${ACL}Read`);
-  if (shape === "acl-denial") {
+  if (shape === "acp-denial") {
     remove(p, `${ACP}allow`);
-    p.add(`${ACP}deny`, `${ACL}Read`);
+    p.add(`${ACP}deny`, `${ACP}Read`);
   }
   if (shape === "public-client-denial") {
     remove(p, `${ACP}allow`);
-    p.add(`${ACP}deny`, `${ACP}Read`);
+    p.add(`${ACP}deny`, `${ACL}Read`);
     m.add(`${ACP}client`, `${ACP}PublicClient`);
   }
   if (shape === "denial") {
     remove(p, `${ACP}allow`);
-    p.add(`${ACP}deny`, `${ACP}Read`);
+    p.add(`${ACP}deny`, `${ACL}Read`);
   }
   if (shape === "deny-write" || shape === "deny-append" || shape === "write-denial") {
     remove(p, `${ACP}allow`);
-    p.add(`${ACP}deny`, shape === "deny-append" ? `${ACP}Append` : `${ACP}Write`);
-    if (shape === "write-denial") p.add(`${ACP}deny`, `${ACP}Append`);
+    p.add(`${ACP}deny`, shape === "deny-append" ? `${ACL}Append` : `${ACL}Write`);
+    if (shape === "write-denial") p.add(`${ACP}deny`, `${ACL}Append`);
   }
   if (shape === "exclusion") {
     p.add(`${ACP}noneOf`, "urn:excluded");
@@ -175,7 +175,7 @@ export async function targetFixture(pod: FakePod, shape: string): Promise<Store>
     if (shape !== "acr-empty")
       p.add(
         ACP + (shape === "acr-denial" ? "deny" : "allow"),
-        ACP +
+        ACL +
           (shape === "acr-append"
             ? "Append"
             : shape === "acr-write"
@@ -184,12 +184,12 @@ export async function targetFixture(pod: FakePod, shape: string): Promise<Store>
                 ? "Control"
                 : "Read"),
       );
-    if (shape === "acr-denial") p.add(`${ACP}deny`, `${ACP}Write`);
+    if (shape === "acr-denial") p.add(`${ACP}deny`, `${ACL}Write`);
     if (shape === "acr-no-read") {
       remove(p, `${ACP}allow`);
-      p.add(`${ACP}allow`, `${ACP}Write`);
+      p.add(`${ACP}allow`, `${ACL}Write`);
     }
-    if (shape === "acr-no-read" || shape === "acr-no-write") p.add(`${ACP}allow`, `${ACP}Control`);
+    if (shape === "acr-no-read" || shape === "acr-no-write") p.add(`${ACP}allow`, `${ACL}Control`);
   }
   if (["public-client", "client", "issuer", "vc"].includes(shape))
     m.add(
@@ -214,7 +214,7 @@ export async function targetFixture(pod: FakePod, shape: string): Promise<Store>
   }
   if (shape === "empty-matcher") remove(m);
   if (shape === "multiple-agents") m.add(`${ACP}agent`, "urn:other");
-  if (shape === "allow-and-deny") p.add(`${ACP}deny`, `${ACP}Read`);
+  if (shape === "allow-and-deny") p.add(`${ACP}deny`, `${ACL}Read`);
   if (shape === "multiple-policies") ac.add(`${ACP}apply`, "urn:second");
   if (shape === "empty-control") remove(ac);
   if (shape.startsWith("extra-")) {
@@ -247,7 +247,7 @@ export async function targetFixture(pod: FakePod, shape: string): Promise<Store>
   if (shape === "role-alias") root.add(`${ACP}access`, ac.value);
   if (shape === "named-graph") {
     const graph = new NamedGraphDataset(DataFactory.namedNode("urn:graph"), dataset, DataFactory);
-    new RdfNode(p.value, graph, DataFactory).add(`${ACP}allow`, `${ACP}Read`);
+    new RdfNode(p.value, graph, DataFactory).add(`${ACP}allow`, `${ACL}Read`);
   }
   if (shape === "untyped")
     for (const q of [...dataset.match(null, DataFactory.namedNode(`${RDF}type`))])

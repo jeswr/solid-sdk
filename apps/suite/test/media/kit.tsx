@@ -31,6 +31,7 @@ export function mediaContext(value: Partial<MediaContextValue> = {}): MediaConte
       );
     }),
     update: vi.fn(),
+    changeWithUndo: vi.fn((item, patch) => context.change(item, patch)),
     updateWithUndo: vi.fn(),
     drafts,
     coverNeeded: () => false,

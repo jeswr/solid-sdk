@@ -90,7 +90,7 @@ async function run(directory, exercise, expectedViolations = []) {
 
 /** Without an account a deep link opens sign-in, which returns to that link afterwards. */
 async function signedOut(page) {
-  await expect(page.getByRole("form", { name: "Sign in with your WebID" })).toBeVisible();
+  await expect(page.getByRole("form", { name: "Sign in with your account ID" })).toBeVisible();
   expect(new URL(page.url()).searchParams.get("next")).toBe(href("Archive"));
 }
 

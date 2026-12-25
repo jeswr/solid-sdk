@@ -3,6 +3,7 @@
 # The workspace gate runs the Turbo checks in parallel shards, plus native export,
 # browser and live checks on dedicated runners. Run `pnpm run gate` locally before a push.
 name: gate
+run-name: ${{ inputs.only && format('gate, only {0}', inputs.only) || '' }}
 
 on:
   push:
@@ -13,13 +14,23 @@ on:
   schedule:
     - cron: "23 3 * * *"
   workflow_dispatch:
+    inputs:
+      only:
+        description: Run only the jobs whose name matches this pattern, such as ^suite-(375|768)-
+        default: ""
 
 permissions:
   contents: read
 
-# A new push to a PR supersedes its queued or running gate; every push to main runs its gate.
+# A new push to a PR supersedes its queued or running gate.
 concurrency:
-  group: gate-${{ github.event.pull_request.number || github.sha }}
+  # A run by hand or by the clock never waits for, or replaces, another of the same commit.
+  # Pushes to main share a group: the newest one waiting replaces the others, whose pull
+  # requests ran the same checks. The run that stays compares with the push just before it, so
+  # what the replaced ones did only in combination shows in the nightly run, which covers all.
+  group: >-
+    gate-${{ github.event.pull_request.number
+    || (github.event_name == 'push' && 'main') || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -35,6 +46,7 @@ jobs:
       native: ${{ steps.plan.outputs.native }}
       suite: ${{ steps.plan.outputs.suite }}
       delivery: ${{ steps.plan.outputs.delivery }}
+      shards: ${{ steps.plan.outputs.shards }}
     steps:
       # AUTHORED-BY Claude Opus 5.5
       # The plan reads only the root files, the workspace manifests and their turbo.json
@@ -50,6 +62,9 @@ jobs:
             /*
             !/*/
             /scripts/gate-plan.mjs
+            /scripts/browser-specs.mjs
+            /apps/suite/src/
+            /apps/suite/e2e/**/*.ts
             /packages/*/package.json
             /packages/*/turbo.json
             /apps/*/package.json
@@ -68,6 +83,7 @@ jobs:
         id: plan
         env:
           EVENT_BEFORE: ${{ github.event.before }}
+          ONLY_JOBS: ${{ inputs.only }}
         run: node scripts/gate-plan.mjs ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '--full' || '' }}
 
   # AUTHORED-BY Claude Fable 5.2 (shards, Turbo cache, time limits)
@@ -80,6 +96,7 @@ jobs:
   # also be excluded from `rest` (both in scripts/gate-plan.mjs).
   shard:
     needs: [plan]
+    if: needs.plan.outputs.shards == 'true'
     name: gate (${{ matrix.name }})
     runs-on: ubuntu-latest
     # The nightly and manual full runs start cold and run every task, so every shard gets
@@ -181,6 +198,15 @@ jobs:
           if [ "$count" = "0" ]; then echo "storage-conformance not affected"; exit 0; fi
           pnpm exec turbo run build --filter=@jeswr/storage-conformance --concurrency=4
           pnpm --filter @jeswr/storage-conformance run test:live
+      # AUTHORED-BY Claude Opus 5.6
+      # sst-5zz0: the Issues app's notification tests on the same disposable server.
+      - name: Issues live suite (disposable local CSS)
+        if: matrix.root && matrix.only != 'build'
+        run: |
+          count=$(pnpm exec turbo ls $AFFECTED --filter=@jeswr/app-issues --output=json 2>/dev/null | jq '.packages.count')
+          if [ "$count" = "0" ]; then echo "Issues not affected"; exit 0; fi
+          pnpm exec turbo run build --filter='@jeswr/app-issues^...' --concurrency=4
+          pnpm --filter @jeswr/app-issues run test:css
       # A Suite shard's blob report (test results and coverage) for suite-coverage.
       - name: Upload the Suite shard's blob report
         if: matrix.suiteShard
@@ -270,7 +296,7 @@ jobs:
           restore-keys: ${{ env.TURBO_CACHE_PREFIX }}
       - name: Build dependencies for the selected app
         env:
-          APP: ${{ startsWith(matrix.name, 'relay-') && '@jeswr/app-notification-relay' || '@jeswr/app-suite' }}
+          APP: ${{ startsWith(matrix.name, 'relay-') && '@jeswr/app-notification-relay' || matrix.name == 'migrator-live' && '@jeswr/app-pod-migrator' || '@jeswr/app-suite' }}
         run: pnpm exec turbo run build --filter="${APP}^..." --concurrency=4
       - name: Install the executable used by the throwaway Unix socket fixture
         if: matrix.name == 'relay-redis'
@@ -292,9 +318,11 @@ jobs:
       - name: Tasks integration with a fresh writable CSS root
         if: matrix.name == 'tasks-css'
         run: node scripts/test-tasks-css.mjs "$RUNNER_TEMP/results.json"
-      - name: Install the Suite's pinned Chromium
+      - name: Install the Suite's pinned browser
         if: matrix.config && matrix.name != 'suite-visual'
-        run: pnpm --filter @jeswr/app-suite exec playwright install --with-deps chromium
+        env:
+          BROWSER: ${{ matrix.browser || 'chromium' }}
+        run: pnpm --filter @jeswr/app-suite exec playwright install --with-deps "$BROWSER"
       - name: Run Suite browser scenarios
         if: matrix.config
         shell: bash
@@ -303,6 +331,7 @@ jobs:
           CONFIG: ${{ matrix.config }}
           PROJECT: ${{ matrix.project }}
           SPECS: ${{ matrix.specs }}
+          SHARD: ${{ matrix.shard }}
           MATRIX: "1"
           # Allow time after a Playwright timeout for JSON finalization and upload.
           LIMIT_MS: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 8700000 || 1800000 }}
@@ -311,15 +340,17 @@ jobs:
           SUITE_CSS_VERSION: ${{ matrix.css }}
           SUITE_CSS_ACCESS: ${{ matrix.access }}
           SUITE_CSS_PODS: ${{ matrix.pods }}
-          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/results.json
+          SUITE_LIVE_BROWSER: ${{ matrix.browser }}
+          # A second set of scenarios on the same build (`second` in scripts/gate-plan.mjs).
+          SECOND: ${{ matrix.second.name }}
+          SECOND_PROJECT: ${{ matrix.second.project }}
+          SECOND_SPECS: ${{ matrix.second.specs }}
+          SECOND_ACCESS: ${{ matrix.second.access }}
+          # The live journeys on a phone's screen, with touch.
+          SUITE_E2E_PHONE: ${{ matrix.phone }}
         run: |
           args=()
-          if [[ -n "$PROJECT" ]]; then args+=("--project=$PROJECT"); fi
-          if [[ -n "$SPECS" ]]; then
-            read -ra files <<< "$SPECS"
-            for file in "${files[@]}"; do test -f "$file"; done
-            args+=("${files[@]}")
-          fi
+          if [[ -n "$SHARD" ]]; then args+=("--shard=$SHARD"); fi
           if [[ "$CONFIG" == playwright.css.config.ts ]]; then
             # CSS owns its Next dev server and issuer. Never retain login traces.
             args+=(--trace=off)
@@ -345,15 +376,57 @@ jobs:
               sleep 1
             done
             export SUITE_E2E_REUSE_SERVER=1
+            # The runner has four cores, and the server and the browsers share them. With four
+            # workers a page sometimes waited longer than a scenario allows.
+            export SUITE_E2E_WORKERS=3
           fi
-          pnpm exec playwright test --config="$CONFIG" --reporter=list,json \
-            --retries=0 --forbid-only --fail-on-flaky-tests --update-snapshots=none \
-            --global-timeout="$LIMIT_MS" "${args[@]}"
+          # scenarios <project> <spec files> <report> [<folder for traces and pictures>]
+          scenarios() {
+            local selected=("${args[@]}") files=()
+            if [[ -n "$1" ]]; then selected+=("--project=$1"); fi
+            if [[ -n "$2" ]]; then
+              read -ra files <<< "$2"
+              for file in "${files[@]}"; do
+                if [[ ! -f "$file" ]]; then echo "No such spec: $file"; return 1; fi
+              done
+              selected+=("${files[@]}")
+            fi
+            if [[ -n "${4:-}" ]]; then selected+=("--output=$4"); fi
+            PLAYWRIGHT_JSON_OUTPUT_FILE="$3" pnpm exec playwright test --config="$CONFIG" \
+              --reporter=list,json --retries=0 --forbid-only --fail-on-flaky-tests \
+              --update-snapshots=none --global-timeout="$LIMIT_MS" "${selected[@]}"
+          }
+          # Both sets run and are reported, whichever of them fails.
+          failed=0
+          if ! scenarios "$PROJECT" "$SPECS" "$RUNNER_TEMP/results.json"; then failed=1; fi
+          if [[ -n "$SECOND" ]]; then
+            export SUITE_CSS_ACCESS="$SECOND_ACCESS"
+            if ! scenarios "$SECOND_PROJECT" "$SECOND_SPECS" "$RUNNER_TEMP/second.json" \
+              "../../artifacts/playwright/$SECOND"; then failed=1; fi
+          fi
+          exit "$failed"
+      # Never retain login traces.
+      - name: Pod Migrator journeys between stand-ins for PodSpaces and solidcommunity.net
+        if: matrix.name == 'migrator-live'
+        working-directory: apps/pod-migrator
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/results.json
+        run: |
+          pnpm exec playwright install --with-deps chromium
+          pnpm run test:e2e:live --reporter=list,json --trace=off --forbid-only
       - name: Record executed, failed and skipped scenarios
         if: always()
         env:
           CHECK: ${{ matrix.name }}
-        run: node scripts/delivery-report.mjs "$CHECK" "$RUNNER_TEMP/results.json" "$GITHUB_STEP_SUMMARY"
+          SECOND: ${{ matrix.second.name }}
+        shell: bash
+        run: |
+          failed=0
+          if ! node scripts/delivery-report.mjs "$CHECK" "$RUNNER_TEMP/results.json" "$GITHUB_STEP_SUMMARY"; then failed=1; fi
+          if [[ -n "$SECOND" ]]; then
+            if ! node scripts/delivery-report.mjs "$SECOND" "$RUNNER_TEMP/second.json" "$GITHUB_STEP_SUMMARY"; then failed=1; fi
+          fi
+          exit "$failed"
       - name: Save scenario outcomes and browser evidence
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -370,6 +443,8 @@ jobs:
 
   # The single result for the whole gate: green only when every planned job is.
   gate:
+    # A run of some jobs must not read as the whole gate.
+    name: ${{ inputs.only && 'gate (partial)' || 'gate' }}
     needs: [plan, shard, suite-native, suite-coverage, delivery]
     if: always()
     runs-on: ubuntu-latest
@@ -385,6 +460,7 @@ jobs:
           SHARD: ${{ needs.shard.result }}
           COVERAGE: ${{ needs.suite-coverage.result }}
           NATIVE: ${{ needs.suite-native.result }}
+          PLANNED_SHARDS: ${{ needs.plan.outputs.shards }}
           PLANNED_SUITE: ${{ needs.plan.outputs.suite }}
           PLANNED_NATIVE: ${{ needs.plan.outputs.native }}
           DELIVERY: ${{ needs.delivery.result }}
@@ -397,7 +473,7 @@ jobs:
             require "$1" "$2"
           }
           require plan "$PLAN"
-          require shard "$SHARD"
+          optional shard "$SHARD" "$PLANNED_SHARDS"
           optional suite-coverage "$COVERAGE" "$PLANNED_SUITE"
           optional suite-native "$NATIVE" "$PLANNED_NATIVE"
           optional delivery "$DELIVERY" "$PLANNED_DELIVERY"

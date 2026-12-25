@@ -103,6 +103,40 @@ describe("Drive's saved listings", () => {
     await expect(reading.list(DRIVE)).rejects.toBeInstanceOf(DriveError);
   });
 
+  // The names in a deleted or renamed folder stayed on the device until the person signed out.
+  it("forget a folder that left its parent's listing, and keep the others", async () => {
+    const later = await visited();
+    const reading = later.reading(client);
+    const inside = `${trip.url}Day%201/`;
+    list.mockResolvedValueOnce([{ ...note, url: `${trip.url}visa.pdf`, name: "visa.pdf" }]);
+    await reading.list(trip.url);
+    list.mockResolvedValueOnce([{ ...note, url: `${inside}hotel.pdf`, name: "hotel.pdf" }]);
+    await reading.list(inside);
+    list.mockResolvedValueOnce([{ ...note, url: `${budget.url}rows.ttl`, name: "rows.ttl" }]);
+    await reading.list(budget.url);
+    // Read again with the folder still in it: nothing is lost.
+    await reading.list(DRIVE);
+    later.flush();
+    expect(localStorage.getItem(KEY)).toContain("hotel.pdf");
+    list.mockResolvedValueOnce([note, budget]);
+    await reading.list(DRIVE);
+    later.flush();
+    const saved = localStorage.getItem(KEY);
+    expect(saved).not.toContain("visa.pdf");
+    expect(saved).not.toContain("hotel.pdf");
+    expect(saved).toContain("notes.md");
+    expect(saved).toContain("rows.ttl");
+    // Nor does a folder that is refused take the others along.
+    list.mockRejectedValueOnce(new DriveError("forbidden", 403, budget.url));
+    await expect(reading.list(budget.url)).rejects.toBeInstanceOf(DriveError);
+    later.flush();
+    expect(localStorage.getItem(KEY)).not.toContain("rows.ttl");
+    expect(localStorage.getItem(KEY)).toContain("notes.md");
+    online(false);
+    list.mockRejectedValue(new TypeError("Failed to fetch"));
+    await expect(reading.list(trip.url)).rejects.toThrow("Failed to fetch");
+  });
+
   it("are not kept for another person's folder, or a reading that was given up", async () => {
     const listings = new SavedListings(scope, localStorage);
     await listings.reading(client).list("https://bob.example/shared/");

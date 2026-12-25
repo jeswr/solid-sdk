@@ -70,6 +70,8 @@ export interface MusicSnapshot {
   libraryError?: unknown;
   /** Read from this device's copy: only songs that are downloaded can be played. */
   offline?: boolean;
+  /** Some of it is from this device's copy, so it can't say that a song is gone. */
+  copied?: boolean;
   /** The files of the songs that are kept on this device. */
   downloaded?: ReadonlyMap<string, number>;
 }
@@ -309,6 +311,7 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
           failures,
           libraryError,
           offline: reading.offline(),
+          copied: reading.copied(),
         },
         months: range,
       };
@@ -366,8 +369,12 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
       },
     );
     const unsubscribe = session.subscribe((url) => {
+      const root = musicRoot(session.storageUrl);
       if (
-        url.startsWith(musicRoot(session.storageUrl)) ||
+        url.startsWith(root) ||
+        // A folder above Music: what was read from it may be out of date, also after a page that
+        // opened on saved answers has reached the pod.
+        (url.endsWith("/") && root.startsWith(url)) ||
         url.startsWith(new URL("integrations/spotify/", session.storageUrl).href)
       ) {
         clearTimeout(timer);
@@ -704,11 +711,20 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
         const track = playlist.tracks[position];
         return track ? [{ position, track }] : [];
       });
+      const ids = () => new Set(baseline.current?.library.tracks.map(({ id }) => id));
+      const before = ids();
       if (!(await value.edit(playlist, { kind: "remove", position: positions }))) return undefined;
       return async () => {
         // The playlist can have changed since, so the songs join what is in it now.
         const now = baseline.current?.playlists.find(({ id }) => id === playlist.id);
-        if (!now || !(await value.edit(now, { kind: "insert", songs })))
+        const whole =
+          !baseline.current?.copied &&
+          !baseline.current?.failures?.some((failure) => failure.area === "library");
+        const there = ids();
+        // Without those that were deleted from the library in between.
+        const left = songs.filter(({ track }) => !whole || !before.has(track) || there.has(track));
+        if (!left.length) throw new ShownError("The songs are no longer in your library");
+        if (!now || !(await value.edit(now, { kind: "insert", songs: left })))
           throw new Error("The songs were not put back");
       };
     },

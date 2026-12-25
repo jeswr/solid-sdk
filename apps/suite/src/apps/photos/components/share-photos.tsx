@@ -4,6 +4,7 @@ import type { SharingPerson } from "@jeswr/suite-ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { encodeRef } from "@/lib/refs";
 import type { PodSession } from "@/lib/session/pod-session";
+import { refusalMessage } from "@/lib/wac-view";
 import { GroupRemovalContext } from "@/shell/groups/group-sharing";
 import { ShareDialog, wacShareCapabilities } from "@/shell/share";
 import { SAVE_WRITE_TIMEOUT_MS } from "@/shell/share/bounded";
@@ -66,7 +67,7 @@ export function useSharedCount(url: string, changing: boolean): string | undefin
     setText(undefined);
     sharedWith(session, url).then(
       (who) => live && setText(sharedText(who)),
-      () => live && setText("Couldn't check who can open this"),
+      (error) => live && setText(refusalMessage(error) ?? "Couldn't check who can open this"),
     );
     return () => {
       live = false;

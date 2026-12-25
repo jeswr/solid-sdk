@@ -157,7 +157,7 @@ test("scenario 7: keyboard-only file share and revoke keep visible focus and res
     await choose(page, role, "Editor");
     await expect(role).toContainText("Editor");
     await activate(page, dialog.getByRole("button", { name: "Add", exact: true }));
-    const bobRow = dialog.getByRole("listitem", { name: cssAccount("bob").webId, exact: true });
+    const bobRow = dialog.locator(`[data-share-row="${cssAccount("bob").webId}"]`);
     const bobRole = bobRow.getByRole("combobox");
     await expect(bobRole).toContainText("Editor");
     await expect(bobRole).toBeEnabled();

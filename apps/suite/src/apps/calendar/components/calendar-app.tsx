@@ -481,7 +481,7 @@ export function CalendarApp({ children }: { children: ReactNode }) {
             </CalendarEditingProvider>
           </CalendarProvider>
         </Suspense>
-        <Toaster position="bottom-center" />
+        <Toaster />
       </PodSessionProvider>
     </AppSessionGuard>
   );

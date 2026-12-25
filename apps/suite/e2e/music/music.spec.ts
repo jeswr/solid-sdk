@@ -115,7 +115,7 @@ test("home periods, library, likes, search, albums, artists and history", async 
   await ready(page, "/music/liked", "Liked songs");
   await expect(visibleLike(page, "Like Amber Sky")).toBeVisible();
   await capture(page, info, "liked");
-  const search = page.getByRole("searchbox", { name: "Search in Music" });
+  const search = page.getByRole("combobox", { name: "Search in Music" });
   // Phones keep the search box behind a button.
   if (!(await search.isVisible()))
     await page.getByRole("button", { name: "Search in Music", exact: true }).click();
@@ -385,7 +385,11 @@ test("upload owned WAV, play, pause, keep playback between routes and manage que
   page,
 }, info) => {
   await ready(page, "/music/tracks", "Songs");
-  const phone = (page.viewportSize()?.width ?? 0) < 768;
+  const width = page.viewportSize()?.width ?? 0;
+  const phone = width < 768;
+  // On a tablet Add music is in the sidebar, a drawer behind the header's button.
+  if (!phone && width < 1024)
+    await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
   await page.getByRole("button", { name: "Add music", exact: true }).click();
   await page.getByRole("menuitem", { name: "Music files…", exact: true }).click();
   const upload = page.getByRole("dialog", { name: "Add music files", exact: true });
@@ -399,6 +403,7 @@ test("upload owned WAV, play, pause, keep playback between routes and manage que
   ]);
   await expect(upload.getByRole("status")).toContainText("Added 1 song");
   await upload.getByRole("button", { name: "Close", exact: true }).click();
+  if (!phone && width < 1024) await page.keyboard.press("Escape");
   const player = page.getByRole("region", { name: "Music player", exact: true });
   await expect(player).toHaveCount(0);
   const row = page.locator(".mus-row", { hasText: "My chime" });

@@ -40,7 +40,9 @@ import {
 } from "@jeswr/suite-native";
 import { Agent } from "@solid/object";
 import { DataFactory } from "n3";
+import { revalidated } from "@/lib/session/revalidate";
 import { CLIENT_ID_URL } from "@/lib/urls";
+import { accountNameFromAddress } from "../lib/account-name";
 import { ACCOUNTS_KEY, parseAccounts } from "../lib/accounts-store";
 import { openSolidLoginPopup, type SolidLoginPopup } from "./solid-popup";
 import {
@@ -167,6 +169,19 @@ function recordSignInDiagnostic(error: unknown): void {
   document.documentElement.dataset.signInFailure = signInDiagnostic(error);
 }
 
+/**
+ * The person pressed Cancel (or refused) on their provider's own page: OAuth's `access_denied`
+ * (RFC 6749 section 4.1.2.1), which the sign-in library throws as is or as another error's cause.
+ */
+function refusedAtProvider(error: unknown): boolean {
+  let current: unknown = error;
+  for (let depth = 0; depth < 4 && current instanceof Error; depth++) {
+    if ("error" in current && current.error === "access_denied") return true;
+    current = current.cause;
+  }
+  return false;
+}
+
 function signInFailure(error: unknown): SignInError {
   if (error instanceof SignInError) return error;
   if (error instanceof IssuerNotAuthorizedError) return new SignInError("issuer-not-authorized");
@@ -185,6 +200,7 @@ function signInFailure(error: unknown): SignInError {
     ["AbortError", "CodeRequestCancelledError", "UserCancelledError"].includes(error.name)
   )
     return new SignInError("cancelled");
+  if (refusedAtProvider(error)) return new SignInError("cancelled");
   recordSignInDiagnostic(error);
   return new SignInError("failed");
 }
@@ -225,6 +241,9 @@ function storageRoots(identity: Identity): string[] {
   const containers = identity.storages.filter((storage) => storage.endsWith("/"));
   return [...new Set(containers.length ? containers : identity.storages)];
 }
+
+/** A display profile being read ahead of its account's restore. */
+type EarlyProfile = Promise<Agent | null | undefined>;
 
 /** The storage this device already uses for a WebID's Solid account, if it lists one. */
 function rememberedStorage(webId: string): string | undefined {
@@ -382,7 +401,8 @@ export class SolidBackend implements SessionBackend {
     this.#options = options;
     this.#native = (options.isNativeApp ?? isNativeApp)();
     const transport = options.publicFetch ?? pristineFetch;
-    this.#publicFetch = (input, init) => transport(input, { ...init, credentials: "omit" });
+    this.#publicFetch = (input, init) =>
+      transport(input, { ...revalidated(input, init), credentials: "omit" });
   }
 
   #epoch(webId: string): number {
@@ -434,6 +454,10 @@ export class SolidBackend implements SessionBackend {
     };
     this.#tokens = watched;
     return watched;
+  }
+
+  locked(account: SuiteAccount): boolean {
+    return this.#locked.has(account.webId);
   }
 
   /** A copy of the WebID's read-failure counts. */
@@ -723,16 +747,46 @@ export class SolidBackend implements SessionBackend {
     }
   }
 
-  async #profile(account: SuiteAccount): Promise<void> {
+  /** The public profile, read without credentials, for display only. */
+  async #agent(webId: string, signal = AbortSignal.timeout(5_000)): Promise<Agent> {
+    const { dataset } = await fetchRdf(webId, {
+      fetch: this.#publicFetch,
+      signal,
+      maxBytes: 1_048_576,
+    });
+    return new Agent(webId, dataset, DataFactory);
+  }
+
+  /**
+   * Start reading the profiles of the accounts about to be restored, beside pod-auth's own
+   * checks instead of after them. Only the name and photo shown for an account come from here:
+   * pod-auth reads the profile itself for every decision about the session. Each read ends in the
+   * profile, in null when it took too long to be worth another try, or in nothing.
+   */
+  async #profilesAhead(manager: AccountManager, ahead: Map<string, EarlyProfile>) {
     try {
-      const { dataset } = await fetchRdf(account.webId, {
-        fetch: this.#publicFetch,
-        signal: AbortSignal.timeout(5_000),
-        maxBytes: 1_048_576,
-      });
-      const agent = new Agent(account.webId, dataset, DataFactory);
+      for (const { webId, live } of (await manager.remembered?.()) ?? []) {
+        if (live || ahead.has(webId) || this.#ended.has(webId)) continue;
+        const limit = AbortSignal.timeout(5_000);
+        ahead.set(
+          webId,
+          this.#agent(webId, limit).catch(() => (limit.aborted ? null : undefined)),
+        );
+      }
+    } catch {
+      /* Each account reads its own profile once it is restored. */
+    }
+  }
+
+  /** `early` is a read already under way (see `#profilesAhead`). */
+  async #profile(account: SuiteAccount, early?: EarlyProfile): Promise<void> {
+    try {
+      const read = await early;
+      if (read === null) return;
+      const agent = read ?? (await this.#agent(account.webId));
       try {
-        account.name = agent.name?.trim() || account.name;
+        // Not `agent.name`: without a name in the profile it is the end of the WebID ("card").
+        account.name = agent.vcardFn?.trim() || agent.foafName?.trim() || account.name;
       } catch {
         /* Malformed display metadata cannot undo verified authentication. */
       }
@@ -786,12 +840,14 @@ export class SolidBackend implements SessionBackend {
   /**
    * Accept a verified identity as a shell account on the storage selected for it. Never invent a
    * pod from the issuer or WebID path: an identity without a storage is signed out again (only
-   * this grant) and refused. `epoch` is the WebID's epoch when the work began.
+   * this grant) and refused. `epoch` is the WebID's epoch when the work began, and `early` a read
+   * of its public profile already under way.
    */
   async #accept(
     identity: Identity,
     epoch: number,
     storageUrl: string | undefined,
+    early?: EarlyProfile,
   ): Promise<SuiteAccount> {
     const webId = identity.webId;
     if (!webId || !storageUrl) {
@@ -811,9 +867,9 @@ export class SolidBackend implements SessionBackend {
       webId,
       issuer: identity.issuer,
       storageUrl,
-      name: webId,
+      name: accountNameFromAddress(webId, storageUrl),
     };
-    await this.#profile(account);
+    await this.#profile(account, early);
     // A sign-out, expiry or replacement while display metadata loaded wins.
     if (this.#epoch(webId) !== epoch || !this.#holds(identity)) throw new SignInError("cancelled");
     this.#live.set(account.id, { account, identity: { ...identity, webId } });
@@ -944,11 +1000,21 @@ export class SolidBackend implements SessionBackend {
             return null;
           }
           const account = await this.#selectStorage(identity)
-            .then((storageUrl) => this.#accept(identity, epochs.get(webId ?? "") ?? 0, storageUrl))
+            .then((storageUrl) =>
+              this.#accept(
+                identity,
+                epochs.get(webId ?? "") ?? 0,
+                storageUrl,
+                ahead.get(webId ?? ""),
+              ),
+            )
             .catch(() => null);
           if (account) for (const listener of [...this.#restoredListeners]) listener(account);
           return account;
         };
+        const ahead = new Map<string, EarlyProfile>();
+        // Later rounds are repeated in the background, where nobody waits for a name.
+        if (!again) void this.#profilesAhead(manager, ahead);
         const identities = await manager.restoreAll({
           timeoutMs: RESTORE_TIMEOUT_MS,
           onRestored: (identity) => void take(identity),
@@ -1127,8 +1193,20 @@ export class SolidBackend implements SessionBackend {
       // A provider address could not know its account in advance, so an account that was live
       // when the attempt began was exempt above. If the login landed in an account whose unlock
       // the user refused during this attempt, that refusal still wins: the sign-in reports it
-      // instead of surfacing a session over the grant the user just declined to unlock.
-      if (target.kind === "issuer" && identity.webId) refused(identity.webId);
+      // instead of surfacing a session over the grant the user just declined to unlock. The new
+      // grant is stored by then and took the old one's place, so it is removed too: left behind,
+      // the next start would open the account by itself.
+      if (target.kind === "issuer" && identity.webId) {
+        const { webId, grantId } = identity;
+        try {
+          refused(webId);
+        } catch (refusal) {
+          this.#drop(webId);
+          this.#ended.set(webId, grantId);
+          this.#removeDiscarded({ ...identity, webId });
+          throw refusal;
+        }
+      }
       const epoch = this.#epoch(identity.webId ?? "");
       // Cancelling still reaches the question which storage to use. After it, display metadata
       // is best effort and cannot abandon an already committed session.
@@ -1336,7 +1414,7 @@ export class SolidBackend implements SessionBackend {
       }
       let response: Response;
       try {
-        response = await transport(input, init);
+        response = await transport(input, revalidated(input, init));
       } catch (error) {
         // A scoped handle is bound to its core's session epoch; make a fresh one next time.
         if (transport === scoped) scoped = undefined;

@@ -10,6 +10,8 @@ export type IconButtonProps = Omit<
 > & {
   label: string;
   size?: "icon" | "icon-sm";
+  /** False for a layer's own Close or Dismiss: its tooltip would take the Escape meant for the layer. */
+  tooltip?: boolean;
   "data-slot"?: string;
 };
 
@@ -29,35 +31,38 @@ export function IconButton({
   size = "icon",
   disabled,
   children,
+  tooltip = true,
   "data-slot": dataSlot = "button",
   ...props
 }: IconButtonProps) {
   if (!label.trim()) throw new Error("IconButton requires a non-empty label");
+  const button = (
+    <Button
+      {...props}
+      asChild
+      size={size}
+      aria-label={label}
+      aria-disabled={disabled || undefined}
+      onClick={disabled ? preventActivation : props.onClick}
+      onDoubleClick={disabled ? preventActivation : props.onDoubleClick}
+      onKeyDown={disabled ? preventKeyboardActivation : props.onKeyDown}
+      onKeyUp={disabled ? preventKeyboardActivation : props.onKeyUp}
+      onPointerDown={disabled ? preventActivation : props.onPointerDown}
+      onPointerUp={disabled ? preventActivation : props.onPointerUp}
+      onMouseDown={disabled ? preventActivation : props.onMouseDown}
+      onMouseUp={disabled ? preventActivation : props.onMouseUp}
+    >
+      {/* Slot preserves shell/navigation slots without changing Button's default slot. */}
+      <button type={props.type ?? "button"} data-slot={dataSlot}>
+        {children}
+      </button>
+    </Button>
+  );
+  if (!tooltip) return button;
   return (
     <TooltipProvider>
       <Tooltip>
-        <TooltipTrigger asChild>
-          <Button
-            {...props}
-            asChild
-            size={size}
-            aria-label={label}
-            aria-disabled={disabled || undefined}
-            onClick={disabled ? preventActivation : props.onClick}
-            onDoubleClick={disabled ? preventActivation : props.onDoubleClick}
-            onKeyDown={disabled ? preventKeyboardActivation : props.onKeyDown}
-            onKeyUp={disabled ? preventKeyboardActivation : props.onKeyUp}
-            onPointerDown={disabled ? preventActivation : props.onPointerDown}
-            onPointerUp={disabled ? preventActivation : props.onPointerUp}
-            onMouseDown={disabled ? preventActivation : props.onMouseDown}
-            onMouseUp={disabled ? preventActivation : props.onMouseUp}
-          >
-            {/* Slot preserves shell/navigation slots without changing Button's default slot. */}
-            <button type={props.type ?? "button"} data-slot={dataSlot}>
-              {children}
-            </button>
-          </Button>
-        </TooltipTrigger>
+        <TooltipTrigger asChild>{button}</TooltipTrigger>
         <TooltipContent>{label}</TooltipContent>
       </Tooltip>
     </TooltipProvider>

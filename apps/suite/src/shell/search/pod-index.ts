@@ -7,6 +7,7 @@ import { displayNameOf, type Entry } from "@jeswr/storage-client";
 import { suiteApps } from "@jeswr/suite-ui";
 import { NS } from "@jeswr/suite-vocab";
 import type { DatasetCore } from "@rdfjs/types";
+import { DataFactory } from "n3";
 import { inLeftOutApp } from "../../lib/left-out-apps";
 import { SearchIndex } from "../../lib/search";
 import type { PodResult } from "./pod-results";
@@ -34,6 +35,8 @@ const MODIFIED = new Set([
   ...SCHEMAS.map((schema) => `${schema}dateModified`),
 ]);
 const DUE = `${NS.WF}dateDue`;
+/** From a record about something, such as a book on the Media shelf, to what it is about. */
+const ABOUT = `${NS.CORE}about`;
 const TEXT_TYPES = new Set([`${NS.XSD}string`, `${NS.RDF}langString`]);
 /** Text searched per item. Finding a match reads all of it, so it also bounds a slow search. */
 export const MAX_BODY = 5000;
@@ -136,6 +139,11 @@ export function describeDocument(url: string, dataset: DatasetCore): Map<string,
       if (Number.isFinite(due.getTime())) known.item.due = due;
     } else if (predicate.value === `${NS.RDF}type` && object.termType === "NamedNode")
       known.item.types = [...known.item.types, object.value];
+  }
+  // The name is the book's; the record, which is what opens, has none of its own.
+  for (const { subject, object } of dataset.match(null, DataFactory.namedNode(ABOUT))) {
+    const record = subjects.get(subject.value)?.item;
+    if (record && !record.title) record.title = subjects.get(object.value)?.item.title ?? "";
   }
   const main = [`${url}#it`, `${url}#this`, url].filter((iri) => subjects.has(iri));
   const named = (iri: string) => !!subjects.get(iri)?.item.title;

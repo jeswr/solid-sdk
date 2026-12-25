@@ -57,7 +57,12 @@ const NONE: Downloads = {
   waiting: new Set(),
   download() {},
   remove() {},
-  reading: async (fetch) => ({ fetch, offline: () => false, keep: async () => {} }),
+  reading: async (fetch) => ({
+    fetch,
+    offline: () => false,
+    copied: () => false,
+    keep: async () => {},
+  }),
   settle() {},
 };
 const Context = createContext<Downloads>(NONE);
@@ -243,7 +248,7 @@ export function DownloadsProvider({
       settle(library, reading) {
         void reading.keep().catch(() => {});
         const mine = work.current;
-        if (!mine || reading.offline()) return;
+        if (!mine || reading.copied()) return;
         const there = new Set(library.tracks.map((track) => track.contentUrl));
         const gone = [...kept.keys(), ...mine.queue].filter((url) => !there.has(url));
         if (gone.length) value.remove(gone);

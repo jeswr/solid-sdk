@@ -1,8 +1,10 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import { SaxesParser } from "saxes";
+import { convertUnit, type HealthUnit, type Measure } from "../units";
 import type { Measurement, MetricKind } from "./metrics.js";
-import { validateMeasurement } from "./metrics.js";
+import { METRICS, validateMeasurement } from "./metrics.js";
 
 const TYPES = new Map<string, MetricKind>([
   ["HKQuantityTypeIdentifierHeartRate", "heartRate"],
@@ -11,7 +13,30 @@ const TYPES = new Map<string, MetricKind>([
   ["HKQuantityTypeIdentifierBloodPressureSystolic", "systolic"],
   ["HKQuantityTypeIdentifierBloodPressureDiastolic", "diastolic"],
   ["HKCategoryTypeIdentifierSleepAnalysis", "sleep"],
+  ["HKQuantityTypeIdentifierBloodGlucose", "glucose"],
+  ["HKQuantityTypeIdentifierBodyTemperature", "temperature"],
+  ["HKQuantityTypeIdentifierOxygenSaturation", "oxygen"],
+  ["HKQuantityTypeIdentifierHeight", "height"],
 ]);
+/** Apple writes a unit as the person had it set when the file was made. */
+const UNITS: Partial<Record<MetricKind, readonly [Measure, Readonly<Record<string, HealthUnit>>]>> =
+  {
+    weight: ["mass", { kg: "kg", g: "g", lb: "lb", oz: "oz", st: "[stone_av]" }],
+    glucose: ["blood-glucose", { "mg/dL": "mg/dL", "mmol/L": "mmol/L" }],
+    temperature: ["temperature", { degC: "Cel", degF: "[degF]", K: "K" }],
+    height: ["length", { cm: "cm", m: "m", mm: "mm", ft: "ft", in: "in" }],
+  };
+/** Twelve figures, so that 0.57 is 57% and not 56.99999999999999. */
+const tidy = (value: number) => Number(value.toPrecision(12));
+function converted(kind: MetricKind, value: number, unit: string): number | undefined {
+  // Apple counts oxygen from 0 to 1 and calls that a percentage.
+  if (kind === "oxygen") return unit === "%" ? tidy(value * 100) : undefined;
+  const [measure, codes] = UNITS[kind] ?? [];
+  // The molar mass of glucose is part of the name: mmol<180.1558800000541>/L.
+  const name = unit.replace(/<[\d.]+>/, "");
+  if (!measure || !codes || !Object.hasOwn(codes, name)) return undefined;
+  return tidy(convertUnit(value, codes[name] as string, METRICS[kind].unitCode, measure));
+}
 /** Port of PM's timestamp normalization, anchored to reject trailing garbage. */
 export function parseAppleDate(raw: string): Date {
   const normalized = raw
@@ -39,11 +64,10 @@ function record(attributes: Record<string, string>, iri: string): Measurement | 
     if (!attributes.value?.trim()) throw new TypeError("Missing Apple Health value");
     value = Number(attributes.value);
     const unit = attributes.unit;
-    if (kind === "weight" && unit === "lb") value *= 0.45359237;
-    else if (kind === "weight" && unit === "g") value /= 1000;
+    const own = converted(kind, value, unit ?? "");
+    if (own !== undefined) value = own;
     else if (
       !(
-        (kind === "weight" && unit === "kg") ||
         (kind === "heartRate" && unit === "count/min") ||
         (kind === "steps" && unit === "count") ||
         ((kind === "systolic" || kind === "diastolic") && unit === "mmHg")

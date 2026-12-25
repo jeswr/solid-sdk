@@ -16,6 +16,15 @@
 //               so an error or maintenance page never passes
 //   token-cors  the token endpoint's CORS preflight allows the app's origin and the DPoP header
 //
+// For each storage Pod Migrator moves pods from or to (`storages`), it also checks what a page may
+// send and read there:
+//
+//   storage     HEAD is readable from the app's origin, with its Link header, and a public
+//               document names its access rules
+//   preflight   the app may send its credentials, and on a new pod also write
+//
+// Every value those servers sent is printed, because the log is how we learn what they do.
+//
 // It never signs in and never creates accounts. Exit code 1 when any check fails; a Markdown
 // table goes to $GITHUB_STEP_SUMMARY when set. Dependency-free: Node 24 built-ins only.
 //
@@ -325,6 +334,127 @@ export async function checkProvider(provider, apps, fetchImpl = fetch) {
   return results;
 }
 
+const SEEN_HEADERS = [
+  "access-control-allow-origin",
+  "access-control-allow-credentials",
+  "access-control-allow-methods",
+  "access-control-allow-headers",
+  "access-control-expose-headers",
+  "access-control-max-age",
+  "allow",
+  "content-length",
+  "content-type",
+  "etag",
+  "link",
+  "server",
+  "vary",
+  "wac-allow",
+  "www-authenticate",
+  "x-powered-by",
+];
+
+/** The status and the headers that decide what a page may do, as one line each. */
+export function seen(response) {
+  return [
+    `status: ${response.status}`,
+    ...SEEN_HEADERS.map((name) => `${name}: ${response.headers.get(name) ?? "(none)"}`),
+  ];
+}
+
+/** The addresses a Link header gives for `rel`. */
+export function linkTargets(header, rel) {
+  return [
+    ...(header ?? "").matchAll(/<([^>]*)>((?:\s*;\s*[^\s=;,]+\s*=\s*(?:"[^"]*"|[^\s;,]+))*)/g),
+  ]
+    .filter(([, , parameters]) =>
+      (/;\s*rel\s*=\s*(?:"([^"]*)"|([^\s;,]+))/i.exec(parameters) ?? [])
+        .slice(1)
+        .join("")
+        .split(/\s+/)
+        .includes(rel),
+    )
+    .map(([, target]) => target);
+}
+
+/**
+ * Check what Pod Migrator needs of one storage: `needs` is "read" for an old pod and "write" for a
+ * new one. Fails only for what a move can't do without. Never throws, and never signs in: a storage
+ * that refuses the request has still said what a page may do.
+ */
+export async function checkStorage(storage, app, fetchImpl = fetch) {
+  const results = [];
+  const origin = new URL(app.url).origin;
+  const record = (check, problems, values) =>
+    results.push({
+      provider: storage.id,
+      check,
+      app: app.id,
+      ok: problems.length === 0,
+      warn: false,
+      detail: problems.join("; ") || `${values[0]}, everything a move needs`,
+      values,
+    });
+  const ask = async (check, init, judge) => {
+    try {
+      const response = await timedFetch(fetchImpl, storage.url, { redirect: "manual", ...init });
+      await response.body?.cancel();
+      record(check, judge(response), seen(response));
+    } catch (error) {
+      const cause = error?.cause?.code ?? error?.cause?.message;
+      record(check, [`${error?.message}${cause ? ` (${cause})` : ""}`], ["no answer"]);
+    }
+  };
+  await ask("storage", { method: "HEAD", headers: { origin } }, (response) => {
+    const problems = [];
+    if (response.status >= 500 || (storage.public && response.status !== 200))
+      problems.push(`HTTP ${response.status}`);
+    if (!corsAllows(response.headers, origin)) problems.push(`CORS does not allow ${origin}`);
+    if (!storage.public) return problems;
+    const exposed = (response.headers.get("access-control-expose-headers") ?? "").toLowerCase();
+    // Without them the app can't find a file's access rules, or replace a file safely.
+    for (const name of ["link", "etag"])
+      if (!exposed.split(/\s*,\s*/).some((item) => item === name || item === "*"))
+        problems.push(`a page can't read the ${name} header`);
+    if (linkTargets(response.headers.get("link"), "acl").length !== 1)
+      problems.push('no single rel="acl" link');
+    return problems;
+  });
+  const writes = storage.needs === "write";
+  const headers = ["authorization", "dpop", "content-type", "if-match", "if-none-match"];
+  const method = writes ? "PUT" : "GET";
+  await ask(
+    "preflight",
+    {
+      method: "OPTIONS",
+      headers: {
+        origin,
+        "access-control-request-method": method,
+        "access-control-request-headers": [...headers, "link", "slug"].sort().join(","),
+      },
+    },
+    (response) => {
+      const problems = [];
+      if (response.status < 200 || response.status >= 300) problems.push(`HTTP ${response.status}`);
+      if (!corsAllows(response.headers, origin)) problems.push(`CORS does not allow ${origin}`);
+      const allowed = (response.headers.get("access-control-allow-methods") ?? "")
+        .toUpperCase()
+        .split(/\s*,\s*/);
+      if (writes && !allowed.includes(method) && !allowed.includes("*"))
+        problems.push(`${method} is not allowed`);
+      // A browser takes "*" for every header except Authorization.
+      const listed = (response.headers.get("access-control-allow-headers") ?? "").toLowerCase();
+      if (!listed.split(/\s*,\s*/).includes("authorization"))
+        problems.push("the Authorization header is not allowed");
+      const missing = headers
+        .slice(1, writes ? undefined : 2)
+        .filter((name) => !preflightAllowsHeaders(response.headers, [name]));
+      if (missing.length) problems.push(`not allowed: ${missing.join(", ")}`);
+      return problems;
+    },
+  );
+  return results;
+}
+
 /** Render results as a Markdown table. */
 export function toMarkdown(results) {
   const mark = (r) => (r.ok ? (r.warn ? "⚠️" : "✅") : "❌");
@@ -351,13 +481,25 @@ async function main() {
   }
   const results = [];
   for (const provider of providers) results.push(...(await checkProvider(provider, matrix.apps)));
+  const storages = only.length ? [] : matrix.storages;
+  for (const storage of storages) {
+    const id = storage.needs === "read" ? "move-from" : "move-to";
+    const app = matrix.apps.find((candidate) => candidate.id === id);
+    const checks = await checkStorage(storage, app);
+    results.push(...checks);
+    for (const { check, values } of checks) {
+      console.log(`\n${storage.url} ${check}`);
+      for (const value of values) console.log(`    ${value}`);
+    }
+  }
+  console.log("");
   for (const r of results) {
     console.log(
-      `${r.ok ? (r.warn ? "WARN" : "PASS") : "FAIL"}  ${r.provider.padEnd(15)} ${r.check.padEnd(11)} ${r.app.padEnd(6)} ${r.detail}`,
+      `${r.ok ? (r.warn ? "WARN" : "PASS") : "FAIL"}  ${r.provider.padEnd(15)} ${r.check.padEnd(11)} ${r.app.padEnd(9)} ${r.detail}`,
     );
   }
   const failed = results.filter((r) => !r.ok);
-  const summary = `## Sign-in protocol check\n\n${failed.length ? `**${failed.length} failing check(s).**` : "All checks passed."}\n\n${toMarkdown(results)}\n`;
+  const summary = `## Sign-in and storage check\n\n${failed.length ? `**${failed.length} failing check(s).**` : "All checks passed."}\n\n${toMarkdown(results)}\n`;
   if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, summary);
   if (failed.length) process.exitCode = 1;
 }

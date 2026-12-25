@@ -27,7 +27,6 @@ function tone(pitch: number): Buffer {
 
 test("Music adds songs, chooses them into a playlist, and plays a download without a connection", async ({
   page,
-  context,
 }) => {
   test.slow();
   await page.goto("/music/tracks");
@@ -52,7 +51,7 @@ test("Music adds songs, chooses them into a playlist, and plays a download witho
   await chosen.getByRole("button", { name: "Select all", exact: true }).click();
   await chosen.getByRole("button", { name: "Add to playlist", exact: true }).click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByRole("button", { name: "New playlist", exact: true }).click();
+  // Without a playlist to choose, the dialog opens at the name of a first one.
   await dialog.getByRole("textbox", { name: "New playlist" }).fill("Tones");
   await dialog.getByRole("button", { name: /^Create/ }).click();
   await expect(dialog).toBeHidden();
@@ -67,7 +66,8 @@ test("Music adds songs, chooses them into a playlist, and plays a download witho
   });
   await settled(page);
 
-  await context.setOffline(true);
+  // The person's own browser: the `context` fixture is another, empty one.
+  await page.context().setOffline(true);
   try {
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await expect(page.getByText("No connection. Your downloaded songs still play.")).toBeVisible({
@@ -78,6 +78,6 @@ test("Music adds songs, chooses them into a playlist, and plays a download witho
       .poll(() => page.evaluate(() => document.querySelector("audio")?.currentTime ?? 0))
       .toBeGreaterThan(0.2);
   } finally {
-    await context.setOffline(false);
+    await page.context().setOffline(false);
   }
 });

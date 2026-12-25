@@ -18,8 +18,10 @@ export interface MediaContextValue {
   allowCover: (url: string) => void;
   /** Save changed fields. Rejects when they could not be saved. */
   change: (record: MediaRecord, patch: Partial<MediaEntry>) => Promise<void>;
-  /** The same, telling the person when it fails instead of rejecting. */
+  /** Like `change`, telling the person when it fails instead of rejecting. */
   update: (record: MediaRecord, patch: Partial<MediaEntry>) => void;
+  /** Like `change`, and offer to undo it once it was saved. */
+  changeWithUndo: (record: MediaRecord, patch: Partial<MediaEntry>, label: string) => Promise<void>;
   /** Save a change that is easy to make by mistake, and offer to undo it. */
   updateWithUndo: (record: MediaRecord, patch: Partial<MediaEntry>, label: string) => void;
   /** Reviews being written, which outlive the page they are written on. */

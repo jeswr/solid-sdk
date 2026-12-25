@@ -24,7 +24,7 @@ import {
   inPeriod,
   REPEATED,
 } from "./common.js";
-import { isTransfer, MONEY_WORDS, pick, say, totals, value, written } from "./money.js";
+import { isTransfer, MONEY_WORDS, payments, pick, say, totals, value, written } from "./money.js";
 import { LIMIT, linesOf, rowOf } from "./passage.js";
 
 const PAYING =
@@ -312,7 +312,7 @@ export const billDay: Answerer = (context) => {
     if (mentions.length !== 1 || !/\bpaid (?:back )?(?:by|from) (?:\S+ ?){1,3}$/u.test(full))
       return undefined;
     const names = mentions[0]?.stems ?? [];
-    const [last] = outgoing(context, true)
+    const [last] = payments(outgoing(context, true))
       .filter((entry) => names.every((name) => stems(entry.item.title).includes(name)))
       .sort((a, b) => dayOf(b).localeCompare(dayOf(a)));
     if (!last) return undefined;

@@ -12,7 +12,14 @@ const BAR_HEIGHT = 150;
  * with the quiet zone inside the white. On a narrow screen a long code runs down the page
  * instead, where it can be wide enough to scan.
  */
-export function Barcode({ code }: { code: Extract<Encoded, { ok: true }> }) {
+export function Barcode({
+  code,
+  label = `Barcode for ${code.text}`,
+}: {
+  code: Extract<Encoded, { ok: true }>;
+  /** What a screen reader calls it. */
+  label?: string;
+}) {
   const box = useRef<HTMLDivElement>(null);
   const [fit, setFit] = useState<{ module: number; turned: boolean }>({
     module: COMFORTABLE,
@@ -42,7 +49,7 @@ export function Barcode({ code }: { code: Extract<Encoded, { ok: true }> }) {
     <div ref={box} className="wallet-barcode">
       <svg
         role="img"
-        aria-label={`Barcode for ${code.text}`}
+        aria-label={label}
         data-turned={fit.turned}
         preserveAspectRatio="none"
         shapeRendering="crispEdges"

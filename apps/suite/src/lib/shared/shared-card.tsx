@@ -14,7 +14,9 @@ export function SharedCard() {
       <div className="hm-section-heading">
         <h2 id="shared-card-title">Shared with you</h2>
         <Button variant="ghost" asChild>
-          <Link href="/shared">View all shared items</Link>
+          <Link href="/shared">
+            View all <span className="sr-only">shared items</span>
+          </Link>
         </Button>
       </div>
       {data.failure ? <SharedFailure failure={data.failure} retry={data.refresh} /> : null}

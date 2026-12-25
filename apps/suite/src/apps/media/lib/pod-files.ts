@@ -21,17 +21,18 @@ const KEPT_IMAGES = 60;
 
 const missing = (error: unknown) => error instanceof StorageError && error.code === "not-found";
 /** Only whole goals for four-digit years, of a kind or of everything; anything else in the file is ignored. */
-function readGoals(text: string): Record<string, number> {
-  const value: unknown = JSON.parse(text);
-  if (typeof value !== "object" || value === null) return {};
+function goalsIn(file: Readonly<Record<string, unknown>>): Record<string, number> {
   return Object.fromEntries(
-    Object.entries(value).filter(
-      ([year, goal]) =>
+    Object.entries(file).filter((entry): entry is [string, number] => {
+      const [year, goal] = entry;
+      return (
         /^\d{4}(?:-(?:film|tv|book|game))?$/.test(year) &&
+        typeof goal === "number" &&
         Number.isInteger(goal) &&
         goal > 0 &&
-        goal <= MAX_GOAL,
-    ),
+        goal <= MAX_GOAL
+      );
+    }),
   );
 }
 
@@ -59,9 +60,11 @@ export function mediaFiles(storage: StorageClient, requirePrivate: RequirePrivat
   async function readSettings() {
     try {
       const file = await storage.read(goalsUrl, { maxBytes: MAX_SETTINGS_BYTES });
-      return { goals: readGoals(await file.text()), etag: file.etag };
+      const value: unknown = JSON.parse(await file.text());
+      const known = typeof value === "object" && value !== null && !Array.isArray(value);
+      return { stored: known ? (value as Record<string, unknown>) : {}, etag: file.etag };
     } catch (error) {
-      if (missing(error)) return { goals: {}, etag: null };
+      if (missing(error)) return { stored: {}, etag: null };
       throw error;
     }
   }
@@ -103,12 +106,15 @@ export function mediaFiles(storage: StorageClient, requirePrivate: RequirePrivat
       if (etag) await storage.delete(url, { ifMatch: etag });
     },
     async goals(): Promise<Goals> {
-      return (await readSettings()).goals;
+      return goalsIn((await readSettings()).stored);
     },
-    /** Set or clear one goal, by its `goalKey`, keeping the others. */
+    /**
+     * Set or clear one goal, by its `goalKey`. The rest of the file stays, also what this version
+     * doesn't know: another tab or device may run a newer one.
+     */
     async saveGoal(key: string, goal: number | undefined): Promise<Goals> {
-      const { goals, etag } = await readSettings();
-      const next = { ...goals };
+      const { stored, etag } = await readSettings();
+      const next = { ...stored };
       if (goal === undefined) delete next[key];
       else next[key] = goal;
       const body = JSON.stringify(next);
@@ -116,7 +122,7 @@ export function mediaFiles(storage: StorageClient, requirePrivate: RequirePrivat
       const options = { contentType: "application/json" };
       if (etag) await storage.write(goalsUrl, body, { ...options, ifMatch: etag });
       else await storage.create(settings, body, { ...options, name: "goals.json" });
-      return next;
+      return goalsIn(next);
     },
   };
 }

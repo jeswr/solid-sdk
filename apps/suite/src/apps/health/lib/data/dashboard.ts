@@ -40,13 +40,27 @@ export function dailyValues(
   });
 }
 /** Daily metrics need a few days on both sides before two weeks can be compared. */
-const FEWEST_DAYS: Record<MetricId, number> = {
+export const FEWEST_DAYS: Record<MetricId, number> = {
   steps: 3,
   heartRate: 3,
   sleep: 3,
   weight: 1,
   "blood-pressure": 1,
+  glucose: 3,
+  temperature: 1,
+  oxygen: 3,
+  height: 1,
 };
+/** Not everybody measures these, so the summary has no empty card for them. */
+const WHEN_RECORDED: ReadonlySet<MetricId> = new Set([
+  "glucose",
+  "temperature",
+  "oxygen",
+  "height",
+]);
+/** The cards that belong on the summary. */
+export const cardsToShow = (cards: readonly DashboardCard[]): DashboardCard[] =>
+  cards.filter(({ id, latest }) => latest || !WHEN_RECORDED.has(id));
 /**
  * What the summary shows for each metric. Weeks are compared like with like: today's steps
  * are still being counted, so steps compare the last seven finished days with the seven before.

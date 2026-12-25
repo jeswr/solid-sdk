@@ -2,7 +2,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import { fetchRdf } from "@jeswr/fetch-rdf";
 import type { LocalIndex } from "@jeswr/rdf-engine";
-import { createMemoryCache } from "@jeswr/storage-capabilities/cache";
 import {
   createPodClient,
   type Entry,
@@ -13,6 +12,7 @@ import {
 import { createSearch, createSearchFeeder } from "@jeswr/suite-sdk/search";
 import { NS } from "@jeswr/suite-vocab";
 import type { DatasetCore } from "@rdfjs/types";
+import { podCapabilities } from "@/lib/session/pod-client";
 import { rankResults } from "../lib/search-rank";
 import type { SearchSource } from "../lib/search-results";
 import { MAX_BODY, PodIndex, rdfContentType } from "./pod-index";
@@ -288,7 +288,7 @@ export function createPodSearchSource(
   const controller = new AbortController();
   const { signal } = controller;
   const account = { storageUrl, ...(webId ? { webId } : {}) };
-  const cache = createMemoryCache();
+  const capabilities = podCapabilities(authenticatedFetch);
   const fetch: typeof globalThis.fetch = async (input, init) => {
     signal.throwIfAborted();
     const response = await authenticatedFetch(input, {
@@ -314,7 +314,7 @@ export function createPodSearchSource(
   };
   let discovered: Promise<StorageClient | undefined> | undefined;
   const storage = () => {
-    discovered ??= createPodClient({ storage: storageUrl, fetch, capabilities: cache, signal })
+    discovered ??= createPodClient({ storage: storageUrl, fetch, capabilities, signal })
       .then((pod) => pod.storage)
       .catch(() => {
         // The next search tries again.

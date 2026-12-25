@@ -31,7 +31,7 @@ export const wacShareCapabilities: ShareCapabilities = {
   authenticatedAgentGrants: false,
   grantExpiry: false,
   grantPurpose: false,
-  notifyAgents: false,
+  notifyAgents: true,
   accessRequests: false,
   managerRole: false,
 };

@@ -20,6 +20,10 @@ vi.mock("../src/apps/docs/lib/model/type-index", () => ({
   discoverProfileRegistrations: vi.fn(async () => []),
   ensureTypeRegistrations: vi.fn(),
 }));
+const blocked = vi.hoisted(() => new Set<string>());
+vi.mock("../src/shell/notifications/blocked-senders", () => ({
+  createBlockedSenders: () => async () => (webId: string) => blocked.has(webId),
+}));
 vi.mock("@jeswr/suite-sdk/shared", async (original) => ({
   ...(await original<object>()),
   readSharedInbox: (options: unknown) => mocks.read(options),
@@ -45,7 +49,7 @@ import { encodeRef } from "../src/lib/refs";
 
 const ROOT = "https://pod.example/alice/";
 const SENDER = "https://bob.example/pod/";
-const listeners = new Set<() => void>();
+const listeners = new Set<(url: string) => void>();
 const makeSession = (patch: Partial<PodSession> = {}): PodSession =>
   ({
     mode: "demo",
@@ -53,7 +57,7 @@ const makeSession = (patch: Partial<PodSession> = {}): PodSession =>
     storageUrl: ROOT,
     displayName: "Alice",
     fetch: vi.fn(),
-    subscribe: (listener: () => void) => {
+    subscribe: (listener: (url: string) => void) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
@@ -166,6 +170,12 @@ it("marks announced Drive links so the page keeps them preview-only", () => {
 
 describe("useSharedInbox", () => {
   let state: SharedInbox = {};
+  /** The profile names the inbox, so a change to it has the inbox read again, after a moment. */
+  const inboxChanged = () =>
+    act(async () => {
+      for (const listener of listeners) listener(`${ROOT}profile/card`);
+      await vi.waitFor(() => expect(mocks.read).toHaveBeenCalledTimes(2));
+    });
   function Probe({ value }: { value: PodSession }) {
     state = useSharedInbox(value);
     return null;
@@ -174,7 +184,7 @@ describe("useSharedInbox", () => {
     mocks.read.mockResolvedValue(
       ok([announce(`${SENDER}a.txt`, "2026-12-01T10:00:00Z"), announce(`${ROOT}own.txt`, "")]),
     );
-    const view = await mount(h(Probe, { value: session }));
+    const view = await mount(h(Probe, { value: makeSession() }));
     expect(state.items?.map((item) => item.url)).toEqual([`${SENDER}a.txt`]);
     expect(state.failure).toBeUndefined();
     expect(mocks.read).toHaveBeenCalledWith(
@@ -183,23 +193,34 @@ describe("useSharedInbox", () => {
     // Demo sessions never pass a separate public transport.
     expect(mocks.read.mock.calls[0]?.[0]).not.toHaveProperty("publicFetch");
     mocks.read.mockResolvedValue({ status: "none" });
-    await act(async () => {
-      for (const listener of listeners) listener();
-    });
+    await inboxChanged();
     expect(state).toEqual({ items: [] });
     await view.unmount();
     expect(listeners.size).toBe(0);
   });
   it("reports a failed or rejected read with no rows", async () => {
     mocks.read.mockResolvedValue({ status: "failed", reason: "forbidden" });
-    const view = await mount(h(Probe, { value: session }));
+    const view = await mount(h(Probe, { value: makeSession() }));
     expect(state).toEqual({ items: [], failure: "forbidden" });
     mocks.read.mockRejectedValue(new Error("offline"));
-    await act(async () => {
-      for (const listener of listeners) listener();
-    });
+    await inboxChanged();
     expect(state).toEqual({ items: [], failure: "network" });
     await view.unmount();
+  });
+  // It used to read the inbox by itself, and listed them here although Shared with me did not.
+  it("leaves out what people blocked in Chat shared", async () => {
+    blocked.add("https://eve.example/#me");
+    mocks.read.mockResolvedValue(
+      ok([
+        announce(`${SENDER}a.txt`, ""),
+        { ...announce("https://eve.example/bait.txt", ""), actor: "https://eve.example/#me" },
+      ]),
+    );
+    const solid = makeSession({ mode: "solid", publicFetch: vi.fn() } as Partial<PodSession>);
+    const view = await mount(h(Probe, { value: solid }));
+    expect(state.items?.map((item) => item.url)).toEqual([`${SENDER}a.txt`]);
+    await view.unmount();
+    blocked.clear();
   });
   it("passes a signed-in session's public transport, and drops a read that settles late", async () => {
     const publicFetch = vi.fn();
@@ -207,7 +228,10 @@ describe("useSharedInbox", () => {
     const pending = deferred<unknown>();
     mocks.read.mockReturnValue(pending.promise);
     const view = await mount(h(Probe, { value: solid }));
-    expect(mocks.read).toHaveBeenCalledWith(expect.objectContaining({ publicFetch }));
+    const [options] = mocks.read.mock.lastCall as [{ publicFetch: typeof fetch }];
+    await options.publicFetch(SENDER);
+    expect(publicFetch).toHaveBeenCalledWith(SENDER, expect.anything());
+    expect(solid.fetch).not.toHaveBeenCalled();
     expect(state).toEqual({});
     // A new session hides the old session's state at once.
     const other = makeSession({ webId: "https://other.example/#me" });
@@ -221,7 +245,7 @@ describe("useSharedInbox", () => {
 
 describe("SharedView", () => {
   const wrap = (child: ReturnType<typeof h>) =>
-    h(DriveProvider, { session, children: h(DriveUiProvider, null, child) });
+    h(DriveProvider, { session: makeSession(), children: h(DriveUiProvider, null, child) });
   it("lists inbox shares without requesting them, marks unread ones and opens a preview", async () => {
     localStorage.setItem(
       prefsKey,

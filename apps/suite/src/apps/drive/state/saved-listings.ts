@@ -110,6 +110,13 @@ export class SavedListings {
 
   private keep(url: string, items: readonly DriveItem[], opened: boolean): void {
     const folders = this.load();
+    // A folder that was deleted, moved or renamed is not asked for again at its old address.
+    const there = new Set(items.map((item) => item.url));
+    for (const key of [...folders.keys()])
+      if (key !== url && key.startsWith(url)) {
+        const step = key.slice(0, key.indexOf("/", url.length) + 1);
+        if (!there.has(step)) folders.delete(key);
+      }
     folders.set(url, {
       url,
       at: Date.now(),

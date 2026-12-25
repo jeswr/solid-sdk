@@ -421,7 +421,9 @@ describe("Money data against the demo pod", () => {
     const preview = await imports.previewImport(client, a.id, "GBP", text, "csv", options, [
       { category: cat, description: { match: "contains", value: "Salary" } },
     ]);
-    expect(preview.map((row) => row.duplicate)).toEqual([true, false, false, true]);
+    expect(preview.map((row) => row.duplicate)).toEqual([true, false, false, false]);
+    // Two equal payments on one day are two; here the person leaves one out.
+    must(preview[3]).include = false;
     expect(must(preview[2]).category).toBe(cat);
     const progress = vi.fn();
     const result = await imports.commitImport(

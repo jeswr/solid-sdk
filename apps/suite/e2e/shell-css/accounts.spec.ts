@@ -123,7 +123,7 @@ async function addAccount(page: Page, current: AccountName, name: AccountName) {
     { timeout: 30_000 },
   );
   await accessible(page);
-  await page.getByRole("textbox", { name: "WebID", exact: true }).fill(account.webId);
+  await page.getByRole("textbox", { name: "Account ID", exact: true }).fill(account.webId);
   const [popup] = await Promise.all([
     page.context().waitForEvent("page"),
     page.getByRole("button", { name: "Continue", exact: true }).click(),
@@ -232,13 +232,8 @@ test("scenario 5: switch Alice/Bob with isolated data and keep Bob signed in whe
   }
 });
 
-// Runs up to Bob's first view of the deep link (16 Dec 2026, local CSS): Alice's view and the
-// share pass, and Bob's own DPoP client reads the file, but the suite's Drive shows Bob "Can't
-// open this folder" with "Sign in again to continue". Enable once the suite reads a folder
-// shared from another pod with the second account's session.
-test.fixme("scenario 5: switching to Bob preserves Alice's shared-folder deep link", async ({
-  page,
-}) => {
+// The folder is on Alice's pod, so the suite asks Bob before it opens it with his account.
+test("scenario 5: switching to Bob preserves Alice's shared-folder deep link", async ({ page }) => {
   test.setTimeout(240_000);
   const issuer = cssAccount("alice").issuer;
   const nonce = randomUUID();
@@ -277,7 +272,7 @@ test.fixme("scenario 5: switching to Bob preserves Alice's shared-folder deep li
       dialog.getByRole("combobox", { name: "New person's role", exact: true }),
     ).toContainText("Viewer");
     await dialog.getByRole("button", { name: "Add", exact: true }).click();
-    const bobRow = dialog.getByRole("listitem", { name: cssAccount("bob").webId, exact: true });
+    const bobRow = dialog.locator(`[data-share-row="${cssAccount("bob").webId}"]`);
     await expect(bobRow.getByRole("combobox")).toContainText("Viewer");
     await expect(bobRow.getByRole("combobox")).toBeEnabled();
     await dialog.getByRole("button", { name: "Done", exact: true }).click();
@@ -291,12 +286,20 @@ test.fixme("scenario 5: switching to Bob preserves Alice's shared-folder deep li
       .toBe(200);
 
     const deepLink = `/drive/f/${encodeRef(folderUrl)}`;
-    const opened = async (name: AccountName) => {
+    const opened = async (name: AccountName, { asks = false } = {}) => {
       await expect(page).toHaveURL(deepLink);
       await expect(accountButton(page, name)).toBeVisible();
       const row = page.locator("tr[data-url]").filter({
         has: page.getByText(fileName, { exact: true }),
       });
+      const consent = page.getByRole("button", { name: "Open with your account", exact: true });
+      await expect(row.or(consent)).toBeVisible({ timeout: 30_000 });
+      if (asks) await expect(consent).toBeVisible();
+      if (await consent.isVisible()) {
+        expect(name).toBe("bob");
+        await accessible(page);
+        await consent.click();
+      }
       await expect(row).toBeVisible({ timeout: 30_000 });
       await expect(row).toHaveAttribute("data-url", fileUrl);
       await accessible(page);
@@ -305,7 +308,7 @@ test.fixme("scenario 5: switching to Bob preserves Alice's shared-folder deep li
     await opened("alice");
     // Adding Bob returns to the deep link; it is a resource reference, so it is kept.
     await addAccount(page, "alice", "bob");
-    await opened("bob");
+    await opened("bob", { asks: true });
     await switchTo(page, "bob", "alice");
     await opened("alice");
     await switchTo(page, "alice", "bob");

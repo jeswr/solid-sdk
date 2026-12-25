@@ -97,6 +97,41 @@ it.each([
 ])("derives scope for %s", (path, scope) => {
   expect(undoScope(path)).toBe(scope);
 });
+it("corrects the message of a change that ended differently, and takes back one that failed", async () => {
+  render(tree());
+  const undo = vi.fn(async () => {});
+  const partly = actions.push({ label: "Deleted 3 photos", undo });
+  const shown = state.notify.mock.results[0]?.value;
+  actions.amend(partly, "Deleted 2 of 3 photos");
+  expect(state.notify).toHaveBeenLastCalledWith(
+    "Deleted 2 of 3 photos",
+    expect.objectContaining({ id: shown, action: expect.objectContaining({ label: "Undo" }) }),
+  );
+  const failed = actions.push({ label: "Deleted a photo", undo });
+  const last = state.notify.mock.results.at(-1)?.value;
+  actions.amend(failed, undefined);
+  expect(state.notify.dismiss).toHaveBeenCalledExactlyOnceWith(last);
+  await act(async () => {
+    await actions.undo();
+  });
+  expect(undo).toHaveBeenCalledOnce();
+  expect(state.notify.success).toHaveBeenCalledWith(
+    "Undone: Deleted 2 of 3 photos",
+    expect.any(Object),
+  );
+  // Undone already, so there is nothing left to correct.
+  const calls = state.notify.mock.calls.length;
+  actions.amend(partly, "Late");
+  expect(state.notify).toHaveBeenCalledTimes(calls);
+});
+it("leaves a message that has gone by itself", () => {
+  render(tree());
+  const id = actions.push({ label: "Deleted 3 photos", undo: async () => {} });
+  state.notify.mock.calls[0]?.[1].onAutoClose();
+  actions.amend(id, "Deleted 2 of 3 photos");
+  expect(state.notify).toHaveBeenCalledOnce();
+  expect(actions.canUndo()).toBe(true);
+});
 it("scopes actions by route, targets toast IDs, and registers settings commands", async () => {
   const view = render(tree());
   const first = vi.fn(async () => {}),

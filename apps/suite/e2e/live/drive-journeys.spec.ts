@@ -132,6 +132,8 @@ for (const { name, copy, mimeType } of [
 
     await menu(page, name, /^Make a copy/);
     await expect(row(page, copy)).toBeVisible({ timeout: 30_000 });
+    // The copy is listed while it is still being checked, and can't be moved until that is done.
+    await expect(said(page, `Created ${copy}`)).toBeVisible({ timeout: 30_000 });
     await expect(row(page, name)).toBeVisible();
 
     await menu(page, copy, /^Move/);
@@ -173,7 +175,7 @@ for (const { name, copy, mimeType } of [
     await same(copy);
   });
 
-test("Drive shows its folders as they were without a connection", async ({ page, context }) => {
+test("Drive shows its folders as they were without a connection", async ({ page }) => {
   test.slow();
   await page.goto("/drive/my");
   const input = page.getByTestId("drive-upload-input");
@@ -200,7 +202,8 @@ test("Drive shows its folders as they were without a connection", async ({ page,
       ),
     )
     .toBe(true);
-  await context.setOffline(true);
+  // The person's own browser: the `context` fixture is another, empty one.
+  await page.context().setOffline(true);
   try {
     await page.reload();
     await expect(row(page, "watering rota.txt")).toBeVisible();
@@ -211,6 +214,6 @@ test("Drive shows its folders as they were without a connection", async ({ page,
         .first(),
     ).toBeVisible();
   } finally {
-    await context.setOffline(false);
+    await page.context().setOffline(false);
   }
 });

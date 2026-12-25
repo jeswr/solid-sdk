@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 /**
  * Stale-while-revalidate engine for §2.
  *
@@ -97,7 +98,7 @@ function reqLike(request: Request): RequestLike {
 }
 
 /** Add `X-Offline: stale` to a response without consuming its body. */
-function withOfflineStale(response: Response): Response {
+export function withOfflineStale(response: Response): Response {
   const headers = new Headers(response.headers);
   headers.set('X-Offline', 'stale');
   return new Response(response.body, {
@@ -519,7 +520,10 @@ function syntheticVaryAccept(): Headers {
  * was stored under (the #7-coherence corrective). The fast path (a single
  * Accept-keyed row, the overwhelmingly common case) still resolves in one compare.
  */
-async function lookupRecord(rl: RequestLike, deps: SwrDeps): Promise<CacheMetadata | undefined> {
+export async function lookupRecord(
+  rl: RequestLike,
+  deps: { meta: Pick<MetadataStore, 'getByUrl'> },
+): Promise<CacheMetadata | undefined> {
   const rows = await deps.meta.getByUrl(rl.url);
   if (rows.length === 0) return undefined;
   for (const row of rows) {

@@ -4,8 +4,9 @@
 
 import { X } from "lucide-react";
 import { Dialog } from "radix-ui";
-import type { ReactNode } from "react";
+import { type ReactNode, useRef } from "react";
 import { IconButton } from "../components/ui/icon-button.js";
+import { useShellNames } from "./names.js";
 
 /** Shell-only shadcn Sheet anatomy; Radix owns modality, Escape and focus trapping. */
 export function ShellSheet({
@@ -14,7 +15,7 @@ export function ShellSheet({
   onOpenChange,
   side,
   title,
-  closeLabel = `Close ${title.toLowerCase()}`,
+  closeLabel,
   children,
   restoreFocus,
   bare = false,
@@ -30,14 +31,24 @@ export function ShellSheet({
   /** The content brings its own heading and close button; the title is announced only. */
   bare?: boolean;
 }) {
+  const names = useShellNames();
+  const content = useRef<HTMLDivElement>(null);
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="suite-sheet-overlay" />
         <Dialog.Content
+          ref={content}
           id={id}
           className={`suite-sheet suite-sheet-${side}`}
           aria-describedby={undefined}
+          onOpenAutoFocus={(event) => {
+            // Where the person is, rather than the way out. Without a current page: the first control.
+            const current = content.current?.querySelector<HTMLElement>('a[aria-current="page"]');
+            if (!current) return;
+            event.preventDefault();
+            current.focus();
+          }}
           onCloseAutoFocus={(event) => {
             event.preventDefault();
             restoreFocus();
@@ -53,7 +64,8 @@ export function ShellSheet({
                   variant="ghost"
                   data-slot="shell-sheet-close"
                   className="suite-shell-icon-button"
-                  label={closeLabel}
+                  label={closeLabel ?? names.close(title)}
+                  tooltip={false}
                 >
                   <X size={20} strokeWidth={1.75} aria-hidden="true" />
                 </IconButton>

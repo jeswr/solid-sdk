@@ -22,6 +22,7 @@ vi.mock("next/navigation", () => ({
 vi.mock("../src/shell/session/accounts-provider", () => ({ useAccounts: () => fixture.accounts }));
 
 import { SessionGuard } from "../src/shell/session/session-guard";
+import { SignInError } from "../src/shell/session/types";
 import { ConnectionContext } from "../src/shell/sync/connection-state";
 
 const reauth = vi.fn(async () => {});
@@ -124,4 +125,63 @@ it("waits for a storage that does not answer, although there is a network", asyn
   expect(reload).toHaveBeenCalledOnce();
   await view.unmount();
   vi.useRealTimers();
+});
+
+// Dismissing the fingerprint prompt used to say that the session had ended.
+it("asks to unlock an account that is only locked, and says so when that is dismissed", async () => {
+  fixture.state = "online";
+  session("expired");
+  let locked = true;
+  fixture.accounts.isLockedAccount = () => locked;
+  const view = await mount(tree());
+  expect(title()).toBe("Your account is locked");
+  expect(document.body.textContent).toContain("You are still signed in.");
+  reauth.mockRejectedValueOnce(new SignInError("cancelled"));
+  await press("Unlock");
+  const alert = () => document.querySelector('[role="alert"]')?.textContent;
+  expect(alert()).toBe("It wasn't unlocked. Try again when you're ready.");
+  reauth.mockRejectedValueOnce(new SignInError("locked-out"));
+  await press("Unlock");
+  expect(alert()).toBe(new SignInError("locked-out").message);
+  // Unlocked, but the provider has ended the session meanwhile.
+  locked = false;
+  await view.render(tree());
+  expect(title()).toMatch(/^Your session ended/);
+  expect(reauth).toHaveBeenCalledTimes(2);
+  await view.unmount();
+});
+
+it("opens a locked account without a network when asked, and not by itself once connected", async () => {
+  session("expired");
+  fixture.accounts.isLockedAccount = () => true;
+  const view = await mount(tree());
+  expect(title()).toBe("Your account is locked");
+  await connect("online");
+  expect(reload).not.toHaveBeenCalled();
+  await connect("offline");
+  await press("Unlock");
+  expect(reload).toHaveBeenCalledOnce();
+  await view.unmount();
+});
+
+// Reading the sign-in unlocks the account before the provider has answered.
+it("does not reload the page under the sign-in that Unlock started", async () => {
+  session("expired");
+  let locked = true;
+  fixture.accounts.isLockedAccount = () => locked;
+  const view = await mount(tree());
+  await connect("online");
+  reauth.mockImplementationOnce(async () => {
+    locked = false;
+    await view.render(tree());
+    throw new SignInError("cancelled");
+  });
+  await press("Unlock");
+  expect(reload).not.toHaveBeenCalled();
+  expect(title()).toMatch(/^Your session ended/);
+  // It is unlocked by now, so this is about the sign-in.
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+    new SignInError("cancelled").message,
+  );
+  await view.unmount();
 });

@@ -66,6 +66,12 @@ When ancestor discovery is exhausted, `evidence` records `assumed-origin-root`. 
 does not authorize `did:service`, `lws:capability`, or root ACQ statements; only
 `notify:subscription` entries are mapped until a root is verified (SSD-CLI-16).
 
+`discoverStorage(url, options)` returns `{ description, features }`: the description and what
+`capabilities()` derives from it. It probes a Solid root while the description is still being
+read, so it takes two round trips after the root is found instead of five; the probe is wasted
+when the description already says everything. `probe(root, fetch, { head })` accepts the root's
+own HEAD headers for the same reason.
+
 ```ts
 import { resolveStorageDescription, probe } from '@jeswr/storage-capabilities';
 import { createMemoryCache, createIndexedDbCache } from '@jeswr/storage-capabilities/cache';
@@ -78,7 +84,8 @@ if (description.protocol === 'solid') {
 }
 ```
 
-The resolver uses a shared memory cache unless one is supplied. Both cache factories implement
+The resolver uses a shared memory cache unless one is supplied. Calls made together for one URL and
+cache take turns, so a server is asked once; each keeps its own transport and signal. Both cache factories implement
 `DescriptionCache`, including longest-prefix lookup with URL origin and path boundaries.
 Records include the description and optional probe. Memory cache reads/writes copy records;
 IndexedDB persists the same data using raw browser APIs, with no runtime adapter dependency.
@@ -233,7 +240,8 @@ body limits. Both caches share a contract suite; IndexedDB is tested with fake-i
 table with the draft's absence and profile rules. `capabilities(url, options)` resolves the storage, probes a Solid root (OPTIONS, then HEAD)
 only when the description leaves `accessControl` or `patch` unknown, caches the probe with the
 description, and returns `Features`. LWS storages are never probed. A failed probe leaves those
-features `unknown` and is retried on the next call.
+features `unknown` and is retried on the next call, as is one that a passing fault (no answer,
+408, 429 or a 5xx) left without the access-control model.
 
 The public signatures and `FeatureState` union stay unchanged. A missing entry means `unknown`,
 even in a fetched description (SSD-CLI-10); applications must check `state === 'available'`

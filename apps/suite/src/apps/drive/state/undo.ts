@@ -2,7 +2,7 @@
 import { wacView } from "../../../lib/wac-view";
 import { accessControl } from "../lib/client/access";
 import { createSolidDriveClient, DriveError, type MoveResource } from "../lib/client/client";
-import { discoveryOptions, requireResourceAssertion } from "../lib/client/commit";
+import { askVersion, discoveryOptions, requireResourceAssertion } from "../lib/client/commit";
 import { alreadyBridged, bridgeServerGaps } from "../lib/client/server-gaps";
 
 /**
@@ -64,7 +64,10 @@ export async function moveWithValidator(
           throw new Error("No validator for rollback");
         headers.set("if-match", createdEtag);
       }
-      const response = await transport(input, { ...init, headers });
+      const send = (headers: HeadersInit) => transport(input, { ...init, headers });
+      const response = await (method === "GET" || method === "HEAD"
+        ? askVersion(send, headers)
+        : send(headers));
       // Also verify the read response: some adapters ignore GET preconditions.
       // Never hand replacement bytes to the client's copy implementation.
       if (

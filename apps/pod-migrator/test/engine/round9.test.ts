@@ -40,7 +40,7 @@ const identities: Identity[] = [
 const isControl = (scope: Scope) => scope === "access" || scope === "memberAccess";
 const isMember = (scope: Scope) => scope.startsWith("member");
 const mode = (scope: Scope): Mode => (isControl(scope) ? "control" : "read");
-const modes = (scope: Scope, vocabulary = ACP) =>
+const modes = (scope: Scope, vocabulary = ACL) =>
   isControl(scope) ? [`${vocabulary}Read`, `${vocabulary}Write`] : [`${vocabulary}Read`];
 
 async function fixture(scope: Scope, targetSystem: "wac" | "acp", explicit = false) {
@@ -106,7 +106,7 @@ async function migrate(f: Fixture, check?: () => Promise<void>) {
 describe.each(scopes)("round 9: ESS source %s", (scope) => {
   describe.each(targets)("CSS %s target", (target) => {
     it.each([
-      ACL,
+      ACP,
       "urn:foreign:",
       `${ACP}unknown/`,
     ])("reports inactive %s grant modes before normalization", async (vocabulary) => {
@@ -131,12 +131,12 @@ describe.each(scopes)("round 9: ESS source %s", (scope) => {
     });
     it("keeps established grant modes and broad mixed-vocabulary denials", async () => {
       const f = await fixture(scope, target);
-      f.add("urn:r9:grant", "allow", [...modes(scope), `${ACL}Write`]).add(
+      f.add("urn:r9:grant", "allow", [...modes(scope), `${ACP}Write`]).add(
         `${ACP}allOf`,
         "urn:r9:public",
       );
       atom(f, "urn:r9:public", "PublicAgent");
-      f.add("urn:r9:deny", "deny", modes(scope, ACL)).add(`${ACP}allOf`, "urn:r9:public");
+      f.add("urn:r9:deny", "deny", modes(scope, ACP)).add(`${ACP}allOf`, "urn:r9:public");
       ownerExemption(f, "urn:r9:deny");
       await migrate(f);
       expect(await cssAccess(f.target, `${f.target.root}folder/file`, { agent: stranger })).toEqual(
@@ -145,8 +145,8 @@ describe.each(scopes)("round 9: ESS source %s", (scope) => {
     });
     it("preserves only established modes of a mixed source grant", async () => {
       const f = await fixture(scope, target);
-      const established = isControl(scope) ? [`${ACP}Read`] : modes(scope);
-      f.add("urn:r9:mixed", "allow", [...established, `${ACL}Write`]).add(
+      const established = isControl(scope) ? [`${ACL}Read`] : modes(scope);
+      f.add("urn:r9:mixed", "allow", [...established, `${ACP}Write`]).add(
         `${ACP}allOf`,
         "urn:r9:public",
       );
@@ -246,7 +246,7 @@ describe.each([
     n(f.source.acl(f.file)).add(`${ACP}resource`, f.file);
     n(f.source.acl(f.file)).add(`${ACP}accessControl`, "urn:child:control");
     n("urn:child:control").add(`${ACP}apply`, "urn:child:deny");
-    n("urn:child:deny").add(`${ACP}deny`, `${ACP}Append`);
+    n("urn:child:deny").add(`${ACP}deny`, `${ACL}Append`);
     n("urn:child:deny").add(`${ACP}allOf`, "urn:child:stranger");
     n("urn:child:stranger").add(`${ACP}agent`, stranger);
     f.source.setAcl(f.file, await serialize(child));
@@ -406,8 +406,8 @@ describe("round 10: auxiliary ACR nodes", () => {
     const aux = `${f.source.acl(f.file)}#aux`;
     f.n(aux).add(`${ACP}resource`, f.source.acl(f.file));
     f.n(aux).add(`${ACP}access`, "urn:r10:public");
-    f.n("urn:r10:public").add(`${ACP}allow`, `${ACP}Read`);
-    f.n("urn:r10:public").add(`${ACP}allow`, `${ACP}Write`);
+    f.n("urn:r10:public").add(`${ACP}allow`, `${ACL}Read`);
+    f.n("urn:r10:public").add(`${ACP}allow`, `${ACL}Write`);
     f.n("urn:r10:public").add(`${ACP}allOf`, "urn:r10:anyone");
     f.n("urn:r10:anyone").add(`${ACP}agent`, `${ACP}PublicAgent`);
     expect(() => readAcp(f.dataset, f.file, f.source.acl(f.file), "ess")).toThrow(
@@ -439,8 +439,8 @@ describe("round 10: auxiliary ACR nodes", () => {
       f.dataset.addQuad(s, DataFactory.namedNode(p), DataFactory.namedNode(o));
     add(subject, `${ACP}resource`, f.file);
     add(subject, `${ACP}access`, "urn:r11:public");
-    f.n("urn:r11:public").add(`${ACP}allow`, `${ACP}Read`);
-    f.n("urn:r11:public").add(`${ACP}allow`, `${ACP}Write`);
+    f.n("urn:r11:public").add(`${ACP}allow`, `${ACL}Read`);
+    f.n("urn:r11:public").add(`${ACP}allow`, `${ACL}Write`);
     f.n("urn:r11:public").add(`${ACP}allOf`, "urn:r11:anyone");
     f.n("urn:r11:anyone").add(`${ACP}agent`, `${ACP}PublicAgent`);
     expect(() => readAcp(f.dataset, f.file, f.source.acl(f.file), "ess")).toThrow();

@@ -121,3 +121,20 @@ it("keeps the goal for one kind under a name of its own", () => {
   expect(goalKey(2026, "all")).toBe("2026");
   expect(goalKey(2026, "book")).toBe("2026-book");
 });
+// Saving one goal used to delete what a newer version of Media had put in the file.
+it("leaves what it doesn't know in the goals file as it is", async () => {
+  const { storage, files } = setUp();
+  await files.saveGoal("2026", 24);
+  const url = `${root}media/settings/goals.json`;
+  await storage.write(url, '{"2025":5,"2026-song":6,"pages":{"2026":9000}}', {
+    contentType: "application/json",
+    ifMatch: (await storage.head(url)).etag as string,
+  });
+  expect(await files.saveGoal("2026", 30)).toEqual({ 2025: 5, 2026: 30 });
+  expect(JSON.parse(await (await storage.read(url)).text())).toEqual({
+    2025: 5,
+    2026: 30,
+    "2026-song": 6,
+    pages: { 2026: 9000 },
+  });
+});
