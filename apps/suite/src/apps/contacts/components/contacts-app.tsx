@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
@@ -337,7 +338,9 @@ function ContactsChrome({ children }: { children: ReactNode }) {
     forget();
     // Another search: its first Enter keeps to the matches.
     if (text.trim() !== entered.current) entered.current = "";
-    if (text.trim() === sought) return;
+    // The address changes before the router renders it. Typing the previous
+    // search again in that gap must put it back in the address as well.
+    if (text.trim() === written.current) return;
     const write = () => {
       unwritten.current = undefined;
       searchFor(text, true);

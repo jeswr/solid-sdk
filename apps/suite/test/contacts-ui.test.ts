@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
 
@@ -969,6 +970,54 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     await act(async () => env.push(`${env.href.split("?")[0]}?q=no-such-person-987`));
     await settle(() => expect(view.host.textContent).toContain("No matches"));
     await view.unmount();
+  });
+  it.each([
+    ["ada", ""],
+    ["", "ada"],
+  ])("writes a search changed back to '%s' before the router renders", async (initial, other) => {
+    // The standalone frame normally uses a submit-only search box. Use the app's
+    // own search here so every keystroke reaches the list, as in the signed-in shell.
+    const frame = await import("@/components/interim-shell/suite-frame");
+    const { AppSearch } = await import("../src/shell/search/app-search");
+    const Frame = frame.SuiteFrame;
+    const rendered = vi
+      .spyOn(frame, "SuiteFrame")
+      .mockImplementation(({ search, ...props }) =>
+        createElement(
+          Frame,
+          props,
+          search && createElement(AppSearch, { app: props.app, search }),
+          props.children,
+        ),
+      );
+    const view = await setup();
+    const previous = window.location.href;
+    try {
+      const start = initial ? `/contacts?q=${initial}` : "/contacts";
+      await act(async () => env.push(start));
+      // History updates synchronously. Hold the route snapshot at the earlier render.
+      vi.mocked(window.history.pushState).mockRestore();
+      vi.mocked(window.history.replaceState).mockRestore();
+      window.history.replaceState(null, "", start);
+      const box = view.host.querySelector<HTMLInputElement>(
+        "[data-global-search]",
+      ) as HTMLInputElement;
+      expect(box.value).toBe(initial);
+      for (const text of [other, initial]) {
+        await fill(box, text);
+        expect(box.value).toBe(text);
+        await click(document.body);
+        expect(
+          new URLSearchParams(window.location.search).get("q"),
+          `writing ${text} from ${initial}`,
+        ).toBe(text || null);
+        expect(box.value).toBe(text);
+      }
+    } finally {
+      rendered.mockRestore();
+      window.history.replaceState(null, "", previous);
+      await view.unmount();
+    }
   });
   it("lists the best match first, without letters, and opens it with Enter", async () => {
     // Used to sort the matches A to Z again, so a name one letter away came first.
