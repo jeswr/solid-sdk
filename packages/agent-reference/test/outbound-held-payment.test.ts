@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 CI fixes)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-22)
@@ -188,6 +189,26 @@ function fixture(
     );
   return { gate, release, intent, decision, admit, asks, lastCheck };
 }
+
+it.each([
+  true,
+  false,
+])("even an approved payment needs an exact running balance (limit %s)", async (limited) => {
+  const f = fixture(
+    {
+      personApproved: () => true,
+      paymentApprovalMatches: () => true,
+      paymentSpent: () => Number.MAX_SAFE_INTEGER,
+    },
+    { limited },
+  );
+  expect(f.release(f.intent, f.decision, [], false, approval)).toMatchObject({
+    outcome: "stop",
+    decision: { reason: "limit-exceeded" },
+  });
+  expect(f.asks()).toEqual([]);
+  await expect(f.gate.paymentOrder(f.intent)).rejects.toThrow("Payment was not checked");
+});
 
 it("stops an otherwise held payment when the task budget cannot be asked about", async () => {
   const f = fixture();

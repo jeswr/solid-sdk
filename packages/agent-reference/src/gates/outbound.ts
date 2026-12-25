@@ -1841,6 +1841,7 @@ export class OutboundGate {
       releaseId,
     );
     const designatedException = exception?.rule?.approvals;
+    const paymentRule = exception?.rule?.limit ? exception.rule.id : matched?.rule.id;
     const approvalMatch =
       designatedException && exception.rule
         ? { rule: exception.rule, withApproval: true }
@@ -1882,7 +1883,21 @@ export class OutboundGate {
       const payeeScoped = isPayeeScopedRule(matched?.rule);
       const canAsk = !!exception && !exception.exceeded;
       const requiresLimitApproval = canAsk && payeeScoped;
-      const paymentCapRefused = paymentExceeded && (matched?.withApproval || exception?.exceeded);
+      // Even an exception approved for this exact order needs a representable balance.
+      const amount = minorUnits(facts.amount, facts.currency);
+      const spent = this.deps.paymentSpent?.(
+        paymentRule ?? "",
+        facts.currency ?? "",
+        intent,
+        at,
+        releaseId,
+      );
+      const unsafeTotal =
+        spent !== undefined &&
+        amount !== undefined &&
+        (!Number.isSafeInteger(spent) || spent < 0 || !Number.isSafeInteger(spent + amount));
+      const paymentCapRefused =
+        unsafeTotal || (paymentExceeded && (matched?.withApproval || exception?.exceeded));
       paymentApprovalNeeded =
         (requiresLimitApproval && !designatedException) ||
         decision.basis === "owner-approval" ||
@@ -1964,13 +1979,7 @@ export class OutboundGate {
           verdicts,
           subject,
           v.check === "receipt" ? "receipt" : v.check,
-          v.ok
-            ? "pass"
-            : v.ask
-              ? "ask-principal"
-              : v.reason === "structured-form-required"
-                ? "ask-more"
-                : "fail",
+          v.ok ? "pass" : v.ask ? "ask-principal" : "fail",
           (v.check === "P4" ? bindingRefusal?.detail : undefined) ?? v.fact,
           {
             reason: v.reason ?? PASS_CODE[v.check],
@@ -1984,10 +1993,10 @@ export class OutboundGate {
       } else if (result.ask) {
         paymentApprovalReason = result.reason ?? "approval-required";
       } else {
-        const missing = result.reason === "structured-form-required";
-        const outcome = missing ? "ask-more" : "stop";
+        // A failed account or reference check cannot be cured by a person's approval.
+        // Only the mandate's unstructured-evidence branch may ask for more (CORE-OUT-15).
         this.decide(
-          outcome,
+          "stop",
           bindingRefusal?.detail ?? result.verdicts.at(-1)?.fact ?? "The payment is stopped.",
           result.reason,
         );
@@ -2002,11 +2011,11 @@ export class OutboundGate {
             },
           });
         return {
-          outcome,
+          outcome: "stop",
           verdicts,
           decision: {
             ...decision,
-            outcome: missing ? "ask-more" : "deny",
+            outcome: "deny",
             reason: result.reason ?? "protocol-violation",
           },
         };
@@ -2789,7 +2798,7 @@ export class OutboundGate {
     }
     const approvalRequirements = {
       designatedApprovalRequired: !!approvals,
-      paymentRule: exception?.rule?.limit ? exception.rule.id : matched?.rule.id,
+      paymentRule,
       ownerApprovalRequired:
         effective.basis === "owner-approval" ||
         !!demanded?.approvedBy ||

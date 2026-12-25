@@ -61,6 +61,7 @@ describe("the runtime's own guard on a gate run (CORE-C-2)", () => {
     ["outbound-gate", "ask-principal", "ask-more"],
     ["inbound-gate", "ask-principal", "fail"],
     ["inbound-gate", "ask-principal", "ask-more"],
+    ["inbound-gate", "ask-principal", "indeterminate"],
     ["outbound-gate", "ask-more", "fail"],
   ] as const)("the %s cannot record %s over %s", async (part, outcome, blocking) => {
     const { sink, trace, ledger } = await sinkFixture();
@@ -78,22 +79,30 @@ describe("the runtime's own guard on a gate run (CORE-C-2)", () => {
   it.each([
     ["outbound-gate", "go"],
     ["inbound-gate", "admit"],
+    ["inbound-gate", "ask-principal"],
+    ["outbound-gate", "ask-principal"],
+    ["inbound-gate", "ask-more"],
+    ["outbound-gate", "ask-more"],
   ] as const)("does not record %s %s without checks", async (part, outcome) => {
     const { sink, ledger } = await sinkFixture();
     const before = ledger.head();
     expect(() => sink.emit(decision(part, outcome))).toThrow(/without a verdict/);
     expect(ledger.head()).toEqual(before);
   });
-  it("asks for a missing payment reference without contradicting a failed check", async () => {
+  it("stops on a missing payment reference without asking anyone (CORE-OUT-15)", async () => {
     const f = await paymentFixture();
     await f.pay(f.rt, "missing", 500, undefined, "urn:missing:reference");
     expect(f.effects()).toBe(0);
     const events = f.recorder.events();
+    const failed = events.find((event) => event.check === "P4" && event.verdict === "fail");
+    expect(failed).toMatchObject({ reason: "structured-form-required" });
+    expect(events.some((event) => event.kind === "ask-principal")).toBe(false);
     expect(events).toContainEqual(
       expect.objectContaining({
         part: "outbound-gate",
         kind: "decision",
-        outcome: "ask-more",
+        gateRun: failed?.gateRun,
+        outcome: "stop",
         reason: "structured-form-required",
       }),
     );

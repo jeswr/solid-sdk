@@ -320,7 +320,11 @@ import {
   verifyLedgerEntrySeal,
   verifyLedgerRange,
 } from "../store/ledger.js";
-import { convertSavedPaymentTotals, periodKey } from "../store/payment-units.js";
+import {
+  checkedPaymentTotal,
+  convertSavedPaymentTotals,
+  periodKey,
+} from "../store/payment-units.js";
 import type {
   ConfigurationHold,
   ConfigurationMemoryEviction,
@@ -1011,7 +1015,7 @@ export class AgentRuntime {
         const gateRun = event.kind === "message-out" ? run?.released : run?.id;
         // CORE-C-2 and CORE-C-3a apply before the decision is recorded or a question shown.
         if (event.kind === "decision" && run) {
-          if (!run.verdicts.length && (event.outcome === "go" || event.outcome === "admit"))
+          if (!run.verdicts.length && event.outcome !== "stop" && event.outcome !== "refuse")
             throw new Error(`A gate run cannot end in ${event.outcome} without a verdict`);
           if (
             run.verdicts.some(({ check, verdict }) =>
@@ -1521,7 +1525,7 @@ export class AgentRuntime {
         const previousOrder = this.state.paymentOrders[facts.id];
         if (previousKey && previousKey !== digest)
           throw new Error("Payment instalment already ordered");
-        this.state.paymentTotals[key] = (previousTotal ?? 0) + amountMinor;
+        this.state.paymentTotals[key] = checkedPaymentTotal((previousTotal ?? 0) + amountMinor);
         this.state.paymentOrderKeys[data.onceKey] = digest;
         this.state.paymentOrders[facts.id] = {
           data,
@@ -10967,7 +10971,11 @@ export class AgentRuntime {
     const period = periodKey(rule, String(plan.intent.parameters.currency), at);
     if (period === reservation.period) return;
     const { amountMinor } = reservation;
-    const oldTotal = this.state.paymentTotals[reservation.period]! - amountMinor;
+    // Validate both sides before changing either balance or recording a release.
+    const oldTotal = checkedPaymentTotal(
+      this.state.paymentTotals[reservation.period]! - amountMinor,
+    );
+    const totalMinor = checkedPaymentTotal((this.state.paymentTotals[period] ?? 0) + amountMinor);
     if (oldTotal === 0) delete this.state.paymentTotals[reservation.period];
     else this.state.paymentTotals[reservation.period] = oldTotal;
     this.record({
@@ -10979,7 +10987,6 @@ export class AgentRuntime {
       reason: "mandate-changed",
       at,
     });
-    const totalMinor = (this.state.paymentTotals[period] ?? 0) + amountMinor;
     this.state.paymentTotals[period] = totalMinor;
     this.state.paymentReservations[plan.key] = { ...reservation, period };
     this.record({

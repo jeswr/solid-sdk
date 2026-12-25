@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 /**
  * The verdicts that rule out an outcome (CORE-C-2, CORE-C-3a). The runtime refuses to record an
  * outcome over one of them, and the check on recorded traces applies the same rules.
@@ -10,7 +11,8 @@ const ITEM_CHECKS: ReadonlySet<string> = new Set(["source", "terms", "fitness"])
 const RULED_OUT: Readonly<Record<string, readonly string[]>> = {
   "outbound-gate ask-principal": ["fail", "ask-more"],
   "outbound-gate ask-more": ["fail"],
-  "inbound-gate ask-principal": ["fail", "ask-more"],
+  // An unresolved inbound check requires evidence or a refusal (CORE-C-3).
+  "inbound-gate ask-principal": ["fail", "ask-more", "indeterminate"],
 };
 
 /** Whether a gate run that holds this verdict must not end in this outcome. */

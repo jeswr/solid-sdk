@@ -146,6 +146,9 @@ describe("the rules for a gate run", () => {
     const hold = { ...admit, outcome: "ask-principal" } as const;
     expect(gateRunProblems([into("authority", "ask-principal"), hold])).toEqual([]);
     expect(
+      gateRunProblems([into("source", "indeterminate"), into("authority", "ask-principal"), hold]),
+    ).toHaveLength(1);
+    expect(
       gateRunProblems([into("authority", "fail"), into("authority", "ask-principal"), hold]),
     ).toHaveLength(1);
     expect(gateRunProblems([into("source"), into("source", "fail"), admit])).toEqual([]);

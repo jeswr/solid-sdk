@@ -40,7 +40,7 @@ function conversionOf(period: string): Conversion | undefined {
   };
 }
 
-function checked(amount: number): number {
+export function checkedPaymentTotal(amount: number): number {
   if (!Number.isSafeInteger(amount) || amount < 0)
     throw new Error("Invalid payment total or reservation");
   return amount;
@@ -52,22 +52,22 @@ export function convertSavedPaymentTotals(state: RuntimeState): void {
   const reservations = { ...state.paymentReservations };
   const totals: Record<string, number> = {};
   for (const [id, reservation] of Object.entries(state.paymentReservations)) {
-    const held = checked(reservation.amountMinor);
+    const held = checkedPaymentTotal(reservation.amountMinor);
     const balance = remaining.get(reservation.period);
     if (balance === undefined) throw new Error("Missing payment total for reservation");
-    remaining.set(reservation.period, checked(checked(balance) - held));
+    remaining.set(reservation.period, checkedPaymentTotal(checkedPaymentTotal(balance) - held));
     const conversion = conversionOf(reservation.period);
     const period = conversion?.period ?? reservation.period;
     const amountMinor = conversion?.amount(held) ?? held;
-    totals[period] = checked((totals[period] ?? 0) + amountMinor);
+    totals[period] = checkedPaymentTotal((totals[period] ?? 0) + amountMinor);
     if (conversion) reservations[id] = { ...reservation, period, amountMinor };
   }
   // Round the rest separately. Releasing a rounded-up reservation must never refund prior spend.
   for (const [key, total] of remaining) {
     const conversion = conversionOf(key);
     const period = conversion?.period ?? key;
-    const converted = conversion?.amount(checked(total)) ?? checked(total);
-    totals[period] = checked((totals[period] ?? 0) + converted);
+    const converted = conversion?.amount(checkedPaymentTotal(total)) ?? checkedPaymentTotal(total);
+    totals[period] = checkedPaymentTotal((totals[period] ?? 0) + converted);
   }
   state.paymentReservations = reservations;
   state.paymentTotals = totals;

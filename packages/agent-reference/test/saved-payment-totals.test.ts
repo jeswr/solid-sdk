@@ -112,6 +112,30 @@ it("adds an old total to one already kept in the new unit", () => {
   expect(state.paymentTotals).toEqual({ [periodKey(rule, "KWD", at)]: 6000 });
 });
 
+it("does not debit the previous month if a reservation cannot fit in the new month", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make();
+  const state = runtime["state"];
+  const previous = old("GBP");
+  const next = "2026-12-01T00:00:00.000Z";
+  state.paymentTotals[previous] = 200;
+  state.paymentTotals[periodKey(rule, "GBP", next)] = Number.MAX_SAFE_INTEGER;
+  state.paymentReservations["urn:r"] = {
+    period: previous,
+    amountMinor: 100,
+    digest: "sha-256:payment",
+  };
+  const before = structuredClone(state.paymentTotals);
+  const head = f.ledger.entries().length;
+  const payment = { key: "urn:r", intent: { parameters: { currency: "GBP" } } };
+  expect(() => runtime["movePaymentReservation"](payment as never, rule, next)).toThrow(
+    /payment total/i,
+  );
+  expect(state.paymentTotals).toEqual(before);
+  expect(state.paymentReservations["urn:r"]?.period).toBe(previous);
+  expect(f.ledger.entries()).toHaveLength(head);
+});
+
 // 5 KWD paid before the upgrade was read as 0.5 KWD, so 9.5 KWD more passed a limit of 10 (R3).
 it("a runtime that loads an old snapshot counts what was already spent", async () => {
   const f = await controlsFixture();
