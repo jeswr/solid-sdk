@@ -1647,19 +1647,6 @@
   text-align: left;
   max-width: 100%;
 }
-.docs-comment-menu {
-  position: relative;
-}
-.docs-comment-menu-items {
-  position: absolute;
-  z-index: 10;
-  right: 0;
-  display: grid;
-  padding: 8px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  box-shadow: var(--shadow-2);
-}
 .docs-comment-filters {
   display: flex;
   gap: 4px;

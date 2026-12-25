@@ -37,6 +37,11 @@ let editor: Editor;
 let threads: CommentThread[];
 let api: ReturnType<typeof useDocumentComments>;
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
+const menuItem = (name: string) => screen.getByRole("menuitem", { name });
+const openMenu = (trigger: HTMLElement) => {
+  trigger.focus();
+  fireEvent.keyDown(trigger, { key: "Enter" });
+};
 function Harness() {
   api = useDocumentComments(runtime, editor);
   return (
@@ -74,6 +79,14 @@ beforeEach(() => {
   Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
   Range.prototype.getBoundingClientRect = () =>
     ({ top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 }) as DOMRect;
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
   const doc = prosemirrorJSONToYDoc(getSchema(baseExtensions(fetch)), {
     type: "doc",
     content: [{ type: "paragraph", content: [{ type: "text", text: "alpha beta gamma delta" }] }],
@@ -213,6 +226,109 @@ it("steps to the next and previous anchored comment without leaving the document
   expect(moved).toBe(false);
 });
 
+// Resolve and Delete used to drop the keyboard to the top of the page without a word.
+it("moves to the next comment, or the heading, when one is resolved or deleted, and says so", async () => {
+  const own = threads.map((item) => ({ ...item, root: { ...item.root, creator: webId } }));
+  threads = own;
+  vi.spyOn(DocumentCommentStore.prototype, "setResolved").mockImplementation(async (root) => {
+    threads = threads.map((item) =>
+      item.root.url === root.url ? { ...item, root: { ...item.root, resolved: true } } : item,
+    );
+    return root;
+  });
+  vi.spyOn(DocumentCommentStore.prototype, "delete").mockImplementation(async (gone) => {
+    threads = threads.filter(({ root }) => root.url !== gone.url);
+    return "removed";
+  });
+  render(<Harness />);
+  await waitFor(() => expect(button("Comments, 3 open")).toBeTruthy());
+  await act(async () => api.toggle());
+  const news = () => screen.getByRole("status").textContent;
+  const article = (name: RegExp) => screen.getByRole("article", { name });
+  const press = async (control: HTMLElement) => {
+    control.focus();
+    await act(async () => fireEvent.click(control));
+  };
+  await press(within(article(/alpha/)).getByRole("button", { name: "Resolve" }));
+  await waitFor(() => expect(document.activeElement).toBe(article(/gamma/)));
+  expect(news()).toBe("Comment resolved");
+  openMenu(within(article(/gamma/)).getByRole("button", { name: "Comment options" }));
+  fireEvent.click(menuItem("Delete"));
+  await waitFor(() => expect(document.activeElement).toBe(article(/zzzz/)));
+  expect(news()).toBe("Comment deleted");
+  // Where resolved comments stay listed, so does the keyboard.
+  fireEvent.click(button("All"));
+  await press(within(article(/zzzz/)).getByRole("button", { name: "Resolve" }));
+  await waitFor(() => expect(document.activeElement).toBe(article(/zzzz/)));
+  openMenu(within(article(/zzzz/)).getByRole("button", { name: "Comment options" }));
+  fireEvent.click(menuItem("Delete"));
+  await waitFor(() =>
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Comments" })),
+  );
+  openMenu(within(article(/beta/)).getByRole("button", { name: "Comment options" }));
+  fireEvent.click(menuItem("Reopen"));
+  await waitFor(() => expect(news()).toBe("Comment reopened"));
+  // Somebody who has gone on to something else is left there.
+  let finish = () => {};
+  const waiting = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  vi.mocked(DocumentCommentStore.prototype.delete).mockImplementationOnce(async () => {
+    await waiting;
+    threads = [];
+    return "removed";
+  });
+  openMenu(within(article(/beta/)).getByRole("button", { name: "Comment options" }));
+  fireEvent.click(menuItem("Delete"));
+  await waitFor(() => expect(DocumentCommentStore.prototype.delete).toHaveBeenCalledTimes(3));
+  button("Close comments").focus();
+  await act(async () => finish());
+  await screen.findByText("No comments yet");
+  expect(document.activeElement).toBe(button("Close comments"));
+});
+
+it("leaves everything where it is when a comment can't be resolved, and says why offline", async () => {
+  vi.spyOn(DocumentCommentStore.prototype, "setResolved").mockRejectedValue(new Error("No"));
+  threads = threads.map((item) => ({ ...item, root: { ...item.root, creator: webId } }));
+  const view = render(<Harness />);
+  await waitFor(() => expect(button("Comments, 3 open")).toBeTruthy());
+  await act(async () => api.toggle());
+  const alpha = screen.getByRole("article", { name: /alpha/ });
+  const resolve = within(alpha).getByRole("button", { name: "Resolve" });
+  resolve.focus();
+  await act(async () => fireEvent.click(resolve));
+  expect(screen.getByRole("alert").textContent).toBe("No");
+  expect(document.activeElement).toBe(resolve);
+  expect(screen.getByRole("status").textContent).toBe("");
+  runtime.online = false;
+  view.rerender(<Harness />);
+  openMenu(within(alpha).getByRole("button", { name: "Comment options" }));
+  const remove = menuItem("Delete");
+  expect(remove.getAttribute("aria-disabled")).toBe("true");
+  expect(
+    document.getElementById(remove.getAttribute("aria-describedby") as string)?.textContent,
+  ).toBe("Reconnect to comment on this document.");
+});
+
+it("says which comment it has gone to, who wrote it and what they said", async () => {
+  threads = threads.filter(({ root }) => !root.resolved);
+  render(<Harness />);
+  await waitFor(() => expect(button("Comments, 3 open")).toBeTruthy());
+  const news = () => screen.getByRole("status").textContent;
+  await act(async () => void api.step(1));
+  expect(news()).toBe("Comment 1 of 2, bob.example: About alpha");
+  await act(async () => void api.step(1));
+  expect(news()).toBe("Comment 2 of 2, bob.example: About gamma");
+  // With only one to go to, going there again is still read out.
+  threads = threads.slice(0, 1);
+  await act(async () => window.dispatchEvent(new Event("focus")));
+  await act(async () => void api.step(1));
+  const once = news();
+  await act(async () => void api.step(1));
+  expect(news()).not.toBe(once);
+  expect(news()?.trim()).toBe("Comment 1 of 1, bob.example: About gamma");
+});
+
 it("toggles the pane and copies a thread link from the comment menu", async () => {
   const writeText = vi.fn().mockResolvedValue(undefined);
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
@@ -223,19 +339,21 @@ it("toggles the pane and copies a thread link from the comment menu", async () =
   await act(async () => api.toggle());
   const article = screen.getByRole("article", { name: /alpha/ });
   // Another author's thread still offers the link, but not Edit or Delete.
-  fireEvent.click(within(article).getByRole("button", { name: "Comment options" }));
-  expect(within(article).queryByRole("button", { name: "Edit" })).toBeNull();
-  fireEvent.click(within(article).getByRole("button", { name: "Copy link" }));
+  openMenu(within(article).getByRole("button", { name: "Comment options" }));
+  expect(screen.queryByRole("menuitem", { name: "Edit" })).toBeNull();
+  fireEvent.click(menuItem("Copy link"));
   await waitFor(() => expect(success).toHaveBeenCalledWith("Link copied"));
   expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/docs/d/ref#comment=alpha`);
-  expect(within(article).queryByRole("button", { name: "Copy link" })).toBeNull();
+  expect(screen.queryByRole("menuitem", { name: "Copy link" })).toBeNull();
   // Focus returns to the menu trigger instead of falling to <body> (L4).
-  expect(document.activeElement).toBe(
-    within(article).getByRole("button", { name: "Comment options" }),
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      within(article).getByRole("button", { name: "Comment options" }),
+    ),
   );
   writeText.mockRejectedValueOnce(new Error("denied"));
-  fireEvent.click(within(article).getByRole("button", { name: "Comment options" }));
-  fireEvent.click(within(article).getByRole("button", { name: "Copy link" }));
+  openMenu(within(article).getByRole("button", { name: "Comment options" }));
+  fireEvent.click(menuItem("Copy link"));
   await waitFor(() => expect(error).toHaveBeenCalledOnce());
   await act(async () => api.toggle());
   expect(screen.queryByRole("complementary")).toBeNull();

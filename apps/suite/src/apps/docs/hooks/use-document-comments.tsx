@@ -102,6 +102,9 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
   const [error, setError] = useState<string>();
   const [loadError, setLoadError] = useState<string>();
   const [filter, setFilter] = useState<CommentFilter>("open");
+  const [said, setSaid] = useState("");
+  /** The same words twice are only read twice if they differ. */
+  const say = (words: string) => setSaid((last) => (last === words ? `${words}\u00a0` : words));
   const [, redraw] = useState(0);
   const origin = useRef<HTMLElement | null>(null);
   const pending = useRef(false);
@@ -425,6 +428,9 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
     setFocusRequest({ url: thread.root.url, focus: false });
     setOpen(true);
     reveal(thread.root);
+    say(
+      `Comment ${anchored.indexOf(thread) + 1} of ${anchored.length}, ${authorName(thread.root.creator)}: ${thread.root.text}`,
+    );
     return true;
   };
   const copyLink = async (root: DocumentComment) => {
@@ -445,6 +451,7 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
         count={threads.filter(({ root }) => !root.resolved).length}
         open={open}
         toggle={toggle}
+        said={said}
       />
     ),
     sidebar: open ? (
@@ -504,8 +511,8 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
               wrote("edited comment", text),
               true,
             ),
-          delete: (comment) =>
-            act(
+          delete: async (comment) => {
+            const done = await act(
               async (current) => {
                 const result = await current.delete(comment, runtime.session.webId);
                 if (
@@ -519,12 +526,21 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
               },
               { act: "delete", what: "comment" },
               true,
-            ),
-          resolve: (root, resolved) =>
+            );
+            if (done) say(comment.kind === "root" ? "Comment deleted" : "Reply deleted");
+            return done;
+          },
+          resolve: async (root, resolved) => {
             // Not done again later: someone may have answered or resolved it since.
-            act((current) => current.setResolved(root, resolved, runtime.session.webId), {
-              what: resolved ? "resolved comment" : "reopened comment",
-            }),
+            const done = await act(
+              (current) => current.setResolved(root, resolved, runtime.session.webId),
+              {
+                what: resolved ? "resolved comment" : "reopened comment",
+              },
+            );
+            if (done) say(resolved ? "Comment resolved" : "Comment reopened");
+            return done;
+          },
           copyLink: (root) => void copyLink(root),
         }}
         orphan={(comment) => !anchors.has(comment)}
