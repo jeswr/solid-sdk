@@ -37,6 +37,7 @@ import {
   ownAccessGuards,
   policyOwner,
   privateAcl,
+  readingAhead,
   requireAccess,
   resourceDiscoveryOptions,
   type VerifyAccess,
@@ -1309,9 +1310,15 @@ export function createSolidDriveClient(options: {
         rechecks: [
           async () => {
             const look = access.looks.fresh();
-            await binding?.recheck(look);
-            await recheckScope(scope, look);
-            await verifyAccess?.(look);
+            await readingAhead(
+              [...scope].map((check) => check.binding),
+              look,
+              async () => {
+                await binding?.recheck(look);
+                await recheckScope(scope, look);
+                await verifyAccess?.(look);
+              },
+            );
             await verifyProtection();
           },
         ],

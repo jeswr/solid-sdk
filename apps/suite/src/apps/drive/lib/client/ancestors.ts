@@ -15,6 +15,7 @@ import {
   type OwnAccess,
   ownAccessGuards,
   privateAcl,
+  readingAhead,
   requireAccess,
   samePolicy,
   type VerifyAccess,
@@ -26,6 +27,7 @@ import {
   Compensation,
   checkIdentity,
   commitIrreversible,
+  settleTogether,
 } from "./commit";
 import { rethrowPendingDeletion } from "./deletion";
 import { type ProtectionRequirement, protectionLedger } from "./protection-ledger";
@@ -119,16 +121,22 @@ export function ancestorGuard(options: {
     etag: string,
     verifyResourceHeaders: NonNullable<CommitChecks["verifyHeaders"]>,
   ) => {
-    await access.checkOwn({ url: policy.url, policy });
     const { verifyResourceTransition: _transition, ...original } = policy;
     let checked: OwnAccess = original;
-    await checkIdentity(http, url, etag, options.error, false, (headers) => {
-      access.verifyEndpoint(url, headers, {
-        url: policy.url,
-        verifyResourceHeaders,
-      });
-      checked = { ...original, verifyResourceHeaders: access.captureEndpoint(url, headers) };
-    });
+    await settleTogether(
+      [
+        () => access.checkOwn({ url: policy.url, policy }),
+        () =>
+          checkIdentity(http, url, etag, options.error, false, (headers) => {
+            access.verifyEndpoint(url, headers, {
+              url: policy.url,
+              verifyResourceHeaders,
+            });
+            checked = { ...original, verifyResourceHeaders: access.captureEndpoint(url, headers) };
+          }),
+      ],
+      (check) => check(),
+    );
     return checked;
   };
   const retireProtection = async (
@@ -285,8 +293,10 @@ export function ancestorGuard(options: {
         rechecks: [
           async () => {
             const look = access.looks.fresh();
-            await verifyAccess?.(look);
-            await binding.recheck(look);
+            await readingAhead([binding], look, async () => {
+              await verifyAccess?.(look);
+              await binding.recheck(look);
+            });
           },
         ],
         step: put,
@@ -302,8 +312,11 @@ export function ancestorGuard(options: {
             ...(endpoint ? { ownAcl: { url: endpoint, etag: null } } : {}),
           });
         }
-        await verifyAccess?.(access.looks.recent());
-        await binding.recheck(access.looks.recent());
+        const look = access.looks.recent();
+        await readingAhead([binding], look, async () => {
+          await verifyAccess?.(look);
+          await binding.recheck(look);
+        });
         // Without the new item's version nothing says that the access goes to what was made here.
         if (decision.kind === "archived" && !response.headers.get("etag"))
           throw new DriveAccessError("Creation receipt unavailable");
@@ -342,9 +355,16 @@ export function ancestorGuard(options: {
   const archived = async (url: string): Promise<OwnAccess | undefined> => {
     // Unreadable/malformed historical metadata is unknown access, never permission to inherit.
     try {
-      let root = parent(url);
-      while (root.startsWith(storageUrl)) {
-        const saved = await options.readRdf(`${root}.trash/index.ttl`);
+      const roots: string[] = [];
+      for (let root = parent(url); root.startsWith(storageUrl); root = parent(root)) {
+        roots.push(root);
+        if (root === storageUrl) break;
+      }
+      const indexes = roots.map((root) => options.readRdf(`${root}.trash/index.ttl`));
+      await Promise.allSettled(indexes);
+      // The nearest folder's record counts, whichever was read first.
+      for (const [at, root] of roots.entries()) {
+        const saved = await indexes[at];
         if (saved) {
           const index = trashIndexFrom(saved.dataset);
           for (const entry of trashEntries(index)) {
@@ -372,8 +392,6 @@ export function ancestorGuard(options: {
             };
           }
         }
-        if (root === storageUrl) break;
-        root = parent(root);
       }
     } catch {
       // The owner-only fallback is also verified before any children are written.
@@ -429,7 +447,7 @@ export function ancestorGuard(options: {
         private: !original,
       });
     }
-    for (const container of containers) {
+    const settle = async (container: string) => {
       const plan = plans.find((candidate) => candidate.url === container);
       // Recheck existing ancestors too: a delayed HEAD can outlive failed provisioning.
       await singleFlight(container, async () => {
@@ -465,7 +483,12 @@ export function ancestorGuard(options: {
         await create(container, { kind: "archived", acl: policy, from });
         if (plan?.private && !container.includes("/.trash/")) options.onPrivateFolder?.(container);
       });
-    }
+    };
+    const required = await Promise.all(containers.map((container) => ledger.get(container)));
+    // Folders are made, and their protection repaired, from the top down. When all of them are
+    // there and none has anything to repair, they are only read, which can be done together.
+    if (!plans.length && !required.some(Boolean)) await settleTogether(containers, settle);
+    else for (const container of containers) await settle(container);
     // Only the provisioner holding this resource's flight may skip its own requirement.
     if (!creating) await check(destination, allowAbsent);
     return demo;

@@ -53,6 +53,6 @@ it("moving a file to Trash waits for the server a limited number of times", asyn
   const [nextRounds, next] = await trash("b.txt");
   // Checks that don't depend on each other are made together. One at a time they took 356 and 319
   // rounds, of 389 and 357 requests.
-  expect(firstRounds, `${first} requests`).toBeLessThanOrEqual(210);
-  expect(nextRounds, `${next} requests`).toBeLessThanOrEqual(200);
+  expect(firstRounds, `${first} requests`).toBeLessThanOrEqual(185);
+  expect(nextRounds, `${next} requests`).toBeLessThanOrEqual(176);
 }, 60_000);

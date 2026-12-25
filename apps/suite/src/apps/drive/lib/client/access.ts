@@ -546,6 +546,8 @@ export function accessControl(
       if (step?.own) break;
       address = parent(address);
     }
+    // The walk takes them in order, and meets a failure only when it gets there.
+    for (const pending of ahead.values()) pending.catch(() => undefined);
     return ahead;
   };
   const effective = async (
@@ -954,6 +956,23 @@ export async function bindAccess(
     },
   };
   return binding;
+}
+
+/**
+ * Begin the reads these bindings will need for this look while `work` makes its own. It decides
+ * nothing: `work` still checks every binding, in its own order, against what the look has read.
+ */
+export async function readingAhead<T>(
+  bindings: readonly { recheck(look: AccessLook): Promise<void> }[],
+  look: AccessLook,
+  work: () => Promise<T>,
+): Promise<T> {
+  const ahead = Promise.allSettled(bindings.slice(0, 8).map((binding) => binding.recheck(look)));
+  try {
+    return await work();
+  } finally {
+    await ahead;
+  }
 }
 
 export type AccessBinding = Awaited<ReturnType<typeof bindAccess>>;
