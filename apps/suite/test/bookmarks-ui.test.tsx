@@ -34,7 +34,10 @@ vi.mock("../src/apps/bookmarks/state/bookmarks-context", () => ({
 }));
 vi.mock("../src/lib/session/pod-session", () => ({
   PodSessionProvider: ({ children }: { children: ReactNode }) => children,
-  usePodSessionState: () => ({ status: "ready", session: {} }),
+  usePodSessionState: () => ({
+    status: "ready",
+    session: { webId: "https://me.example/#i", storageUrl: "https://me.example/" },
+  }),
 }));
 vi.mock("../src/shell/app-frame", () => ({
   AppSessionGuard: ({ children }: { children: ReactNode }) => children,
@@ -91,6 +94,7 @@ beforeEach(() => {
   address = "";
   history.replaceState(null, "", "/bookmarks");
   localStorage.clear();
+  sessionStorage.clear();
   vi.clearAllMocks();
   host = document.createElement("div");
   document.body.append(host);
@@ -673,6 +677,99 @@ it("does not import a link that is already saved under another spelling", async 
       "1 bookmark to import. 1 already saved.",
     ),
   );
+});
+
+const unsentKey = "suite.bookmarks.unsent.v1:https://me.example/#i\u0000https://me.example/";
+const leftBehind = (id: string, url: string, more = {}) => ({
+  id,
+  data: { url, tags: [], created: "2026-12-24T10:00:00.000Z", archived: false, ...more },
+});
+// The list showed the link at once, so a reload before the pod had it lost what looked saved.
+it("keeps a link until the pod has it, also when the page closing is what failed it", async () => {
+  await render();
+  const kept = () => JSON.parse(sessionStorage.getItem(unsentKey) ?? "[]").length;
+  let answer = (_ok: boolean) => {};
+  const slow = () => new Promise<boolean>((resolve) => (answer = resolve));
+  vi.mocked(store.add).mockImplementationOnce(slow);
+  await type(field("Link to save"), "example.com/slow");
+  await click(button("Save"));
+  expect(kept()).toBe(1);
+  await act(async () => answer(true));
+  expect(kept()).toBe(0);
+  vi.useFakeTimers();
+  vi.mocked(store.add).mockImplementationOnce(slow);
+  await type(field("Link to save"), "example.com/cut-off");
+  await click(button("Save"));
+  await act(async () => answer(false));
+  expect(kept()).toBe(1);
+  // The page is still here, and the link is back in the box: that is the one copy now.
+  await act(async () => vi.advanceTimersByTime(1000));
+  expect(kept()).toBe(0);
+  expect(field("Link to save").value).toBe("example.com/cut-off");
+});
+
+it("keeps a failed link for next time when the box can't take it back", async () => {
+  sessionStorage.setItem(
+    unsentKey,
+    JSON.stringify(["a", "b"].map((id) => leftBehind(id, `https://example.com/${id}`))),
+  );
+  vi.useFakeTimers();
+  vi.mocked(store.add).mockResolvedValue(false);
+  await render();
+  await act(async () => vi.advanceTimersByTime(1000));
+  expect(store.add).toHaveBeenCalledTimes(2);
+  expect(field("Link to save").value).toBe("https://example.com/a");
+  const kept = () =>
+    JSON.parse(sessionStorage.getItem(unsentKey) ?? "[]").map(({ id }: { id: string }) => id);
+  expect(kept()).toEqual(["b"]);
+  // Opening another app or account closes the box while the link is still being saved.
+  let answer = (_ok: boolean) => {};
+  vi.mocked(store.add).mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  await render();
+  expect(store.add).toHaveBeenCalledTimes(3);
+  await act(async () => root.unmount());
+  await act(async () => answer(false));
+  await act(async () => vi.advanceTimersByTime(1000));
+  expect(kept()).toEqual(["b"]);
+  root = createRoot(host);
+  vi.mocked(store.add).mockImplementation(async () => true);
+  await render();
+  expect(store.add).toHaveBeenCalledTimes(4);
+  expect(kept()).toEqual([]);
+});
+
+it("does not bring back a link that was deleted while it was still being saved", async () => {
+  sessionStorage.setItem(unsentKey, JSON.stringify([leftBehind("one", "https://example.com/x")]));
+  vi.mocked(store.add).mockImplementationOnce(() => new Promise(() => {}));
+  await render();
+  expect(sessionStorage.getItem(unsentKey)).not.toBeNull();
+  await rowAction("First", "Delete");
+  expect(store.remove).toHaveBeenCalledOnce();
+  expect(sessionStorage.getItem(unsentKey)).toBeNull();
+});
+
+it("finishes saving the links that an earlier page left, once the list is known", async () => {
+  const items = [
+    leftBehind("saved", "https://example.org/"),
+    leftBehind("lost", "https://example.com/lost", { title: "Lost", tags: ["later"], notes: "n" }),
+  ];
+  sessionStorage.setItem(unsentKey, JSON.stringify(items));
+  snapshot.status = "loading";
+  await render();
+  expect(store.add).not.toHaveBeenCalled();
+  snapshot = { ...snapshot, status: "ready" };
+  vi.mocked(store.add).mockResolvedValueOnce(false);
+  await render();
+  // The first is in the list: only its answer was lost.
+  expect(store.add).toHaveBeenCalledExactlyOnceWith([
+    { id: "lost", data: { ...items[1]?.data, created: new Date("2026-12-24T10:00:00.000Z") } },
+  ]);
+  // It failed again, and comes back as it was typed.
+  expect(field("Link to save").value).toBe("https://example.com/lost #later");
+  expect(field("Title").value).toBe("Lost");
+  expect(field("Notes").value).toBe("n");
 });
 
 it("takes a link from the browser's button, with its title and the words chosen there", async () => {

@@ -45,6 +45,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useHandedFile } from "@/lib/handed-file";
 import { saveNatively } from "@/lib/native/save-file";
+import { usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading } from "@/shell/app-frame";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { searchTerms } from "../lib/highlight";
@@ -59,6 +60,7 @@ import {
   rebaseDraft,
   visibleBookmarks,
 } from "../lib/library";
+import { dropUnsent, unsentKey } from "../lib/unsent-links";
 import {
   type BookmarkLayout,
   type LibraryFilters,
@@ -109,6 +111,7 @@ export function Library() {
   >([]);
   const editor = editors[0];
   const [dialog, setDialog] = useState<"import" | "tag" | "tags" | "button">();
+  const session = usePodSessionState();
   const [handed, setHanded] = useState<File>();
   const [bulkTags, setBulkTags] = useState<string[]>([]);
   const [registrationHintDismissed, setRegistrationHintDismissed] = useState(false);
@@ -209,6 +212,9 @@ export function Library() {
     if (!store) return;
     const [only] = snapshot.items.filter((item) => item.id === ids[0]);
     const toastId = crypto.randomUUID();
+    // One still being saved must not be saved again by the next page.
+    if (session.status === "ready")
+      for (const id of ids) dropUnsent(unsentKey(session.session), id);
     const undo = store.remove(ids, () => toast.dismiss(toastId), undoHovered);
     stopSelecting();
     const what = ids.length === 1 && only ? `'${bookmarkTitle(only.data)}'` : plural(ids.length);

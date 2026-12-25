@@ -192,6 +192,9 @@ describe("purging and counting", () => {
     for (const key of [journal, earlier, ...elsewhere]) localStorage.setItem(key, "{}");
     const typing = ({ webId }: typeof alice) => `suite.tasks.draft.v1:${webId}:composer`;
     for (const account of [alice, bob]) sessionStorage.setItem(typing(account), "{}");
+    const link = ({ webId, storageUrl }: typeof alice) =>
+      `suite.bookmarks.unsent.v1:${webId}\u0000${storageUrl}`;
+    sessionStorage.setItem(link(alice), "[]");
     purgeDeviceKeys(alice);
     expect(Object.keys(localStorage).sort()).toEqual([...elsewhere].sort());
     expect(Object.keys(sessionStorage)).toEqual([typing(bob)]);
