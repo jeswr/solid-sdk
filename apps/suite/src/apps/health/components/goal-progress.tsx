@@ -34,11 +34,14 @@ export function WeeklyExercise({
   summary = false,
 }: {
   seconds: number;
-  goal: number;
+  goal: number | undefined;
   summary?: boolean;
 }) {
+  if (!goal && !seconds) return null;
   const minutes = Math.floor(seconds / 60);
-  const text = `${minutes.toLocaleString()} of ${goal.toLocaleString()} min${minutes >= goal ? " · Goal reached" : ""}`;
+  const text = goal
+    ? `${minutes.toLocaleString()} of ${goal.toLocaleString()} min${minutes >= goal ? " · Goal reached" : ""}`
+    : "";
   return (
     <div className="hlt-weekly-goal">
       <div className="hlt-section-heading">
@@ -47,8 +50,22 @@ export function WeeklyExercise({
           {summary ? "Workouts" : "Edit goals"}
         </Link>
       </div>
-      <Progress value={seconds} goal={60 * goal} label="Weekly exercise goal" text={text} />
-      <p className="hlt-small">{text}</p>
+      {goal ? (
+        <>
+          <Progress value={seconds} goal={60 * goal} label="Weekly exercise goal" text={text} />
+          <p className="hlt-small">{text}</p>
+        </>
+      ) : (
+        <p className="hlt-big-number">
+          {minutes ? (
+            <>
+              {minutes.toLocaleString()} <span>min</span>
+            </>
+          ) : (
+            "Under 1 min"
+          )}
+        </p>
+      )}
     </div>
   );
 }

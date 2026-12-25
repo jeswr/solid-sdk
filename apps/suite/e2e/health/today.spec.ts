@@ -69,6 +69,10 @@ test("a weekly exercise target compares the same minutes on Summary and Workouts
   page,
 }) => {
   await ready(page, "/health", "Summary");
+  const weekly = page.locator(".hlt-weekly-goal");
+  await expect(weekly).toContainText("Exercise this week");
+  const already = await weekly.locator(".hlt-big-number").innerText();
+  expect(already).toMatch(/^\d+ min$/);
   await page.getByRole("button", { name: /^(Set goals|Goals)$/ }).click();
   const sheet = page.getByRole("dialog", { name: "Goals", exact: true });
   await sheet.getByLabel("Minutes of exercise a week").fill("150");
@@ -76,6 +80,7 @@ test("a weekly exercise target compares the same minutes on Summary and Workouts
   const progress = page.getByRole("progressbar", { name: "Weekly exercise goal" });
   await expect(progress).toHaveAttribute("aria-valuetext", /of 150 min/);
   const minutes = await progress.getAttribute("aria-valuetext");
+  expect(minutes).toBe(`${already.split(" ")[0]} of 150 min`);
   await page.locator(".hlt-weekly-goal").getByRole("link", { name: "Workouts" }).press("Enter");
   await expect(page.getByRole("heading", { name: "Workouts", level: 1 })).toBeVisible();
   await expect(progress).toHaveAttribute("aria-valuetext", minutes as string);
@@ -86,6 +91,7 @@ test("a weekly exercise target compares the same minutes on Summary and Workouts
   await field.clear();
   await sheet.getByRole("button", { name: "Save goals" }).press("Enter");
   await expect(sheet).toBeHidden();
+  await expect(weekly.locator(".hlt-big-number")).toHaveText(already);
   await historySettled(page);
   await ready(page, "/health/workouts", "Workouts");
   await expect(progress).toHaveCount(0);

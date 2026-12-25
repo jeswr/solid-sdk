@@ -605,6 +605,25 @@ describe("workout figures", () => {
     expect(splits(track(point(50, "08:12:00") + point(50.02, "08:00:00")).segments)).toBeNull();
     expect(splits(track(point(50, "08:00:00")).segments)).toBeNull();
   });
+  it("doesn't award exercise minutes for future or unfinished imports", () => {
+    const run = (start: string, end: string) =>
+      workout({
+        iri: `${ROOT}w/${start}`,
+        start: new Date(start),
+        end: new Date(end),
+        distance: 5000,
+      });
+    const entries = [
+      run("2026-11-10T11:30:00Z", "2026-11-10T12:00:00Z"),
+      run("2026-11-10T11:55:00Z", "2026-11-10T12:25:00Z"),
+      run("2026-11-11T09:30:00Z", "2026-11-11T10:00:00Z"),
+    ];
+    expect(texts([], {}, entries)).toContain("1 workout in the last 7 days");
+    expect(weeklyTotals(entries, NOW, 1)).toEqual([
+      { week: "2026-11-09", metres: 5000, seconds: 1800, count: 1 },
+    ]);
+    expect(weeklyTotals(entries, new Date("2026-11-11T10:00:00Z"), 1)[0]?.seconds).toBe(5400);
+  });
   it("adds up whole weeks from Monday, this week last", () => {
     const run = (day: string, minutes: number, distance: number | undefined) =>
       workout({

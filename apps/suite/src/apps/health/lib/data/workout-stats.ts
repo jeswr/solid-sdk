@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { diaryDay, diaryMonday, shift } from "../diary-time";
 import { distanceText, distanceUnit, metresInUnit } from "../format";
 import { type GpxTrackPoint, haversineMetres, type WorkoutSummary } from "../model";
@@ -156,6 +157,15 @@ export function countedWorkouts(workouts: readonly WorkoutSummary[]): WorkoutSum
       counted.push(workout);
   return counted;
 }
+/** A watch can have a clock that's ahead. A future finish earns no minutes yet.
+ * A workout without a finish time still counts as an outing, with no duration. */
+export function completedWorkouts(workouts: readonly WorkoutSummary[], from: Date, now: Date) {
+  return countedWorkouts(
+    workouts.filter(
+      ({ start, end }) => start && start >= from && start <= now && (!end || end <= now),
+    ),
+  );
+}
 export interface WeekTotal {
   /** The week's Monday, YYYY-MM-DD. */
   week: string;
@@ -170,10 +180,8 @@ export function weeklyTotals(
   weeks = 6,
 ): WeekTotal[] {
   const monday = diaryMonday(now);
-  const [first, after] = [shift(monday, (1 - weeks) * 7), shift(monday, 7)];
-  const recent = countedWorkouts(
-    workouts.filter(({ start }) => start && start >= first && start < after),
-  );
+  const first = shift(monday, (1 - weeks) * 7);
+  const recent = completedWorkouts(workouts, first, now);
   return Array.from({ length: weeks }, (_, index) => {
     const start = shift(monday, (index - weeks + 1) * 7);
     const end = shift(start, 7);

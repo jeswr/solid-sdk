@@ -231,7 +231,9 @@ export function WorkoutsView() {
   const loader = useCallback(() => listWorkouts(store), [store]);
   const state = useHealthResource(loader, noWorkouts);
   const weeks =
-    state.status === "ready" || state.status === "empty" ? weeklyTotals(state.data, clock) : null;
+    state.status === "ready" || state.status === "empty"
+      ? weeklyTotals(state.data, new Date())
+      : null;
   const [adding, setAdding] = useState(false);
   return (
     <div className="hlt-page hlt-narrow">

@@ -1,11 +1,12 @@
 // AUTHORED-BY Claude Opus 5.6
-import { diaryDay, shift } from "../diary-time";
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+import { shift } from "../diary-time";
 import { changeText, distanceText, durationText, readingText, valueText } from "../format";
 import type { WorkoutSummary } from "../model";
 import { average, type DashboardCard, dailyValues } from "./dashboard";
 import type { Goals } from "./goals";
 import type { MetricId } from "./metrics";
-import { countedWorkouts, secondsOf } from "./workout-stats";
+import { completedWorkouts, secondsOf } from "./workout-stats";
 
 export interface Highlight {
   id: string;
@@ -73,10 +74,7 @@ export function highlights(
       });
     }
   }
-  const week = diaryDay(shift(now, -6));
-  const recentRuns = countedWorkouts(
-    workouts.filter(({ start }) => start && start <= now && diaryDay(start) >= week),
-  );
+  const recentRuns = completedWorkouts(workouts, shift(now, -6), now);
   if (recentRuns.length) {
     const metres = recentRuns.reduce(
       (total, { distance }) => total + (typeof distance === "number" ? distance : 0),

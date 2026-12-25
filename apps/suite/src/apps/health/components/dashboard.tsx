@@ -300,7 +300,7 @@ export function Dashboard() {
   }, [loaded, acknowledge]);
   // The minute clock can trail a reading saved a moment ago.
   // biome-ignore lint/correctness/useExhaustiveDependencies: every new reading is judged against the time it arrived
-  const now = useMemo(() => new Date(), [clock, loaded, pending]);
+  const now = useMemo(() => new Date(), [clock, loaded, pending, workouts]);
   const cards = useMemo(() => {
     if (!loaded) return null;
     const { start } = dashboardRange(now);
@@ -346,18 +346,18 @@ export function Dashboard() {
           ) : (
             <p className="hlt-muted">Couldn't load today's readings.</p>
           )}
-          {goals.weeklyExercise &&
-            (workoutState.status === "ready" || workoutState.status === "empty" ? (
-              <WeeklyExercise
-                seconds={weeklyTotals(workouts, now, 1)[0]?.seconds ?? 0}
-                goal={goals.weeklyExercise}
-                summary
-              />
-            ) : (
-              workoutState.status === "error" && (
-                <p className="hlt-muted">Couldn't load this week's workouts.</p>
-              )
-            ))}
+          {workoutState.status === "ready" || workoutState.status === "empty" ? (
+            <WeeklyExercise
+              seconds={weeklyTotals(workouts, now, 1)[0]?.seconds ?? 0}
+              goal={goals.weeklyExercise}
+              summary
+            />
+          ) : (
+            goals.weeklyExercise &&
+            workoutState.status === "error" && (
+              <p className="hlt-muted">Couldn't load this week's workouts.</p>
+            )
+          )}
         </section>
       </div>
       <QuickLog />
