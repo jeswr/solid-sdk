@@ -59,6 +59,22 @@ export function NotesLoadError({ retry }: { retry: () => void }) {
   );
 }
 
+/** A list without these notes would look as if they were gone. */
+export function NotesUnread({ count, retry }: { count: number; retry: () => void }) {
+  if (!count) return null;
+  return (
+    <div className="notes-availability notes-unread" role="status">
+      <p>
+        {count === 1 ? "One note" : `${count} notes`} couldn't be read, so{" "}
+        {count === 1 ? "it isn't" : "they aren't"} shown here. Nothing was deleted.
+      </p>
+      <Button size="sm" variant="outline" onClick={retry}>
+        Try again
+      </Button>
+    </div>
+  );
+}
+
 export function NotesMissingState({
   detail = "This note may have been moved or deleted.",
 }: {
@@ -109,6 +125,7 @@ export interface DeviceChange {
  */
 export function NotesDeviceStatus({
   savedAt,
+  missing = 0,
   queued,
   changes = [],
   sending = false,
@@ -117,6 +134,8 @@ export function NotesDeviceStatus({
   onDiscardChange,
 }: {
   savedAt?: string | undefined;
+  /** Notes in the pod that this device has no copy of. */
+  missing?: number;
   queued: readonly DeviceCapture[];
   changes?: readonly DeviceChange[];
   sending?: boolean;
@@ -136,6 +155,8 @@ export function NotesDeviceStatus({
         <p>
           Your notes can't be reached right now. Showing the copy saved on this device on{" "}
           {new Date(savedAt).toLocaleString(dateLocale())}.
+          {missing > 0 &&
+            ` ${missing} older ${missing === 1 ? "note isn't" : "notes aren't"} on this device. ${missing === 1 ? "It shows" : "They show"} again once your storage can be reached.`}
         </p>
       )}
       {waiting > 0 && (

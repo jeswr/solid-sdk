@@ -62,10 +62,81 @@ function update(tr: Transaction, before: Node, after: Node, start: number) {
   }
 }
 
+/** The nearest part of the page around `element` that scrolls. */
+function scroller(element: Element): Element | undefined {
+  for (let at = element.parentElement; at; at = at.parentElement)
+    if (at.scrollHeight > at.clientHeight && /auto|scroll/.test(getComputedStyle(at).overflowY))
+      return at;
+  return element.ownerDocument.scrollingElement ?? undefined;
+}
+
+/**
+ * Runs `change` and leaves what the person reads where it is, although text came in above it:
+ * the line of the caret when it is in view, else the first block in view. Not every browser does
+ * this by itself, so the browser's own way is switched off meanwhile.
+ */
+function holdingView(editor: Editor, tr: Transaction, change: () => void) {
+  const { view } = editor;
+  const area = scroller(view.dom) as HTMLElement | undefined;
+  if (!area) return change();
+  const page = area === view.dom.ownerDocument.scrollingElement;
+  const top = page ? 0 : area.getBoundingClientRect().top;
+  const bottom = page ? window.innerHeight : area.getBoundingClientRect().bottom;
+  const place = (at: number) => {
+    const node = view.nodeDOM(at);
+    return node instanceof HTMLElement ? node.getBoundingClientRect() : undefined;
+  };
+  const inView = (at: number) => {
+    const box = place(at);
+    return !!box && box.bottom > top && box.top < bottom;
+  };
+  const { $from } = tr.selection;
+  let anchor = view.hasFocus() && $from.depth ? $from.before($from.depth) : -1;
+  if (anchor < 0 || !inView(anchor)) {
+    anchor = -1;
+    view.state.doc.forEach((_node, offset) => {
+      if (anchor < 0 && inView(offset)) anchor = offset;
+    });
+  }
+  if (anchor < 0) return change();
+  const before = (place(anchor) as DOMRect).top;
+  area.style.setProperty("overflow-anchor", "none");
+  change();
+  const after = place(tr.mapping.map(anchor, 1));
+  if (after && after.top !== before) area.scrollTop += after.top - before;
+  requestAnimationFrame(() => area.style.removeProperty("overflow-anchor"));
+}
+
+/** The lines that a change wrote, tinted for a moment so that the eye finds them. */
+function tint(editor: Editor, tr: Transaction) {
+  const lines = new Set<HTMLElement>();
+  for (const [index, map] of tr.mapping.maps.entries())
+    map.forEach((_oldStart, _oldEnd, start, end) => {
+      const later = tr.mapping.slice(index + 1);
+      const [from, to] = [later.map(start, -1), later.map(end, 1)];
+      if (from >= to) return;
+      tr.doc.nodesBetween(from, to, (node, at) => {
+        const line = editor.view.nodeDOM(at);
+        if ((node.isTextblock || node.type.name === "taskItem") && line instanceof HTMLElement)
+          lines.add(line);
+      });
+    });
+  // An item is tinted for its tick, unless its own words are.
+  for (const line of lines)
+    if (![...lines].some((other) => other !== line && line.contains(other)))
+      line.animate?.(
+        [
+          { backgroundColor: "color-mix(in srgb, var(--primary) 24%, transparent)" },
+          { backgroundColor: "transparent" },
+        ],
+        { duration: 3000, easing: "ease-in" },
+      );
+}
+
 /**
  * Show a body that did not come from this editor: another device's changes, or a restored
  * version. Only the parts that differ are replaced, so the caret stays where the person is
- * typing, and the change is not theirs to undo.
+ * typing, what is in view stays in view, and the change is not theirs to undo.
  */
 export function syncBody(editor: Editor, html: string): void {
   const { tr, doc } = editor.state;
@@ -75,6 +146,9 @@ export function syncBody(editor: Editor, html: string): void {
   if (next.childCount === doc.childCount - 1 && last.isTextblock && !last.content.size)
     next = next.copy(next.content.addToEnd(last));
   update(tr, doc, next, 0);
-  if (tr.docChanged)
-    editor.view.dispatch(tr.setMeta("addToHistory", false).setMeta("preventUpdate", true));
+  if (!tr.docChanged) return;
+  holdingView(editor, tr, () =>
+    editor.view.dispatch(tr.setMeta("addToHistory", false).setMeta("preventUpdate", true)),
+  );
+  tint(editor, tr);
 }

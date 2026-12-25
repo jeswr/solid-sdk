@@ -17,11 +17,28 @@ These checks live in the small shell `VerifiedWacSharingAdapter`, also used by S
 
 Images under the owner's `notes/media/` referenced by the note are listed in the
 Share dialog. Saving sharing changes grants read-only access to only those listed
-images; opening the dialog and ordinary note saves never grant collaborator or
-public image access. Images added later need the owner to open Share again and
-save sharing changes or choose Share listed images for the existing audience.
+images; opening the dialog never grants anything. An image the owner uploads into a note that is
+already shared is given to the same people, to look at only, once a save of the note contains it
+(`state/share-pictures.ts`, `shareAddedPictures`). What is still to be done about an image is kept
+on the device (`suite.notes.picture-access.v1:`), so a page that closes before the save, a refusal
+or a lost connection forgets nothing: the next save, start or reconnection takes it up. An image
+that leaves a note, and that no kept version shows, is closed to the people who had it from the
+note (`closeDroppedPicture`), whether the owner took it out here or a list finds it gone. A note
+keeps a version only every ten minutes, so the pod itself has no record of such an image. If the
+owner puts it back, whoever has the note gets it back; if a co-writer does, it waits for Share
+pictures. An image address that merely stands in the
+text (pasted, or written by a collaborator) is never shared by itself, because anyone who may edit
+the note could name another of the owner's images: it waits for Share pictures, and the dialog
+counts those that some people can't see yet. If somebody is taken off the note while its new
+image is being shared, the image is taken from them again. A failure says so, with Try again.
 Images can appear in several notes. Grants are additive, but removing a collaborator,
-lowering a role or restricting general access also narrows access to the listed images.
+lowering a role or restricting general access also narrows access to the listed images, and to
+those only the note's earlier versions show. A person (or everyone with the link) who has the
+same image from another of the owner's shared notes keeps it; when that note's access can't be
+read, the image is left as it is and the dialog names it. So a collaborator who may edit two
+shared notes can keep an image they already had by writing its address into the other one; after
+the removal the dialog names the notes through which they still have it. While a note has readers,
+adding someone or raising a role leaves out the images that some reader can't see yet.
 These revocations save the note first and continue across image failures, reporting
 images that could not be updated. An unreadable image policy never blocks opening
 Share or revoking note access. It disables granting controls until all listed image
@@ -31,7 +48,8 @@ Other images, including Docs assets, are not granted access by Notes sharing.
 configured with the note as target and its `notes/media/` images as dependents.
 
 Labels and reminders remain in the note's RDF. On a shared note, collaborators
-can see and edit its labels and reminders. Pin and colour remain local preferences.
+can see and edit its labels and reminders. Pin, colour and place are each reader's own (see
+Pins, colours and order).
 All note fields use the note's original ETag in a single conditional write.
 
 Opening Share still conditionally creates an owner-only ACL, even if the dialog is
@@ -53,13 +71,37 @@ consent: it names the note's address and grants the account that one note throug
 resource grants until sign-out, then reads it through the session with redirects refused. If the
 pod's `WAC-Allow` lets that account write, the note opens in `components/shared-note-editor.tsx`:
 ticks and edits go through the same draft registry and conditional, merging writer as an own
-note, and the page looks for other people's changes every eight seconds and on focus. A note
-that is public to write but not granted asks for the account first; the write never goes out
+note. A note that is public to write but not granted asks for the account first; the write never goes out
 anonymously. Switching accounts requires fresh consent. If the account is denied, Notes
-revokes the grant and asks the reader to contact the owner. Images in a granted
-note still load anonymously. Cross-origin, auxiliary and ambiguous URLs
+revokes the grant and asks the reader to contact the owner. The consent names the owner's
+`notes/media/` too, so the note's pictures load with the account; without that second grant
+they load anonymously, as they do in a public note. An image that is refused is asked for again
+for about ten seconds, because an owner's new image is shared a moment after its text. Cross-origin, auxiliary and ambiguous URLs
 are refused with an explanation for foreign links. Owned notes use the existing
 Notes scope rules, including extensionless note URLs.
+
+An open shared note follows the other people in it (`state/use-live-note.ts`,
+`lib/live-note.ts`): the owner's dialog, the editor of somebody else's note, and a note opened to
+view only. It subscribes to the pod's change notices for that one note, through a fetch that
+keeps to the note's own server, never reaches the reader's own storage for another person's
+note, and carries a sign-in only where the account already may. While notices arrive the note
+is looked at once a minute; otherwise every five seconds, and every two for a minute after a
+change. A hidden window doesn't ask. A look is a `HEAD`: the note is read only when its version
+or the right to write it changed. On a Community Solid Server the notices of a private note need
+credentials at `/.notifications/`, which the web shell's credential boundary doesn't send there, so
+private notes are looked at and notes with a public link are listened to.
+What comes in is merged beside unsaved words and leaves the caret, the focus and the line under the
+reader's hands in place. `components/note-news.tsx` says once that a change came in, politely
+to screen readers, and by whom where the history names a new author. While a note is shared,
+somebody typing without a pause saves every three seconds.
+
+When two people change the same words, Keep mine keeps one's own there and every other change of
+both; texts that can't be compared are replaced whole and the other stays in the history. Load latest
+drops what isn't saved. When a note can't be changed or opened any more, words that wait for it
+can be saved as a note of one's own (without the other pod's pictures) or discarded: in the
+editor, on the page that says why the note doesn't open or is only to look at, and, once the
+note refused them, in the list of what is kept on this device (`components/kept-words.tsx`). A note
+of one's own that was deleted or moved elsewhere offers the same two choices.
 
 An explicit `WAC-Allow` without Write opens an own-pod note as View only. A 403 on
 autosave switches the mounted editor to View only and stops debounce, reconnect,
@@ -73,7 +115,7 @@ about cards near the window unless a sharing filter needs them all,
 and leaves missing, inherited, unsupported and unreadable policies unmarked.
 
 Search at `/notes/search` combines text with type (`images`, `lists`, `reminders`,
-`links`), local colour, exact label and collaborator filters. The URL stores these as
+`links`), colour, exact label and collaborator filters. The URL stores these as
 `q`, `type`, `colour`, `label` and `shared`; `shared=any` includes every confirmed shared
 note, including public links. Specific collaborator WebIDs come from the same read-only
 discovery as the Shared indicator. Unknown sharing stays out of these filters.
@@ -141,35 +183,33 @@ clean-up. A record is kept while the pod answers 401, 403 or 5xx (or not at all)
 once the document turns out to be published. A folder at the address of an existing document
 is never removed.
 
-Clean up unused images never offers an image that is referenced by an unsaved draft in any
-tab or by the in-memory drafts, changed in the last 24 hours, or without a usable
-Last-Modified; drafts and age are checked again immediately before each delete. An image whose
-HEAD response carries no strong ETag is kept and counted in the scan result, since its delete
-cannot be conditional; the other unused images are still offered. Docs version
-snapshots, update logs and the Drive trash (`.trash/`) are searched by file name, and any
-location that cannot be listed, read or bounded stops the scan with a message. The bounds are
-2,000 files, 8 MiB per file and 64 MiB in all; a file served as a picture (not SVG), video or
-sound cannot name an image, so it is skipped without counting (up to 20,000 of them), and a
-large trash of photos no longer blocks clean-up. A missing
-`notes/` folder next to existing media is a fault. A malformed `img src` protects an image
-it names instead of blocking, and an unreadable file in a notes folder is named in the error.
+Clean up unused images reads every file of the pod that could name an image, wherever it is:
+notes and documents that Drive moved to another folder, earlier versions, update logs and the
+Drive trash. It offers an image only when nothing it read names it, by address or by file name.
+Anything that cannot be listed, read or bounded stops the scan with a message that names it; the
+bounds are 20,000 files, 8 MiB per file and 256 MiB in all. A file served as a picture (not SVG),
+video or sound cannot name an image, so it is skipped without counting (up to 100,000 of them).
+A missing `notes/` folder next to existing media is a fault. A malformed `img src` protects an
+image it names instead of blocking.
+
+An image is also kept when an unsaved draft in any tab, the capture queue or the in-memory drafts
+name it, when it has no usable Last-Modified, and when it changed in the last 30 days
+(`IMAGE_GRACE_DAYS`): a draft on another device cannot be read from here, and the dialog asks to
+open Notes there first. Drafts, age and the whole search are repeated before the delete, and each
+delete is conditional; an image whose HEAD response carries no strong ETag is kept and counted.
 While the shell outbox (signed-in accounts) holds a waiting write or create in the pod whose
-body may be text (not a delete, not a picture, video or sound file), the scan is refused with
-a message and the delete step keeps every remaining image: those bytes cannot be read here.
-Not covered: notes and Docs moved by Drive to another folder (not its trash), and drafts kept
-on another device for more than a day (only the 24-hour window protects those). Notes created or
-changed offline on this device are covered: the capture queue is read like a draft, and the
-change queue holds only moves and labels.
+body may be text, the scan is refused and the delete step keeps every remaining image.
+Not covered: a draft that another device has kept unsaved for more than 30 days.
 
 ## List, capture and checklists
 
 Cards are packed by script (`lib/ui/masonry.ts`): each goes to the column that ends highest, so
 document order, Tab order and what the eye reads agree. Without a measured width they fall back
-to the CSS grid. The main list can be rearranged by dragging with a mouse, with Shift+J and
-Shift+K, or with Move earlier and Move later in a card's menu. The order is a preference of this
-browser, like pins and colours (`order` in `suite.notes.prefs.*`); notes without a place, such as
-new ones, come first. A mouse shows the select tick on hover, and the card's actions, which hang
-over its lower edge so that a card is only as tall as what it says. On touch, press and hold selects;
+to the CSS grid. The main list can be rearranged by dragging with a mouse, or by touch after
+pressing and holding a card, with Shift+J and Shift+K, or with Move earlier and Move later in a
+card's menu. Notes without a place, such as new ones, come first. A mouse shows the select tick on hover, and the card's actions, which hang
+over its lower edge so that a card is only as tall as what it says. On touch, press and hold selects, and
+moving the finger on without lifting it moves the card instead;
 More list options, Select notes does the same without a gesture. On a phone the actions for selected
 notes sit at the bottom, and the heading keeps its height, so the card under the finger stays put.
 
@@ -179,7 +219,9 @@ that starts a list, or is too long for a title, stays in the text and the note h
 The capture box continues `- `, `1. ` and `[ ] ` lists on Enter and saves the first two as lists.
 Checklists there and in the editor share one model of rows with levels (`lib/ui/task-tree.ts`):
 drag the handle, or use Alt+Shift+Up and Down to move and Ctrl or Cmd with `]` and `[` to change
-the level. Images in the capture box upload when they are added, so they need a connection; one
+the level. Tab nests an item only when someone who has clicked or typed in the text presses it at
+the item's start; anywhere else it goes on to the next control, so the text is never a trap
+(`tabKey` in `editor/checklist.ts`). Images in the capture box upload when they are added, so they need a connection; one
 whose capture is abandoned is found by Clean up unused images.
 
 In the editor, ticked items fold into a count below their checklist, those just ticked after
@@ -192,7 +234,17 @@ A save, move or new note updates the lists from its own answer (`commit` in
 `state/notes-context.tsx`). Change notices from storage still cause a full read, at most once a
 second.
 
+A search marks the words it found on each card and shows the text around the first one when that is
+further down than a card reaches; a matching list item moves up (`lib/organise/matches.ts`).
+
+Ctrl or Cmd+F, or Find in note in the More menu, searches the open note with the find bar of
+Docs. A ticked item that holds a match is shown while the match is selected.
+
 ## Two devices, long lists and long notes
+
+Some servers (the Community Solid Server is one) answer a write without an ETag. The note is then
+read once more for its version (`versioned` in `lib/model/store.ts`); if that read fails, the next
+save compares with what is stored before it writes.
 
 A save that meets a newer version (412) merges by blocks and by checklist items against the
 version the edit began from (`lib/merge.ts`): ticks, new items, removals and moves made on both
@@ -209,6 +261,50 @@ intervals up to a minute. Closing a note does not wait for its save: the card sa
 is not in the pod yet. Drafts are written to storage at every change; a draft with more than
 200,000 characters of text and history is written at most every 600 ms, and always before the page
 is hidden or left (`state/draft-registry.ts`).
+
+## Pins, colours and order
+
+These are how one person sees their notes, so they are not in the notes: a person a note is shared
+with never sees them. They are in the person's own pod, in one document beside the suite's other
+settings, `settings/suite/notes.ttl` (`lib/prefs/file.ts` describes it: `schema:ListItem` entries
+with `schema:item`, `schema:color`, `schema:position` and `dct:modified`, and a `schema:ItemList`
+of the pinned ones). Nothing is written unless `settings/suite/` is proven to be the owner's alone;
+if it isn't, the changes stay on this device. Earlier versions of Notes ignore the document.
+
+This device's copy (`suite.notes.prefs.*` in browser storage) is what is shown, so a pin is instant
+and opening waits for nothing. `state/prefs-sync.ts` reads the document once when Notes opens,
+again when the pod changes or the window gets the focus, and writes a second after a change, or at
+once when the page is hidden or left. Changes not sent yet are recorded per note
+(`suite.notes.prefs.<WebID>:unsent:<storage>`), survive sign-out, and go out when the pod answers.
+Two devices are merged note by note, and for one note thing by thing: of two changes to the same
+thing the later one stays (`lib/prefs/changes.ts`). Places are order keys, so moving one card
+changes one entry. Moving a card leaves the places of notes this device doesn't show, such as older
+ones while offline, as they are; a place goes when Notes deletes its note for good.
+
+The first time a device opens this version, what it kept moves to the pod; where the pod already
+says something about the same note, that stands. A document that was deleted is written again from
+the device. One that can't be read, or whose version the server doesn't tell, is never replaced.
+Unknown content in it is kept. Above 60 KB (some 250 notes with a place) a browser won't finish a
+write for a page that has closed, so such a change may wait for the next visit.
+
+Grid or list, and whether ticked items show, stay on each device, as they depend on its screen.
+
+## On a phone, and quick lists
+
+On a touch screen, Take a photo in the capture bar and in the note toolbar opens the camera
+through a file input, so Notes asks for no permission of its own. A photo added to a new note while
+offline is kept on the device and sent with the note (`lib/offline/README.md`); a photo for an
+open note needs a connection.
+
+Typing two letters or more in a list item offers up to three items from the person's own other
+lists (`lib/ui/suggest-items.ts`). They are worked out on the device from the notes already read. Hide puts
+them away, and so does Escape while writing a new list. They are left out of the tab order and of what a screen reader announces.
+
+A search result opens at the first word that was found, marked until something is typed
+(`state/found-word.ts`).
+
+An account can change storage and keep its WebID: notes, drafts and changes waiting for the other
+storage are never sent to this one, and are listed under "Kept for another storage".
 
 ## Links between notes, and notes shared with you
 

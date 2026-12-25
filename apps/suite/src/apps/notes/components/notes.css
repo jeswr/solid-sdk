@@ -327,6 +327,29 @@
 .notes-capture [role="alert"] {
   margin: 4px;
 }
+/* A computer's file dialog has no camera to open. */
+.notes-camera[data-slot] {
+  display: none;
+}
+@media (pointer: coarse) {
+  .notes-camera[data-slot] {
+    display: inline-flex;
+  }
+}
+.notes-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-block: 4px;
+}
+.notes-capture-list .notes-suggestions {
+  padding-inline-start: 24px;
+}
+.notes-suggestions [data-slot] {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
 .notes-section-heading {
   margin: 24px 0 14px;
   font-size: 13px;
@@ -649,6 +672,13 @@ body:has(.notes-workspace) [data-slot="tooltip-content"] {
 .notes-availability p {
   margin: 0;
 }
+.notes-unread {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
 .notes-trash-banner {
   display: flex;
   justify-content: space-between;
@@ -830,8 +860,68 @@ body:has(.notes-workspace) [data-slot="tooltip-content"] {
   padding-inline-start: 4px;
   font-size: 13px;
 }
-.notes-dialog-edited {
+.notes-dialog-edited,
+.notes-dialog-people {
   opacity: 0.8;
+}
+/*
+ * Saying that a change came in must not move the text under somebody's hands: the sentence takes
+ * the place of others in its line, and each of them stays one line high.
+ */
+.notes-dialog-people,
+.notes-news {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.notes-news:not(:empty) {
+  padding-inline: 8px;
+  box-shadow: inset 0 0 0 1px currentColor;
+  border-radius: 999px;
+}
+.notes-dialog-status:has(.notes-news:not(:empty)) .notes-dialog-people,
+.notes-dialog-status:has(.notes-news:not(:empty)):not(:has(.notes-dialog-people))
+  .notes-dialog-edited {
+  display: none;
+}
+@media (min-width: 640px) {
+  .notes-dialog-status {
+    flex-wrap: nowrap;
+  }
+  .notes-dialog-status > :is([role="status"], .notes-dialog-edited) {
+    flex-shrink: 0;
+    max-width: 100%;
+  }
+}
+@media (max-width: 639px) {
+  /* Always a line of its own, so that a long name doesn't make one more. */
+  .notes-dialog-people,
+  .notes-dialog-people + .notes-news:not(:empty) {
+    flex: 0 1 auto;
+    max-width: 100%;
+  }
+  .notes-dialog-status:has(.notes-dialog-people)::before {
+    order: 1;
+    flex-basis: 100%;
+    content: "";
+  }
+  .notes-dialog-people,
+  .notes-dialog-people + .notes-news {
+    order: 2;
+  }
+}
+/* In a note of somebody else's its line is always there, and stays in view further down. */
+.notes-shared-view > .notes-news {
+  position: sticky;
+  top: var(--space-2);
+  z-index: 1;
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 1lh;
+  margin-bottom: var(--space-2);
+  background: var(--background);
 }
 .notes-toolbar {
   display: flex;
@@ -984,6 +1074,14 @@ body:has(.notes-workspace) [data-slot="tooltip-content"] {
   .notes-selection-heading {
     margin-bottom: 12px;
   }
+  .notes-page-heading {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+  .notes-page-heading p {
+    order: 1;
+    flex-basis: 100%;
+  }
   /* In reach of the thumb, where the button for a new note was. */
   .notes-selection-heading > h1 + * {
     position: fixed;
@@ -1008,6 +1106,31 @@ body:has(.notes-workspace) [data-slot="tooltip-content"] {
   .notes-checklist-preview,
   .notes-card-meta {
     padding-inline: 12px;
+  }
+  .notes-find > .docs-find-bar.docs-find-bar {
+    column-gap: 4px;
+  }
+  .notes-find > .docs-find-bar > input[data-slot][data-slot] {
+    flex: 1 1 96px;
+  }
+  .notes-find > .docs-find-bar .docs-find-count {
+    min-width: 44px;
+  }
+  .notes-find .docs-checkbox {
+    flex-basis: 100%;
+  }
+  /* A narrow window used with a mouse: the actions share the card's width in one row. More rows
+     covered a small card, so that it couldn't be opened. */
+  .notes-card-actions {
+    inset-inline: 4px;
+    max-width: none;
+    padding: 2px 0;
+  }
+  .notes-card-actions button[data-slot][data-slot] {
+    flex: 1 1 24px;
+    width: auto;
+    min-width: 0;
+    min-height: 0;
   }
   .notes-capture {
     margin-bottom: 20px;
@@ -1224,6 +1347,26 @@ body:has(.notes-workspace) [data-slot="tooltip-content"] {
   margin: 8px 0;
   padding-left: 16px;
 }
+.notes-elsewhere li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-block: 4px;
+}
+.notes-elsewhere li > span {
+  flex: 1 1 200px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  .notes-elsewhere ul {
+    padding-inline-start: 0;
+  }
+  .notes-elsewhere li > span {
+    flex-basis: 100%;
+  }
+}
 .notes-device-status p + p {
   margin-top: 4px;
 }
@@ -1283,6 +1426,58 @@ body:has(.notes-workspace) [data-slot="tooltip-content"] {
 .notes-editor .tiptap[data-ticked="folded"] li[data-folded] {
   display: none;
 }
+.notes-card mark {
+  border-radius: 2px;
+  background: var(--primary-soft);
+  color: var(--foreground);
+  /* A coloured card can be close to the tint. */
+  box-shadow: inset 0 -2px var(--primary);
+}
+.notes-find .docs-find-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  position: relative;
+  /* The close button's column, so that it stays in the corner however the rest wraps. */
+  padding: 6px 48px 6px 0;
+  font-size: 13px;
+}
+.notes-find .docs-find-bar input[data-slot] {
+  flex: 0 1 180px;
+  min-width: 96px;
+  color: inherit;
+}
+.notes-find .docs-find-bar > button:last-child {
+  position: absolute;
+  top: 6px;
+  right: 0;
+}
+.notes-find .docs-find-note {
+  flex-basis: 100%;
+}
+.notes-find .docs-find-count {
+  min-width: 56px;
+  font-variant-numeric: tabular-nums;
+}
+.notes-find .docs-checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.notes-find .docs-checkbox input {
+  width: 16px;
+  height: 16px;
+  min-height: 16px;
+  accent-color: var(--primary);
+}
+.notes-editor :is(.docs-find-match, .docs-find-active) {
+  background: var(--primary-soft);
+  color: var(--foreground);
+}
+.notes-editor .docs-find-active {
+  outline: 2px solid var(--primary);
+}
 .notes-ticked-toggle {
   display: inline-flex;
   align-items: center;
@@ -1332,6 +1527,24 @@ body:has(.notes-workspace) [data-slot="tooltip-content"] {
   vertical-align: -2px;
 }
 @media (pointer: coarse) {
+  /* Rows of chips far enough apart that each has a 44 px target of its own. */
+  .notes-card-meta,
+  .notes-dialog-meta,
+  .notes-labels {
+    row-gap: 16px;
+  }
+  .notes-card-meta {
+    padding-block: 8px 12px;
+  }
+  .notes-find .docs-checkbox {
+    min-height: 44px;
+  }
+  .notes-chip:is(a) {
+    min-height: 28px;
+  }
+  .notes-chip:is(a)::after {
+    inset: -8px 0;
+  }
   :is(.notes-editor, .notes-version-preview, .notes-shared-view) .suite-chip::after {
     content: "";
     position: absolute;
@@ -1390,7 +1603,7 @@ body:has(.notes-workspace) [data-slot="tooltip-content"] {
 
 /* AUTHORED-BY Claude Opus 5.6 */
 .notes-shared-place {
-  margin: 0 0 var(--space-3);
+  margin: 0 0 var(--space-2);
   color: var(--muted-foreground);
   overflow-wrap: anywhere;
 }
@@ -1471,5 +1684,11 @@ body:has(.notes-workspace) [data-slot="tooltip-content"] {
 @media (pointer: coarse) {
   .notes-backlinks a {
     min-height: 44px;
+  }
+}
+/* As gridColumns in lib/ui/masonry.ts: two columns of this width would hold a word a line. */
+@media (max-width: 353px) {
+  .notes-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

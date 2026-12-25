@@ -176,3 +176,34 @@ describe("merging a note changed in two places", () => {
     expect(mergeNotes(note("", "A"), note("", "A"), note("", "C"))?.title).toBe("C");
   });
 });
+
+describe("keeping one's own words where both changed the same ones", () => {
+  const text = (...lines: string[]) => lines.map((line) => `<p>${line}</p>`).join("");
+  const mineWins = (base: string, mine: string, theirs: string) =>
+    mergeNotes(note(base), note(mine, "Mine"), note(theirs, "Theirs", ["Home"]), true);
+
+  // "Keep mine" used to replace the whole note, with every other change the other person made.
+  it("takes mine for those words only, and the title, and everything else from both", () => {
+    expect(
+      mineWins(
+        text("Dinner", "Bread", "Tea"),
+        text("Dinner at six", "Bread", "Tea"),
+        text("Dinner at eight", "Brown bread", "Tea", "Milk"),
+      ),
+    ).toEqual({
+      title: "Mine",
+      body: text("Dinner at six", "Brown bread", "Tea", "Milk"),
+      labels: ["Home"],
+    });
+  });
+
+  it("does so when I moved things too", () => {
+    expect(
+      mineWins(
+        text("One", "Two", "Three", "Four"),
+        text("One mine", "Two", "Four", "Three"),
+        text("One theirs", "Two", "Three", "Four"),
+      )?.body,
+    ).toBe(text("One mine", "Two", "Four", "Three"));
+  });
+});

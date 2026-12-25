@@ -55,8 +55,10 @@ import { useNotesMutations } from "./mutations";
 import { useNotesOffline } from "./offline";
 import { useNotesOfflineChanges } from "./offline-changes";
 import { useNotesPreferences } from "./prefs";
+import { notePicturesChanged, type PictureWork, resumePictures } from "./share-pictures";
 import { useNoteShares } from "./use-note-shares";
 import { useNotes } from "./use-notes";
+import { useWaitingElsewhere } from "./waiting-elsewhere";
 
 /** How long ticks on a card wait for the next one before they are saved together. */
 const TICK_DELAY = 800;
@@ -75,6 +77,17 @@ function useNotesValue(session: PodSession) {
         : createNoteCopies(session.webId, session.storageUrl, () => keepCopies.current),
     [session],
   );
+  const [prefs, updatePrefs] = useNotesPreferences(session.webId, session);
+  // Who sees a picture follows the note it is in (see share-pictures.ts).
+  const picturesRef = useRef<Pick<PictureWork, "read" | "notes">>(undefined);
+  const pictures = useMemo<PictureWork>(
+    () => ({
+      session,
+      read: async (url) => picturesRef.current?.read(url),
+      notes: () => picturesRef.current?.notes(),
+    }),
+    [session],
+  );
   const store = useMemo(
     () =>
       createNotesStore({
@@ -83,10 +96,11 @@ function useNotesValue(session: PodSession) {
         webId: session.webId,
         ...(copies ? { copies } : {}),
         saved: (url, from, to) => rebaseRef.current(url, from, to),
+        changed: (before, after, sent) => notePicturesChanged(pictures, before, after, sent),
+        deleted: (url) => updatePrefs((value) => forgetPreferences(value, url)),
       }),
-    [session, copies],
+    [session, copies, updatePrefs, pictures],
   );
-  const [prefs, updatePrefs] = useNotesPreferences(session.webId);
   const [sharing, setSharing] = useState<StoredNote>();
   const [batchFailures, setBatchFailures] = useState<NoteFailure[]>([]);
   const loadedActive = useNotes(store, { location: "active" });
@@ -144,6 +158,7 @@ function useNotesValue(session: PodSession) {
     lists: { active: loadedActive, archived: loadedArchived, trashed: loadedTrashed },
     create: createNow,
     refresh,
+    copies,
   });
   keepCopies.current = offline.writeCopy;
   useEffect(() => {
@@ -159,14 +174,24 @@ function useNotesValue(session: PodSession) {
   }, [copies, offline.dropCopy, offline.writeCopy]);
   const { active, archived, trashed } = offline.lists;
   const connection = useConnectionState();
+  /** Whether something kept on this device is for the storage that is open now. */
+  const here = useCallback((url: string) => url.startsWith(store.containers.active), [store]);
+  const own = useCallback(
+    (url: string) =>
+      Object.values(store.containers).some((container) => isDirectChild(url, container)),
+    [store],
+  );
+  /** Everything in this storage was read from the pod, which can be reached. */
+  const ready =
+    connection === "online" &&
+    loadedActive.data !== undefined &&
+    loadedActive.error === undefined &&
+    loadedArchived.error === undefined &&
+    loadedTrashed.error === undefined;
   const changes = useNotesOfflineChanges({
     webId: session.webId,
-    ready:
-      connection === "online" &&
-      loadedActive.data !== undefined &&
-      loadedActive.error === undefined &&
-      loadedArchived.error === undefined &&
-      loadedTrashed.error === undefined,
+    here,
+    ready,
     read: async (url) => {
       // Save this device's own unsaved edit of the note first, so the change follows it.
       const draft = pending.get(url);
@@ -183,8 +208,6 @@ function useNotesValue(session: PodSession) {
   const [, redrawDrafts] = useState(0);
   rebaseRef.current = changes.rebase;
   useEffect(() => {
-    const own = (url: string) =>
-      Object.values(store.containers).some((container) => isDirectChild(url, container));
     const unsubscribe = pending.subscribe((url, saved) => {
       redrawDrafts((value) => value + 1);
       // Someone else's note, open here through a link, is saved by the same drafts.
@@ -195,7 +218,7 @@ function useNotesValue(session: PodSession) {
     }
     void pending.retry();
     return unsubscribe;
-  }, [pending, store, commit]);
+  }, [pending, store, own, commit]);
   const ticks = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   // A connection can be poor without being gone: what couldn't be saved is tried again by itself.
   const failing = pending.all().some((entry) => entry.status === "failed");
@@ -221,11 +244,7 @@ function useNotesValue(session: PodSession) {
     ...(archived.data ?? []),
     ...(trashed.data ?? []),
   ]);
-  const recovered = pending
-    .all()
-    .filter((entry) =>
-      Object.values(store.containers).some((container) => isDirectChild(entry.note.url, container)),
-    );
+  const recovered = pending.all().filter((entry) => own(entry.note.url));
   // Changes made offline show on recovered drafts too (an editor's move made offline).
   const notes = projectNoteChanges(
     [
@@ -241,6 +260,20 @@ function useNotesValue(session: PodSession) {
     ],
     changes.changes,
   );
+  // A note that answered with an error is missing from the lists, and may show a picture too.
+  const allRead =
+    ready &&
+    loadedArchived.data !== undefined &&
+    loadedTrashed.data !== undefined &&
+    store.incomplete === 0;
+  picturesRef.current = {
+    read: (url) => store.read(url),
+    notes: () => (allRead && store.incomplete === 0 ? notes : undefined),
+  };
+  useEffect(() => {
+    if (allRead) resumePictures(pictures, here);
+  }, [allRead, pictures, here]);
+  const elsewhere = useWaitingElsewhere({ session, here, offline, changes });
   const shares = useNoteShares(
     session,
     notes.filter((note) => note.etag !== null).map((note) => note.url),
@@ -288,6 +321,8 @@ function useNotesValue(session: PodSession) {
     pendingFrom.current = `${pathname}${query ? `?${query}` : ""}`;
     router.push(`/notes/n/${encodeRef(note.url)}`, { scroll: false });
   };
+  /** The list an open note was opened from. */
+  const cameFrom = (): unknown => pendingFrom.current ?? history.state?.from;
   const closeNote = () => {
     const from: unknown = history.state?.from;
     router.push(
@@ -430,6 +465,10 @@ function useNotesValue(session: PodSession) {
     archived,
     trashed,
     notes,
+    /** Whether `notes` is every note of this storage: nothing failed or is still loading. */
+    allRead,
+    /** How many notes the lists leave out because the pod answered with an error. */
+    unread: ready ? store.incomplete : 0,
     refresh,
     commit,
     mutations,
@@ -437,6 +476,7 @@ function useNotesValue(session: PodSession) {
     persistLabels,
     extraLabels,
     openNote,
+    cameFrom,
     closeNote,
     opener,
     pin,
@@ -461,11 +501,16 @@ function useNotesValue(session: PodSession) {
     create: offline.capture,
     offline: {
       fromDevice: offline.fromDevice,
+      missing: offline.missing,
       queued: offline.queued,
       sending: offline.sending,
       retry: offline.retryQueued,
       discard: offline.discardQueued,
     },
+    /** What this device keeps for another storage of the same account. */
+    elsewhere,
+    /** Keeps pictures on this device until the pod can have them. */
+    pictures: offline.pictures,
     /** Moves and label changes made offline, waiting on this device. */
     offlineChanges: changes,
     ...shares,

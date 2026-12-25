@@ -4,6 +4,7 @@ import { Fragment, type Node } from "@tiptap/pm/model";
 import { type EditorState, Plugin, PluginKey, Selection, TextSelection } from "@tiptap/pm/state";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import { type Editor, Extension, isiOS, isMacOS } from "@tiptap/react";
+import { findKey } from "../../docs/editor/find-plugin";
 import { itemName } from "../../docs/lib/editor/item-name";
 import { blockEnd, moveRows, type RowStep, stepRows } from "../lib/ui/task-tree";
 
@@ -130,6 +131,93 @@ export function stepTask(editor: Editor, step: RowStep): string | false {
   applyRows(view, found, next.rows);
   view.dispatch(view.state.tr.scrollIntoView());
   return `${itemText(row.node)}, ${place}`;
+}
+
+/**
+ * Nest the list items at the caret or selection under the one above, or take them one level back.
+ * An item at the first level stays in its list. False when nothing changed.
+ */
+export function nestItem(editor: Editor, step: "indent" | "outdent"): string | false {
+  const { $from, $to } = editor.state.selection;
+  const several = !$from.sameParent($to);
+  const type = editor.isActive("taskItem") ? "taskItem" : "listItem";
+  if (type === "taskItem" && !several) return stepTask(editor, step);
+  if (!editor.isEditable || !editor.isActive(type)) return false;
+  let level = 0;
+  for (let depth = $from.depth; depth > 0; depth--)
+    if ($from.node(depth).type.name === type) level++;
+  if (step === "outdent" && level < 2) return false;
+  const name = several ? "Selected items" : itemName($from.parent) || "Item";
+  const done =
+    step === "indent" ? editor.commands.sinkListItem(type) : editor.commands.liftListItem(type);
+  return done && `${name}, level ${level + (step === "indent" ? 1 : -1)}`;
+}
+
+/** Whether Tab is about the list: several items are selected, or the caret starts one's text. */
+function atItemStart({ selection }: EditorState): boolean {
+  const { $from, $to, empty } = selection;
+  if (!empty) return !$from.sameParent($to);
+  return (
+    $from.parentOffset === 0 &&
+    $from.depth > 1 &&
+    /^(?:task|list)Item$/.test($from.node(-1).type.name) &&
+    $from.index(-1) === 0
+  );
+}
+
+/** The browser moves the caret first and tells the editor a moment later: a quick key is ahead. */
+function readCaret(view: EditorView) {
+  const caret = view.dom.ownerDocument.getSelection();
+  const { selection, doc, tr } = view.state;
+  if (!caret?.anchorNode || !caret.isCollapsed || !(selection instanceof TextSelection)) return;
+  if (!view.hasFocus() || !view.dom.contains(caret.anchorNode)) return;
+  const at = TextSelection.near(doc.resolve(view.posAtDOM(caret.anchorNode, caret.anchorOffset)));
+  if (!at.eq(selection)) view.dispatch(tr.setSelection(at));
+}
+
+/**
+ * Tab leaves the note, as everywhere else on the page. It nests a list item only with the caret
+ * at the start of one, and only once the person has clicked, typed or moved the caret here: a Tab
+ * on the way through once nested whatever item it met, and there was no way on from a list.
+ */
+function tabKey(editor: Editor, announce: (message: string) => void) {
+  let pressed = false;
+  let working = false;
+  return new Plugin({
+    props: {
+      handleDOMEvents: {
+        mousedown: () => {
+          pressed = true;
+          working = true;
+          return false;
+        },
+        focus: () => {
+          working = pressed;
+          return false;
+        },
+        keydown: (view, event) => {
+          pressed = false;
+          if (event.key !== "Tab") {
+            if (!/^(?:Shift|Control|Alt|Meta)$/.test(event.key)) working = true;
+            return false;
+          }
+          // A checkbox or link in the text has the focus, not the caret.
+          const here = event.target === view.dom && !event.isComposing;
+          if (here && working && !event.ctrlKey && !event.altKey && !event.metaKey) {
+            readCaret(view);
+            const message =
+              atItemStart(view.state) && nestItem(editor, event.shiftKey ? "outdent" : "indent");
+            if (message) {
+              event.preventDefault();
+              announce(message);
+            }
+          }
+          // Keeps the list keymaps from it and leaves the rest to the browser.
+          return true;
+        },
+      },
+    },
+  });
 }
 
 /** Whether the item and everything nested in it is ticked, so hiding it hides nothing open. */
@@ -402,11 +490,16 @@ export const ChecklistTools = Extension.create<{
   priority: 1000,
   addOptions: () => ({ shown: () => true, onShow: () => {}, announce: () => {} }),
   addKeyboardShortcuts() {
+    // Inside a list these keys never do anything else, even at its ends.
     const run = (step: RowStep) => () => {
       const message = stepTask(this.editor, step);
       if (message) this.options.announce(message);
-      // Inside a checklist these keys never do anything else, even at its ends.
       return this.editor.isActive("taskItem");
+    };
+    const nest = (step: "indent" | "outdent") => () => {
+      const message = nestItem(this.editor, step);
+      if (message) this.options.announce(message);
+      return this.editor.isActive("taskItem") || this.editor.isActive("listItem");
     };
     const meet = (step: -1 | 1) => () => meetFolded(this.editor.view, step);
     return {
@@ -426,8 +519,8 @@ export const ChecklistTools = Extension.create<{
       }),
       "Alt-Shift-ArrowUp": run("up"),
       "Alt-Shift-ArrowDown": run("down"),
-      "Mod-]": run("indent"),
-      "Mod-[": run("outdent"),
+      "Mod-]": nest("indent"),
+      "Mod-[": nest("outdent"),
     };
   },
   addProseMirrorPlugins() {
@@ -439,6 +532,7 @@ export const ChecklistTools = Extension.create<{
       options.onShow(shown);
     };
     return [
+      tabKey(this.editor, options.announce),
       new Plugin({
         key: tickedKey,
         // Whatever else puts the caret or its text in a folded item shows that item.
@@ -447,6 +541,17 @@ export const ChecklistTools = Extension.create<{
           return {
             update: (view, before) => {
               if (view.hasFocus() && caretChanged(view.state, before)) showCaret(view);
+              // What Find has found may be in an item that is folded away.
+              const { query } = findKey.getState(view.state) ?? {};
+              if (query && !view.state.selection.eq(before.selection)) {
+                showCaret(view);
+                // The editor scrolls to its selection only while it has the keyboard, which is in
+                // the search box now.
+                if (!view.hasFocus())
+                  view.dom
+                    .querySelector(".docs-find-active")
+                    ?.scrollIntoView?.({ block: "center" });
+              }
               if (view.state.doc !== before.doc) pause.wait();
             },
             destroy: pause.stop,

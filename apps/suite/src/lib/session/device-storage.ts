@@ -399,11 +399,14 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
     atSignOut: "unsaved",
     counts: "noteDrafts",
     items: (rest, value) => {
-      const draft = parsed(value) as { title?: unknown; body?: unknown; items?: unknown } | null;
+      const draft = parsed(value) as Partial<Record<string, unknown>> | null;
       const typed = [draft?.title, draft?.body].some(
         (text) => typeof text === "string" && text.trim() !== "",
       );
-      return typed || (Array.isArray(draft?.items) && draft.items.length) ? [`capture${rest}`] : [];
+      const listed = [draft?.items, draft?.images].some(
+        (list) => Array.isArray(list) && list.length > 0,
+      );
+      return typed || listed ? [`capture${rest}`] : [];
     },
   },
   {
@@ -460,6 +463,7 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
         "inbox items hidden from Requests, so they stay hidden",
       ],
       ["suite.notes.prefs.", byWebId, "Notes view settings"],
+      ["suite.notes.picture-access.v1:", byWebId, "pictures whose access is still to be changed"],
       ["suite.notes.reminders.prompted.", byWebId, "whether Notes asked about reminders"],
       ["suite.notes.docs-reservations.", byJson, "unfinished copies to Docs to tidy up later"],
       ["suite.drive.prefs.saved.", byJson, "pinned files, which `purgeDrivePins` removes"],

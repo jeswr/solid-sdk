@@ -2,9 +2,8 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { act, click, h, mount } from "./drive-ui-dom";
 
-const { NotesAvailability, NotesEmptyState, NotesLoadError, NotesMissingState } = await import(
-  "../src/apps/notes/components/notes-states"
-);
+const { NotesAvailability, NotesEmptyState, NotesLoadError, NotesMissingState, NotesUnread } =
+  await import("../src/apps/notes/components/notes-states");
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -47,6 +46,17 @@ it("retries a load failure and changes its explanation when offline", async () =
   expect(ui.host.querySelector('[role="alert"]')?.getAttribute("data-category")).toBe("offline");
   await click(ui.host.querySelector("button") as HTMLButtonElement);
   expect(retry).toHaveBeenCalledTimes(2);
+});
+
+it("says when notes are left out, and reads them again", async () => {
+  const retry = vi.fn();
+  expect((await mount(h(NotesUnread, { count: 0, retry }))).host.textContent).toBe("");
+  const ui = await mount(h(NotesUnread, { count: 1, retry }));
+  expect(ui.host.textContent).toContain("One note couldn't be read, so it isn't shown here.");
+  await click(ui.host.querySelector("button") as HTMLButtonElement);
+  expect(retry).toHaveBeenCalledOnce();
+  const more = await mount(h(NotesUnread, { count: 3, retry }));
+  expect(more.host.textContent).toContain("3 notes couldn't be read, so they aren't shown here.");
 });
 
 it("keeps a missing note's recovery link visible", async () => {

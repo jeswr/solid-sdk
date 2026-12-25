@@ -27,18 +27,25 @@ export interface NoteCopies {
 }
 
 const STORE = "notes";
-const VERSION = 1;
 
 export const copiesName = (webId: string, podRoot: string) =>
   `${NOTES_COPIES_PREFIX}${JSON.stringify([webId, podRoot])}`;
 
-/** `null` when the database is not there and `create` is false. */
-function open(name: string, create: boolean): Promise<IDBDatabase | null> {
+/**
+ * A database with one store of records named by `keyPath`. `null` when it is not there and
+ * `create` is false.
+ */
+export function openStore(
+  name: string,
+  create: boolean,
+  store: string,
+  keyPath: string,
+): Promise<IDBDatabase | null> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(name, VERSION);
+    const request = indexedDB.open(name, 1);
     let missing = false;
     request.onupgradeneeded = () => {
-      if (create) request.result.createObjectStore(STORE, { keyPath: "url" });
+      if (create) request.result.createObjectStore(store, { keyPath });
       else {
         missing = true;
         request.transaction?.abort();
@@ -71,7 +78,7 @@ export function createNoteCopies(
     return done;
   };
   const use = async <T>(create: boolean, run: (db: IDBDatabase) => Promise<T>) => {
-    const db = await open(name, create);
+    const db = await openStore(name, create, STORE, "url");
     if (!db) return undefined;
     try {
       return await run(db);
@@ -86,6 +93,8 @@ export function createNoteCopies(
     const batch = [...waiting];
     waiting.clear();
     void next(async () => {
+      // The account may have signed out, or turned copies off, while this waited its turn.
+      if (!wanted()) return;
       await use(
         true,
         (db) =>

@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 
-export { isKeepArchive, readKeepArchive } from "./archive";
+export { isKeepArchive, MAX_ARCHIVE_BYTES, readKeepArchive } from "./archive";
 export {
   KEEP_SKIP_REASONS,
   type KeepImportItem,

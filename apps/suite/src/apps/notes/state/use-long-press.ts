@@ -3,7 +3,7 @@
 import { type MouseEvent, type PointerEvent, useEffect, useRef } from "react";
 
 export const LONG_PRESS_MS = 450;
-const SLOP = 10;
+export const LONG_PRESS_SLOP = 10;
 
 /** Press and hold with a finger or pen. A scroll, a lift or a second finger cancels it. */
 export function useLongPress(onLongPress: () => void) {
@@ -40,7 +40,10 @@ export function useLongPress(onLongPress: () => void) {
         }, LONG_PRESS_MS);
       },
       onPointerMove: (event: PointerEvent) => {
-        if (Math.hypot(event.clientX - start.current.x, event.clientY - start.current.y) > SLOP)
+        if (
+          Math.hypot(event.clientX - start.current.x, event.clientY - start.current.y) >
+          LONG_PRESS_SLOP
+        )
           cancel();
       },
       onPointerUp: () => {

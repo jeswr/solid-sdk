@@ -118,6 +118,11 @@ export function NotesGrid({
   const similar =
     searching && !!search.q && !loading && !exact.pinned.length && !exact.others.length;
   const selected = similar ? select(true) : exact;
+  const wanted = searching ? search.q : "";
+  const sought = useMemo(
+    () => (wanted ? { query: wanted, close: similar } : undefined),
+    [wanted, similar],
+  );
   const sections = selected.sections ?? [
     { title: "Pinned", notes: selected.pinned },
     { title: selected.pinned.length ? "Others" : "Notes", notes: selected.others },
@@ -134,6 +139,8 @@ export function NotesGrid({
       ...value,
       order: keepOrder(urls, value.order, new Set(notes.map((note) => note.url))),
     }));
+  /** What the last move did, for screen readers. */
+  const [placed, setPlaced] = useState("");
   /** Swap a card with its neighbour in the same section, keeping focus on it. */
   const moveBy = (url: string, step: 1 | -1, focus = true) => {
     if (!canReorder) return;
@@ -143,6 +150,9 @@ export function NotesGrid({
     const from = urls?.indexOf(url) ?? -1;
     if (!urls || from + step < 0 || from + step >= urls.length) return;
     arrange(moveCard(urls, from, from + step));
+    const said = `Moved to ${from + step + 1} of ${urls.length}`;
+    // The same words twice are only heard twice when they differ.
+    setPlaced((last) => (last === said ? `${said}\u00a0` : said));
     // From the toolbar, focus stays on the button for the next step; the card is only shown.
     requestAnimationFrame(() => {
       if (focus) focusCard(url);
@@ -256,6 +266,9 @@ export function NotesGrid({
       />
       <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
         {bulk.selected.length} selected
+      </p>
+      <p className="sr-only" role="status">
+        {placed}
       </p>
       {bulk.selected.length ? (
         <NotesSelectionToolbar
@@ -386,12 +399,18 @@ export function NotesGrid({
                 drawn={section.cards}
                 list={prefs.view === "list"}
                 onReorder={canReorder ? arrange : undefined}
+                // Holding the card toggled it; moving it puts the selection back.
+                onLift={(url) => {
+                  if (!bulk.busy)
+                    bulk.selection.select(url, [url], { toggle: true, additive: true });
+                }}
               >
                 {section.notes.slice(0, section.cards).map((note, index) => (
                   <NoteCard
                     key={note.url}
                     note={note}
                     now={nowDate}
+                    sought={sought}
                     reorder={
                       canReorder
                         ? {

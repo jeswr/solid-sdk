@@ -525,6 +525,17 @@ it("round-trips image JSON with explicit alt or decoration and rejects active or
   }
 });
 
+it("tells that a note was deleted for good only once it is gone", async () => {
+  const s = await fixture();
+  const deleted = vi.fn();
+  const store = createNotesStore({ fetch: s.fetchImpl, podRoot: POD, webId: `${POD}#me`, deleted });
+  const trashed = await store.trash(s.note);
+  await expect(store.deleteForever(trashed.url, '"other"')).rejects.toThrow();
+  expect(deleted).not.toHaveBeenCalled();
+  await store.deleteForever(trashed.url, trashed.etag);
+  expect(deleted).toHaveBeenCalledExactlyOnceWith(trashed.url);
+});
+
 it.each([
   "current body",
   "saved revision",

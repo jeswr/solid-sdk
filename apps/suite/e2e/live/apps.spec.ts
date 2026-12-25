@@ -10,6 +10,7 @@ import { powerPointFile, zip } from "../../test/slides/pptx-fixtures";
 import { markKnownGap } from "./known-gaps";
 import {
   expect,
+  newContext,
   onWrite,
   PHONE,
   searchFor,
@@ -17,6 +18,7 @@ import {
   settled,
   sheetCsv,
   sidebar,
+  signIn,
   test,
   withinBudget,
 } from "./people";
@@ -102,6 +104,190 @@ test("Notes keeps a note", async ({ page }) => {
   await expect(main(page).getByText("Seed order").first()).toBeVisible();
   await reload(page, "/notes");
   await expect(main(page).getByText("Seed order").first()).toBeVisible();
+});
+
+test("Notes keeps one change after another to a note just written, and moves it", async ({
+  page,
+}) => {
+  await page.goto("/notes");
+  await page.getByRole("textbox", { name: "Take a note", exact: true }).click();
+  await page.getByRole("textbox", { name: "Note title", exact: true }).fill("Compost");
+  await page.getByRole("textbox", { name: "Note text", exact: true }).fill("Turn it");
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await settled(page);
+  const card = page.getByRole("article", { name: "Compost", exact: true });
+  await card.getByRole("button", { name: "Compost" }).click();
+  const dialog = page.getByRole("dialog", { name: "Edit note", exact: true });
+  const body = dialog.getByRole("textbox", { name: "Note body", exact: true });
+  // This server answers a write without a version, and then refused every later change.
+  for (const words of [" on Monday", " and Friday"]) {
+    await body.press("ControlOrMeta+End");
+    await body.pressSequentially(words);
+    await expect(dialog.getByRole("status")).toHaveText("Saved");
+    await settled(page);
+  }
+  await dialog.getByRole("button", { name: "Archive note", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await reload(page, "/notes/archive");
+  await expect(card).toContainText("Turn it on Monday and Friday");
+});
+
+test("Notes shows the same pins, colours and order in the person's other browser", async ({
+  page,
+  me,
+  browser,
+}) => {
+  await page.goto("/notes");
+  const list = (on: Page) => on.getByRole("article").filter({ hasText: "To sow" });
+  const card = (on: Page, name: string) => on.getByRole("article", { name, exact: true });
+  for (const title of ["Radish", "Parsnip", "Leek"]) {
+    await page.getByRole("textbox", { name: "Take a note", exact: true }).click();
+    await page.getByRole("textbox", { name: "Note title", exact: true }).fill(title);
+    await page.getByRole("textbox", { name: "Note text", exact: true }).fill("To sow");
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(card(page, title)).toHaveAttribute("aria-busy", "false");
+  }
+  await expect(list(page).getByRole("heading")).toHaveText(["Leek", "Parsnip", "Radish"]);
+  const paint = async (on: Page, name: string, colour: string) => {
+    await card(on, name).hover();
+    await card(on, name).getByRole("button", { name: "Note colour", exact: true }).click();
+    await on.getByTitle(colour, { exact: true }).click();
+    await on.keyboard.press("Escape");
+    await expect(card(on, name)).toHaveAttribute("data-note-colour", colour.toLowerCase());
+  };
+  const pin = async (on: Page, name: string) => {
+    await card(on, name).hover();
+    await card(on, name).getByRole("button", { name: "Pin note", exact: true }).click();
+  };
+  await pin(page, "Radish");
+  await paint(page, "Parsnip", "Teal");
+  await card(page, "Leek").locator(".notes-card-body").focus();
+  await page.keyboard.press("Shift+J");
+  await expect(list(page).getByRole("heading")).toHaveText(["Radish", "Parsnip", "Leek"]);
+  await settled(page);
+
+  const context = await newContext(browser);
+  const other = await context.newPage();
+  await signIn(other, me.person);
+  await other.goto("/notes");
+  await expect(list(other).getByRole("heading")).toHaveText(["Radish", "Parsnip", "Leek"]);
+  await expect(card(other, "Parsnip")).toHaveAttribute("data-note-colour", "teal");
+  await expect(
+    card(other, "Radish").getByRole("button", { name: "Unpin note", exact: true }),
+  ).toBeAttached();
+
+  // Both browsers change something before either looks again; neither loses its change.
+  await paint(other, "Leek", "Pink");
+  await pin(page, "Parsnip");
+  await settled(other);
+  await settled(page);
+  for (const on of [page, other]) {
+    await reload(on);
+    await expect(card(on, "Leek")).toHaveAttribute("data-note-colour", "pink");
+    await expect(
+      card(on, "Parsnip").getByRole("button", { name: "Unpin note", exact: true }),
+    ).toBeAttached();
+  }
+  await context.close();
+});
+
+test("Notes sends a note queued offline to the storage it was written for, and no other", async ({
+  page,
+  me,
+}) => {
+  const written: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "PUT") written.push(request.url());
+  });
+  await page.goto("/notes");
+  const capture = async (title: string, text: string) => {
+    await page.getByRole("textbox", { name: "Take a note", exact: true }).click();
+    await page.getByRole("textbox", { name: "Note title", exact: true }).fill(title);
+    await page.getByRole("textbox", { name: "Note text", exact: true }).fill(text);
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+  };
+  await expect(page.getByRole("textbox", { name: "Take a note", exact: true })).toBeVisible();
+  await settled(page);
+  await page.context().setOffline(true);
+  await capture("Bulbs", "Plant them in October");
+  await capture("Hedge", "Cut it in August");
+  const card = (title: string) => page.getByRole("article", { name: title, exact: true });
+  await expect(card("Hedge")).toContainText("Saved on this device");
+  // The second note is from when this account kept its data in another storage.
+  const storages = await page.evaluate(() => {
+    const found: Record<string, string> = {};
+    for (const key of Object.keys(localStorage)) {
+      if (!key.startsWith("suite.notes.capture-queue.v1")) continue;
+      const entry = JSON.parse(localStorage.getItem(key) ?? "");
+      found[entry.input.title] = entry.podRoot;
+      if (entry.input.title === "Hedge")
+        localStorage.setItem(
+          key,
+          JSON.stringify({ ...entry, podRoot: "https://previous-storage.example/" }),
+        );
+    }
+    return found;
+  });
+  expect(storages).toEqual({ Bulbs: me.person.storage, Hedge: me.person.storage });
+  await page.context().setOffline(false);
+  await expect(card("Bulbs")).not.toContainText("Saved on this device", { timeout: 30_000 });
+  await reload(page, "/notes");
+  await expect(card("Bulbs")).toContainText("Plant them in October");
+  const waiting = page.getByRole("region", { name: "Kept for another storage", exact: true });
+  await expect(waiting).toContainText("Hedge");
+  await expect(card("Hedge")).toHaveCount(0);
+  expect(written.filter((url) => /hedge/i.test(url))).toEqual([]);
+  await waiting.getByRole("button", { name: "Save here: Hedge", exact: true }).click();
+  await expect(waiting).toHaveCount(0);
+  await reload(page, "/notes");
+  await expect(card("Hedge")).toContainText("Cut it in August");
+  expect(written.filter((url) => url.includes("previous-storage"))).toEqual([]);
+});
+
+test("Notes keeps what was imported from Google Keep", async ({ page }) => {
+  await page.goto("/notes");
+  await button(page, "More").click();
+  await page.getByRole("menuitem", { name: "Import from Keep", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Import from Google Keep", exact: true });
+  const note = (value: object) =>
+    strToU8(JSON.stringify({ isTrashed: false, isPinned: false, isArchived: false, ...value }));
+  await dialog.getByLabel("Takeout ZIP or note files", { exact: true }).setInputFiles({
+    name: "takeout.zip",
+    mimeType: "application/zip",
+    buffer: Buffer.from(
+      zipSync({
+        "Takeout/Keep/Walk.json": note({
+          title: "Walk",
+          textContent: "Read the guide first",
+          textContentHtml:
+            '<p>Read <a href="https://example.org/guide">the guide</a> <b>first</b></p>',
+        }),
+        "Takeout/Keep/Bag.json": note({
+          title: "Bag",
+          listContent: [
+            { text: "Map", isChecked: true },
+            { text: "Water", isChecked: false },
+          ],
+          labels: [{ name: "Hiking" }],
+        }),
+      }),
+    ),
+  });
+  await dialog.getByRole("button", { name: "Import 2 notes", exact: true }).click();
+  await expect(dialog.getByRole("status")).toHaveText("Imported 2 notes.");
+  await dialog.getByRole("button", { name: "Done", exact: true }).click();
+  await reload(page, "/notes");
+  const bag = page.getByRole("article", { name: "Bag", exact: true });
+  await expect(bag.getByRole("checkbox", { name: "Map", exact: true })).toBeChecked();
+  await expect(bag.getByRole("checkbox", { name: "Water", exact: true })).not.toBeChecked();
+  await expect(bag).toContainText("Hiking");
+  await page
+    .getByRole("article", { name: "Walk", exact: true })
+    .getByRole("button", { name: "Walk" })
+    .click();
+  const body = page.getByRole("textbox", { name: "Note body", exact: true });
+  await expect(body.getByRole("link", { name: "the guide" })).toBeVisible();
+  await expect(body.locator("strong")).toHaveText("first");
 });
 
 test("Docs keeps a document", async ({ page }) => {
