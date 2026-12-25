@@ -5,7 +5,7 @@
  * answer that says what it could not do or does not know: it never says yes or no.
  */
 import { answerQuestion, type PodItem } from "@jeswr/pod-ask";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { readPodItems } from "../../src/apps/ask/lib/pod-items";
 import { DEMO_ROOT, DEMO_WEBID } from "../../src/lib/demo-pod/constants";
 import { createDemoPod } from "../../src/lib/demo-pod/pod";
@@ -16,6 +16,8 @@ const now = new Date("2026-12-24T10:00:00Z");
 const timeZone = "Europe/London";
 let items: PodItem[];
 beforeAll(async () => {
+  // The apps date their samples by the clock, which must be the day the questions are asked.
+  vi.useFakeTimers({ now, toFake: ["Date"] });
   const pod = createDemoPod({ root: DEMO_ROOT, snapshot: await buildDemoStory(now.getTime()) });
   const session = {
     mode: "demo",
@@ -27,6 +29,7 @@ beforeAll(async () => {
   const signal = new AbortController().signal;
   ({ items } = await readPodItems(session, { signal, onProgress: () => {}, now, timeZone }));
 }, 120_000);
+afterAll(() => vi.useRealTimers());
 
 type Case = readonly [question: string, verdict: "answers" | "limit", ...parts: string[]];
 const plain: readonly Case[] = [

@@ -291,7 +291,8 @@ describe("Home session discovery cache", () => {
     fetch.mockImplementation(pod.fetch);
     await store.refresh();
     expect(store.getSnapshot().failures).toEqual([]);
-    expect(store.getSnapshot().counts.get("personal")).toBe(1);
+    // Who the owner is, and how to reach them.
+    expect(store.getSnapshot().counts.get("personal")).toBe(2);
   });
   it("gives container discovery a fresh deadline after the profile request times out", async () => {
     const { store, session, fetch, pod } = await setup();
