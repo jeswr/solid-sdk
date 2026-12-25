@@ -47,14 +47,26 @@ export async function openLocalMirror(name: string, doc: Doc, state?: Uint8Array
       transaction.oncomplete = () => resolve({ updates: updates.result, last: keys.result.at(-1) });
       transaction.onerror = transaction.onabort = () => reject(transaction.error);
     });
-    const { updates } = stored;
+    const { updates, last } = stored;
     // Every opening adds the whole document again: read one of the same bytes only once.
     const seen = state ? [state] : [];
-    for (const update of updates) {
-      if (seen.some((earlier) => sameBytes(earlier, update))) continue;
-      applyUpdate(probe, update);
+    const others = updates.filter((update) => {
+      if (seen.some((earlier) => sameBytes(earlier, update))) return false;
       seen.push(update);
-    }
+      return true;
+    });
+    let missing = !state;
+    if (state && others.length) applyUpdate(probe, state);
+    // Yjs reports exactly the updates that add or delete something.
+    probe.on("update", () => {
+      missing = true;
+    });
+    for (const update of others) applyUpdate(probe, update);
+    const { pendingStructs, pendingDs } = probe.store;
+    // Everything here is in `state`: keep that alone, or the document reads all the rest again.
+    if (state && last !== undefined && updates.length > (others.length ? 0 : 1))
+      if (!missing && !pendingStructs && !pendingDs && (await replace(database, state, last)))
+        stored = { updates: [state], last: undefined };
   } catch (cause) {
     throw new LocalMirrorError(name, cause);
   } finally {
@@ -96,20 +108,27 @@ const MAX_COPIES_BYTES = 1024 * 1024;
 /**
  * Every opening adds the whole document to the mirror, and y-indexeddb folds them only after 500
  * updates: gigabytes for a document of a few megabytes. Fold them once they hold it four times
- * over. The document has everything up to `last`, and one transaction swaps them, so neither a
- * failure nor another tab can lose an edit.
+ * over. The document has everything up to `last`.
  */
 async function fold(mirror: IndexeddbPersistence, bytes: number, last: IDBValidKey) {
   const state = encodeStateAsUpdate(mirror.doc);
   if (bytes < state.length * 4) return;
-  const database = await mirror._db;
-  await new Promise<void>((resolve) => {
+  await replace((await mirror._db) as IDBDatabase, state, last);
+}
+
+/**
+ * Keep `state` instead of the updates up to `last`, all of which it holds. One transaction swaps
+ * them, so neither a failure nor another tab can lose an edit. False if it was refused.
+ */
+function replace(database: IDBDatabase, state: Uint8Array, last: IDBValidKey) {
+  return new Promise<boolean>((resolve) => {
     const transaction = database.transaction("updates", "readwrite");
     const updates = transaction.objectStore("updates");
     updates.add(state);
     updates.delete(IDBKeyRange.upperBound(last));
     // Refused (a full disk, say): what was there still is.
-    transaction.oncomplete = transaction.onabort = () => resolve();
+    transaction.oncomplete = () => resolve(true);
+    transaction.onabort = () => resolve(false);
   });
 }
 

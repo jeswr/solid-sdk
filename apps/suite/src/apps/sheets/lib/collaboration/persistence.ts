@@ -594,7 +594,7 @@ export class WorkbookCollaboration {
       this.localMirrorUnavailable = true;
       return;
     }
-    if (await hasUnconfirmedLocalState(this.mirror, async () => confirmed)) {
+    if (await hasUnconfirmedLocalState(this.mirror, async () => confirmed, confirmed)) {
       // The mirror may include edits whose earlier append failed before teardown.
       await this.persistFullState();
     } else if (this.changes === changes) await this.mark(this.mirror, confirmed, changes);
