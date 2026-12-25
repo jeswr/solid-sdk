@@ -41,6 +41,7 @@ import {
 import { createAgentSession, createCidSession } from "./agent-session.js";
 import { boundProxy } from "./bound-proxy.js";
 import { createBoundary } from "./boundary.js";
+import { abortable } from "./documents.js";
 import { ResourceGrantError } from "./grants.js";
 import { injectedFetchFailure, isPublicRequest, viaSupplied } from "./injected-fetch.js";
 import { protectStore, scopedStore } from "./kv.js";
@@ -1314,6 +1315,8 @@ export function createProviders(
       )
         throw new Error("Account session is unavailable");
     };
+    /** The provider's own upgraded request, which `invalidate` knows it by. */
+    const signedBy = new WeakMap<Request, Request>();
     /** `renew`: whether a 401 to its token makes the session renew it and try once more. */
     const managerFor = (
       resources: CredentialBoundary,
@@ -1336,14 +1339,26 @@ export function createProviders(
             matches: observe(provider, "solid-oidc", true, false).matches,
             upgrade: async (request, challenge) => {
               assertSession();
+              // Only the end of the session or of this instance may cancel a refresh. If the
+              // request's own signal cut one off after the issuer rotated the refresh token, the
+              // new token would be lost and the next refresh would end the session. An aborted
+              // request stops waiting at once; the refresh then finishes and is kept without it.
+              const session = AbortSignal.any([lifetime, fence.signal]);
               // Inspect claims without starting a flow, then recheck after any refresh.
               await assertIdentity(request);
-              const upgraded = await provider.upgrade(request, challenge);
+              const signed = await abortable(request.signal, () =>
+                provider.upgrade(new Request(request, { signal: session }), challenge),
+              );
               await assertIdentity(request);
+              const upgraded = new Request(signed, { signal: request.signal });
+              signedBy.set(upgraded, signed);
               return upgraded;
             },
             ...(renew
-              ? { invalidate: async (request: Request) => await provider.invalidate(request) }
+              ? {
+                  invalidate: async (request: Request) =>
+                    await provider.invalidate(signedBy.get(request)!),
+                }
               : {}),
             assertAllowed: assertSession,
           },

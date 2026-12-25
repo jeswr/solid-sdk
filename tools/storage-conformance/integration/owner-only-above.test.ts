@@ -122,7 +122,7 @@ test.each([
       expect(before.private).toBe(expected.strangerOnly);
       const after = await checkOwnerOnlyAuto({
         ...check,
-        signedInAbove: async (root, signal) => auth.accessAboveStorage?.(root, { signal }),
+        signedInAbove: (root, signal) => auth.accessAboveStorage?.(root, { signal }),
       });
       expect(after.private).toBe(expected.asked);
     }

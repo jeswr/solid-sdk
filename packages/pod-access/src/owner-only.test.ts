@@ -1172,7 +1172,6 @@ describe("rules above a CSS-dialect ACP pod", () => {
       ["open", refusal("unknown")],
       ["unknown", refusal("unknown")],
       ["none", refusal("unknown")],
-      // A session that lacks the call: `auth.accessAboveStorage?.(…)`.
       [undefined, refusal("unknown")],
     ] as const)("%s", async (answer, expected) => {
       const { options } = await css();
@@ -1183,6 +1182,17 @@ describe("rules above a CSS-dialect ACP pod", () => {
       expect(signedInAbove.mock.calls).toEqual([[ROOT, signal]]);
       const auto = await checkOwnerOnlyAuto(asked);
       expect(auto).toMatchObject({ ...expected, detected: { model: "acp", dialect: "css" } });
+    });
+
+    test("a session that lacks the call refuses, wired as documented", async () => {
+      const { options } = await css();
+      const auth: { accessAboveStorage?(): Promise<"closed"> } = {};
+      const asked = {
+        ...options,
+        publicFetch: answering(401),
+        signedInAbove: () => auth.accessAboveStorage?.(),
+      };
+      expect(await checkOwnerOnly(asked)).toEqual(refusal("unknown"));
     });
 
     test("without the option the answer is the public's alone", async () => {

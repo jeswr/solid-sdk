@@ -30,13 +30,21 @@ function fixture(
   config: Parameters<typeof createMockOp>[0] = {},
 ) {
   const op = createMockOp({ refreshTokens: true, ...config });
-  const held = { revocation: Promise.resolve() };
+  const held: { revocation: Promise<void>; refresh?: (signal: AbortSignal) => Promise<void> } = {
+    revocation: Promise.resolve(),
+  };
   const above: Request[] = [];
   const all: Request[] = [];
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(input, init);
     all.push(request);
     if (request.url === `${op.issuer}revoke`) await held.revocation;
+    if (request.url === `${op.issuer}token` && held.refresh !== undefined) {
+      const { signal } = request;
+      const response = await op.fetch(request); // The issuer has rotated the refresh token.
+      await held.refresh(signal);
+      return response;
+    }
     if (!BESIDE.test(request.url)) return await op.fetch(request);
     above.push(request);
     return await answer(request, request.headers.has("authorization"));
@@ -359,4 +367,101 @@ describe("endings while it waits", () => {
       expect(f.options.ui.getCode).toHaveBeenCalledOnce();
     }
   });
+});
+
+// The deadline and the caller's signal used to reach the refresh grant. When one fired after the
+// issuer had rotated the refresh token, the new one was lost, and the next refresh, with the used
+// one, ended the session.
+describe("a token refresh that is running when it ends", () => {
+  /** Signed in with an expired token; the issuer answers a refresh only once `answer` resolves. */
+  const refreshing = async () => {
+    const f = fixture();
+    await f.login();
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 3_600_000);
+    const rotated = Promise.withResolvers<AbortSignal>();
+    const answer = Promise.withResolvers<void>();
+    f.held.refresh = async (signal) => {
+      rotated.resolve(signal);
+      // As a real fetch does, the answer is lost once its signal fires.
+      const lost = new Promise<never>((_, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      });
+      await Promise.race([answer.promise, lost]);
+    };
+    return { ...f, rotated: rotated.promise, answer: answer.resolve };
+  };
+
+  test.each(["deadline", "caller"] as const)("the %s does not cut it off", async (ended) => {
+    const f = await refreshing();
+    const ending = new AbortController();
+    const reason = new DOMException("Too late", "TimeoutError");
+    if (ended === "deadline") vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(ending.signal);
+    const result = f.ask(ROOT, ended === "caller" ? ending.signal : undefined);
+    const signal = await f.rotated;
+    ending.abort(reason);
+    // The caller has its answer although the issuer has not given one.
+    if (ended === "caller") await expect(result).rejects.toBe(reason);
+    else expect(await result).toBe("unknown");
+    expect(signal.aborted).toBe(false);
+    f.answer();
+    delete f.held.refresh;
+    expect((await f.auth.nonInteractiveFetch(`${ROOT}private`)).status).toBe(200);
+    // The ended call never sent the token it had asked for.
+    expect(f.above).toHaveLength(1);
+    expect(f.above[0]!.headers.has("authorization")).toBe(false);
+    // One refresh served both, its token was kept, and the next one succeeds too.
+    expect(f.op.stats).toMatchObject({ refreshes: 1, reuse: 0 });
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 3_600_000);
+    expect(await f.ask()).toBe("closed");
+    expect(f.op.stats).toMatchObject({ refreshes: 2, reuse: 0, authorizations: 1 });
+    expect(await f.auth.identity()).not.toBeNull();
+  });
+
+  test.each(["logout", "dispose"] as const)("%s still does", async (ending) => {
+    const f = await refreshing();
+    const result = f.ask();
+    const signal = await f.rotated;
+    const left = f.auth[ending]!();
+    expect(await result).toBe("unknown");
+    await left;
+    expect(signal.aborted).toBe(true);
+    expect(f.above).toHaveLength(1);
+  });
+
+  test("the request with the token carries the call's own signal again", async () => {
+    const asked = Promise.withResolvers<void>();
+    const f = fixture((_, signedIn) => {
+      if (!signedIn) return challenge();
+      asked.resolve();
+      return new Promise<Response>(() => {});
+    });
+    await f.login();
+    const controller = new AbortController();
+    const result = f.ask(ROOT, controller.signal);
+    await asked.promise;
+    expect(f.above[1]!.signal.aborted).toBe(false);
+    controller.abort(new Error("stop"));
+    await expect(result).rejects.toThrow("stop");
+    expect(f.above[1]!.signal.aborted).toBe(true);
+  });
+});
+
+test("a DPoP nonce challenge gets one more HEAD, to the same address with a new proof", async () => {
+  const claims = (request: Request) =>
+    JSON.parse(
+      Buffer.from(request.headers.get("dpop")!.split(".")[1]!, "base64url").toString(),
+    ) as Record<string, unknown>;
+  const f = fixture((request, signedIn) => {
+    if (!signedIn) return challenge();
+    if (claims(request)["nonce"] === "n1") return status(403);
+    return status(401, {
+      "www-authenticate": 'DPoP error="use_dpop_nonce"',
+      "dpop-nonce": "n1",
+    });
+  });
+  await f.login();
+  expect(await f.ask()).toBe("closed");
+  expect(f.above).toHaveLength(3);
+  expect(new Set(f.above.map(({ url }) => url)).size).toBe(1);
+  expect(claims(f.above[1]!)["jti"]).not.toBe(claims(f.above[2]!)["jti"]);
 });

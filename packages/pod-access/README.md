@@ -233,7 +233,8 @@ const result = await checkOwnerOnlyAuto({
 
 With `signedInAbove`, `private: true` needs the answer `"closed"`. `"open"`, `"unknown"`, `"none"`,
 `undefined` (a session without the call) and a rejection all refuse with `unknown`, never with a
-named reader: the owner cannot tell a rule for everyone signed in from one that names only them. It
+named reader: the owner cannot tell a rule for everyone signed in from one that names only them.
+`"closed"` assumes that the 403 behind it was the server's access decision (see pod-auth's README). It
 is asked after `publicFetch`'s request, once per check or sweep, and only where that one is asked.
 Neither request shows a rule for one other person, app or issuer, or one that lets others write or
 control but not read; only the server's operator can write those. `checkAudienceWithin` (for its

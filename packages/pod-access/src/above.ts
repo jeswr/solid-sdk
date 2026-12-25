@@ -4,12 +4,13 @@ import type { AboveThePod } from "./access-detect.js";
 /**
  * Asks, as the signed-in owner, for a name that does not exist in the folder that holds the pod at
  * `root`: the shape of pod-auth's `accessAboveStorage(root, { signal })`. Only `"closed"` (the pod
- * refused a request that carried the owner's credentials) counts; any other answer refuses.
+ * refused a request that carried the owner's credentials) counts; any other answer refuses. So does
+ * a plain `undefined`, which `auth.accessAboveStorage?.(…)` gives where a session lacks the call.
  */
 export type SignedInAbove = (
   root: string,
   signal: AbortSignal | undefined,
-) => Promise<"closed" | "open" | "none" | "unknown" | undefined>;
+) => Promise<"closed" | "open" | "none" | "unknown" | undefined> | undefined;
 
 /**
  * What the folders above an ACP pod give the public inside it. CSS evaluates the member rules of
