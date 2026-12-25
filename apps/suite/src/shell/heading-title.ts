@@ -17,7 +17,7 @@ export function useHeadingTitle(suffix: string | undefined, pathname: string): v
     if (!suffix || !main) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let shown: string | undefined;
-    const at = location.pathname;
+    const at = document.location.pathname;
     const read = () => {
       timer = undefined;
       const found = main.querySelector<HTMLElement>("h1:not([contenteditable] *)");
@@ -41,7 +41,7 @@ export function useHeadingTitle(suffix: string | undefined, pathname: string): v
       clearTimeout(timer);
       observer.disconnect();
       // Signing out takes the page away at the same address: its name must not stay in the tab.
-      if (shown && location.pathname === at) setDocumentTitle(suffix, document, "shell");
+      if (shown && document.location.pathname === at) setDocumentTitle(suffix, document, "shell");
     };
   }, [suffix, pathname]);
 }
