@@ -275,3 +275,33 @@ export async function verifyScopedAccess(
     throw error instanceof SharingError ? error : new SharingError(UNMAPPED, { cause: error });
   }
 }
+
+/** A named person may add to this particular folder and only read what is in
+ * it. All other rights must be the same on both scopes, and fully represented.
+ * This check is only for a comments container with its own WAC document. */
+export function verifyCommentAccess(
+  target: string,
+  document: AccessCapture,
+  contents: readonly RoleGrant[],
+) {
+  if (document.resource !== target || isAcp(document.dataset)) throw new SharingError(UNMAPPED);
+  const folder = effective(target, [document], "resource");
+  const members = effective(target, [document], "members");
+  assertRoles(members, "folder", contents);
+  const viewers = new Set(
+    contents.flatMap(({ agent, role }) =>
+      agent.type === "webid" && role === "viewer" ? [agent.id] : [],
+    ),
+  );
+  const appenders = new Set<string>();
+  for (const [id, modes] of folder) {
+    if (viewers.has(id) && normalized(modes) === "append read") {
+      appenders.add(id);
+      modes.delete("append");
+    }
+    if (normalized(modes) !== normalized(members.get(id))) throw new SharingError(UNMAPPED);
+  }
+  assertRoles(folder, "folder", contents);
+  if (!appenders.size) throw new SharingError(UNMAPPED);
+  return appenders;
+}

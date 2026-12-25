@@ -30,6 +30,13 @@ import { sharedSnapshotLabel } from "../../../drive/lib/view/sharing-summary";
 import { parseDocument } from "../model/document";
 import { docContainerUrls } from "../model/layout";
 import { DOCUMENT_BUDGET } from "../model/rdf-io";
+import {
+  applyPart,
+  commentAccess,
+  commentGroupPart,
+  loadPart,
+  setCommenters,
+} from "./comment-role";
 
 export const DOCUMENT_PARTS_DIFFER =
   "Some parts of this document are shared differently. Saving will make them match.";
@@ -243,7 +250,7 @@ export async function loadDocumentSharing(
   const pins = new Map<string, string>();
   const load = async (url: string) => {
     const recorder = recordAccess(session.fetch);
-    const part = await loadSharing({ ...session, fetch: recorder.fetch }, url);
+    const part = await loadPart({ ...session, fetch: recorder.fetch }, url, layout.comments);
     for (const [url, validator] of recorder.validators()) {
       if (pins.has(url) && pins.get(url) !== validator)
         throw new SharingError(CHANGED_WHILE_SAVING);
@@ -293,8 +300,25 @@ export async function loadDocumentSharing(
       ? [`${DOCUMENT_GROUPS_DIFFER} Shared differently: ${name(groupsDiffer)}.`]
       : []),
   ].join(" ");
+  const comments = companions.find((part) => part.resource === layout.comments);
+  const groupPart = commentGroupPart(listing, comments);
+  const commenters = await commentAccess(
+    { ...session, fetch: pinFetch(session.fetch, pins) },
+    main,
+    comments,
+  );
   return {
     ...main,
+    ...(groupPart && { groupPart }),
+    ...(commenters && {
+      supportsCommenter: true,
+      state: {
+        ...main.state,
+        people: main.state.people.map((person) =>
+          commenters.has(person.webId) ? { ...person, role: "commenter" as const } : person,
+        ),
+      },
+    }),
     companions,
     annotationAuthors,
     pins,
@@ -396,8 +420,8 @@ async function revert(
   const failed: string[] = [];
   for (const part of [...widened].reverse()) {
     try {
-      const current = await loadSharing(session, part.resource);
-      await applySharing(
+      const current = await loadPart(session, part.resource, `${root}comments/`);
+      await applyPart(
         session,
         part.resource === root ? current : managedPart(current, sources),
         partSelection(part, restriction, authors),
@@ -420,12 +444,23 @@ async function revert(
 export async function applyDocumentSharing(
   session: SharingSession,
   snapshot: SharingSnapshot,
-  selection: SharingSelection,
+  requested: SharingSelection,
 ): Promise<DocumentSharingSnapshot> {
-  const document = snapshot as DocumentSharingSnapshot;
+  const asked = snapshot as DocumentSharingSnapshot;
+  const forBody = <T extends { role: SharingRole }>(person: T) =>
+    person.role === "commenter" ? { ...person, role: "viewer" as const } : person;
+  const selection = { ...requested, people: requested.people.map(forBody) };
+  const document = { ...asked, state: { ...asked.state, people: asked.state.people.map(forBody) } };
+  const commenters = new Set(
+    requested.people.filter((person) => person.role === "commenter").map((person) => person.webId),
+  );
+  const changingComments =
+    commenters.size > 0 || asked.state.people.some((person) => person.role === "commenter");
+  if (changingComments && !document.supportsCommenter)
+    throw new SharingError("Comment access isn’t available for this document.");
   if (!document.canManage)
     throw new SharingError(document.readOnly ?? "Only an owner can change sharing");
-  if (document.repairFirst && signature(selection) !== signature(document.state))
+  if (document.repairFirst && signature(requested) !== signature(asked.state))
     throw new SharingError(REPAIR_FIRST);
   const [container, ...children] = document.companions;
   const root = container as SharingSnapshot;
@@ -435,6 +470,7 @@ export async function applyDocumentSharing(
   );
   const restriction = restricted(document, selection);
   // Validate the entire plan before the first write, including immutable owner/inherited rows.
+  if (changingComments) toGrants(session, asked, requested);
   toGrants(session, document, restriction);
   toGrants(session, document, selection);
   toGrants(session, root, selection);
@@ -492,9 +528,13 @@ export async function applyDocumentSharing(
     confirmed.push(`companion access matches the selection (${root.resource})`);
     for (const target of targets) {
       active = target.resource;
-      const current = await loadSharing(applying, target.resource);
+      const current = await loadPart(
+        applying,
+        target.resource,
+        docContainerUrls(document.resource).comments,
+      );
       widened.push(target);
-      await applySharing(
+      await applyPart(
         applying,
         managedPart(current, sources),
         partSelection(target, selection, document.annotationAuthors),
@@ -505,9 +545,13 @@ export async function applyDocumentSharing(
     await applySharing(applying, main, selection);
     documentShared = true;
     confirmed.push(`document access matches the selection (${main.resource})`);
+    if (changingComments) {
+      active = docContainerUrls(main.resource).comments;
+      await setCommenters(applying, main.resource, commenters);
+    }
     active = "final verification of all document parts";
     const fresh = await loadDocumentSharing(applying, main.resource, session);
-    if (signature(fresh.state) !== signature(selection) || fresh.needsSave)
+    if (signature(fresh.state) !== signature(requested) || fresh.needsSave)
       throw new SharingError("Current document parts do not all match the selected access.");
     return fresh;
   } catch (cause) {

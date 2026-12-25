@@ -8,10 +8,13 @@ import { docContainerUrls } from "../../src/apps/docs/lib/model/layout";
 import { decodeRef } from "../../src/lib/refs";
 import { seedDemoSession } from "../demo-session";
 
-async function companionGrants(page: Page, person: string) {
+async function companionGrants(
+  page: Page,
+  person: string,
+  scope: "comments" | "container" = "container",
+) {
   const resource = decodeRef(new URL(page.url()).pathname.split("/").at(-1) as string);
-  const { container } = docContainerUrls(resource);
-  const url = `${container}.acl`;
+  const url = `${docContainerUrls(resource)[scope]}.acl`;
   const turtle = await page.evaluate(async (url) => {
     const pod = window.__suiteDemoPod;
     if (!pod) throw new Error("Demo pod is not ready");
@@ -176,4 +179,46 @@ test("disables header and menu sharing offline and restores them on reconnect", 
     dispatchEvent(new Event("online"));
   });
   await expect(share).toBeEnabled();
+});
+
+test("shares for comments and changes a commenter back to a viewer", async ({ page }, info) => {
+  test.slow();
+  await page.goto("/docs/new");
+  const body = page.getByRole("textbox", { name: "Document body", exact: true });
+  await expect(body).toBeFocused({ timeout: 20000 });
+  await page.keyboard.type("Garden plans");
+  await expect(page).toHaveURL(/\/docs\/d\//);
+  const share = page.getByRole("button", { name: "Share", exact: true });
+  await share.click();
+  const dialog = page.getByRole("dialog", { name: "Share Garden plans" });
+  const picker = dialog.getByRole("combobox", { name: "Add people", exact: true });
+  await picker.fill(BOB);
+  await picker.press("Enter");
+  await dialog.getByRole("radio", { name: "Commenter", exact: true }).check();
+  await page.screenshot({ path: `e2e/screenshots/docs-commenter-${info.project.name}.png` });
+  await dialog.getByRole("button", { name: "Share anyway", exact: true }).click();
+  const selected = person(dialog, BOB).getByRole("combobox");
+  await expect(selected).toContainText("Commenter");
+  const read = "http://www.w3.org/ns/auth/acl#Read";
+  const append = "http://www.w3.org/ns/auth/acl#Append";
+  expect((await companionGrants(page, BOB)).flatMap((item) => item.modes)).toEqual([read]);
+  const comments = await companionGrants(page, BOB, "comments");
+  expect(
+    comments
+      .filter((item) => item.accessTo)
+      .flatMap((item) => item.modes)
+      .sort(),
+  ).toEqual([append, read]);
+  expect(comments.filter((item) => item.defaults).flatMap((item) => item.modes)).toEqual([read]);
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await page.reload();
+  await expect(body).toHaveText("Garden plans");
+  await share.click();
+  await expect(selected).toContainText("Commenter");
+  await choose(page, selected, "Viewer");
+  await expect(selected).toContainText("Viewer");
+  await expect(dialog.getByText("Sharing saved", { exact: true })).toBeVisible();
+  expect(
+    (await companionGrants(page, BOB, "comments")).flatMap((item) => item.modes),
+  ).not.toContain(append);
 });
