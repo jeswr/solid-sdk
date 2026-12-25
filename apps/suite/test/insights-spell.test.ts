@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import {
   type AlignedPoint,
   beyondChance,
@@ -120,6 +121,25 @@ describe("a link that rests on one spell", () => {
     const pairs = pairsOf(60, a, (i) => a(i) + b(i));
     expect(restsOnSpell(pairs)).toBeNull();
     expect(restsOnSpell(pairs.map((p) => ({ ...p, x: p.x * 1e-9, y: p.y * 1e9 })))).toBeNull();
+  });
+  it("finds the same spell after scaling finite readings whose squares overflow or vanish", () => {
+    const next = numbers(251226);
+    let spells = 0;
+    for (let run = 0; run < 40; run++) {
+      const pairs = twoMeasures(next, { link: 0, spell: true, counts: false }).filter(
+        () => next() > 0.2,
+      );
+      const original = restsOnSpell(pairs);
+      if (original) spells++;
+      const scaled = pairs.map(({ day, x, y }) => ({
+        day,
+        x: (x as number) * 1e-175,
+        y: (y as number) * 1e180,
+      }));
+      expect(restsOnSpell(scaled)).toEqual(original);
+    }
+    expect(spells).toBeGreaterThan(20);
+    expect(restsOnSpell(pairsOf(20, () => 0, b))).toBeNull();
   });
   it("finds nothing else to go on where the other days never vary", () => {
     const once = (i: number) => (i >= 30 && i < 34 ? i - 28 : 0);

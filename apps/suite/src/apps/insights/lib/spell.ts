@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { type AlignedPoint, mean } from "@jeswr/suite-insights";
 
 /** Holidays and illnesses last about this long at most. */
@@ -13,9 +14,12 @@ type Sums = [
 ];
 /** Around 0 with a spread of 1, so that neither unit matters. Not numbers where nothing varies. */
 function standard(values: readonly number[]): number[] {
-  const centre = mean(values) as number;
-  const spread = Math.sqrt(mean(values.map((v) => (v - centre) ** 2)) as number);
-  return values.map((v) => (v - centre) / spread);
+  // Scale before squaring so very small and very large finite readings keep their variation.
+  const scale = values.reduce((max, value) => Math.max(max, Math.abs(value)), 0) || 1;
+  const scaled = values.map((v) => v / scale);
+  const centre = mean(scaled) as number;
+  const spread = Math.sqrt(mean(scaled.map((v) => (v - centre) ** 2)) as number);
+  return scaled.map((v) => (v - centre) / spread);
 }
 /** The sums over the days before each one, and last over all of them. */
 function runningSums(at: readonly number[], pairs: readonly AlignedPoint[]): Sums[] {
