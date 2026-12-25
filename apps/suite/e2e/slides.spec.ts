@@ -623,11 +623,14 @@ test("an editor's change is saved to the owner's copy, and never over a newer on
   await saved(page);
   await page.reload();
   await expect(title(page)).toHaveValue("Open day in June");
-  // Bea changes the same title meanwhile.
-  pod.body = pod.body.replace("Open day in June", "Open day in May");
+  // Bea renames the presentation meanwhile, and only one of the two names can stay.
+  const theirName = pod.body.replace('"Open day"', '"Open day outside"');
+  expect(theirName).not.toBe(pod.body);
+  pod.body = theirName;
   pod.version++;
   const writes = pod.writes.length;
   await title(page).fill("Open day in July");
+  await page.getByLabel("Presentation name", { exact: true }).fill("Open day for all");
   const conflict = page.getByRole("dialog", { name: /was changed somewhere else/ });
   await expect(conflict).toBeVisible();
   expect(pod.writes).toHaveLength(writes);
@@ -653,10 +656,22 @@ test("two people work on one presentation at once, and each sees what the other 
   await expect.poll(() => pod.writes.at(-1) ?? "").toContain("Open day in June");
   expect(pod.writes.at(-1)).toContain("By the oak");
   await expect(strip(page).getByText("By the oak")).toBeVisible();
+  // The same title, a few words each.
+  pod.body = pod.body.replace("Open day in June", "Second open day in June");
+  pod.version++;
+  await title(page).press("End");
+  await page.keyboard.type(" at ten");
+  await expect(title(page)).toHaveValue("Second open day in June at ten");
+  await page.keyboard.type("!");
+  await expect.poll(() => pod.writes.at(-1) ?? "").toContain("Second open day in June at ten!");
   await expect(page.getByRole("dialog")).toHaveCount(0);
   // Undo takes back what was done here, and leaves Bea's words.
-  await page.getByRole("button", { name: /^Undo/ }).click();
-  await expect(title(page)).toHaveValue("Open day");
+  const undo = page.getByRole("button", { name: /^Undo/ });
+  await undo.click();
+  await undo.click();
+  await expect(title(page)).toHaveValue("Second open day in June");
+  await undo.click();
+  await expect(title(page)).toHaveValue("Second open day");
   await expect(strip(page).getByText("By the oak")).toBeVisible();
 });
 test("a save the owner's pod refuses keeps the change, and offers it as a copy", async ({
