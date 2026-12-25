@@ -2,7 +2,7 @@
 // @vitest-environment jsdom
 import type { Subscription, SubscriptionState } from "@jeswr/pod-notifications";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { withoutPictures } from "../src/apps/notes/lib/images";
+import { patientImageFetch, withoutPictures } from "../src/apps/notes/lib/images";
 import {
   LISTEN_WITHIN,
   listenToNote,
@@ -208,4 +208,34 @@ it("leaves the other person's pictures out of a note of one's own", () => {
     html: "<p>Words</p>",
     pictures: 1,
   });
+});
+
+it("asks again for a picture that is shared a moment after the text that shows it", async () => {
+  const http = vi.fn(async (_input: unknown, _init?: RequestInit) => new Response("x"));
+  const read = patientImageFetch(http as typeof fetch);
+  const picture = "https://bob.example/notes/media/a.png";
+  const refused = () => new Response(null, { status: 403 });
+  expect((await read(picture)).status).toBe(200);
+  expect(http).toHaveBeenCalledOnce();
+  http.mockResolvedValueOnce(refused());
+  const later = read(picture);
+  await vi.advanceTimersByTimeAsync(1500);
+  expect((await later).status).toBe(200);
+  // One that stays refused is given up on.
+  http.mockClear();
+  http.mockImplementation(async () => refused());
+  const never = read(picture);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect((await never).status).toBe(403);
+  expect(http).toHaveBeenCalledTimes(4);
+  // And one that nobody looks at any more isn't asked for again.
+  http.mockClear();
+  const stop = new AbortController();
+  const left = read(picture, { signal: stop.signal });
+  const ended = expect(left).rejects.toThrow();
+  await vi.advanceTimersByTimeAsync(100);
+  stop.abort();
+  await vi.advanceTimersByTimeAsync(60_000);
+  await ended;
+  expect(http).toHaveBeenCalledOnce();
 });

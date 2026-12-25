@@ -10,7 +10,7 @@ import type { PodSession } from "@/lib/session/pod-session";
 import type { SessionResourceGrant } from "@/shell/session/types";
 import { notesExtensions } from "../editor/extensions";
 import { syncBody } from "../editor/sync-body";
-import { notesMediaContainer, sharedImageFetch } from "../lib/images";
+import { notesMediaContainer, patientImageFetch, sharedImageFetch } from "../lib/images";
 import { noteVersion, noticesFetch } from "../lib/live-note";
 import type { StoredNote } from "../lib/model/store";
 import { rememberNote } from "../lib/opened-notes";
@@ -38,10 +38,11 @@ function useBodyNews(note: StoredNote, editor: Editor | null) {
 }
 const anonymous: typeof fetch = (input, init) =>
   fetch(input, { ...init, credentials: "omit", redirect: "error" });
+const anonymousImages = patientImageFetch(anonymous);
 function SharedBody({
   note,
   ownerRoot,
-  images = anonymous,
+  images = anonymousImages,
   session,
   children,
 }: {
@@ -187,7 +188,8 @@ function SharedNoteView({ reference, podRoot, account }: SharedNoteProps) {
   }
   // With the account the owner's rules decide. A server that doesn't say who may write is asked
   // by the first save, which turns the note view-only when it is refused.
-  const images = grant && sharedImageFetch(link.ownerRoot, grant.fetch, anonymous);
+  const images =
+    grant && patientImageFetch(sharedImageFetch(link.ownerRoot, grant.fetch, anonymous));
   if (editing)
     return (
       <SharedNoteEditor {...state.result} session={account.session} images={images} onGone={lose} />

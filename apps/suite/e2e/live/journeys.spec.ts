@@ -604,7 +604,8 @@ test.describe("two people", () => {
 
   test("a picture added after sharing opens for that person, until access is taken back", async () => {
     const { page, dialog } = await newNote("Greenhouse", "Panes to order");
-    const theirs = await openShared(await shareNote(page, "Viewer"));
+    const link = await shareNote(page, "Viewer");
+    const theirs = await openShared(link);
     await expect(theirs.getByText("Panes to order")).toBeVisible();
     const upload = page.waitForResponse(
       (response) =>
@@ -617,11 +618,6 @@ test.describe("two people", () => {
       .getByRole("textbox", { name: "Describe this image for people who can't see it" })
       .fill("The broken pane");
     await page.getByRole("button", { name: "Insert image", exact: true }).click();
-    const rules: string[] = [];
-    page.on("request", (request) => {
-      if (request.method() === "PUT" && /\/notes\/media\/.*\.acl$/.test(request.url()))
-        rules.push(request.postData() ?? "");
-    });
     const file = (await upload).url().replace(/\.(acl|meta)$/, "");
     // Nobody presses Share pictures, and Bob does not load the note again.
     const picture = theirs.getByRole("img", { name: "The broken pane", exact: true });
@@ -632,7 +628,17 @@ test.describe("two people", () => {
       )
       .toBeGreaterThan(0);
     // It is for Bob, not for anyone who knows the address.
-    expect([401, 403]).toContain((await page.request.get(file)).status());
+    const stranger = (url: string) =>
+      fetch(url, { cache: "no-store" }).then((response) => response.status);
+    expect([401, 403]).toContain(await theirs.evaluate(stranger, file));
+
+    // A second window of Bob's, which will not hear of what happens next.
+    const left = await bob.context.newPage();
+    await left.route(file, (route) => route.abort());
+    await left.goto(link);
+    await left.getByRole("button", { name: "Open with your account", exact: true }).click();
+    await expect(left.locator('[data-docs-image-state="error"]')).toBeAttached();
+    await left.route(/\/notes\/[^/]+\.ttl$/, (route) => route.abort());
 
     await page.getByRole("button", { name: "Share note", exact: true }).click();
     const share = page.getByRole("dialog", { name: /^Share / });
@@ -646,9 +652,14 @@ test.describe("two people", () => {
     // The open note closes by itself, and neither it nor the picture opens again.
     await expect(theirs.getByRole("main").getByRole("alert")).toBeVisible({ timeout: 12_000 });
     await expect(picture).toHaveCount(0);
-    // The server's own rules for the picture named Bob, and stopped naming him.
-    expect(rules[0]).toContain(bob.person.webId);
-    expect(rules.at(-1)).not.toContain(bob.person.webId);
+    // Asked for once more with Bob's account, the server refuses the picture itself.
+    const refused = left.waitForResponse(
+      (response) => response.url() === file && response.request().method() === "GET",
+    );
+    await left.unroute(file);
+    await left.evaluate(() => window.dispatchEvent(new Event("online")));
+    expect([401, 403]).toContain((await refused).status());
+    await left.close();
     await theirs.close();
     await page.close();
   });

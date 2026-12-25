@@ -841,14 +841,64 @@ body:has(.notes-workspace) [data-slot="tooltip-content"] {
 .notes-dialog-people {
   opacity: 0.8;
 }
-.notes-dialog-people {
-  overflow-wrap: anywhere;
+/*
+ * Saying that a change came in must not move the text under somebody's hands: the sentence takes
+ * the place of others in its line, and each of them stays one line high.
+ */
+.notes-dialog-people,
+.notes-news {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .notes-news:not(:empty) {
   padding-inline: 8px;
-  border: 1px solid currentColor;
+  box-shadow: inset 0 0 0 1px currentColor;
   border-radius: 999px;
-  overflow-wrap: anywhere;
+}
+.notes-dialog-status:has(.notes-news:not(:empty)) .notes-dialog-people,
+.notes-dialog-status:has(.notes-news:not(:empty)):not(:has(.notes-dialog-people))
+  .notes-dialog-edited {
+  display: none;
+}
+@media (min-width: 640px) {
+  .notes-dialog-status {
+    flex-wrap: nowrap;
+  }
+  .notes-dialog-status > :is([role="status"], .notes-dialog-edited) {
+    flex-shrink: 0;
+    max-width: 100%;
+  }
+}
+@media (max-width: 639px) {
+  /* Always a line of its own, so that a long name doesn't make one more. */
+  .notes-dialog-people,
+  .notes-dialog-people + .notes-news:not(:empty) {
+    flex: 0 1 auto;
+    max-width: 100%;
+  }
+  .notes-dialog-status:has(.notes-dialog-people)::before {
+    order: 1;
+    flex-basis: 100%;
+    content: "";
+  }
+  .notes-dialog-people,
+  .notes-dialog-people + .notes-news {
+    order: 2;
+  }
+}
+/* In a note of somebody else's its line is always there, and stays in view further down. */
+.notes-shared-view > .notes-news {
+  position: sticky;
+  top: var(--space-2);
+  z-index: 1;
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 1lh;
+  margin-bottom: var(--space-2);
+  background: var(--background);
 }
 .notes-toolbar {
   display: flex;
@@ -1516,7 +1566,7 @@ body:has(.notes-workspace) [data-slot="tooltip-content"] {
 
 /* AUTHORED-BY Claude Opus 5.6 */
 .notes-shared-place {
-  margin: 0 0 var(--space-3);
+  margin: 0 0 var(--space-2);
   color: var(--muted-foreground);
   overflow-wrap: anywhere;
 }

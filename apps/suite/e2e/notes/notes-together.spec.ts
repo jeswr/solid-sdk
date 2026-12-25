@@ -42,6 +42,7 @@ test("a change made elsewhere comes in under someone's hands without moving them
   await expect(here).toContainText("Line 40 and mine");
   await expect(noteBody(other)).toContainText("Line 40 and mine");
   await expect(here).toContainText("Line 1alsotheselines");
+  await page.screenshot({ path: test.info().outputPath("owner.png") });
   await audit(page, "a change came in");
   await other.close();
 });
@@ -68,19 +69,24 @@ test("someone reading a shared note sees it change, and is told once it is gone"
         etag: `"${version}"`,
         "wac-allow": 'user="read",public="read"',
       },
-      body: `<${url}> a <https://schema.org/NoteDigitalDocument>;
-        <https://schema.org/name> "Trip";
-        <https://schema.org/text> ${JSON.stringify(body)};
-        <https://schema.org/encodingFormat> "text/html".`,
+      body: `<${url}#it> a <https://jeswr.org/ns/pod-docs#Document>;
+        <http://purl.org/dc/terms/title> "Trip";
+        <https://jeswr.org/ns/pod-docs#body> ${JSON.stringify(body)};
+        <https://jeswr.org/ns/pod-docs#format> "text/html".`,
     });
   });
   await page.goto(`/notes/n/${encodeRef(url)}`);
   await expect(page.getByRole("heading", { name: "Trip", exact: true })).toBeVisible();
   await expect(page.getByText("Tent", { exact: true })).toBeVisible();
+  const tent = () =>
+    page.getByText("Tent", { exact: true }).evaluate((at) => at.getBoundingClientRect().top);
+  const before = await tent();
   body = "<p>Tent</p><p>Rope</p>";
   version = 2;
   await expect(page.getByText("Rope", { exact: true })).toBeVisible({ timeout: 12_000 });
   await expect(page.locator(".notes-news")).toHaveText("New changes came in");
+  expect(await tent()).toBe(before);
+  await page.screenshot({ path: test.info().outputPath("reader.png") });
   await audit(page, "a shared note changed");
   gone = true;
   await expect(page.getByText("Its owner moved or deleted this note.")).toBeVisible({

@@ -210,9 +210,9 @@ export function SharedNoteEditor({
           <Button variant="link" onClick={() => void flush().catch(() => {})}>
             Try again
           </Button>
-        )}{" "}
-        <NoteNews arrival={arrival} session={session} />
+        )}
       </p>
+      <NoteNews arrival={arrival} session={session} />
       <h1 className="sr-only">{draft.title || "Untitled note"}</h1>
       <textarea
         rows={1}
