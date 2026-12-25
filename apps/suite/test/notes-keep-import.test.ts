@@ -145,6 +145,30 @@ describe("Keep's formatted text", () => {
       "<p><strong>Bring</strong> socks</p>",
     );
     expect(planKeepImport(formatted, earlier).skipped).toHaveLength(1);
+    // An address that Keep made a link of was plain text before; its words are no address.
+    for (const [text, href] of [
+      ["https://x.example/a?b=1&c=2", "https://x.example/a?b=1&c=2"],
+      ["https://x.example", "https://x.example"],
+      ["www.x.example/a", "http://www.x.example/a"],
+    ] as const) {
+      const escaped = text.replace("&", "&amp;");
+      const linked = file({
+        title: "Trip",
+        textContent: `see ${text}`,
+        textContentHtml: `<p>see <a href="${href.replace("&", "&amp;")}">${escaped}</a></p>`,
+      });
+      expect(planKeepImport(linked, []).ready[0]?.input.body).toContain("<a href=");
+      const plain = { title: "Trip", body: `<p>see ${escaped}</p>`, labels: [] };
+      expect(planKeepImport(linked, [plain]).ready).toEqual([]);
+    }
+    const named = (href: string) => ({
+      title: "Trip",
+      body: `<p><a href="${href}"><strong>Map</strong></a></p>`,
+      labels: [],
+    });
+    expect(keepFingerprint(named("https://x.example/a"))).not.toBe(
+      keepFingerprint(named("https://x.example/b")),
+    );
     const list = (isChecked: boolean) =>
       file({
         title: "Trip",

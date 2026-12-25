@@ -127,12 +127,27 @@ export function keepDraftToNote(
   };
 }
 
-/** What a body says: its lines, ticks and links, whatever formatting they have. */
+const withoutTags = (html: string) => html.replace(/<[^>]*>/g, "");
+/** An address without what is added when it is made a link. */
+const bareAddress = (text: string) =>
+  text
+    .trim()
+    .replace(/^https?:\/\//i, "")
+    .replace(/\/$/, "");
+
+/**
+ * What a body says: its lines, ticks and links, whatever formatting they have. A link that reads
+ * as its own address says it once, like the plain address in a note imported before links were.
+ */
 const wording = (body: string) =>
   body
     .replace(/<img\b[^>]*>/gi, "")
     .replace(/<li\b[^>]*\bdata-checked="(true|false)"[^>]*>/gi, "[$1]")
-    .replace(/<a\b[^>]*\bhref="([^"]*)"[^>]*>/gi, "$1 ")
+    .replace(
+      /<a\b[^>]*\bhref="([^"]*)"[^>]*>([\s\S]*?)<\/a>/gi,
+      (_link, href: string, label: string) =>
+        bareAddress(withoutTags(label)) === bareAddress(href) ? label : `${href} ${label}`,
+    )
     .replace(/<(?:br|\/(?:p|h\d|li))\b[^>]*>/gi, "\n")
     .replace(/<[^>]*>/g, "")
     .replace(/&(?:quot|#39);/g, (entity) => (entity === "&quot;" ? '"' : "'"))
