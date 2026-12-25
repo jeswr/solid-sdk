@@ -56,7 +56,7 @@ export function inviteNote({ start, end, recurrence }: CalendarEvent): string | 
     notes.push(
       days
         ? "Only the first day goes there, from 9:00 to 10:00 until you change it."
-        : "It is from 9:00 to 10:00 there until you change it.",
+        : "The new one is from 9:00 to 10:00 until you change it.",
     );
   }
   return notes.length ? notes.join(" ") : undefined;

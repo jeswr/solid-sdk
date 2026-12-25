@@ -72,10 +72,10 @@ describe("inviting people to an event", () => {
     const day = { name: "Fair", start: "2027-07-10" };
     for (const end of [undefined, "2027-07-11"])
       expect(inviteNote({ ...day, ...(end ? { end } : {}) })).toBe(
-        "It is from 9:00 to 10:00 there until you change it.",
+        "The new one is from 9:00 to 10:00 until you change it.",
       );
     expect(inviteNote({ ...day, recurrence: { frequency: "YEARLY" } })).toBe(
-      "Only one date goes there, without the repeats. It is from 9:00 to 10:00 there until you change it.",
+      "Only one date goes there, without the repeats. The new one is from 9:00 to 10:00 until you change it.",
     );
     expect(inviteNote({ ...day, end: "2027-07-13" })).toContain("Only the first day");
   });
