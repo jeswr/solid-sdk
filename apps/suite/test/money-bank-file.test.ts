@@ -429,14 +429,14 @@ describe("a column that says debit or credit beside each amount", () => {
     expect(found).toMatchObject({ sure: false, unclear: "Type" });
     expect(found.amounts.slice(0, 2)).toEqual(["-5", "100"]);
   });
-  it("is still read when next month has a minus as well", async () => {
+  it("is still read, and to be looked at, when next month has a minus as well", async () => {
     await take(
       "Date,Description,Amount,Type\n2026-07-01,Shop,5.00,Debit\n2026-07-02,Pay,100.00,Credit\n",
       { columns: { date: 0, description: 1, amount: 2, marker: 3 } },
     );
     const text =
       "Date,Description,Amount,Type\n2026-08-01,Shop,6.00,Debit\n2026-08-02,Back,-3.00,Debit\n";
-    expect(await look(text)).toEqual({ sure: true, unclear: undefined, amounts: ["-6", "-3"] });
+    expect(await look(text)).toEqual({ sure: false, unclear: "Type", amounts: ["-6", "-3"] });
   });
   it("is the card's kind in a month without a minus too, once the amounts had signs", async () => {
     await take(
@@ -477,6 +477,51 @@ describe("a column that says debit or credit beside each amount", () => {
       "Date,Description,Amount,Type\n2026-07-01,Shop,£5.00,Debit\n2026-07-02,Pay,£100.00,Credit\n2026-07-03,Bank,£2.00,\n",
     );
     expect(found).toMatchObject({ kind: "bank", unclear: "Type" });
+  });
+  it("needs no second look in a month of spending alone", async () => {
+    await take(
+      "Date,Description,Amount,Type\n2026-07-01,Shop,5.00,Debit\n2026-07-02,Pay,100.00,Credit\n",
+      { columns: { date: 0, description: 1, amount: 2, marker: 3 } },
+    );
+    expect(await amounts("Date,Description,Amount,Type\n2026-08-01,Shop,6.00,Debit\n")).toEqual([
+      "-6",
+    ]);
+  });
+  it("doesn't go before the signs of next month, though it was matched once", async () => {
+    await take("Date,Description,Amount,Card\n2026-07-01,Pay,100.00,Debit\n", {
+      columns: { date: 0, description: 1, amount: "Amount", marker: "Card" },
+      flip: true,
+    });
+    const next =
+      "Date,Description,Amount,Card\n2026-08-01,Shop,-6.00,Debit\n2026-08-02,Pay,101.00,Debit\n";
+    expect(await look(next)).toMatchObject({ sure: false, unclear: "Card" });
+  });
+  it.each([
+    { columns: { date: 0, description: 1, amount: 2 } },
+    { columns: { date: 0, description: 1, amount: 2 }, unmarked: true },
+  ] satisfies CsvOptions[])("is read when it has both words, after %o", async (options) => {
+    await take(
+      "Date,Description,Amount,Type\n2026-07-01,Shop,5.00,Debit\n2026-07-02,Back,-3.00,Debit\n",
+      options,
+    );
+    expect(
+      await amounts(
+        "Date,Description,Amount,Type\n2026-08-01,Shop,6.00,Debit\n2026-08-02,Pay,101.00,Credit\n",
+      ),
+    ).toEqual(["-6", "101"]);
+  });
+  it.each([
+    ["Debit", "Credit", "Fee"],
+    ["Direct Debit", "Direct Credit", "Direct Debit"],
+  ])("is to be looked at when %s and %s go against the signs", async (out, into, other) => {
+    const text = `Date,Description,Amount,Type\n2026-07-01,Shop,5.00,${out}\n2026-07-02,Pay,100.00,${into}\n2026-07-03,Back,-3.00,${other}\n`;
+    expect(await look(text)).toMatchObject({ sure: false, unclear: "Type" });
+  });
+  it("has a word of doubt when the bank's reader puts the card's kind before the signs", async () => {
+    const found = await read(
+      "Date,Description,Amount,Card\n2026-07-01,Shop,-£5.00,Debit\n2026-07-02,Pay,£100.00,Debit\n",
+    );
+    expect(found).toMatchObject({ kind: "bank", unclear: "Card" });
   });
   it("isn't asked about again for a file that was started", async () => {
     const text = "Date,Description,Amount,Type\n2026-07-01,Shop,5.00,Debit\n";

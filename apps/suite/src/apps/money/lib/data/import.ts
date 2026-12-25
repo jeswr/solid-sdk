@@ -32,8 +32,28 @@ export function detectFormat(name: string, text: string): "csv" | "ofx" {
 /** An amount that says itself which way it went. */
 const isNegative = (value: string) => /^\(|[-−]|dr\.?$/i.test(value.trim());
 export const hasSigns = (values: readonly string[]) => values.some(isNegative);
-const DIRECTION =
-  /\b(debit(s|ed)?|credit(s|ed)?|withdraw(als?|n)|deposit(s|ed)?|dr|cr|(paid|money) (in|out))\b/i;
+const OUTWARDS = /\b(debit(s|ed)?|withdraw(als?|n)|dr|(paid|money) out)\b/i;
+const INWARDS = /\b(credit(s|ed)?|deposit(s|ed)?|cr|(paid|money) in)\b/i;
+/** Whether a cell's words say that money went out, if they say anything. */
+function saysOut(value: string): boolean | undefined {
+  if (isMarker(value)) return isDebit(value);
+  const out = OUTWARDS.test(value);
+  return out === INWARDS.test(value) ? undefined : out;
+}
+/** Whether amounts that have signs have the ones that the words beside them say. */
+export function signsAgree(says: readonly string[], amounts: readonly string[]) {
+  return (
+    !hasSigns(amounts) ||
+    says.every((value, row) => {
+      const written = amounts[row] as string;
+      const out = saysOut(value);
+      return out === undefined || !/[1-9]/.test(written) || out === isNegative(written);
+    })
+  );
+}
+/** A column's cells, without its name. */
+export const cellsOf = (rows: readonly string[][], at: number) =>
+  rows.slice(1).map((row) => (row[at] as string).trim());
 /**
  * The column that says debit or credit beside each amount. It can have any name, "Type" for one,
  * which is also what a kind of payment or of card is called, so `unclear` is one to ask about.
@@ -41,30 +61,41 @@ const DIRECTION =
 function directions(
   rows: readonly string[][],
   amount: number,
-): { readonly marker?: number; readonly unclear?: number } {
+): {
+  readonly marker?: number;
+  readonly unclear?: number;
+  /** Both words are in it, and nothing else. */
+  readonly tells?: boolean;
+  /** One that the amounts' own signs go before, though another reader may think otherwise. */
+  readonly doubted?: number;
+} {
   if (amount < 0) return {};
-  const cells = (at: number) => rows.slice(1).map((row) => (row[at] as string).trim());
-  const amounts = cells(amount);
-  const signed = hasSigns(amounts);
+  const amounts = cellsOf(rows, amount);
   const all = (rows[0] as string[])
-    .map((_, at) => ({ at, says: cells(at) }))
-    .filter(({ at }) => at !== amount);
+    .map((_, at) => ({ at, says: cellsOf(rows, at) }))
+    .filter(({ at }) => at !== amount)
+    .map((column) => ({
+      ...column,
+      ways: new Set(column.says.map(saysOut).filter((out) => out !== undefined)).size,
+      agrees: signsAgree(column.says, amounts),
+    }));
   const marked = all.filter(({ says }) => says.length > 0 && says.every(isMarker));
   // Only one with both words tells payments apart. One word on every row can be the card's kind.
-  const both = marked.filter(({ says }) => new Set(says.map(isDebit)).size > 1);
+  const both = marked.filter(({ ways }) => ways > 1);
   const [first] = both;
   if (first) {
-    const agrees = first.says.every((value, row) => {
-      const written = amounts[row] as string;
-      return !/[1-9]/.test(written) || isDebit(value) === isNegative(written);
-    });
-    const sure = both.length === 1 && (!signed || agrees);
-    return { marker: first.at, ...(!sure && { unclear: first.at }) };
+    const sure = both.length === 1 && first.agrees;
+    return { marker: first.at, tells: true, ...(!sure && { unclear: first.at }) };
   }
-  if (signed) return {};
+  if (hasSigns(amounts)) {
+    const against = all.filter(({ agrees }) => !agrees);
+    const unclear = against.find(({ ways }) => ways > 1);
+    if (unclear) return { unclear: unclear.at };
+    return against[0] ? { doubted: against[0].at } : {};
+  }
   const [only] = marked;
   if (only) return { marker: only.at, unclear: only.at };
-  const some = all.find(({ says }) => says.some((value) => DIRECTION.test(value)));
+  const some = all.find(({ ways }) => ways > 0);
   return some ? { unclear: some.at } : {};
 }
 export function suggestMapping(text: string) {
@@ -83,7 +114,12 @@ export function suggestMapping(text: string) {
   const balanceColumn = find(/^(balance|running balance)$/i);
   const accountColumn = hasHeader ? find(/^(account|account name)$/i) : -1;
   const transferColumn = hasHeader ? find(/^transfer partner$/i) : -1;
-  const { marker = -1, unclear } = directions(rows, hasHeader ? amount : -1);
+  const {
+    marker = -1,
+    unclear,
+    tells = false,
+    doubted = unclear,
+  } = directions(rows, hasHeader ? amount : -1);
   const columns = !hasHeader
     ? { date: 0, description: 1, amount: 2 }
     : {
@@ -114,6 +150,10 @@ export function suggestMapping(text: string) {
           ),
     /** A column that may say which way money went. Only a person can tell whether it does. */
     ...(unclear !== undefined && { unclear: headers[unclear] as string }),
+    /** The column that says so has both debits and credits. */
+    tells,
+    /** The one to have an eye on when another reader reads the file. */
+    ...(doubted !== undefined && { doubted: headers[doubted] as string }),
     sample: rows.slice(hasHeader ? 1 : 0, hasHeader ? 4 : 3),
     options: {
       delimiter,

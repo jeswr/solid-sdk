@@ -17,6 +17,7 @@ import {
 import { alreadyStored } from "@/apps/home/lib/connect/statement-matching";
 import {
   AmountFormatError,
+  type Column,
   type CsvOptions,
   DateFormatError,
   importCsv,
@@ -24,12 +25,14 @@ import {
 } from "../import";
 import { type MoneyClient, readOnce } from "./container";
 import {
+  cellsOf,
   hasSigns,
   importStatus,
   otherNames,
   type PreviewRow,
   previewImport,
   readImportPlan,
+  signsAgree,
   suggestMapping,
 } from "./import";
 
@@ -132,17 +135,26 @@ export async function readBankFile(
     const before = await matchedBefore(once, account, transactions, mapping.headers);
     // The same names can come with dates written another way, as from another bank.
     // Nor can columns that leave out debits and credits, unless a person said so or the amounts had
-    // signs of their own.
+    // signs of their own, nor ones whose debits and credits go against the signs of this file.
     const { unclear, ...rest } = mapping;
-    const { columns }: CsvOptions = mapping.options;
-    const settled =
-      before &&
-      (before.signed ||
-        before.options.unmarked ||
-        before.options.columns.marker !== undefined ||
-        (columns.marker === undefined && unclear === undefined));
-    if (settled && readable(text, before.options) === "yes")
-      return { kind: "columns", mapping: { ...rest, options: before.options }, sure: true };
+    const usable = before && readable(text, before.options) === "yes";
+    const saved = usable ? before.options.columns.marker : undefined;
+    const again = usable && { ...rest, options: before.options };
+    if (again && saved !== undefined) {
+      const at = (column: Column) =>
+        cellsOf(mapping.rows, typeof column === "string" ? rest.headers.indexOf(column) : column);
+      const agrees = signsAgree(at(saved), at(before.options.columns.amount as Column));
+      const column = typeof saved === "string" ? saved : (rest.headers[saved] as string);
+      return agrees
+        ? { kind: "columns", mapping: again, sure: true }
+        : { kind: "columns", mapping: { ...again, unclear: column }, sure: false };
+    }
+    if (
+      again &&
+      !mapping.tells &&
+      (before.signed || before.options.unmarked || unclear === undefined)
+    )
+      return { kind: "columns", mapping: again, sure: true };
     // Nothing in the file says for sure which way its money went, so somebody has to look.
     if (unclear !== undefined && !isKnownBankCsv(text) && readable(text, mapping.options) !== "no")
       return { kind: "columns", mapping, sure: (await importStatus(once, text)) !== "new" };
@@ -161,7 +173,7 @@ export async function readBankFile(
       kind: "bank",
       statement,
       options: { ...PART_OPTIONS, ...(before?.options.flip && { flip: true }) },
-      ...(!isKnownBankCsv(text) && { unclear: mapping?.unclear }),
+      ...(!isKnownBankCsv(text) && { unclear: mapping?.doubted }),
     };
   } catch (cause) {
     // Matching columns can't help a file that has nothing in them.
