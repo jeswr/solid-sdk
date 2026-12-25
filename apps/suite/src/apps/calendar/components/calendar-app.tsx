@@ -323,12 +323,21 @@ function CalendarChrome({ children }: { children: ReactNode }) {
     [router, view, date],
   );
   useEffect(() => {
+    // Asked before the question itself hears the key and goes. A quick Escape comes before the
+    // question has the keyboard, so where the key was pressed doesn't tell.
+    let covered = false;
+    const onAnyKey = () => {
+      covered = Boolean(
+        document.querySelector(":is([role=alertdialog], [role=menu]):not([data-state=closed])"),
+      );
+    };
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement;
       if (event.key === "Escape" && selected) {
         // A menu or question on top of the event closes alone. `defaultPrevented` can't tell: the
         // tooltip of the focused Close button sets it too.
         const layer = target.closest?.("[role=alertdialog], [role=dialog], [role=menu]");
+        if (covered) return;
         if (!layer || layer.querySelector(".cal-details")) closeEvent();
         return;
       }
@@ -355,8 +364,12 @@ function CalendarChrome({ children }: { children: ReactNode }) {
       else return;
       event.preventDefault();
     };
+    addEventListener("keydown", onAnyKey, true);
     addEventListener("keydown", onKey);
-    return () => removeEventListener("keydown", onKey);
+    return () => {
+      removeEventListener("keydown", onAnyKey, true);
+      removeEventListener("keydown", onKey);
+    };
   }, [date, view, navigate, selected, closeEvent, create, editor]);
   const status = (
     <p className="cal-sync-status" role="status" aria-live="polite">

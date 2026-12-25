@@ -79,6 +79,22 @@ test("Escape in the delete question closes the question and keeps the event open
   await expect(standUp(page)).toBeFocused();
 });
 
+// A quick Escape used to close the event with the question, which didn't have the keyboard yet.
+test("Escape closes the delete question alone wherever the keyboard is", async ({ page }) => {
+  await open(page);
+  await standUp(page).press("Enter");
+  await details(page).getByRole("button", { name: "Delete", exact: true }).press("Enter");
+  const question = page.getByRole("alertdialog", { name: "Delete recurring event" });
+  await expect(question).toBeVisible();
+  await page.evaluate(() =>
+    document.body.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+    ),
+  );
+  await expect(question).toBeHidden();
+  await expect(details(page)).toBeVisible();
+});
+
 test("deleting an open event leaves the keyboard at its day and time, or on the next event", async ({
   page,
 }) => {
