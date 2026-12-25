@@ -4,6 +4,7 @@
  * their own, so a Drive folder holds a small file that points to one: a bookmark, which other
  * apps can read too. Drive shows the document in its place, and moves only that file.
  */
+import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { isDirectChild } from "@jeswr/suite-sdk/shared";
 import { NS } from "@jeswr/suite-vocab";
 import { type DocumentApp, type DriveClient, DriveError, type DriveItem } from "../client/client";
@@ -120,24 +121,39 @@ export interface Placed {
   readonly documents: ReadonlyMap<string, AppDocument>;
   /** Shortcuts to a document that is gone, such as one in Trash. It takes its place on return. */
   readonly gone: ReadonlySet<string>;
+  /** Shortcuts that nothing is known about for now, because the storage didn't answer properly. */
+  readonly unread: ReadonlySet<string>;
 }
+
+/** Whether a failed read says something about the file: it is refused, gone or not RDF at all. */
+const isAnswer = (error: unknown): boolean =>
+  error instanceof DriveError
+    ? error.kind === "forbidden" || error.kind === "not-found"
+    : error instanceof RdfFetchError &&
+      error.contentType !== undefined &&
+      // The connection was lost part way.
+      !(error.cause instanceof TypeError);
 
 /** The documents that these shortcuts stand for, still under their file names. */
 export async function findPlaced(
   client: DriveClient,
   shortcuts: readonly DriveItem[],
 ): Promise<Placed> {
+  const unread = new Set<string>();
   const targets = await Promise.all(
     shortcuts.map(async ({ url }) => ({
       url,
-      target: await readShortcut(client, url).catch(() => undefined),
+      target: await readShortcut(client, url).catch((error: unknown) => {
+        if (!isAnswer(error)) unread.add(url);
+        return undefined;
+      }),
     })),
   );
   const wanted = targets.filter(
     (row): row is { url: string; target: string } =>
       row.target !== undefined && appOfDocument(row.target, client.storageUrl) !== undefined,
   );
-  if (wanted.length === 0) return { documents: new Map(), gone: new Set() };
+  if (wanted.length === 0) return { documents: new Map(), gone: new Set(), unread };
   const { items, failed } = await listDocuments(client, (folder) =>
     wanted.some(({ target }) => target.startsWith(folder)),
   );
@@ -146,11 +162,13 @@ export async function findPlaced(
   const gone = new Set<string>();
   for (const { url, target } of wanted) {
     const document = known.get(target);
+    const failure = failed.find(({ folder }) => target.startsWith(folder));
     if (document) documents.set(url, document);
     // A folder that can't be read says nothing about what is in it.
-    else if (!failed.some(({ folder }) => target.startsWith(folder))) gone.add(url);
+    else if (!failure) gone.add(url);
+    else if (!isAnswer(failure.error)) unread.add(url);
   }
-  return { documents, gone };
+  return { documents, gone, unread };
 }
 
 /** The shortcut as a row: the document's own name, app and date, under the shortcut's address. */

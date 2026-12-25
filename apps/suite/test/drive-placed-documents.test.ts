@@ -1,7 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
 /** Documents in Drive's folders, and what is left of them in Trash, against the demo pod. */
+import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { describe, expect, it, vi } from "vitest";
-import { createSolidDriveClient, type DriveItem } from "@/apps/drive/lib/client/client";
+import { createSolidDriveClient, DriveError, type DriveItem } from "@/apps/drive/lib/client/client";
 import { listDocuments } from "@/apps/drive/lib/documents/documents";
 import {
   managedBy,
@@ -144,7 +145,11 @@ describe("a document in a folder", () => {
     });
     await pod.fetch(url, { method: "PUT", headers: { "content-type": "text/turtle" }, body });
     const trap: DriveItem = { url, name: "Trap.shortcut.ttl", kind: "file" };
-    expect(await findPlaced(client, [trap])).toEqual({ documents: new Map(), gone: new Set() });
+    expect(await findPlaced(client, [trap])).toEqual({
+      documents: new Map(),
+      gone: new Set(),
+      unread: new Set(),
+    });
   });
 
   it("is hidden while the document is gone, but not because its app's folder can't be read", async () => {
@@ -156,6 +161,32 @@ describe("a document in a folder", () => {
     refused.clear();
     await pod.fetch(BRIEF, { method: "DELETE" });
     expect([...(await findPlaced(client, [file])).gone]).toEqual([url]);
+  });
+
+  it("is told apart from a file when the storage doesn't answer", async () => {
+    const { client } = await story();
+    const { url } = await placeDocument(client, DRIVE, { url: BRIEF, title: "Brief" });
+    const file: DriveItem = { url, name: "Brief.shortcut.ttl", kind: "file" };
+    const failing = async (what: "readRdf" | "list", error: Error) => {
+      const spy = vi.spyOn(client, what).mockRejectedValue(error);
+      const { unread, gone, documents } = await findPlaced(client, [file]);
+      spy.mockRestore();
+      expect([gone.size, documents.size]).toEqual([0, 0]);
+      return [...unread];
+    };
+    const parse = (cause: Error) =>
+      new RdfFetchError("Failed to parse", { cause, contentType: "text/turtle" });
+    const unknown = [
+      new DriveError("failed", 503, url),
+      new DriveError("unauthenticated", 401, url),
+      new RdfFetchError("Network error", { cause: new TypeError("fetch failed") }),
+      parse(new TypeError("terminated")),
+    ];
+    for (const error of unknown) expect(await failing("readRdf", error)).toEqual([url]);
+    expect(await failing("list", new DriveError("failed", 503, at("docs/")))).toEqual([url]);
+    const answers = [new DriveError("forbidden", 403, url), parse(new Error("Expected entity"))];
+    for (const error of answers) expect(await failing("readRdf", error)).toEqual([]);
+    expect(await failing("list", new DriveError("forbidden", 403, at("docs/")))).toEqual([]);
   });
 
   // Deleting one in Drive used to leave its comments open to everybody it had been shared with.

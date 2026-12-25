@@ -79,7 +79,10 @@ const placesFor = (client: DriveClient) => {
   return known;
 };
 
-/** Look up what the shortcuts in a listing stand for, with their titles. */
+/**
+ * Look up what the shortcuts in a listing stand for, with their titles. Answers those that were
+ * settled: one that couldn't be read keeps what was last known of it.
+ */
 async function loadPlaced(
   client: DriveClient,
   shortcuts: readonly DriveItem[],
@@ -87,9 +90,10 @@ async function loadPlaced(
   onProgress: () => void,
 ): Promise<ReadonlySet<string>> {
   const known = placesFor(client);
-  const { documents, gone } = await findPlaced(client, shortcuts);
+  const { documents, gone, unread } = await findPlaced(client, shortcuts);
+  const read = shortcuts.map(({ url }) => url).filter((url) => !unread.has(url));
   const settle = () => {
-    for (const { url } of shortcuts) {
+    for (const url of read) {
       const document = documents.get(url);
       if (document) known.set(url, withTitles(client, [document])[0] as DriveItem);
       else if (gone.has(url)) known.set(url, "gone");
@@ -100,7 +104,7 @@ async function loadPlaced(
   if (!isLive()) return new Set();
   settle();
   onProgress();
-  return new Set(shortcuts.map(({ url }) => url));
+  return new Set(read);
 }
 
 /** A document has a new title, which the listings that show it have yet to read. */
@@ -178,8 +182,8 @@ export function useTitledItems<T extends DriveItem>(
     if (shortcuts.length > 0)
       loadPlaced(client, shortcuts, isLive, announce).then(
         (done) => live && setSettled(done),
-        // They stay as they were last seen, or as the files they are.
-        () => live && setSettled(new Set(shortcuts.map(({ url }) => url))),
+        // They stay as they were last seen.
+        () => {},
       );
     return () => {
       live = false;

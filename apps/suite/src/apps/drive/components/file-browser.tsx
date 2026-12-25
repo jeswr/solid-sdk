@@ -95,6 +95,7 @@ import {
   viewItems,
 } from "../lib/view/view";
 import { copiedDriveItems, pastableDriveItems } from "../state/clipboard";
+import { isUnplaced } from "../state/documents";
 import {
   captureDragItems,
   clearDragItems,
@@ -575,20 +576,27 @@ export function FileBrowser(props: FileBrowserProps) {
   };
 
   /** Take on a new name, or say what is wrong with it. */
-  const submitName = (item: BrowserItem, typed: string, leaving: boolean): string | undefined => {
+  const submitName = (
+    item: BrowserItem,
+    typed: string,
+    leaving: boolean,
+    opened: string,
+  ): string | undefined => {
     const name = typed.trim();
+    // A document's title isn't a file's name, also before it is known which document this is.
+    const titled = Boolean(item.app) || isUnplaced(item, session.storageUrl);
     const problem =
-      (item.app ? (name ? undefined : "Enter a name") : validateName(typed)) ??
-      (folder && !item.app && items?.some((other) => other.url !== item.url && other.name === name)
+      (titled ? (name ? undefined : "Enter a name") : validateName(typed)) ??
+      (folder && !titled && items?.some((other) => other.url !== item.url && other.name === name)
         ? `There is already an item named ${name} here`
         : undefined);
     if (problem && !leaving) return problem;
     setRenaming(undefined);
-    if (problem || name === item.name) {
-      if (problem && name && name !== item.name) toast.error(problem);
+    if (problem || name === opened || name === item.name) {
+      if (problem && name && name !== opened) toast.error(problem);
       return undefined;
     }
-    if (item.kind === "file" && !item.app && extensionChange(item.name, name)?.from) {
+    if (item.kind === "file" && !titled && extensionChange(item.name, name)?.from) {
       ui.openDialog({ kind: "rename", item, name });
       return undefined;
     }
@@ -618,7 +626,7 @@ export function FileBrowser(props: FileBrowserProps) {
         item={item}
         {...(renaming.value === undefined ? {} : { value: renaming.value })}
         {...(renaming.error === undefined ? {} : { error: renaming.error })}
-        onSubmit={(name, leaving) => submitName(item, name, leaving)}
+        onSubmit={(name, leaving, opened) => submitName(item, name, leaving, opened)}
         onCancel={() => setRenaming(undefined)}
       />
     ) : undefined;
