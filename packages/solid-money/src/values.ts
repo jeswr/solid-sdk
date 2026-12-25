@@ -81,3 +81,19 @@ export function compareAmounts(left: string, right: string): number {
   const order = ai.length === bi.length ? (av < bv ? -1 : 1) : ai.length < bi.length ? -1 : 1;
   return negative ? -order : order;
 }
+
+/** Exact decimal addition, retaining arbitrary statement precision. */
+export function addAmounts(a: string, b: string): string {
+  const left = parseAmount(a);
+  const right = parseAmount(b);
+  const scale = Math.max((left.split(".")[1] ?? "").length, (right.split(".")[1] ?? "").length);
+  const integer = (value: string) => {
+    const [whole, fraction = ""] = value.replace("-", "").split(".");
+    const absolute = BigInt(whole + fraction.padEnd(scale, "0"));
+    return value.startsWith("-") ? -absolute : absolute;
+  };
+  const total = integer(left) + integer(right);
+  const digits = (total < BigInt(0) ? -total : total).toString().padStart(scale + 1, "0");
+  const unsigned = scale === 0 ? digits : `${digits.slice(0, -scale)}.${digits.slice(-scale)}`;
+  return parseAmount(total < BigInt(0) ? `-${unsigned}` : unsigned);
+}

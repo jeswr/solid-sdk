@@ -4,7 +4,9 @@ import { useT } from "@jeswr/suite-i18n/react";
 import { Button, EmptyState, LoadingSkeleton } from "@jeswr/suite-ui";
 import { Bell } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { InboxOfferOnce } from "@/lib/shared/inbox-offer";
 import { groupNotifications } from "../lib/notifications-model";
+import { useShareSession } from "../share/share-people";
 import { NotificationItem } from "./notification-item";
 import styles from "./notifications.module.css";
 import { useNotifications } from "./provider";
@@ -23,6 +25,7 @@ export function NotificationsTray({
   const t = useT();
   const { items, loading, error, refresh, markAllRead, markRead, dismiss, decide } =
     useNotifications();
+  const session = useShareSession();
   const list = useRef<HTMLDivElement>(null);
   useEffect(() => {
     void refresh();
@@ -62,6 +65,7 @@ export function NotificationsTray({
       </header>
       <div className={styles.list} ref={list} tabIndex={-1} aria-busy={loading}>
         <SummaryCard />
+        {session ? <InboxOfferOnce key={session.webId} session={session} /> : null}
         {loading && !items.length ? (
           <LoadingSkeleton preset="list" label={t("notifications.loading")} count={3} />
         ) : null}

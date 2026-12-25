@@ -49,7 +49,8 @@ async function importFromGoogle(page: Page) {
   await expect(page.getByRole("button", { name: /^Choir rehearsal,/ })).toBeVisible();
 }
 const details = (page: Page) => page.locator(".cal-details");
-/** Below 1024 pixels the sidebar is a drawer behind the header's button. */
+const phone = (page: Page) => (page.viewportSize()?.width ?? 1280) < 640;
+/** The sidebar is a drawer below 1024 px. */
 const drawer = (page: Page) => (page.viewportSize()?.width ?? 1280) < 1024;
 
 test("events imported from Google are shown, open from their address and can't be changed", async ({

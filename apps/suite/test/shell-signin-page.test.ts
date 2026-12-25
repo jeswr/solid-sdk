@@ -7,6 +7,8 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { act, h, mount } from "./drive-ui-dom";
 
 const fixture = vi.hoisted(() => ({
+  canSignUp: false,
+  ready: true,
   status: "loading",
   signingOut: false,
   active: null as { name: string } | null,
@@ -24,16 +26,13 @@ vi.mock("../src/shell/session/accounts-provider", () => ({
 vi.mock("../src/lib/session/extension-session", () => ({
   useSolidExtension: () => ({ present: false }),
 }));
-vi.mock("../src/shell/environment", () => ({
-  useSuiteEnvironment: () => ({ NEXT_PUBLIC_SUITE_KNOWN_PROVIDERS: [] }),
-}));
+const environment = vi.hoisted(() => ({ NEXT_PUBLIC_SUITE_KNOWN_PROVIDERS: [] as string[] }));
+vi.mock("../src/shell/environment", () => ({ useSuiteEnvironment: () => environment }));
 vi.mock("../src/shell/app-frame-loaders", () => ({ preloadAppFrame: async () => {} }));
 vi.mock("../src/shell/registration/use-registration", () => ({
-  useRegistration: () => ({ available: false }),
-  SIGNUP_UNAVAILABLE_PARAM: "signup",
-  SIGNUP_UNAVAILABLE_KEY: "signin.unavailable",
+  useRegistration: () => ({ ready: fixture.ready, available: fixture.canSignUp }),
 }));
-vi.mock("../src/shell/public/demo-button", () => ({ DemoButton: () => null }));
+vi.mock("../src/shell/public/demo-button", () => ({ DemoButton: () => "demo button" }));
 vi.mock("../src/shell/public/pod-explainer", () => ({ PodExplainer: () => null }));
 
 import SignInPage from "../src/shell/public/sign-in-page";
@@ -113,7 +112,72 @@ it("keeps sign-in failures as codes and translates them at render", async () => 
   expect(view.host.textContent).toContain("Se canceló el inicio de sesión.");
   await view.render(page("fr"));
   expect(view.host.textContent).toContain("La connexion a été annulée.");
-  fixture.params.set("signup", "unavailable");
   await view.render(page("de"));
-  expect(view.host.textContent).toContain("Hier können noch keine Konten erstellt werden.");
+  expect(view.host.textContent).toContain("Die Anmeldung wurde abgebrochen.");
+});
+
+it("greets someone without an account first: the demo, then the providers' own websites", async () => {
+  fixture.status = "signed-out";
+  environment.NEXT_PUBLIC_SUITE_KNOWN_PROVIDERS = [
+    "https://solidcommunity.net/",
+    "https://login.inrupt.com/",
+  ];
+  const view = await mount(h(SignInPage));
+  environment.NEXT_PUBLIC_SUITE_KNOWN_PROVIDERS = [];
+  const text = view.host.textContent ?? "";
+  expect(text.indexOf("New here?")).toBeGreaterThan(-1);
+  expect(text.indexOf("demo button")).toBeLessThan(text.indexOf("also called a WebID"));
+  expect(
+    [...view.host.querySelectorAll("a[target=_blank]")].map((a) => a.getAttribute("href")),
+  ).toEqual(
+    // Inrupt's service is offered for signing in only, not for a first account.
+    ["https://solidcommunity.net/"],
+  );
+});
+
+it("has one way to an account where /signup offers one, not a second list of providers", async () => {
+  // The same names stand on the sign-in buttons below, which left people unsure which to press.
+  fixture.status = "signed-out";
+  fixture.canSignUp = true;
+  environment.NEXT_PUBLIC_SUITE_KNOWN_PROVIDERS = ["https://solidcommunity.net/"];
+  const view = await mount(h(SignInPage));
+  environment.NEXT_PUBLIC_SUITE_KNOWN_PROVIDERS = [];
+  fixture.canSignUp = false;
+  expect(view.host.querySelector('a[href="/signup"]')?.textContent).toBe("Create an account");
+  expect(view.host.querySelector("a[target=_blank]")).toBeNull();
+});
+
+it("lists no providers while /signup's answer is awaited: the buttons below would move", async () => {
+  fixture.status = "signed-out";
+  fixture.ready = false;
+  environment.NEXT_PUBLIC_SUITE_KNOWN_PROVIDERS = ["https://solidcommunity.net/"];
+  const view = await mount(h(SignInPage));
+  environment.NEXT_PUBLIC_SUITE_KNOWN_PROVIDERS = [];
+  fixture.ready = true;
+  expect(view.host.querySelector("a[target=_blank]")).toBeNull();
+  // The link is there from the start: added later, it would move the buttons too.
+  expect(view.host.querySelector('a[href="/signup"]')?.textContent).toBe("Create an account");
+});
+
+it.each([
+  "issuer-not-authorized",
+  "ambiguous-issuer",
+  "session-elsewhere",
+  "invalid-identity",
+] as const)("explains %s without the word WebID", async (code) => {
+  fixture.status = "signed-out";
+  fixture.signIn.mockRejectedValueOnce(new SignInError(code));
+  const view = await mount(h(SignInPage));
+  const input = view.host.querySelector("input[type=url]") as HTMLInputElement;
+  await act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
+      input,
+      "https://alice.example/profile/card#me",
+    );
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(() => input.form?.requestSubmit());
+  const alert = view.host.querySelector("[role=alert]")?.textContent;
+  expect(alert).toMatch(/\bID\b/);
+  expect(alert).not.toContain("WebID");
 });

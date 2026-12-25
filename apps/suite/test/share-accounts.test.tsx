@@ -14,6 +14,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "../../../packages/suite-ui/node_modules/@testing-library/react";
 import { ShareNote } from "../src/apps/notes/components/share-note";
 import type { StoredNote } from "../src/apps/notes/lib/model/store";
@@ -233,8 +234,9 @@ it("names a group that can open a note and lets the owner remove it", async () =
     { fetch: pod.fetch, root: DEMO_ROOT, webId: DEMO_WEBID, kind: "resource" },
   );
   render(<ShareNote note={stored} session={session} onClose={vi.fn()} />);
-  expect(await screen.findByText("Book club · viewer")).toBeTruthy();
-  expect(screen.getByText(group.id)).toBeTruthy();
+  const row = within(await screen.findByRole("listitem", { name: "Book club" }));
+  expect(row.getByText("Viewer")).toBeTruthy();
+  expect(row.queryByText(group.id)).toBeNull();
   expect(screen.queryByRole("combobox", { name: "Add groups" })).toBeNull();
   const remove = screen.getByRole("button", { name: "Remove group access" });
   await waitFor(() => expect((remove as HTMLButtonElement).disabled).toBe(false));
@@ -243,5 +245,5 @@ it("names a group that can open a note and lets the owner remove it", async () =
     const { grants } = await readGrants(note, { fetch: pod.fetch, root: DEMO_ROOT });
     expect(grants.some((grant) => grant.agent.type === "group")).toBe(false);
   });
-  await waitFor(() => expect(screen.queryByText("Book club · viewer")).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("listitem", { name: "Book club" })).toBeNull());
 });

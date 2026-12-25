@@ -51,6 +51,12 @@ it("has Settings, which opens without loading the page again and closes the menu
   expect(screen.queryByRole("link", { name: "Settings" })).toBeNull();
 });
 
+it("says that reporting a problem opens GitHub", () => {
+  open();
+  const report = screen.getByRole("link", { name: /^Report a problem/ });
+  expect(report.textContent).toContain("Opens GitHub, needs an account");
+});
+
 it.each([
   ["switching account", /Robin Fern/, "Robin Fern is active"],
   ["signing out", /^Sign out$/, "Robin Fern is active"],

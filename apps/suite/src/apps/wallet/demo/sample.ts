@@ -12,7 +12,19 @@ import type { WalletItemData, WalletRepository } from "@jeswr/solid-wallet";
 import { type StorageClient, StorageError } from "@jeswr/storage-client";
 import { BOOKINGS, storyDates } from "@/lib/demo-pod/story/facts";
 import type { PodSession } from "@/lib/session/pod-session";
+import { type CodedItem, formatCode } from "../lib/card-code";
 import { openWallet } from "../lib/data/client";
+
+/** The code on the sample boarding pass, laid out like a real one for an airline that isn't. */
+export function sampleBoardingPass(flight: Date): string {
+  const yearStart = Date.UTC(flight.getUTCFullYear(), 0, 0);
+  const day = String((flight.getTime() - yearStart) / 86_400_000).padStart(3, "0");
+  const name = "WILDER/ALICE".padEnd(20);
+  const content = `M1${name}E${BOOKINGS.flight.padEnd(7)}LHRLISEX 0204 ${day}Y012A0042 100`;
+  return formatCode({ kind: "aztec", content });
+}
+/** Starts with 2, the numbers a shop may use for its own cards and no product has. */
+export const SAMPLE_LOYALTY_CODE = formatCode({ kind: "ean", content: "2633005550195" });
 
 const seeds = new WeakMap<typeof fetch, Promise<void>>();
 export function ensureWalletSample(session: PodSession, now = new Date()): Promise<void> {
@@ -39,7 +51,7 @@ async function seed(session: PodSession, now: Date) {
   const flight = new Date(`${storyDates(now.getTime()).lisbon.start}T00:00:00Z`);
   const common = { created: now, modified: now, holderName: "Alice Wilder", tags: [] };
   const credential = await sampleCredential(session, storage, repository, now, date);
-  const samples: { file: string; data: WalletItemData }[] = [
+  const samples: { file: string; data: CodedItem }[] = [
     {
       file: "demo-passport.ttl",
       data: {
@@ -97,6 +109,7 @@ async function seed(session: PodSession, now: Date) {
         name: "Flight to Lisbon",
         kind: "ticket",
         identifier: BOOKINGS.flight,
+        code: sampleBoardingPass(flight),
         issuerName: "Example Air",
         expires: flight,
         notes: "EX204 from London Heathrow. The times are in Trips.",
@@ -130,7 +143,8 @@ async function seed(session: PodSession, now: Date) {
         ...common,
         name: "Green Lane Market",
         kind: "loyalty-card",
-        identifier: "6330 0555 0192 8841",
+        identifier: "2633 0055 5019 5",
+        code: SAMPLE_LOYALTY_CODE,
         issuerName: "Green Lane Market",
       },
     },

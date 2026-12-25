@@ -269,7 +269,7 @@ describe("round 2: source dialects and target execution phases", () => {
     const { source, target } = await pods("wac", "acp");
     const dataset = await target.dataset(target.root);
     if (!dataset) throw new Error("Expected ACR");
-    new RdfNode("urn:decoy", dataset, DataFactory).add("urn:metadata", `${ACP}Read`);
+    new RdfNode("urn:decoy", dataset, DataFactory).add("urn:metadata", `${ACL}Read`);
     target.setAcl(target.root, await serialize(dataset));
     for (const implementation of [undefined, "nss"] as const) {
       const plan = await planMigration({
@@ -315,9 +315,9 @@ describe("round 2: source dialects and target execution phases", () => {
       n(root).add(`${ACP}accessControl`, "urn:ac");
       n("urn:ac").add(`${ACP}apply`, "urn:p");
     }
-    n("urn:p").add(`${ACP}allow`, `${ACP}Read`);
+    n("urn:p").add(`${ACP}allow`, `${ACL}Read`);
     if (construct === "self" || construct === "access")
-      n("urn:p").add(`${ACP}allow`, `${ACP}Write`);
+      n("urn:p").add(`${ACP}allow`, `${ACL}Write`);
     n("urn:p").add(`${ACP}allOf`, "urn:m");
     n("urn:m").add(`${ACP}agent`, stranger);
     source.setAcl(file, await serialize(dataset));

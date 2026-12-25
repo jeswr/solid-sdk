@@ -52,7 +52,7 @@ export function SlidesApp() {
         <Suspense>
           <Window />
         </Suspense>
-        <Toaster position="bottom-center" />
+        <Toaster />
       </PodSessionProvider>
     </AppSessionGuard>
   );

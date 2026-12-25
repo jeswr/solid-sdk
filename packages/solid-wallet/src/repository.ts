@@ -277,7 +277,7 @@ export function createWalletRepository(options: {
       );
     await assertSupported();
     // Folders that already exist and pass their checks need nothing else. Anything short of that
-    // goes through provisioning below, one folder at a time, which decides what to report.
+    // goes through provisioning below, folder by folder, which decides what to report.
     const invalid: string[] = [];
     const first = opening ? observe((url) => invalid.push(url)) : undefined;
     try {

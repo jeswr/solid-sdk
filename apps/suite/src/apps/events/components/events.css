@@ -504,10 +504,7 @@
     font-size: var(--text-lg);
     line-height: var(--lh-lg);
   }
-  /* The floating + makes a new event here, and the last row scrolls clear of it. */
-  .ev-list-heading .ev-new {
-    display: none;
-  }
+  /* The last row scrolls clear of the floating +. */
   .ev-list {
     padding-bottom: 5.5rem;
   }

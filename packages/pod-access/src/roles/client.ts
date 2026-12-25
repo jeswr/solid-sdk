@@ -280,6 +280,12 @@ interface Write {
   etag: string | null;
   body: string;
   snapshot: Snapshot;
+  /**
+   * The document keeps the caller's own Control and takes nothing from the folders above, so a
+   * change there can't make this write wrong, although on ACP their rules still add to it. Its
+   * precondition covers the document itself.
+   */
+  standsAlone?: boolean;
 }
 function editableRows(snapshot: Snapshot): Map<string, Row> {
   return rows(
@@ -621,7 +627,11 @@ async function prepare(
     undefined,
     options.securing === true,
   );
-  if (resourceWrite) writes.push(resourceWrite);
+  if (resourceWrite) {
+    const me = agentKey({ type: "webid", id: options.webId });
+    if (options.ownOnly && desired.get(me)?.modes.has("control")) resourceWrite.standsAlone = true;
+    writes.push(resourceWrite);
+  }
   if (comments) {
     const next = editableRows(comments);
     for (const key of new Set([...current.keys(), ...desired.keys()])) {
@@ -1209,6 +1219,8 @@ async function applyBatch(
   for (const { url, writes } of plans) {
     try {
       for (const write of writes) {
+        // One write of its own: reading all of it again first would only repeat the request before.
+        if (write.standsAlone && writes.length === 1 && plans.length === 1) continue;
         // Read all of it again, at once: what governs the resource is known by now.
         const latest = await load(write.resource, options, write.snapshot.asked);
         if (JSON.stringify(validators(latest)) !== JSON.stringify(validators(write.snapshot)))

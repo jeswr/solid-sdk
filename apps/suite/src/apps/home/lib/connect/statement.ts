@@ -15,7 +15,14 @@ import {
   readPlainCsv,
 } from "@jeswr/pod-connectors/bank-statements/plain-csv";
 import { minorUnits, parseMoney } from "@/apps/money/lib/budget/money";
-import { type AccountSummary, createAccount, listAccounts } from "@/apps/money/lib/data/accounts";
+import {
+  type AccountSummary,
+  createAccount,
+  isOpen,
+  listAccounts,
+  nameOf,
+  unfinishedImportAccounts,
+} from "@/apps/money/lib/data/accounts";
 import { loadCategories } from "@/apps/money/lib/data/categories";
 import { type MoneyClient, storeOf } from "@/apps/money/lib/data/container";
 import {
@@ -304,16 +311,19 @@ function readOther(text: string, answers: StatementAnswers | undefined, add: Add
 }
 
 export type StatementAccount = Pick<AccountSummary, "id" | "label" | "currency">;
-/** Money's accounts, to choose where a statement goes. */
+/**
+ * Money's accounts, to choose where a statement goes. A closed one takes nothing new, but an
+ * import that stopped part-way can only be finished in the account it was started in.
+ */
 export async function statementAccounts(
   client: MoneyClient,
   today: string,
 ): Promise<StatementAccount[]> {
-  return (await listAccounts(client, today)).map(({ id, label, currency }) => ({
-    id,
-    label,
-    currency,
-  }));
+  const accounts = await listAccounts(client, today);
+  const unfinished = accounts.every(isOpen) ? undefined : await unfinishedImportAccounts(client);
+  return accounts
+    .filter((account) => isOpen(account) || unfinished?.has(account.id))
+    .map((account) => ({ id: account.id, label: nameOf(account), currency: account.currency }));
 }
 
 /** The account that a statement was already added to, whole or in part. */
@@ -435,6 +445,8 @@ export interface StatementResult {
   readonly added: number;
   /** Transactions Money already had. */
   readonly already: number;
+  /** Where Money shows what is in the file. */
+  readonly page: string;
   /** What was made, in order, for `undoStatements`. */
   readonly imports: readonly FinishedImport[];
 }
@@ -454,6 +466,18 @@ export async function undoStatements(
   return { removed, kept };
 }
 
+/** Money's own list, open on the days of the file: its other pages start at this month. */
+function moneyPage(targets: readonly StatementTarget[], accounts: ReadonlySet<string>): string {
+  const days = targets.flatMap(({ part }) => [part.from, part.to]).sort();
+  const [account] = accounts;
+  return `/money/transactions?${new URLSearchParams({
+    period: "custom",
+    from: days[0] as string,
+    to: days.at(-1) as string,
+    ...(accounts.size === 1 && { account: account as string }),
+  })}`;
+}
+
 /** Add every part to its account. Money skips transactions and statements it already has. */
 export async function importStatementParts(
   client: MoneyClient,
@@ -465,6 +489,7 @@ export async function importStatementParts(
   let added = 0;
   let already = 0;
   const imports: FinishedImport[] = [];
+  const accounts = new Set<string>();
   // Several files can go into one new account, which then opens before the first of them.
   const opens = new Map<string, string>();
   for (const { part, account } of targets)
@@ -479,6 +504,7 @@ export async function importStatementParts(
       account.kind === "existing"
         ? account.id
         : `${storeOf(client).resolve(`accounts/${account.key}.ttl`)}#account`;
+    accounts.add(id);
     let { text } = part;
     const { format } = part;
     let holder = await statementHolder(client, text);
@@ -556,7 +582,7 @@ export async function importStatementParts(
     if (count) imports.push({ source, transactions });
     already += rows.filter((row) => row.duplicate).length;
   }
-  return { added, already, imports };
+  return { added, already, page: moneyPage(targets, accounts), imports };
 }
 
 /** How Money files what arrives, with the names of its categories. */

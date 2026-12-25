@@ -1,6 +1,8 @@
 // AUTHORED-BY Claude Opus 5.5
 /** How long a sharing write (a person, general access, a group or an extra action) may take. */
 export const SAVE_WRITE_TIMEOUT_MS = 30_000;
+/** How long the read that confirms a write may take. */
+export const SAVE_RELOAD_TIMEOUT_MS = 15_000;
 
 /** A sharing write or reload the dialog stopped waiting for: its outcome is unknown. */
 export class ShareTimeoutError extends Error {

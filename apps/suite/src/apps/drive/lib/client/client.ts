@@ -48,6 +48,7 @@ import {
 } from "./ancestors";
 import { discardVersion, ownsEmptyContainer } from "./cleanup";
 import {
+  askVersion,
   assertVersion,
   type CommitChecks,
   type CommitEffects,
@@ -751,10 +752,10 @@ export function createSolidDriveClient(options: {
     // Hydrate before HEAD: callers use this as their final HTTP identity check.
     const protectedState = await protection(url);
     const response = await ensureOk(
-      await http(url, {
-        method: "HEAD",
-        ...(opts ? { headers: { "if-match": opts.ifMatch } } : {}),
-      }),
+      await askVersion(
+        (headers) => http(url, { method: "HEAD", headers }),
+        opts ? { "if-match": opts.ifMatch } : {},
+      ),
       url,
     );
     const length = response.headers.get("content-length");

@@ -21,7 +21,8 @@ const REQUEST = `${DEMO_ROOT}inbox/maracoach-activity.ttl`;
 const actor = ({ name, webId }: Person) => ({ actor: { name, webId } });
 const taskHref = (iri: string) => `/tasks/inbox?task=${encodeRef(iri)}`;
 
-export function storyNotifications(now = new Date()): SuiteNotification[] {
+/** The request is announced only where Permissions can show and answer it. */
+export function storyNotifications(now = new Date(), accessRequests = false): SuiteNotification[] {
   const ago = (hours: number) => new Date(now.getTime() - hours * HOUR);
   const shared = (
     id: string,
@@ -47,7 +48,7 @@ export function storyNotifications(now = new Date()): SuiteNotification[] {
       ...actor(sender),
     };
   };
-  return [
+  const all: SuiteNotification[] = [
     {
       id: "demo-task",
       kind: "task",
@@ -104,4 +105,5 @@ export function storyNotifications(now = new Date()): SuiteNotification[] {
       ...actor(PEOPLE.dana),
     },
   ];
+  return accessRequests ? all : all.filter(({ kind }) => kind !== "access-request");
 }

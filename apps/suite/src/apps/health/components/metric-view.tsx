@@ -12,25 +12,32 @@ import {
   IconButton,
   LoadingSkeleton,
 } from "@jeswr/suite-ui";
-import { MoreHorizontal, Plus } from "lucide-react";
+import { ChevronLeft, ChevronRight, MoreHorizontal, Plus } from "lucide-react";
 import Link from "next/link";
 import { useRef, useState } from "react";
 import { average } from "../lib/data/dashboard";
-import { CATALOGUE } from "../lib/data/metrics";
+import { CATALOGUE, metricRange } from "../lib/data/metrics";
+import { periodChange } from "../lib/data/period-change";
 import { canChange } from "../lib/data/readings";
-import { diaryDay } from "../lib/diary-time";
+import { diaryDay, shift } from "../lib/diary-time";
+import { unitOf } from "../lib/display-units";
 import {
+  chartScale,
   chartValueText,
   isTotal,
-  momentLabel,
+  monthsLabel,
   readingText,
+  spanLabel,
   unitText,
   valueText,
+  whenLabel,
 } from "../lib/format";
 import type { Measurement, MetricKind } from "../lib/model";
 import { useHealth, useMetric } from "../state/health-context";
 import { BucketTable, TrendChart } from "./charts";
 import { useMeasurement } from "./health-app";
+import { UnitNote } from "./unit-note";
+import { UnitsButton } from "./units-button";
 
 const RANGES = [
   ["7d", "Week"],
@@ -50,7 +57,11 @@ export function MetricView({ metric }: { metric: string }) {
         <EmptyState
           title="Choose a metric"
           body="Open a metric from your summary."
-          primaryAction={<Link href="/health">Go to summary</Link>}
+          primaryAction={
+            <Button asChild>
+              <Link href="/health">Go to summary</Link>
+            </Button>
+          }
         />
       </div>
     );
@@ -95,14 +106,57 @@ function entriesOf(
   }));
   return [...pairs, ...rest].sort((a, b) => b.at.getTime() - a.at.getTime());
 }
+/** What the line does over the period, in words: higher or lower, never better or worse. */
+function ChangeText({
+  changes,
+  format,
+  now,
+}: {
+  /** One, or systolic before diastolic. */
+  changes: readonly ReturnType<typeof periodChange>[];
+  format(value: number): string;
+  now: Date;
+}) {
+  const known = changes.flatMap((change) => (change ? [change] : []));
+  if (!known.length || known.length < changes.length) return null;
+  const days = (end: "firstDays" | "lastDays") => {
+    const spans = known.map((change) =>
+      spanLabel(
+        new Date(`${change[end][0]}T12:00:00`),
+        new Date(`${change[end][1]}T12:00:00`),
+        now,
+      ),
+    );
+    return new Set(spans).size === 1 ? spans[0] : null;
+  };
+  const [before, after] = [days("firstDays"), days("lastDays")];
+  // The halves of a blood pressure that were read on different days can't share one sentence.
+  if (!before || !after) return null;
+  const text = (end: "first" | "last") =>
+    known.length > 1
+      ? `${known.map((change) => Math.round(change[end])).join(" / ")} mmHg`
+      : format((known[0] as (typeof known)[number])[end]);
+  const [first, last] = [text("first"), text("last")];
+  const moved =
+    (known[0] as (typeof known)[number]).last - (known[0] as (typeof known)[number]).first;
+  return (
+    <p className="hlt-trend-copy">
+      {first === last
+        ? `The same on average, ${last}, for ${before} and ${after}.`
+        : `${known.length > 1 ? "From" : moved > 0 ? "Up from" : "Down from"} an average of ${first} (${before}) to ${last} (${after}).`}
+    </p>
+  );
+}
 function MetricContent({ card }: { card: (typeof CATALOGUE)[number] }) {
   const [range, setRange] = useState<"7d" | "30d" | "1y">("30d");
   const [table, setTable] = useState(false);
   const [shown, setShown] = useState(PAGE);
   const kind: MetricKind = card.kinds[0];
-  const primary = useMetric(kind, range);
+  /** How many periods before the current one. */
+  const [back, setBack] = useState(0);
+  const primary = useMetric(kind, range, back);
   // A null secondary metric keeps hook order fixed without duplicate shard reads.
-  const secondary = useMetric(card.kinds[1] ?? null, range);
+  const secondary = useMetric(card.kinds[1] ?? null, range, back);
   const { invalidate, removeReading, store } = useHealth();
   const heading = useRef<HTMLHeadingElement>(null);
   const deleted = useRef(false);
@@ -110,6 +164,13 @@ function MetricContent({ card }: { card: (typeof CATALOGUE)[number] }) {
   const pressure = card.id === "blood-pressure";
   const weekly = range === "1y";
   const now = new Date();
+  const period = metricRange(range, now, back);
+  const lastDay = shift(period.end, -1);
+  const span = weekly ? monthsLabel(period.start, lastDay) : spanLabel(period.start, lastDay, now);
+  const move = (by: number) => {
+    setBack(back + by);
+    setShown(PAGE);
+  };
   const primaryData =
     primary.status === "ready" || primary.status === "empty" ? primary.data : null;
   const secondaryData =
@@ -133,6 +194,7 @@ function MetricContent({ card }: { card: (typeof CATALOGUE)[number] }) {
       : []),
   ];
   const format = (value: number) => chartValueText(kind, value);
+  const axis = chartScale(kind);
   // Steps are still being counted today, so an unfinished day is no low point.
   const partial = card.id === "steps" && !weekly && series[0]?.buckets.length !== 1;
   const settled = series.map(({ buckets }) =>
@@ -154,8 +216,17 @@ function MetricContent({ card }: { card: (typeof CATALOGUE)[number] }) {
     });
     return pressure ? `${texts.join(" / ")} mmHg` : (texts[0] as string);
   };
+  const changes = series.map(({ buckets }) =>
+    periodChange(
+      card.id,
+      buckets.filter((bucket) => !partial || bucket.key !== diaryDay(now)),
+      weekly,
+      diaryDay(lastDay),
+    ),
+  );
   const entries = entriesOf(kind, primaryData?.entries ?? [], secondaryData?.entries ?? []);
   const latest = entries[0];
+  const leftOut = new Set([...(primaryData?.leftOut ?? []), ...(secondaryData?.leftOut ?? [])]);
   const sources = new Set(entries.map(({ source }) => source));
   return (
     <div className="hlt-page">
@@ -164,9 +235,9 @@ function MetricContent({ card }: { card: (typeof CATALOGUE)[number] }) {
       </Link>
       <header className="hlt-page-header">
         <h1>{card.label}</h1>
-        <Button onClick={() => add(card.id)}>
+        <Button className="hlt-main-action" onClick={() => add(card.id)}>
           <Plus size={16} aria-hidden="true" />
-          Add {card.label.toLowerCase()}
+          <span>Add {card.label.toLowerCase()}</span>
         </Button>
       </header>
       <div className="hlt-chart-toolbar">
@@ -179,6 +250,7 @@ function MetricContent({ card }: { card: (typeof CATALOGUE)[number] }) {
               aria-pressed={range === value}
               onClick={() => {
                 setRange(value);
+                setBack(0);
                 setShown(PAGE);
               }}
             >
@@ -186,45 +258,73 @@ function MetricContent({ card }: { card: (typeof CATALOGUE)[number] }) {
             </Button>
           ))}
         </fieldset>
-        <button type="button" className="hlt-text-button" onClick={() => setTable(!table)}>
-          {table ? "Show as chart" : "Show as table"}
-        </button>
+        <div className="hlt-chart-choices">
+          {unitOf(kind) && <UnitsButton />}
+          <button type="button" className="hlt-text-button" onClick={() => setTable(!table)}>
+            {table ? "Show as chart" : "Show as table"}
+          </button>
+        </div>
       </div>
+      <section className="hlt-week-nav" aria-label="Period">
+        <Button variant="ghost" size="sm" aria-label="Earlier" onClick={() => move(1)}>
+          <ChevronLeft size={20} aria-hidden="true" />
+        </Button>
+        <p role="status">{span}</p>
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-label="Later"
+          disabled={back === 0}
+          onClick={() => move(-1)}
+        >
+          <ChevronRight size={20} aria-hidden="true" />
+        </Button>
+      </section>
       {primary.status === "loading" || secondary.status === "loading" ? (
         <LoadingSkeleton preset="detail" label="Loading metric history" />
       ) : primary.status === "error" || secondary.status === "error" ? (
         <ErrorState error="unreachable" actions={{ retry: invalidate }} />
       ) : !latest ? (
-        <EmptyState
-          title="No readings in this range"
-          body="Choose a longer range or add a reading."
-          primaryAction={
-            <Button onClick={() => add(card.id)}>Add {card.label.toLowerCase()}</Button>
-          }
-        />
+        <>
+          <EmptyState
+            title={leftOut.size ? "No readings to show in this range" : "No readings in this range"}
+            body={
+              weekly
+                ? "Add a reading, or import some from Apple Health or a spreadsheet."
+                : "Choose a longer range, look earlier or add a reading."
+            }
+            primaryAction={
+              <Button onClick={() => add(card.id)}>Add {card.label.toLowerCase()}</Button>
+            }
+          />
+          <UnitNote count={leftOut.size} />
+        </>
       ) : (
         <>
           <section className="hlt-panel" aria-label={`${card.label} trend`}>
             <p className="hlt-latest">
-              {isTotal(kind) ? "Most recent entry" : "Latest"}: <strong>{latest.text}</strong>{" "}
-              <span className="hlt-muted">{momentLabel(latest.at, now)}</span>
+              {back ? "Last in this period" : isTotal(kind) ? "Most recent entry" : "Latest"}:{" "}
+              <strong>{latest.text}</strong>{" "}
+              <span className="hlt-muted">{whenLabel(latest.readings[0] as Measurement, now)}</span>
             </p>
             {table ? (
               <BucketTable
                 series={series}
                 unit={unitText(kind)}
                 weekly={weekly}
-                format={(value) => format(value).replace(` ${unitText(kind)}`, "")}
+                format={(value) => format(value).replace(unitText(kind), "").trim()}
               />
             ) : (
               <TrendChart
                 series={series}
-                unit={card.unit}
+                unit={axis.unit}
+                scale={axis.of}
                 format={format}
                 weekly={weekly}
-                label={`${card.label}, ${weekly ? "each week's average over the last year" : `each day over the last ${range === "7d" ? "7" : "30"} days`}.`}
+                label={`${card.label}, ${back ? `${weekly ? "each week's average" : "each day"}, ${span}` : weekly ? "each week's average over the last year" : `each day over the last ${range === "7d" ? "7" : "30"} days`}.`}
               />
             )}
+            <ChangeText changes={changes} format={format} now={now} />
           </section>
           <dl className="hlt-stats">
             {(
@@ -240,6 +340,13 @@ function MetricContent({ card }: { card: (typeof CATALOGUE)[number] }) {
               </div>
             ))}
           </dl>
+          <UnitNote count={leftOut.size} />
+          {primaryData && primaryData.overlapping > 0 && (
+            <p className="hlt-muted hlt-small">
+              Where more than one device, app or file has the same day, the one with the highest
+              total counts. They aren't added together.
+            </p>
+          )}
           <section>
             <div className="hlt-section-heading">
               <h2 ref={heading} tabIndex={-1}>
@@ -258,7 +365,7 @@ function MetricContent({ card }: { card: (typeof CATALOGUE)[number] }) {
                   </div>
                   <div className="hlt-entry-end">
                     <p className="hlt-muted hlt-small">
-                      {momentLabel(entry.at, now)}
+                      {whenLabel(entry.readings[0] as Measurement, now)}
                       {sources.size > 1 && ` · ${entry.source || "Source not recorded"}`}
                     </p>
                     {entry.readings.every((reading) => canChange(store, reading)) && (
@@ -266,7 +373,7 @@ function MetricContent({ card }: { card: (typeof CATALOGUE)[number] }) {
                         <DropdownMenuTrigger asChild>
                           <IconButton
                             variant="ghost"
-                            label={`Actions for ${entry.text}, ${momentLabel(entry.at, now)}`}
+                            label={`Actions for ${entry.text}, ${whenLabel(entry.readings[0] as Measurement, now)}`}
                           >
                             <MoreHorizontal size={18} aria-hidden="true" />
                           </IconButton>

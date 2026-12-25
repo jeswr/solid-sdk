@@ -95,8 +95,9 @@ export function DropZoneOverlay({
     window.addEventListener("keydown", onEscape);
     window.addEventListener("dragend", clear);
     window.addEventListener("blur", clear);
-    // No pointer moves are sent during a drag, so one means that it ended unseen: React repeats a
-    // "dragenter" from before hydration once it is ready, which can be after the drop.
+    // A pointer that moves normally has ended its drag, perhaps unseen: React repeats a "dragenter"
+    // from before hydration once it is ready, which can be after the drop. Should a browser send a
+    // move during a drag, the next "dragover" brings the overlay back.
     window.addEventListener("pointermove", clear);
     return () => {
       window.removeEventListener("keydown", onEscape);

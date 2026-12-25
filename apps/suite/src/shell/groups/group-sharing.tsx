@@ -3,19 +3,28 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { type RoleGrant, readGrants, removeGrant } from "@jeswr/pod-access/roles";
-import { GROUP_UNSAFE, type SharedGroup } from "@jeswr/suite-groups";
-import { Button, type SharingPerson, toast } from "@jeswr/suite-ui";
+import { GROUP_UNSAFE, GROUP_UNSUPPORTED, type SharedGroup } from "@jeswr/suite-groups";
+import { useT } from "@jeswr/suite-i18n/react";
+import { Avatar, AvatarFallback, Button, type SharingPerson } from "@jeswr/suite-ui";
 import {
   createContext,
   type Ref,
   useContext,
   useEffect,
+  useId,
   useImperativeHandle,
   useMemo,
   useRef,
   useState,
 } from "react";
-import { bounded, SAVE_WRITE_TIMEOUT_MS, ShareTimeoutError } from "../share/bounded";
+import { useDisplayPreferences } from "../settings/display";
+import {
+  bounded,
+  SAVE_RELOAD_TIMEOUT_MS,
+  SAVE_WRITE_TIMEOUT_MS,
+  ShareTimeoutError,
+} from "../share/bounded";
+import styles from "../share/share.module.css";
 import { useShareNames, useShareSession } from "../share/share-people";
 import { useNeedsConnection } from "../sync/requires-online";
 import { type GroupsSession, groupDirectory } from "./client";
@@ -29,12 +38,20 @@ import { type GroupsSession, groupDirectory } from "./client";
 export const GroupRemovalContext = createContext<((group: string) => () => void) | undefined>(
   undefined,
 );
+const memberCount = ({ members }: SharedGroup) =>
+  members.length === 1 ? "1 member" : `${members.length} members`;
 /** Roles a group can hold. */
 export type GroupRole = "viewer" | "editor";
 /** The dialog's one Add button shares with the groups that were picked through this. */
 export interface GroupSharingHandle {
-  /** Resolves true once every group has access; a failure is shown in the group section. */
-  share(groups: readonly string[], role: GroupRole): Promise<boolean>;
+  /**
+   * `complete` once every group has access; a failure is shown in the group section. `members`
+   * are the people in the groups that got access, for the dialog to tell.
+   */
+  share(
+    groups: readonly string[],
+    role: GroupRole,
+  ): Promise<{ complete: boolean; members: string[] }>;
 }
 /**
  * Shared by every suite sharing dialog; group identity stays symbolic in the ACL. Lists the groups
@@ -47,6 +64,7 @@ export function GroupSharing({
   onSaved,
   onRemoved,
   onShared,
+  onUnsupported,
   hold,
   removeOnly = false,
   targets = [url],
@@ -62,6 +80,8 @@ export function GroupSharing({
    * took too long, so it may have been.
    */
   onRemoved?(group: { id: string; name: string }, unclear?: boolean): void;
+  /** AUTHORED-BY Claude Opus 5.6: this pod can't share with groups. */
+  onUnsupported?(): void;
   /** AUTHORED-BY Claude Opus 5.6: a group was given access. */
   onShared?(group: { id: string; name: string }): void;
   /**
@@ -84,6 +104,9 @@ export function GroupSharing({
   ref?: Ref<GroupSharingHandle>;
 }) {
   const connection = useNeedsConnection();
+  const { accountIds } = useDisplayPreferences();
+  const rowId = useId();
+  const t = useT();
   const onRemoval = useContext(GroupRemovalContext);
   const [groups, setGroups] = useState<SharedGroup[]>([]);
   const [grants, setGrants] = useState<RoleGrant[]>([]);
@@ -91,6 +114,7 @@ export function GroupSharing({
   const [complete, setComplete] = useState<ReadonlySet<string>>(new Set());
   const [message, setMessage] = useState("");
   const [ready, setReady] = useState(false);
+  const [unsupported, setUnsupported] = useState(false);
   const [saving, setSaving] = useState(false);
   // Unmounting (the dialog closed) asks a share in flight to stop; its hold lasts until it
   // settles or times out, since the write may still land. A removal only narrows access, so it
@@ -108,6 +132,7 @@ export function GroupSharing({
   useEffect(() => {
     let live = true;
     setReady(false);
+    setUnsupported(false);
     void (async () => {
       const directory = await groupDirectory(session);
       const groups = await directory.list();
@@ -146,6 +171,12 @@ export function GroupSharing({
       }
     })().catch((error) => {
       if (!live) return;
+      // Nothing the person can do about it here: Groups & family in Settings says why.
+      if (error instanceof Error && error.message === GROUP_UNSUPPORTED) {
+        setUnsupported(true);
+        onUnsupported?.();
+        return;
+      }
       setMessage(
         error instanceof Error
           ? error.message === GROUP_UNSAFE
@@ -158,11 +189,11 @@ export function GroupSharing({
       live = false;
     };
   }, [session, url, targetKey, revision]);
-  const [choices, shared] = useMemo(() => {
+  const [choices, holders] = useMemo(() => {
     if (!ready) return [[], []];
     const named = groups.map((group) => ({
       webId: group.id,
-      displayName: `${group.name} · ${group.members.length} members`,
+      displayName: `${group.name} · ${memberCount(group)}`,
     }));
     return [
       removeOnly ? [] : named.filter((group) => !complete.has(group.webId)),
@@ -177,15 +208,29 @@ export function GroupSharing({
       ],
     ];
   }, [ready, groups, grants, complete, removeOnly]);
-  useEffect(() => onChoices?.(choices, shared), [onChoices, choices, shared]);
+  useEffect(() => onChoices?.(choices, holders), [onChoices, choices, holders]);
   // The dialog checks its own state before calling; `disabled` may be one render behind here.
   useImperativeHandle(ref, () => ({
-    share: (ids, role) => save((signal) => share(signal, ids, role)),
+    share: async (ids, role) => {
+      const members = new Set<string>();
+      const complete = await save((signal) => share(signal, ids, role, members), {
+        // Access can be saved although its answer was lost: none of these had it before.
+        landed: async () => {
+          const found = await Promise.all(ids.map(hasAccess));
+          for (const id of ids.filter((_, index) => found[index])) shared(id, members);
+          return found.every(Boolean);
+        },
+      });
+      return { complete, members: [...members] };
+    },
   }));
-  /** `removing` is the group that `write` takes access from. */
+  /**
+   * `removing` is the group that `write` takes access from. `landed` finds out, after a failure
+   * and before anything else can be saved, whether everything was saved all the same.
+   */
   async function save(
     write: (signal: AbortSignal, onGone: () => void) => Promise<void>,
-    removing?: string,
+    { removing, landed }: { removing?: string; landed?: () => Promise<boolean> } = {},
   ) {
     if (writing.current || !ready || connection.disabled) return false;
     writing.current = true;
@@ -213,6 +258,10 @@ export function GroupSharing({
       onSaved?.();
       return true;
     } catch (error) {
+      if (await landed?.()) {
+        onSaved?.();
+        return true;
+      }
       const unknown = error instanceof ShareTimeoutError;
       if (unknown && leaving && !removed) onRemoved?.(leaving, true);
       setMessage(
@@ -231,17 +280,46 @@ export function GroupSharing({
       setRevision((value) => value + 1);
     }
   }
-  async function share(signal: AbortSignal, ids: readonly string[], role: GroupRole) {
+  function shared(id: string, members: Set<string>) {
+    const group = groups.find((group) => group.id === id);
+    for (const member of group?.members ?? []) if (member !== session.webId) members.add(member);
+    onShared?.({ id, name: group?.name ?? id });
+  }
+  /** Whether a group can open every target now; false when that can't be read. */
+  async function hasAccess(id: string): Promise<boolean> {
+    try {
+      return await bounded(
+        async (signal) => {
+          for (const target of targets) {
+            const { grants } = await readGrants(target, {
+              fetch: (input, init) => session.fetch(input, { ...init, signal }),
+              root: session.storageUrl,
+              model: "wac",
+              kind: target.endsWith("/") ? "folder" : "resource",
+            });
+            if (!grants.some(({ agent }) => agent.type === "group" && agent.id === id))
+              return false;
+          }
+          return true;
+        },
+        SAVE_RELOAD_TIMEOUT_MS,
+        "Group access check",
+      );
+    } catch {
+      return false;
+    }
+  }
+  async function share(
+    signal: AbortSignal,
+    ids: readonly string[],
+    role: GroupRole,
+    members: Set<string>,
+  ) {
     const directory = await groupDirectory(session);
     for (const id of ids) {
       signal.throwIfAborted();
-      const results = await directory.share(id, targets, role, { signal });
-      onShared?.({ id, name: groups.find((group) => group.id === id)?.name ?? id });
-      if (results.some((result) => !result.delivered)) {
-        const message = "Access saved. Some members could not receive a notification.";
-        setMessage(message);
-        toast.warning(message);
-      }
+      await directory.share(id, targets, role, { signal, notify: false });
+      shared(id, members);
     }
   }
   async function remove(signal: AbortSignal, id: string, onGone: () => void) {
@@ -276,39 +354,59 @@ export function GroupSharing({
       left += (await directory.retract(target, { group: id })).failed.length;
     if (left) throw new Error("The group may still open some of what this contains.");
   }
+  if (unsupported) return null;
   return (
     <section className="su-stack" aria-label="Group sharing">
       {grants.length > 0 && <h3>Groups with access</h3>}
       {connection.disabled && <p role="status">{connection.reason}</p>}
       {message && <p role="status">{message}</p>}
       {saving && <p role="status">Saving access…</p>}
-      {grants.map((grant) => {
-        if (grant.agent.type !== "group") return null;
-        const groupId = grant.agent.id;
-        const group = groups.find((group) => group.id === groupId);
-        return (
-          <div key={groupId} className="su-stack">
-            <strong>
-              {group?.name ?? groupId} · {grant.role}
-            </strong>
-            {group && <span className="su-account-id">{groupId}</span>}
-            {grant.inherited && <p>This access comes from a folder. Remove it there.</p>}
-            <details>
-              <summary>{group?.members.length ?? "Unknown"} members</summary>
-              <GroupMembers members={group?.members ?? []} />
-            </details>
-            <Button
-              variant="ghost"
-              disabled={disabled || saving || grant.inherited || connection.disabled}
-              onClick={() =>
-                void save((signal, onGone) => remove(signal, groupId, onGone), groupId)
-              }
-            >
-              Remove group access
-            </Button>
-          </div>
-        );
-      })}
+      <ul className={styles.people}>
+        {grants.map((grant, index) => {
+          if (grant.agent.type !== "group") return null;
+          const groupId = grant.agent.id;
+          const group = groups.find((group) => group.id === groupId);
+          const name = group?.name ?? `Group from ${new URL(groupId).host}`;
+          return (
+            <li key={groupId} className={styles.person} aria-label={name}>
+              <Avatar>
+                <AvatarFallback>{name.slice(0, 1).toUpperCase()}</AvatarFallback>
+              </Avatar>
+              <div className={styles.identity}>
+                <strong id={`${rowId}-${index}`}>{name}</strong>
+                {/* Someone else's group has no name here, so its address tells which it is. */}
+                {(accountIds || !group) && <span className={styles.account}>{groupId}</span>}
+                {group && (
+                  <details className={styles.account}>
+                    <summary>{memberCount(group)}</summary>
+                    <GroupMembers members={group.members} />
+                  </details>
+                )}
+                {grant.inherited && (
+                  <span className={styles.account}>
+                    This access comes from a folder. Remove it there.
+                  </span>
+                )}
+              </div>
+              {/* A role is only ever raised by adding again, so it is shown, not offered. */}
+              <span>{t(`sharing.${grant.role}`)}</span>
+              <Button
+                variant="outline"
+                size="sm"
+                aria-describedby={`${rowId}-${index}`}
+                disabled={disabled || saving || grant.inherited || connection.disabled}
+                onClick={() =>
+                  void save((signal, onGone) => remove(signal, groupId, onGone), {
+                    removing: groupId,
+                  })
+                }
+              >
+                Remove group access
+              </Button>
+            </li>
+          );
+        })}
+      </ul>
       <a href="/settings/groups">Manage groups &amp; family</a>
     </section>
   );

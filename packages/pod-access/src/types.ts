@@ -15,6 +15,7 @@ export type ReportKind =
   | "deny-unsupported"
   | "owner-mapped"
   | "source-owner-kept"
+  | "source-owner-dropped"
   | "inheritance-narrowed"
   | "resource-unreadable"
   | "acl-unreadable"
@@ -22,6 +23,9 @@ export type ReportKind =
   | "target-exists"
   | "protected-target"
   | "metadata-skipped"
+  | "name-conflict"
+  | "access-grants-dropped"
+  | "inherited-access-dropped"
   | "too-complex";
 /** Existing migrator decision identifiers; the caller validates resolutions. */
 export type OptionId =
@@ -53,6 +57,8 @@ export interface ReportItem {
    * they could see the names of what is copied into it, or change its contents.
    */
   widerFolder?: true;
+  /** Every old address an item covers, when one item speaks for several resources. */
+  affected?: readonly string[];
   title: string;
   explanation: string;
   sourceRuleTurtle?: string;
@@ -98,7 +104,11 @@ export interface AccessDocument {
   url: string;
   turtle: string;
   etag: string | null;
-  inactiveGrants?: { node: string; reason: string }[];
+  /**
+   * Source grants that were left out. `accessGrant` marks those that only an access grant (a
+   * credential the pod's own server checks) could have opened.
+   */
+  inactiveGrants?: { node: string; reason: string; accessGrant?: true }[];
 }
 
 /** Access modes. Delete is LWS-only; Control concerns Solid access documents. */
