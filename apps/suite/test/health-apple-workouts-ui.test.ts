@@ -1,0 +1,334 @@
+// AUTHORED-BY Claude Opus 5.6
+import { readFile } from "node:fs/promises";
+import { zipSync } from "fflate";
+import { expect, it, vi } from "vitest";
+import type { WorkoutSummary } from "../src/apps/health/lib/model";
+import { act, click, h, mount } from "./drive-ui-dom";
+import { control, eventually, healthUi, says } from "./health-ui-harness";
+
+vi.mock("@jeswr/suite-ui", async (original) => ({
+  ...(await original<typeof import("@jeswr/suite-ui")>()),
+  toast: { error: vi.fn(), success: vi.fn() },
+}));
+const { undoAppleWorkouts } = await import("../src/apps/health/lib/data/apple-workouts");
+const { kindOf, labelImportedWorkout } = await import("../src/apps/health/lib/data/own-workouts");
+const EVER = { start: new Date("2024-01-01Z"), end: new Date("2027-01-01Z") };
+const { ImportProgressBar, useFileProgress } = await import(
+  "../src/apps/health/components/import-progress"
+);
+const { ImportOutcome } = await import("../src/apps/health/components/import-outcome");
+const { ImportView } = await import("../src/apps/health/components/import-view");
+
+const fixture = readFile(
+  new URL("../e2e/health/fixtures/export-workouts.xml", import.meta.url),
+  "utf8",
+);
+const choose = async (file: File) => {
+  const input = document.querySelector("#hlt-apple-file") as HTMLInputElement;
+  Object.defineProperty(input, "files", { value: [file], configurable: true });
+  await act(async () => input.dispatchEvent(new Event("change", { bubbles: true })));
+};
+const exported = async (xml?: string) =>
+  new File([xml ?? (await fixture)], "export.xml", { type: "text/xml" });
+const BOTH = "Import 1 measurement and 3 workouts";
+const box = (name: string) => {
+  const label = [...document.querySelectorAll("label")].find((one) => one.textContent === name);
+  return label?.querySelector("input") as HTMLInputElement;
+};
+/** As a keyboard does: the button has the focus when it is pressed. */
+const press = async (name: string) => {
+  await act(async () => control(name).focus());
+  await click(control(name));
+};
+const ready = (name: string) => eventually(() => control(name));
+
+it("shows the workouts of an export, saves them or not, and undoes them", async () => {
+  const { store, show } = await healthUi("https://apple-ui.test/");
+  const { host, unmount } = await show(h(ImportView));
+  await choose(await exported());
+  await ready(BOTH);
+  const [readings, workouts] = [...host.querySelectorAll(".hlt-import-total")];
+  expect(readings?.textContent).toBe("1 measurement");
+  expect(workouts?.textContent).toBe("3 workouts");
+  expect(workouts?.nextElementSibling?.textContent).toMatch(/15.*29/);
+  expect(host.textContent).toContain("Routes aren't imported.");
+  await click(box("Import the workouts"));
+  await click(control("Import 1 measurement"));
+  await says(host, "Import complete");
+  // The workouts that were left out still stood under that heading.
+  expect(host.querySelector(".hlt-import-preview")?.textContent).not.toContain("workout");
+  expect(host.textContent).not.toContain("workouts saved");
+  expect(await store.loadWorkouts()).toEqual([]);
+
+  await choose(await exported());
+  await ready(BOTH);
+  await click(control(BOTH));
+  await says(host, "3 workouts saved.");
+  expect(await store.loadWorkouts()).toHaveLength(3);
+  await press("Undo the workouts");
+  await says(host, "Removed 3 workouts.");
+  // It used to say so right above that they are gone, and the focus was lost with the button.
+  expect(host.textContent).not.toContain("3 workouts saved.");
+  expect(document.activeElement?.textContent).toBe("Removed 3 workouts.");
+  expect(await store.loadWorkouts()).toEqual([]);
+  expect(() => control("Undo the workouts")).toThrow();
+  await unmount();
+});
+
+it("reads the ZIP, and imports workouts that come without readings", async () => {
+  const { store, show } = await healthUi("https://apple-zip.test/");
+  const { host, unmount } = await show(h(ImportView));
+  const xml = (await fixture).replace(/<Record[^>]*>/, "<Workout/>");
+  const bytes = zipSync({ "apple_health_export/export.xml": new TextEncoder().encode(xml) });
+  await choose(new File([bytes as Uint8Array<ArrayBuffer>], "export.zip"));
+  await ready("Import 3 workouts");
+  expect(host.textContent).toContain("1 workout left out because its time can't be read.");
+  await click(control("Import 3 workouts"));
+  await says(host, "3 workouts saved.");
+  expect(await store.loadWorkouts()).toHaveLength(3);
+  await choose(new File(["zip"], "export.zip"));
+  await says(host, "Couldn't read this ZIP file. Export it from the Health app again.");
+  await choose(new File(["?"], "export.pdf"));
+  await says(host, "Choose your Apple Health export, usually named export.zip or export.xml.");
+  await unmount();
+});
+
+it("offers to undo what an import saved before it stopped, and to try that again", async () => {
+  let refuse = "";
+  const { store, show } = await healthUi(
+    "https://apple-stops.test/",
+    (pod) => async (input, init) =>
+      init?.method === "PUT" && refuse && String(input).endsWith(refuse)
+        ? new Response(null, { status: 503 })
+        : pod(input, init),
+  );
+  const { host, unmount } = await show(h(ImportView));
+  const older = (await fixture).replaceAll("2026-10-15", "2024-10-15");
+  await choose(await exported(older));
+  await ready(BOTH);
+  // The years are saved in the order of the file: 2026 first.
+  refuse = "apple-2024.ttl";
+  await click(control(BOTH));
+  await says(host, "Import stopped. 2 workouts saved.");
+  refuse = "apple-2026.ttl";
+  await click(control("Undo the workouts"));
+  await says(host, "Undo didn't finish.");
+  refuse = "";
+  await click(control("Undo the workouts"));
+  await says(host, "Removed the workouts from this import.");
+  expect(host.textContent).not.toContain("2 workouts saved.");
+  expect(await store.loadWorkouts()).toEqual([]);
+  await unmount();
+});
+
+it("saves only what is ticked, and the workouts without reading the file again", async () => {
+  const { store, show } = await healthUi("https://apple-ticks.test/");
+  const { host, unmount } = await show(h(ImportView));
+  await choose(await exported());
+  await ready(BOTH);
+  const reading = vi.spyOn(Blob.prototype, "stream");
+  await click(box("Import the measurements"));
+  await click(box("Import the workouts"));
+  expect((control("Import") as HTMLButtonElement).disabled).toBe(true);
+  expect(host.textContent).toContain("Choose measurements, workouts or both to import.");
+  await click(box("Import the workouts"));
+  await click(control("Import 3 workouts"));
+  await says(host, "3 workouts saved.");
+  expect(host.textContent).not.toMatch(/\d read · \d/);
+  expect(host.querySelector(".hlt-import-preview")?.textContent).not.toMatch(/measurement|Weight/);
+  expect(reading).not.toHaveBeenCalled();
+  reading.mockRestore();
+  expect(await store.loadWorkouts()).toHaveLength(3);
+  expect(await store.metric("weight", EVER)).toEqual([]);
+  await unmount();
+});
+
+// Each pick is a new File, so what the first try had saved could no longer be undone.
+it("undoes both tries with a file that was picked again, and counts each workout once", async () => {
+  let fail = false;
+  const { store, show } = await healthUi(
+    "https://apple-twice.test/",
+    (pod) => async (input, init) => {
+      const response = await pod(input, init);
+      // The year is saved, and the answer lost.
+      if (fail && init?.method === "PUT" && String(input).endsWith("apple-2024.ttl"))
+        throw new TypeError("Connection lost");
+      return response;
+    },
+  );
+  const { host, unmount } = await show(h(ImportView));
+  const older = (await fixture).replaceAll("2026-10-15", "2024-10-15");
+  const pick = () => new File([older], "export.xml", { lastModified: 5 });
+  await choose(pick());
+  await ready(BOTH);
+  fail = true;
+  await click(control(BOTH));
+  await says(host, "Import stopped.");
+  fail = false;
+  // It turns out not to have been, so the second try saves it.
+  const climb = (await store.loadWorkouts()).find(({ start }) => start?.getUTCFullYear() === 2024);
+  await undoAppleWorkouts(store, [climb as WorkoutSummary]);
+  await choose(pick());
+  await ready(BOTH);
+  await click(control(BOTH));
+  await says(host, "1 workout saved.");
+  // Both tries list this one, and it used to be counted as two that were left alone.
+  const again = (await store.loadWorkouts()).find(
+    ({ iri }) => iri === climb?.iri,
+  ) as WorkoutSummary;
+  await labelImportedWorkout(store, again, { ...kindOf(again), note: "Steep" });
+  await click(control("Undo the workouts"));
+  await says(
+    host,
+    "Removed the workouts from this import. 1 that you changed or deleted since was left as it is.",
+  );
+  expect(await store.loadWorkouts()).toHaveLength(1);
+  await unmount();
+});
+
+it("stops a preview and an import when asked, and says what was saved", async () => {
+  let held: { url: string; go: () => void } | undefined;
+  let hold = "";
+  const { store, show } = await healthUi(
+    "https://apple-cancel.test/",
+    (pod) => async (input, init) => {
+      const url = String(input);
+      if (init?.method === "PUT" && hold && url.endsWith(hold))
+        await new Promise<void>((go) => {
+          held = { url, go };
+        });
+      return pod(input, init);
+    },
+  );
+  const { host, unmount } = await show(h(ImportView));
+  // A preview that waits for its file.
+  const slow = await exported();
+  let more = () => {};
+  const waiting = new Promise<void>((resolve) => {
+    more = resolve;
+  });
+  const stream = vi.spyOn(Blob.prototype, "stream").mockImplementationOnce(
+    () =>
+      new ReadableStream({
+        async start(controller) {
+          controller.enqueue(new TextEncoder().encode("<HealthData>"));
+          await waiting;
+          controller.enqueue(new TextEncoder().encode(" "));
+        },
+      }),
+  );
+  await choose(slow);
+  await ready("Cancel");
+  expect(host.querySelector("progress")?.getAttribute("aria-label")).toBe(
+    "Reading your Apple Health export",
+  );
+  await click(control("Cancel"));
+  more();
+  await says(host, "Preview cancelled. Nothing was saved.");
+  stream.mockRestore();
+  expect(document.activeElement?.textContent).toBe("Preview cancelled. Nothing was saved.");
+
+  await click(control("Retry preview"));
+  await ready(BOTH);
+  hold = "apple-2026.ttl";
+  await press(BOTH);
+  await eventually(() => expect(held).toBeDefined());
+  expect(host.querySelector("progress")?.getAttribute("aria-label")).toBe(
+    "Importing from Apple Health",
+  );
+  expect(host.textContent).toContain("0 of 1 measurements done");
+  await click(control("Cancel"));
+  hold = "";
+  held?.go();
+  // What was on its way is waited for, so that the count is true.
+  await says(host, "Import cancelled. 3 workouts were saved and are kept.");
+  expect(await store.loadWorkouts()).toHaveLength(3);
+  expect(await store.metric("weight", EVER)).toEqual([]);
+
+  // The rest can follow straight away, and Undo still knows the workouts.
+  await click(control(BOTH));
+  await says(host, "3 workouts were already in Health.");
+  expect(await store.metric("weight", EVER)).toHaveLength(1);
+  expect(document.activeElement?.textContent).toContain("1 read · 1 saved");
+  await click(control("Undo the workouts"));
+  await says(host, "Removed 3 workouts.");
+  await unmount();
+});
+
+// The focus went back to the top of the page, away from Cancel and from what came of it.
+it("moves the focus to Cancel when an import starts, and to the error when it stops", async () => {
+  let go = () => {};
+  let started = false;
+  const { show } = await healthUi("https://apple-focus.test/", (pod) => async (input, init) => {
+    if (init?.method !== "PUT" || !String(input).endsWith("apple-2026.ttl"))
+      return pod(input, init);
+    started = true;
+    await new Promise<void>((resolve) => {
+      go = resolve;
+    });
+    return new Response(null, { status: 503 });
+  });
+  const { host, unmount } = await show(h(ImportView));
+  await choose(await exported());
+  await ready(BOTH);
+  await press(BOTH);
+  await eventually(() => expect(started).toBe(true));
+  expect(document.activeElement).toBe(control("Cancel"));
+  go();
+  await says(host, "Import stopped.");
+  expect(document.activeElement?.getAttribute("role")).toBe("alert");
+  await unmount();
+});
+
+it("names the kinds that a month had no room for", async () => {
+  const { host, unmount } = await mount(
+    h(ImportOutcome, {
+      known: 0,
+      leftOut: 0,
+      tooMany: { heartRate: 2500, steps: 12, systolic: 1, diastolic: 1 },
+    }),
+  );
+  expect(host.textContent).toBe(
+    "12 step, 2,500 heart rate and 2 blood pressure readings not saved. A month in Health holds up to 10,000 readings: up to 4,000 step counts, and each day up to 80 heart rates, 64 blood glucose and 12 blood oxygen readings. Steps are saved from the start of a month, so its last days may have none.",
+  );
+  await unmount();
+  const one = await mount(h(ImportOutcome, { known: 0, leftOut: 0, tooMany: { sleep: 1 } }));
+  expect(one.host.textContent).toContain("1 sleep reading not saved.");
+  await one.unmount();
+});
+
+it("draws progress now and then, and announces it far less often", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+  let bar: ReturnType<typeof useFileProgress> | undefined;
+  let draws = 0;
+  const Long = () => {
+    bar = useFileProgress();
+    draws++;
+    return h(ImportProgressBar, {
+      label: "Importing",
+      progress: bar.shown,
+      cancelling: false,
+      onCancel: () => {},
+    });
+  };
+  const { host, unmount } = await mount(h(Long));
+  const said = () => host.querySelector("[role=status]")?.textContent;
+  await act(async () => bar?.start({ bytes: 0, size: 2e9, total: 4000 }));
+  draws = 0;
+  for (let step = 1; step <= 500; step++)
+    await act(async () => {
+      vi.setSystemTime(Date.now() + 10);
+      bar?.update({ bytes: step * 2e6 });
+    });
+  expect(draws).toBeLessThan(30);
+  expect(host.textContent).toContain("0 of 4,000 measurements done");
+  expect(said()).toBe("");
+  await act(async () => bar?.update({ done: 1000 }));
+  // What was saved is shown at once.
+  expect(host.textContent).toContain("1,000 of 4,000 measurements done · 1,000 of 2,000 MB read");
+  expect(host.querySelector("progress")?.value).toBeCloseTo(0.375);
+  await act(async () => vi.advanceTimersByTime(10_000));
+  expect(said()).toBe("1,000 of 4,000 measurements done · 1,000 of 2,000 MB read");
+  await unmount();
+  vi.useRealTimers();
+});
