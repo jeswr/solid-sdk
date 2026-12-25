@@ -30,7 +30,7 @@ test("a picture of someone's code fills in a new contact", async ({ page }) => {
     vcard("FN:Wren Scanwell", "EMAIL:wren@example.org", "TEL;TYPE=CELL:+442079460991"),
   );
   await expect(page).toHaveURL(/\/contacts\/new$/);
-  await expect(box(page, "Name")).toHaveValue("Wren Scanwell");
+  await expect(box(page, "Full name")).toHaveValue("Wren Scanwell");
   await expect(box(page, "Email 1")).toHaveValue("wren@example.org");
   // Back goes to where the scan was opened from, not to the camera.
   await page.goBack();
@@ -49,5 +49,5 @@ test("a code that isn't a person says what it holds, and another can be tried", 
   await accessible(page);
   await choose(page, "MECARD:N:Scanwell,Robin;EMAIL:robin@example.org;;");
   await expect(page).toHaveURL(/\/contacts\/new$/);
-  await expect(box(page, "Name")).toHaveValue("Robin Scanwell");
+  await expect(box(page, "Full name")).toHaveValue("Robin Scanwell");
 });
