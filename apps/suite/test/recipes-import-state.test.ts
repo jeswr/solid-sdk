@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import {
+  RecipeBoxFullError,
   type RecipeData,
   RecipePrivacyError,
   type RecipeRecord,
@@ -129,11 +130,14 @@ describe("adding a collection", () => {
     ]);
     expect(store.addPicture).not.toHaveBeenCalled();
   });
-  it("deletes the photo of a recipe that the pod refused", async () => {
+  it.each<[string, Error]>([
+    ["Your pod refused it.", failure("forbidden", 403)],
+    [`${new RecipeBoxFullError().message}.`, new RecipeBoxFullError()],
+  ])("deletes the photo of a recipe that wasn't saved: %s", async (reason, error) => {
     const { add, store } = setup();
-    store.create.mockRejectedValueOnce(failure("forbidden", 403));
+    store.create.mockRejectedValueOnce(error);
     const recipe = item("A", { picture });
-    expect(await add([recipe])).toEqual([{ status: "failed", reason: "Your pod refused it." }]);
+    expect(await add([recipe])).toEqual([{ status: "failed", reason }]);
     expect(store.removePicture).toHaveBeenCalledExactlyOnceWith(`${BOX}pictures/0.webp`);
     await add([recipe]);
     expect(store.addPicture).toHaveBeenCalledTimes(2);
@@ -150,6 +154,7 @@ describe("adding a collection", () => {
   });
   it.each<[string, unknown]>([
     [PRIVACY_REASON, new RecipePrivacyError()],
+    [`${new RecipeBoxFullError().message}.`, new RecipeBoxFullError()],
     ["Your pod is full.", failure("insufficient-storage", 507)],
     ["Your pod refused it.", failure("unauthenticated", 401)],
   ])("stops when nothing after it can work either: %s", async (reason, error) => {

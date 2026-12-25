@@ -51,6 +51,7 @@ function reasonOf(error: unknown): string {
 /** Nothing that comes after can succeed either. */
 const hopeless = (error: unknown) =>
   error instanceof RecipePrivacyError ||
+  error instanceof RecipeBoxFullError ||
   (error instanceof StorageError &&
     ["insufficient-storage", "unauthenticated"].includes(error.code));
 

@@ -9,6 +9,7 @@ import {
   type MealPlanOperation,
   meals,
   type PlanRecord,
+  RecipeBoxFullError,
   type RecipeData,
   type RecipeListing,
   RecipePrivacyError,
@@ -116,7 +117,7 @@ export interface NoteSave {
  * was refused. The store's own version check, before anything is sent, has no status.
  */
 function refused(error: unknown): boolean {
-  if (error instanceof RecipePrivacyError) return true;
+  if (error instanceof RecipePrivacyError || error instanceof RecipeBoxFullError) return true;
   if (!(error instanceof StorageError) || !["PUT", "POST"].includes(error.method)) return false;
   const { code, status } = error;
   if (status === null) return code === "precondition-failed";

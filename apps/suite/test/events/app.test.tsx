@@ -292,6 +292,21 @@ it("fills in a new event from the address, once, and saves nothing by itself", a
   expect((mocks.form as Form).template?.name).toBe("Dinner");
   expect((mocks.form as Form).kept).toBeUndefined();
 });
+it("opens the next link when nothing was written in the one before", async () => {
+  type Form = Parameters<typeof EventForm>[0];
+  for (const name of ["Supper", "Dinner"]) {
+    mocks.query = new URLSearchParams({ new: "1", name });
+    await mount(show([]));
+    expect((mocks.form as Form).template?.name).toBe(name);
+  }
+  expect(mocks.said).not.toHaveBeenCalled();
+  await act(async () =>
+    (mocks.form as Form).onEdit?.({ template: { name: "Dinner for six" }, invitees: [] }),
+  );
+  mocks.query = new URLSearchParams({ new: "1", name: "Breakfast" });
+  await mount(show([]));
+  expect((mocks.form as Form).template?.name).toBe("Dinner for six");
+});
 it("shows what was being written instead of losing it to a link for another event", async () => {
   type Form = Parameters<typeof EventForm>[0];
   await form();

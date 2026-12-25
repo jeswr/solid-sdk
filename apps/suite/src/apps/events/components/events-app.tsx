@@ -132,12 +132,13 @@ function EventsWorkspace() {
     wanted.current = undefined;
     router.replace(eventsHref({ view: "upcoming" }));
     const kept = unfinished();
-    if (kept) {
+    // One that another link filled in, and nobody wrote in, can be had again from that link.
+    if (kept && !kept.untouched) {
       setCreating({ ...kept, kept: true });
       toast("You were still writing this event. Save or discard it, then start the new one again.");
     } else {
       const id = crypto.randomUUID();
-      keepForm(session.webId, { id, template, invitees: [] });
+      keepForm(session.webId, { id, template, invitees: [], untouched: true });
       setCreating({ template, id });
     }
   }, [loading, router, session]);
