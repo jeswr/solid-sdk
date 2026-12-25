@@ -28,6 +28,7 @@ import {
   addressed,
   type KeptChanges,
   keptChanges,
+  type Operation,
   offlineStore,
   over,
   queued,
@@ -36,7 +37,15 @@ import {
 } from "../lib/data/offline-changes";
 import { tripChangesKey } from "../lib/data/offline-key";
 import { openTrips } from "../lib/data/open";
-import { forgetTrips, keepTrips, recallTrips, savedTripsKey, unreachable } from "../lib/data/saved";
+import {
+  forgetTrips,
+  keepTrips,
+  recallTrips,
+  type SeenReaders,
+  savedTripsKey,
+  seenReaders,
+  unreachable,
+} from "../lib/data/saved";
 import { namedTickets, spareTickets, ticketCopies, ticketUploads } from "../lib/data/tickets";
 import { tripAccess } from "../lib/sharing";
 import { tellReplayed } from "./replay-notices";
@@ -49,6 +58,8 @@ type Ready = {
   store: TripsStore;
   /** Only the owner can attach or open tickets. */
   tickets?: TripTickets;
+  /** The changes the owner can copy from a trip or booking that has since gone. */
+  missing?: { edits: Operation[]; discard: () => void } | undefined;
   session: PodSession;
   /** When the trips shown were read, if they are the copy on this device. */
   savedAt?: number | undefined;
@@ -71,6 +82,8 @@ export function TripsProvider({
 }) {
   const [ready, setReady] = useState<Opened>();
   const [failed, setFailed] = useState(false);
+  const [unsent, setUnsent] = useState(false);
+  const [missing, setMissing] = useState<Operation[]>([]);
   const [attempt, setAttempt] = useState(0);
   const retry = useRef(() => setAttempt((n) => n + 1)).current;
   const preferences = useOptionalPreferences();
@@ -113,9 +126,9 @@ export function TripsProvider({
   }, [report]);
   /** Shows trips from this device and takes changes to them. */
   const showKept = useCallback(
-    (records: Records, savedAt: number) => {
+    (records: Records, savedAt: number, readers?: SeenReaders) => {
       const store = offlineStore(session.storageUrl, records, (before, after) => {
-        const kept = keeps.current && changes.add(before, after);
+        const kept = keeps.current && changes.add(before, after, Date.now(), readers);
         report();
         return kept;
       });
@@ -137,7 +150,11 @@ export function TripsProvider({
         if (saving) return;
         stop();
         state.dispose();
-        showKept(over(changes.read(), { trips, reservations }), Date.now());
+        showKept(
+          over(changes.read(), { trips, reservations }),
+          Date.now(),
+          seenReaders({ trips, reservations }, now.store),
+        );
       };
       const stop = state.subscribe(move);
       move();
@@ -160,7 +177,13 @@ export function TripsProvider({
       // While something is on its way, the pod doesn't hold what is on screen.
       if (saving || (last?.trips === trips && last.reservations === reservations)) return;
       last = { trips, reservations };
-      keepTrips(device, key, { ...rest, trips, reservations }, Date.now());
+      keepTrips(
+        device,
+        key,
+        { ...rest, trips, reservations },
+        Date.now(),
+        seenReaders({ trips, reservations }, ready.store),
+      );
     };
     save();
     return state.subscribe(save);
@@ -168,8 +191,10 @@ export function TripsProvider({
   // A failed request can be the only indication of an outage. Browsers need not send an
   // offline event for it. Try again here when connectivity returns or this tab is revisited.
   useEffect(() => {
-    if (ready?.savedAt === undefined || connection !== "online") return;
-    const back = () => retry();
+    if (!ready || (ready.savedAt === undefined && !unsent) || connection !== "online") return;
+    const back = () => {
+      if (!ready.state.getSnapshot().saving) retry();
+    };
     const timer = window.setTimeout(back, Math.min(120_000, 30_000 * (attempt + 1)));
     window.addEventListener("online", back);
     window.addEventListener("focus", back);
@@ -178,14 +203,17 @@ export function TripsProvider({
       window.removeEventListener("online", back);
       window.removeEventListener("focus", back);
     };
-  }, [ready, connection, retry, attempt]);
+  }, [ready, connection, retry, attempt, unsent]);
+  // A background retry must keep any form open with the words the person is typing.
+  useEffect(() => () => ready?.state.dispose(), [ready]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: attempt explicitly retries opening this session.
   useEffect(() => {
     let active = true;
     let state: TripsState | undefined;
     const stop = new AbortController();
     // A copy on screen stays there until the pod has answered.
-    setReady((now) => (now?.savedAt !== undefined && now.session === session ? now : undefined));
+    setReady((now) => (now?.session === session ? now : undefined));
+    setUnsent(false);
     setFailed(false);
     const open = async () => {
       if (!active) return;
@@ -213,11 +241,12 @@ export function TripsProvider({
               keepUnsent: (confirmed, now) => {
                 if (!keeps.current) return false;
                 const after = addressed(now, session.storageUrl);
-                if (!changes.add(confirmed, after)) return false;
+                const readers = seenReaders(confirmed, store);
+                if (!changes.add(confirmed, after, Date.now(), readers)) return false;
                 report();
                 stop.abort();
                 state?.dispose();
-                showKept(over(changes.read(), confirmed), Date.now());
+                showKept(over(changes.read(), confirmed), Date.now(), readers);
                 return true;
               },
             },
@@ -227,8 +256,15 @@ export function TripsProvider({
             const live = state;
             const stopReporting = live.subscribe(report);
             try {
-              const result = await replay(changes, live, stop.signal);
-              if (active) tellReplayed(result, changes, live, stop.signal, report, retry);
+              const result = await replay(changes, live, stop.signal, {
+                readers: (id) => store.readers(id),
+                retainMissing: true,
+              });
+              if (active) {
+                setUnsent(result.failed.length > 0);
+                setMissing(result.gone);
+                tellReplayed(result, changes, live, stop.signal, report, retry);
+              }
             } finally {
               stopReporting();
               // An abort stops new requests. The current save may still reach the pod.
@@ -246,7 +282,7 @@ export function TripsProvider({
           }
           // One that is shown already has the changes made since.
           if (shown.current?.savedAt !== undefined && shown.current.session === session) return;
-          showKept(over(changes.read(), saved.snapshot), saved.at);
+          showKept(over(changes.read(), saved.snapshot), saved.at, saved.readers);
         },
       );
     };
@@ -258,7 +294,7 @@ export function TripsProvider({
     return () => {
       active = false;
       stop.abort();
-      state?.dispose();
+      if (state !== shown.current?.state) state?.dispose();
     };
   }, [session, attempt, copyable, key, retry, changes, showKept, report, uploads]);
   const following = useMemo(() => {
@@ -329,8 +365,23 @@ export function TripsProvider({
     };
   }, [ready, session, editable]);
   const value = useMemo(
-    () => ready && following && { ...ready, tickets: following.tickets },
-    [ready, following],
+    () =>
+      ready &&
+      following && {
+        ...ready,
+        tickets: following.tickets,
+        missing: missing.length
+          ? {
+              edits: missing,
+              discard: () => {
+                for (const op of missing) changes.settle(op);
+                setMissing([]);
+                report();
+              },
+            }
+          : undefined,
+      },
+    [ready, following, missing, changes, report],
   );
   return value?.session === session ? (
     <Context value={value}>{children}</Context>

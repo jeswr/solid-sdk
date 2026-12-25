@@ -83,7 +83,7 @@ const context = {
   getSnapshot: () => connection,
 };
 function Shown() {
-  const { trips, savedAt, retry, state } = useTrips();
+  const { trips, savedAt, retry, state, missing } = useTrips();
   const { disabled } = useReadOnly();
   const away = usePodAway();
   const waiting = useWaiting();
@@ -91,6 +91,11 @@ function Shown() {
     <>
       <p>{`${trips.map(({ name }) => name)} ${savedAt === undefined ? "live" : "saved"} ${disabled ? "read" : "edit"}`}</p>
       <output>{`${away.disabled ? "away" : "there"} ${waiting ? "waiting" : "saved"}`}</output>
+      {missing && (
+        <button type="button" onClick={missing.discard}>
+          Discard missing
+        </button>
+      )}
       <button type="button" onClick={() => state.removeTrip(trip.id)}>
         Delete
       </button>
@@ -626,4 +631,143 @@ it("keeps a ticket with an offline booking through a reopen and retries a refuse
   );
   expect(upload).toHaveBeenCalledTimes(2);
   expect(localStorage.getItem(changes)).toBeNull();
+});
+
+it.each([
+  "action",
+  "cancel",
+])("asks before sending offline changes to newly shared records (%s)", async (choice) => {
+  const before = opened();
+  const after = opened();
+  const viewer = { people: ["https://guest.example/#me"], editors: [], link: false };
+  before.store.readers = () => ({ people: [], editors: [], link: false });
+  after.store.readers = () => viewer;
+  vi.mocked(openTrips).mockResolvedValueOnce(before).mockResolvedValue(after);
+  await show();
+  await setConnection("offline");
+  await press("Rename");
+  await press("Rebook");
+  await setConnection("online");
+  expect(after.store.saveTrip).not.toHaveBeenCalled();
+  expect(after.store.updateReservation).not.toHaveBeenCalled();
+  const offers = toasts.error.mock.calls.filter(([message]) => message.includes("can now open"));
+  expect(offers).toHaveLength(2);
+  expect(localStorage.getItem(changes)).toContain("Faro");
+  for (const [, offer] of offers) await act(async () => offer[choice].onClick());
+  expect(localStorage.getItem(changes)).toBeNull();
+  expect(after.store.saveTrip).toHaveBeenCalledTimes(choice === "action" ? 1 : 0);
+  expect(after.store.updateReservation).toHaveBeenCalledTimes(choice === "action" ? 1 : 0);
+});
+
+it("resumes after a cold reopen with the same or fewer readers and restores no access", async () => {
+  const online = opened();
+  const viewer = { people: ["https://guest.example/#me"], editors: [], link: false };
+  online.store.readers = () => viewer;
+  vi.mocked(openTrips).mockResolvedValueOnce(online).mockRejectedValueOnce(gone);
+  await show();
+  await act(() => root.unmount());
+  root = createRoot(host);
+  connection = "offline";
+  await show();
+  await press("Rename");
+  await press("Rebook");
+  const back = opened();
+  back.store.readers = (id) => (id === trip.id ? viewer : { people: [], editors: [], link: false });
+  vi.mocked(openTrips).mockResolvedValue(back);
+  await setConnection("online");
+  expect(back.store.saveTrip).toHaveBeenCalledOnce();
+  expect(back.store.updateReservation).toHaveBeenCalledOnce();
+  expect(localStorage.getItem(changes)).toBeNull();
+  expect(toasts.error).not.toHaveBeenCalled();
+});
+
+it("keeps text for copying when the booking was deleted before the device reconnected", async () => {
+  saved();
+  connection = "offline";
+  vi.mocked(openTrips).mockRejectedValueOnce(gone);
+  await show();
+  await press("Rebook");
+  const back = opened();
+  back.snapshot.reservations = [];
+  vi.mocked(openTrips).mockResolvedValue(back);
+  await setConnection("online");
+  expect(back.store.updateReservation).not.toHaveBeenCalled();
+  expect(localStorage.getItem(changes)).toContain("Tea");
+  await press("Again");
+  expect(localStorage.getItem(changes)).toContain("Tea");
+  await press("Discard missing");
+  expect(localStorage.getItem(changes)).toBeNull();
+  expect(appQueueItems()).toEqual([]);
+});
+
+it("retries a refused save when the tab regains focus, keeping an open form mounted", async () => {
+  const first = opened();
+  const retry = Promise.withResolvers<Opened>();
+  vi.mocked(first.store.saveTrip).mockRejectedValueOnce(new Error("Temporary refusal"));
+  vi.mocked(openTrips)
+    .mockResolvedValueOnce(first)
+    .mockResolvedValueOnce(first)
+    .mockReturnValue(retry.promise);
+  await show();
+  await setConnection("offline");
+  await press("Rename");
+  await setConnection("online");
+  expect(first.store.saveTrip).toHaveBeenCalledOnce();
+  const original = host.querySelector("p");
+  await act(async () => window.dispatchEvent(new Event("focus")));
+  expect(openTrips).toHaveBeenCalledTimes(3);
+  expect(host.querySelector("p")).toBe(original);
+  await act(async () => retry.resolve(first));
+  expect(host.querySelector("p")).toBe(original);
+  expect(first.store.saveTrip).toHaveBeenCalledTimes(2);
+  expect(text()).toBe("Faro live edit");
+});
+
+it("waits for a decision again if the chosen change cannot be saved", async () => {
+  saved();
+  connection = "offline";
+  vi.mocked(openTrips).mockRejectedValueOnce(gone);
+  await show();
+  await press("Rename");
+  const live = opened("Braga");
+  vi.mocked(live.store.saveTrip).mockRejectedValueOnce(new Error("Refused"));
+  vi.mocked(openTrips).mockResolvedValue(live);
+  await setConnection("online");
+  const [, notice] = toasts.error.mock.lastCall ?? [];
+  await act(async () => notice.action.onClick());
+  expect(openTrips).toHaveBeenCalledTimes(3);
+  expect(localStorage.getItem(changes)).toContain("Faro");
+  const [, again] = toasts.error.mock.lastCall ?? [];
+  expect(again.action.label).toBe("Use mine");
+  await act(async () => again.action.onClick());
+  expect(text()).toBe("Faro live edit");
+});
+
+it("waits to open the pod until the browser grants the lock, and ignores an abandoned attempt", async () => {
+  let grant!: () => Promise<void>;
+  const held = Promise.withResolvers<void>();
+  const request = vi.fn((_key: string, op: () => Promise<void>) => {
+    grant = op;
+    return held.promise;
+  });
+  const mock = vi
+    .spyOn(navigator, "locks", "get")
+    .mockReturnValue({ request } as unknown as LockManager);
+  try {
+    saved();
+    connection = "offline";
+    vi.mocked(openTrips).mockRejectedValueOnce(gone);
+    await show();
+    await press("Rename");
+    await setConnection("online");
+    expect(request).toHaveBeenCalledOnce();
+    await act(() => root.unmount());
+    root = createRoot(host);
+    await grant();
+    held.resolve();
+    expect(openTrips).toHaveBeenCalledTimes(1);
+    expect(localStorage.getItem(changes)).toContain("Faro");
+  } finally {
+    mock.mockRestore();
+  }
 });

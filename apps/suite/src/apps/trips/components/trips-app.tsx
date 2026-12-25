@@ -45,6 +45,7 @@ import { TripList } from "./trip-list";
 import { TripPage } from "./trip-page";
 import { useNow } from "./use-now";
 import { ViewLinks } from "./view-links";
+import { MissingEdits } from "./waiting-edits";
 import "./trips.css";
 
 const empty = {
@@ -56,8 +57,19 @@ const empty = {
   archive: { title: "Nothing archived", body: "Trips you archive are kept here, out of the way." },
 };
 function Workspace() {
-  const { trips, reservations, store, state, saving, error, notice, session, savedAt, retry } =
-    useTrips();
+  const {
+    trips,
+    reservations,
+    store,
+    state,
+    saving,
+    error,
+    notice,
+    session,
+    savedAt,
+    retry,
+    missing,
+  } = useTrips();
   const router = useRouter();
   const params = useSearchParams();
   const waiting = useWaiting();
@@ -222,6 +234,7 @@ function Workspace() {
             </p>
           )
         )}
+        {missing && <MissingEdits {...missing} />}
         <ReadNotice notice={notice} />
         <StorageNotice store={store} />
         {scan && <ScanResults scan={scan} again={runScan} close={() => setScan(undefined)} />}

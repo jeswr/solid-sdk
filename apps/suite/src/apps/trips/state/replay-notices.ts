@@ -11,7 +11,7 @@ import {
 
 /** Tells what became of changes made with no connection, where they can't just be saved. */
 export function tellReplayed(
-  { both, gone, failed }: Replayed,
+  { both, gone, failed, wider = [] }: Replayed,
   changes: KeptChanges,
   state: Target,
   signal: AbortSignal,
@@ -34,14 +34,16 @@ export function tellReplayed(
     );
     signal.addEventListener("abort", () => toast.dismiss(id), { once: true });
   }
-  for (const op of both) {
+  for (const op of [...both, ...wider]) {
     const what = aboutOf(op, state.getSnapshot());
     const settle = () => {
       changes.settle(op);
       report();
     };
     const id = toast.error(
-      `While you were offline, ${what} changed somewhere else too. That version is shown now.`,
+      wider.includes(op)
+        ? `More people can now open the file for ${what}. Check who can see it before sending your change. The version in your pod is shown.`
+        : `While you were offline, ${what} changed somewhere else too. That version is shown now.`,
       {
         // The change stays on this device until the person has chosen.
         duration: Number.POSITIVE_INFINITY,

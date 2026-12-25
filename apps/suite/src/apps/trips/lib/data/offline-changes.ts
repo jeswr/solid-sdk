@@ -6,6 +6,8 @@
  * twice changes nothing, and one that the pod holds already is recognised as saved.
  */
 import {
+  includes,
+  NOBODY,
   type Reservation,
   type ReservationInput,
   sameDetails,
@@ -14,7 +16,7 @@ import {
   type TripsStore,
 } from "@jeswr/solid-trips";
 import { addItems, readNotes, readWords, removeItem, tickItem, writeText } from "../packing";
-import { savedStore } from "./saved";
+import { type SeenReaders, savedStore } from "./saved";
 
 export type Records = Pick<TripSnapshot, "trips" | "reservations">;
 export interface OfflineChanges {
@@ -24,6 +26,7 @@ export interface OfflineChanges {
   at: number;
   /** After losing access, or a competing edit, wait for a decision before sending again. */
   paused?: "access" | "conflict" | "missing";
+  readers?: SeenReaders | undefined;
 }
 /** The dates go together: one of each version could end a trip before it begins. */
 type Field = "name" | "destination" | "dates" | "cover" | "archived" | "notes";
@@ -281,12 +284,12 @@ type Device = () => Pick<Storage, "getItem" | "setItem" | "removeItem">;
 export function keptChanges(device: Device, key: string) {
   const read = (): OfflineChanges | undefined => {
     try {
-      const { base, now, at, paused } = JSON.parse(device().getItem(key) ?? "null") ?? {};
+      const { base, now, at, paused, readers } = JSON.parse(device().getItem(key) ?? "null") ?? {};
       const whole = [base, now].every(
         (records) => Array.isArray(records?.trips) && Array.isArray(records.reservations),
       );
       return whole && typeof at === "number"
-        ? { base, now, at, ...(paused && { paused }) }
+        ? { base, now, at, ...(paused && { paused }), ...(readers && { readers }) }
         : undefined;
     } catch {
       return undefined;
@@ -310,9 +313,9 @@ export function keptChanges(device: Device, key: string) {
       if (kept) write({ ...kept, paused: reason });
     },
     /** Adds what changed from `before` to `after`, to whatever another tab kept meanwhile. */
-    add(before: Records, after: Records, at = Date.now()): boolean {
+    add(before: Records, after: Records, at = Date.now(), readers?: SeenReaders): boolean {
       const kept = read();
-      if (!kept) return write({ base: before, now: after, at });
+      if (!kept) return write({ base: before, now: after, at, readers });
       // Records this one has not held before are taken as they were read.
       const lacking = (records: Records): Records => ({
         trips: [
@@ -330,6 +333,7 @@ export function keptChanges(device: Device, key: string) {
       });
       return write({
         ...kept,
+        ...(readers && { readers: { ...readers, ...kept.readers } }),
         base: lacking(kept.base),
         now: differences(before, after).reduce(apply, lacking(kept.now)),
         at,
@@ -549,7 +553,9 @@ export const queued = (changes: OfflineChanges | undefined) =>
 export interface Replayed {
   /** Changed in the pod as well: the pod's version stands until the person has chosen. */
   both: Operation[];
-  /** About a trip or booking that was deleted somewhere else. They are let go. */
+  /** More people can now see the change than the owner saw when making it. */
+  wider?: Operation[];
+  /** About a trip or booking that was deleted somewhere else. */
   gone: Operation[];
   /** Changes that the pod didn't take. They are kept, for the next time Trips opens. */
   failed: Operation[];
@@ -559,6 +565,7 @@ export async function replay(
   kept: KeptChanges,
   state: Target,
   signal: AbortSignal,
+  options?: { readers: TripsStore["readers"]; retainMissing: boolean },
 ): Promise<Replayed> {
   const result: Replayed = { both: [], gone: [], failed: [] };
   const passed = new Set<string>();
@@ -595,16 +602,36 @@ export async function replay(
     const moved = (list: Operation[]) =>
       op.kind === "take off" &&
       list.some((other) => other.kind === "put" && other.item.id === op.item.id);
-    if (moved(result.failed)) {
+    if (moved(result.failed) || moved(result.wider ?? []) || moved(result.both)) {
       pass(result.failed, op);
       continue;
     }
     const stands = moved(result.gone) ? "done" : standing(op, base, latest);
-    if (stands === "both") pass(result.both, op);
+    const wider = (id: string) => {
+      const audience = options?.readers(id);
+      if (!audience) return false;
+      const before = changes.readers?.[id];
+      return !includes(
+        before &&
+          Array.isArray(before.people) &&
+          Array.isArray(before.editors) &&
+          typeof before.link === "boolean"
+          ? before
+          : NOBODY,
+        audience,
+      );
+    };
+    if (
+      (stands === "ready" || stands === "both") &&
+      (wider(op.id) || (op.kind === "take off" && wider(op.item.id)))
+    ) {
+      result.wider ??= [];
+      pass(result.wider, op);
+    } else if (stands === "both") pass(result.both, op);
     else if (stands !== "ready") {
       if (stands === "gone") result.gone.push(op);
       passed.add(keyOf(op));
-      kept.settle(op);
+      if (stands !== "gone" || !options?.retainMissing) kept.settle(op);
     } else {
       const batch = [
         op,

@@ -2,7 +2,13 @@
 "use client";
 import { Button, Textarea } from "@jeswr/suite-ui";
 import { useDiscardQuestion } from "@/components/discard-question";
-import { changeText, differences, type OfflineChanges } from "../lib/data/offline-changes";
+import {
+  changeText,
+  differences,
+  type OfflineChanges,
+  type Operation,
+} from "../lib/data/offline-changes";
+import { TicketButton } from "./tickets";
 
 /** Offline changes can be copied even when the trip itself is no longer shared. */
 export function WaitingEdits({
@@ -56,6 +62,34 @@ export function WaitingEdits({
             {conflict ? "Keep theirs" : "Discard my changes"}
           </Button>
         )}
+      </div>
+      {question.question}
+    </div>
+  );
+}
+
+export function MissingEdits({ edits, discard }: { edits: Operation[]; discard: () => void }) {
+  const question = useDiscardQuestion(true, "Discard these offline changes?", discard);
+  return (
+    <div className="tr-notice">
+      <p role="status">
+        A trip or booking was deleted while you were offline. Copy the changes you want to keep.
+      </p>
+      <Textarea
+        aria-label="Changes to deleted trips or bookings"
+        readOnly
+        rows={4}
+        value={edits.map(changeText).join("\n\n")}
+      />
+      <div className="tr-actions">
+        {edits
+          .flatMap((op) => (op.kind === "put" ? [op.item] : op.kind === "booking" ? [op.to] : []))
+          .map((item) => (
+            <TicketButton key={item.id} item={item} />
+          ))}
+        <Button size="sm" variant="outline" onClick={question.close}>
+          Discard these changes
+        </Button>
       </div>
       {question.question}
     </div>
