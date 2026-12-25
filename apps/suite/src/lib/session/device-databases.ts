@@ -4,6 +4,7 @@
  * workbooks, the queue of changes made offline and photos still to upload. A copy whose edits all reached the pod is
  * deleted; one with edits that did not, or that cannot be read to tell, is kept and counted.
  */
+import { NOTES_COPIES_PREFIX } from "@/apps/notes/lib/offline/keys";
 import type { DeviceAccount } from "./device-storage";
 
 type Owner = Pick<DeviceAccount, "webId" | "storageUrl">;
@@ -40,6 +41,7 @@ const webIdFirst = (rest: string): Named | undefined => {
 
 /** Every per-account database, except those a kept record explains (`KEPT_DATABASES`). */
 export const DEVICE_DATABASES: readonly DatabaseEntry[] = [
+  { prefix: NOTES_COPIES_PREFIX, holds: "document", as: "copy", read: webIdFirst },
   { prefix: "suite-sheets-offline:", holds: "spreadsheet", as: "copy", read: webIdFirst },
   { prefix: "suite.sheets.offline:", holds: "spreadsheet", as: "copy", read: webIdFirst },
   { prefix: "suite.sheets.workbook:", holds: "spreadsheet", as: "edits", read: webIdFirst },
@@ -90,6 +92,8 @@ export const SHARED_DATABASES: Readonly<Record<string, string>> = {
     "addresses of files whose access or deletion Drive still has to finish, with the access rules",
   "solid-suite-agent-keys": "keys that cannot be read out, which sign requests to an agent",
   "solid-suite-demo": "the demo pod's files",
+  "suite-tasks-documents":
+    "the task documents each account has read; sign-out deletes the account's own from it",
   "suite.notes.reminders": "which note reminders were shown, so they show once",
   tasks: "Tasks' saved lists, which sign-out clears for the account, and reminders already shown",
 };

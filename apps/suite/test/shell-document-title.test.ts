@@ -85,3 +85,16 @@ it("lets a page's own title win over the shell's on the same path only", () => {
   expect(document.title).toBe("My Drive · Drive · Solid Suite");
   expect(pageDocumentTitle()).toBeUndefined();
 });
+
+it("leaves no second title behind when it was set while Next had none", async () => {
+  // It kept a document's name in the page after the person had signed out.
+  window.history.replaceState(null, "", "/docs/d/1");
+  for (const old of document.head.querySelectorAll("title")) old.remove();
+  setDocumentTitle("Budget · Docs · Solid Suite");
+  const next = document.createElement("title");
+  next.textContent = "Docs · Solid Suite";
+  document.head.prepend(next);
+  await observed();
+  expect([...document.head.querySelectorAll("title")]).toEqual([next]);
+  expect(document.title).toBe("Budget · Docs · Solid Suite");
+});

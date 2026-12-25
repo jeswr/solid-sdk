@@ -326,7 +326,7 @@ export function solidIndex(
     }
     // Such a session gets its own `allow` only where an anonymous request is refused. Without one
     // here, the root passes its public access on and a private document would be public too, unless
-    // the server never reports one and the caller's check finds the folder to be the owner's alone.
+    // the server never reports one and `ownerOnlyInside` finds the folder to be the owner's alone.
     if (secret && anonymous) {
       const { allow } = await storage.head(parent, { signal });
       if (

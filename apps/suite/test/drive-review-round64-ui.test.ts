@@ -81,18 +81,22 @@ it.each([
     await click(checkbox);
   const toolbar = view.host.querySelector('[aria-label="Trash actions"]');
   expect(getComputedStyle(toolbar as Element).flexWrap).toBe("wrap");
-  const restore = [...(toolbar?.querySelectorAll("button") ?? [])].find(
-    (node) => node.textContent === "Restore",
-  );
-  const remove = [...(toolbar?.querySelectorAll("button") ?? [])].find(
-    (node) => node.textContent === "Delete for ever",
-  );
+  const command = (label: string) =>
+    [...view.host.querySelectorAll('[aria-label="Trash actions"] button')].find(
+      (node) => node.textContent === label,
+    );
+  const restore = command("Restore");
+  const remove = command("Delete for ever");
   if (!restore || !remove) throw new Error("Missing bulk commands");
   for (const button of [restore, remove]) expect(getComputedStyle(button).display).not.toBe("none");
   await click(restore);
   expect(mocks.restore).toHaveBeenCalledWith(entries);
-  await click(remove);
+  // The entries leave while they are restored. Nothing was, so they are back, still selected.
+  await click(command("Delete for ever") as Element);
   expect(mocks.openDialog).toHaveBeenCalledWith(
-    expect.objectContaining({ kind: "delete-forever", entries }),
+    expect.objectContaining({
+      kind: "delete-forever",
+      entries: entries.map((entry) => expect.objectContaining(entry)),
+    }),
   );
 });

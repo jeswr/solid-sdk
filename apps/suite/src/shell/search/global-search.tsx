@@ -78,6 +78,8 @@ function SearchBox({
   const [outcome, setOutcome] = useState<SearchOutcome | null>(null);
   const root = useRef<HTMLElement>(null);
   const input = useRef<HTMLInputElement>(null);
+  /** Where the person was before `/` or a click brought them here, for Escape to return to. */
+  const cameFrom = useRef<HTMLElement | null>(null);
   const id = useId();
   const term = query.trim();
   const app = scopeEnabled ? scope?.app : undefined;
@@ -158,6 +160,7 @@ function SearchBox({
       event.preventDefault();
       close();
       input.current?.blur();
+      if (cameFrom.current?.isConnected) cameFrom.current.focus();
     } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       setExpanded(true);
@@ -239,7 +242,13 @@ function SearchBox({
             setExpanded(true);
             setActive(-1);
           }}
-          onFocus={() => setExpanded(true)}
+          onFocus={({ relatedTarget }) => {
+            // Within the search itself (its scope chip, a result), or back from another tab of the
+            // browser, the way back stays the same.
+            if (!root.current?.contains(relatedTarget) && (relatedTarget || !expanded))
+              cameFrom.current = relatedTarget as HTMLElement | null;
+            setExpanded(true);
+          }}
           onKeyDown={keydown}
         />
       </div>
@@ -368,6 +377,8 @@ export function GlobalSearch(props: GlobalSearchProps) {
   const [sheetOpen, setSheetOpen] = useState(false);
   const [scopeEnabled, setScopeEnabled] = useState(true);
   const trigger = useRef<HTMLButtonElement>(null);
+  /** Where the person was: the search key opens the sheet from anywhere on the page. */
+  const cameFrom = useRef<Element | null>(null);
   useEffect(() => {
     const media = matchMedia("(max-width: 767px)");
     const update = () => {
@@ -396,7 +407,13 @@ export function GlobalSearch(props: GlobalSearchProps) {
     />
   );
   return mobile ? (
-    <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
+    <Sheet
+      open={sheetOpen}
+      onOpenChange={(open) => {
+        if (open) cameFrom.current = document.activeElement;
+        setSheetOpen(open);
+      }}
+    >
       <SheetTrigger asChild>
         <IconButton ref={trigger} data-global-search label={t("search.label")} variant="ghost">
           <Search aria-hidden="true" />
@@ -415,7 +432,9 @@ export function GlobalSearch(props: GlobalSearchProps) {
         }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
-          trigger.current?.focus();
+          const place = cameFrom.current;
+          const back = place instanceof HTMLElement && place.isConnected && place !== document.body;
+          (back ? place : trigger.current)?.focus();
         }}
       >
         <SheetTitle className="sr-only">{t("search.placeholder")}</SheetTitle>

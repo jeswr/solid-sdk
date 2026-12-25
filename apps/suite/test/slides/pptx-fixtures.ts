@@ -48,6 +48,11 @@ export const pic = (blip: string, { place = "", alt = "", nv = "", fill = "" } =
   `<p:pic><p:nvPicPr><p:cNvPr id="5" name="Picture" descr="${alt}"/><p:cNvPicPr/><p:nvPr>${nv}</p:nvPr></p:nvPicPr><p:blipFill><a:blip ${blip}/>${fill}</p:blipFill><p:spPr>${place}</p:spPr></p:pic>`;
 export const frame = (uri: string) =>
   `<p:graphicFrame><p:nvGraphicFramePr/><p:xfrm/><a:graphic><a:graphicData uri="${uri}"/></a:graphic></p:graphicFrame>`;
+/** A table: each row is its cells' own XML, from `cell`. */
+export const cell = (paragraphs: string, attrs = "") =>
+  `<a:tc ${attrs}><a:txBody><a:bodyPr/><a:lstStyle/>${paragraphs}</a:txBody><a:tcPr/></a:tc>`;
+export const table = (rows: string[], place = "") =>
+  `<p:graphicFrame><p:nvGraphicFramePr/>${place.replaceAll("a:xfrm", "p:xfrm")}<a:graphic><a:graphicData uri="${A}/table"><a:tbl><a:tblGrid/>${rows.map((row) => `<a:tr>${row}</a:tr>`).join("")}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>`;
 export const tree = (shapes: string) => `<p:spTree><p:nvGrpSpPr/><p:grpSpPr/>${shapes}</p:spTree>`;
 export const slideXml = (shapes: string, { attrs = "", bg = "", after = "" } = {}) =>
   `<p:sld ${NS} ${attrs}><p:cSld>${bg}${tree(shapes)}</p:cSld>${after}</p:sld>`;
@@ -160,7 +165,10 @@ export const powerPointFile = () =>
                 para(""),
             ) +
             shape('type="sldNum" idx="12"', para(run("2"))) +
-            frame("http://schemas.openxmlformats.org/drawingml/2006/table") +
+            table([
+              cell(para(run("Pier"))) + cell(para(run("Length"))),
+              cell(para(run("North"))) + cell(para(run("90 m"))),
+            ]) +
             `<mc:AlternateContent><mc:Choice Requires="cx1">${frame("http://schemas.microsoft.com/office/drawing/2014/chartex")}</mc:Choice><mc:Fallback>${shape(undefined, para(run("This chart isn't available")))}</mc:Fallback></mc:AlternateContent>`,
           {
             attrs: 'show="0"',

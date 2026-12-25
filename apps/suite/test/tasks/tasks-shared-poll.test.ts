@@ -108,6 +108,31 @@ describe("Tasks shared-project polling", () => {
     expect(cache.getSnapshot().tasks[project.url]?.status).toBe("ready");
   });
 
+  // Losing the connection just after a change replaced the list on screen with an error.
+  it("keeps a list on screen when the connection drops during a refresh, and reads it again after", async () => {
+    const { pod, store, cache, foreign } = await setup(1);
+    const [project] = foreign;
+    if (!project) throw new Error("Expected project");
+    await cache.loadTasks(project);
+    await store.createTask(project, { title: "Theirs", state: "open" });
+    const list = () => cache.getSnapshot().tasks[project.url];
+    const before = list();
+    pod.intercept = () => {
+      throw new TypeError("Failed to fetch");
+    };
+    await cache.loadTasks(project, true);
+    expect(list()).toEqual(before);
+    pod.intercept = undefined;
+    cache.readFailedAgain();
+    await vi.waitFor(() =>
+      expect(list()?.items.map((item) => item.task.title)).toContain("Theirs"),
+    );
+    // Read, so the next reconnection has nothing to do.
+    const requests = pod.requests.length;
+    cache.readFailedAgain();
+    expect(pod.requests).toHaveLength(requests);
+  });
+
   it("keeps backing off while one project fails, even in batches without it (review F6)", async () => {
     const { pod, cache } = await setup(6);
     const order = cache.sharedProjectUrls();
@@ -155,5 +180,40 @@ describe("Tasks shared-project polling", () => {
     expect(discovery).toHaveBeenCalledTimes(2);
     await cache.invalidate(project.url);
     expect(discovery).toHaveBeenCalledTimes(3);
+  });
+
+  it("shows somebody else's edit in the open project, and draws nothing when there is none", async () => {
+    const { pod, store, other, cache, foreign, inbox } = await setup(1);
+    const [project] = foreign;
+    if (!project) throw new Error("Expected project");
+    const task = await cache.createTask(project, { title: "Buy paint" });
+    if (!task) throw new Error("Expected task");
+    const drawn = vi.fn();
+    cache.subscribe(drawn);
+    expect(await cache.pollOpen(project.url)).toBe(true);
+    expect(drawn).not.toHaveBeenCalled();
+    await other.updateTask(await other.readTask(task.url), (item) => {
+      item.state = "closed";
+    });
+    expect(await cache.pollOpen(project.url)).toBe(true);
+    const shown = () => cache.getSnapshot().views.find((view) => view.url === task.url);
+    expect(shown()?.state).toBe("closed");
+    // Tracker changes, such as a new name, arrive too.
+    await other.updateProject(await other.readProject(project.url), (tracker) => {
+      tracker.title = "Painting";
+    });
+    await cache.pollOpen(project.url);
+    expect(cache.getSnapshot().projects.some(({ tracker }) => tracker.title === "Painting")).toBe(
+      true,
+    );
+    // A failed read is reported and changes nothing on screen.
+    pod.intercept = () => new Response(null, { status: 503 });
+    expect(await cache.pollOpen(project.url)).toBe(false);
+    expect(shown()).toBeDefined();
+    pod.intercept = undefined;
+    // A project nobody else is in is not read again.
+    const reads = vi.spyOn(store, "readProject");
+    expect(await cache.pollOpen(inbox.url)).toBe(true);
+    expect(reads).not.toHaveBeenCalled();
   });
 });

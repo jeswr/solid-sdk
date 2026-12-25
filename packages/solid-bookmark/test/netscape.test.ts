@@ -178,3 +178,39 @@ describe("Netscape bookmark interchange (without a DOM)", () => {
     ).toEqual({ bookmarks: [], skipped: 0, error: "file-too-large" });
   });
 });
+
+it("keeps the folders a person made as tags, and not the ones every browser has", () => {
+  const { bookmarks } = parseNetscapeBookmarks(`<H1>Bookmarks</H1><DL><p>
+    <DT><H3 PERSONAL_TOOLBAR_FOLDER="true">Barra dei preferiti</H3><DL><p>
+      <DT><A HREF="https://example.org/a">A</A>
+      <DT><H3>Recipes</H3><DL><DT><A HREF="https://example.org/b">B</A></DL>
+    </DL>
+    <DT><H3>Other bookmarks</H3><DL><DT><A HREF="https://example.org/c">C</A></DL>
+    <DT><H3 UNFILED_BOOKMARKS_FOLDER="true">Altri</H3><DL><DT><A HREF="https://example.org/d">D</A></DL>
+  </DL>`);
+  expect(bookmarks.map(({ tags }) => tags)).toEqual([[], ["Recipes"], [], []]);
+});
+it("reads Pocket's page: when each link was saved, its tags, and what was read already", () => {
+  const { bookmarks } = parseNetscapeBookmarks(`<!DOCTYPE html><title>Pocket Export</title>
+    <h1>Unread</h1><ul>
+      <li><a href="https://example.org/a" time_added="1700000000" tags="garden,spring">A</a></li>
+    </ul><h1>Read Archive</h1><ul>
+      <li><a href="https://example.org/b" time_added="1600000000" tags="">B</a></li>
+    </ul>`);
+  expect(bookmarks).toEqual([
+    {
+      url: "https://example.org/a",
+      title: "A",
+      tags: ["garden", "spring"],
+      created: new Date(1700000000000),
+      archived: false,
+    },
+    {
+      url: "https://example.org/b",
+      title: "B",
+      tags: [],
+      created: new Date(1600000000000),
+      archived: true,
+    },
+  ]);
+});

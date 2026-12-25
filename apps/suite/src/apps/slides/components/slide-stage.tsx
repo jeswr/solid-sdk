@@ -3,11 +3,28 @@
 import type { Deck, Slide } from "@jeswr/solid-slides";
 import type { Editor } from "@tiptap/react";
 import { ImagePlus } from "lucide-react";
-import { type DragEvent, useCallback, useRef, useState } from "react";
-import { BODY_SIZE, type Box, isOpening, regions, shownMedia } from "../lib/design";
-import { offersPictures, pictureFiles } from "../lib/picture-files";
 import {
-  FitText,
+  type DragEvent,
+  type PointerEvent,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
+import {
+  BODY_SIZE,
+  type Box,
+  isOpening,
+  SLIDE_WIDTH,
+  shownMedia,
+  slideHeight,
+  slideRegions,
+} from "../lib/design";
+import type { Point } from "../lib/objects";
+import { offersPictures, pictureFiles } from "../lib/picture-files";
+import { ObjectFrames, ObjectLayer, useObjectDrag } from "./object-layer";
+import {
   MediaBox,
   openSlideLink,
   SlideCanvas,
@@ -17,11 +34,16 @@ import {
 } from "./slide-canvas";
 import { SlideTextField, SlideTitleField } from "./slide-fields";
 import { DRAWING_ALT, SlidePicture } from "./slide-picture";
+import { FitText } from "./slide-text";
+import { useCoarsePointer } from "./use-coarse-pointer";
+import type { ObjectEditing } from "./use-objects";
 
-export type SlideField = "body" | "secondBody";
+/** `object` is the text box or shape someone is writing in. */
+export type SlideField = "body" | "secondBody" | "object";
 export type UpdateSlide = (patch: Partial<Slide>, typing?: keyof Slide) => void;
 /** Below this the text is hard to read from the back of a room. */
 const SMALL_TEXT = 0.62;
+const isCoarse = () => typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)").matches;
 
 /** The slide being edited: what is typed appears where, and at the size, it will be shown. */
 export function SlideStage({
@@ -29,10 +51,12 @@ export function SlideStage({
   deck,
   textBeside,
   update,
+  editing,
   onEditor,
   onLink,
   onAddPicture,
   onPictures,
+  onDescribe,
   onSmallText,
   busy,
 }: {
@@ -41,21 +65,28 @@ export function SlideStage({
   /** On a picture slide, whether the text box was asked for before anything is in it. */
   textBeside: boolean;
   update: UpdateSlide;
+  editing: ObjectEditing;
   onEditor: (field: SlideField, editor: Editor | null, focused: boolean) => void;
   onLink: () => void;
   onAddPicture: () => void;
-  onPictures: (files: File[]) => void;
+  /** `at` is where on the slide they were dropped. */
+  onPictures: (files: File[], at?: Point) => void;
+  onDescribe: () => void;
   onSmallText: (small: boolean) => void;
   busy: boolean;
 }) {
   const { layout, title = "", body = "", secondBody = "" } = slide;
   const stage = useRef<HTMLDivElement>(null);
+  const help = useId();
+  const [coarse] = useState(isCoarse);
   const [dragging, setDragging] = useState(false);
+  const height = slideHeight(deck.aspectRatio);
+  const drag = useObjectDrag(editing, stage, height);
   const media = shownMedia(slide);
   const wantsPicture = layout === "image" && !slide.image;
-  const boxes = regions(layout, deck.aspectRatio, {
+  const boxes = slideRegions(slide, deck.aspectRatio, {
     text: !!body.trim() || textBeside,
-    media: media.length + (wantsPicture ? 1 : 0),
+    placeholder: wantsPicture,
   });
   const small = useRef<Record<string, boolean>>({});
   const shown = useRef<string[]>([]);
@@ -71,13 +102,55 @@ export function SlideStage({
     },
     [onSmallText],
   );
-  const drag = (event: DragEvent) => {
+  const onObjectEditor = useCallback(
+    (editor: Editor | null, focused: boolean) => onEditor("object", editor, focused),
+    [onEditor],
+  );
+  const { choose, chosen } = editing;
+  const some = chosen.length > 0;
+  // A press on the page around the slide lets go of what was chosen.
+  useEffect(() => {
+    if (!some) return;
+    const away = (event: globalThis.PointerEvent) => {
+      if (event.target instanceof Element && event.target.matches(".sld-stage, .sld-work"))
+        choose([]);
+    };
+    document.addEventListener("pointerdown", away);
+    return () => document.removeEventListener("pointerdown", away);
+  }, [some, choose]);
+  const offer = (event: DragEvent) => {
     if (!offersPictures(event.dataTransfer)) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = "copy";
     setDragging(true);
   };
-  const text = (field: SlideField, box: Box, value: string, label: string) => (
+  const touch = useCoarsePointer() ? "Tap" : "Click";
+  const onPointerDownCapture = (event: PointerEvent) => {
+    const target = event.target as Element;
+    // Menus open outside the slide, though React passes their events through here.
+    if (!stage.current?.contains(target)) return;
+    if (target.closest(".sld-object-hit, .sld-object, .sld-frames")) return;
+    const region = target.closest(".sld-region");
+    const words = target.closest(".sld-markdown > *, textarea");
+    // The text's box covers more of the slide than its words do: what lies behind it is there to
+    // be pressed as well.
+    if (region && event.button === 0 && !(words && words.textContent !== "")) {
+      const under = document
+        .elementsFromPoint(event.clientX, event.clientY)
+        .find((element) => element.matches(".sld-object-hit"));
+      const id = under?.getAttribute("data-object");
+      if (id) {
+        event.preventDefault();
+        event.stopPropagation();
+        choose([id]);
+        editing.focus(id);
+        drag.start(event, "move", [id]);
+        return;
+      }
+    }
+    if (some) choose([]);
+  };
+  const text = (field: "body" | "secondBody", box: Box, value: string, label: string) => (
     <FitText
       box={box}
       size={isOpening(layout) ? BODY_SIZE.opening : BODY_SIZE.content}
@@ -88,26 +161,47 @@ export function SlideStage({
       <SlideTextField
         value={value}
         label={label}
-        placeholder={
-          layout === "title"
-            ? "Click to add a subtitle"
-            : field === "secondBody"
-              ? "Click to add a second column"
-              : "Click to add text"
-        }
+        placeholder={`${touch} to add ${
+          layout === "title" ? "a subtitle" : field === "secondBody" ? "a second column" : "text"
+        }`}
         onChange={(markdown) => update({ [field]: markdown }, field)}
         onEditor={(editor, focused) => onEditor(field, editor, focused)}
         onLink={onLink}
       />
     </FitText>
   );
+  const layer = (behind: boolean) => (
+    <ObjectLayer
+      behind={behind}
+      editing={editing}
+      drag={drag}
+      help={help}
+      coarse={coarse}
+      onDescribe={onDescribe}
+      onEditor={onObjectEditor}
+      onLink={onLink}
+    />
+  );
   return (
-    // biome-ignore lint/a11y/noStaticElementInteractions: dropping and pasting add to the slide; the toolbar's Picture menu does the same from the keyboard.
+    // biome-ignore lint/a11y/noStaticElementInteractions: dropping and pasting add to the slide; the toolbar does the same from the keyboard.
     <div
       ref={stage}
       className="sld-editing"
-      onDragOver={drag}
-      onDragEnter={drag}
+      tabIndex={-1}
+      onPointerDownCapture={onPointerDownCapture}
+      onFocusCapture={(event) => {
+        // Moving on to the title or the slide's text by keyboard.
+        if (some && event.target.closest(".sld-region") && !event.target.closest(".sld-object"))
+          choose([]);
+      }}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || !editing.writing) return;
+        event.preventDefault();
+        event.stopPropagation();
+        editing.stopWriting();
+      }}
+      onDragOver={offer}
+      onDragEnter={offer}
       onDragLeave={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false);
       }}
@@ -116,7 +210,9 @@ export function SlideStage({
         const files = pictureFiles(event.dataTransfer);
         if (!files.length) return;
         event.preventDefault();
-        onPictures(files);
+        const { x, y, width } = event.currentTarget.getBoundingClientRect();
+        const scale = SLIDE_WIDTH / width;
+        onPictures(files, { x: (event.clientX - x) * scale, y: (event.clientY - y) * scale });
       }}
       onPasteCapture={(event) => {
         // Text copied from an office app also carries a picture of itself: the text wins.
@@ -128,7 +224,12 @@ export function SlideStage({
         onPictures(files);
       }}
     >
+      <p id={help} hidden>
+        Arrow keys move it. Alt and arrow keys change its size. Enter edits its text. Delete removes
+        it.
+      </p>
       <SlidePaper deck={deck} layout={layout}>
+        {layer(true)}
         {boxes.title && (
           <FitText
             box={boxes.title}
@@ -142,7 +243,7 @@ export function SlideStage({
               onChange={(value) => update({ title: value }, "title")}
               onEnter={() =>
                 stage.current
-                  ?.querySelector<HTMLElement>(".sld-text-edit [contenteditable='true']")
+                  ?.querySelector<HTMLElement>(".sld-body .sld-text-edit [contenteditable='true']")
                   ?.focus()
               }
             />
@@ -161,20 +262,22 @@ export function SlideStage({
             </button>
           </MediaBox>
         )}
-        {media.map(({ url, kind }, index) => (
-          <MediaBox key={kind} box={boxes.media[index + (wantsPicture ? 1 : 0)] as Box}>
-            <SlidePicture
-              url={url}
-              kind={kind}
-              mode="stage"
-              alt={kind === "drawing" ? DRAWING_ALT : (slide.imageAlt ?? "")}
-            />
-          </MediaBox>
-        ))}
-        {layout === "blank" && !media.length && (
-          <p className="sld-blank-note">A blank slide. Drop a picture here, or choose a layout.</p>
+        {/* The slide's own picture is among the objects, as it can be moved. */}
+        {media.map(({ url, kind }, index) =>
+          kind === "image" ? null : (
+            <MediaBox key={kind} box={boxes.media[index + (wantsPicture ? 1 : 0)] as Box}>
+              <SlidePicture url={url} kind={kind} mode="stage" alt={DRAWING_ALT} />
+            </MediaBox>
+          ),
         )}
+        {layout === "blank" && !media.length && !editing.drawn.length && (
+          <p className="sld-blank-note">
+            A blank slide. Drop a picture here, add a text box, or choose a layout.
+          </p>
+        )}
+        {layer(false)}
       </SlidePaper>
+      <ObjectFrames editing={editing} drag={drag} height={height} />
       {dragging && (
         <p className="sld-drop" aria-hidden="true">
           Drop to add the picture

@@ -408,6 +408,27 @@
   font-size: var(--text-xs);
   color: var(--foreground-muted);
 }
+/* The line that a search found inside a file: one line in the list, more room on a card. */
+.drv-match {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-xs);
+  color: var(--foreground-muted);
+}
+.drv-match mark {
+  background: none;
+  color: var(--foreground);
+  font-weight: 600;
+}
+.drv-card .drv-match {
+  display: -webkit-box;
+  padding-inline: var(--space-3);
+  white-space: normal;
+  text-align: start;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
 .drv-col-modified,
 .drv-col-size,
 .drv-col-owner,
@@ -790,6 +811,15 @@ tr:focus .drv-star {
   color: var(--muted-foreground);
   white-space: normal;
 }
+/* A long name wraps before it reaches the button that closes the dialog. */
+.drv-dialog-head {
+  padding-inline: var(--space-6, 24px);
+}
+@media (min-width: 640px) {
+  .drv-dialog-head {
+    padding-inline: 0 var(--space-6, 24px);
+  }
+}
 .drv-dialog-sm {
   max-width: 420px;
 }
@@ -861,6 +891,33 @@ tr:focus .drv-star {
 }
 .drv-tree-twisty[data-open] {
   transform: rotate(90deg);
+}
+.drv-found .drv-found-name {
+  flex: none;
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.drv-found .drv-found-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-xs);
+  font-weight: 400;
+  color: var(--foreground-muted);
+}
+.drv-found .drv-tree-row {
+  padding-inline: var(--space-2);
+}
+.drv-found-note {
+  margin: 0;
+  padding: var(--space-2);
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+}
+.drv-found-note:empty {
+  display: none;
 }
 .drv-tree-new {
   display: grid;
@@ -1525,6 +1582,14 @@ tr:focus .drv-star {
   }
 }
 @media (max-width: 767px) {
+  /* One line of a phone ends before the words that were found. */
+  .drv-match {
+    display: -webkit-box;
+    padding-bottom: var(--space-2);
+    white-space: normal;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
   /* The buttons are stacked from the last to the first there. */
   .drv-tree-add {
     order: 1;

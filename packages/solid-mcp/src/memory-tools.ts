@@ -23,7 +23,6 @@ import {
   memoryContext,
   values,
 } from "./memory-context.js";
-import { purposeDenied } from "./personal-policy.js";
 import { withPodReadLimits } from "./pod-operation.js";
 import type { PodPort } from "./pod-port.js";
 import { AUDITED_READ_HINTS, defineTool, type PodTool, toolText } from "./tool.js";
@@ -254,7 +253,7 @@ export function createMemoryTools(
         aliases: [],
         title: "Recall personal memory",
         description:
-          "Recall purpose-permitted facts. Defaults to definitely true and Current; include opts into might, mentioned or past. Uncategorized notes fail closed. Requires configured clientInfo and an existing policy.",
+          "Recall purpose-permitted facts. Defaults to definitely true and Current; include opts into might, mentioned or past. withheld: true means the owner's policy keeps some memories from you, related to the request or not: say so rather than that nothing is saved. Requires configured clientInfo and an existing policy.",
         readOnly: true,
         annotations: AUDITED_READ_HINTS,
         inputSchema: z.object({
@@ -271,19 +270,18 @@ export function createMemoryTools(
             const { store, client } = memoryContext(pod, true, clientSnapshot);
             const permits = purposeFilter(await existingPolicy(store), purpose, client.clientId);
             const value = await store.list();
-            const candidates = classifyNanopublications(value).filter(
+            const remembered = classifyNanopublications(value).filter(
               (np) =>
-                ((np.belief === "definitely" && np.validity === "Current") ||
-                  include?.some((belief) => belief === np.belief)) &&
-                (!requested || np.categories.some((category) => requested.includes(category))),
+                (np.belief === "definitely" && np.validity === "Current") ||
+                include?.some((belief) => belief === np.belief),
             );
-            // Denied contents must never determine matches or denial diagnostics.
-            const denied = candidates.filter((np) => !permits(np));
-            if (denied.length) {
-              return purposeDenied(
-                denied.flatMap((np) => (np.categories.length ? np.categories : [""])),
-              );
-            }
+            // Decided before categories, query and subject are looked at, so that no choice of
+            // those can tell a client anything about a memory it may not read.
+            const permitted = remembered.filter(permits);
+            const withheld = permitted.length < remembered.length;
+            const candidates = permitted.filter(
+              (np) => !requested || np.categories.some((category) => requested.includes(category)),
+            );
             await auditSpecialRead(
               pod,
               readOnly,
@@ -320,7 +318,7 @@ export function createMemoryTools(
                 },
               })),
             );
-            return toolText(JSON.stringify({ facts }));
+            return toolText(JSON.stringify({ facts, ...(withheld ? { withheld } : {}) }));
           });
         },
       },

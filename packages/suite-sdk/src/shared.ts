@@ -13,6 +13,7 @@ import {
   type InboxNotification,
   type InboxReaderOptions,
   notificationKind,
+  shareDetails,
 } from "@jeswr/pod-access/notify";
 
 import { isOwnPodIri, podScopedFetch } from "./pod-scoped-fetch.js";
@@ -148,6 +149,16 @@ export function isShareNotification(
   );
 }
 
+/** An owner's answer to an access request the reader sent (pod-access `decide`). */
+export function isAccessAnswer(
+  notification: InboxNotification,
+): notification is InboxNotification & { type: "Accept" | "Reject"; object: string } {
+  return (
+    (notification.type === "Accept" || notification.type === "Reject") &&
+    notification.object !== undefined
+  );
+}
+
 /** Same bound as the Requests listing (`listRequests`' MAX_MEMBERS). */
 export const SHARED_INBOX_LIMIT = 100;
 
@@ -186,6 +197,8 @@ export interface ShareNotificationUrlsOptions extends InboxTransportOptions {
   signal?: AbortSignal;
   /** Direct inbox children considered, in listing order (default 100, `listRequests`' bound). */
   maxItems?: number;
+  /** Which notifications count (default {@link isShareNotification}). */
+  recognise?: (notification: InboxNotification) => boolean;
 }
 
 /**
@@ -219,6 +232,7 @@ export async function shareNotificationUrls(
     fetch: only(options.fetch),
     ...(options.pinningFetch ? { pinningFetch: only(options.pinningFetch) } : {}),
     maxItems: options.maxItems ?? SHARED_INBOX_LIMIT,
+    newestFirst: true,
   });
   options.signal?.throwIfAborted();
   const discovered = options.inbox ?? (await reader.inbox(options.webId));
@@ -227,9 +241,8 @@ export async function shareNotificationUrls(
   if (!discovered || !isOwnPodIri(discovered, options.storageUrl)) return new Set();
   inbox = new URL(discovered).href;
   const items = await reader.list(discovered, options.signal ? { signal: options.signal } : {});
-  return new Set(
-    items.filter((item) => wanted.has(item.url) && isShareNotification(item)).map((n) => n.url),
-  );
+  const recognise = options.recognise ?? isShareNotification;
+  return new Set(items.filter((item) => wanted.has(item.url) && recognise(item)).map((n) => n.url));
 }
 
 /** Why Shared with me could not read the inbox, as opposed to the inbox holding nothing. */
@@ -420,18 +433,23 @@ export function sharedItemsFromInbox(
         !isPublicHttpsUrl(notification.object)
       )
         return [];
-      const role = senderText(
-        notification.summary?.slice("Shared with you as ".length),
-        SHARED_ROLE_MAX_LENGTH,
+      // `isShareNotification` found these.
+      const given = shareDetails(notification) as NonNullable<ReturnType<typeof shareDetails>>;
+      const role = senderText(given.role, SHARED_ROLE_MAX_LENGTH)?.replace(/^./u, (first) =>
+        first.toUpperCase(),
       );
-      const published = Date.parse(notification.published ?? "");
+      // The server's own date where it gives one, else the sender's.
+      const shared = notification.received ?? notification.published;
+      const published = Date.parse(shared ?? "");
       return [
         {
           url: notification.object,
           name:
-            // The name is on the first line; a message from the sharer may follow it.
-            senderText(notification.content?.trim().split("\n")[0], SHARED_NAME_MAX_LENGTH) ||
-            sharedItemName(notification.object),
+            // The name is quoted in the summary, or on the first line; a message may follow it.
+            senderText(
+              given.name ?? notification.content?.trim().split("\n")[0],
+              SHARED_NAME_MAX_LENGTH,
+            ) || sharedItemName(notification.object),
           ...classifySharedItem({ url: notification.object }),
           ...(notification.actor
             ? {
@@ -443,9 +461,7 @@ export function sharedItemsFromInbox(
                 ),
               }
             : {}),
-          ...(Number.isFinite(published) && published <= latest
-            ? { sharedAt: notification.published }
-            : {}),
+          ...(Number.isFinite(published) && published <= latest ? { sharedAt: shared } : {}),
           ...(role ? { role } : {}),
           source: "inbox",
           announced: true,
@@ -474,6 +490,25 @@ export function latestSharedEntries<T extends { url: string }>(
   return [...latest.values()].sort((a, b) => Date.parse(date(b) ?? "") - Date.parse(date(a) ?? ""));
 }
 
+/** What the apps call something whose title they couldn't find. */
+const UNTITLED = /^Untitled(?: |$)/;
+
+/** A title an app gave outranks an unverified one from the inbox, and any title a file's name. */
+function mergedName(previous: SharedItem, item: SharedItem): string {
+  const [first, second] =
+    previous.source === "inbox" && item.source !== "inbox" ? [item, previous] : [previous, item];
+  const { name } = first;
+  return name.trim() && name !== sharedItemName(first.url) && !UNTITLED.test(name)
+    ? name
+    : second.name || name;
+}
+
+/** Opening an item is not sharing it again: the day it was shared stays, where that is known. */
+function mergedDate(previous: SharedItem, item: SharedItem): string | undefined {
+  const [first, second] = previous.source === "opened" ? [item, previous] : [previous, item];
+  return first.sharedAt || second.sharedAt;
+}
+
 /** Newest metadata wins conflicts; fill missing fields and inferred names/apps from richer sources. */
 export function mergeSharedItems(...sources: readonly (readonly SharedItem[])[]): SharedItem[] {
   const entries = sources.flat().filter((item) => isSharedItemUrl(item.url));
@@ -490,15 +525,7 @@ export function mergeSharedItems(...sources: readonly (readonly SharedItem[])[])
     merged.set(item.url, {
       ...item,
       ...previous,
-      // Local app/open metadata outranks every unverified inbox title, regardless of date.
-      name:
-        previous.source === "inbox" && item.source !== "inbox"
-          ? item.name
-          : previous.source !== "inbox" && item.source === "inbox"
-            ? previous.name
-            : previous.name.trim() && previous.name !== sharedItemName(previous.url)
-              ? previous.name
-              : item.name || previous.name,
+      name: mergedName(previous, item),
       source: previous.source === "inbox" ? item.source : previous.source,
       fromAnotherPod: previous.fromAnotherPod || item.fromAnotherPod,
       ...(previous.announced || item.announced ? { announced: true } : {}),
@@ -506,11 +533,11 @@ export function mergeSharedItems(...sources: readonly (readonly SharedItem[])[])
         ? { app: item.app, kind: item.kind }
         : {}),
       sharedBy: previous.sharedBy || item.sharedBy,
-      sharedAt: previous.sharedAt || item.sharedAt,
+      sharedAt: mergedDate(previous, item),
       role: previous.role || item.role,
     });
   }
-  return [...merged.values()];
+  return [...merged.values()].sort((a, b) => timestamp(b.sharedAt) - timestamp(a.sharedAt));
 }
 
 /** Same key scheme as Tasks' per-account Shared with me list. Storage belongs to the app. */

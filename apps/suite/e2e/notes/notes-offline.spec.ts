@@ -8,7 +8,7 @@ test("a note captured offline waits on this device and is added on reconnect", a
   await page.goto("/notes");
   await expect(page.getByRole("heading", { name: "Notes you add appear here" })).toBeVisible();
   await context.setOffline(true);
-  await page.getByRole("textbox", { name: "Take a note", exact: true }).focus();
+  await page.getByRole("textbox", { name: "Take a note", exact: true }).click();
   await page.getByRole("textbox", { name: "Note title", exact: true }).fill("Offline idea");
   await page.getByRole("textbox", { name: "Note text", exact: true }).fill("Written on the train");
   await page.getByRole("button", { name: "Close", exact: true }).click();
@@ -34,7 +34,7 @@ test("a note archived offline waits on this device and is archived on reconnect"
   context,
 }) => {
   await page.goto("/notes");
-  await page.getByRole("textbox", { name: "Take a note", exact: true }).focus();
+  await page.getByRole("textbox", { name: "Take a note", exact: true }).click();
   await page.getByRole("textbox", { name: "Note title", exact: true }).fill("Old plan");
   await page.getByRole("button", { name: "Close", exact: true }).click();
   await expect(card(page, "Old plan")).toHaveAttribute("aria-busy", "false");

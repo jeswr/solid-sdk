@@ -67,7 +67,7 @@ it("everyday changes stay within their request budgets", async () => {
     upload: 80,
     rename: 140,
     move: 160,
-    trash: 490,
+    trash: 435,
     restore: 240,
     forever: 80,
   };
@@ -92,6 +92,23 @@ it("deleting a file reads each other item of the pod once, not once for every st
   expect(many - few).toBeGreaterThan(0);
   // The walk itself, and the trash entry the deletion in between left behind.
   expect(many - few).toBeLessThanOrEqual(40 + 6);
+});
+
+it("deleting a file records it twice: before it goes, and once it has gone", async () => {
+  // A third time noted that a file on its own has no folders whose sharing must be kept.
+  const index = `${DRIVE}.trash/index.ttl`;
+  const writes = async (url: string) => {
+    const before = pod.calls.length;
+    await trashItems(client, DRIVE, [await client.stat(url)], { webId: OWNER });
+    return pod.calls.slice(before).filter((call) => call.url === index && call.method === "PUT")
+      .length;
+  };
+  // The first one makes the list itself.
+  await writes(`${HOME}a.txt`);
+  expect(await writes(`${HOME}b.txt`)).toBe(2);
+  // A folder's own sharing is noted, to be found again when something is restored into it.
+  pod.policies.set(`${HOME}.policy`, await aclBody(HOME));
+  expect(await writes(HOME)).toBe(3);
 });
 
 it("a read that failed is not used again by the next check", async () => {

@@ -28,6 +28,14 @@ and owns retrieval, consent and the `AnswerModel` implementation.
   before?" or "Where is it?" can lean on it. `asked` in the answer is then the whole question
   that was answered (`src/following.ts`): show it, and pass it as `after` next time when
   `canFollow(answer)`. Nothing is guessed when no whole question has a clear answer.
+  Everyday wording is turned into a question that an answerer knows (`src/rephrase.ts`); the
+  answer then has to stand by itself. Whole questions about an ordinary day have answerers of
+  their own: work shifts (`answers/shifts.ts`), what is booked, done, on, and how old somebody
+  is (`answers/state.ts`), free time and clashes (`answers/gaps.ts`), what to do first and what
+  is new (`answers/plan.ts`), meals, symptoms and music. When nothing answers, the text with most
+  of the words near each other is shown after "I can't answer that, but this may help", with
+  `unchecked` set, and only when it names everybody the question names.
+  `open` is the app to go to when somebody asks for something to be done.
   An item that repeats says in `repeats` which days its `occurrences` were written out for, so
   that an answer about a later day can say what it did not see.
   Health facts (`kind: "health"`) answer what medication, conditions, jabs, readings and

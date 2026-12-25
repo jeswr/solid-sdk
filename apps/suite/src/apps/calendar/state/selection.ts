@@ -2,10 +2,11 @@
 import { podScopedUrl } from "@jeswr/guarded-fetch";
 import { decodeRef, encodeRef } from "../../../lib/refs";
 import { type CalendarDate, expandEvent } from "../lib/model";
-import { decodeEventRef, storedEvent } from "./editing";
+import { calendarHolding, decodeEventRef, storedEvent } from "./editing";
 import { importedEvent } from "./imported";
-import type { CalendarAccount } from "./repository";
-import type { CalendarInfo, Occurrence } from "./view";
+import { type CalendarAccount, eventContainer } from "./repository";
+import type { SharedRow } from "./shared-calendars";
+import { accountOf, type CalendarInfo, type Occurrence } from "./view";
 
 /** The open event in an address: `event` names its document, `at` which repeat of it. */
 export const SELECTION_PARAMS = ["event", "at"] as const;
@@ -34,6 +35,15 @@ export function isSelected(
   if (!occurrence || encodeRef(occurrence.url) !== ref) return false;
   return !at || startText(occurrence.data.start) === at;
 }
+/** The calendar on the list of other people's that an address leads into, opened or not. */
+export function sharedRow(rows: readonly SharedRow[], ref: string): SharedRow | undefined {
+  try {
+    const url = decodeRef(ref);
+    return rows.find((row) => podScopedUrl(eventContainer(row.url), url, { allowRoot: false }));
+  } catch {
+    return undefined;
+  }
+}
 /** Read the event an address names; undefined when it, or that repeat of it, is gone. */
 export async function loadSelection(
   account: CalendarAccount,
@@ -45,10 +55,10 @@ export async function loadSelection(
   const [document] = decodeRef(ref).split("#");
   const imported = calendars.find((c) => c.imported && c.url === document);
   const url = imported ? decodeRef(ref) : decodeEventRef(ref, account.storageUrl, calendars);
-  const calendar =
-    imported ??
-    (calendars.find((c) => podScopedUrl(c.container, url, { allowRoot: false })) as CalendarInfo);
-  const item = await (imported ? importedEvent(account, imported, url) : storedEvent(account, url));
+  const calendar = imported ?? (calendarHolding(calendars, url) as CalendarInfo);
+  const item = await (imported
+    ? importedEvent(account, imported, url)
+    : storedEvent(accountOf(account, calendar), url));
   if (!item) return undefined;
   let data: Occurrence["data"] | undefined = item.data;
   if (at && item.data.recurrence) {

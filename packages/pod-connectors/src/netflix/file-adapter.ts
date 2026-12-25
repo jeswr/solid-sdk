@@ -59,6 +59,7 @@ const metadata: IntegrationMetadata = {
 export const netflixFileAdapter: FileImportAdapter = {
   vocabMap,
   metadata,
+  paged: true,
   accept: ".csv,text/csv",
   fileHint:
     "Netflix → Account → Download your personal information. From the export, select NetflixViewingHistory.csv (Title, Date).",

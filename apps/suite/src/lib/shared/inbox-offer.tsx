@@ -4,16 +4,16 @@ import { sharedAccountKey } from "@jeswr/suite-sdk/shared";
 import { Button, toast } from "@jeswr/suite-ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { PodSession } from "@/lib/session/types";
-import {
-  canHaveInbox,
-  type InboxSetupError,
-  inboxState,
-  onInboxChange,
-  setUpInbox,
-  turnOffInbox,
-} from "./inbox-setup";
+import { canHaveInbox, onInboxChange } from "./inbox-change";
 import { sharedInboxStore } from "./inbox-store";
 import "./shared.css";
+
+const setup = () => import("./inbox-setup");
+/** Said as it is when the setup says what is wrong, not when its code couldn't be loaded. */
+const problemOf = (error: unknown) =>
+  error instanceof Error && error.name === "InboxSetupError"
+    ? error.message
+    : "That didn't work. Try again.";
 
 /** Whether this account has no inbox yet and could have one. Undefined until its storage answers. */
 export function useInboxMissing(session: PodSession | undefined): boolean | undefined {
@@ -63,9 +63,9 @@ export function InboxOfferOnce({ session }: { session: PodSession }) {
 const focusAround = (section: HTMLElement | null) =>
   section?.parentElement?.closest<HTMLElement>('[tabindex="-1"], main')?.focus();
 
-type Known = Awaited<ReturnType<typeof inboxState>> | "failed";
+type Known = Awaited<ReturnType<Awaited<ReturnType<typeof setup>>["inboxState"]>> | "failed";
 const STATE: Record<Exclude<Known, "off">, string> = {
-  on: "People's apps can leave you a notice when they share something. Only you can read them.",
+  on: "People's apps can leave you a notice when they share something, ask you for access or answer you. Only you can read them. While this is off, requests that are waiting aren't shown.",
   other:
     "Another app set up an inbox for you, in a way of its own, so it can only be changed there.",
   failed: "Couldn't check whether notices are on.",
@@ -78,7 +78,9 @@ export function InboxSetting({ session }: { session: PodSession }) {
   const section = useRef<HTMLElement>(null);
   const possible = canHaveInbox(session);
   const check = useCallback(async () => {
-    const found = await inboxState(session).catch(() => "failed" as const);
+    const found = await setup()
+      .then(({ inboxState }) => inboxState(session))
+      .catch(() => "failed" as const);
     setKnown(found);
     return found;
   }, [session]);
@@ -97,7 +99,7 @@ export function InboxSetting({ session }: { session: PodSession }) {
     try {
       await action();
     } catch (error) {
-      setProblem((error as InboxSetupError).message);
+      setProblem(problemOf(error));
     } finally {
       setBusy(false);
     }
@@ -113,7 +115,7 @@ export function InboxSetting({ session }: { session: PodSession }) {
           aria-disabled={busy}
           onClick={() =>
             void press(async () => {
-              await turnOffInbox(session);
+              await (await setup()).turnOffInbox(session);
               focusAround(section.current);
               toast.success("People's apps can no longer leave you notices");
             })
@@ -144,9 +146,11 @@ export function InboxSetting({ session }: { session: PodSession }) {
 /** Asks, in one press, whether other people may leave notices. Shown only while they can't. */
 export function InboxOffer({
   session,
+  title = "Hear when something is shared with you",
   onDismiss,
 }: {
   session: PodSession;
+  title?: string;
   onDismiss?: () => void;
 }) {
   const [busy, setBusy] = useState(false);
@@ -157,21 +161,22 @@ export function InboxOffer({
     setBusy(true);
     setProblem("");
     try {
-      await setUpInbox(session);
+      await (await setup()).setUpInbox(session);
       focusAround(section.current);
       toast.success("People can now tell you when they share something");
     } catch (error) {
-      setProblem((error as InboxSetupError).message);
+      setProblem(problemOf(error));
     } finally {
       setBusy(false);
     }
   };
   return (
     <section ref={section} className="shared-offer" aria-labelledby="shared-offer-title">
-      <h2 id="shared-offer-title">Hear when something is shared with you</h2>
+      <h2 id="shared-offer-title">{title}</h2>
       <p>
-        Let other people's apps leave you a notice. It makes an inbox in your storage that anyone
-        can add to and only you can read. You can turn it off in Settings.
+        Let other people's apps leave you a notice, also when they ask you for access or answer you.
+        It makes an inbox in your storage that anyone can add to and only you can read. You can turn
+        it off in Settings.
       </p>
       {problem ? <p role="alert">{problem}</p> : null}
       <div className="shared-offer-actions">

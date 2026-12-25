@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button, IconButton, LoadingSkeleton } from "@jeswr/suite-ui";
 import { X } from "lucide-react";
@@ -8,6 +9,7 @@ import type { Message, Room } from "../lib/client";
 import { threadMessages } from "../lib/timeline";
 import { type Outgoing, useChat } from "../state/chat-context";
 import { Composer } from "./composer";
+import type { MessageActions } from "./message";
 import { Timeline } from "./timeline";
 
 /**
@@ -19,6 +21,7 @@ import { Timeline } from "./timeline";
 export function ThreadPane({
   url,
   root,
+  messageId,
   messages,
   outgoing,
   state,
@@ -37,9 +40,12 @@ export function ThreadPane({
   discard,
   onClose,
   room,
+  seen,
 }: {
   url: string;
   root: string;
+  /** A reply a link names: it is brought into view and marked. */
+  messageId?: string | undefined;
   messages: Message[];
   outgoing: Outgoing[];
   /** "loading" while the room's history is searched for the thread's first message. */
@@ -62,6 +68,7 @@ export function ThreadPane({
   discard: (id: string) => void;
   onClose: () => void;
   room?: Room | undefined;
+  seen?: MessageActions["seen"];
 }) {
   const { session } = useChat();
   const [editing, setEditing] = useState<Message>();
@@ -136,6 +143,7 @@ export function ThreadPane({
           <Timeline
             url={url}
             thread={root}
+            messageId={messageId === root ? undefined : messageId}
             messages={messages}
             outgoing={outgoing}
             loading={false}
@@ -149,10 +157,13 @@ export function ThreadPane({
             retry={retry}
             discard={discard}
             room={room}
+            direct={room?.isDirect}
+            seen={seen}
           />
           {!replies.length && <p className="chat-hint chat-thread-empty">No replies yet.</p>}
           <Composer
             url={url}
+            room={room}
             draftKey={root}
             label="Reply"
             send={(text) => send(text, root)}

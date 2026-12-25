@@ -8,6 +8,10 @@ shapes:01271988c8d719987cc3fb20df950a4bb3413225d0506553f92767b6f2c70ae6-n29 <htt
     <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:f4740e970abdc4fb8cce38106662cf4f314e873364f55d4f79c01d5cd1e060b9-n6.
 shapes:063d9fcac3772a50ee764f7027b96bdd645e0c86a9be8395fcc5c5b3d963092c-n13 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "check-in";
     <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil>.
+shapes:06e2bf0bfd4b29d75b3f68e080f80fbfeb9c4d59ca921963b61f6348214ebdcc-Place-importKey sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
+    sh:maxCount 1;
+    sh:name "importKey";
+    sh:path places:importKey.
 shapes:074d7c108740c817bc586afc8f3d8085d0a36fec84c59151385d477400ebab54-n3 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "train";
     <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:3f357b2e2ee69b0165d96a442a29701a173da149747ff8e28845ff25ee811418-n26.
 shapes:075f1312fb8362638f409b1d339e97acbaa7bec208bcdab231cfe3d331bfd1b6-Journey-activityType sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
@@ -109,6 +113,9 @@ shapes:7d6ee8ae976fa7eb2fdf4e831e33ea5764c8a099f8632fd53b13df656566620e-Place-ad
     sh:path _:path_89288ec72def1d11c89bd831b1c6577704898b449c0a7001a7afce5ba22abe1e.
 shapes:8129435be970aa9a5095b82343ae2ec23533b4016f11277881cfe3962f404945-n16 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "google-timeline";
     <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:0b3f7a9fc502e44513f411b39dbaf1fe0d60218b4596cf6f7147440dab471681-n40.
+shapes:844c6109a8c9ddcd3ed455083eb2c73a6fa04bab706a2b44f394388338c8ff5c-Place-list sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
+    sh:name "lists";
+    sh:path places:list.
 shapes:88abcde42bfd61f5bfa521f06921f42f8971f008cf3847cf1912acb939ecb1ca-n20 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> <http://schema.org/location>;
     <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil>.
 shapes:89298bab5e361ecbefabec01f0a5672cae3e1687d66366c17c4195c2a8c85cdd-n8 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "culture";
@@ -151,7 +158,7 @@ shapes:JourneyShape a sh:NodeShape;
     sh:property shapes:075f1312fb8362638f409b1d339e97acbaa7bec208bcdab231cfe3d331bfd1b6-Journey-activityType, shapes:085dfe6ef39ddf529847fc9b45da038cc83bef73548dc35fcb5bf093484d4573-Journey-endTime, shapes:4547aff7ef18e2e011cf9f3b177a46a2c918967fa967d6f2ded41e53bf923c50-Journey-endLatitude, shapes:92c6a83f4ace00b5701bef71f7c51d9087dae557a14b6d425e01034ef1ea9ac6-Journey-endLongitude, shapes:931477c99679dbc8b1816cf956e5b9a754002d185660db98797df7d14bed809a-Journey-source, shapes:a64027ba96160539a46d6088a958bfa1cd011e0931d1803ab3b5bf42836fbd71-Journey-startLatitude, shapes:a92bfc03a327914266cfc2d1032127af1b0c57c1546685b61c24aa4021596e7e-Journey-startTime, shapes:b1e1bc674469c0b140310b1926772fa4448b6a5065185a2c8df493896e6f39d2-Journey-distance, shapes:ffe42bb8aa0da892553f3fdddf9e89001fec5b13bcdcaf445014d2b9db3866f3-Journey-startLongitude;
     sh:targetClass places:Journey.
 shapes:PlaceShape a sh:NodeShape;
-    sh:property shapes:1b3fbc4186ad392bcb8a5c3c7c1b39d085edfdfb8a03e856fdd9d30e1aa35c87-Place-latitude, shapes:26b3f21f9f397b666d6c978ca09447a4d9562e8d211b09bce8f3daa8e3959ebd-Place-description, shapes:3123c780d88d8a91d85176d196368242ca2434b0ffb2a6ebccb1774f35be393b-Place-category, shapes:338d901fc5a0801a20f285d1a97612fb8a1c1d454cc33356efc4991ff10c2469-Place-modified, shapes:4e00d522c5a64553d5efd4b66266c40472f2af7bc114e7f9ad27ad5fad81fc8d-Place-name, shapes:7323cd6a9f55af8efb802867f9525315ff5c6af6e93a1ef924974f8376ee6cd2-Place-saved, shapes:736a0b6d6878d512ee21c58472f03974f6089ac48b6cc4934f84cf6e44e31537-Place-identifier, shapes:7d6ee8ae976fa7eb2fdf4e831e33ea5764c8a099f8632fd53b13df656566620e-Place-address, shapes:91c5fa2125f600046c84e4951d5d7429c0c53b72129d45eb36f4520c58945f7b-Place-longitude, shapes:cc989f6a05f8aae5778286a5544a4a1ec4cb4d1a692d92a1359a3390ada38848-Place-created;
+    sh:property shapes:06e2bf0bfd4b29d75b3f68e080f80fbfeb9c4d59ca921963b61f6348214ebdcc-Place-importKey, shapes:1b3fbc4186ad392bcb8a5c3c7c1b39d085edfdfb8a03e856fdd9d30e1aa35c87-Place-latitude, shapes:26b3f21f9f397b666d6c978ca09447a4d9562e8d211b09bce8f3daa8e3959ebd-Place-description, shapes:3123c780d88d8a91d85176d196368242ca2434b0ffb2a6ebccb1774f35be393b-Place-category, shapes:338d901fc5a0801a20f285d1a97612fb8a1c1d454cc33356efc4991ff10c2469-Place-modified, shapes:4e00d522c5a64553d5efd4b66266c40472f2af7bc114e7f9ad27ad5fad81fc8d-Place-name, shapes:7323cd6a9f55af8efb802867f9525315ff5c6af6e93a1ef924974f8376ee6cd2-Place-saved, shapes:736a0b6d6878d512ee21c58472f03974f6089ac48b6cc4934f84cf6e44e31537-Place-identifier, shapes:7d6ee8ae976fa7eb2fdf4e831e33ea5764c8a099f8632fd53b13df656566620e-Place-address, shapes:844c6109a8c9ddcd3ed455083eb2c73a6fa04bab706a2b44f394388338c8ff5c-Place-list, shapes:91c5fa2125f600046c84e4951d5d7429c0c53b72129d45eb36f4520c58945f7b-Place-longitude, shapes:cc989f6a05f8aae5778286a5544a4a1ec4cb4d1a692d92a1359a3390ada38848-Place-created;
     sh:targetClass <http://schema.org/Place>, schema:Place.
 shapes:VisitShape a sh:NodeShape;
     sh:property shapes:1787a7f2bf64da5009cbe2d4dde1ed0537224f2f3e86af4ff9e728edae0c41a7-Visit-endTime, shapes:be3d7d03531f608354d59e6403bf87c0426be36b48c3ff800be5eb625922a514-Visit-startTime, shapes:c3bddda758f496cd95aa38e66d1bcac32dad1b7881ae441f423dd4595a8dcffe-Visit-description, shapes:ce391ad695a2dec7a120077f37170ddbd37f572dc711c7cab131a3f8334f707a-Visit-confidence, shapes:f21f58444943039013280eeb407195dd7fb330df2f12a23ab19a1173ca2cdb87-Visit-location, shapes:fe6c60cd2b0178b5c1b006d75af368d1dcc8dd8f0123af8821002624e0cf7feb-Visit-source;

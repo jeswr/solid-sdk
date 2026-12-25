@@ -232,10 +232,11 @@ it("shows one card, not two, while a note saved on this device is being added", 
   expect(s.value.notes.filter((note) => note.title === "Offline idea")).toHaveLength(1);
   release();
   await vi.waitFor(() => expect(listQueuedCaptures(localStorage, WEBID)).toEqual([]));
-  await vi.waitFor(() =>
-    expect(s.value.notes.filter((note) => note.title === "Offline idea")).toHaveLength(1),
-  );
-  expect(titled(s, "Offline idea")?.etag).toBeTruthy();
+  // The queue empties a moment before the lists show the note the pod answered with.
+  await vi.waitFor(() => {
+    expect(s.value.notes.filter((note) => note.title === "Offline idea")).toHaveLength(1);
+    expect(titled(s, "Offline idea")?.etag).toBeTruthy();
+  });
 });
 
 it("applies a change made offline after the person's own offline edit of the same note", async () => {

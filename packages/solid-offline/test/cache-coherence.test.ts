@@ -21,10 +21,11 @@ import {
   CANONICAL_TURTLE_VARY_KEY,
   deleteVariantBytes,
   evictListingPages,
+  putCanonicalBytes,
 } from '../src/cache-coherence.js';
 import { keyRequest } from '../src/cache-policy.js';
 import { MetadataStore } from '../src/metadata-store.js';
-import { MockByteCache } from './mocks.js';
+import { failedBody, MockByteCache, turtleResponse } from './mocks.js';
 
 /**
  * A byte cache that records exactly which synthetic keys were deleted. It keys on
@@ -140,4 +141,55 @@ describe('evictListingPages', () => {
       meta.close();
     }
   });
+});
+
+describe('cleanup that fails', () => {
+  it('attempts every variant and the orphan sweep when deletes reject', async () => {
+    const cache = new RecordingByteCache();
+    cache.delete = (request) => {
+      cache.deleted.push(request.url);
+      return Promise.reject(new Error('cache locked'));
+    };
+    await deleteVariantBytes(cache, URL_A, ['accept=image/png', 'accept=text/html']);
+    expect(cache.deleted).toEqual(
+      ['accept=image/png', 'accept=text/html', CANONICAL_TURTLE_VARY_KEY].map(
+        (varyKey) => keyRequest(URL_A, varyKey).url,
+      ),
+    );
+  });
+
+  it('evicts the pages named by a cached listing whose body cannot be cancelled', async () => {
+    const meta = await MetadataStore.openNamed(`solid-offline:evict-${Math.random()}`);
+    const cache = new MockByteCache();
+    const container = 'https://pod.example/c/';
+    const page2 = `${container}?page=2`;
+    const row = (url: string) => ({
+      key: `${url} accept=text/turtle`,
+      url,
+      varyKey: 'accept=text/turtle',
+      fetchedAt: 1,
+      aclStatus: 'ok' as const,
+      status: 200,
+    });
+    await meta.put(row(page2));
+    cache.match = async () =>
+      new Response(failedBody(), { headers: { link: `<${page2}>; rel="next"` } });
+    try {
+      await evictListingPages(container, [row(container)], { cache, meta });
+      expect(await meta.getByUrl(page2)).toEqual([]);
+    } finally {
+      meta.close();
+    }
+  });
+});
+
+it('writes bytes without metadata when the caller passes none', async () => {
+  const cache = new MockByteCache();
+  await putCanonicalBytes(
+    cache,
+    { url: URL_A, method: 'GET', headers: new Headers({ accept: 'text/turtle' }) },
+    turtleResponse('bytes'),
+  );
+  const stored = await cache.match(keyRequest(URL_A, CANONICAL_TURTLE_VARY_KEY));
+  expect(await stored?.text()).toBe('bytes');
 });

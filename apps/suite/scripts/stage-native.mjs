@@ -92,9 +92,19 @@ export default function ChatLayout() {
 }
 `,
   );
-  for (const page of ["page.tsx", "new/page.tsx", "search/page.tsx"])
+  for (const page of ["page.tsx", "new/page.tsx", "search/page.tsx", "starred/page.tsx"])
     await writeFile(join(chat, page), "export default function Page() {\n  return null;\n}\n");
   await rm(join(chat, "r/[ref]/layout.tsx"));
+  // These keep what they say about their addresses.
+  for (const page of ["r/[ref]/page.tsx", "r/[ref]/t/[msgRef]/page.tsx"]) {
+    const source = await readFile(join(chat, page), "utf8");
+    await writeFile(
+      join(chat, page),
+      source
+        .replace('import { ChatPage } from "@/apps/chat/components/chat-page";\n', "")
+        .replace("<ChatPage />", "null"),
+    );
+  }
   for (const path of await filesUnder(chat))
     if ((await readFile(path, "utf8")).includes("@/apps/chat/"))
       throw new Error(`A Chat route would still bring Chat's screens: ${path}`);

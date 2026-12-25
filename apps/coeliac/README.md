@@ -1,7 +1,8 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 The Coeliac app now lives in **suite Health**, at
 <https://solid-suite.vercel.app/health/diary?mode=coeliac>.
-The home route redirects there; set `NEXT_PUBLIC_SUITE_URL` to target another suite deployment.
+The home page sends any change still waiting on the device, for at most ten seconds, then
+goes there; set `NEXT_PUBLIC_SUITE_URL` to target another suite deployment.
 Existing deep links remain available. Suite Health reads meals and symptoms logged here as read-only entries.
 
 # coeliac-app

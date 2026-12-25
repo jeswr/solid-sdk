@@ -1,17 +1,22 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { createInboxReader, type InboxNotification } from "@jeswr/pod-access/notify";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { encodeRef } from "../src/lib/refs";
 import { mergeNotifications, UNDATED } from "../src/shell/lib/notifications-model";
-import { createPodNotificationSource } from "../src/shell/notifications/pod-source";
+import { createPodNotificationSource, TRAY_PAGE } from "../src/shell/notifications/pod-source";
+import { rememberAsked } from "../src/shell/share/asked-before";
 
+const managed = vi.hoisted(() => ({ create: vi.fn() }));
 vi.mock("@jeswr/pod-access/notify", async (original) => ({
   ...(await original<typeof import("@jeswr/pod-access/notify")>()),
   createInboxReader: vi.fn(),
+  createInboxManager: managed.create,
 }));
+const live = vi.hoisted(() => ({ watch: vi.fn() }));
+vi.mock("../src/lib/live-watch", () => ({ watchLive: live.watch }));
 
 const inboxListeners = vi.hoisted(() => new Set<() => void>());
-vi.mock("../src/lib/shared/inbox-setup", () => ({
+vi.mock("../src/lib/shared/inbox-change", () => ({
   onInboxChange: (listener: () => void) => {
     inboxListeners.add(listener);
     return () => inboxListeners.delete(listener);
@@ -236,6 +241,8 @@ it("passes the authenticated fetch and clock to one reader, and the listing sign
   expect(options?.clock).toBe(clock);
   // Refreshes read only new inbox children.
   expect(options?.remember).toBe(true);
+  // More than it shows at first: the latest arrivals are the ones to read.
+  expect(options?.newestFirst).toBe(true);
   expect(inbox).toHaveBeenCalledWith(webId);
   const combined = list.mock.calls[0]?.[1]?.signal;
   expect(combined).toBeInstanceOf(AbortSignal);
@@ -367,6 +374,77 @@ it("deduplicates invitation containers and canonical subjects with the shared re
   ]);
 });
 
+describe("an owner's answer to a request for access", () => {
+  const target = "https://alice.example/docs/plan.ttl";
+  const answer = (fields: Partial<InboxNotification>) =>
+    item({ object: "https://alice.example/inbox/r1", target, ...fields });
+  const answers = async (...items: InboxNotification[]) => {
+    list.mockResolvedValue(items);
+    return source().list(signal());
+  };
+  beforeEach(() => {
+    const saved = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => saved.get(key) ?? null,
+      setItem: (key: string, value: string) => saved.set(key, value),
+    });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("names the file and opens the page the person asked from", async () => {
+    rememberAsked(webId, { url: target, at: 1, page: "/docs/d/abc" });
+    expect(await answers(answer({ type: "Accept", summary: " Trip plan " }))).toMatchObject([
+      { kind: "shared", title: "You can now open Trip plan", href: "/docs/d/abc" },
+    ]);
+    expect((await answers(answer({ type: "Accept" })))[0]?.title).toBe(
+      "You can now open something you asked for",
+    );
+    expect(await answers(answer({ type: "Reject", summary: "Ignored" }))).toMatchObject([
+      { title: "Your request for access was declined", href: "/docs/d/abc" },
+    ]);
+  });
+
+  // It used to say "You can now open …" for whatever name a stranger put in it.
+  it("repeats nothing an answer says when nobody here asked for it", async () => {
+    // Asked from this browser, but for something else.
+    rememberAsked(webId, { url: "https://alice.example/docs/other.ttl", at: 1, page: "/docs/d/x" });
+    const [accepted] = await answers(answer({ type: "Accept", summary: "Your bank statement" }));
+    expect(accepted?.title).toBe("Someone answered a request for access");
+    // Where any announced document opens, once the person chooses to.
+    expect(accepted?.href).toBe(`/docs/d/${encodeRef(target)}`);
+    const [declined] = await answers(answer({ type: "Reject", summary: "Ignored" }));
+    expect(declined?.title).toBe("Someone answered a request for access");
+    expect(declined).not.toHaveProperty("href");
+    // Another account on this device asked for it.
+    rememberAsked("https://other.example/#me", { url: target, at: 1, page: "/docs/d/abc" });
+    expect((await answers(answer({ type: "Accept" })))[0]?.title).toBe(accepted?.title);
+    const { target: _target, ...bare } = answer({ type: "Accept" });
+    expect((await answers(bare))[0]).not.toHaveProperty("href");
+    expect((await answers(bare))[0]?.title).toBe(accepted?.title);
+    // Without a request it answers, it is an ordinary notification.
+    const { object: _object, ...nothing } = answer({ type: "Accept" });
+    expect((await answers(nothing))[0]?.title).toBe("New inbox notification");
+  });
+});
+
+it("leaves requests for access to their own source, which knows when one was answered", async () => {
+  list.mockResolvedValue([
+    item({ url: `${inboxUrl}request`, type: "Offer" }),
+    item({ url: `${inboxUrl}room`, type: "Offer", object: "https://bob.example/chat/rooms/a/" }),
+    item({ url: `${inboxUrl}note`, summary: "Hello" }),
+  ]);
+  const ids = async (requestsElsewhere?: boolean) =>
+    (
+      await createPodNotificationSource({
+        webId,
+        fetch,
+        ...(requestsElsewhere === undefined ? {} : { requestsElsewhere }),
+      }).list(signal())
+    ).map(({ id }) => id);
+  expect(await ids(true)).toEqual([`${inboxUrl}room`, `${inboxUrl}note`]);
+  expect(await ids()).toHaveLength(3);
+});
+
 it("uses the account storage root when validating own-pod room paths", async () => {
   const storageUrl = "https://pod.example/alice/";
   list.mockResolvedValue([
@@ -436,4 +514,121 @@ it.each([
   const pod = createPodNotificationSource({ webId, storageUrl, fetch });
   const room = `${new URL(target ?? object).origin}/chat/rooms/team/`;
   expect((await pod.list(signal()))[0]?.href).toBe(`/chat/r/${encodeRef(room)}`);
+});
+
+// AUTHORED-BY Claude Opus 5.6
+const storageUrl = "https://pod.example/";
+const many = (count: number, fields: Partial<InboxNotification> = {}) =>
+  Array.from({ length: count }, (_, index) => item({ url: `${inboxUrl}${index}`, ...fields }));
+const cutWith = (cut: "items" | "bytes") =>
+  list.mockImplementation(async () => {
+    vi.mocked(createInboxReader).mock.calls[0]?.[0].onTruncated?.(60, 50, cut);
+    return many(50);
+  });
+
+it("opens a shared item in its own app, and everything else in Drive (sst-128c)", async () => {
+  const bob = "https://bob.solidcommunity.net/";
+  const shared = (object: string, summary = "Shared with you as Editor") =>
+    item({ url: `${inboxUrl}${encodeURIComponent(object)}`, type: "Announce", object, summary });
+  list.mockResolvedValue([
+    shared(`${bob}tasks/projects/plan.ttl#it`, "Bob shared 'Plan' with you as editor"),
+    shared(`${bob}documents/drive/notes.pdf`),
+  ]);
+  const [project, file] = await createPodNotificationSource({ webId, storageUrl, fetch }).list(
+    signal(),
+  );
+  expect(project).toMatchObject({ kind: "shared" });
+  expect(project?.href).toMatch(/^\/tasks\/p\//);
+  expect(file?.href).toMatch(/^\/drive\/p\/.*\?from=announced$/);
+});
+
+it("shows when the server received a notice, never the future date its sender claims (sst-8db7)", async () => {
+  const now = Date.parse("2026-12-01T00:00:00Z");
+  list.mockResolvedValue([
+    item({
+      url: `${inboxUrl}a`,
+      published: "2030-01-01T00:00:00Z",
+      received: "2026-11-01T00:00:00Z",
+    }),
+    item({ url: `${inboxUrl}b`, published: "2030-01-01T00:00:00Z" }),
+  ]);
+  const pod = createPodNotificationSource({ webId, fetch, clock: () => now });
+  expect((await pod.list(signal())).map(({ createdAt }) => createdAt.getTime())).toEqual([
+    Date.parse("2026-11-01T00:00:00Z"),
+    now,
+  ]);
+});
+
+it("says when older notices are left out, and lists more when asked (sst-8db7)", async () => {
+  list.mockResolvedValue(many(TRAY_PAGE + 1));
+  const pod = source();
+  expect(pod.older?.()).toBeUndefined();
+  expect(await pod.list(signal())).toHaveLength(TRAY_PAGE);
+  expect(pod.older?.()).toEqual({ more: true, overflowing: false });
+  pod.showOlder?.();
+  expect(await pod.list(signal())).toHaveLength(TRAY_PAGE + 1);
+  expect(pod.older?.()).toBeUndefined();
+});
+
+it.each([
+  ["items", { more: true, overflowing: false }],
+  ["bytes", { more: false, overflowing: true }],
+] as const)("tells a reader cut by %s from a complete one", async (cut, older) => {
+  cutWith(cut);
+  const pod = source();
+  await pod.list(signal());
+  expect(pod.older?.()).toEqual(older);
+  // The next complete listing takes it back.
+  list.mockResolvedValue(many(2));
+  await pod.list(signal());
+  expect(pod.older?.()).toBeUndefined();
+});
+
+it("clears old notices only through the storage's own inbox (sst-7d21)", async () => {
+  const isRead = () => true;
+  const findOld = vi.fn(async () => ({ urls: [`${inboxUrl}old`], truncated: false }));
+  const clear = vi.fn(async () => ({ cleared: [`${inboxUrl}old`], kept: [] }));
+  managed.create.mockResolvedValue({ findOld, clear });
+  expect(source().cleaner).toBeUndefined();
+  const clock = () => 1234;
+  const { cleaner } = createPodNotificationSource({ webId, storageUrl, fetch, clock });
+  const request = signal();
+  expect((await cleaner?.find(isRead, request))?.urls).toEqual([`${inboxUrl}old`]);
+  expect(findOld).toHaveBeenCalledWith({ isRead, now: 1234, signal: request });
+  expect(await cleaner?.clear([`${inboxUrl}old`], request)).toEqual({
+    cleared: [`${inboxUrl}old`],
+    kept: [],
+  });
+  expect(managed.create).toHaveBeenCalledWith(
+    expect.objectContaining({ webId, storageRoots: [storageUrl], clock }),
+  );
+  // No inbox in the storage: nothing to find, and nothing is said to be deleted.
+  managed.create.mockResolvedValue(null);
+  const none = createPodNotificationSource({ webId, storageUrl, fetch }).cleaner;
+  expect(await none?.find(isRead, request)).toEqual({ urls: [], truncated: false });
+  expect(await none?.clear(["https://pod.example/x"], request)).toEqual({
+    cleared: [],
+    kept: ["https://pod.example/x"],
+  });
+});
+
+it("listens to the inbox wherever the storage may have live updates, unless they are off (sst-51df)", async () => {
+  const stop = vi.fn();
+  live.watch.mockReturnValue(stop);
+  const pod = createPodNotificationSource({ webId, storageUrl, fetch });
+  const onChange = vi.fn();
+  expect(pod.live).toBe(true);
+  const unsubscribe = pod.subscribe?.(onChange) as () => void;
+  // Turned on just now: there was no inbox to listen to before.
+  for (const listener of inboxListeners) listener();
+  expect(live.watch).toHaveBeenCalledTimes(2);
+  expect(stop).toHaveBeenCalledTimes(1);
+  unsubscribe();
+  expect(stop).toHaveBeenCalledTimes(2);
+  const options = live.watch.mock.calls[0]?.[0];
+  expect(options).toMatchObject({ storageUrl, onChange });
+  expect(await options.topic()).toBe(inboxUrl);
+  const off = createPodNotificationSource({ webId, storageUrl, fetch, live: false });
+  expect(off).not.toHaveProperty("subscribe");
+  expect(off).not.toHaveProperty("live");
 });

@@ -15,6 +15,7 @@ import {
 } from "react";
 import { revalidated } from "@/lib/session/revalidate";
 import { onBlockedListChange } from "../../lib/chat-blocked";
+import { liveUpdatesAllowed } from "../../lib/live-watch";
 import { shellPodFetch } from "../../lib/session/use-shell-pod-cache";
 import type { AccessDecider, NotificationSource } from "../lib/notifications-model";
 import { startNotificationUpdates } from "../lib/notifications-scheduler";
@@ -22,6 +23,7 @@ import type { Preferences } from "../lib/settings-preferences";
 import { type AccountsContextValue, useAccounts } from "../session/accounts-provider";
 import type { SuiteAccount } from "../session/types";
 import { useOptionalPreferences } from "../settings/preferences";
+import { accessRequestsOn } from "../share/requests-on";
 import { useOptionalUndo } from "../undo/provider";
 import { createBlockedSenders } from "./blocked-senders";
 import { createNotificationsController, type NotificationsController } from "./controller";
@@ -38,7 +40,6 @@ import {
   createNotificationDismissals,
   createNotificationReadState,
 } from "./read-state";
-import { createAccessRequestSource } from "./request-source";
 import { useDigest } from "./use-digest";
 
 const NotificationsContext = createContext<NotificationsController | null>(null);
@@ -52,6 +53,25 @@ type AccountPodSource = {
   requests?: NotificationSource | undefined;
 };
 
+/** Reading requests takes much of what answering them does, so it loads with the first listing. */
+function accessRequestSource(
+  options: Parameters<typeof import("./request-source").createAccessRequestSource>[0],
+): NotificationSource {
+  let source: NotificationSource | undefined;
+  return {
+    id: "pod-access-requests",
+    optional: true,
+    older: () => source?.older?.(),
+    showOlder: () => source?.showOlder?.(),
+    async list(signal) {
+      const { createAccessRequestSource } = await import("./request-source");
+      signal.throwIfAborted();
+      source ??= createAccessRequestSource(options);
+      return source.list(signal);
+    },
+  };
+}
+
 /** AUTHORED-BY Claude Opus 5.5: never sends the session's cookies or credentials. */
 const credentialFreeFetch: typeof globalThis.fetch = (input, init) =>
   globalThis.fetch(input, { ...revalidated(input, init), credentials: "omit" });
@@ -61,6 +81,7 @@ function PodNotificationSource({
   account,
   ready,
   accessRequests,
+  live,
   sessionKey,
   latest,
   onSource,
@@ -69,6 +90,8 @@ function PodNotificationSource({
   ready: boolean;
   /** Read real pending access requests for the owner (capability `accessRequests`). */
   accessRequests: boolean;
+  /** Use the storage's live updates, if it offers them. */
+  live: boolean;
   sessionKey: string;
   latest: RefObject<AccountsContextValue>;
   onSource: (source: AccountPodSource) => void;
@@ -99,6 +122,8 @@ function PodNotificationSource({
             storageUrl: account.storageUrl,
             fetch,
             blocked,
+            requestsElsewhere: accessRequests,
+            ...(live ? {} : { live }),
           })
         : undefined;
     onSource({
@@ -118,7 +143,7 @@ function PodNotificationSource({
           : undefined,
       requests:
         pod && account && accessRequests
-          ? createAccessRequestSource({
+          ? accessRequestSource({
               webId: account.webId,
               storageUrl: account.storageUrl,
               fetch,
@@ -132,7 +157,7 @@ function PodNotificationSource({
       disposed = true;
       pod?.dispose();
     };
-  }, [account, ready, accessRequests, sessionKey, latest, onSource]);
+  }, [account, ready, accessRequests, live, sessionKey, latest, onSource]);
   return null;
 }
 
@@ -256,7 +281,8 @@ function AccountNotifications({
         key={sessionKey}
         account={accounts.active}
         ready={accounts.status === "ready"}
-        accessRequests={capabilities.accessRequests === true}
+        accessRequests={accessRequestsOn(capabilities)}
+        live={liveUpdatesAllowed(capabilities)}
         sessionKey={sessionKey}
         latest={latest}
         onSource={setPod}
@@ -323,6 +349,9 @@ export function useNotifications() {
       if (entry) undo?.pushShell(entry);
     },
     decide: controller.decide,
+    showOlder: controller.showOlder,
+    findOld: controller.findOld,
+    clearOld: controller.clearOld,
   };
 }
 

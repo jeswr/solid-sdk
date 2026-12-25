@@ -1,5 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-import { type ReactNode, useSyncExternalStore } from "react";
+import type { ReactNode } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { TasksCache } from "../../src/apps/tasks/state/tasks-cache";
 import { ConnectionContext } from "../../src/shell/sync/connection-state";
@@ -42,16 +42,15 @@ vi.mock("@jeswr/suite-sdk/offline", async (original) => ({
           conflicts,
         },
 }));
-vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
-  useTasks: () => ({
-    ...useSyncExternalStore(cache.subscribe, cache.getSnapshot),
+vi.mock("../../src/apps/tasks/state/tasks-context", async () => ({
+  ...(await import("./tasks-context-mock")).tasksContext(() => ({
     cache,
     inboxUrl: cache.inboxUrl,
     createTask: cache.createTask.bind(cache),
     updateTask: cache.updateTask.bind(cache),
     addSection: cache.addSection,
     shareAdapter,
-  }),
+  })),
 }));
 
 import { ShareProject } from "../../src/apps/tasks/components/share-project";

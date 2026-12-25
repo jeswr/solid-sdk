@@ -9,6 +9,7 @@ import {
   mayAddTo,
   mayDelete,
   mayMove,
+  mayRename,
   mayShare,
   type Place,
 } from "../lib/documents/rules";
@@ -18,16 +19,18 @@ export interface DriveRules {
   readonly canAddTo: (folder: string) => boolean;
   /** Rename, move and copy. */
   readonly canMove: (items: readonly DriveItem[]) => boolean;
+  /** Rename and make a copy. */
+  readonly canRename: (item: DriveItem) => boolean;
   readonly canDelete: (items: readonly DriveItem[]) => boolean;
-  readonly canShare: (item: Pick<DriveItem, "url" | "workbook">) => boolean;
+  readonly canShare: (item: Pick<DriveItem, "url" | "workbook" | "target">) => boolean;
   readonly whyNotMove: (items: readonly DriveItem[]) => string;
   readonly whyNotDelete: (items: readonly DriveItem[]) => string;
-  readonly whyNotShare: (item: Pick<DriveItem, "url">) => string;
+  readonly whyNotShare: (item: Pick<DriveItem, "url" | "target">) => string;
 }
 
 export function driveRules(place: Place): DriveRules {
   const reason = (item: DriveItem | undefined): string => {
-    const keeper = item && keeperOf(item.url, place.storageUrl);
+    const keeper = item && keeperOf(item.target ?? item.url, place.storageUrl);
     if (item && item.url === place.driveRoot) return "My Drive stays where it is";
     if (keeper === "suite") return "Your apps keep their settings here, so it can't be changed";
     if (keeper) return `Change it in ${appName(keeper)}, which looks after it`;
@@ -36,12 +39,13 @@ export function driveRules(place: Place): DriveRules {
   return {
     canAddTo: (folder) => mayAddTo(folder, place),
     canMove: (items) => items.every((item) => mayMove(item, place)),
+    canRename: (item) => mayRename(item, place),
     canDelete: (items) => items.every((item) => mayDelete(item, place)),
     canShare: (item) => mayShare(item, place),
     whyNotMove: (items) => reason(items.find((item) => !mayMove(item, place))),
     whyNotDelete: (items) => reason(items.find((item) => !mayDelete(item, place))),
     whyNotShare: (item) => {
-      const keeper = keeperOf(item.url, place.storageUrl);
+      const keeper = keeperOf(item.target ?? item.url, place.storageUrl);
       return keeper && keeper !== "suite"
         ? `Share it from ${appName(keeper)}`
         : "Your apps keep their settings here, so it can't be shared";

@@ -179,6 +179,29 @@ function rules(calendar: Calendar, past: boolean): Rule[] {
         return to && isDay(from) && from < to ? { from, to } : {};
       },
     ],
+    // "The weekend of the 22nd" and "the week beginning 24 May" have one day in them.
+    [
+      new RegExp(
+        `\\b(?:in |on |over |for |during )?(?:the )?(week|weekend) (?:of|beginning|starting|commencing|with) (?:the )?(\\d{1,2})(?:st|nd|rd|th)?(?:(?: of)? (${MONTH_WORDS}))?\\b(?!:)`,
+        "gu",
+      ),
+      ([, unit, date, name]) => {
+        const at = name
+          ? dated(date as string, monthIndex(name)).from
+          : [-2, -1, 0, 1, 2]
+              .map(
+                (offset) =>
+                  `${startOfMonth(today, offset).slice(0, 8)}${(date as string).padStart(2, "0")}`,
+              )
+              .filter(isDay)
+              [past ? "findLast" : "find"]((day) => (past ? day <= today : day >= today));
+        if (!at) return {};
+        const monday = startOfWeek(at);
+        const [from, to] =
+          unit === "week" ? [monday, addDays(monday, 6)] : [addDays(monday, 5), addDays(monday, 6)];
+        return { from, to, label: `in the ${unit} of ${daySpan(from, to, today)}` };
+      },
+    ],
     [/\bthe day after tomorrow\b|\bday after tomorrow\b/gu, () => day(addDays(today, 2))],
     [/\bthe day before yesterday\b|\bday before yesterday\b/gu, () => day(addDays(today, -2))],
     [
@@ -235,6 +258,16 @@ function rules(calendar: Calendar, past: boolean): Rule[] {
               ),
             )
           : {},
+    ],
+    [
+      /(?<!\b(?:than|with|to|by|versus|vs|as|from) )\b(?:(?:at|around|about) )?this time last (week|month|year)\b/gu,
+      ([, unit]) => {
+        const at =
+          unit === "week" ? addDays(today, -7) : addMonths(today, unit === "month" ? -1 : -12);
+        return unit === "week"
+          ? day(at)
+          : { from: addDays(at, -3), to: addDays(at, 3), label: `around ${longDay(at, today)}` };
+      },
     ],
     [/\b(?:over|in) the (?:coming|next) week\b/gu, () => ahead(today, 7, "days")],
     [/\b(?:over|in) the past week\b/gu, () => behind(today, 7, "days")],
@@ -386,7 +419,14 @@ function rules(calendar: Calendar, past: boolean): Rule[] {
             },
           ] as Rule,
         ]),
-    [/\b(?:at|over|for) (?:the )?new year\b(?!'?s)/gu, () => feast("1", 0)],
+    [
+      /\b(?:at|over|for) (?:the )?new year\b(?!'?s)/gu,
+      () => {
+        // The night before belongs to it.
+        const to = feast("1", 0).from as string;
+        return { from: `${Number(to.slice(0, 4)) - 1}-12-31`, to };
+      },
+    ],
     [
       new RegExp(
         `\\b(?:on )?(this |next |last )?(${WEEKDAYS.join("|")})s?(?: (morning|afternoon|evening|night))?\\b`,
@@ -523,6 +563,18 @@ function clockIn(text: string, sure: boolean): Clock | undefined {
 /** A time of day limits a single day, and means today when no day is named. */
 function atTime(text: string, today: string, found: PeriodReading): PeriodReading {
   if (found.period && found.period.from !== found.period.to) return found;
+  // "On 10 January in the morning", where only a weekday has its own rule for it.
+  const part =
+    found.period && !found.period.fromTime
+      ? /\b(?:(?:in|during) the (morning|afternoon|evening)|at (night))\b/u.exec(text)
+      : null;
+  const [fromTime, toTime] = PART[part?.[1] ?? part?.[2] ?? ""] ?? [];
+  if (part && found.period && fromTime && toTime)
+    return {
+      period: { ...found.period, fromTime, toTime, label: `${found.period.label}, ${part[0]}` },
+      rest: found.rest.replace(part[0], " ").replace(/\s+/gu, " ").trim(),
+      taken: [...found.taken, [part.index, part.index + part[0].length]],
+    };
   // The "12-20" of a date in figures is no pair of hours.
   const undated = text.replace(/\b\d{4}-\d{2}-\d{2}\b/gu, "          ");
   const match = clockIn(undated, !!found.period || /\b(?:free|busy|available)\b/u.test(text));

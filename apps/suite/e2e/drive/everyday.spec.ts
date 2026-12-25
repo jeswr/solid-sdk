@@ -224,9 +224,7 @@ test("documents from other apps are listed by title, and the whole pod can be br
   await expect(row(page, "Lisbon costs")).toBeVisible();
   await page.goto("/drive/search?q=harbour");
   await expect(row(page, "Harbour Map brief")).toBeVisible();
-  await expect(
-    page.getByRole("link", { name: "Search inside files and other apps" }),
-  ).toBeVisible();
+  await expect(page.getByRole("link", { name: "Search all your apps" })).toBeVisible();
 });
 
 test("a finger selects from the menu, then by tapping", async ({ browser, page: _page }, info) => {
@@ -240,6 +238,11 @@ test("a finger selects from the menu, then by tapping", async ({ browser, page: 
   const page = await context.newPage();
   await seedDemoSession(page, { story: true });
   await openFolder(page, "Harbour Map");
+  // With a mouse on such a screen, letting go used to choose the action that had come up under it.
+  await page.getByRole("button", { name: "More actions for Interview notes.md" }).click();
+  await expect(page.getByRole("menu")).toBeVisible();
+  await expect(page.locator("[data-sonner-toast]")).toHaveCount(0);
+  await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "More actions for Interview notes.md" }).tap();
   await page.getByRole("menuitem", { name: "Select", exact: true }).tap();
   await row(page, "Map sketch.svg").tap();

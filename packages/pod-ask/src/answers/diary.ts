@@ -4,7 +4,7 @@ import { longDay } from "../calendar.js";
 import { type Entry, fact } from "../corpus.js";
 import { amountOf, clean, listed, quote, result, timesText, titleOf } from "../phrases.js";
 import { stem, stemmed } from "../words.js";
-import { type Answerer, about, during, inPeriod } from "./common.js";
+import { type Answerer, about, asks, during, inPeriod } from "./common.js";
 
 const FEELING = /\b(?:mood|moods|feel|feels|feeling|felt)\b/gu;
 /** "How was I feeling on Monday?", "Which days was I in a bad mood?" */
@@ -89,6 +89,49 @@ export const mood: Answerer = ({ corpus, reading, claims }) => {
     "list",
     `Your journal says ${listed(tally, 6)}${period ? ` ${period.label}` : ""}. The latest: ${quote(first.value)}, for ${line(first)}.`,
     entries,
+    understood,
+  );
+};
+
+const GOOD = ["great", "amazing", "wonderful", "happy", "good"];
+const BAD = ["awful", "terrible", "bad", "sad", "low", "stressed", "tired"];
+/** "What was my best day this month?", by what the journal says of the days. */
+export const bestDay: Answerer = (context) => {
+  const { corpus, reading } = context;
+  const match = asks(
+    context,
+    /^(?:what|which|when) was (?:my|the) (best|happiest|worst|saddest) day$|^when was i (?:the )?(happiest|saddest)$/u,
+  );
+  if (!match) return undefined;
+  const { period } = reading;
+  const worst = /worst|saddest/u.test(match[1] ?? match[2] ?? "");
+  const entries = corpus.entries.filter(
+    (entry) => entry.date && fact(entry.item, "mood") && (!period || inPeriod(entry.date, period)),
+  );
+  const understood = `The ${worst ? "worst" : "best"} mood in your journal${during(period)}`;
+  const moodOf = ({ item }: Entry) => fact(item, "mood")?.value.toLowerCase() ?? "";
+  const word = (worst ? BAD : GOOD).find((one) => entries.some((entry) => moodOf(entry) === one));
+  const lead = `I can't tell which day was ${worst ? "worst" : "best"}`;
+  if (!word)
+    return result(
+      "not-found",
+      `${lead}: no journal entry${period ? ` ${period.label}` : ""} says ${worst ? "that a day was bad" : "that a day was good"}.`,
+      [],
+      understood,
+    );
+  const found = entries
+    .filter((entry) => moodOf(entry) === word)
+    .sort((a, b) => (b.date?.at ?? 0) - (a.date?.at ?? 0));
+  const { today } = corpus.calendar;
+  return result(
+    "list",
+    `${lead}, but your journal says ${quote(word)} for ${listed(
+      found.map(
+        (entry) => `${quote(titleOf(entry.item), 80)} on ${longDay(entry.date?.day ?? "", today)}`,
+      ),
+      5,
+    )}.`,
+    found,
     understood,
   );
 };

@@ -336,6 +336,12 @@ export const de = {
       unavailable: "Die Anmeldung ist hier nicht verfügbar. Bitte versuche es erneut.",
       "issuer-not-authorized":
         "Dieses Konto vertraut diesem Anbieter nicht. Versuche es mit deinem eigenen Anbieter oder deiner WebID.",
+      "provider-unconfirmed":
+        "Dieser Anbieter hat nicht bestätigt, dass die Anmeldung von ihm stammt, deshalb haben wir sie abgebrochen. Wähle einen anderen Anbieter oder bitte diesen, seine Software zu aktualisieren.",
+      "provider-mismatch":
+        "Ein anderer Anbieter hat auf diese Anmeldung geantwortet, deshalb haben wir sie abgebrochen. Prüfe die Adresse deines Anbieters und versuche es noch einmal.",
+      "provider-unsupported":
+        "Dieser Anbieter unterstützt die geschützte Anmeldung nicht, die diese App braucht. Wähle einen anderen Anbieter.",
       "ambiguous-issuer":
         "Deine WebID nennt mehrere Anbieter. Gib die Adresse deines Anbieters ein, um fortzufahren.",
       cancelled: "Die Anmeldung wurde abgebrochen.",

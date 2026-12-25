@@ -79,7 +79,7 @@ export async function seedShared(now: number): Promise<DemoSeedFile[]> {
     const body = await new Promise<string>((resolve, reject) =>
       writer.end((error, value) => (error ? reject(error) : resolve(value))),
     );
-    files.push({ path, body, contentType: "text/turtle", modified: now });
+    files.push({ path, body, contentType: "text/turtle", modified: now - age * 3_600_000 });
   }
   return files;
 }

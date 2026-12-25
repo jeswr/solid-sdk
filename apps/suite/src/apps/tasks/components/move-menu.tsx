@@ -9,7 +9,6 @@ import {
   DropdownMenuSub,
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
-  toast,
 } from "@jeswr/suite-ui";
 import { encodeRef } from "@/lib/refs";
 import { useRoutePathname } from "@/lib/route-params";
@@ -31,9 +30,11 @@ import { isIssuesProject } from "../lib/issues/model";
 import { projectViews } from "../lib/views/lookup";
 import type { TaskView } from "../lib/views/types";
 import { announceRetries, applyDropPlan, replanner } from "../state/drop-actions";
-import { useTaskListFocus } from "../state/list-focus";
+import { useListFocusNow, useTaskListFocus } from "../state/list-focus";
 import { useTasksPreferences } from "../state/preferences";
-import { useTasks } from "../state/tasks-context";
+import { useTasks, useTasksNow } from "../state/tasks-context";
+import { undoDrop } from "../state/undo-move";
+import { undoToast } from "../state/view-actions";
 import { useLaneNames } from "./board/use-lane-names";
 
 const NO_SECTION = "__none";
@@ -64,29 +65,35 @@ export const moveDown = relative(1);
 
 /** The keyboard equivalents of every drag (06-tasks §4.4), for row and card ⋯ menus. */
 export function useTaskMoves(task: TaskView, flat = false) {
-  const tasks = useTasks();
-  const focus = useTaskListFocus();
+  const now = useTasksNow();
+  const listFocus = useListFocusNow();
   const pathname = useRoutePathname();
   const { preferences } = useTasksPreferences();
   // Sorted or grouped lists offer no manual reordering; boards keep their flat order.
   const grouped = (preferences.groupBy[pathname] ?? "none") !== "none";
   const manual = flat || ((preferences.sort[pathname] ?? "manual") === "manual" && !grouped);
-  const all = projectViews(tasks.views, task.projectUrl);
   const groupRowsBy = flat ? preferences.boardGrouping[encodeRef(task.projectUrl)] : undefined;
-  const options: PlanOptions = { all, manual, flat, groupRowsBy };
   // Only a menu, a shortcut or a drop needs these, so a long list does not work them out per row.
-  const visible = () => visibleTasks(all, preferences.showCompletedInProject);
-  const issue = tasks.projects.some(
-    (project) => project.url === task.projectUrl && isIssuesProject(project),
-  );
+  const all = () => projectViews(now().views, task.projectUrl);
+  const options = (): PlanOptions => ({
+    all: all(),
+    manual,
+    flat,
+    groupRowsBy,
+  });
+  const visible = () => visibleTasks(all(), preferences.showCompletedInProject);
+  const issue = () =>
+    now().projects.some((project) => project.url === task.projectUrl && isIssuesProject(project));
   const plan = (make: Planner): DropPlan =>
-    issue ? { kind: "none" } : make(task, visible(), options);
+    issue() ? { kind: "none" } : make(task, visible(), options());
   /** Announces the outcome once the write settles; Retry plans again from fresh state. */
   const run = (relativeMake: Planner) => {
-    if (issue) return Promise.resolve(false);
+    if (issue()) return Promise.resolve(false);
+    const tasks = now();
+    const focus = listFocus();
     const views = visible();
-    const make = relativeMake.anchor?.(task, views, options) ?? relativeMake;
-    const first = make(task, views, options);
+    const make = relativeMake.anchor?.(task, views, options()) ?? relativeMake;
+    const first = make(task, views, options());
     if (first.kind === "none") return Promise.resolve(false);
     const names = projectNames(tasks.projects);
     const message = dropMessage(task, first, views, names, manual, flat);
@@ -109,14 +116,15 @@ export function useTaskMoves(task: TaskView, flat = false) {
         dropMessage(task, plan, tasks.cache.getSnapshot().views, names, manual, flat),
       announce: (text) => focus?.announce(text),
     });
+    const undo = undoDrop(first, tasks);
     return applyDropPlan(first, tasks, replan, retried).then((written) => {
       focus?.announce(written ? message : failedMessage(task));
       const moved = written && moveToast(first, names);
-      if (moved) toast.success(moved);
+      if (moved && undo) undoToast(moved, [undo]);
       return written;
     });
   };
-  return { visible, options, manual, grouped, plan, run };
+  return { visible, all, manual, grouped, groupRowsBy, plan, run };
 }
 
 export function MoveMenuItems({
@@ -143,11 +151,11 @@ export function MoveMenuItems({
   const rows = useLaneNames(project);
   const up = moves.plan(moveUp);
   const down = moves.plan(moveDown);
-  const parents = nesting ? nestCandidates(task, visible, moves.options.all) : [];
+  const parents = nesting ? nestCandidates(task, visible, moves.all()) : [];
   const parent = nesting ? effectiveParent(task, visible) : undefined;
   const section = (parent ?? task).sectionId;
   if (project && isIssuesProject(project)) return null;
-  const grouping = moves.options.groupRowsBy ?? "none";
+  const grouping = moves.groupRowsBy ?? "none";
   const lanes =
     grouping === "none"
       ? []

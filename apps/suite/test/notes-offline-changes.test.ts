@@ -777,6 +777,7 @@ it("says a note was changed elsewhere when only its format, history, trash date 
     { revisions: [revision("rev-0", "<p>Older</p>")] },
     { trashedAt: "2026-12-09T00:00:00Z" },
     { reminderId: "elsewhere" },
+    { repeat: "weekly" },
   ];
   for (const rest of changedElsewhere) {
     await lostLabelChange();

@@ -1,6 +1,7 @@
 {
   "name": "@jeswr/solid-media-log",
   "version": "0.1.0",
+  "securityCritical": false,
   "type": "module",
   "description": "Generated media log model, export mappings and pod repository for films, television, books and games.",
   "license": "MIT",

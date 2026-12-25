@@ -25,3 +25,13 @@ Retention removes delivered records older than thirty days and bounds each
 account's history to 2,000 entries. An older caller does not discard a newer
 timestamp as being in the future. When IndexedDB is unavailable, page memory
 keeps the same state transitions and survives scheduler remounts.
+
+A repeating reminder stores `sched:recurrence` with a `sched:frequency` of daily, weekly, monthly
+or yearly on the reminder node (`repeat.ts`). The first time stays in the note; each round is
+worked out in local time, so nothing is written when a reminder shows, and the delivery key is
+the round's own time. The 31st falls on the last day of shorter months.
+
+Reminders show only while Notes is open in a browser, and the picker says so. On opening, those
+missed in the last fourteen days are told together once; older ones are marked as delivered
+without a notice. Save for my calendar makes an `.ics` file with an alarm (`calendar-file.ts`),
+so a calendar can remind when Notes is closed.

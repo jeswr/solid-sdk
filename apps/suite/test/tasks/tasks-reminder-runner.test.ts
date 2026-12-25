@@ -708,6 +708,35 @@ function visibility(state: DocumentVisibilityState = "visible") {
 }
 
 describe("reminder scheduler", () => {
+  // They used to wait for the next five-minute tick, up to five minutes late.
+  it("shows a reminder at its own time, not at the next five-minute tick", async () => {
+    vi.useFakeTimers({ now });
+    const reminders = [{ offset: "bad" }, { offset: "-PT58M" }, { offset: "-PT59M" }];
+    const source = new Source(snapshot([view()], [stored(url, reminders)]));
+    const notify = vi.fn();
+    const scheduler = startReminderScheduler({
+      source,
+      store: createMemoryFiredStore(),
+      notify,
+    });
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(notify).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(notify).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(notify).toHaveBeenCalledTimes(2);
+    // A task edited afterwards is planned again, and a stopped scheduler wakes for nothing.
+    source.set(snapshot([view()], [stored(url, [{ offset: "-PT57M" }])]));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(notify).toHaveBeenCalledTimes(3);
+    const later = snapshot([view()], [stored(url, [{ offset: "-PT56M" }])]);
+    source.set(later);
+    // A change that leaves the tasks as they were plans nothing new.
+    source.set({ ...later });
+    scheduler.stop();
+    await vi.advanceTimersByTimeAsync(REMINDER_INTERVAL);
+    expect(notify).toHaveBeenCalledTimes(3);
+  });
   it("ticks once tasks load, every five minutes and on becoming visible, then stops", async () => {
     vi.useFakeTimers({ now });
     const source = new Source(snapshot([], [], { status: "loading" }));

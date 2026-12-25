@@ -350,6 +350,12 @@ sched:until a owl:DatatypeProperty ;
     rdfs:label "until"@en ;
     skos:definition "The last date/time at which the recurrence may produce an occurrence. Aligns to iCalendar UNTIL."@en .
 
+sched:bySetPos a owl:DatatypeProperty ;
+    rdfs:domain sched:RecurrenceRule ;
+    rdfs:range xsd:integer ;
+    rdfs:label "by set position"@en ;
+    skos:definition "Which of a period's by-day matches the rule keeps: 1 to 5 for the first to the fifth, or -1 for the last, so that a monthly rule by Friday with -1 repeats on the last Friday. Optional; without it every match counts. Aligns to iCalendar BYSETPOS."@en .
+
 # --- Task completion state ---
 sched:completed a owl:DatatypeProperty ;
     rdfs:domain sched:Task ;

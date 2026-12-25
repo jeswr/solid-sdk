@@ -65,10 +65,18 @@ import {
 } from "react";
 import { encodeRef } from "@/lib/refs";
 import { AppHeading } from "@/shell/app-frame";
-import { type DocumentApp, type DriveItem, nameOf, parentOf } from "../lib/client/client";
+import { AskForAccess } from "@/shell/share/ask-for-access";
+import {
+  type DocumentApp,
+  DriveError,
+  type DriveItem,
+  nameOf,
+  parentOf,
+} from "../lib/client/client";
 import { isOwnStorage } from "../lib/client/ownership";
 import { isWorkbookLike } from "../lib/client/workbook";
 import { appHref, appName, documentNoun } from "../lib/documents/documents";
+import type { Excerpt } from "../lib/find/match";
 import {
   createSelection,
   type SelectionState,
@@ -101,6 +109,7 @@ import {
 } from "../state/drag-items";
 import { useDrive } from "../state/drive-context";
 import { readDrop } from "../state/dropped-files";
+import { useStaying } from "../state/leaving";
 import { useDriveListingFocus } from "../state/listing-focus";
 import { PHONE, TOUCH, useMedia } from "../state/media";
 import { OwnerLabel } from "../state/ownership";
@@ -125,6 +134,25 @@ import { RenameField } from "./rename-field";
 import { isTyping } from "./shortcut-targets";
 import { Thumbnail } from "./thumbnail";
 
+/** The line that a search found inside a file, with the words that matched. */
+function MatchLine({ match }: { match: Excerpt }) {
+  const parts: ReactNode[] = [];
+  let at = 0;
+  for (const [start, end] of match.marks) {
+    parts.push(
+      match.text.slice(at, start),
+      <mark key={start}>{match.text.slice(start, end)}</mark>,
+    );
+    at = end;
+  }
+  return (
+    <span className="drv-match">
+      {parts}
+      {match.text.slice(at)}
+    </span>
+  );
+}
+
 /** DRV-12: a share notification the user has not opened since it arrived. */
 function UnreadMark({ item }: { item: BrowserItem }) {
   return item.unread ? (
@@ -134,8 +162,16 @@ function UnreadMark({ item }: { item: BrowserItem }) {
   ) : null;
 }
 
+/** How long a new title stands in for a listing that is still being read again. */
+const TITLE_WAIT_MS = 6000;
+
 export type BrowserItem = DriveItem &
-  InboxShareFields & { readonly folder?: string; readonly openedAt?: Date };
+  InboxShareFields & {
+    readonly folder?: string;
+    readonly openedAt?: Date;
+    /** The line inside the file that a search found. */
+    readonly match?: Excerpt;
+  };
 export type BrowserColumn =
   | "owner"
   | "modified"
@@ -297,8 +333,9 @@ function reconcileItem(item: DriveItem, row: DriveItem): DriveItem {
 }
 
 export function FileBrowser(props: FileBrowserProps) {
-  const { title, items, error, onRetry, folder, columns, empty, fixedOrder, refreshing } = props;
+  const { title, error, onRetry, folder, columns, empty, fixedOrder, refreshing } = props;
   const { prefs, updatePrefs, uploads, driveRoot, session, client } = useDrive();
+  const items = useStaying(client, props.items);
   const ui = useDriveUi();
   const actions = useDriveActions();
   const router = useRouter();
@@ -325,7 +362,8 @@ export function FileBrowser(props: FileBrowserProps) {
   const sections = useMemo<readonly BrowserSection[]>(() => {
     // Until the old address is gone, a renamed item can be listed under both: it is shown once.
     const twice = new Set(
-      folder ? items?.flatMap((item) => saving.get(item.url) ?? []) : undefined,
+      // A document keeps its address, and any number of them can have the same title.
+      folder ? items?.flatMap((item) => (item.app ? [] : (saving.get(item.url) ?? []))) : undefined,
     );
     const listed = items?.filter(
       (item) =>
@@ -412,12 +450,14 @@ export function FileBrowser(props: FileBrowserProps) {
     if (folder !== previous.folder || selectionRequest.current !== previous.request)
       setDetailsItems(selected);
   }, [folder, selected, setDetailsItems]);
+  // Items on their way out count here until they are gone: Details follows a moved one.
+  const { items: listedItems } = props;
   const previousItems = useRef<readonly BrowserItem[]>([]);
   useEffect(() => {
-    if (!items || refreshing) return;
+    if (!listedItems || refreshing) return;
     const before = new Set(previousItems.current.map((item) => item.url));
-    previousItems.current = items;
-    const byUrl = new Map(items.map((item) => [item.url, item]));
+    previousItems.current = listedItems;
+    const byUrl = new Map(listedItems.map((item) => [item.url, item]));
     setDetailsItems((current) => {
       const next = current.flatMap((item) => {
         const row = byUrl.get(item.url);
@@ -429,7 +469,7 @@ export function FileBrowser(props: FileBrowserProps) {
         ? current
         : next;
     });
-  }, [items, refreshing, setDetailsItems]);
+  }, [listedItems, refreshing, setDetailsItems]);
   const folderToFill = folder && rules.canAddTo(folder) ? folder : undefined;
   const { preview, setPreview } = ui;
   useEffect(() => {
@@ -519,12 +559,22 @@ export function FileBrowser(props: FileBrowserProps) {
     };
   }, [place]);
 
+  const latestItems = useRef(items);
+  latestItems.current = items;
+  /** Wait, a few seconds at most, until this listing shows an item under a name. */
+  const listedAs = async (url: string, name: string) => {
+    for (let waited = 0; waited < TITLE_WAIT_MS; waited += 100) {
+      if (latestItems.current?.find((each) => each.url === url)?.name === name) return;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  };
+
   /** Take on a new name, or say what is wrong with it. */
   const submitName = (item: BrowserItem, typed: string, leaving: boolean): string | undefined => {
     const name = typed.trim();
     const problem =
-      validateName(typed) ??
-      (folder && items?.some((other) => other.url !== item.url && other.name === name)
+      (item.app ? (name ? undefined : "Enter a name") : validateName(typed)) ??
+      (folder && !item.app && items?.some((other) => other.url !== item.url && other.name === name)
         ? `There is already an item named ${name} here`
         : undefined);
     if (problem && !leaving) return problem;
@@ -533,7 +583,7 @@ export function FileBrowser(props: FileBrowserProps) {
       if (problem && name && name !== item.name) toast.error(problem);
       return undefined;
     }
-    if (item.kind === "file" && extensionChange(item.name, name)?.from) {
+    if (item.kind === "file" && !item.app && extensionChange(item.name, name)?.from) {
       ui.openDialog({ kind: "rename", item, name });
       return undefined;
     }
@@ -543,7 +593,12 @@ export function FileBrowser(props: FileBrowserProps) {
         if (shown.current === place) setRenaming({ url: item.url, value: name, error });
         else toast.error(error);
       })
-      .then((url) => url && folder && setAwaited([url]))
+      .then((url) => {
+        if (url && folder) setAwaited([url]);
+        return Boolean(url);
+      })
+      // The listing still says the old title until it has been read again.
+      .then((done) => (done && item.app ? listedAs(item.url, name) : undefined))
       .finally(() =>
         setSaving((current) => new Map([...current].filter(([url]) => url !== item.url))),
       );
@@ -705,7 +760,7 @@ export function FileBrowser(props: FileBrowserProps) {
         return ui.setDetailsOpen((open) => !open);
       case (event.key === "F2" || (event.key === "n" && !mod)) &&
         targets.length === 1 &&
-        rules.canMove(targets):
+        rules.canRename(targets[0] as DriveItem):
         event.preventDefault();
         return ui.startRename(targets[0] as DriveItem);
       case event.key === "m" && !mod && targets.length > 0 && rules.canMove(targets):
@@ -1126,6 +1181,9 @@ export function FileBrowser(props: FileBrowserProps) {
           <>
             <h2>Can't open this folder</h2>
             <p>{errorMessage(error, "The storage didn't respond")}</p>
+            {folder && error instanceof DriveError && error.status === 403 && (
+              <AskForAccess session={session} url={folder} />
+            )}
           </>
         )}
         {onRetry ? (
@@ -1232,7 +1290,7 @@ export function FileBrowser(props: FileBrowserProps) {
                 >
                   {thumbnail(item)}
                   <span className="drv-card-name" data-saving={saving.has(item.url) || undefined}>
-                    {actions.starred.has(item.url) ? (
+                    {actions.isStarred(item) ? (
                       <Star aria-label="Starred" className="drv-star-mark" size={14} />
                     ) : null}
                     {saving.get(item.url) ?? item.name}
@@ -1249,6 +1307,7 @@ export function FileBrowser(props: FileBrowserProps) {
                             ? "Folder"
                             : `Modified ${formatModified(item.modified)}`}
                   </span>
+                  {item.match ? <MatchLine match={item.match} /> : null}
                 </button>
               )}
               {menuButton}
@@ -1274,7 +1333,7 @@ export function FileBrowser(props: FileBrowserProps) {
     const row = (item: BrowserItem) => {
       const isSelected = selection.selected.includes(item.url);
       const isActive = selection.focus === item.url || (!selection.focus && item === visible[0]);
-      const starred = actions.starred.has(item.url);
+      const starred = actions.isStarred(item);
       if (arriving.has(item.url))
         return (
           <tr key={item.url} data-uploading aria-busy="true">
@@ -1350,6 +1409,7 @@ export function FileBrowser(props: FileBrowserProps) {
                             ? formatModified(item.modified)
                             : `${formatModified(item.modified)} · ${formatSize(item)}`}
                     </span>
+                    {item.match ? <MatchLine match={item.match} /> : null}
                   </span>
                   <button
                     type="button"
@@ -1426,7 +1486,7 @@ export function FileBrowser(props: FileBrowserProps) {
               {columns.includes("size") ? (
                 <td className="drv-col-size">{formatSize(item)}</td>
               ) : null}
-              {columns.includes("shared") ? <SharedCell url={item.url} /> : null}
+              {columns.includes("shared") ? <SharedCell url={item.target ?? item.url} /> : null}
               <td className="drv-cell-menu">{menuButton}</td>
             </tr>
           )}

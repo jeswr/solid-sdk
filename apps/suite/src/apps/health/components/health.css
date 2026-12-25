@@ -1017,6 +1017,13 @@
   min-width: 0;
   text-align: center;
 }
+@media (max-width: 420px) {
+  /* "Dec 20" over two lines, so that enlarged text does not make the page scroll sideways. */
+  .hlt-bars-days > span {
+    min-width: 0;
+    white-space: normal;
+  }
+}
 .hlt-bars-days > span[data-today] {
   color: var(--foreground);
   font-weight: 600;

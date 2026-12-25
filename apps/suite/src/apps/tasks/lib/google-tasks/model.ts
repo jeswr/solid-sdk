@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+import type { RecurrenceRule } from "../model/recurrence";
 import type { TodoistProjectDraft, TodoistTaskDraft, TodoistWarning } from "../todoist";
 
 export const MAX_GOOGLE_TASKS_JSON_BYTES = 4 * 1024 * 1024;
@@ -39,6 +40,7 @@ export interface TaskImportDraft extends Omit<TodoistTaskDraft, "priority"> {
   readonly priority?: TodoistTaskDraft["priority"];
   readonly state?: "open" | "closed";
   readonly completedAt?: string;
+  readonly recurrence?: RecurrenceRule;
 }
 
 export interface ProjectImportDraft<Warning = TodoistWarning | GoogleTasksWarning>

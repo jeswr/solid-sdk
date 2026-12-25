@@ -9,6 +9,7 @@ import {
   type AccountOptions,
   conversationAccount,
   digest,
+  keyedDigest,
   parseTimestamp,
   record,
 } from "./parsers.js";
@@ -43,10 +44,16 @@ function parts(values: unknown): string[] {
     .filter(Boolean);
 }
 
+/** Options for reading an export file. */
+export interface ExportParseOptions extends AccountOptions {
+  /** Whether this device has already imported a conversation under the given ID. */
+  isImported?: (conversationId: string) => boolean;
+}
+
 function parse(
   text: string,
   provider: "chatgpt" | "claude",
-  options: AccountOptions,
+  options: ExportParseOptions,
 ): ChatConversation[] {
   // Validate even empty exports before any upload or credential acquisition.
   const account = normalizeChatAccount(options.account);
@@ -62,10 +69,18 @@ function parse(
     const title = string(provider === "chatgpt" ? raw.title : raw.name) ?? "Untitled conversation";
     const created =
       provider === "chatgpt" ? seconds(raw.create_time) : parseTimestamp(raw.created_at);
-    const sourceId =
-      string(raw.id) ?? string(raw.conversation_id) ?? string(raw.uuid) ?? digest(raw);
+    const sourceId = string(raw.id) ?? string(raw.conversation_id) ?? string(raw.uuid);
     // Separate Claude.ai exports from Claude Code hooks, even if a source ID is reused.
-    const scoped = conversationAccount(digest([`${provider}-export`, sourceId]), account);
+    const scope = (id: string) => conversationAccount(digest([`${provider}-export`, id]), account);
+    // Without an ID the content identifies the conversation. One imported before the
+    // fingerprint was keyed keeps the ID it already has.
+    const scopeByContent = () => {
+      const legacy = scope(digest(raw));
+      return options.isImported?.(legacy.conversationId)
+        ? legacy
+        : scope(keyedDigest(raw, options.identityKey));
+    };
+    const scoped = sourceId === undefined ? scopeByContent() : scope(sourceId);
     const { conversationId } = scoped;
     const messages: ChatMessage[] = [];
     const contents = new Map<string, string[]>();
@@ -137,13 +152,19 @@ function parse(
  * All mapping branches are retained chronologically, as in the Pod Manager importer.
  * Missing timestamps use the conversation timestamp, then the Unix epoch. IDs are opaque and stable.
  */
-export function parseChatgptExport(text: string, options: AccountOptions = {}): ChatConversation[] {
+export function parseChatgptExport(
+  text: string,
+  options: ExportParseOptions = {},
+): ChatConversation[] {
   return parse(text, "chatgpt", options);
 }
 
 /** Parse bounded Claude.ai conversations.json exports, dropping attachments, tools and thinking.
  * Text and titles are redacted before returning; missing timestamps use the same deterministic fallback.
  */
-export function parseClaudeExport(text: string, options: AccountOptions = {}): ChatConversation[] {
+export function parseClaudeExport(
+  text: string,
+  options: ExportParseOptions = {},
+): ChatConversation[] {
   return parse(text, "claude", options);
 }

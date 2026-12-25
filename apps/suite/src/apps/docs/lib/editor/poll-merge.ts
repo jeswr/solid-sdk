@@ -2,7 +2,11 @@
 // AUTHORED-BY Claude Opus 5.5
 import type { CollabMode } from "../../editor/collaboration";
 
-/** DOC-06 §6.1, the "neither capability" row: others' changes are merged by polling. */
+/**
+ * DOC-06 §6.1, the "neither capability" row: others' changes are merged by polling. `useDocument`
+ * also watches the update log, which tells of a change within seconds; this full merge is the net
+ * under it.
+ */
 export const POLL_MERGE_INTERVAL = 30_000;
 
 /** What a person should expect when somebody else edits the same document. */
@@ -12,10 +16,8 @@ export function collabHint(mode: CollabMode): string {
       return "People you share with can edit at the same time.";
     case "reconnecting":
       return "Live editing was interrupted. Your changes are still being saved.";
-    case "updates":
-      return "Other people's changes appear within a few seconds.";
     default:
-      return "Other people's changes are merged in about every 30 seconds.";
+      return "Other people's changes appear within a few seconds.";
   }
 }
 

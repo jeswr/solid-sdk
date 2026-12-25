@@ -78,7 +78,9 @@ Lifecycle:
   returns the same grant object for any URL an existing grant covers, and revoking it ends it
   for every holder, so the backend counts open handles per core and grant (sst-3f71). Each
   handle's `revoke()` lets go once; the grant is revoked only when the last handle lets go and
-  the core still holds it.
+  the core still holds it. `{ agreedBefore: true }` stands for the click, for one exact address that
+  `lib/other-pods/agreements.ts` still lists for this account.
+  That option and `{ exact: true }` give an address a grant of its own beside a folder's.
 
 Sessions from the earlier single-account backend are in pod-auth's unscoped namespace, which
 the account manager does not read: after this change each person signs in once more. On the
@@ -205,9 +207,12 @@ answers `{ enabled, available }`: `available` is the secure store's `status().us
 preference says, so Settings shows the toggle off and disabled with "Set a screen lock on this
 device to use this." instead of claiming protection the device cannot give.
 
-Signing out of an account whose grant stayed locked asks to unlock it first, because pod-auth
-purges a grant it cannot read without revoking it at the issuer. A refused unlock keeps the
-grant and returns a persistent notice (`lockedSignOut`, sst-htgg). Cancelling a sign-in
+Signing out of an account whose grant stayed locked asks to unlock it first, because revoking it at
+the issuer needs its token. A refused unlock keeps the grant and returns a persistent notice
+(`lockedSignOut`, sst-htgg). When the provider cannot be reached, or an unlock is refused only
+after the account went, the account is signed out here and pod-auth keeps the grant for one use,
+revoking it (`pendingSignOut`, `refusedSignOut`, sst-6c4a): the backend asks it to try again on
+`online`, and each start's restore does too. Cancelling a sign-in
 dismisses its repeated unlock prompt, and a platform lockout fails with `locked-out` (sst-nmgf).
 Token reads pass on pod-auth's signal (and the unlock read the sign-in's), so the native store
 dismisses a prompt whose read was abandoned; an abandoned read is not counted as a refusal, and

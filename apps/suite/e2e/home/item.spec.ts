@@ -2,8 +2,10 @@
 
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { assetMarker } from "../../src/lib/demo-pod/assets";
+import { encodeRef } from "../../src/lib/refs";
 import { seedDemoSession } from "../demo-session";
-import { savedSnapshot } from "../demo-storage";
+import { editSavedPod, savedSnapshot } from "../demo-storage";
 
 test.beforeEach(({ page }) => seedDemoSession(page));
 
@@ -156,4 +158,51 @@ test("focused card and detail shortcuts open item-filtered access management", a
   await ready(page, route as string);
   await page.keyboard.press(".");
   await expect(page).toHaveURL(/\/permissions\?item=/);
+});
+
+// AUTHORED-BY Claude Opus 5.6
+test("a file over 25 MB shows its details, Drive and a download, without being read (sst-97f6)", async ({
+  page,
+}) => {
+  await ready(page, "/home");
+  await expect
+    .poll(() =>
+      savedSnapshot(page).then(
+        () => true,
+        () => false,
+      ),
+    )
+    .toBe(true);
+  const film = `${root}drive/allotment-film.mp4`;
+  await editSavedPod(page, (snapshot) => ({
+    ...snapshot,
+    resources: [
+      ...snapshot.resources,
+      [
+        film,
+        {
+          body: assetMarker({ path: "/samples/allotment-film.mp4", size: 48_000_000 }),
+          contentType: "video/mp4",
+          etag: '"film"',
+          modified: Date.now(),
+          created: Date.now(),
+        },
+      ],
+    ],
+  }));
+  const asked: string[] = [];
+  page.on("request", (request) => asked.push(request.url()));
+  await ready(page, `/home/files/i/${encodeRef(film)}`);
+  await expect(page.getByRole("heading", { level: 1, name: "allotment-film.mp4" })).toBeVisible();
+  const notice = page.getByRole("region", { name: "Large file", exact: true });
+  await expect(notice).toContainText("This file is too large to show here (");
+  await expect(notice.getByRole("button", { name: "Download", exact: true })).toBeVisible();
+  expect(asked.filter((url) => url.includes("allotment-film.mp4"))).toEqual([]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await accessible(page);
+  await notice.screenshot({
+    path: `../../artifacts/playwright/shell/large-file-${test.info().project.name}.png`,
+  });
+  await notice.getByRole("link", { name: "Open in Drive", exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`/drive/p/${encodeRef(film)}`));
 });

@@ -5,6 +5,7 @@ import { withDPoPNonceRetry } from "./dpopNonce.js";
 import { TokenType } from "./lws/constants.js";
 import { type AuthorizationServerPolicy, LwsTokenProvider } from "./lws/LwsTokenProvider.js";
 import { ReactiveAuthenticationClient } from "./ReactiveAuthenticationClient.js";
+import { validateAuthorizationResponse } from "./signInAnswer.js";
 import { type HttpOptions, oauthOptions } from "./transport.js";
 import { webIdTrustsIssuer } from "./webId.js";
 
@@ -262,7 +263,10 @@ export async function createServerOidcClient(options: ServerOidcOptions) {
         state.redirectUri !== options.redirectUri
       )
         throw new Error("Pod callback mismatch");
-      const parameters = oauth.validateAuthResponse(as, client, url, state.state);
+      const parameters = validateAuthorizationResponse(as, client, url, state.state, {
+        serverQuirks: false,
+        fixedAuthorizationServer: false,
+      });
       const result = await withDPoPNonceRetry(async () =>
         tokens(
           await oauth.authorizationCodeGrantRequest(

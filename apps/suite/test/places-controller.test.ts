@@ -746,3 +746,61 @@ it("shows the places when another change overtakes the opening", async () => {
   await removing;
   await vi.waitFor(() => expect(controller.getSnapshot().status).toBe("ready"));
 });
+
+const placeIn = (name: string, ...lists: string[]) => ({
+  ...structuredClone(place),
+  url: `https://pod.example/places/places/${name}.ttl`,
+  data: { ...place.data, name, ...(lists.length ? { lists } : {}) } as PlaceData,
+});
+const listsOf = (controller: ReturnType<typeof setup>["controller"]) =>
+  controller.getSnapshot().snapshot.places.map(({ data }) => data.lists ?? []);
+async function withLists() {
+  const all = setup();
+  const places = [placeIn("a", "Ghent"), placeIn("b", "ghent", "Food"), placeIn("c")];
+  all.repo.load.mockImplementation(async () => ({ places, visits: [], journeys: [] }));
+  await all.controller.open();
+  return { ...all, urls: places.map(({ url }) => url) };
+}
+it("renames and deletes a list on every place at once, and can put it back", async () => {
+  const { controller, repo, urls, failed } = await withLists();
+  const renaming = controller.relist(urls, { remove: "Ghent", add: "Belgium" });
+  // Shown before the storage has answered. The place outside the list isn't touched.
+  expect(listsOf(controller)).toEqual([["Belgium"], ["Food", "Belgium"], ["Belgium"]]);
+  expect(await renaming).toEqual(urls);
+  const inIt = urls.slice(0, 2);
+  expect(await controller.relist(inIt, { remove: "Belgium" })).toEqual(inIt);
+  expect(listsOf(controller)).toEqual([[], ["Food"], ["Belgium"]]);
+  // An empty set is no set at all, so that nothing is left in the file.
+  expect(repo.savePlace).toHaveBeenLastCalledWith(expect.anything(), { lists: ["Food"] });
+  expect(repo.savePlace).toHaveBeenCalledWith(expect.anything(), { lists: undefined });
+  expect(await controller.relist(inIt, { add: "Belgium" })).toEqual(inIt);
+  expect(listsOf(controller)).toEqual([["Belgium"], ["Food", "Belgium"], ["Belgium"]]);
+  repo.savePlace.mockClear();
+  expect(await controller.relist(urls, { add: "belgium" })).toEqual([]);
+  expect(repo.savePlace).not.toHaveBeenCalled();
+  expect(failed).not.toHaveBeenCalled();
+});
+it("keeps two quick changes to the lists of one place", async () => {
+  const { controller, urls } = await withLists();
+  const [url] = urls as [string];
+  const both = [
+    controller.relist([url], { add: "Want to go" }),
+    controller.relist([url], { remove: "Ghent" }),
+  ];
+  expect(listsOf(controller)[0]).toEqual(["Want to go"]);
+  await Promise.all(both);
+  expect(listsOf(controller)[0]).toEqual(["Want to go"]);
+});
+it("says once that a list could not be changed, and shows what the storage holds", async () => {
+  const { controller, repo, urls, failed } = await withLists();
+  repo.savePlace.mockRejectedValueOnce(new Error("Offline"));
+  repo.load.mockClear();
+  expect(await controller.relist(urls, { add: "Belgium" })).toBeUndefined();
+  expect(failed).toHaveBeenCalledOnce();
+  expect(failed.mock.calls[0]![0]).toContain("Could not change this list for every place");
+  expect(listsOf(controller)).toEqual([["Ghent"], ["ghent", "Food"], []]);
+  expect(repo.load).toHaveBeenCalledOnce();
+  controller.dispose();
+  expect(await controller.relist(urls, { add: "Belgium" })).toBeUndefined();
+  expect(repo.load).toHaveBeenCalledOnce();
+});

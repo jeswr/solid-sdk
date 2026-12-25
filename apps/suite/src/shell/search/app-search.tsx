@@ -112,7 +112,12 @@ function SearchBoxWithSuite({ app, search, onLeave }: AppSearchProps & { onLeave
   // In the phone sheet the page is covered, so matches are listed there whatever the page does.
   const filters = onLeave || everywhere ? undefined : search.onChange;
   const suggest = search.suggest !== false && !filters;
-  const { results, settled } = useSuggestions(everywhere ? undefined : app, suggest ? sought : "");
+  // An app that has its items loaded finds them itself.
+  const own = suggest && !everywhere && typeof search.suggest === "function" && search.suggest;
+  const found = useSuggestions(everywhere ? undefined : app, suggest && !own ? sought : "");
+  const { results, settled } = own
+    ? { results: sought ? own(sought).slice(0, SUGGESTIONS) : [], settled: open }
+    : found;
   const options = open ? [...places, ...results].map((match) => match.id).concat(EVERYWHERE) : [];
   const { active, setActive, move } = useActiveOption(id, options);
   const label = search.scopeLabel.replace(/^in /, "");

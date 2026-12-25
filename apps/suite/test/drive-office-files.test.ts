@@ -119,3 +119,16 @@ it.each([
   );
   expect([response.status, asked]).toEqual([304, 1]);
 });
+
+it("asks again without the version when a server takes that for an unchanged file", async () => {
+  const asked: (string | null)[] = [];
+  const response = await askVersion(
+    async (headers) => {
+      const named = new Headers(headers).get("if-match");
+      asked.push(named);
+      return new Response(null, { status: named ? 304 : 200 });
+    },
+    new Headers({ "if-match": '"a"' }),
+  );
+  expect([response.status, asked]).toEqual([200, ['"a"', null]]);
+});

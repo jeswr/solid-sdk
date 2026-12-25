@@ -52,7 +52,7 @@ function metadataKey(item: DriveItem): string {
     item.size,
     item.modified?.getTime(),
     // A document's title arrives after its row.
-    ...(item.app ? [item.name] : []),
+    ...(item.app ? [item.name, item.target ?? null] : []),
   ]);
 }
 
@@ -105,6 +105,10 @@ function useLiveResources(initial: readonly DriveItem[], activationId?: string) 
               ...found,
               app: item.app,
               name: item.name,
+              // The file that puts a document in a folder has a size and date of its own.
+              ...(item.target ? { target: item.target } : {}),
+              ...(item.target && item.modified ? { modified: item.modified } : {}),
+              ...(item.target && item.size !== undefined ? { size: item.size } : {}),
               ...(item.excerpt ? { excerpt: item.excerpt } : {}),
             }
           : found;

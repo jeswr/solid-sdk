@@ -69,6 +69,7 @@ async function openLibrary(session: PodSession): Promise<FormsLibrary> {
     storage,
     formsFolder,
     copiesFolder: async () => (await ensure("forms/responses/")).url,
+    keysFolder: async () => (await ensure("forms/marks/")).url,
   });
   const access = createFormAccess(storage, viewed);
   if (session.mode === "demo") {

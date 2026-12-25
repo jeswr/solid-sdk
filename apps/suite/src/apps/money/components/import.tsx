@@ -11,6 +11,15 @@ import { useEffect, useRef, useState } from "react";
 import { formatDay } from "@/lib/dates";
 import { encodeRef } from "@/lib/refs";
 import { isOpen } from "../lib/data/accounts";
+import {
+  type BankFile,
+  type Mapping,
+  previewPart,
+  readBankFile,
+  type StatementAnswers,
+  usualPart,
+} from "../lib/data/bank-file";
+import { type MoneyClient, readOnce } from "../lib/data/container";
 import { accountNames } from "../lib/data/download";
 import {
   commitImport,
@@ -18,7 +27,6 @@ import {
   type PreviewRow,
   previewImport,
   recoveryPreview,
-  suggestMapping,
 } from "../lib/data/import";
 import { matchesFilters } from "../lib/data/ledger";
 import { importRules } from "../lib/data/rules";
@@ -31,12 +39,27 @@ import {
   DateFormatError,
 } from "../lib/import";
 import { MAX_STATEMENT_BYTES, readStatementText } from "../lib/import/statement-text";
+import { MoneyIoError } from "../lib/model";
 import { useIncompleteFigures, useMoney } from "../state/money-context";
 import { BankCheck } from "./bank-check";
 import { AccountDialog, Amount, CategorySelect, MoneySelect } from "./money-forms";
 
 type Step = "choose" | "map" | "preview" | "import" | "done";
-const steps = ["Choose file", "Map columns", "Preview", "Import", "Done"];
+const STEPS: readonly { id: Step; label: string }[] = [
+  { id: "choose", label: "Choose file" },
+  { id: "map", label: "Map columns" },
+  { id: "preview", label: "Preview" },
+  { id: "import", label: "Import" },
+  { id: "done", label: "Done" },
+];
+/** A row of the preview, with what the person has settled in it, which another reading keeps. */
+type Row = PreviewRow & { readonly own?: { readonly include?: true; readonly category?: true } };
+/** What went wrong while a file was read, and whether the same file can work another time. */
+const problemOf = (failure: unknown, fallback: string) =>
+  failure instanceof TypeError || failure instanceof MoneyIoError
+    ? { text: "Money couldn't reach your pod. Check your connection and try again.", again: true }
+    : { text: failure instanceof Error ? failure.message : fallback, again: false };
+const list = new Intl.ListFormat("en-GB");
 const transactionsText = (count: number) =>
   `${count.toLocaleString()} ${count === 1 ? "transaction" : "transactions"}`;
 const dateQuestion = ({ unclear }: DateFormatError) =>
@@ -58,14 +81,29 @@ export function ImportScreen() {
   const names = accountNames(money.accounts);
   const [step, setStep] = useState<Step>("choose");
   const [add, setAdd] = useState(false);
-  const [file, setFile] = useState<{ name: string; text: string; format: "csv" | "ofx" }>();
+  const [file, setFile] = useState<{
+    source: File;
+    name: string;
+    text: string;
+    format: "csv" | "ofx";
+  }>();
+  /** What a bank's own layout held, when it was read without matching columns. */
+  const [bank, setBank] = useState<Extract<BankFile, { kind: "bank" }>["statement"]>();
+  const [answers, setAnswers] = useState<StatementAnswers>({});
+  const [partKey, setPartKey] = useState<string>();
+  /** The columns have to be matched, or somebody wants to look at them. */
+  const [matching, setMatching] = useState(false);
   const [balanceColumn, setBalanceColumn] = useState("none");
-  const [mapping, setMapping] = useState<ReturnType<typeof suggestMapping>>();
+  const [mapping, setMapping] = useState<Mapping>();
+  /** A column of a bank's file that may say which way money went. */
+  const [unclear, setUnclear] = useState<string>();
   const [options, setOptions] = useState<CsvOptions>({
     columns: { date: 0, description: 1, amount: 2 },
   });
-  const [rows, setRows] = useState<PreviewRow[]>([]);
+  const [rows, setRows] = useState<Row[]>([]);
   const [error, setError] = useState("");
+  /** Does again what failed, when that can help; otherwise another file has to be chosen. */
+  const [retry, setRetry] = useState<() => void>();
   const [dateProblem, setDateProblem] = useState("");
   const [amountProblem, setAmountProblem] = useState("");
   const [busy, setBusy] = useState(false);
@@ -90,32 +128,107 @@ export function ImportScreen() {
     },
     [],
   );
-  const invalidate = () => {
+  /** The file that is being read, for as long as it isn't shown. */
+  const reading = useRef<File | undefined>(undefined);
+  /** The pod as the preview read it, so that turning money round doesn't read it all again. */
+  const looked = useRef<MoneyClient>(money.session);
+  const invalidate = (keepRows = false) => {
     generation.current++;
     reviewed.current = null;
-    setRows([]);
+    reading.current = undefined;
+    if (!keepRows) setRows([]);
     setRecover(false);
     setError("");
+    setRetry(undefined);
     setDateProblem("");
     setAmountProblem("");
     setBusy(false);
   };
   /** Of a file with several accounts, the rows for this one, when the file names it. */
-  const rowsOf = (
-    next: CsvOptions,
-    from: ReturnType<typeof suggestMapping> | undefined,
-    id: string,
-  ): CsvOptions => {
+  const rowsOf = (next: CsvOptions, from: Mapping | undefined, id: string): CsvOptions => {
     const { only: _only, ...rest } = next;
     const name = names.get(id);
     return from && name && from.fileAccounts.length > 1 && from.fileAccounts.includes(name)
       ? { ...rest, only: { column: from.accountColumn, value: name } }
       : rest;
   };
+  const part =
+    bank &&
+    account &&
+    (bank.parts.find(({ key }) => key === partKey) ??
+      usualPart(bank.parts, {
+        label: names.get(account.id) ?? account.label,
+        currency: account.currency,
+      }));
+  const text = part?.text ?? file?.text ?? "";
+  /** Works out what a file is; what it leaves open is asked on this step or at the columns. */
+  const identify = async (source: File, contents: string, id: string, given: StatementAnswers) => {
+    const found = await readBankFile(
+      money.session,
+      source,
+      contents,
+      id,
+      money.transactions,
+      given,
+    );
+    return () => {
+      setAnswers(given);
+      if (found.kind === "bank") {
+        setBank(found.statement);
+        setUnclear(found.unclear);
+        setMapping(undefined);
+        setMatching(false);
+        setOptions(found.options);
+        return;
+      }
+      const { mapping: suggested, sure } = found;
+      const next = rowsOf(suggested.options, suggested, id);
+      setBank(undefined);
+      setUnclear(suggested.unclear);
+      setMapping(suggested);
+      setOptions(next);
+      setMatching(!sure || (suggested.fileAccounts.length > 1 && !next.only));
+      setBalanceColumn(suggested.balanceColumn >= 0 ? String(suggested.balanceColumn) : "none");
+    };
+  };
+  const cantRead = (failure: unknown, source: File, id: string) => {
+    const { text: problem, again } = problemOf(failure, "Couldn't read this statement");
+    setError(problem);
+    setRetry(again ? () => () => void readFile(source, id) : undefined);
+    // Choosing the same file once more has to count as a choice.
+    if (fileInput.current) fileInput.current.value = "";
+  };
+  /** Reads the chosen file again, for another account or with an answer it needed. */
+  const reread = async (id: string, given: StatementAnswers) => {
+    if (file?.format !== "csv") return;
+    const request = generation.current;
+    setBusy(true);
+    try {
+      const show = await identify(file.source, file.text, id, given);
+      if (request === generation.current) show();
+    } catch (failure) {
+      if (request !== generation.current) return;
+      // What was read for the account before says nothing about this one.
+      setFile(undefined);
+      setMapping(undefined);
+      setBank(undefined);
+      setUnclear(undefined);
+      cantRead(failure, file.source, id);
+    } finally {
+      if (request === generation.current) setBusy(false);
+    }
+  };
   const chooseAccount = (id: string) => {
+    const unread = reading.current;
     invalidate();
     setAccountId(id);
-    setOptions(rowsOf(options, mapping, id));
+    setPartKey(undefined);
+    if (unread) void readFile(unread, id);
+    else void reread(id, answers);
+  };
+  const answer = (change: StatementAnswers) => {
+    invalidate();
+    void reread(accountId, { ...answers, ...change });
   };
   const changeOptions = (next: CsvOptions) => {
     invalidate();
@@ -125,13 +238,18 @@ export function ImportScreen() {
     invalidate();
     setStep(next);
   };
-  const readFile = async (chosen?: File) => {
+  const readFile = async (chosen: File | undefined, id = accountId) => {
     if (!chosen) return;
     invalidate();
+    reading.current = chosen;
     const request = generation.current;
     setStep("choose");
     setFile(undefined);
     setMapping(undefined);
+    setBank(undefined);
+    setUnclear(undefined);
+    setPartKey(undefined);
+    setMatching(false);
     setBusy(true);
     try {
       if (chosen.size > MAX_STATEMENT_BYTES)
@@ -139,62 +257,88 @@ export function ImportScreen() {
       const text = await readStatementText(chosen);
       if (request !== generation.current) return;
       const format = detectFormat(chosen.name, text);
+      const show = format === "csv" && (await identify(chosen, text, id, {}));
+      if (request !== generation.current) return;
+      reading.current = undefined;
       setRecover(false);
-      setFile({ name: chosen.name, text, format });
-      if (format === "csv") {
-        const suggested = suggestMapping(text);
-        setMapping(suggested);
-        setOptions(rowsOf(suggested.options, suggested, accountId));
-        setBalanceColumn(suggested.balanceColumn >= 0 ? String(suggested.balanceColumn) : "none");
-      }
+      setFile({ source: chosen, name: chosen.name, text, format });
+      if (show) show();
     } catch (failure) {
       if (request !== generation.current) return;
       setFile(undefined);
-      setError(failure instanceof Error ? failure.message : "Couldn't read this statement");
+      cantRead(failure, chosen, id);
     } finally {
       if (request === generation.current) setBusy(false);
     }
   };
-  const preview = async () => {
-    if (!account || !file) return;
-    invalidate();
+  const preview = async (chosen: CsvOptions = options, keep = false) => {
+    if (!account || !file || (bank && !part)) return;
+    if (part?.currency && part.currency !== account.currency) {
+      setError(
+        `These payments are in ${part.currency} and ${account.label} is in ${account.currency}. Choose or create an account in ${part.currency}.`,
+      );
+      return;
+    }
+    invalidate(keep);
     const request = generation.current;
     setBusy(true);
+    if (!keep) looked.current = readOnce(money.session);
+    const client = looked.current;
     try {
       const rules = importRules(money.rules, money.categories);
       const saved = await recoveryPreview(
-        money.session,
+        client,
         account.id,
         account.currency,
-        file.text,
+        text,
         file.format,
-        options.only,
+        chosen.only,
       );
       if (request !== generation.current) return;
       const result =
         saved ??
-        (await previewImport(
-          money.session,
-          account.id,
-          account.currency,
-          file.text,
-          file.format,
-          options,
-          rules,
-        ));
+        (part
+          ? await previewPart(client, account.id, account.currency, part, chosen, rules)
+          : await previewImport(
+              client,
+              account.id,
+              account.currency,
+              text,
+              file.format,
+              chosen,
+              rules,
+            ));
       if (request !== generation.current) return;
       setRecover(saved !== undefined);
       if (!result.length)
         throw new Error("This statement has no transactions. Choose another file.");
-      setRows(result);
+      // What was settled while this was worked out counts too.
+      setRows((current) =>
+        result.map((row, index) => {
+          const { own, include, category } = (keep && current[index]) || {};
+          return {
+            ...row,
+            ...(own && { own }),
+            ...(own?.include && include !== undefined && { include }),
+            ...(own?.category && { category, suggested: false }),
+          };
+        }),
+      );
       reviewed.current = request;
       setStep("preview");
     } catch (failure) {
       if (request !== generation.current) return;
       // Trying again can't answer this one, so it is asked where it can be answered.
-      if (failure instanceof DateFormatError) setDateProblem(dateQuestion(failure));
-      else if (failure instanceof AmountFormatError) setAmountProblem(amountQuestion(failure));
-      else setError(failure instanceof Error ? failure.message : "Couldn't parse this statement");
+      if (failure instanceof DateFormatError || failure instanceof AmountFormatError) {
+        setMatching(true);
+        setStep("map");
+        if (failure instanceof DateFormatError) setDateProblem(dateQuestion(failure));
+        else setAmountProblem(amountQuestion(failure));
+      } else {
+        const { text: problem, again } = problemOf(failure, "Couldn't parse this statement");
+        setError(problem);
+        setRetry(again ? () => () => void preview(chosen, keep) : undefined);
+      }
     } finally {
       if (request === generation.current) setBusy(false);
     }
@@ -204,6 +348,19 @@ export function ImportScreen() {
   );
   const transferColumn = options.hasHeader === false ? -1 : (mapping?.transferColumn ?? -1);
   const transfers = mappedRows?.filter((row) => Boolean(row[transferColumn]?.trim())).length ?? 0;
+  const transferHint = transfers > 0 && (
+    <p className="mon-hint">
+      {transfers === 1 ? "1 row is one side" : `${transfers.toLocaleString()} rows are sides`} of
+      transfers between your accounts. They come in as ordinary payments, so they count as spending
+      or money in.
+    </p>
+  );
+  const signHint = unclear !== undefined && (
+    <p className="mon-hint">
+      “{unclear}” may say which payments are money in and which are money out. Check that they come
+      in the right way round.
+    </p>
+  );
   const unsorted = rows.filter((row) => row.include && !row.category).length;
   /** What was just imported and still has no category, as the ledger has it now. */
   const imported = new Set(made?.transactions.map((row) => row.id));
@@ -214,7 +371,32 @@ export function ImportScreen() {
           imported.has(row.id) &&
           matchesFilters(row, { category: "uncategorised" }, money.categories),
       ).length;
-  const active = ["choose", "map", "preview", "import", "done"].indexOf(step);
+  const steps = STEPS.filter(({ id }) => id !== "map" || matching);
+  const active = steps.findIndex(({ id }) => id === step);
+  /** The names of the columns that were found, to say what was read. */
+  const readFrom =
+    file?.format === "csv" && !bank && mapping && options.hasHeader !== false
+      ? [
+          ...new Set(
+            [
+              options.columns.date,
+              options.columns.description,
+              options.columns.amount,
+              options.columns.marker,
+              options.columns.debit,
+              options.columns.credit,
+            ].flatMap((column) =>
+              column === undefined ? [] : [mapping.headers[Number(column)]?.trim() ?? ""],
+            ),
+          ),
+        ].filter(Boolean)
+      : [];
+  const flip = (turned: boolean) => {
+    const { flip: _flip, ...rest } = options;
+    const next = turned ? { ...rest, flip: true } : rest;
+    setOptions(next);
+    void preview(next, true);
+  };
   const columnOptions = (optional: boolean) => [
     ...(optional ? [{ value: "none", label: "Not mapped" }] : []),
     ...(mapping?.headers ?? []).map((label, index) => ({
@@ -223,6 +405,7 @@ export function ImportScreen() {
     })),
   ];
   const mapColumn = (key: keyof CsvOptions["columns"], value: string) => {
+    const { unmarked: _unmarked, ...rest } = options;
     const columns = { ...options.columns };
     if (value === "none") delete columns[key];
     else columns[key] = Number(value);
@@ -230,8 +413,14 @@ export function ImportScreen() {
       delete columns.debit;
       delete columns.credit;
     }
-    if ((key === "debit" || key === "credit") && value !== "none") delete columns.amount;
-    changeOptions({ ...options, columns });
+    if (key === "amount" && value === "none") delete columns.marker;
+    if ((key === "debit" || key === "credit") && value !== "none") {
+      delete columns.amount;
+      delete columns.marker;
+    }
+    // Without the column that was found for it, next month's file is read the same way.
+    const unmarked = key === "marker" ? value === "none" : options.unmarked;
+    changeOptions({ ...rest, columns, ...(unmarked && { unmarked }) });
   };
   return (
     <>
@@ -249,7 +438,7 @@ export function ImportScreen() {
         </p>
       )}
       <ol className="mon-steps" aria-label="Import steps">
-        {steps.map((label, index) => (
+        {steps.map(({ label }, index) => (
           <li key={label} aria-current={active === index ? "step" : undefined}>
             <span>{index < active ? <Check size={16} aria-hidden="true" /> : index + 1}</span>
             {label}
@@ -258,7 +447,7 @@ export function ImportScreen() {
       </ol>
       <section className="mon-panel mon-import-panel">
         <h2 ref={heading} tabIndex={-1}>
-          {steps[active]}
+          {steps[active]?.label}
         </h2>
         {error && (
           <div role="alert" className="mon-inline-error">
@@ -267,11 +456,12 @@ export function ImportScreen() {
               variant="outline"
               onClick={() => {
                 setError("");
-                if (step === "map" || step === "preview") void preview();
+                if (retry) retry();
+                else if (step === "map" || step === "preview") void preview();
                 else fileInput.current?.click();
               }}
             >
-              Retry
+              {retry || step !== "choose" ? "Retry" : "Choose another file"}
             </Button>
           </div>
         )}
@@ -329,12 +519,63 @@ export function ImportScreen() {
                   {file.name} · {file.format.toUpperCase()} ready
                 </p>
               )}
+              {bank?.questions?.dateOrder && (
+                <MoneySelect
+                  label="How are the dates written?"
+                  placeholder="Choose what is right"
+                  value={answers.dateOrder ?? ""}
+                  onChange={(value) =>
+                    answer({ dateOrder: value as NonNullable<StatementAnswers["dateOrder"]> })
+                  }
+                  options={(["day-first", "month-first"] as const).map((order) => ({
+                    value: order,
+                    label: `${bank.questions?.dateOrder?.[0]?.raw} is ${formatDay(bank.questions?.dateOrder?.[0]?.readings[order] as string)}`,
+                  }))}
+                />
+              )}
+              {bank?.questions?.decimal && (
+                <MoneySelect
+                  label="How are the amounts written?"
+                  placeholder="Choose what is right"
+                  value={answers.decimal ?? ""}
+                  onChange={(value) =>
+                    answer({ decimal: value as NonNullable<StatementAnswers["decimal"]> })
+                  }
+                  options={([".", ","] as const).map((mark) => ({
+                    value: mark,
+                    label: `${bank.questions?.decimal?.[0]?.raw} is ${bank.questions?.decimal?.[0]?.readings[mark]}`,
+                  }))}
+                />
+              )}
+              {bank && bank.parts.length > 1 && (
+                <>
+                  <MoneySelect
+                    label="Rows to import"
+                    value={part?.key ?? ""}
+                    placeholder="Choose the account"
+                    onChange={(key) => {
+                      invalidate();
+                      setPartKey(key);
+                    }}
+                    options={bank.parts.map(
+                      ({ key, account: own, suggestedName, rows: count }) => ({
+                        value: key,
+                        label: `${own ?? suggestedName} · ${transactionsText(count)}`,
+                      }),
+                    )}
+                  />
+                  <p className="mon-hint">
+                    This file covers {bank.parts.length} accounts. Import it again for each of the
+                    others.
+                  </p>
+                </>
+              )}
               {busy && <LoadingSkeleton preset="list" label="Reading statement" />}
               <div className="mon-wizard-actions">
                 <Button
-                  disabled={!file || !account || busy}
+                  disabled={!file || !account || busy || Boolean(bank && !part)}
                   onClick={() => {
-                    if (file?.format === "csv") setStep("map");
+                    if (matching) setStep("map");
                     else void preview();
                   }}
                 >
@@ -359,28 +600,27 @@ export function ImportScreen() {
               First row contains column names
             </label>
             <div className="mon-mapping-grid">
-              {(["date", "description", "amount", "debit", "credit", "currency"] as const).map(
-                (key) => (
-                  <MoneySelect
-                    key={key}
-                    label={
-                      {
-                        date: "Date column",
-                        description: "Description / payee column",
-                        amount: "Amount column",
-                        debit: "Debit column",
-                        credit: "Credit column",
-                        currency: "Currency column",
-                      }[key]
-                    }
-                    value={
-                      options.columns[key] === undefined ? "none" : String(options.columns[key])
-                    }
-                    onChange={(value) => mapColumn(key, value)}
-                    options={columnOptions(key !== "date" && key !== "description")}
-                  />
-                ),
-              )}
+              {(
+                ["date", "description", "amount", "marker", "debit", "credit", "currency"] as const
+              ).map((key) => (
+                <MoneySelect
+                  key={key}
+                  label={
+                    {
+                      date: "Date column",
+                      description: "Description / payee column",
+                      amount: "Amount column",
+                      marker: "Column that says debit or credit",
+                      debit: "Debit column",
+                      credit: "Credit column",
+                      currency: "Currency column",
+                    }[key]
+                  }
+                  value={options.columns[key] === undefined ? "none" : String(options.columns[key])}
+                  onChange={(value) => mapColumn(key, value)}
+                  options={columnOptions(key !== "date" && key !== "description")}
+                />
+              ))}
               <MoneySelect
                 label="Balance column (optional)"
                 value={balanceColumn}
@@ -454,15 +694,8 @@ export function ImportScreen() {
                 </p>
               </>
             )}
-            {transfers > 0 && (
-              <p className="mon-hint">
-                {transfers === 1
-                  ? "1 row is one side"
-                  : `${transfers.toLocaleString()} rows are sides`}{" "}
-                of transfers between your accounts. They come in as ordinary payments, so they count
-                as spending or money in.
-              </p>
-            )}
+            {transferHint}
+            {signHint}
             <h3>Sample preview</h3>
             {balanceColumn !== "none" && (
               <p className="mon-hint">
@@ -514,9 +747,47 @@ export function ImportScreen() {
               {rows.filter((row) => row.duplicate).length} possible duplicates
             </p>
             <p className="mon-hint">
-              Possible duplicates are excluded by default. Review categories before importing into{" "}
-              {account?.label}.
+              {rows.some((row) => row.duplicate) && "Possible duplicates are excluded by default. "}
+              Review categories before importing into {account?.label}.
             </p>
+            {readFrom.length > 0 && !recover && (
+              <p className="mon-hint mon-read-from">
+                Read from the {readFrom.length === 1 ? "column" : "columns"} {list.format(readFrom)}
+                {options.only && `, only the rows of ${options.only.value}`}.{" "}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setMatching(true);
+                    back("map");
+                  }}
+                >
+                  Change columns
+                </Button>
+              </p>
+            )}
+            {!recover && transferHint}
+            {!recover && signHint}
+            {bank && bank.skipped > 0 && (
+              <p className="mon-hint">
+                {bank.skipped === 1 ? "1 line was" : `${bank.skipped.toLocaleString()} lines were`}{" "}
+                left out: pending, or without a date or an amount.
+              </p>
+            )}
+            {file?.format === "csv" && !recover && (
+              <label className="mon-checkbox-label">
+                <input
+                  type="checkbox"
+                  checked={options.flip ?? false}
+                  aria-disabled={busy}
+                  onChange={(event) => {
+                    // Not disabled meanwhile, as that would leave the keyboard nowhere.
+                    if (!busy) flip(event.target.checked);
+                  }}
+                />
+                Money in and money out are the wrong way round
+              </label>
+            )}
             {rows.some((row) => row.include && row.suggested) && (
               <p className="mon-hint">
                 Categories marked Suggested are guesses from the payment&apos;s text. Change any
@@ -558,13 +829,19 @@ export function ImportScreen() {
                       <td>
                         <input
                           type="checkbox"
-                          aria-label={`Include row ${index + 1}`}
+                          aria-label={`Include ${entry.row.description}, row ${index + 1}`}
                           checked={entry.include}
                           disabled={recover}
                           onChange={(e) =>
                             setRows((current) =>
                               current.map((row, i) =>
-                                i === index ? { ...row, include: e.target.checked } : row,
+                                i === index
+                                  ? {
+                                      ...row,
+                                      include: e.target.checked,
+                                      own: { ...row.own, include: true },
+                                    }
+                                  : row,
                               ),
                             )
                           }
@@ -579,13 +856,21 @@ export function ImportScreen() {
                       </td>
                       <td>
                         <CategorySelect
-                          label={`Category for import row ${index + 1}`}
+                          label={`Category for ${entry.row.description}, row ${index + 1}`}
                           value={entry.category}
+                          canAdd={!recover}
                           disabled={recover}
                           onChange={(value) =>
                             setRows((current) =>
                               current.map((row, i) =>
-                                i === index ? { ...row, category: value, suggested: false } : row,
+                                i === index
+                                  ? {
+                                      ...row,
+                                      category: value,
+                                      suggested: false,
+                                      own: { ...row.own, category: true },
+                                    }
+                                  : row,
                               ),
                             )
                           }
@@ -605,14 +890,11 @@ export function ImportScreen() {
               </table>
             </section>
             <div className="mon-wizard-actions">
-              <Button
-                variant="outline"
-                onClick={() => back(file?.format === "csv" ? "map" : "choose")}
-              >
+              <Button variant="outline" onClick={() => back(matching ? "map" : "choose")}>
                 Back
               </Button>
               <Button
-                disabled={(!recover && !rows.some((row) => row.include)) || money.saving}
+                disabled={(!recover && !rows.some((row) => row.include)) || money.saving || busy}
                 onClick={async () => {
                   if (!file || !account || reviewed.current !== generation.current) return;
                   setStep("import");
@@ -622,7 +904,7 @@ export function ImportScreen() {
                       money.session,
                       account.id,
                       account.currency,
-                      file.text,
+                      text,
                       file.format,
                       options,
                       rows,
@@ -644,7 +926,7 @@ export function ImportScreen() {
               >
                 {recover
                   ? "Resume import"
-                  : `Import ${rows.filter((row) => row.include).length} transactions`}
+                  : `Import ${transactionsText(rows.filter((row) => row.include).length)}`}
               </Button>
             </div>
           </>
@@ -678,9 +960,7 @@ export function ImportScreen() {
               {!!undone?.kept &&
                 ` ${transactionsText(undone.kept)} changed since the import, so ${undone.kept === 1 ? "it is" : "they are"} still there.`}
             </p>
-            {!undone && (
-              <p className="mon-hint">Your original statement is saved with these transactions.</p>
-            )}
+            {!undone && <p className="mon-hint">The statement is saved with these transactions.</p>}
             {account && !undone && !balances && (
               <div className="mon-import-balance">
                 <p>
@@ -709,6 +989,7 @@ export function ImportScreen() {
                 onClick={() => {
                   back("choose");
                   setFile(undefined);
+                  setBank(undefined);
                   setRows([]);
                 }}
               >

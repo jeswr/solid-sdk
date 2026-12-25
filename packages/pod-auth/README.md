@@ -86,6 +86,10 @@ an identity. An unlisted issuer rejects `login()` with `IssuerNotAuthorizedError
 pod-auth with `webId` and `issuer` fields. Profile fetch and parse failures keep their existing errors.
 Issuer-only login reads the profile once; WebID hints retain profile discovery and claim-equality checks.
 
+`login()` also rejects with `ProviderNotIdentifiedError` when the provider's answer does not name that provider
+(`reason: "missing"`) or names another (`"different"`), and with `UnboundTokenError` when the access token is not
+bound to this client's DPoP key. Both are re-exported from pod-auth. Their messages tell the person what to do.
+
 `auth.fetch` is the manager's unbound fetch function. Global fetch is preserved and captured for all
 protocol requests. Providers are ordered Solid-OIDC, UMA, then LWS; UMA and the default LWS ID-token
 source share the Solid session and its fence. LWS-specific Bearer challenges bypass the broad Solid
@@ -632,17 +636,29 @@ same `refused` and `expired` events as `restoreAll()`), and rejects with `Unknow
 pointer names the WebID. It never interacts, and the restored account becomes active only when none
 is. `forget(webId)` signs out an account even when it never restored: a live account is removed as
 `remove()` does; otherwise the pointer is dropped, then the session scope it named is revoked and purged
-with a scoped logout. A failed revocation rejects (`Logout cleanup failed`), as `remove()` reports it,
-and does not bring the account back.
+with a scoped logout. It reports a refused unlock and a failed revocation as `remove()` does.
+
+With a `refreshTokens` store, `remove` and `forget` first read the tokens they have to revoke, so the
+store can ask the person to unlock it. If they decline (the store's `refused(error)` says so), the call
+rejects with `UnlockRefusedError` and nothing changed: the account, its pointer and its sign-in stay.
 
 A sign-out (`remove` or `forget`) is stored before anything is revoked: one write drops the pointer and
 records its scope as ended, `change` follows, and no later restore in any tab lists the account. If the tab
 closes, or the cleanup fails, before the credentials are revoked and deleted, the next `restoreAll()`
-finishes that in the background. The manager's lock, shared by all tabs, covers only these writes to local storage:
+finishes that in the background. When the provider does not confirm a revocation (no connection, a server
+error, a timeout), the call rejects with `RevocationPendingError`: the account is signed out here and
+cannot be restored, but its refresh token and key stay in the session store, listed only for revocation,
+until a later `restoreAll()` or `finishSignOuts()` ends it. Call `finishSignOuts()` when the connection
+comes back; it does nothing while `navigator.onLine` is false. When the person declined to unlock the
+token, the error's `unlockRefused` is true and the same manager does not ask again: the manager of the next
+start does. A provider that refuses the revocation for good (`invalid_client`, `invalid_grant`,
+`unauthorized_client`, or `unsupported_token_type`, which it never revokes) ends the retries, and the
+stored sign-in is deleted. The call then resolves, and `onError` receives a fixed error for each such
+sign-in: tell the user that it may stay active at the provider until it expires. The manager's lock, shared by all tabs, covers only these writes to local storage:
 token requests and revocations run outside it, so a provider that does not answer cannot delay another
 account's sign-out. An account signed out while it is being restored stays signed out.
 
-`rememberedActive`, `remembered`, `restore` and `forget` are optional
+`rememberedActive`, `remembered`, `restore`, `forget` and `finishSignOuts` are optional
 members of the `AccountManager` interface so that existing implementations stay valid;
 `createAccountManager` provides them. `authFor(webId)` exposes its
 actual core for adapters; `authFor(null)` supplies an anonymous adapter whose login calls `add()`.
@@ -651,8 +667,9 @@ WebID-less agent sessions are outside this manager's contract.
 Each core uses a separate public `sessionScope` in its session/key/fence namespace. Calling
 `logout({ scope: 'session' })` requires that option and revokes/purges only the selected scope,
 including its stored key. Ordinary unscoped `logout()` retains its existing all-sessions behavior.
-Manager removal uses scoped logout; replacement retires only the old scope. Replacement and failed-add
-cleanup attempt revocation and local purge even if the OP fails. Cache stores can be shared; storage
+`logout({ scope: 'session', keepUnrevoked: true })` keeps what the issuer did not confirm revoking, as
+above; the caller must call it again later. Manager removal and replacement use that; failed-add cleanup
+attempts revocation and purges locally even if the OP fails. Cache stores can be shared; storage
 capability caches remain partitioned by storage ID. No credentials move when switching.
 
 Removal matches both WebID and scope, preserving a newer replacement's pointer in other managers.
@@ -699,6 +716,10 @@ There is one grant mechanism with one set of rules, all enforced in the core:
   user gesture (`no-user-activation`). That check is transient (any recent click passes) and absent
   outside browsers, so it is defence in depth only: the app's consent screen, naming the origin and
   resource, is the control.
+- An app may keep the user's agreement to one exact resource and pass `{ agreedBefore: true }` after a
+  reload, when there is no gesture. That waives only the activation check, and never for a container
+  (trailing `/`), which always needs the gesture. The app must keep the agreement per account, let the
+  user see and withdraw it, delete it at sign-out, and re-check it right before the call and after it.
 - Reads and writes inside a grant get the account's Solid-OIDC credentials, reusing its session
   (no second authorization). A request that starts inside a grant never follows a redirect,
   natively or after a 401: with the default `redirect: "follow"` it rejects with a `TypeError`, and
@@ -712,10 +733,12 @@ There is one grant mechanism with one set of rules, all enforced in the core:
   and logout, expiry, session supersession and `dispose()` end them. Switching accounts neither
   ends them nor emits a `grants` event. Queued work must record its WebID and grant root, then
   re-check `manager.authFor(webId).isWithinGrantedScope(url)` and send with
-  `manager.fetchFor(webId)`. A reload asks again.
+  `manager.fetchFor(webId)`. A reload ends every grant.
 - Granting a URL inside an existing grant returns that covering grant, so revoking it ends access
-  to everything beneath it.
-- Grants are not reference-counted. Every caller (view, tab of the app, queued job) that grants the
+  to everything beneath it. With `{ exact: true }`, and always with `agreedBefore`, only a grant for
+  that same URL is reused: any other is recorded beside the container's, and revoking one leaves the
+  other. Use it for a resource whose agreement can be withdrawn separately.
+- Grants are not reference-counted. Without `exact`, every caller (view, tab of the app, queued job) that grants the
   same URL, or a URL inside an existing grant, receives the same frozen grant object, and one
   `revokeResource` ends it for all of them: their next credentialed send fails closed and their
   reads go out without credentials. Revoke only when the user stops sharing that resource
@@ -807,8 +830,8 @@ the new token and its record are saved. Each pending replacement needs one free 
 a missing replacement refresh token or a failed publication leaves the previous grant available.
 After publication pod-auth attempts revocation when advertised, then deletes the displaced
 token and record. Other contexts and shared credentials remain untouched. Only HTTP 400 or 401
-with a complete OAuth JSON error of `invalid_client`, `invalid_grant` or `unauthorized_client`
-allows local deletion after an issuer refusal. If the old grant is removed without confirmed
+with a complete OAuth JSON error of `invalid_client`, `invalid_grant`, `unauthorized_client` or
+`unsupported_token_type` allows local deletion after an issuer refusal. If the old grant is removed without confirmed
 revocation, including when the issuer has no revocation endpoint, `PodAuthOptions.onError`
 receives a fixed error without credentials or issuer response details. Use it to tell the user
 to review the grant at the issuer. Observer failures leave the new login usable. Ordinary logout
@@ -822,8 +845,10 @@ if the retry fails. Completed deletions stay removed from the catalog. Legacy su
 without a known replacement context stay listed until logout.
 
 A failed write during refresh rotation ends the session because the issuer has already consumed
-the old token. Signing out may prompt for unlock to revoke each grant. A cancelled unlock during
-logout purges the grant locally without revoking it.
+the old token. Signing out may prompt for unlock to revoke each grant. A cancelled unlock during a
+direct core's `logout()` purges the grant locally without revoking it; the account manager keeps it
+(see `UnlockRefusedError` above). The optional `refused(error)` tells a declined unlock from a token
+that can never be read. The latter is always purged unrevoked.
 
 A token read error during restore propagates as a storage failure. The pointer, record and token
 stay in place and no `expired` event fires, so the user can unlock and restore later. Logout and

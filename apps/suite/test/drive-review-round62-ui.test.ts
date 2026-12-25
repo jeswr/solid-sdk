@@ -29,7 +29,8 @@ vi.mock("../src/apps/drive/state/drive-context", () => ({
   }),
 }));
 vi.mock("../src/apps/drive/state/ui", () => ({
-  useDriveUi: () => ({ currentFolder: "https://pod.test/drive/" }),
+  useDriveUi: () => ({ currentFolder: undefined }),
+  useDriveActions: () => ({ createDocument: vi.fn() }),
 }));
 
 import { ProtectionBanner } from "../src/apps/drive/components/protection-banner";
@@ -43,8 +44,7 @@ it("round 62: New links only to pages that exist", async () => {
   ]);
   expect(links).toEqual([
     ["Document", "/docs/new"],
-    ["Spreadsheet", "/sheets/new"],
-    ["Presentation", "/slides"],
+    // Spreadsheets and presentations are made from here, and then open.
   ]);
   for (const [, href] of links)
     expect(existsSync(new URL(`../src/app/(suite)${href}/page.tsx`, import.meta.url))).toBe(true);

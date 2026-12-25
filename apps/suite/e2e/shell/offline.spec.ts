@@ -234,7 +234,7 @@ test("recent recording covers app routes, honours opt-out and only links saved p
   await workerInControl(page);
   // The list leaves out the names that every page of the app shares.
   for (const [path, title, name] of [
-    ["/drive/my", "Drive · Solid Suite", "Drive"],
+    ["/drive/my", "My Drive · Drive · Solid Suite", "Drive"],
     ["/docs", "Documents · Docs · Solid Suite", "Documents"],
     ["/tasks/today", "Today · Tasks · Solid Suite", "Today"],
   ] as const) {

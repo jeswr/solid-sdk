@@ -6,16 +6,27 @@
 import { SHEET_PALETTE } from "@jeswr/solid-sheets";
 import {
   CanceledError,
+  FOCUSING_UNIVER_EDITOR,
   ICommandService,
+  IContextService,
   InterceptorEffectEnum,
+  IResourceManagerService,
   IUndoRedoService,
+  LifecycleService,
+  LifecycleStages,
+  Quantity,
   Rectangle,
+  UniverInstanceType,
 } from "@univerjs/core";
 import { UniverSheetsConditionalFormattingPreset } from "@univerjs/preset-sheets-conditional-formatting";
 import UniverPresetSheetsConditionalFormattingEnUS from "@univerjs/preset-sheets-conditional-formatting/locales/en-US";
 import {
+  IDescriptionService,
   IEditorBridgeService,
   ILayoutService,
+  ISheetClipboardService,
+  IShortcutService,
+  KeyCode,
   UniverSheetsCorePreset,
 } from "@univerjs/preset-sheets-core";
 import UniverPresetSheetsCoreEnUS from "@univerjs/preset-sheets-core/locales/en-US";
@@ -74,22 +85,38 @@ import { type AnchorDeletions, WorkbookCommentAnchors } from "../comments/anchor
 import { type CellAnchor, commentStructuralEdit, shiftCellAnchor } from "../comments/selector";
 import type { MountEngine, Snapshot, SortChoice, SortRequest, SortScope } from "../contract";
 import { readDelimited, tableCells } from "../csv/import";
+import { dataTools } from "../data/adapter";
+import { forgetSpillResults } from "../data/spills";
 import {
   openCellLink,
   presetLinkTarget,
   sanitizeCellLinks,
   sanitizeWorkbookLinks,
 } from "../hyperlinks";
-import { serializeSnapshot } from "../model/snapshot";
+import { assertSnapshot } from "../model/snapshot";
 import { safeCellStyle } from "../pictures";
+import type { PivotLayouts } from "../pivot/function";
 import type { AxisRange, StructuralEdit } from "../refs/model";
 import { indexToColumn, parseA1 } from "../refs/notation";
 import { workbookToCsv } from "../univer-spike/workbook";
+import { combineExtras } from "../xlsx/combine";
 import { LIMITS } from "../xlsx/common";
-import { renameSheetReferences } from "../xlsx/sheet-refs";
-import { NUMBER_FORMATS, sheetCommand } from "./commands";
-import { SHEET_FUNCTIONS } from "./functions";
-import { viewOnlyMessages } from "./messages";
+import { engineBar, hideFromAnyCell } from "./bar";
+import { READING, sheetCommand } from "./commands";
+import { completeFunctions } from "./complete";
+import { followDateOrder, followPastedDates } from "./date-order";
+import { freeKeys } from "./free-keys";
+import { sheetFunctions } from "./functions";
+import { gridKeyboard } from "./keyboard";
+import {
+  HIDDEN_MENUS,
+  plainMessages,
+  plainPanels,
+  viewOnlyMessages,
+  withoutProtection,
+} from "./messages";
+import { CELL_EDITOR } from "./names";
+import { shownSheet } from "./shown";
 import {
   type HeadingCell,
   looksLikeHeader,
@@ -99,7 +126,12 @@ import {
   totalRows,
   unsettledFormulas,
 } from "./sort-plan";
+import { createSpeaker, sheetReader } from "./speaker";
+import { commonFirst } from "./suggestions";
+import { keepNumbersAsText, markNumbersAsText } from "./text-numbers";
 import { sheetsTheme } from "./theme";
+import { typeWithoutColour } from "./typed-colour";
+import { gridView } from "./view";
 
 /**
  * `formula.*` mutations are background calculation traffic, except these, which
@@ -160,6 +192,9 @@ interface StructuralOperation {
       id: string;
       sheetId: string;
       range: ChartSpec["range"];
+      place?: ChartSpec["place"];
+      /** Where the deletion moved it to; anywhere else and somebody has moved it since. */
+      moved?: ChartSpec["place"];
       revision: number;
       identity?: Axes | undefined;
     }[];
@@ -175,18 +210,37 @@ interface StructuralMutation {
 }
 
 export const mountUniver: MountEngine = async (container, options) => {
+  const pivots: PivotLayouts = new Map();
+  let speaker: ReturnType<typeof createSpeaker> | undefined;
+  let reader: ReturnType<typeof sheetReader>;
+  // Listens before the engine does, which takes every Tab for the cells.
+  const keyboard =
+    options.speech &&
+    gridKeyboard(container, {
+      editing: () => editing,
+      say: options.speech.say,
+      heading: (axis) => reader.heading(axis),
+      moved: () => speaker?.changed(),
+      typesInCells: (value) =>
+        injector.get(IContextService).setContextValue(FOCUSING_UNIVER_EDITOR, value),
+    });
   const { univer, univerAPI } = createUniver({
     locale: LocaleType.EN_US,
     locales: {
       [LocaleType.EN_US]: mergeLocales(
-        UniverPresetSheetsCoreEnUS,
-        UniverPresetSheetsDataValidationEnUS,
-        UniverPresetSheetsConditionalFormattingEnUS,
-        UniverPresetSheetsSortEnUS,
-        UniverPresetSheetsFilterEnUS,
-        UniverPresetSheetsFindReplaceEnUS,
-        UniverPresetSheetsHyperLinkEnUS,
-        viewOnlyMessages(UniverPresetSheetsCoreEnUS),
+        plainMessages(UniverPresetSheetsCoreEnUS),
+        plainMessages(UniverPresetSheetsDataValidationEnUS),
+        plainMessages(UniverPresetSheetsConditionalFormattingEnUS),
+        plainMessages(UniverPresetSheetsSortEnUS),
+        plainMessages(UniverPresetSheetsFilterEnUS),
+        plainMessages(UniverPresetSheetsFindReplaceEnUS),
+        plainMessages(UniverPresetSheetsHyperLinkEnUS),
+        viewOnlyMessages(plainMessages(UniverPresetSheetsCoreEnUS)),
+        plainPanels(
+          UniverPresetSheetsDataValidationEnUS,
+          UniverPresetSheetsConditionalFormattingEnUS,
+          UniverPresetSheetsFilterEnUS,
+        ),
       ),
     },
     darkMode: options.dark,
@@ -194,15 +248,15 @@ export const mountUniver: MountEngine = async (container, options) => {
     presets: [
       UniverSheetsCorePreset({
         container,
-        // Univer 1.2 renders the formula bar inside the header; compact hides only the ribbon.
+        // Univer 1.2 renders the formula bar inside the header; the toolbar is the app's own.
         header: true,
-        ribbonType: "simple",
-        toolbar: !options.compact,
+        toolbar: false,
+        menu: HIDDEN_MENUS,
         formulaBar: true,
-        formula: { function: SHEET_FUNCTIONS },
+        formula: { function: sheetFunctions(pivots) },
         footer: {
           sheetBar: true,
-          statisticBar: !options.compact,
+          statisticBar: true,
           menus: !options.compact,
           zoomSlider: !options.compact,
         },
@@ -222,8 +276,13 @@ export const mountUniver: MountEngine = async (container, options) => {
     ],
   });
   let workbook = univerAPI.createWorkbook(
-    sanitizeWorkbookLinks(options.snapshot) as Partial<IWorkbookData>,
+    forgetSpillResults(
+      withoutProtection(sanitizeWorkbookLinks(options.snapshot)) as Partial<IWorkbookData>,
+    ),
   );
+  // A workbook that names no language would write its months and weekdays in Chinese. Engines
+  // without number formats have no such setting.
+  workbook.setNumfmtLocal?.("en");
   let charts = options.snapshot.charts;
   // Only manual source edits (including deletion/recreation) advance revisions.
   const chartRevisions = new Map<string, number>();
@@ -245,9 +304,14 @@ export const mountUniver: MountEngine = async (container, options) => {
     };
   };
   const selectionChanged = () => {
+    speaker?.changed();
     for (const listener of selections) listener(selectedCell());
   };
   const injector = univer.__getInjector();
+  commonFirst(injector.get(IDescriptionService), (word) =>
+    workbook.getDefinedNames().some((item) => item.getName().toUpperCase() === word),
+  );
+  typeWithoutColour(injector);
   const selectionSubscription = injector
     .get(SheetsSelectionsService)
     .selectionChanged$.subscribe(selectionChanged);
@@ -388,6 +452,8 @@ export const mountUniver: MountEngine = async (container, options) => {
     queued = false;
     const origin = changedHere ? "here" : "elsewhere";
     changedHere = false;
+    if (origin === "here") speaker?.changed();
+    else speaker?.elsewhere();
     for (const listener of listeners) listener(origin);
     for (const listener of valueListeners) listener();
   };
@@ -509,8 +575,11 @@ export const mountUniver: MountEngine = async (container, options) => {
         /^univer\.command\.(undo|redo)$/.test(command.id))
     )
       throw new CanceledError();
+    // Undo comes back through the edit log, like someone else's edit, but it was asked for here.
+    if (/^univer\.command\.(undo|redo)$/.test(command.id)) speaker?.changed();
     // They sort the selection as it is, or take a header and totals along: ask in the app's dialog.
     const quick = QUICK_SORT.exec(command.id);
+    // The engine knows the dollar and the euro by its own language, which is always English.
     if (quick) {
       for (const listener of sortListeners)
         listener(quick[1] === "custom" ? {} : { ascending: quick[1] === "asc" });
@@ -518,6 +587,7 @@ export const mountUniver: MountEngine = async (container, options) => {
     }
   });
   const interceptors = injector.get(SheetInterceptorService);
+  const stopDateOrder = followDateOrder(interceptors);
   const formulasOf = (sheet: ReturnType<typeof workbook.getActiveSheet>) => {
     const found: SortFormula[] = [];
     const name = sheet.getSheetName();
@@ -629,6 +699,80 @@ export const mountUniver: MountEngine = async (container, options) => {
     const totals = totalRows(rows, workbook.getActiveSheet().getSheetName(), formulas);
     return { rows: { ...rows, endRow: rows.endRow - totals }, totals };
   };
+  const sortChoices = () => {
+    const sheet = workbook.getActiveSheet();
+    const name = sheet.getSheetName();
+    const raw = sheet.getSheet();
+    const here = formulasOf(sheet);
+    const everywhere = workbook
+      .getSheets()
+      .flatMap((each) => (each.getSheetId() === sheet.getSheetId() ? here : formulasOf(each)));
+    const areas = new Map<SortScope, SortArea>();
+    const table = sortArea("table");
+    const range = sortArea("range");
+    const holds = (outer: SortArea, inner: SortArea) =>
+      outer.startRow <= inner.startRow &&
+      outer.endRow >= inner.endRow &&
+      outer.startColumn <= inner.startColumn &&
+      outer.endColumn >= inner.endColumn;
+    if (table) areas.set("table", table);
+    // One cell only says which table is meant.
+    if (table && range && range.endRow > range.startRow && !holds(range, table)) {
+      const rowsOnly =
+        range.startColumn <= table.startColumn &&
+        range.endColumn >= table.endColumn &&
+        range.startRow >= table.startRow;
+      // Whole rows of the table stay together, so the selection can be taken at its word.
+      if (rowsOnly) areas.clear();
+      areas.set("range", range);
+      if (rowsOnly) areas.set("table", table);
+    }
+    const whole = sortArea("sheet") as SortArea;
+    if (![...areas.values()].some((area) => holds(area, whole))) areas.set("sheet", whole);
+    const active = workbook.getActiveCell()?.getColumn();
+    return [...areas].map(([scope, area]): SortChoice => {
+      const columns = [];
+      const heading = (row: number, index: number): HeadingCell => {
+        const cell = raw.getCell(row, index);
+        return {
+          text: `${cell?.v ?? cell?.p?.body?.dataStream ?? ""}`.trim(),
+          formula: !!cell?.f,
+          pattern: raw.getComposedCellStyle(row, index)?.n?.pattern,
+        };
+      };
+      const first: HeadingCell[] = [];
+      const second: HeadingCell[] = [];
+      for (let index = area.startColumn; index <= area.endColumn; index++) {
+        const cell = heading(area.startRow, index);
+        first.push(cell);
+        second.push(heading(area.startRow + 1, index));
+        columns.push({ index, letter: indexToColumn(index + 1), heading: cell.text });
+      }
+      const notes = (header: boolean) => {
+        const { rows, totals } = sortedRows(area, header, here);
+        return { totals, unsettled: unsettledFormulas(rows, name, everywhere) };
+      };
+      return {
+        scope,
+        range: `${indexToColumn(area.startColumn + 1)}${area.startRow + 1}:${indexToColumn(area.endColumn + 1)}${area.endRow + 1}`,
+        narrow:
+          scope === "range" &&
+          table !== undefined &&
+          (area.startColumn > table.startColumn || area.endColumn < table.endColumn),
+        column:
+          active !== undefined && active >= area.startColumn && active <= area.endColumn
+            ? active
+            : area.startColumn,
+        columns,
+        // Rows from the middle of a table have no header of their own.
+        header:
+          looksLikeHeader(first, second) &&
+          (scope !== "range" || table === undefined || area.startRow <= table.startRow),
+        withHeader: notes(true),
+        withoutHeader: notes(false),
+      };
+    });
+  };
   const commentMarks = interceptors.intercept(INTERCEPTOR_POINT.CELL_CONTENT, {
     effect: InterceptorEffectEnum.Style,
     handler: (cell, { subUnitId, row, col }, next) =>
@@ -637,6 +781,39 @@ export const mountUniver: MountEngine = async (container, options) => {
           ? { ...cell, markers: { ...cell?.markers, tr: COMMENT_MARK } }
           : cell,
       ),
+  });
+  const tools = dataTools({
+    container,
+    workbook: () => workbook,
+    injector,
+    commands,
+    layouts: pivots,
+    area: sortArea,
+    rows: (area, header) => sortedRows(area, header, formulasOf(workbook.getActiveSheet())).rows,
+    locked: () =>
+      readOnly
+        ? "This spreadsheet is view only."
+        : commentsLoading
+          ? "Wait for comments to finish loading."
+          : undefined,
+  });
+  const formulaResults = interceptors.intercept(INTERCEPTOR_POINT.CELL_CONTENT, {
+    effect: InterceptorEffectEnum.Value | InterceptorEffectEnum.Style,
+    // After Univer has put the result in the cell, and before it writes numbers out.
+    priority: 50,
+    handler: (cell, { subUnitId, row, col }, next) => next(tools.drawn(cell, subUnitId, row, col)),
+  });
+  const kept = keepNumbersAsText(injector, commands);
+  const hiding = hideFromAnyCell(injector, commands, () => workbook);
+  const shortcuts = injector.get(IShortcutService, Quantity.OPTIONAL);
+  const keys = freeKeys(commands, shortcuts);
+  const textNumbers = markNumbersAsText(injector, interceptors, () => {
+    const sheet = workbook.getActiveSheet();
+    const cell = workbook.getActiveCell();
+    return {
+      book: workbook.getWorkbook(),
+      cell: cell && sheet.getSheet().getCellRaw(cell.getRow(), cell.getColumn()),
+    };
   });
   const redrawMarks = () => {
     if (disposed || loading) return;
@@ -657,6 +834,14 @@ export const mountUniver: MountEngine = async (container, options) => {
         params.operation[params.direction] = [];
         activeOperation = params;
         const record = params.operation.chartSources;
+        if (params.direction === "undo" && record) {
+          const now = new Map(
+            readCharts({ charts } as Snapshot).charts.map((chart) => [chart.id, chart.place]),
+          );
+          for (const source of record.sources)
+            if (JSON.stringify(now.get(source.id)) !== JSON.stringify(source.moved))
+              delete source.place;
+        }
         if (params.direction === "redo" && record) {
           // Refresh before every deletion replay, including redo after source edits.
           record.sources = readCharts({ charts } as Snapshot)
@@ -665,12 +850,19 @@ export const mountUniver: MountEngine = async (container, options) => {
               id: chart.id,
               sheetId: chart.sheetId,
               range: chart.range,
+              place: chart.place,
               revision: chartRevisions.get(chart.id) ?? 0,
               identity: stableRange(chart.sheetId, chart.range),
             }));
         }
       } else {
         const record = params.operation.chartSources;
+        if (params.direction === "redo" && record) {
+          const now = new Map(
+            readCharts({ charts } as Snapshot).charts.map((chart) => [chart.id, chart.place]),
+          );
+          for (const source of record.sources) source.moved = now.get(source.id);
+        }
         if (params.direction === "undo" && record && charts !== undefined) {
           const sources = new Map(record.sources.map((source) => [source.id, source]));
           // Inverse mutations shift both features first. Restore lost chart boundaries
@@ -686,6 +878,7 @@ export const mountUniver: MountEngine = async (container, options) => {
                     range: source.identity
                       ? resolveRange(source.sheetId, source.identity)
                       : source.range,
+                    ...(source.place && { place: source.place }),
                   }
                 : chart;
             }),
@@ -742,11 +935,17 @@ export const mountUniver: MountEngine = async (container, options) => {
     },
   });
   const calculation = univerAPI.getFormula().calculationResultApplied(() => {
-    if (!disposed && !loading) for (const listener of valueListeners) listener();
+    if (disposed || loading) return;
+    if (editedHere) speaker?.changed();
+    else speaker?.elsewhere();
+    for (const listener of valueListeners) listener();
   });
   const subscription = univerAPI.addEvent(univerAPI.Event.CommandExecuted, (event) => {
     if (event.id === SHOW_EDITOR) {
-      editing = (event.params as { visible: boolean }).visible;
+      const { visible, keycode } = event.params as { visible: boolean; keycode?: number };
+      if (visible && !editing) speaker?.opened(keycode === KeyCode.F2);
+      else if (!visible && editing) speaker?.closed();
+      editing = visible;
       // Backspace opens the editor on an emptied cell.
       setTyped(editing && !readOnly && injector.get(IEditorBridgeService).getEditorDirty());
     } else if (event.id === TYPED && editing && !readOnly) setTyped(true);
@@ -828,8 +1027,14 @@ export const mountUniver: MountEngine = async (container, options) => {
     if (!event.options?.fromFormula) editedHere = !event.options?.fromCollab;
     notify(editedHere);
   });
+  /** The cells as they are now, not a copy. */
+  const live = () => workbook.getWorkbook().getSnapshot();
   const snapshot = (): Snapshot => {
-    const data: Snapshot = JSON.parse(JSON.stringify(workbook.save()));
+    // What the engine's own `save` holds, copied once rather than twice.
+    const resources = injector
+      .get(IResourceManagerService)
+      .getResources(workbook.getId(), UniverInstanceType.UNIVER_SHEET);
+    const data: Snapshot = JSON.parse(JSON.stringify({ ...live(), resources }));
     if (readOnly && (data.resources !== undefined || filterBaseline !== undefined)) {
       const resources = Array.isArray(data.resources) ? data.resources : [];
       const baseline = Array.isArray(filterBaseline) ? filterBaseline : [];
@@ -857,12 +1062,21 @@ export const mountUniver: MountEngine = async (container, options) => {
     if (options.collaboration)
       data.collaboration =
         options.collaboration.checkpoint?.() ?? checkpoint(options.collaboration.doc);
-    serializeSnapshot(data);
+    assertSnapshot(data);
     snapshotCursors.set(data, { generation: logGeneration, cursor: structuralLog.length });
     return data;
   };
+  /** The live cells, with the charts and comment anchors that the engine does not hold. */
+  const peek = (): Snapshot => ({
+    ...(live() as unknown as Snapshot),
+    ...anchors.snapshot(),
+    ...(charts === undefined ? {} : { charts }),
+  });
+  let view: ReturnType<typeof gridView> | undefined;
+  let stopPastedDates: (() => void) | undefined;
+  let completion: { dispose(): void } | undefined;
   const load = (data: Snapshot, newerSnapshot = true, revision?: string) => {
-    serializeSnapshot(data);
+    assertSnapshot(data);
     loading = true;
     charts = data.charts;
     filterBaseline = data.resources;
@@ -873,7 +1087,12 @@ export const mountUniver: MountEngine = async (container, options) => {
     setTyped(false);
     try {
       univerAPI.disposeUnit(workbook.getId());
-      workbook = univerAPI.createWorkbook(sanitizeWorkbookLinks(data) as Partial<IWorkbookData>);
+      pivots.clear();
+      workbook = univerAPI.createWorkbook(
+        forgetSpillResults(
+          withoutProtection(sanitizeWorkbookLinks(data)) as Partial<IWorkbookData>,
+        ),
+      );
       setEditable();
       anchors.load(data);
       if (newerSnapshot) {
@@ -896,7 +1115,7 @@ export const mountUniver: MountEngine = async (container, options) => {
       options.collaboration.doc,
       commands,
       injector.get(IUndoRedoService),
-      snapshot,
+      live,
       () => !readOnly && !commentsLoading,
       options.snapshot,
       (styles) => {
@@ -909,7 +1128,35 @@ export const mountUniver: MountEngine = async (container, options) => {
       metadata,
     );
   }
+  const filtered = () => workbook.getActiveSheet().getFilter() !== null;
+  const bar = engineBar({
+    injector,
+    commands,
+    workbook: () => workbook,
+    open: () => !readOnly && !commentsLoading,
+    filtered,
+  });
+  if (options.speech) {
+    reader = sheetReader(
+      () => workbook,
+      injector.get(SheetsSelectionsService),
+      (sheetId, { startRow, startColumn }) =>
+        anchors.isMarked(sheetId, `${indexToColumn(startColumn + 1)}${startRow + 1}`),
+    );
+    speaker = createSpeaker({
+      reader,
+      speech: options.speech,
+      editing: () => editing,
+      inCells: () => document.activeElement?.id === CELL_EDITOR,
+      listening() {
+        const active = document.activeElement;
+        return container.contains(active) && !active?.closest(".sht-chart-layer");
+      },
+    });
+  }
   return {
+    data: tools,
+    ...bar,
     async editLink() {
       if (readOnly || commentsLoading) return;
       const cell = workbook.getActiveCell();
@@ -981,98 +1228,34 @@ export const mountUniver: MountEngine = async (container, options) => {
         ? { status: "sorted" }
         : { status: "blocked", reason: "Couldn't sort this range." };
     },
-    sortChoices() {
-      const sheet = workbook.getActiveSheet();
-      const name = sheet.getSheetName();
-      const raw = sheet.getSheet();
-      const here = formulasOf(sheet);
-      const everywhere = workbook
-        .getSheets()
-        .flatMap((each) => (each.getSheetId() === sheet.getSheetId() ? here : formulasOf(each)));
-      const areas = new Map<SortScope, SortArea>();
-      const table = sortArea("table");
-      const range = sortArea("range");
-      const holds = (outer: SortArea, inner: SortArea) =>
-        outer.startRow <= inner.startRow &&
-        outer.endRow >= inner.endRow &&
-        outer.startColumn <= inner.startColumn &&
-        outer.endColumn >= inner.endColumn;
-      if (table) areas.set("table", table);
-      // One cell only says which table is meant.
-      if (table && range && range.endRow > range.startRow && !holds(range, table)) {
-        const rowsOnly =
-          range.startColumn <= table.startColumn &&
-          range.endColumn >= table.endColumn &&
-          range.startRow >= table.startRow;
-        // Whole rows of the table stay together, so the selection can be taken at its word.
-        if (rowsOnly) areas.clear();
-        areas.set("range", range);
-        if (rowsOnly) areas.set("table", table);
-      }
-      const whole = sortArea("sheet") as SortArea;
-      if (![...areas.values()].some((area) => holds(area, whole))) areas.set("sheet", whole);
-      const active = workbook.getActiveCell()?.getColumn();
-      return [...areas].map(([scope, area]): SortChoice => {
-        const columns = [];
-        const heading = (row: number, index: number): HeadingCell => {
-          const cell = raw.getCell(row, index);
-          return {
-            text: `${cell?.v ?? cell?.p?.body?.dataStream ?? ""}`.trim(),
-            formula: !!cell?.f,
-            pattern: raw.getComposedCellStyle(row, index)?.n?.pattern,
-          };
-        };
-        const first: HeadingCell[] = [];
-        const second: HeadingCell[] = [];
-        for (let index = area.startColumn; index <= area.endColumn; index++) {
-          const cell = heading(area.startRow, index);
-          first.push(cell);
-          second.push(heading(area.startRow + 1, index));
-          columns.push({ index, letter: indexToColumn(index + 1), heading: cell.text });
-        }
-        const notes = (header: boolean) => {
-          const { rows, totals } = sortedRows(area, header, here);
-          return { totals, unsettled: unsettledFormulas(rows, name, everywhere) };
-        };
-        return {
-          scope,
-          range: `${indexToColumn(area.startColumn + 1)}${area.startRow + 1}:${indexToColumn(area.endColumn + 1)}${area.endRow + 1}`,
-          narrow:
-            scope === "range" &&
-            table !== undefined &&
-            (area.startColumn > table.startColumn || area.endColumn < table.endColumn),
-          column:
-            active !== undefined && active >= area.startColumn && active <= area.endColumn
-              ? active
-              : area.startColumn,
-          columns,
-          // Rows from the middle of a table have no header of their own.
-          header:
-            looksLikeHeader(first, second) &&
-            (scope !== "range" || table === undefined || area.startRow <= table.startRow),
-          withHeader: notes(true),
-          withoutHeader: notes(false),
-        };
-      });
+    sortChoices,
+    table() {
+      const choice = sortChoices().find(({ scope }) => scope === "table");
+      return choice && { range: choice.range };
     },
     onSortRequest(listener) {
       sortListeners.add(listener);
       return () => sortListeners.delete(listener);
     },
     focus: () => injector.get(ILayoutService).focus(),
+    drawn: () => injector.get(LifecycleService).onStage(LifecycleStages.Rendered),
     async run(action) {
-      if (readOnly || commentsLoading) return false;
-      const [id, params] = sheetCommand(action);
+      if ((readOnly || commentsLoading) && !READING.has(action)) return false;
+      const rules = workbook.getActiveSheet().getConditionalFormattingRules?.() ?? [];
+      const [id, params] = sheetCommand(
+        // With none to look through, the list of rules is an empty panel.
+        action === "conditionalFormatting" && rules.length === 0 ? "newFormattingRule" : action,
+      );
       return commands.executeCommand(id, params);
     },
-    async setNumberFormat(format) {
-      const range = workbook.getActiveSheet().getActiveRange();
-      if (readOnly || commentsLoading || !range) return false;
-      const { startRow, endRow, startColumn, endColumn } = range.getRange();
+    async setNumberFormat(pattern) {
+      const selections = injector.get(SheetsSelectionsService).getCurrentSelections();
+      if (readOnly || commentsLoading || selections.length === 0) return false;
       const values = [];
-      for (let row = startRow; row <= endRow; row++)
-        for (let col = startColumn; col <= endColumn; col++)
-          values.push({ row, col, pattern: NUMBER_FORMATS[format] || undefined });
+      for (const { range } of selections)
+        for (let row = range.startRow; row <= range.endRow; row++)
+          for (let col = range.startColumn; col <= range.endColumn; col++)
+            values.push({ row, col, pattern: pattern || undefined });
       return commands.executeCommand("sheet.command.numfmt.set.numfmt", { values });
     },
     async setZoom(ratio) {
@@ -1082,7 +1265,7 @@ export const mountUniver: MountEngine = async (container, options) => {
         zoomRatio: Math.min(4, Math.max(0.1, ratio)),
       });
     },
-    hasFilter: () => workbook.getActiveSheet().getFilter() !== null,
+    hasFilter: filtered,
     async toggleFilter() {
       return commands.executeCommand("sheet.command.smart-toggle-filter");
     },
@@ -1117,6 +1300,22 @@ export const mountUniver: MountEngine = async (container, options) => {
       charts = JSON.parse(JSON.stringify(value));
       notify();
     },
+    // The panels ask once more while an engine that has gone is being replaced.
+    peek: () => (disposed ? peek() : tools.filled(peek())),
+    view() {
+      if (!view) {
+        view = gridView(container, univerAPI, injector, () => workbook);
+        // The clipboard is part of the screen too; a workbook without one has neither.
+        stopPastedDates = followPastedDates(injector.get(ISheetClipboardService), () => {
+          const target = workbook.getActiveSheet().getActiveRange()?.getCellStyleData();
+          return target?.n?.pattern === "@";
+        });
+        completion = completeFunctions(injector, commands);
+      }
+      return view;
+    },
+    axes: positionOf,
+    shown: (sheetId) => shownSheet(workbook.getWorkbook(), injector, sheetId),
     selection() {
       const sheet = workbook.getActiveSheet();
       return {
@@ -1234,6 +1433,7 @@ export const mountUniver: MountEngine = async (container, options) => {
       for (const listener of valueListeners) listener();
     },
     snapshot,
+    exportSnapshot: () => tools.filled(snapshot()),
     selectedCell,
     selectCell(anchor) {
       if (anchor.deleted) return;
@@ -1261,7 +1461,7 @@ export const mountUniver: MountEngine = async (container, options) => {
     },
     exportCsv(sheetId, options) {
       return workbookToCsv(
-        snapshot() as unknown as IWorkbookData,
+        tools.filled(snapshot()) as unknown as IWorkbookData,
         sheetId ?? workbook.getActiveSheet().getSheetId(),
         options,
       );
@@ -1306,7 +1506,10 @@ export const mountUniver: MountEngine = async (container, options) => {
       const data = snapshot() as unknown as IWorkbookData;
       // `readXlsx` limits each file; the merged workbook must stay within the same limits,
       // or "Download as Excel" would write a file that can't be imported again.
-      const sources = incoming.sheetOrder.flatMap((id) => incoming.sheets[id] ?? []);
+      const sources = incoming.sheetOrder.flatMap((id) => {
+        const sheet = incoming.sheets[id];
+        return sheet ? [{ ...sheet, id }] : [];
+      });
       if (data.sheetOrder.length + sources.length > LIMITS.sheets)
         return { status: "blocked", reason: "too-many-sheets" };
       const cellCount = (sheets: Iterable<Partial<IWorksheetData>>) => {
@@ -1330,7 +1533,11 @@ export const mountUniver: MountEngine = async (container, options) => {
         for (let n = 2; names.has(name.toLowerCase()); n++) name = `${base} (${n})`;
         names.add(name.toLowerCase());
         if (sheet.name && name !== sheet.name) renames.set(sheet.name.toLowerCase(), name);
-        return { id, name, sheet };
+        return { id, name, sheet, from: sheet.id };
+      });
+      const { formula, leftOut } = combineExtras(data, incoming, {
+        ids: new Map(placed.map(({ id, from }) => [from, id])),
+        renames,
       });
       for (const { id, name, sheet } of placed) {
         // Shared-formula ids are only unique within the imported file.
@@ -1340,7 +1547,7 @@ export const mountUniver: MountEngine = async (container, options) => {
           for (const [c, original] of Object.entries(row as Record<number, ICellData>)) {
             let cell = original.si ? { ...original, si: `${id}-${original.si}` } : original;
             if (typeof cell.f === "string") {
-              const f = renameSheetReferences(cell.f, renames);
+              const f = formula(cell.f);
               if (f !== cell.f) cell = { ...cell, f };
             }
             cells[Number(c)] = cell;
@@ -1358,15 +1565,15 @@ export const mountUniver: MountEngine = async (container, options) => {
         };
         added.push(id);
       }
-      const first = added[0];
-      if (first === undefined) return { status: "imported", sheets: 0 };
+      const first = added.find((id) => data.sheets[id]?.hidden !== 1) ?? added[0];
+      if (first === undefined) return { status: "imported", sheets: 0, leftOut };
       // Like CSV import, this replaces canvas state and keeps the structural log.
       load(data as unknown as Snapshot, false);
       for (const id of added) collaboration?.importSheet(data as unknown as Snapshot, id);
       workbook.setActiveSheet(first);
       editedSinceLoad = true;
       notify();
-      return { status: "imported", sheets: added.length };
+      return { status: "imported", sheets: added.length, leftOut };
     },
     setDark(dark) {
       univerAPI.toggleDarkMode(dark);
@@ -1385,6 +1592,12 @@ export const mountUniver: MountEngine = async (container, options) => {
     },
     dispose() {
       disposed = true;
+      keyboard?.dispose();
+      speaker?.dispose();
+      stopDateOrder();
+      stopPastedDates?.();
+      completion?.dispose();
+      view?.dispose();
       collaboration?.dispose();
       ++generation;
       subscription.dispose();
@@ -1397,6 +1610,12 @@ export const mountUniver: MountEngine = async (container, options) => {
       keepFixedReferences.dispose();
       structuralCommand.dispose();
       commentMarks.dispose();
+      formulaResults.dispose();
+      tools.dispose();
+      textNumbers.dispose();
+      keys.dispose();
+      hiding.dispose();
+      kept.dispose();
       selections.clear();
       structures.clear();
       listeners.clear();

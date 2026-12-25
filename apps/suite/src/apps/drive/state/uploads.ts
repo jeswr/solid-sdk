@@ -25,6 +25,7 @@ import { unconfirmedIdentityMessage } from "../lib/client/commit";
 import { type ConflictChoice, childUrl, uploadFile } from "../lib/operations/operations";
 import { largeUploadWarning, normalizeUploadName } from "../lib/upload";
 import type { DroppedFile } from "./dropped-files";
+import { leavingOf } from "./leaving";
 
 export type UploadStatus = "queued" | "uploading" | "done" | "conflict" | "failed" | "skipped";
 export type UploadChoice = ConflictChoice | "upload";
@@ -261,6 +262,7 @@ export function useUploadQueue(
             job.contentType,
           );
           forgetJob(job);
+          if (item) leavingOf(client).back([item.url]);
           patch(
             id,
             item

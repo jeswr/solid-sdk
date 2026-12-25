@@ -1,0 +1,153 @@
+// AUTHORED-BY Claude Opus 5.6
+/**
+ * The guest list that people with an event's link can see (`showsGuestList`). Only the host can
+ * write it, so the host's own copy of this app keeps it up to date whenever it has read the
+ * replies; guests read what was written last.
+ */
+import {
+  type GuestList,
+  type Invitation,
+  type ListedGuest,
+  listedGuests,
+  type Reply,
+  readGuestList,
+  readReplies,
+  showsGuestList,
+  summariseRsvps,
+} from "@jeswr/solid-events";
+import { DataFactory } from "n3";
+import { useCallback, useEffect, useState } from "react";
+import type { EventsController } from "./controller";
+import type { RepliesState, useReplies } from "./replies";
+
+export interface HostedList {
+  /** `missing`: the event says that there is a list, but guests can't see one. */
+  status: "off" | "loading" | "shown" | "missing" | "error";
+  /** Guests who answered before the list was turned on, and so aren't on it. */
+  earlier: number;
+}
+const OFF: HostedList = { status: "off", earlier: 0 };
+
+/** Every reply: the ones that are loaded, and the pages of the same listing that aren't. */
+async function everyReply(
+  fetch: typeof globalThis.fetch,
+  url: string,
+  state: RepliesState,
+): Promise<Reply[]> {
+  // A missing one may be somebody's latest answer, and the one before it would be shown instead.
+  // Files that aren't replies don't count, or anyone could stop the list with one.
+  const missing = () => new Error("Some replies couldn't be read");
+  if (state.missed) throw missing();
+  const replies = [...state.replies];
+  let offset = state.nextOffset;
+  while (offset !== null) {
+    const page = await readReplies(fetch, url, { offset, members: state.members });
+    if (page.missed) throw missing();
+    replies.push(...page.replies);
+    offset = page.nextOffset;
+  }
+  return replies;
+}
+/** Counts the updates of each event's list. Only the last one started may write: an older one still
+ * knows replies that the host has deleted since. */
+const turns = new Map<string, number>();
+
+/** Write the current answers to the list guests see, unless it says so already. */
+export async function bringUpToDate(
+  { repository }: Pick<EventsController, "repository">,
+  fetch: typeof globalThis.fetch,
+  event: Invitation,
+  state: RepliesState,
+): Promise<HostedList> {
+  const turn = (turns.get(event.url) ?? 0) + 1;
+  turns.set(event.url, turn);
+  const overtaken = () => turns.get(event.url) !== turn;
+  const update = async (): Promise<HostedList> => {
+    const replies = await everyReply(fetch, event.url, state);
+    const { latest, unverified } = summariseRsvps(replies, event);
+    const list = await repository.updateGuestList(event, ({ since }) => {
+      if (overtaken()) throw new Error("A later update has started");
+      const kept = replies.filter((reply) => !state.deleted?.has(reply.url));
+      return listedGuests(kept, event, since);
+    });
+    if (!list) return { status: "missing", earlier: 0 };
+    return {
+      status: "shown",
+      earlier: Math.max(0, latest.length + unverified.length - list.guests.length),
+    };
+  };
+  try {
+    return await update();
+  } catch (error) {
+    // Another tab that wrote the list just now makes this fail once.
+    if (overtaken()) throw error;
+    return update();
+  }
+}
+
+/** Keep the list of one of the person's own events up to date while it is open. */
+export function useHostedList(
+  controller: Pick<EventsController, "repository">,
+  fetch: typeof globalThis.fetch,
+  event: Invitation,
+  { state: replies, reload }: Pick<ReturnType<typeof useReplies>, "state" | "reload">,
+  /** False while the event is being saved: the list is part of that. */
+  settled: boolean,
+): HostedList & { retry(): void } {
+  const shown = event.publication === "published" && event.etag !== null && showsGuestList(event);
+  const [state, setState] = useState(OFF);
+  const [attempt, setAttempt] = useState(0);
+  const ready = shown && settled && replies.status === "ready" && !replies.listingLimited;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: every change of the replies or the saved event, and a retry, check again
+  useEffect(() => {
+    if (!shown) setState(OFF);
+    else setState((before) => (before.status === "shown" ? before : { ...OFF, status: "loading" }));
+    if (!ready) return;
+    let live = true;
+    bringUpToDate(controller, fetch, event, replies).then(
+      (next) => live && setState(next),
+      () => live && setState({ ...OFF, status: "error" }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [controller, fetch, event.url, event.etag, replies.replies, shown, ready, attempt]);
+  const { missed } = replies;
+  const retry = useCallback(() => {
+    if (missed) reload();
+    else setAttempt((count) => count + 1);
+  }, [missed, reload]);
+  return { ...state, retry };
+}
+
+/** What a guest sees of it. */
+export interface SeenList {
+  status: "loading" | "shown" | "missing" | "error";
+  guests: readonly ListedGuest[];
+}
+const NOTHING: SeenList = { status: "loading", guests: [] };
+export function useSeenList(
+  fetch: typeof globalThis.fetch,
+  url: string,
+  enabled: boolean,
+): SeenList & { reload(): void } {
+  const [state, setState] = useState(NOTHING);
+  const [attempt, setAttempt] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt explicitly reads again
+  useEffect(() => {
+    if (!enabled) return;
+    let live = true;
+    readGuestList(fetch, url, DataFactory).then(
+      (list: GuestList | undefined) =>
+        live &&
+        setState(
+          list ? { status: "shown", guests: list.guests } : { ...NOTHING, status: "missing" },
+        ),
+      () => live && setState({ ...NOTHING, status: "error" }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [fetch, url, enabled, attempt]);
+  return { ...state, reload: useCallback(() => setAttempt((count) => count + 1), []) };
+}

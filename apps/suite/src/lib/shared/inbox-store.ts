@@ -13,7 +13,7 @@ import { readSharedInbox, type SharedInboxRead } from "@jeswr/suite-sdk/shared";
 import { onBlockedListChange } from "@/lib/chat-blocked";
 import type { PodSession } from "@/lib/session/pod-session";
 import { createBlockedSenders } from "@/shell/notifications/blocked-senders";
-import { onInboxChange } from "./inbox-setup";
+import { onInboxChange } from "./inbox-change";
 
 /** Container revalidations and remounts reuse a read younger than this. */
 export const INBOX_REFRESH_MS = 60_000;
@@ -29,6 +29,12 @@ export interface SharedInboxStore {
   /** The read in flight, else a read younger than {@link INBOX_REFRESH_MS}, else a new read. */
   current(): Promise<SharedInboxRead>;
 }
+
+/** Goes up when this tab turns the inbox on or off: what was read before says nothing now. */
+let inboxVersion = 0;
+onInboxChange(() => {
+  inboxVersion += 1;
+});
 
 const stores = new WeakMap<PodSession, SharedInboxStore>();
 
@@ -48,7 +54,10 @@ function within(base: string, url: string): boolean {
 function createStore(session: PodSession): SharedInboxStore {
   let snapshot: SharedInboxRead | undefined;
   let readAt = 0;
-  let pending: { controller: AbortController; promise: Promise<SharedInboxRead> } | undefined;
+  let readVersion = 0;
+  let pending:
+    | { controller: AbortController; promise: Promise<SharedInboxRead>; version: number }
+    | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let detach: (() => void) | undefined;
   const listeners = new Set<() => void>();
@@ -70,6 +79,7 @@ function createStore(session: PodSession): SharedInboxStore {
   const load = (): Promise<SharedInboxRead> => {
     pending?.controller.abort();
     const controller = new AbortController();
+    const version = inboxVersion;
     const transport =
       (fetchImpl: typeof fetch): typeof fetch =>
       (input, init) => {
@@ -94,17 +104,19 @@ function createStore(session: PodSession): SharedInboxStore {
           pending = undefined;
           snapshot = read;
           readAt = Date.now();
+          readVersion = version;
           for (const listener of listeners) listener();
         }
         return read;
       });
-    pending = { controller, promise };
+    pending = { controller, promise, version };
     return promise;
   };
   // A failed read is never reused: remounts, revalidations and current() read again.
   const fresh = () =>
     snapshot !== undefined &&
     snapshot.status !== "failed" &&
+    readVersion === inboxVersion &&
     Date.now() - readAt < INBOX_REFRESH_MS;
   const later = () => {
     clearTimeout(timer);
@@ -141,6 +153,7 @@ function createStore(session: PodSession): SharedInboxStore {
     },
     refresh: load,
     current: () =>
-      pending?.promise ?? (fresh() ? Promise.resolve(snapshot as SharedInboxRead) : load()),
+      (pending?.version === inboxVersion ? pending.promise : undefined) ??
+      (fresh() ? Promise.resolve(snapshot as SharedInboxRead) : load()),
   };
 }

@@ -52,8 +52,9 @@ test("Drive brings files in, files them away, and takes a deletion back", async 
 
   await row(page, "seed list.txt").focus();
   await page.keyboard.press("Delete");
-  await expect(row(page, "seed list.txt")).toHaveCount(0, { timeout: 30_000 });
-  await expect(said(page, "Deleted 'seed list.txt'")).toBeVisible();
+  // The row used to stay until the server had answered hundreds of requests.
+  await expect(row(page, "seed list.txt")).toHaveCount(0, { timeout: 2_000 });
+  await expect(said(page, "Deleted 'seed list.txt'")).toBeVisible({ timeout: 30_000 });
   await page.keyboard.press("ControlOrMeta+z");
   await expect(row(page, "seed list.txt")).toBeVisible({ timeout: 30_000 });
 
@@ -62,6 +63,39 @@ test("Drive brings files in, files them away, and takes a deletion back", async 
   await expect(row(page, "seed list.txt")).toBeVisible();
   await row(page, "Allotment").press("Enter");
   await expect(row(page, "spring plan.txt")).toBeVisible();
+});
+
+test("Drive finds a file by the words inside it, and a folder by its name", async ({ page }) => {
+  test.slow();
+  await page.goto("/drive/my");
+  const input = page.getByTestId("drive-upload-input");
+  await input.waitFor({ state: "attached", timeout: 25_000 });
+  await input.setInputFiles({
+    name: "letter.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("Dear Dana, the greenhouse needs new glass before the frost."),
+  });
+  await expect(page.getByRole("heading", { name: "1 upload complete" })).toBeVisible();
+  await page.getByRole("button", { name: "New folder", exact: true }).first().click();
+  const naming = page.getByRole("dialog", { name: "New folder" });
+  await naming.getByRole("textbox").fill("House letters");
+  await page.keyboard.press("Enter");
+  await expect(row(page, "House letters")).toBeVisible({ timeout: 30_000 });
+
+  const search = page.getByRole("combobox", { name: "Search in Drive", exact: true });
+  await search.fill("glass greenhouse");
+  await search.press("Enter");
+  await expect(row(page, "letter.txt")).toBeVisible({ timeout: 30_000 });
+  await expect(row(page, "letter.txt").locator("mark")).toHaveText(["greenhouse", "glass"]);
+
+  await menu(page, "letter.txt", /^Move/);
+  const move = page.getByRole("dialog", { name: /^Move/ });
+  await move.getByRole("combobox", { name: "Find a folder" }).fill("house");
+  await expect(move.getByRole("option", { name: /^House letters/ })).toBeVisible();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await expect(move).toBeHidden({ timeout: 30_000 });
+  await expect(row(page, "letter.txt")).toContainText("House letters", { timeout: 30_000 });
 });
 
 // Community Solid Server names neither the version nor the access document of a file it was just
@@ -182,4 +216,43 @@ test("Drive shows its folders as they were without a connection", async ({ page 
   } finally {
     await page.context().setOffline(false);
   }
+});
+
+test("Drive keeps a presentation in a folder: started there, renamed, deleted and taken back", async ({
+  page,
+}) => {
+  test.slow();
+  await page.goto("/drive/my");
+  await page.getByRole("button", { name: "New folder", exact: true }).first().click();
+  await page.getByRole("dialog", { name: "New folder" }).getByRole("textbox").fill("Talks");
+  await page.keyboard.press("Enter");
+  await expect(row(page, "Talks")).toBeVisible({ timeout: 30_000 });
+  await row(page, "Talks").press("Enter");
+  await expect(page.getByRole("heading", { name: "Talks", exact: true })).toBeVisible();
+  const folder = page.url();
+
+  await page.getByRole("button", { name: "New", exact: true }).first().click();
+  await page.getByRole("menuitem", { name: "Presentation" }).click();
+  await expect(page).toHaveURL(/\/slides/, { timeout: 30_000 });
+  await settled(page);
+  await page.goto(folder);
+  await menu(page, "Untitled presentation", /^Rename/);
+  await page.getByRole("textbox", { name: /name/i }).fill("Seed swap");
+  await page.keyboard.press("Enter");
+  await expect(said(page, "Renamed to Seed swap")).toBeVisible({ timeout: 30_000 });
+  await expect(row(page, "Seed swap")).toBeVisible();
+
+  await row(page, "Seed swap").focus();
+  await page.keyboard.press("Delete");
+  await expect(row(page, "Seed swap")).toHaveCount(0, { timeout: 2_000 });
+  // Some 400 checked requests: about 15 seconds, and twice that beside another journey.
+  await expect(said(page, "Deleted 'Seed swap'")).toBeVisible({ timeout: 60_000 });
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(row(page, "Seed swap")).toBeVisible({ timeout: 30_000 });
+
+  await settled(page);
+  await page.goto("/slides");
+  await expect(page.getByText("Seed swap", { exact: true }).first()).toBeVisible();
+  await page.goto(folder);
+  await expect(row(page, "Seed swap")).toBeVisible();
 });

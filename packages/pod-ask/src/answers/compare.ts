@@ -28,7 +28,9 @@ interface Comparison {
   readonly currency?: string;
 }
 export function comparison(question: string): Comparison | undefined {
-  const written = question.replace(/n['’]t\b/giu, " not");
+  const written = question
+    .replace(/n['’]t\b/giu, " not")
+    .replace(/\b(?:hit|reach(?:ed)?|managed?|made?|got|get) (?=\d[\d,]* steps\b)/iu, "do ");
   const [, , , , price] = PRICED.exec(written) ?? [];
   const match = (price && amountIn(price) ? PRICED : ASKED).exec(written);
   if (!match) return undefined;
@@ -136,19 +138,40 @@ function split(part: string): [thing: string, time: string] {
 export function versus(question: string, today: string): Versus | undefined {
   // "More on Fridays than on Mondays" is about all of them, and each side would be one day.
   if (REPEATED.test(question)) return undefined;
+  const either =
+    /^(?:do|did|have|am) (?:i|we) (?:spend|spent|spending) more on (.{2,40}?),? or (?:on )?(.{2,40}?)((?: (?:this|last) (?:week|month|year))?)$|^what (?:do|did) (?:i|we) spend more on,? (.{2,40}?),? or (?:on )?(.{2,40}?)((?: (?:this|last) (?:week|month|year))?)$/iu.exec(
+      question.replace(/[\s?.!]+$/u, ""),
+    );
+  const [one = "", two = "", during = ""] = (either ?? [])
+    .slice(1)
+    .filter((part) => part !== undefined);
+  // "In November or October" is two times, and no two things to pay for.
+  const timed = new RegExp(
+    `\\b(?:in|${MONTHS.join("|")}|\\w+days?|weeks?|months?|years?)\\b`,
+    "iu",
+  );
+  if (one && two && ![one, two].some((part) => timed.test(part))) {
+    return {
+      questions: [
+        `How much did I spend on ${one}${during}`,
+        `How much did I spend on ${two}${during}`,
+      ],
+      names: [`on ${one}`, `on ${two}`],
+    };
+  }
   const at = VERSUS.findIndex((pattern) => pattern.test(question));
   const [, ...parts] = VERSUS[at]?.exec(question) ?? [];
   if (!parts.length) return undefined;
-  const [one = "", two = ""] =
+  const [left = "", right = ""] =
     at === 4 ? [`${parts[0] ? `on ${parts[0]} ` : ""}${parts[2]}`, parts[3]] : parts.slice(-2);
   const act = at === 4 ? "spend" : at < 2 ? parts[1] : parts[0];
-  const [thing, time] = split(one);
-  const [other, otherTime] = split(two);
+  const [thing, time] = split(left);
+  const [other, otherTime] = split(right);
   const on = other && !/^(?:on|for|at) /iu.test(other) ? `on ${other}` : other;
   // "Than in the summer" is a time that is not read here, and no thing to pay for.
   if (/^(?:in|during|over|since|before) /iu.test(other)) return undefined;
   // "Than usual" is for the trends.
-  if (/\b(?:usual|usually|normal|normally|average)\b/iu.test(two)) return undefined;
+  if (/\b(?:usual|usually|normal|normally|average)\b/iu.test(right)) return undefined;
   // What only one side says goes for both.
   // In "more in January than in December", December is the one before.
   const [first, second] = [time, otherTime].map((named) =>

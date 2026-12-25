@@ -4,15 +4,19 @@
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+import type { Scene } from "@jeswr/excalidraw-scene";
 import { createTypeIndex, findTolerant, type TypeIndex } from "@jeswr/pod-type-index";
 import { DRAW_SCENE_IRI } from "@jeswr/solid-drawing";
 import { createPodClient, type StorageClient, StorageError } from "@jeswr/storage-client";
 import { appFolderFetch } from "@/lib/app-folder";
 import { mapConcurrent } from "@/lib/parallel";
 import type { PodSession } from "@/lib/session/pod-session";
+import { wacView } from "@/lib/wac-view";
 import { drawingDemoTransport } from "../demo/transport";
 import type { Board } from "./drawing-io";
 import { DrawingIO, isBoardEntry } from "./drawing-io";
+import { BoardRemarks, remarksOf } from "./remarks";
+import { BoardVersions } from "./versions";
 
 export type { Board } from "./drawing-io";
 /**
@@ -33,6 +37,15 @@ export class WhiteboardRepository extends DrawingIO {
   registered: Promise<void> = Promise.resolve();
   readonly unreadable: string[] = [];
   truncated = false;
+  readonly versions = new BoardVersions(this.storage);
+  /** Takes away the access that people had to the comments beside a board. */
+  closeRemarks: ((descriptor: string) => Promise<void>) | undefined;
+  override async remove(board: Board): Promise<void> {
+    await super.remove(board);
+    // First, so that nobody is still let into the folder if it can't be cleared away.
+    if (this.versions.folderOf(board)) await this.closeRemarks?.(board.descriptor);
+    await this.versions.remove(board);
+  }
   async list(): Promise<Board[]> {
     const urls: string[] = [];
     this.unreadable.length = 0;
@@ -149,13 +162,23 @@ export async function openWhiteboards(session: PodSession) {
   } catch (error) {
     if (!(error instanceof StorageError) || error.code !== "scope") throw error;
   }
-  return prepareWhiteboards(client.storage, index, { deferRegistration: true });
+  const repository = await prepareWhiteboards(client.storage, index, { deferRegistration: true });
+  repository.closeRemarks = (descriptor) =>
+    new BoardRemarks(remarksOf(descriptor), wacView(freshFetch, session.storageUrl)).close();
+  return repository;
 }
 export function isConflict(error: unknown): boolean {
   return error instanceof StorageError && error.code === "precondition-failed";
 }
 
-export type BoardAccess = Pick<WhiteboardRepository, "save" | "read">;
+export type BoardAccess = Pick<WhiteboardRepository, "read"> & {
+  /** `before` is the drawing this replaces, when it is known, for the board's version history. */
+  save: (board: Board, scene: Scene, keepalive?: boolean, before?: Scene) => Promise<Board>;
+  /** Told when what someone else saved has taken the place of `before`. */
+  replaced?: ((board: Board, before: Scene, now: Scene) => void) | undefined;
+  /** The version of a board's drawing now in the pod, without reading it. */
+  version?: ((board: Board) => Promise<string | null>) | undefined;
+};
 /** Retained drafts remain editable before a disconnected pod can be opened. */
 export const disconnectedBoards: BoardAccess = {
   async save() {

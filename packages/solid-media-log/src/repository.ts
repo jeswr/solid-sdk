@@ -126,6 +126,9 @@ export class MediaListGoneError extends TypeError {
 }
 type VerifyPrivate = (url: string, signal: AbortSignal) => Promise<boolean>;
 const MAX_MEDIA_BYTES = 2 * 1024 * 1024;
+/** Years of viewings in one imported document, and the listing of a folder with a document for
+ * each of thousands of entries, are far larger than any entry. */
+const MAX_LIST_BYTES = 8 * 1024 * 1024;
 /** Media documents read at once, across every source of a listing. They are small, and a long shelf
  * should not take a round trip for every dozen items. */
 const READ_CONCURRENCY = 32;
@@ -225,8 +228,8 @@ export function mediaRepository(
     const verified = await isPrivate(url, signal).catch(() => false);
     if (!verified) throw new MediaPrivacyError();
   }
-  async function readMedia(url: string, signal: AbortSignal) {
-    return interrupted(storage.readRdf(url, { signal, maxBytes: MAX_MEDIA_BYTES }), signal);
+  async function readMedia(url: string, signal: AbortSignal, maxBytes = MAX_MEDIA_BYTES) {
+    return interrupted(storage.readRdf(url, { signal, maxBytes }), signal);
   }
   function discoveryUnavailable(error: unknown) {
     return (
@@ -585,7 +588,9 @@ export function mediaRepository(
             skipped.set(url, "auxiliary-resource");
             return;
           }
-          const result = await reading(() => readMedia(url, signal));
+          const result = await reading(() =>
+            readMedia(url, signal, editable ? MAX_MEDIA_BYTES : MAX_LIST_BYTES),
+          );
           if (signal.aborted) throw signal.reason;
           // Failed creates can leave empty reservations without an observed validator.
           if (!result.dataset.size) return;
@@ -650,7 +655,7 @@ export function mediaRepository(
           else {
             listing = true;
             const iterator = storage
-              .listAll(source, { signal, maxBytes: 2 * 1024 * 1024 })
+              .listAll(source, { signal, maxBytes: MAX_LIST_BYTES })
               [Symbol.asyncIterator]();
             while (!signal.aborted) {
               const next = await interrupted(iterator.next(), signal);

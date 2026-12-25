@@ -8,6 +8,7 @@ import type {
   FileImportOutcome,
   ImportFile,
 } from "../core/file-import.js";
+import { pagedContext } from "../core/paged.js";
 import { recordFragment } from "../core/slug.js";
 import type { IntegrationMetadata, NormalisedDoc } from "../core/types.js";
 import { CalendarEvent, CLASSES, TextDocument, WatchAction } from "../core/vocab.js";
@@ -55,7 +56,7 @@ export function createGoogleTakeoutFileAdapter(options: MailWriterOptions = {}):
         const account = await mailboxAccount(file, entries, inflationBudget);
         return importArchive(file, ctx, account, entries, { ...options, inflationBudget });
       }
-      await writeActivities(input.text, ctx);
+      await writeActivities(input.text, pagedContext(ctx));
     },
   };
 }

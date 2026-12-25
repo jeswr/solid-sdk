@@ -73,7 +73,11 @@ for (const [title, query] of [
   ['inner scroller', '?shell=div'],
   ['clobbered document', '?clobber=document'],
 ] as const) {
-  test(`offers hidden fields no icon and visible ones an icon: ${title}`, async ({ context }) => {
+  test(`offers hidden fields no icon and visible ones an icon: ${title}`, async ({
+    context,
+    extensionId,
+  }) => {
+    await performLogin(context, extensionId);
     const page = await context.newPage();
     const errors: string[] = [];
     page.on('pageerror', (error) => errors.push(error.message));
@@ -86,7 +90,8 @@ for (const [title, query] of [
   });
 }
 
-test('scrolling the document to its end changes no outcome', async ({ context }) => {
+test('scrolling the document to its end changes no outcome', async ({ context, extensionId }) => {
+  await performLogin(context, extensionId);
   const page = await context.newPage();
   await settled(page, matrix);
   await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
@@ -96,7 +101,9 @@ test('scrolling the document to its end changes no outcome', async ({ context })
 
 test('a stylesheet that hides the field once the icon is placed cannot spin the scan', async ({
   context,
+  extensionId,
 }) => {
+  await performLogin(context, extensionId);
   const page = await context.newPage();
   await page.goto('http://localhost:8080/icon-loop.html');
   await page.waitForTimeout(1000);
@@ -204,7 +211,9 @@ test('fills no field that the page shows only while the extension is looking', a
 for (const via of ['html', 'body']) {
   test(`offers no icon for a field out of reach on a page that cannot scroll: ${via}`, async ({
     context,
+    extensionId,
   }) => {
+    await performLogin(context, extensionId);
     const page = await context.newPage();
     await page.goto(`http://localhost:8080/unscrollable.html?via=${via}`);
     const withIcon = () =>
@@ -221,7 +230,11 @@ for (const via of ['html', 'body']) {
   });
 }
 
-test('offers no icon inside a same-origin frame the person cannot see', async ({ context }) => {
+test('offers no icon inside a same-origin frame the person cannot see', async ({
+  context,
+  extensionId,
+}) => {
+  await performLogin(context, extensionId);
   const page = await context.newPage();
   await page.goto('http://localhost:8080/hidden-frames.html');
   const icons = async () => {
@@ -246,7 +259,9 @@ test('offers no icon inside a same-origin frame the person cannot see', async ({
 
 test('offers the icon once content-visibility: auto content in view is rendered', async ({
   context,
+  extensionId,
 }) => {
+  await performLogin(context, extensionId);
   const page = await context.newPage();
   await page.goto('http://localhost:8080/content-visibility.html');
   // No focus move and no mutation: the scan follows the browser's own rendering event.
@@ -427,7 +442,9 @@ test('rechecks an outer frame at write and requires a fresh review after it beco
 
 test('a readable top page does not excuse an unreadable intermediate frame', async ({
   context,
+  extensionId,
 }) => {
+  await performLogin(context, extensionId);
   const page = await context.newPage();
   await page.goto('http://localhost:8080/frame-form.html');
   await page.evaluate(() => {

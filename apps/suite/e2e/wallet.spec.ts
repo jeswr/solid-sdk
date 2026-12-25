@@ -688,18 +688,18 @@ test("fills a ticket in from the code on a boarding pass", async ({ page }) => {
 test("finds a card while its name is typed, and opens it", async ({ page }) => {
   const box = await searchBox(page, "Search your cards");
   await box.pressSequentially("willow");
-  const matches = page.getByRole("list", { name: "Matches in Wallet" });
-  const match = matches.getByRole("link", { name: /Willow gym/ });
+  const matches = page.getByRole("group", { name: "Matches in Wallet" });
+  const match = matches.getByRole("option", { name: /Willow gym/ });
   await expect(match).toBeVisible({ timeout: 30_000 });
   await match.click();
   await expect(page.getByRole("dialog", { name: "Willow gym", exact: true })).toBeVisible();
   // Numbers, notes and codes stay private while someone looks over a shoulder.
   await page.goBack();
   await (await searchBox(page, "Search your cards")).fill("passport");
-  await expect(matches.getByRole("link", { name: /Alice's passport/ })).toBeVisible();
+  await expect(matches.getByRole("option", { name: /Alice's passport/ })).toBeVisible();
   await expect(matches).not.toContainText("DEMO-P000042");
   await (await searchBox(page, "Search your cards")).fill("lisbon");
-  const flight = matches.getByRole("link", { name: /Flight to Lisbon/ });
+  const flight = matches.getByRole("option", { name: /Flight to Lisbon/ });
   await expect(flight).toBeVisible();
   expect((await flight.innerText()).replace(/\s+/g, " ")).not.toMatch(/M1WILDER|Seat|LHRLIS/);
 });

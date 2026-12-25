@@ -139,7 +139,9 @@ function ContinueCard({ record }: { record: MediaRecord }) {
               onClick={() => update(record, { progress: next, progressUnit: unit })}
             >
               <Plus size={16} aria-hidden="true" />
-              {unit === "page" ? `${pages} ${pages === 1 ? "page" : "pages"}` : `Episode ${next}`}
+              {unit === "page"
+                ? `${pages} more ${pages === 1 ? "page" : "pages"}`
+                : `Episode ${next}`}
             </Button>
           )}
           <Button

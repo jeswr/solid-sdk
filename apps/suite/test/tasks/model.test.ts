@@ -490,6 +490,40 @@ describe("completion roll-forward", () => {
       process.env.TZ = previousZone;
     }
   });
+  // A daily task ten days late had to be completed ten times before it left Overdue.
+  it.each([
+    // Early: the next one is not brought forward or repeated.
+    ["2026-12-26", "2026-12-24T17:00", "2026-12-27"],
+    ["2026-12-24", "2026-12-24T17:00", "2026-12-25"],
+    // Late: today's is still to do.
+    ["2026-12-23", "2026-12-24T17:00", "2026-12-24"],
+    ["2026-12-14", "2026-12-24T17:00", "2026-12-24"],
+  ])("moves an all-day repeat due %s and done %s on to %s", (allDay, done, next) => {
+    const data: TaskDetails = {
+      ...details,
+      allDay,
+      dueDate: new Date(`${allDay}T00:00`),
+      recurrence: { frequency: "DAILY" },
+    };
+    expect(planCompletion(data, taskUrl, new Date(done)).original.allDay).toBe(next);
+  });
+  it("keeps a late repeat's own days and time, and ends one whose last day has gone", () => {
+    const data: TaskDetails = {
+      ...details,
+      dueDate: new Date("2026-12-01T18:00"),
+      recurrence: { frequency: "DAILY", interval: 3 },
+      reminders: [{ offset: "-PT1H" }],
+    };
+    const done = (at: string, recurrence = data.recurrence) =>
+      planCompletion({ ...data, recurrence }, taskUrl, new Date(at));
+    // Every third day from the 1st: the 22nd has passed, the 25th has not.
+    expect(done("2026-12-24T17:00").original.dueDate).toEqual(new Date("2026-12-25T18:00"));
+    expect(done("2026-12-25T17:00").original.dueDate).toEqual(new Date("2026-12-25T18:00"));
+    expect(done("2026-12-25T18:00").original.dueDate).toEqual(new Date("2026-12-28T18:00"));
+    const ended = done("2026-12-24T17:00", { frequency: "DAILY", until: "2026-12-10" });
+    expect(ended.original.state).toBe("closed");
+    expect(ended.copy).toBeUndefined();
+  });
   it("keeps the intended time after completing across a DST gap", () => {
     const data: TaskDetails = {
       ...details,
@@ -497,9 +531,9 @@ describe("completion roll-forward", () => {
       recurrence: { frequency: "DAILY" },
       reminders: [{ time: new Date(2026, 2, 28, 0, 30) }, { offset: "-PT1H" }],
     };
-    const first = planCompletion(data, taskUrl, now).original;
+    const first = planCompletion(data, taskUrl, data.dueDate as Date).original;
     expect(first.dueDate).toEqual(new Date(2026, 2, 30, 1, 30));
-    const second = planCompletion(first, taskUrl, now).original;
+    const second = planCompletion(first, taskUrl, first.dueDate as Date).original;
     expect(second.dueDate).toEqual(new Date(2026, 2, 31, 1, 30));
     const times = computeFireTimes(taskUrl, second.dueDate, second.reminders ?? []);
     expect(times.map((time) => time.at)).toEqual([
@@ -528,7 +562,8 @@ describe("completion roll-forward", () => {
       const result = planCompletion(
         { ...data, reminders: [{ time: absolute }, { offset: "-PT1H" }] },
         taskUrl,
-        now,
+        // Done on the day itself.
+        new Date(`${allDay}T12:00:00Z`),
       );
       const expectedDay = allDay.replace(/01$/, "02");
       expect(result.original.allDay).toBe(expectedDay);
