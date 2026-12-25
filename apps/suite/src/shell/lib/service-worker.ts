@@ -11,9 +11,9 @@
  * carries `Authorization` or `DPoP`, never a cross-origin or opaque response, and nothing but
  * the suite's own HTML pages and `/_next/static/` assets. The one POST it answers is a link from a
  * phone's share sheet, which it hands to Bookmarks without the network (see `shared`). A part of a
- * video is asked of the page that plays it, which reads it as the person (see `mediaPart`): the
- * worker is told neither the video's address nor any credentials, and keeps nothing. Caching signed-in storage reads
- * needs the solid-offline per-account design and is out of scope here.
+ * video or a recording is asked of the page that plays it, which reads it as the person (see
+ * `mediaPart`): the worker is told neither its address nor any credentials, and keeps nothing.
+ * Caching signed-in storage reads needs the solid-offline per-account design and is out of scope here.
  *
  * `installServiceWorker` is serialised with `Function.prototype.toString`, so it must stay
  * self-contained: it may use only its parameters and worker globals (`URL`, `URLSearchParams`,
@@ -59,7 +59,7 @@ export const PAGES_LIMIT = 30;
 export const REMEMBER_PAGE = "remember-page";
 /** Sign-out or account change: the worker discards remembered pages and in-flight writes. */
 export const FORGET_PAGES = "forget-pages";
-/** A player asks this address, with an id only its own page knows, for a part of a video. */
+/** A player asks this address, with an id only its own page knows, for a part of what it plays. */
 export const MEDIA_PART_PATH = "/media-part/";
 export const MEDIA_PART = "media-part";
 
@@ -247,8 +247,8 @@ export function installServiceWorker(
     return Response.redirect(absolute(`/bookmarks${hash ? `#${hash}` : ""}`), 303);
   }
   /**
-   * A part of a video, from the page that shows it and from no other. Only ever a video, so that
-   * nothing from a pod can be opened as a page of the suite.
+   * A part of a video or a recording, from the page that plays it and from no other. Only ever one
+   * of these, so that nothing from a pod can be opened as a page of the suite.
    */
   async function mediaPart(event: FetchEventLike, id: string): Promise<Response> {
     const none = (status: number) =>
@@ -270,7 +270,7 @@ export function installServiceWorker(
     const { body, size, type } = (given ?? {}) as Record<string, unknown>;
     if (!(body instanceof ArrayBuffer) || !body.byteLength || typeof type !== "string")
       return none(504);
-    if (!/^video\/[\w.+-]+$/.test(type)) return none(504);
+    if (!/^(?:audio|video)\/[\w.+-]+$/.test(type)) return none(504);
     return new Response(body, {
       status: 206,
       headers: {
@@ -391,7 +391,10 @@ export function installServiceWorker(
     const url = new URL(request.url);
     if (url.origin !== origin) return;
     if (url.pathname.startsWith("/_next/static/")) return event.respondWith(asset(event));
-    if (url.pathname.startsWith("/media-part/") && request.destination === "video")
+    if (
+      url.pathname.startsWith("/media-part/") &&
+      (request.destination === "video" || request.destination === "audio")
+    )
       return event.respondWith(mediaPart(event, url.pathname.slice("/media-part/".length)));
     // Network-first even when the browser has not detected a lost connection.
     if (request.mode === "navigate") event.respondWith(navigate(event, url.pathname));

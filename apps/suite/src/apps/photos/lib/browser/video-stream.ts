@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
-// Long videos that play while they load. The player asks the suite's own address for a part, the
-// service worker passes the question to this page, and this page reads that part as the person.
+// Long videos, and Music's long recordings, that play while they load. The player asks the suite's
+// own address for a part, the service worker passes the question to this page, and this page reads
+// that part as the person.
 // The worker never learns the video's address or anything of the person's sign-in.
 import { MEDIA_PART, MEDIA_PART_PATH } from "@/shell/lib/service-worker";
 
@@ -32,17 +33,24 @@ export function canStream(): boolean {
   return Boolean(navigator.serviceWorker?.controller) && navigator.vendor === "Google Inc.";
 }
 
+/** The media type without its parameters, when it is of the kind that was asked for. */
+const TYPES = {
+  video: /^video\/[\w.+-]+(?=\s*(?:;|$))/,
+  audio: /^audio\/[\w.+-]+(?=\s*(?:;|$))/,
+};
+type Kind = keyof typeof TYPES;
+
 /** A part of a video, or nothing when the server didn't answer with exactly that. */
-async function partOf(response: Response, start: number): Promise<Part | undefined> {
-  const part = await exactPart(response, start);
+async function partOf(response: Response, start: number, kind: Kind): Promise<Part | undefined> {
+  const part = await exactPart(response, start, kind);
   // What is not read to its end would go on arriving.
   if (!part) await response.body?.cancel().catch(() => {});
   return part;
 }
-async function exactPart(response: Response, start: number): Promise<Part | undefined> {
+async function exactPart(response: Response, start: number, kind: Kind): Promise<Part | undefined> {
   const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(response.headers.get("content-range") ?? "");
   const etag = response.headers.get("etag") ?? "";
-  const type = /^video\/[\w.+-]+(?=\s*(?:;|$))/.exec(response.headers.get("content-type") ?? "");
+  const type = TYPES[kind].exec(response.headers.get("content-type") ?? "");
   if (response.status !== 206 || Number(range?.[1] ?? Number.NaN) !== start) return undefined;
   if (!type || !etag.startsWith('"')) return undefined;
   // A server that sends more than was asked for is not read to the end.
@@ -65,10 +73,11 @@ export async function openVideo(
   read: typeof fetch,
   url: string,
   signal: AbortSignal,
+  kind: Kind = "video",
 ): Promise<Blob | VideoStream | Response | undefined> {
   const response = await read(url, { signal, headers: rangeOf(0) });
   if (response.status === 200) return response;
-  const first = await partOf(response, 0);
+  const first = await partOf(response, 0, kind);
   if (!first) return undefined;
   if (first.body.byteLength === first.size) return new Blob([first.body], { type: first.type });
 
@@ -79,7 +88,7 @@ export async function openVideo(
     if (start < first.body.byteLength) return { ...first, start, body: first.body.slice(start) };
     for (let tried = 1; ; tried += 1) {
       const answer = await read(url, { signal: wanted, headers: rangeOf(start, first.size) })
-        .then(async (given) => given.status < 500 && { part: await partOf(given, start) })
+        .then(async (given) => given.status < 500 && { part: await partOf(given, start, kind) })
         .catch(() => undefined);
       if (answer) {
         const { part } = answer;

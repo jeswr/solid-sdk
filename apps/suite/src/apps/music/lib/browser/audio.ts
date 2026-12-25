@@ -1,9 +1,11 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
-// AUTHORED-BY Claude Opus 5.6 (the next song ahead of time, dropped connections)
+// AUTHORED-BY Claude Opus 5.6 (the next song ahead of time and without a gap, dropped connections,
+// long recordings)
 
 import { createPodScopedFetch } from "@jeswr/guarded-fetch";
 import { BlobTypeError, mediaBlobUrl } from "@jeswr/suite-ui/blob-url";
+import { canStream, openVideo, type VideoStream } from "@/apps/photos/lib/browser/video-stream";
 import { alive, readBlob } from "../whole-file";
 
 export interface AudioStatus {
@@ -25,10 +27,13 @@ export interface AudioStatus {
 export interface LoadOptions {
   at?: number;
   paused?: boolean;
+  /** Perhaps an hour of sound: played while it arrives, where that is possible. */
+  long?: boolean;
 }
 export type AudioEngine = ReturnType<typeof createAudioEngine>;
 /** Pauses between tries after a dropped connection; while the device is offline it just waits. */
 const RETRY_MS = [1_000, 3_000, 8_000, 20_000];
+const UNREACHABLE = "Couldn't load this file from your pod. Check your connection and retry.";
 const BUSY = new Set([408, 425, 429, 502, 503, 504]);
 class AnswerError extends Error {
   constructor(readonly status: number) {
@@ -41,15 +46,42 @@ const passing = (cause: unknown) =>
     ? BUSY.has(cause.status)
     : cause instanceof TypeError && !(cause instanceof BlobTypeError);
 
+/** A whole file, or a long recording that is read part by part while it plays. */
+type Sound = Blob | VideoStream;
+const isStream = (sound: Sound): sound is VideoStream => !(sound instanceof Blob);
+/** What is smaller than this arrives soon enough whole, and then needs no connection. */
+export const LONG_BYTES = 16 * 2 ** 20;
 interface Ahead {
   readonly url: string;
   readonly controller: AbortController;
-  readonly arriving: Promise<Blob>;
-  file?: Blob;
+  readonly arriving: Promise<Sound>;
+  file?: Sound;
   onPart?: (part: number) => void;
+  /** Its address in the second element, where it waits for the end of the song before. */
+  cued?: string;
+  /** When it was started, just before that end, so that no silence comes between them. */
+  begun?: number | undefined;
 }
+/**
+ * Whether the next song may wait in a second element. Safari lets an element play only once it was
+ * started by a tap, and may stop a page's sound on the lock screen when another one takes over, so
+ * there, and in browsers this was not tried in, one element plays everything with a short pause.
+ */
+const gapless = () => navigator.vendor === "Google Inc.";
+/** From this state on, an element has the beginning of its sound ready. */
+const HAVE_CURRENT_DATA = 2;
+/** How long before a song ends the next is made ready to start, in seconds. */
+const WATCH_S = 1;
+/** An element takes this long from being asked to being heard, until it has been measured. */
+const LEAD_MS = 15;
+const MAX_LEAD_MS = 150;
+/** A long recording that has played on for this long has got over what stopped it before. */
+const RECOVERED_S = 5;
 
-/** One private media element. This cut buffers the complete authenticated blob in memory. */
+/**
+ * One private media element, and a second one for the song that comes next. Songs are held in memory
+ * whole; long recordings are streamed where the browser can.
+ */
 export function createAudioEngine(
   fetch: typeof globalThis.fetch,
   /** The folder that a file must be in: the person's pod, or the shared list that it is from. */
@@ -57,10 +89,17 @@ export function createAudioEngine(
   update: (status: AudioStatus) => void,
   ended: () => void,
 ) {
-  const audio = document.createElement("audio");
-  audio.hidden = true;
-  audio.preload = "metadata";
-  document.body.append(audio);
+  const element = () => {
+    const made = document.createElement("audio");
+    made.hidden = true;
+    made.preload = "metadata";
+    // The clip that `prime` plays is no song, and the next song's element isn't the player yet.
+    for (const [type, handler] of listeners)
+      made.addEventListener(type, () => {
+        if (made === audio && objectUrl) handler();
+      });
+    return made;
+  };
   let objectUrl: string | undefined;
   let controller: AbortController | undefined;
   let generation = 0;
@@ -75,6 +114,14 @@ export function createAudioEngine(
   let arrived: number | undefined;
   let reconnecting = false;
   let broken = false;
+  /** What plays now, when it is a long recording that is still being read. */
+  let stream: VideoStream | undefined;
+  let current: { url: string; long: boolean } | undefined;
+  /** How often this recording broke off, and where it was then taken up again. */
+  let breaks = 0;
+  let resumedAt = 0;
+  let lead = LEAD_MS;
+  let starting: ReturnType<typeof setTimeout> | undefined;
   /** The file that is expected next, fetched while this one plays. */
   let ahead: Ahead | undefined;
   /** A next file that could not be fetched. It is asked for again when its turn comes. */
@@ -99,7 +146,34 @@ export function createAudioEngine(
       listened += Math.max(0, Math.min(audio.currentTime - previous, (now - clock) / 1000));
     previous = audio.currentTime;
     clock = now;
+    if (breaks && audio.currentTime > resumedAt + RECOVERED_S) breaks = 0;
+    watchEnd();
     publish();
+  };
+  /** The next song starts by itself as this one ends, and `load` then finds it playing. */
+  const watchEnd = () => {
+    clearTimeout(starting);
+    const left = audio.duration - audio.currentTime;
+    if (!ahead?.cued || ahead.begun !== undefined || audio.paused || !(left < WATCH_S)) return;
+    const wait = left * 1000 - lead;
+    if (wait > 2) {
+      starting = setTimeout(watchEnd, wait);
+      return;
+    }
+    const mine = ahead;
+    mine.begun = performance.now();
+    // Refused, it is started again in the usual way when its turn comes.
+    spare?.play().catch(() => {
+      mine.begun = undefined;
+    });
+  };
+  /** The song before did not end after all: someone paused it, or moved in it. */
+  const holdBack = () => {
+    clearTimeout(starting);
+    if (!spare || ahead?.begun === undefined) return;
+    ahead.begun = undefined;
+    spare.pause();
+    spare.currentTime = 0;
   };
   const play = async () => {
     wanted = true;
@@ -144,10 +218,18 @@ export function createAudioEngine(
         publish();
       },
     ],
-    ["pause", publish],
+    [
+      "pause",
+      () => {
+        // The browser also says this just before the end.
+        if (!audio.ended) holdBack();
+        publish();
+      },
+    ],
     [
       "seeking",
       () => {
+        holdBack();
         previous = audio.currentTime;
         clock = performance.now();
       },
@@ -165,11 +247,34 @@ export function createAudioEngine(
       () => {
         sample();
         ended();
+        // The music stops here, or this song begins again.
+        holdBack();
+      },
+    ],
+    [
+      "waiting",
+      () => {
+        if (!stream || audio.ended) return;
+        holdBack();
+        loading = true;
+        publish();
+      },
+    ],
+    [
+      "playing",
+      () => {
+        if (!stream) return;
+        loading = false;
+        publish();
       },
     ],
     [
       "error",
       () => {
+        if (stream && current) {
+          void takeUp(current.url, stream);
+          return;
+        }
         error = "This browser couldn't play this audio format. Try another file.";
         broken = true;
         loading = false;
@@ -178,48 +283,193 @@ export function createAudioEngine(
       },
     ],
   ];
-  // The silent clip that `prime` plays is not a song, so its events mean nothing here.
-  const heard = listeners.map(
-    ([type, handler]) =>
-      [
-        type,
-        () => {
-          if (objectUrl) handler();
-        },
-      ] as const,
-  );
-  for (const [type, handler] of heard) audio.addEventListener(type, handler);
+  let audio = element();
+  document.body.append(audio);
+  /** Where the next song waits. Outside the page, so that the page has one player. */
+  let spare: HTMLAudioElement | undefined;
   async function download(
     url: string,
     signal: AbortSignal,
     progress?: (part: number) => void,
-  ): Promise<Blob> {
+    long = false,
+  ): Promise<Sound> {
     const scope = typeof storage === "string" ? storage : storage(url);
-    const response = await alive(createPodScopedFetch(scope, { fetch })(url, { signal }), signal);
+    const read = createPodScopedFetch(scope, { fetch });
+    let response: Response | undefined;
+    if (long && canStream()) {
+      const opened = await alive(openVideo(read, url, signal, "audio"), signal);
+      if (opened instanceof Blob) return opened;
+      if (opened instanceof Response) response = opened;
+      else if (opened && opened.size >= LONG_BYTES) return opened;
+    }
+    response ??= await alive(read(url, { signal }), signal);
     if (!response.ok) throw new AnswerError(response.status);
     return readBlob(response, signal, progress);
   }
+  const addressOf = (sound: Sound) => (isStream(sound) ? sound.url : mediaBlobUrl(sound));
+  const forget = (address: string | undefined) => {
+    if (address?.startsWith("blob:")) URL.revokeObjectURL(address);
+  };
+  const empty = (element: HTMLAudioElement) => {
+    element.pause();
+    element.removeAttribute("src");
+    element.load();
+  };
+  /** Takes the next song out of the second element. Its file is still there. */
+  const uncue = (mine: Ahead) => {
+    clearTimeout(starting);
+    if (!mine.cued) return;
+    if (spare) empty(spare);
+    forget(mine.cued);
+    delete mine.cued;
+    mine.begun = undefined;
+  };
   const dropAhead = () => {
+    if (ahead) uncue(ahead);
     ahead?.controller.abort();
     ahead = undefined;
     missed = undefined;
   };
-  const show = (blob: Blob) => {
+  /** The next song waits in the second element, with its beginning already decoded. */
+  const cue = (mine: Ahead, sound: Sound) => {
+    if (!gapless()) return;
+    try {
+      mine.cued = addressOf(sound);
+    } catch {
+      // Not audio, which is said when its turn comes.
+      return;
+    }
+    spare ??= element();
+    spare.preload = "auto";
+    spare.volume = audio.volume;
+    spare.muted = audio.muted;
+    spare.src = mine.cued;
+  };
+  const show = (sound: Sound) => {
     const former = objectUrl;
-    objectUrl = mediaBlobUrl(blob);
+    objectUrl = addressOf(sound);
+    stream = isStream(sound) ? sound : undefined;
     // Straight from one song to the next: an element that is emptied in between loses its place on
     // the lock screen, and a phone may put the page to sleep before the next song begins.
     audio.src = objectUrl;
-    if (former) URL.revokeObjectURL(former);
+    forget(former);
+  };
+  /** The second element becomes the player, whether it plays already or is only ready to. */
+  const takeOver = (mine: Ahead, sound: Sound): boolean => {
+    if (!spare || !mine.cued || spare.error || spare.readyState < HAVE_CURRENT_DATA) return false;
+    clearTimeout(starting);
+    const [former, address] = [audio, objectUrl];
+    audio = spare;
+    spare = former;
+    objectUrl = mine.cued;
+    stream = isStream(sound) ? sound : undefined;
+    if (mine.begun !== undefined && audio.currentTime > 0) {
+      // Measured each time, because a busy phone needs longer than a computer.
+      const took = performance.now() - mine.begun - audio.currentTime * 1000;
+      lead = Math.min(MAX_LEAD_MS, Math.max(0, (lead + took) / 2));
+    }
+    previous = audio.currentTime;
+    clock = performance.now();
+    document.body.append(audio);
+    empty(former);
+    former.remove();
+    forget(address);
+    return true;
   };
   const release = () => {
     controller?.abort();
-    audio.pause();
-    audio.removeAttribute("src");
-    audio.load();
-    if (objectUrl) URL.revokeObjectURL(objectUrl);
+    empty(audio);
+    forget(objectUrl);
     objectUrl = undefined;
+    stream = undefined;
   };
+  /** Goes on with a long recording that broke off: part by part again, or else with the whole file. */
+  async function takeUp(url: string, broken: VideoStream): Promise<void> {
+    const request = ++generation;
+    const at = audio.currentTime || startAt;
+    const wait = RETRY_MS[breaks];
+    // Without its length the player never understood it, so asking for parts again won't help.
+    const lost = broken.broken() && audio.duration > 0;
+    breaks += 1;
+    release();
+    controller = new AbortController();
+    const { signal } = controller;
+    startAt = at;
+    previous = at;
+    resumedAt = at;
+    arrived = undefined;
+    if (wait === undefined) {
+      loading = false;
+      wanted = false;
+      error = UNREACHABLE;
+      publish();
+      return;
+    }
+    loading = true;
+    reconnecting = lost;
+    publish();
+    if (lost) await reconnection(wait, signal);
+    if (request === generation) await open(request, url, signal, lost);
+  }
+  /** Fetches the sound and plays it, waiting out a connection that is gone. */
+  async function open(
+    request: number,
+    url: string,
+    signal: AbortSignal,
+    long: boolean,
+    mine?: Ahead,
+  ): Promise<void> {
+    const part = (value: number) => {
+      if (request !== generation) return;
+      arrived = value;
+      reconnecting = false;
+      publish();
+    };
+    const ready = mine?.file;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        if (mine && !attempt) mine.onPart = part;
+        const sound =
+          ready ?? (await (mine && !attempt ? mine.arriving : download(url, signal, part, long)));
+        if (request !== generation) return;
+        if (!(mine && takeOver(mine, sound))) {
+          if (mine) uncue(mine);
+          show(sound);
+        }
+        loading = false;
+        reconnecting = false;
+        publish();
+        if (wanted && audio.paused) await play();
+        else if (!wanted && !audio.paused) audio.pause();
+        return;
+      } catch (cause) {
+        if (request !== generation) return;
+        const wait = RETRY_MS[attempt];
+        if (passing(cause) && (wait !== undefined || navigator.onLine === false)) {
+          reconnecting = true;
+          arrived = undefined;
+          publish();
+          await reconnection(wait, signal);
+          if (request !== generation) return;
+          continue;
+        }
+        // A file that was fetched ahead took over from a song that still plays.
+        if (objectUrl) release();
+        loading = false;
+        reconnecting = false;
+        wanted = false;
+        broken =
+          cause instanceof BlobTypeError ||
+          (cause instanceof AnswerError && [404, 410].includes(cause.status));
+        error =
+          cause instanceof BlobTypeError
+            ? "This isn't an audio file. Try another file."
+            : UNREACHABLE;
+        publish();
+        return;
+      }
+    }
+  }
   return {
     /**
      * Safari only lets a page start sound during a click or key press, and a file takes longer
@@ -234,10 +484,12 @@ export function createAudioEngine(
         .catch(() => {})
         .finally(() => URL.revokeObjectURL(silence));
     },
-    async load(url: string, { at = 0, paused = false }: LoadOptions = {}) {
+    async load(url: string, { at = 0, paused = false, long = false }: LoadOptions = {}) {
       const request = ++generation;
       listened = 0;
       previous = 0;
+      breaks = 0;
+      current = { url, long };
       // What was fetched ahead was for this song, or for another that is no longer next.
       const mine = ahead?.url === url ? ahead : undefined;
       if (mine) ahead = undefined;
@@ -245,8 +497,9 @@ export function createAudioEngine(
       const ready = mine?.file;
       if (ready) controller?.abort();
       else release();
+      // It waits at its beginning, and this is to start elsewhere.
+      if (mine && at) uncue(mine);
       controller = mine?.controller ?? new AbortController();
-      const { signal } = controller;
       startAt = at;
       wanted = !paused;
       error = "";
@@ -255,54 +508,10 @@ export function createAudioEngine(
       arrived = undefined;
       loading = !ready;
       if (!ready) publish();
-      const part = (value: number) => {
-        if (request !== generation) return;
-        arrived = value;
-        reconnecting = false;
-        publish();
-      };
-      for (let attempt = 0; ; attempt++) {
-        try {
-          if (mine && !attempt) mine.onPart = part;
-          const blob =
-            ready ?? (await (mine && !attempt ? mine.arriving : download(url, signal, part)));
-          if (request !== generation) return;
-          show(blob);
-          loading = false;
-          reconnecting = false;
-          publish();
-          if (wanted) await play();
-          return;
-        } catch (cause) {
-          if (request !== generation) return;
-          const wait = RETRY_MS[attempt];
-          if (passing(cause) && (wait !== undefined || navigator.onLine === false)) {
-            reconnecting = true;
-            arrived = undefined;
-            publish();
-            await reconnection(wait, signal);
-            if (request !== generation) return;
-            continue;
-          }
-          // A file that was fetched ahead took over from a song that still plays.
-          if (objectUrl) release();
-          loading = false;
-          reconnecting = false;
-          wanted = false;
-          broken =
-            cause instanceof BlobTypeError ||
-            (cause instanceof AnswerError && [404, 410].includes(cause.status));
-          error =
-            cause instanceof BlobTypeError
-              ? "This isn't an audio file. Try another file."
-              : "Couldn't load this file from your pod. Check your connection and retry.";
-          publish();
-          return;
-        }
-      }
+      await open(request, url, controller.signal, long, mine);
     },
     /** Fetch the song that comes next, so that it begins without a gap or a connection. */
-    prepare(url: string | undefined) {
+    prepare(url: string | undefined, long = false) {
       // The player asks several times a second.
       if (url === (ahead?.url ?? missed)) return;
       dropAhead();
@@ -311,12 +520,13 @@ export function createAudioEngine(
       const mine: Ahead = {
         url,
         controller: next,
-        arriving: download(url, next.signal, (part) => mine.onPart?.(part)),
+        arriving: download(url, next.signal, (part) => mine.onPart?.(part), long),
       };
       ahead = mine;
       mine.arriving.then(
         (file) => {
           mine.file = file;
+          if (ahead === mine) cue(mine, file);
         },
         () => {
           // Tried again when its turn comes, which also says what is wrong.
@@ -329,6 +539,7 @@ export function createAudioEngine(
     play,
     pause,
     restart() {
+      holdBack();
       listened = 0;
       previous = 0;
       audio.currentTime = 0;
@@ -337,6 +548,7 @@ export function createAudioEngine(
       void play();
     },
     seek(seconds: number) {
+      holdBack();
       audio.currentTime = seconds;
       if (startAt) startAt = seconds;
       previous = seconds;
@@ -344,8 +556,11 @@ export function createAudioEngine(
       publish();
     },
     volume(value: number, muted: boolean) {
-      audio.volume = value;
-      audio.muted = muted;
+      for (const element of [audio, spare]) {
+        if (!element) continue;
+        element.volume = value;
+        element.muted = muted;
+      }
     },
     stop() {
       ++generation;
@@ -364,7 +579,7 @@ export function createAudioEngine(
     dispose() {
       ++generation;
       dropAhead();
-      for (const [type, handler] of heard) audio.removeEventListener(type, handler);
+      // Nothing is told any more: what still happens to the element is not about a song.
       release();
       audio.remove();
     },
