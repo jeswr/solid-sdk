@@ -401,6 +401,12 @@ export function WalletHome({ tellSidebar }: { tellSidebar?: (cards: SidebarCards
           browser's storage may be full.
         </p>
       )}
+      {snapshot.fileUnsaved && (
+        <p role="status" className="wallet-notice">
+          Your card is in your pod. Couldn't confirm an offline copy of the attached file. Open the
+          card with a connection to try again.
+        </p>
+      )}
       {!!snapshot.skippedRecords && (
         <p role="status" className="wallet-notice">
           {snapshot.skippedRecords === 1

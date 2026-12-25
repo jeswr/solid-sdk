@@ -1317,3 +1317,57 @@ test("archives a membership on this device and returns it to Wallet offline", as
   await expect(card).toBeVisible();
   await expect(summary).toHaveCount(0);
 });
+
+test("distinguishes a saved card from a blocked offline photo and lets the owner retry", async ({
+  page,
+  context,
+}) => {
+  // Block only the attachment database. The demo pod itself also uses IndexedDB.
+  await page.evaluate(() => {
+    const open = indexedDB.open.bind(indexedDB);
+    Object.defineProperty(indexedDB, "open", {
+      configurable: true,
+      value: (name: string, version?: number) => {
+        if (name.startsWith("suite.wallet.files."))
+          throw new DOMException("Full", "QuotaExceededError");
+        return open(name, version);
+      },
+    });
+  });
+  await newCard(page).click();
+  const form = page.getByRole("dialog");
+  await form.getByRole("button", { name: /^Membership/ }).click();
+  await form.getByLabel("Name for this card").fill("Pool entry");
+  await form.getByLabel("Choose a file").setInputFiles({
+    name: "cover.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAACgAAAAoCAIAAAADnC86AAAAMklEQVR4nO3NAQ0AMAgAoPvSZrGCKY3h5qAAkV1vw19ZxWKxWCwWi8VisVgsFovFR+MBqi8CCmELqA0AAAAASUVORK5CYII=",
+      "base64",
+    ),
+  });
+  await form.getByRole("button", { name: "Add to wallet" }).click();
+  await expect(form).toBeHidden();
+  const notice = page.getByText(/Couldn't confirm an offline copy of the attached file/);
+  await expect(notice).toBeVisible();
+  const card = page.getByRole("button", { name: "Pool entry", exact: true });
+  await card.click();
+  const preview = page.getByRole("region", { name: "Attached file" });
+  await expect(preview.getByRole("img", { name: "Pool entry" })).toBeVisible();
+  const retry = preview.getByRole("button", { name: "Try saving offline again" });
+  await expect(retry).toBeVisible();
+  await page.evaluate(() => Reflect.deleteProperty(indexedDB, "open"));
+  await retry.press("Enter");
+  await expect(preview.getByText("Photo saved for offline use.")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(notice).toHaveCount(0);
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.ready;
+  });
+  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+  await context.setOffline(true);
+  await page.reload();
+  await card.click();
+  await expect(preview.getByRole("img", { name: "Pool entry" })).toBeVisible();
+  await context.setOffline(false);
+});

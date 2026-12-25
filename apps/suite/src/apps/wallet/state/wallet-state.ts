@@ -25,6 +25,8 @@ export interface WalletSnapshot {
   stale?: boolean;
   /** This device couldn't keep a copy, so they won't open without a connection. */
   unsaved?: boolean;
+  /** The pod accepted an attachment, but we couldn't confirm the copy for offline use. */
+  fileUnsaved?: string | undefined;
   /** Deletes that can still be taken back, the latest last. */
   undoable?: readonly UndoableDelete[] | undefined;
 }
@@ -173,6 +175,7 @@ export function createWalletState(
           loadedAt,
           stale: false,
           unsaved: copy?.unsaved ?? false,
+          fileUnsaved: undefined,
           error: undefined,
         });
         for (const [url, file] of inDoubt)
@@ -244,11 +247,15 @@ export function createWalletState(
       if (!sameFile(existing?.file, fileUrl)) dropped = existing?.file;
       const saved = await repository.save({ ...data, file: fileUrl, credential }, existing);
       copy?.change(saved.url, saved);
-      if (copy && file && saved.file) await copy.files.save(saved.file, file);
+      const fileUnsaved =
+        file && saved.file && (await copy?.keepUpload(saved.file, file)) === false
+          ? saved.file
+          : undefined;
       publish({
         ...snapshot,
         items: snapshot.items.map((item) => (item.url === url ? saved : item)),
         unsaved: copy?.unsaved ?? false,
+        fileUnsaved,
         busy: snapshot.busy.filter((id) => id !== url),
       });
       settled();
@@ -379,6 +386,9 @@ export function createWalletState(
   }
   return {
     repository,
+    fileCopied(url: string) {
+      if (snapshot.fileUnsaved === url) publish({ ...snapshot, fileUnsaved: undefined });
+    },
     refresh,
     save,
     arrange,

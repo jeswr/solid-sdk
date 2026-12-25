@@ -1,5 +1,6 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import type { WalletRecord } from "@jeswr/solid-wallet";
+import { boundedRead } from "@/lib/session/bounded-read";
 import { walletFile } from "../lib/files";
 import { walletFilesDatabase } from "./offline-cache-key";
 
@@ -63,20 +64,30 @@ export class WalletFiles {
     work: (store: IDBObjectStore) => Promise<T>,
   ): Promise<T | undefined> {
     try {
-      const opening = indexedDB.open(this.database, 1);
-      opening.onupgradeneeded = () => opening.result.createObjectStore(STORE, { keyPath: "url" });
-      const db = await request(opening);
-      try {
-        const tx = db.transaction(STORE, mode);
-        const done = new Promise<boolean>((resolve) => {
-          tx.oncomplete = () => resolve(true);
-          tx.onabort = () => resolve(false);
-        });
-        const result = await work(tx.objectStore(STORE));
-        return (await done) ? result : undefined;
-      } finally {
-        db.close();
-      }
+      // Another tab can block an open indefinitely. A device copy must not hold up either a
+      // card the pod already accepted or a refusal that needs to discard the copy.
+      return await boundedRead(
+        async () => {
+          const opening = indexedDB.open(this.database, 1);
+          opening.onupgradeneeded = () =>
+            opening.result.createObjectStore(STORE, { keyPath: "url" });
+          const db = await request(opening);
+          try {
+            const tx = db.transaction(STORE, mode);
+            const done = new Promise<boolean>((resolve) => {
+              tx.oncomplete = () => resolve(true);
+              tx.onabort = () => resolve(false);
+            });
+            const result = await work(tx.objectStore(STORE));
+            return (await done) ? result : undefined;
+          } finally {
+            db.close();
+          }
+        },
+        5000,
+        undefined,
+        globalThis,
+      );
     } catch {
       return undefined; // Storage denied, full or unavailable. The pod save is independent.
     }
@@ -131,13 +142,25 @@ export class WalletFiles {
   async forget(file: string) {
     this.cancel();
     const url = walletFile(this.folder, file);
-    if (url) await this.run("readwrite", (store) => request(store.delete(url)));
+    if (!url) return true;
+    const removed = await this.run("readwrite", async (store) => {
+      await request(store.delete(url));
+      return true;
+    });
+    return !!removed || !this.links().has(url);
   }
 
-  async preview(file: string, read: (url: string) => Promise<Blob>) {
+  async preview(
+    file: string,
+    read: (url: string) => Promise<Blob>,
+    confirmed?: (saved: boolean) => void,
+  ) {
     const revision = this.revision;
     const blob = await read(file);
-    void this.save(file, blob, revision);
+    // Viewing the photo doesn't wait on IndexedDB. The offline confirmation does.
+    void this.save(file, blob, revision).then((saved) => {
+      if (revision === this.revision) confirmed?.(saved);
+    });
     return blob;
   }
 

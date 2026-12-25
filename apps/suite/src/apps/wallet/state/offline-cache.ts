@@ -213,6 +213,12 @@ export class WalletCopy {
     this.save({ ...cards, items: card ? [...others, card] : others }, this.preview);
   }
 
+  /** Undefined when the list itself is not being saved. */
+  async keepUpload(url: string, blob: Blob) {
+    if (this.enabled && !this.unsaved) return this.files.save(url, blob);
+    return undefined;
+  }
+
   /** The folder itself, its cards and their access documents, not what is attached to them. */
   private holds(url: string) {
     return (
@@ -250,8 +256,8 @@ export class WalletCopy {
       )
         this.seen.denied++;
       if (reading && url.startsWith(files) && [401, 403, 404, 410].includes(status)) {
-        if (url === files) this.clear();
-        else await this.files.forget(url);
+        // If the browser won't remove just that file, no saved list may unlock it again.
+        if (url === files || !(await this.files.forget(url))) this.clear();
       }
       if (reading && (gone || ((status === 401 || status === 403) && this.holds(url)))) {
         this.seen.refused++;

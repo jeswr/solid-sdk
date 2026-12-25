@@ -343,3 +343,83 @@ it("stops late previews and refusals from a closed wallet reaching a new sign-in
   expect(next.standIn(true)?.items[0]?.name).toBe("Insurance");
   expect(await (await next.files.read(first))?.text()).toBe("new account session");
 });
+
+it("does not strand an accepted card behind blocked browser storage", async () => {
+  const copy = make();
+  const saved = card(first);
+  const repo = {
+    list: vi.fn(async () => []),
+    read: vi.fn(),
+    remove: vi.fn(),
+    storeCredential: vi.fn(),
+    credential: vi.fn(),
+    preview: vi.fn(),
+    upload: vi.fn(async () => first),
+    save: vi.fn(async () => saved),
+  };
+  const rejected = vi.fn();
+  const state = createWalletState(repo, rejected, { copy });
+  await state.refresh();
+  const complete = vi.fn();
+  vi.useFakeTimers();
+  try {
+    vi.stubGlobal("indexedDB", { open: () => ({}) });
+    const work = state.save(saved, undefined, picture()).then(complete);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(complete).toHaveBeenCalledWith(saved);
+    await work;
+    expect(state.getSnapshot()).toMatchObject({ busy: [], items: [saved], fileUnsaved: first });
+    state.fileCopied(second);
+    expect(state.getSnapshot().fileUnsaved).toBe(first);
+    state.fileCopied(first);
+    expect(state.getSnapshot().fileUnsaved).toBeUndefined();
+    expect(copy.standIn(true)?.items).toEqual([saved]);
+    expect(rejected).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+    state.dispose();
+  }
+});
+
+it("clears the offline copy if a refused attachment cannot be removed on its own", async () => {
+  const copy = make();
+  copy.save(bundle(card(first), card(second, "Other")));
+  expect(await copy.files.save(first, picture())).toBe(true);
+  const { IDBObjectStore } = createRequire(
+    new URL("../../../packages/solid-offline/package.json", import.meta.url),
+  )("fake-indexeddb") as { IDBObjectStore: typeof globalThis.IDBObjectStore };
+  const deletion = vi.spyOn(IDBObjectStore.prototype, "delete").mockImplementationOnce(() => {
+    throw new Error("Deletion failed");
+  });
+  try {
+    await copy.wrap(async () => new Response(null, { status: 403 }))(first);
+    expect(await make().files.read(first)).toBeUndefined();
+    expect(copy.standIn(true)).toBeUndefined();
+    await vi.waitFor(async () => expect(await databases()).toEqual([]));
+  } finally {
+    deletion.mockRestore();
+  }
+});
+
+it("never tries to keep an upload when saved copies are turned off", async () => {
+  const copy = make(false);
+  expect(await copy.keepUpload(first, picture())).toBeUndefined();
+  expect(await databases()).toEqual([]);
+});
+
+it("only confirms an opened file after the local write completes", async () => {
+  const copy = make();
+  copy.save(bundle(card(first)));
+  const confirmed = vi.fn();
+  const save = Promise.withResolvers<boolean>();
+  const writing = vi.spyOn(copy.files, "save").mockReturnValueOnce(save.promise);
+  await copy.files.preview(first, async () => pdf, confirmed);
+  expect(confirmed).not.toHaveBeenCalled();
+  save.resolve(false);
+  await vi.waitFor(() => expect(confirmed).toHaveBeenCalledExactlyOnceWith(false));
+  writing.mockRestore();
+  const retried = vi.fn();
+  await copy.files.preview(first, async () => pdf, retried);
+  await vi.waitFor(() => expect(retried).toHaveBeenCalledExactlyOnceWith(true));
+  expect(await (await copy.files.read(first))?.text()).toBe("%PDF-1.4");
+});

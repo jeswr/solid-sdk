@@ -54,15 +54,21 @@ export function useAttachment(file: string | undefined) {
   }>();
   const current = result?.state === state && result.file === file ? result : undefined;
   const [attempt, setAttempt] = useState(0);
+  const [savedHere, setSavedHere] = useState<boolean>();
   const canRead = files && hasFileStorage();
   // biome-ignore lint/correctness/useExhaustiveDependencies: attempt retries the read. Keep a loaded picture through loss of signal.
   useEffect(() => {
     if (!file || (!online && current?.blob)) return;
     let live = true;
     setResult(undefined);
+    setSavedHere(undefined);
     const read = online
       ? files
-        ? files.preview(file, state.repository.preview)
+        ? files.preview(file, state.repository.preview, (saved) => {
+            if (!live) return;
+            setSavedHere(saved);
+            if (saved) state.fileCopied(file);
+          })
         : state.repository.preview(file)
       : files?.read(file);
     read?.then(
@@ -76,13 +82,21 @@ export function useAttachment(file: string | undefined) {
   return {
     blob: current?.blob,
     error: current?.error,
+    copyStatus:
+      online && files && current?.blob && savedHere !== undefined
+        ? savedHere
+          ? attempt
+            ? "retried"
+            : undefined
+          : "failed"
+        : undefined,
     /** It has not been read, and there is no connection to read it with. */
     needsConnection: !!file && !online && !current?.blob && (!canRead || current?.missing),
     retry: () => setAttempt((value) => value + 1),
   };
 }
 export function AttachedFile({ item }: { item: WalletRecord }) {
-  const { blob, error, needsConnection, retry } = useAttachment(item.file);
+  const { blob, error, needsConnection, retry, copyStatus } = useAttachment(item.file);
   const image = blob?.type.startsWith("image/") ? blob : undefined;
   const url = useBlobUrl(image);
   const [zoom, setZoom] = useState(false);
@@ -110,6 +124,21 @@ export function AttachedFile({ item }: { item: WalletRecord }) {
         </>
       ) : (
         <PreviewPane source={{ name: item.name, blob, contentType: blob.type }} />
+      )}
+      {copyStatus === "failed" && (
+        <>
+          <p role="status" className="wallet-muted">
+            Couldn't save this file offline. Check that the browser has space.
+          </p>
+          <Button variant="outline" onClick={retry}>
+            Try saving offline again
+          </Button>
+        </>
+      )}
+      {copyStatus === "retried" && (
+        <p role="status" className="wallet-muted">
+          {image ? "Photo" : "PDF"} saved for offline use.
+        </p>
       )}
     </section>
   );
