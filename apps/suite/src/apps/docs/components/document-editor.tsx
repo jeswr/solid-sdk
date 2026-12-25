@@ -749,7 +749,6 @@ function HydratedEditor({
     },
     remove: () => {
       if (busy) return;
-      const note = toast.loading("Deleting…");
       void act(async () => {
         if (!runtime.stored) return;
         await runtime.flush();
@@ -762,7 +761,7 @@ function HydratedEditor({
         if (!moved.length) return;
         if (starred.includes(url)) toggle(url);
         router.push("/docs");
-      }).finally(() => toast.dismiss(note));
+      });
     },
     help: () => setHelp(true),
     setLightPage: page.choose,
