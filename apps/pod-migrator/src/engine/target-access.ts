@@ -64,18 +64,22 @@ export async function targetAccessLinks(
     if (head.ok) found.resources.add(url);
     if (acl) found.set(url, acl);
     if (!head.ok || !url.endsWith("/")) continue;
-    const listing = requireOk(await side.http.get(url, { accept: "text/turtle", signal }), url);
-    if (links(listing, url, "next").length)
-      throw new ResourceReadError(url, "This folder lists its contents in several pages.");
-    const dataset = await parse(listing, url, side.http, signal, true);
-    for (const member of new Container(url, dataset, DataFactory).contains) {
-      const child = assertWithinPodScope(side.root, member.id);
-      if (parent(child, side.root) !== url)
-        throw new TypeError("Target lists a non-child resource");
-      queue.push(child);
-    }
+    for (const child of await targetMembers(side, url, signal)) queue.push(child);
   }
   return found;
+}
+
+/** Reuse the same complete, direct-child-only listing before sharing a folder. */
+export async function targetMembers(side: PodSide, url: string, signal?: AbortSignal) {
+  const listing = requireOk(await side.http.get(url, { accept: "text/turtle", signal }), url);
+  if (links(listing, url, "next").length)
+    throw new ResourceReadError(url, "This folder lists its contents in several pages.");
+  const dataset = await parse(listing, url, side.http, signal, true);
+  return [...new Container(url, dataset, DataFactory).contains].map((member) => {
+    const child = assertWithinPodScope(side.root, member.id);
+    if (parent(child, side.root) !== url) throw new TypeError("Target lists a non-child resource");
+    return child;
+  });
 }
 
 /** A Link advertisement alone is insufficient evidence of an exclusive access document. */

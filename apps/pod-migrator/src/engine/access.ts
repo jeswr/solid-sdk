@@ -82,13 +82,16 @@ export async function readAccess(
   advertised?: string,
   requireSpecific = false,
 ): Promise<AccessDocument | undefined> {
-  const url =
-    advertised ??
-    aclLink(
-      await accessRequest(resource, resource, () => side.http.head(resource, { signal })),
-      resource,
-      side.root,
+  let url = advertised;
+  if (!url) {
+    const head = await accessRequest(resource, resource, () =>
+      side.http.head(resource, { signal }),
     );
+    // A failed source probe is never evidence of inherited access. Only the
+    // target probe may see an address that is still waiting to be created.
+    if (!requireSpecific || head.status !== 404) requireOk(head, resource);
+    url = aclLink(head, resource, side.root);
+  }
   if (!url) return undefined;
   const response = await accessRequest(resource, url, () =>
     side.http.get(url, { accept: "text/turtle", signal }),

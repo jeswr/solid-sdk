@@ -15,6 +15,7 @@ import {
 } from "./planner.js";
 import {
   assertNotWider,
+  effectiveMembers,
   effectivePolicy,
   ownerPolicy,
   policiesEqual,
@@ -33,7 +34,12 @@ import {
 } from "./rdf.js";
 import type { MoveRow } from "./record.js";
 import { contentHash, ResourceReadError, readResourceBytes } from "./resource-body.js";
-import { AccessInventory, assertSpecificAccess, targetAccessLinks } from "./target-access.js";
+import {
+  AccessInventory,
+  assertSpecificAccess,
+  targetAccessLinks,
+  targetMembers,
+} from "./target-access.js";
 import type {
   AccessDocument,
   EffectivePolicy,
@@ -82,6 +88,7 @@ export async function executeMigration(
   };
   let current = state.target.root;
   const active = resources.filter((entry) => !entry.skipped);
+  const bySource = new Map(active.map((entry) => [entry.state.resource.sourceUrl, entry]));
   /** Copies that wait for their sharing, kept in the record so that another run can finish it. */
   const waiting = new Set(
     active.filter((entry) => entry.shareOnly).map((entry) => entry.state.resource.targetUrl),
@@ -102,9 +109,9 @@ export async function executeMigration(
     opts.onProgress?.({ phase, done, total, current: url });
   }
   persist();
-  const stillPrivate = resources.filter((entry) => entry.staysPrivate);
-  if (stillPrivate.length)
-    result.stillPrivate = stillPrivate.map((entry) => entry.state.resource.targetUrl);
+  const stillPrivate = new Set(
+    resources.filter((entry) => entry.staysPrivate).map((entry) => entry.state.resource.targetUrl),
+  );
   for (const entry of resources.filter((entry) => entry.skipped || entry.shareOnly))
     result.skipped.push({
       url: entry.state.resource.sourceUrl,
@@ -126,6 +133,9 @@ export async function executeMigration(
   let targetInventory = new AccessInventory();
   const aclEtags = new Map<string, string>();
   const copies = new Map<string, { hash: string; contentType: string }>();
+  for (const entry of resources)
+    if (entry.state.match && !entry.leftOut)
+      copies.set(entry.state.resource.targetUrl, entry.state.match);
   const receipts = new Map<string, MoveRow>();
   async function record(
     entry: (typeof active)[number],
@@ -209,6 +219,7 @@ export async function executeMigration(
     side: PodSide,
     urls: string[],
     system: typeof state.sourceSystem,
+    preflight = false,
   ): Promise<Map<string, AccessDocument | undefined>> {
     const docs = new Map<string, AccessDocument | undefined>();
     if (system === "unknown") return docs;
@@ -226,6 +237,20 @@ export async function executeMigration(
               undefined,
               side === state.target,
             ).catch((error: Error) => {
+              if (preflight && error.cause instanceof PodResponseError) {
+                const reason = refusedFile(error.cause.status);
+                const entry = bySource.get(url as string);
+                if (
+                  reason &&
+                  entry &&
+                  !entry.shareOnly &&
+                  entry.state.resource.kind === "resource"
+                ) {
+                  omit(entry, reason, error);
+                  entry.skipped = true;
+                  return undefined;
+                }
+              }
               // Access transports and body reads now always normalize failures
               // to Error objects, including non-Error transport rejections.
               throw new ResourceReadError(url as string, error.message, error);
@@ -331,6 +356,7 @@ export async function executeMigration(
         .filter((entry) => !entry.unreadable)
         .map((entry) => entry.resource.sourceUrl),
       state.sourceSystem,
+      true,
     );
     const targetDocs = await currentDocuments(
       state.target,
@@ -368,6 +394,7 @@ export async function executeMigration(
         throw new TypeError("Group membership changed; create a new plan");
     }
     for (const entry of active) {
+      if (entry.skipped) continue;
       current = entry.state.resource.targetUrl;
       const head = await state.target.http.head(current, { signal: opts.signal });
       if (
@@ -568,6 +595,15 @@ export async function executeMigration(
       if (!etag) throw new TypeError("Safe content writes require an ETag");
       checkCancel();
       await record(entry, "copying", { hash, contentType, etag });
+      if (entry.state.exists && !entry.state.needsLock) {
+        const docs = await currentDocuments(state.target, [current], state.targetSystem);
+        const now = effectivePolicy(state.targetSystem, current, state.target.root, docs);
+        if (
+          !policiesEqual(entry.state.targetEffective, now) ||
+          docs.get(current)?.etag !== entry.state.targetDocument?.etag
+        )
+          throw new TypeError("Target permissions changed after review");
+      }
       filling = true;
       const filled = requireStored(
         await state.target.http
@@ -647,6 +683,63 @@ export async function executeMigration(
     const finalDocs = new Map<string, Pick<AccessDocument, "policy"> | undefined>(targetDocs);
     for (const entry of grants)
       finalDocs.set(entry.state.resource.targetUrl, { policy: finalPolicy(entry) });
+    const accounted = new Map(
+      resources
+        .filter(
+          (e) =>
+            !e.leftOut &&
+            (written.has(e.state.resource.targetUrl) ||
+              copies.has(e.state.resource.targetUrl) ||
+              e.kept),
+        )
+        .map((e) => [e.state.resource.targetUrl, e]),
+    );
+    // A new child (including one added during a pause) has never been proved.
+    // WAC stops at the child's own ACL. ACP adds member controls even across
+    // explicit rules, so prove the actual subtree again against the new default.
+    const canShareFolder = async (folder: string, policy: EffectivePolicy) => {
+      const pending = [folder];
+      for (const parentUrl of pending) {
+        for (const child of await targetMembers(state.target, parentUrl, opts.signal)) {
+          const entry = accounted.get(child);
+          if (!entry) return false;
+          if (state.targetSystem === "wac") {
+            if (
+              !(await readAccess(
+                state.target,
+                child,
+                state.targetSystem,
+                opts.signal,
+                undefined,
+                true,
+              ))
+            )
+              return false;
+            continue;
+          }
+          const target = await currentDocuments(state.target, [child], state.targetSystem);
+          const from = entry.state.resource.sourceUrl;
+          const source = await currentDocuments(state.source, [from], state.sourceSystem);
+          const after = new Map<string, Pick<AccessDocument, "policy"> | undefined>(target);
+          after.set(folder, { policy });
+          const actual = effectivePolicy(state.targetSystem, child, state.target.root, after);
+          assertNotWider(
+            effectivePolicy(
+              state.sourceSystem,
+              from,
+              state.source.root,
+              source,
+              state.source.implementation,
+            ),
+            actual,
+            context,
+          );
+          assertNotWider(actual, ownerPolicy(state.target.ownerWebId));
+          if (child.endsWith("/")) pending.push(child);
+        }
+      }
+      return true;
+    };
     const share = async (index: number, entry: (typeof active)[number]) => {
       checkCancel();
       current = entry.state.resource.targetUrl;
@@ -670,6 +763,27 @@ export async function executeMigration(
           effectivePolicy(state.targetSystem, current, state.target.root, finalDocs),
           context,
         );
+        if (entry.opens && current.endsWith("/") && entry.decision !== "merge") {
+          assertNotWider(
+            effectiveMembers(
+              state.sourceSystem,
+              entry.state.resource.sourceUrl,
+              state.source.root,
+              documents,
+            ),
+            scopePolicy(policy, "members"),
+            context,
+          );
+          if (!(await canShareFolder(current, policy))) {
+            finalDocs.set(current, { policy: ownerPolicy(state.target.ownerWebId, true) });
+            stillPrivate.add(current);
+            log(
+              "warn",
+              `Sharing left unchanged because this folder's contents changed: ${current}`,
+            );
+            return;
+          }
+        }
       }
       // Do not open a changed file to anyone, even before the final check.
       if (entry.opens) await verifyContent(current);
@@ -694,7 +808,11 @@ export async function executeMigration(
           .map(({ state: { resource } }) => resource.targetUrl);
         break;
       }
-    for (const [index, entry] of arrived.entries()) {
+    const checked = [
+      ...arrived,
+      ...resources.filter((entry) => entry.skipped && entry.state.match && !entry.leftOut),
+    ];
+    for (const [index, entry] of checked.entries()) {
       checkCancel();
       current = entry.state.resource.targetUrl;
       const expected = written.get(current);
@@ -718,8 +836,17 @@ export async function executeMigration(
           throw new TypeError("Access verification failed");
       }
       await verifyContent(current);
-      if (!waiting.has(current)) await record(entry, "verified");
-      progress("verify", index + 1, arrived.length, current);
+      if (!entry.skipped && !waiting.has(current)) await record(entry, "verified");
+      progress("verify", index + 1, checked.length, current);
+    }
+    if (stillPrivate.size) {
+      const docs = await currentDocuments(state.target, [...stillPrivate], state.targetSystem);
+      const owner = ownerPolicy(state.target.ownerWebId);
+      const confirmed = [...stillPrivate].filter((url) => {
+        const actual = effectivePolicy(state.targetSystem, url, state.target.root, docs);
+        return policiesEqual(owner, actual);
+      });
+      if (confirmed.length) result.stillPrivate = confirmed;
     }
     current = state.target.root;
     // A read/parse refusal is not evidence that the owner lost Control. Preserve

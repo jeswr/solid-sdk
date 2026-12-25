@@ -1,5 +1,6 @@
 // AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6
+import { extractMediaType } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope, isWithinPodScope, normalizePodBase } from "@jeswr/guarded-fetch";
 import { ExportLimitError, inventoryPod } from "@jeswr/pod-export";
 import { Container, Group } from "@solid/object";
@@ -29,7 +30,7 @@ import {
 } from "./policy.js";
 import { aclLink, links, parent, parse, requireOk } from "./rdf.js";
 import type { MoveJournal } from "./record.js";
-import { ResourceReadError, readResourceBytes } from "./resource-body.js";
+import { contentHash, ResourceReadError, readResourceBytes } from "./resource-body.js";
 import { linkedDocuments } from "./rewrite.js";
 import { type AcpDialect, isPolicyTooComplex } from "./systems/acp.js";
 import { assertSpecificAccess, targetAccessLinks } from "./target-access.js";
@@ -53,6 +54,7 @@ export interface ResourceState {
   sourceMembers: EffectivePolicy;
   sourceDocument?: AccessDocument;
   sourceVersion?: string;
+  match?: { hash: string; contentType: string };
   unreadable: boolean;
   exists: boolean;
   /** The existing folder lets in someone the source folder does not. */
@@ -586,31 +588,40 @@ async function buildPlan(opts: {
     onGraphProofOnly: () => {}, // Only compared here. The copy reads it again, and says so.
   };
   const planAt = new Map([...content.places].map(([from, to]) => [to, from]));
+  const matches = new Map<string, { hash: string; contentType: string }>();
   /** Whether the new pod's file is this very file, or an empty one an interrupted run left. */
   const compare = async (from: string, to: string): Promise<"same" | "empty" | "different"> => {
-    const holds = (there: Response, expected: Uint8Array) =>
-      readResourceBytes(there, to, { expected }).then(
-        () => true,
-        () => false,
-      );
+    const holds = async (there: Response, expected: Uint8Array, contentType: string) => {
+      if (extractMediaType(there.headers.get("content-type")) !== extractMediaType(contentType))
+        return false;
+      try {
+        await readResourceBytes(there, to, { expected });
+        matches.set(from, { hash: await contentHash(expected), contentType });
+        return true;
+      } catch {
+        return false;
+      }
+    };
     try {
       // What a file says about itself is about the place it is in.
       const changes = new Map([[from, to]]);
       const places = { get: (url: string) => changes.get(url) ?? content.places.get(url) };
-      const { bytes, contentType } = await movedContent(from, to, { ...content, places });
+      const optsForFile = { ...content, places, version: versions.get(from) };
+      const { bytes, contentType } = await movedContent(from, to, optsForFile);
       const length = (targetHeads.get(to) as Response).headers.get("content-length");
       if (length === "0" && bytes.length) return "empty";
       const there = await target.http.get(to, { accept: contentType, signal: opts.signal });
-      if (await holds(there.clone(), bytes)) return "same";
+      if (await holds(content.rewriteIris ? there.clone() : there, bytes, contentType))
+        return "same";
       if (!content.rewriteIris) return "different";
       // An earlier run may have put what it links to under a name beside another file.
       for (const address of await linkedDocuments(there, to)) {
         const item = planAt.get(nameBefore(address) ?? "");
         if (item !== undefined && item !== from && !planAt.has(address)) changes.set(item, address);
       }
-      const again = await movedContent(from, to, { ...content, places });
+      const again = await movedContent(from, to, optsForFile);
       const response = await target.http.get(to, { accept: contentType, signal: opts.signal });
-      return (await holds(response, again.bytes)) ? "same" : "different";
+      return (await holds(response, again.bytes, again.contentType)) ? "same" : "different";
     } catch {
       opts.signal?.throwIfAborted();
       return "different"; // Nothing is lost by keeping both.
@@ -931,6 +942,7 @@ async function buildPlan(opts: {
       sourceMembers,
       sourceDocument,
       sourceVersion: versions.get(resource.sourceUrl),
+      match: matches.get(resource.sourceUrl),
       unreadable,
       exists,
       targetDocument,
