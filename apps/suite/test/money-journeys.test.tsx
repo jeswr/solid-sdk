@@ -1797,3 +1797,124 @@ it("leaves Undo available when writing it is interrupted", async () => {
   expect(amount.value).toBe("0.00");
   expect(document.activeElement).toBe(amount);
 });
+it("shows the cost of copying, skips removed categories and undoes only untouched amounts", async () => {
+  const f = await open(() => <BudgetScreen />, {
+    paid: [["Pay", "250", "2026-11-01"]],
+    budget: { Food: 0 },
+  });
+  const old = [
+    { categoryId: f.id("Food"), amount: amountOf("GBP", 10000) },
+    { categoryId: f.id("Coffee"), amount: amountOf("GBP", 4000) },
+    { categoryId: f.id("Gone"), amount: amountOf("GBP", 500) },
+  ];
+  await saveBudgetAssignments(f.session, "2026-11", old, []);
+  await act(() => state.refresh());
+  const button = screen.getByRole("button", { name: "Use last month's amounts" });
+  const hint = () =>
+    document.getElementById(button.getAttribute("aria-describedby") ?? "")?.textContent;
+  expect(hint()).toContain("£140.00");
+  expect(hint()).toContain("£35.00 over-assigned");
+  fireEvent.click(button);
+  await settled();
+  const current = () => state.budgets.find(({ month }) => month === "2026-12")?.assignments;
+  expect(
+    current()
+      ?.map((row) => row.categoryId)
+      .sort(),
+  ).toEqual([f.id("Coffee"), f.id("Food")]);
+  const coffee = assign("Coffee", "30");
+  await settled();
+  press("Undo copied amounts");
+  await settled();
+  expect(coffee.value).toBe("30.00");
+  expect(current()?.find((row) => row.categoryId === f.id("Food"))?.amount.minor).toBe(0);
+  expect(state.budgets.find((row) => row.month === "2026-11")?.assignments).toEqual(
+    expect.arrayContaining(old),
+  );
+  expect(screen.queryByRole("button", { name: "Undo copied amounts" })).toBeNull();
+});
+
+it("can undo a plan made from usual spending and try it again", async () => {
+  await open(() => <BudgetScreen />, { paid: [["Grocer", "-22.40", "2026-11-01", "Food"]] });
+  const field = screen.getByRole<HTMLInputElement>("textbox", { name: "Assigned to Food (GBP)" });
+  const start = "Start from your usual spending";
+  press(start);
+  await settled();
+  expect(field.value).toBe("23.00");
+  press("Undo copied amounts");
+  await settled();
+  expect(field.value).toBe("0.00");
+  press(start);
+  await settled();
+  expect(field.value).toBe("23.00");
+});
+
+it("does not offer to copy last month when only removed or zero amounts remain", async () => {
+  const f = await open(() => <BudgetScreen />);
+  await saveBudgetAssignments(
+    f.session,
+    "2026-11",
+    [
+      { categoryId: f.id("Food"), amount: amountOf("GBP", 0) },
+      { categoryId: f.id("Removed"), amount: amountOf("GBP", 5500) },
+    ],
+    [],
+  );
+  await act(() => state.refresh());
+  expect(screen.queryByRole("button", { name: "Use last month's amounts" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Set an amount" })).toBeTruthy();
+});
+
+it("does not claim a copied plan can be undone before it has been saved", async () => {
+  const f = await open(() => <BudgetScreen />, {
+    paid: [["Grocer", "-22.40", "2026-11-01", "Food"]],
+  });
+  const { fetch } = f.session;
+  const deny: typeof fetch = (input, init) =>
+    String(input).endsWith("budgets/2026-12.ttl") && init?.method === "PUT"
+      ? Promise.resolve(new Response(null, { status: 503 }))
+      : fetch(input, init);
+  Object.assign(f.session, { fetch: deny });
+  press("Start from your usual spending");
+  expect(screen.queryByRole("button", { name: "Undo copied amounts" })).toBeNull();
+  await settled();
+  expect(screen.queryByRole("button", { name: "Undo copied amounts" })).toBeNull();
+  expect(state.budgets).toEqual([]);
+  Object.assign(f.session, { fetch });
+  press("Start from your usual spending");
+  await settled();
+  expect(screen.getByRole("button", { name: "Undo copied amounts" })).toBeTruthy();
+});
+it("shows the result of copying for each currency without an exchange rate", async () => {
+  const f = await open(() => <BudgetScreen />, { paid: [["Pay", "105", "2026-11-12"]] });
+  await saveBudgetAssignments(
+    f.session,
+    "2026-11",
+    [
+      { categoryId: f.id("Food"), amount: amountOf("GBP", 5000) },
+      { categoryId: f.id("Food"), amount: amountOf("USD", 7500) },
+    ],
+    [],
+  );
+  await act(() => state.refresh());
+  const copy = screen.getByRole("button", { name: "Use last month's amounts" });
+  const note = document.getElementById(copy.getAttribute("aria-describedby") ?? "");
+  expect(note?.querySelectorAll("p")).toHaveLength(2);
+  expect(note?.textContent).toContain("£50.00 · £5.00 left to assign");
+  expect(note?.textContent).toMatch(/\$75\.00 · (US)?\$150\.00 over-assigned/);
+  fireEvent.click(copy);
+  await settled();
+  expect(
+    screen.getByRole<HTMLInputElement>("textbox", { name: "Assigned to Food (USD)" }).value,
+  ).toBe("75.00");
+  expect(
+    screen.getByRole<HTMLInputElement>("textbox", { name: "Assigned to Food (GBP)" }).value,
+  ).toBe("50.00");
+  press("Undo copied amounts");
+  await settled();
+  expect(
+    state.budgets
+      .find((file) => file.month === "2026-12")
+      ?.assignments.map((row) => row.amount.minor),
+  ).toEqual([0, 0]);
+});

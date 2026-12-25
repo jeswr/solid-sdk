@@ -1698,6 +1698,25 @@ button.mon-chip:not(:disabled):hover {
 }
 .mon-budget-empty .mon-actions {
   margin-top: var(--space-2);
+  align-items: flex-start;
+}
+.mon-copy-option {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-2);
+  font-variant-numeric: tabular-nums;
+}
+.mon-copy-option [data-button] {
+  white-space: normal;
+  min-height: 44px;
+  height: auto;
+}
+.mon-copy-notice {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  font-size: var(--text-sm);
 }
 .mon-budget-review {
   grid-column: 1 / -1;

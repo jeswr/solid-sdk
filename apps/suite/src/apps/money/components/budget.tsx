@@ -17,26 +17,20 @@ import { useSearchParams } from "next/navigation";
 import { type ReactNode, useMemo, useState } from "react";
 import { ShellLink as Link, useShellNavigate } from "@/shell/shell-link";
 import {
-  type Allocation,
   money as amountOf,
   type CurrencyBudget,
   type Envelope as EnvelopeRow,
   formatMoney,
 } from "../lib/budget";
 import { isOpen } from "../lib/data/accounts";
-import {
-  budgetMonthBounds,
-  budgetView,
-  incomeCategoryIds,
-  saveBudgetAssignments,
-  withAssignments,
-} from "../lib/data/budget";
+import { budgetMonthBounds, budgetView, incomeCategoryIds } from "../lib/data/budget";
 import { budgetTotals, lastDayOf, usualSpending } from "../lib/data/figures";
 import { reportCurrencies, reportRows } from "../lib/data/reports";
 import { type Category, type CategoryNode, categoryTree } from "../lib/model";
 import { useIncompleteFigures, useMoney } from "../state/money-context";
 import { useAddTransaction } from "./add-transaction";
 import { AssignmentInput, assignedId } from "./budget-assignment";
+import { CopyOption, useBudgetCopy } from "./budget-copy";
 import { progressFor, TargetControl, TargetDialog, type TargetEdit } from "./budget-target";
 import { CategoryIcon, categoryLook } from "./category-look";
 import { monthTitle } from "./format";
@@ -358,15 +352,19 @@ export function BudgetScreen() {
   const title = monthTitle(month);
   const incomeIds = incomeCategoryIds(state.categories);
   const roots = categoryTree(state.categories).filter((node) => !incomeIds.has(node.id));
+  const active = new Set(roots.flatMap(flatten).map(({ category }) => category.id));
   const assigned = state.budgets.find((file) => file.month === month)?.assignments ?? [];
   const previous =
-    month === "0001-01"
+    withheld || month === "0001-01"
       ? []
-      : (state.budgets.find((file) => file.month === adjacent(month, -1))?.assignments ?? []);
+      : (
+          state.budgets.find((file) => file.month === adjacent(month, -1))?.assignments ?? []
+        ).filter((row) => row.amount.minor !== 0 && active.has(row.categoryId));
   const empty = !assigned.some((row) => row.amount.minor !== 0);
   const firstIncome =
     !withheld && !state.budgets.length && !state.transactions.length && state.accounts.some(isOpen);
   const usual = useMemo(() => {
+    if (withheld) return [];
     try {
       return reportCurrencies(state.accounts, state.transactions).flatMap((currency) =>
         usualSpending(
@@ -382,21 +380,12 @@ export function BudgetScreen() {
     } catch {
       return [];
     }
-  }, [state.accounts, state.transactions, state.categories, month]);
+  }, [state.accounts, state.transactions, state.categories, month, withheld]);
   const [moving, setMoving] = useState<{ currency: string; to?: string }>();
   const [editing, setEditing] = useState<TargetEdit>();
   const targetsProblem = state.problems?.some(({ kind }) => kind === "targets");
   const movingIn = data?.current.currencies.find((row) => row.currency === moving?.currency);
-  /** Fills a month that has no amounts yet. */
-  const fill = (rows: readonly Allocation[]) => {
-    void state.mutate(
-      () => saveBudgetAssignments(state.session, month, rows, assigned, true),
-      (snapshot) => ({
-        ...snapshot,
-        budgets: withAssignments(snapshot.budgets, month, rows),
-      }),
-    );
-  };
+  const { copy, notice } = useBudgetCopy(month, assigned, withheld);
   return (
     <>
       <header className="mon-heading">
@@ -517,18 +506,21 @@ export function BudgetScreen() {
                   </>
                 )}
                 {previous.length > 0 && (
-                  <Button disabled={state.saving} onClick={() => fill(previous)}>
-                    Use last month's amounts
-                  </Button>
+                  <CopyOption
+                    label="Use last month's amounts"
+                    rows={previous}
+                    currencies={data.current.currencies}
+                    onCopy={copy}
+                  />
                 )}
                 {usual.length > 0 && (
-                  <Button
-                    variant={previous.length ? "outline" : "default"}
-                    disabled={state.saving}
-                    onClick={() => fill(usual)}
-                  >
-                    Start from your usual spending
-                  </Button>
+                  <CopyOption
+                    label="Start from your usual spending"
+                    rows={usual}
+                    currencies={data.current.currencies}
+                    secondary={previous.length > 0}
+                    onCopy={copy}
+                  />
                 )}
                 {!previous.length && !usual.length && (
                   <Button
@@ -543,6 +535,7 @@ export function BudgetScreen() {
               </div>
             </section>
           )}
+          {notice}
           {data.uncategorised > 0 && (
             <p className="mon-rules-warning" role="status">
               {data.uncategorised === 1

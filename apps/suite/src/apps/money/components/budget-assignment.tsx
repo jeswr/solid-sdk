@@ -18,10 +18,17 @@ export function useSaveAssignments(month: string) {
   return (
     changes: readonly Allocation[],
     expected: readonly Allocation[],
-    action: "edit" | "undo" = "edit",
+    action: "edit" | "undo" | "copy" = "edit",
   ) => {
     const write = mutate(
-      () => saveBudgetAssignments(session, month, changes, expected),
+      () =>
+        saveBudgetAssignments(
+          session,
+          month,
+          changes,
+          expected,
+          action === "copy" ? "unchanged" : false,
+        ),
       // Keep the Undo action while it is pending so a failed write can be retried.
       action === "undo"
         ? undefined
