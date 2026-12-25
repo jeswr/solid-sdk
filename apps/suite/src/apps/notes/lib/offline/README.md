@@ -27,7 +27,9 @@ of an `RdfFetchError` with no status or code. The connection state is not consul
 HTTP, permission, session, abort and parse failures keep the error state even while
 reconnecting, and a `TypeError` from a bug is never taken for a lost answer. Notes in a
 stored copy outside the account's pod are ignored. A status line says when the copy was
-saved, and Notes reloads the folders on reconnect. Version history needs a connection.
+saved, and Notes reloads the folders on reconnect. While the device is online and Notes still
+shows the copy, it reads the folders again at once, then after 1, 2, 4 seconds and so on up to a
+minute, until the pod answers. Version history needs a connection.
 
 The shell removes an account's copies when the last account with that WebID signs out
 (`src/lib/session/device-storage.ts`). Notes also drops copies of accounts that are no longer
@@ -66,6 +68,26 @@ drain lock (`ifAvailable`): while another tab is sending, it is refused with a m
 instead of racing that tab's create. Image clean-up treats queued
 notes as drafts.
 
+### Which storage a note is for
+
+An account keeps its WebID when the person picks another storage at sign-in. Each queued note
+and unsent capture therefore records the storage it was written for (`podRoot`); a queued change
+and a draft of a note carry it in the note's address. Only what belongs to the storage in use is
+sent. The rest stays on the device and is listed under "Kept for another storage" (`components/waiting-elsewhere.tsx`), and is
+sent when that storage is open again. **Save here** makes a note or draft a new note in the storage in use;
+**Discard** asks first. A move or label change of a note that is elsewhere can only be discarded.
+Notes queued by a release that did not record the storage are never sent on their own: they are
+listed the same way, and the person says once where they go. A picture that had already been
+uploaded to the other storage stays there.
+
+### Pictures (`pictures.ts`)
+
+A picture added while the pod can't be reached is kept in IndexedDB, in a database per WebID, and
+the draft or queued note holds its id. When the note is sent, each picture is uploaded first and
+its address recorded before the next one, so a send that stops half-way uploads none of them
+twice. A picture that can no longer be read from the device is left out and the person is told.
+Adding a picture to an open note still needs a connection.
+
 ### At sign-out
 
 Queued notes are kept for their account only: they are stored under the WebID and no
@@ -73,7 +95,8 @@ other account lists or sends them, and they are added when that account signs in
 They are never kept silently: when the last account with that WebID signs out (or is
 forgotten because its session could not be restored), the shell says how many notes made
 or changed offline are still waiting on this device, in a notice that stays until closed
-and offers Discard, which deletes them. When an account with one of those WebIDs signs in
+and offers Discard, which deletes them and their pictures. The count covers every storage of the
+WebID. The pictures stay while a note that needs them waits. When an account with one of those WebIDs signs in
 again, the notice is taken back (its notes will now be sent, so Discard must not delete
 them), and any other account's waiting notes get a notice of their own. This matches the shell's rule that signing out never
 discards unsent changes on its own, while leaving the choice to the person on a shared

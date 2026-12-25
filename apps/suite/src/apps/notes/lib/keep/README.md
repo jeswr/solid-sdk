@@ -76,7 +76,9 @@ Choosing only JSON files cannot import the attachments. Takeout often names a `.
 file is a `.jpg` (or another picture type): the file with the same stem is used, with its own type.
 
 `readKeepArchive` (`archive.ts`) reads the ZIP that Takeout gives, streaming it and unpacking only
-Keep's notes and pictures. Notes keep the dates Keep recorded; archived notes are created in the
+Keep's notes and pictures: what is in a `Keep/` folder or, when there is none, the JSON files and
+then the pictures beside files that read as notes. Photos from the rest of a full Takeout are not
+unpacked. What is unpacked is limited to 512 MB in all; past that the dialog asks the person to unpack the ZIP and choose the Keep folder. Notes keep the dates Keep recorded; archived notes are created in the
 archive.
 
 Within one selection, duplicate detection compares the title, body, labels and

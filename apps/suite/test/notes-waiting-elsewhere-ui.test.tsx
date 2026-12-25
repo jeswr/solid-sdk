@@ -50,8 +50,8 @@ it("says which storage each thing waits for, and saves one here when asked", asy
   expect(host.textContent).toContain("New note, for https://other.example/. Its pictures stay");
   expect(host.textContent).toContain("didn't record which storage");
   // A move of a note that is in the other storage means nothing here.
-  expect(button("Save Untitled note here")).toBeUndefined();
-  await click(button("Save Plan here"));
+  expect(button("Save here: Untitled note")).toBeUndefined();
+  await click(button("Save here: Plan"));
   expect(saveHere).toHaveBeenCalledOnce();
   expect(toast.error).toHaveBeenCalledWith("Couldn't save this here. It is still kept.");
 });
@@ -61,9 +61,7 @@ it("asks before it discards", async () => {
   await mount(h(WaitingElsewhere, { waiting: [item({ discard })] }));
   await click(button("Discard Plan"));
   expect(discard).not.toHaveBeenCalled();
-  expect(document.body.textContent).toContain(
-    '"Plan" is only on this device.',
-  );
+  expect(document.body.textContent).toContain('"Plan" is only on this device.');
   await click(button("Cancel"));
   expect(discard).not.toHaveBeenCalled();
   await click(button("Discard Plan"));

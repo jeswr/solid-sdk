@@ -44,7 +44,7 @@ test("a note for another storage waits, and is saved here or discarded only when
   await expect(card(page, "For this storage")).toHaveAttribute("aria-busy", "false");
   await expect(card(page, "For my other storage")).toHaveCount(0);
   await audit(page, "waiting-elsewhere");
-  await waiting.getByRole("button", { name: "Save From an older version here" }).click();
+  await waiting.getByRole("button", { name: "Save here: From an older version" }).click();
   await expect(card(page, "From an older version")).toHaveAttribute("aria-busy", "false");
   await expect(waiting).toContainText("1 item is kept");
   await page.reload();
@@ -116,7 +116,7 @@ test("a full Takeout gives its Keep notes without the photos beside them", async
     ),
   });
   await expect(dialog).toContainText("1 note ready to import.");
-  await expect(dialog).not.toContainText("other file");
+  await expect(dialog).not.toContainText("will be ignored");
   // The same pictures in the Keep folder are more than the page can hold, and it says so.
   await dialog.getByRole("button", { name: "Choose other files", exact: true }).click();
   await dialog.getByLabel("Takeout ZIP or note files").setInputFiles({
@@ -146,12 +146,12 @@ test("the lists are read again until they answer, long after the connection came
       configurable: true,
       get: () => pod,
       set: (value: NonNullable<typeof pod>) => {
-        const { fetch } = value;
-        value.fetch = async (input, init) => {
+        const answer = value.fetch;
+        const fetch: typeof answer = async (input, init) => {
           if (sessionStorage.getItem("pod-is-down")) throw new TypeError("Failed to fetch");
-          return fetch(input, init);
+          return answer(input, init);
         };
-        pod = value;
+        pod = Object.assign(value, { fetch });
       },
     });
   });

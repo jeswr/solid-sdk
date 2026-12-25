@@ -222,6 +222,23 @@ is not in the pod yet. Drafts are written to storage at every change; a draft wi
 200,000 characters of text and history is written at most every 600 ms, and always before the page
 is hidden or left (`state/draft-registry.ts`).
 
+## On a phone, and quick lists
+
+On a touch screen, Take a photo in the capture bar and in the note toolbar opens the camera
+through a file input, so Notes asks for no permission of its own. A photo added to a new note while
+offline is kept on the device and sent with the note (`lib/offline/README.md`); a photo for an
+open note needs a connection.
+
+Typing two letters or more in a list item offers up to three items from the person's own other
+lists (`lib/ui/suggest-items.ts`). They are worked out on the device from the notes already read. Hide puts
+them away, and so does Escape while writing a new list. They are left out of the tab order and of what a screen reader announces.
+
+A search result opens at the first word that was found, marked until something is typed
+(`state/found-word.ts`).
+
+An account can change storage and keep its WebID: notes, drafts and changes waiting for the other
+storage are never sent to this one, and are listed under "Kept for another storage".
+
 ## Links between notes, and notes shared with you
 
 The Suite chip (`@`) links a note. An open note lists the notes that link to it, and a link to a

@@ -46,7 +46,7 @@ export function WaitingElsewhere({ waiting = [] }: { waiting?: readonly WaitingI
                 size="sm"
                 variant="outline"
                 disabled={busy}
-                aria-label={`Save ${named(item)} here`}
+                aria-label={`Save here: ${named(item)}`}
                 onClick={() => {
                   setBusy(true);
                   void item

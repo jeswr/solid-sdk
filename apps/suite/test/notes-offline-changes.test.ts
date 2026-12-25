@@ -1076,7 +1076,7 @@ it("makes nothing more when what is left was cancelled before progress could be 
 });
 
 it("leaves changes to notes in another storage untouched", async () => {
-  const other = { ...note, url: "https://elsewhere.example/notes/a.ttl" };
+  const other = { ...note(), url: "https://elsewhere.example/notes/a.ttl" };
   queueNoteChange(localStorage, {
     webId: WEBID,
     note: other,
