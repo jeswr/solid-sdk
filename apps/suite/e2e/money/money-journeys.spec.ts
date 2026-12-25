@@ -499,3 +499,43 @@ test("monthly and yearly targets can be edited, cancelled and removed without to
   await expect(assigned).toHaveValue("80.00");
   await noSidewaysScroll(page);
 });
+test("a first budget can start with common categories, income and the first assignment on one page", async ({
+  page,
+}) => {
+  await emptyMoney(page);
+  await page.getByRole("button", { name: "Add an account", exact: true }).click();
+  const account = page.getByRole("dialog", { name: "Add account", exact: true });
+  await account.getByLabel("Account name", { exact: true }).fill("Current");
+  await account.getByLabel("Opening balance", { exact: true }).fill("500");
+  await account.getByLabel("Opening date", { exact: true }).fill("2026-11-01");
+  await account.getByRole("button", { name: "Add account", exact: true }).click();
+  await expect(account).toBeHidden();
+  await accountClosed(page);
+  await page.goto("/money/budget");
+  const common = page.getByRole("button", { name: "Add common categories" });
+  await common.press("Enter");
+  await expect(common).toHaveCount(0);
+  await expect(main(page).getByText(/Opening balances/)).toBeVisible();
+  const ready = page.locator(".mon-budget-ready");
+  await expect(ready).toContainText("£0.00");
+  await saved(page);
+  await main(page).getByRole("button", { name: "Record income" }).press("Enter");
+  const add = page.getByRole("dialog", { name: "Add transaction", exact: true });
+  await expect(add.getByRole("radio", { name: "Received", exact: true })).toBeChecked();
+  await add.getByLabel("Amount (GBP)", { exact: true }).fill("220");
+  await add.getByRole("combobox", { name: "Received from", exact: true }).fill("Pay");
+  await add.getByRole("button", { name: "Add transaction", exact: true }).click();
+  await expect(add).toBeHidden();
+  await expect(ready).toContainText("£220.00");
+  await main(page).getByRole("button", { name: "Set an amount", exact: true }).press("Enter");
+  await expect(page.getByRole("textbox", { name: /^Assigned to / }).first()).toBeFocused();
+  const amount = page.getByRole("textbox", { name: "Assigned to Groceries (GBP)" });
+  await amount.fill("80.25");
+  await amount.press("Enter");
+  await expect(ready).toContainText("£139.75");
+  await saved(page);
+  await page.reload();
+  await expect(amount).toHaveValue("80.25");
+  await expect(ready).toContainText("£139.75");
+  await noSidewaysScroll(page);
+});

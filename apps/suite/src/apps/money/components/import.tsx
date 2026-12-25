@@ -4,11 +4,12 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
+import { addAmounts } from "@jeswr/solid-money";
 import { Button, DropZoneOverlay, EmptyState, LoadingSkeleton } from "@jeswr/suite-ui";
 import { Check, FileUp } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { formatDay } from "@/lib/dates";
 import { encodeRef } from "@/lib/refs";
 import { isOpen } from "../lib/data/accounts";
@@ -56,6 +57,38 @@ const STEPS: readonly { id: Step; label: string }[] = [
 ];
 /** A row of the preview, with what the person has settled in it, which another reading keeps. */
 type Row = PreviewRow & { readonly own?: { readonly include?: true; readonly category?: true } };
+
+/** Only selected rows count. Keep the exact precision of the statement, including sub-penny amounts. */
+function SelectedTotals({ rows, currency }: { rows: readonly Row[]; currency: string }) {
+  const totals = useMemo(() => {
+    let incoming = "0";
+    let outgoing = "0";
+    for (const { include, row } of rows) {
+      if (!include) continue;
+      if (row.amount.startsWith("-")) outgoing = addAmounts(outgoing, row.amount);
+      else incoming = addAmounts(incoming, row.amount);
+    }
+    return [
+      ["Money in", incoming],
+      ["Money out", outgoing.replace(/^-/, "")],
+      ["Net change", addAmounts(incoming, outgoing)],
+    ] as const;
+  }, [rows]);
+  return (
+    <section aria-label="Selected totals" aria-live="polite" aria-atomic="true">
+      <dl className="mon-import-totals">
+        {totals.map(([label, value]) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>
+              <Amount amount={value} currency={currency} signed={label === "Net change"} />
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
 /** What went wrong while a file was read, and whether the same file can work another time. */
 const problemOf = (failure: unknown, fallback: string) =>
   failure instanceof TypeError || failure instanceof MoneyIoError
@@ -781,6 +814,7 @@ export function ImportScreen() {
               {rows.filter((row) => row.include).length} of {rows.length} transactions selected ·{" "}
               {rows.filter((row) => row.duplicate).length} possible duplicates
             </p>
+            {account && <SelectedTotals rows={rows} currency={account.currency} />}
             <p className="mon-hint">
               {rows.some((row) => row.duplicate) && "Possible duplicates are excluded by default. "}
               Review categories before importing into {account?.label}.

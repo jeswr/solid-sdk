@@ -24,6 +24,7 @@ import {
   formatMoney,
   parseMoney,
 } from "../lib/budget";
+import { isOpen } from "../lib/data/accounts";
 import {
   budgetMonthBounds,
   budgetView,
@@ -35,12 +36,14 @@ import { budgetTotals, usualSpending } from "../lib/data/figures";
 import { reportCurrencies, reportRows } from "../lib/data/reports";
 import { type Category, type CategoryNode, categoryTree } from "../lib/model";
 import { useIncompleteFigures, useMoney } from "../state/money-context";
+import { useAddTransaction } from "./add-transaction";
 import { TargetControl, TargetDialog, type TargetEdit } from "./budget-target";
 import { CategoryIcon, categoryLook } from "./category-look";
 import { monthTitle } from "./format";
 import { Amount, amountText, typedAmount } from "./money-forms";
 import { focusMoneyHeading, IncompleteNotice, WithheldBalance } from "./money-states";
 import { MoveMoney } from "./move-money";
+import { useNewCategories } from "./new-categories";
 
 const validMonth = (value: string) => /^(?!0000)\d{4}-(0[1-9]|1[0-2])$/.test(value);
 function adjacent(month: string, offset: number) {
@@ -396,6 +399,8 @@ function Progress({ budget }: { budget: CurrencyBudget }) {
 
 export function BudgetScreen() {
   const state = useMoney();
+  const { addStarter } = useNewCategories();
+  const add = useAddTransaction();
   // Amounts available to spend are balance-like: withhold them, as balances are, while partial.
   const withheld = useIncompleteFigures().budgets;
   const params = useSearchParams();
@@ -415,6 +420,8 @@ export function BudgetScreen() {
       ? []
       : (state.budgets.find((file) => file.month === adjacent(month, -1))?.assignments ?? []);
   const empty = !assigned.some((row) => row.amount.minor !== 0);
+  const firstIncome =
+    !withheld && !state.budgets.length && !state.transactions.length && state.accounts.some(isOpen);
   const usual = useMemo(() => {
     try {
       return reportCurrencies(state.accounts, state.transactions).flatMap((currency) =>
@@ -525,6 +532,23 @@ export function BudgetScreen() {
                   </Button>
                 }
               />
+              {!withheld && !state.categories.length && state.accounts.some(isOpen) && (
+                <div className="mon-starter">
+                  <p className="mon-hint">
+                    Or start with bills, groceries, transport and more. You can change the list
+                    later.
+                  </p>
+                  <Button
+                    variant="outline"
+                    disabled={state.saving}
+                    onClick={async () => {
+                      if (await addStarter()) focusMoneyHeading();
+                    }}
+                  >
+                    Add common categories
+                  </Button>
+                </div>
+              )}
             </section>
           )}
           {empty && roots.length > 0 && data.current.currencies.length > 0 && (
@@ -533,9 +557,21 @@ export function BudgetScreen() {
                 {state.budgets.length ? `No amounts set for ${title}` : "Set your first amounts"}
               </h2>
               <p className="mon-hint">
-                Decide how much each category gets this month. You can change any amount later.
+                {firstIncome
+                  ? "Opening balances don't count as income. Add your income once, by hand or from a statement."
+                  : "Decide how much each category gets this month. You can change any amount later."}
               </p>
               <div className="mon-actions">
+                {firstIncome && (
+                  <>
+                    <Button disabled={state.saving} onClick={() => add({ kind: "in" })}>
+                      Record income
+                    </Button>
+                    <Button variant="outline" asChild>
+                      <Link href="/money/import">Import a statement</Link>
+                    </Button>
+                  </>
+                )}
                 {previous.length > 0 && (
                   <Button disabled={state.saving} onClick={() => fill(previous)}>
                     Use last month's amounts
@@ -552,6 +588,7 @@ export function BudgetScreen() {
                 )}
                 {!previous.length && !usual.length && (
                   <Button
+                    variant={firstIncome ? "ghost" : "default"}
                     onClick={() =>
                       document.querySelector<HTMLInputElement>(".mon-budget-input input")?.focus()
                     }

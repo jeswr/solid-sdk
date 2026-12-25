@@ -1530,3 +1530,82 @@ it("can refresh the saved target from an open draft after an interrupted read", 
   press("Save target", dialog);
   await waitFor(() => expect(state.targets?.[0]?.amount.minor).toBe(1700));
 });
+it("starts a budget with common categories and records income without leaving the budget", async () => {
+  await open(() => <BudgetScreen />, { names: [] });
+  expect(screen.getByRole("link", { name: "Add categories" }).getAttribute("href")).toBe(
+    "/money/categories",
+  );
+  press("Add common categories");
+  const groceries = await screen.findByRole("textbox", { name: "Assigned to Groceries (GBP)" });
+  await waitFor(() => expect(state.saving).toBe(false));
+  expect(screen.queryByRole("button", { name: "Add common categories" })).toBeNull();
+  expect(document.body.textContent).toContain("Opening balances");
+  expect(screen.getByRole("link", { name: "Import a statement" }).getAttribute("href")).toBe(
+    "/money/import",
+  );
+  press("Record income");
+  const dialog = screen.getByRole("dialog", { name: "Add transaction" });
+  expect(within(dialog).getByRole<HTMLInputElement>("radio", { name: "Received" }).checked).toBe(
+    true,
+  );
+  fireEvent.change(within(dialog).getByLabelText("Amount (GBP)"), { target: { value: "120" } });
+  fireEvent.change(within(dialog).getByRole("combobox", { name: "Received from" }), {
+    target: { value: "Pay" },
+  });
+  press("Add transaction", dialog);
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(document.querySelector(".mon-budget-ready")?.textContent).toContain("£120.00");
+  expect(screen.queryByRole("button", { name: "Record income" })).toBeNull();
+  press("Set an amount");
+  expect(document.activeElement?.getAttribute("aria-label")).toMatch(/^Assigned to /);
+  expect(groceries.isConnected).toBe(true);
+});
+
+it("shows the exact money in, money out and net change of selected statement rows", async () => {
+  await open(() => <ImportScreen />);
+  await choose(
+    "Date,Description,Amount\n2026-12-02,Station,-12.75\n2026-12-03,Pay,205.5\n2026-12-04,Snacks,-0.15\n",
+  );
+  press("Continue");
+  await shows("3 of 3 transactions selected");
+  const summary = () => screen.getByRole("region", { name: "Selected totals" }).textContent;
+  expect(summary()).toContain("Money in£205.50");
+  expect(summary()).toContain("Money out£12.90");
+  expect(summary()).toContain("Net change+£192.60");
+  fireEvent.click(screen.getByLabelText("Include Station, row 1"));
+  expect(summary()).toContain("Money out£0.15");
+  expect(summary()).toContain("Net change+£205.35");
+  fireEvent.click(
+    screen.getByRole("checkbox", { name: "Money in and money out are the wrong way round" }),
+  );
+  await waitFor(() => expect(summary()).toContain("Net change-£205.35"));
+  expect(summary()).toContain("Money out£205.50");
+  expect(summary()).toContain("Money in£0.15");
+  fireEvent.click(screen.getByLabelText("Include Pay, row 2"));
+  fireEvent.click(screen.getByLabelText("Include Snacks, row 3"));
+  expect(summary()).toContain("Net change£0.00");
+});
+
+it("counts a possible duplicate in the preview totals only when explicitly selected", async () => {
+  const f = await open(() => <ImportScreen key="one" />);
+  const csv = `${MONZO_HEADER}\n${SHOP}\n`;
+  await choose(csv);
+  press("Continue");
+  await shows("1 of 1 transactions selected");
+  press("Import 1 transaction");
+  await shows("Money now has -£5.25 in Main.");
+  f.show(<ImportScreen key="two" />);
+  await choose(
+    csv +
+      SHOP.replace("tx-1", "tx-2")
+        .replace("Corner shop", "Different shop")
+        .replace("-5.25", "-9.50") +
+      "\n",
+  );
+  press("Continue");
+  await shows("1 of 2 transactions selected");
+  const summary = () => screen.getByRole("region", { name: "Selected totals" }).textContent;
+  expect(summary()).toContain("Money out£9.50");
+  fireEvent.click(screen.getByLabelText("Include Corner shop, row 1"));
+  expect(summary()).toContain("Money out£14.75");
+});

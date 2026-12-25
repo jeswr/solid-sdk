@@ -181,3 +181,30 @@ test("accept a debit whose text could also mean a payment into a card", async ({
   await expect(page.getByRole("heading", { name: "Done", exact: true })).toBeVisible();
   await fits(page);
 });
+test("selected totals update when a row is left out and money in and out are reversed", async ({
+  page,
+}) => {
+  await openMoney(page, "/money/import");
+  await take(
+    page,
+    "Date,Description,Amount\n2026-11-03,Station,-12.75\n2026-11-04,Pay,205.5\n2026-11-05,Snacks,-0.15\n",
+  );
+  await next(page).click();
+  const totals = page.getByRole("region", { name: "Selected totals" });
+  await expect(totals).toContainText("Money in£205.50");
+  await expect(totals).toContainText("Money out£12.90");
+  await expect(totals).toContainText("Net change+£192.60");
+  await list(page).getByLabel("Include Station, row 1").press("Space");
+  await expect(totals).toContainText("Net change+£205.35");
+  await page
+    .getByRole("checkbox", { name: "Money in and money out are the wrong way round" })
+    .check();
+  await expect(totals).toContainText("Net change-£205.35");
+  await expect(list(page).getByLabel("Include Station, row 1")).not.toBeChecked();
+  await expect(list(page).getByText("-£205.50", { exact: true })).toBeVisible();
+  await fits(page);
+  await page.getByRole("button", { name: "Import 2 transactions", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Done", exact: true })).toBeVisible();
+  await page.goto("/money/transactions?q=Snacks");
+  await expect(page.locator(".mon-tx").filter({ hasText: "Snacks" })).toContainText("+£0.15");
+});
