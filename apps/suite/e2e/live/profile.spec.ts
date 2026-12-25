@@ -108,48 +108,50 @@ async function closeOutside(page: Page) {
   expect(refused).toEqual([]);
 }
 
-test("Make private leaves the profile open, and its owner can sign in again", async () => {
-  test.skip(ACP, "Permissions changes nothing on an ACP pod: the next journey says so");
-  test.setTimeout(240_000);
-  const page = await context.newPage();
-  await signIn(page, robin);
-  const holiday = await publicDocument(page);
-  await page.goto("/permissions");
-  await expect(page.getByText(STAYS).filter({ visible: true }).first()).toBeVisible();
-  await everyone(page).getByRole("button", { name: "Make private", exact: true }).click();
-  const dialog = page.getByRole("alertdialog", { name: "Make private?" });
-  await expect(dialog).toContainText(STAYS);
-  await dialog.getByRole("button", { name: "Remove access", exact: true }).click();
-  await expect(page.getByText("Other public and signed-in access removed")).toBeVisible();
-  await settled(page);
-  expect(await strangerGets(holiday)).toBe(401);
-  expect(await strangerGets(profile())).toBe(200);
-  await expect(
-    everyone(page).getByRole("button", { name: "Make private", exact: true }),
-  ).toBeDisabled();
-  // Signed out everywhere: a browser that knows nothing of this person.
-  await context.close();
-  context = await newContext(
-    page.context().browser() as NonNullable<ReturnType<BrowserContext["browser"]>>,
-  );
-  const again = await context.newPage();
-  await signIn(again, robin);
-  await again.goto("/permissions");
-  await expect(everyone(again)).toBeVisible();
-  await expect(repair(again)).toHaveCount(0);
-});
+// Permissions changes nothing on an ACP pod: the next journey says so.
+if (!ACP)
+  test("Make private leaves the profile open, and its owner can sign in again", async () => {
+    test.setTimeout(240_000);
+    const page = await context.newPage();
+    await signIn(page, robin);
+    const holiday = await publicDocument(page);
+    await page.goto("/permissions");
+    await expect(page.getByText(STAYS).filter({ visible: true }).first()).toBeVisible();
+    await everyone(page).getByRole("button", { name: "Make private", exact: true }).click();
+    const dialog = page.getByRole("alertdialog", { name: "Make private?" });
+    await expect(dialog).toContainText(STAYS);
+    await dialog.getByRole("button", { name: "Remove access", exact: true }).click();
+    await expect(page.getByText("Other public and signed-in access removed")).toBeVisible();
+    await settled(page);
+    expect(await strangerGets(holiday)).toBe(401);
+    expect(await strangerGets(profile())).toBe(200);
+    await expect(
+      everyone(page).getByRole("button", { name: "Make private", exact: true }),
+    ).toBeDisabled();
+    // Signed out everywhere: a browser that knows nothing of this person.
+    await context.close();
+    context = await newContext(
+      page.context().browser() as NonNullable<ReturnType<BrowserContext["browser"]>>,
+    );
+    const again = await context.newPage();
+    await signIn(again, robin);
+    await again.goto("/permissions");
+    await expect(everyone(again)).toBeVisible();
+    await expect(repair(again)).toHaveCount(0);
+  });
 
-test("on an ACP pod Permissions says it can't change access, and the profile stays open", async () => {
-  test.skip(!ACP, "on WAC it can");
-  const page = await context.newPage();
-  await signIn(page, robin);
-  await page.goto("/permissions");
-  await expect(
-    everyone(page).getByRole("button", { name: "Make private", exact: true }),
-  ).toBeDisabled();
-  await settled(page);
-  expect(await strangerGets(profile())).toBe(200);
-});
+// On WAC it can.
+if (ACP)
+  test("on an ACP pod Permissions says it can't change access, and the profile stays open", async () => {
+    const page = await context.newPage();
+    await signIn(page, robin);
+    await page.goto("/permissions");
+    await expect(
+      everyone(page).getByRole("button", { name: "Make private", exact: true }),
+    ).toBeDisabled();
+    await settled(page);
+    expect(await strangerGets(profile())).toBe(200);
+  });
 
 test("a closed profile can be opened again from the page, and closing it is asked first", async ({
   browser,
