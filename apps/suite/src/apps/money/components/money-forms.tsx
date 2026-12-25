@@ -118,8 +118,12 @@ export function CategorySelect({
   // A new one is saved first, and the form may have changed by then.
   const latest = useRef(onChange);
   latest.current = onChange;
-  // The list has just closed or the field has just gone, and focus went with it.
-  const back = () => requestAnimationFrame(() => document.getElementById(control)?.focus());
+  // The field that had the focus goes, so the list that comes back in its place takes it.
+  const was = useRef(adding);
+  useEffect(() => {
+    if (was.current && !adding) document.getElementById(control)?.focus();
+    was.current = adding;
+  }, [adding, control]);
   if (adding)
     return (
       <NewCategory
@@ -127,7 +131,6 @@ export function CategorySelect({
         onDone={(made) => {
           setAdding(false);
           if (made) latest.current(made);
-          back();
         }}
       />
     );

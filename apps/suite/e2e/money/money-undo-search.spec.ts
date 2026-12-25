@@ -96,6 +96,8 @@ test("what is typed in the search box is suggested at once, and opens itself", a
   const type = async (text: string) => {
     if (!(await box.isVisible()))
       await page.getByRole("button", { name: "Search in Money", exact: true }).click();
+    // The box keeps what was typed, and the same words again would be no change.
+    await box.fill("");
     await box.fill(text);
   };
   await heading("Budget");
