@@ -4,7 +4,7 @@ import { openTripsStore } from "@jeswr/solid-trips";
 import { lendFirstLoad } from "@/lib/lend-first-load";
 import type { PodSession } from "@/lib/session/pod-session";
 import { ensureSample } from "../../demo/sample";
-export async function openTrips(session: PodSession) {
+export async function openTrips(session: PodSession, now = new Date()) {
   const trips = await openTripsStore(
     session.fetch,
     session.storageUrl,
@@ -17,6 +17,6 @@ export async function openTrips(session: PodSession) {
     load: session.mode !== "demo",
   });
   const { store, take } = lendFirstLoad(trips, "load");
-  await ensureSample(session, store);
+  await ensureSample(session, store, now);
   return { store: trips, snapshot: first ?? (await take()) };
 }
