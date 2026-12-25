@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 import { expect, type Page, test } from "@playwright/test";
 import { agentScreenshot, openAgent } from "./helpers";
@@ -239,6 +240,17 @@ test("the box stays on the narrowest phone, with all its buttons", async ({ page
   const row = await page.locator(".agent-composer-row").boundingBox();
   expect(row?.x).toBeGreaterThanOrEqual(8);
   expect((row?.x ?? 0) + (row?.width ?? 0)).toBeLessThanOrEqual(312);
+});
+
+test("a tablet has a way back to all conversations while writing", async ({ page }) => {
+  await page.setViewportSize({ width: 768, height: 900 });
+  await openAgent(page, "chat?new=1");
+  await expect(box(page)).toBeVisible();
+  const back = page.getByRole("link", { name: "All conversations", exact: true });
+  await expect(back).toBeInViewport();
+  await back.click();
+  await expect(box(page)).toBeHidden();
+  await expect(page.getByRole("link", { name: "New conversation", exact: true })).toBeVisible();
 });
 
 test("deleting the conversation deletes its files", async ({ page }) => {

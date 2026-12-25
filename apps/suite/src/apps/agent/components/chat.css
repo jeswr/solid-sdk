@@ -1,3 +1,4 @@
+/* AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) */
 /* AUTHORED-BY Claude Opus 5.6 */
 .agent-app .agent-chat {
   display: grid;
@@ -718,7 +719,8 @@
   display: block;
   font-size: var(--text-sm);
 }
-@media (max-width: 767px) {
+/* Below the shell's sidebar breakpoint a conversation gets the full width. */
+@media (max-width: 1023px) {
   .agent-app .agent-chat {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -729,11 +731,13 @@
   .agent-app .agent-chat .agent-chat-list {
     border: 0;
   }
-  .agent-app .agent-chat-header {
-    padding-inline: var(--space-2);
-  }
   .agent-app .agent-chat-header .agent-chat-back {
     display: inline-flex;
+  }
+}
+@media (max-width: 767px) {
+  .agent-app .agent-chat-header {
+    padding-inline: var(--space-2);
   }
   .agent-app .agent-chat .agent-composer {
     padding: var(--space-2) var(--space-3) var(--space-3);
