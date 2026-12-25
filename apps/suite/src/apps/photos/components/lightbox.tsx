@@ -15,6 +15,7 @@ import {
   DropdownMenuTrigger,
   EmptyState,
   IconButton,
+  toast,
 } from "@jeswr/suite-ui";
 import {
   Download,
@@ -24,6 +25,7 @@ import {
   Plus,
   RotateCw,
   Share2,
+  SlidersHorizontal,
   Trash2,
 } from "lucide-react";
 import Link from "next/link";
@@ -43,6 +45,7 @@ import { useViewing } from "./address";
 import { AlbumDialog } from "./album-dialogs";
 import { downloadPhoto } from "./download";
 import { LibraryState } from "./library-state";
+import { PhotoEditor } from "./photo-editor";
 import { photoHref } from "./photo-grid";
 import { PhotoInfo } from "./photo-info";
 import { SharePhotos } from "./share-photos";
@@ -176,7 +179,7 @@ function OwnPhoto({
 }) {
   const state = usePhotos();
   const leave = useClose();
-  const [dialog, setDialog] = useState<"add" | "share">();
+  const [dialog, setDialog] = useState<"add" | "share" | "edit">();
   const favourite = state.favourites.includes(photo.ref);
   const album = from.startsWith("/photos/a/")
     ? state.albums.find(({ url }) => {
@@ -250,6 +253,11 @@ function OwnPhoto({
                 <Download size={16} aria-hidden="true" /> Download original
               </DropdownMenuItem>
               {!photo.readOnly && photo.kind !== "video" && (
+                <DropdownMenuItem onSelect={() => setDialog("edit")}>
+                  <SlidersHorizontal size={16} aria-hidden="true" /> Edit
+                </DropdownMenuItem>
+              )}
+              {!photo.readOnly && photo.kind !== "video" && (
                 <DropdownMenuItem onSelect={() => void state.rotate(photo)}>
                   <RotateCw size={16} aria-hidden="true" /> Rotate
                 </DropdownMenuItem>
@@ -290,6 +298,17 @@ function OwnPhoto({
         refs={[photo.ref]}
         onClose={() => setDialog(undefined)}
       />
+      {dialog === "edit" && (
+        <PhotoEditor
+          photo={photo}
+          onClose={() => setDialog(undefined)}
+          onSaved={(copy) => {
+            setDialog(undefined);
+            toast("Saved as a copy. The original is unchanged.");
+            navigate(copy);
+          }}
+        />
+      )}
       <SharePhotos
         target={dialog === "share" ? { kind: "photo", photo } : undefined}
         onClose={() => setDialog(undefined)}

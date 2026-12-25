@@ -20,6 +20,7 @@ import type { PodSession } from "@/lib/session/pod-session";
 import { useDateRefresh } from "@/lib/use-date-format";
 import { refusalMessage } from "@/lib/wac-view";
 import { signedOutAccounts } from "@/shell/session/signed-out";
+import { editedCopy } from "../lib/browser/edited-copy";
 import { browserEncoder, LocationStripError } from "../lib/browser/encoder";
 import { clearMediaCaches, mediaCache } from "../lib/browser/media-cache";
 import { sharedFromHere } from "../lib/data/access";
@@ -71,6 +72,8 @@ import {
   trashPhoto,
 } from "../lib/data/trash";
 import { type UploadResult, uploadFiles } from "../lib/data/upload";
+import { takenAt } from "../lib/library/dates";
+import { type Edit, editedName } from "../lib/library/edit";
 import { quarterTurn } from "../lib/library/turn";
 import { PrivateDestinationError, thumbnailPlan } from "../lib/model";
 import { accessRunner } from "./access-runner";
@@ -978,6 +981,53 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
     },
     [io, run, editAlbum, newAlbum, refresh, verifyDestination, confirmWrite],
   );
+  /** Saves an edited photo beside the original, which stays as it is. Resolves with the new one. */
+  const saveCopy = useCallback(
+    async (
+      photo: LibraryPhoto,
+      image: ImageBitmap,
+      edit: Edit,
+      type: string,
+    ): Promise<LibraryPhoto | undefined> => {
+      const id = crypto.randomUUID();
+      const taken = takenAt(photo);
+      const saved = await run(
+        (s) => s,
+        async () => {
+          const [result] = await uploadFiles(
+            io,
+            [
+              {
+                name: editedName(photo.name),
+                original: await editedCopy(image, edit, type),
+                metadata: {
+                  // Its own file holds no date, and the copy belongs beside the original.
+                  ...(taken ? { dateTimeOriginal: `${taken}Z` } : {}),
+                  ...(photo.exif.location ? { location: photo.exif.location } : {}),
+                  ...(photo.description ? { description: photo.description } : {}),
+                },
+              },
+            ],
+            {
+              encoder: browserEncoder,
+              // Made here from pixels alone: it holds only the place that the library shows.
+              stripLocation: false,
+              verifyDestination,
+              confirmWrite,
+              now: new Date().toISOString(),
+              id: () => id,
+            },
+          );
+          if (!result?.ok) throw result?.error;
+          return (s) => s;
+        },
+      );
+      return saved
+        ? baseline.current.photos.find(({ ref }) => ref === `${io.root}items/${id}.ttl#it`)
+        : undefined;
+    },
+    [io, run, verifyDestination, confirmWrite],
+  );
   // Progress is shown in the same place, so the message's time starts once that has ended.
   const said = !saving && !accessProgress && announcement;
   useEffect(() => {
@@ -1008,6 +1058,7 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
     purge,
     editPhoto,
     rotate,
+    saveCopy,
     access,
     accessProgress,
     uploads,
