@@ -194,8 +194,9 @@ test("scenario 5: sequential sign-ins isolate Drive and Home", async ({ page }) 
 test("scenario 5: switch Alice/Bob with isolated data and keep Bob signed in when Alice signs out", async ({
   page,
 }) => {
-  // Two OIDC logins, several account-scoped reloads and axe checks.
-  test.setTimeout(240_000);
+  // Two OIDC logins, several account-scoped reloads and axe checks: up to two minutes, and twice
+  // that when the development server is still building the pages.
+  test.setTimeout(420_000);
   const issuer = cssAccount("alice").issuer;
   const auth = { alice: await accountAuth("alice", issuer), bob: await accountAuth("bob", issuer) };
   try {

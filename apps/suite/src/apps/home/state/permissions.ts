@@ -481,6 +481,15 @@ export function usePermissions() {
         }
       }
       if (!mounted.current || seq !== generation.current) return;
+      // The connection went during the check. What an earlier one found says more than the rest of
+      // this one, and "nothing shared" would be a guess. The page checks again once it is back.
+      if (!navigator.onLine && snapshot.failures.length) {
+        if (sessionCache.snapshot) return;
+        if (!snapshot.rows.length) {
+          dispatch({ type: "error" });
+          return;
+        }
+      }
       if (!snapshot.rows.length && snapshot.failures.some((f) => f.url === session.storageUrl)) {
         dispatch({ type: "error" });
         return;
@@ -515,7 +524,8 @@ export function usePermissions() {
           void sessionCache.people(row.id).then((name) => apply(row.key, name));
       }
     } catch {
-      if (mounted.current && seq === generation.current) dispatch({ type: "error" });
+      const kept = !navigator.onLine && sessionCache.snapshot;
+      if (mounted.current && seq === generation.current && !kept) dispatch({ type: "error" });
     } finally {
       if (mounted.current && walk.current?.signal === signal) {
         setChecking(false);

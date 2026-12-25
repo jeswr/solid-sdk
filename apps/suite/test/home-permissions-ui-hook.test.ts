@@ -487,6 +487,52 @@ it("blocks offline writes, refreshes on reconnection, and never renders a prior 
   expect(observed.every((count) => count === 0)).toBe(true);
 });
 
+it("keeps what it showed when the connection goes during a later check, and never guesses that nothing is shared", async () => {
+  const cutOff = { ...snapshot, rows: [], failures: [{ url: `${ROOT}drive/`, reason: "network" }] };
+  const goOffline = () =>
+    Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
+  await mount(h(Probe));
+  for (const end of [
+    () => Promise.resolve(cutOff),
+    () => Promise.reject(new Error("Failed to fetch")),
+  ]) {
+    Object.defineProperty(navigator, "onLine", { configurable: true, value: true });
+    mocks.load.mockImplementationOnce(() => {
+      goOffline();
+      return end();
+    });
+    await act(() => binding.refresh());
+    expect(binding.status).toBe("ready");
+    expect(binding.rows).toEqual([bob]);
+    expect(binding.failures).toEqual([]);
+  }
+  await act(async () => {
+    Object.defineProperty(navigator, "onLine", { configurable: true, value: true });
+    window.dispatchEvent(new Event("online"));
+  });
+  expect(mocks.load).toHaveBeenCalledTimes(4);
+});
+
+it("the first check, cut off by the connection, shows what it found or that it could not check", async () => {
+  const failures = [{ url: `${ROOT}drive/`, reason: "network" }];
+  mocks.load.mockImplementationOnce(async () => {
+    Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
+    return { ...snapshot, rows: [], failures };
+  });
+  await mount(h(Probe));
+  expect(binding.status).toBe("error");
+  mocks.load.mockImplementationOnce(async () => {
+    Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
+    return { ...snapshot, failures };
+  });
+  await act(async () => {
+    Object.defineProperty(navigator, "onLine", { configurable: true, value: true });
+    window.dispatchEvent(new Event("online"));
+  });
+  expect(binding.status).toBe("ready");
+  expect(binding.rows).toEqual([bob]);
+});
+
 it("applies each name as it settles and never fetches a bare origin as a Client ID", async () => {
   const app = (id: string, key: string): AgentRow => ({ ...bob, key, id, kind: "app" });
   mocks.load.mockResolvedValue({

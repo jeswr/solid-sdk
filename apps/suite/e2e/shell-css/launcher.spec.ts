@@ -43,6 +43,7 @@ for (const keyboardOnly of [false, true]) {
 test("scenario 4: Cmd/Ctrl+K then Open app opens the launcher with the current app marked", async ({
   page,
 }) => {
+  test.setTimeout(180_000);
   await page.goto("/home");
   await page
     .getByRole("heading", { level: 1, name: /^Good (morning|afternoon|evening)/ })
@@ -52,7 +53,8 @@ test("scenario 4: Cmd/Ctrl+K then Open app opens the launcher with the current a
   // Cmd/Ctrl+K opens the command palette; its "Open app…" command opens the launcher (§3).
   await page.keyboard.press("ControlOrMeta+k");
   const palette = page.getByRole("dialog", { name: "Command palette" });
-  await expect(palette).toBeVisible();
+  // The first time, the development server builds the palette, which has taken over 30 seconds.
+  await expect(palette).toBeVisible({ timeout: 90_000 });
   await page.keyboard.type("Open app");
   await page.keyboard.press("Enter");
   await expect(palette).toBeHidden();
