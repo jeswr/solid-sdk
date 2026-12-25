@@ -6,6 +6,11 @@ import { expect, it, vi } from "vitest";
 
 const src = join(import.meta.dirname, "../src");
 const pushModules = vi.hoisted(() => new Set<string>());
+const registry = vi.hoisted(() => vi.fn(() => []));
+vi.mock("@jeswr/pod-connectors", () => ({
+  allCatalogEntries: registry,
+  adapterContainerUrl: vi.fn(),
+}));
 vi.mock("../src/shell/push/topics", () => {
   pushModules.add("chat rooms");
   return { discoverPushTopics: vi.fn() };
@@ -21,6 +26,18 @@ it("keeps native push subscriptions and chat discovery out of a web visit", asyn
     await createPushRuntime({ accounts: vi.fn(), relayUrl: "https://relay.example" }),
   ).toBeNull();
   expect([...pushModules]).toEqual([]);
+});
+
+it("names every service on Home without opening the import registry", async () => {
+  const { CATALOGUE_IDS } = await import("../src/apps/home/lib/model/provenance");
+  expect(registry).not.toHaveBeenCalled();
+  const { allCatalogEntries } = await import("@jeswr/pod-connectors/registry");
+  const { connectorNames } = await import("../src/lib/connector-names");
+  const entries = allCatalogEntries();
+  expect(connectorNames, "Run node scripts/connector-names.mjs in apps/suite").toEqual(
+    entries.map(({ id, name }) => ({ id, name })),
+  );
+  expect(CATALOGUE_IDS).toEqual(entries.map(({ id }) => id));
 });
 
 const sources = (folder: string) =>
