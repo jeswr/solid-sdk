@@ -143,7 +143,7 @@ export function Overview() {
     () => series.flatMap((s) => notices(s, now, timeZone, series.length)),
     [series, now, timeZone],
   );
-  const inUse = sources.filter((source) => source.status === "found");
+  const inUse = sources.filter((source) => source.status === "found" && source.days > 0);
   return (
     <>
       <AppHeading>Overview</AppHeading>
@@ -790,7 +790,7 @@ export function Trends() {
   );
 }
 export function Sources() {
-  const { sources, refreshing, setOn } = useInsights();
+  const { sources, refreshing, setOn, temporaryChoices } = useInsights();
   return (
     <>
       <AppHeading>Sources</AppHeading>
@@ -798,48 +798,85 @@ export function Sources() {
         Insights reads the last five months from these apps. A day without steps, sleep or another
         reading is left out, not counted as zero. For spending, plays, tasks and events it counts as
         none. From Journal it reads only the mood you picked. Turn an app off and Insights stops
-        reading it on this device.
+        reading it on this device. Hide a measure to leave it out of charts, comparisons and the
+        numbers kept offline.
       </p>
+      {temporaryChoices && (
+        <p className="ins-notice" role="status">
+          This browser can keep your choices only while Insights is open.
+        </p>
+      )}
       <ul className="ins-sources">
-        {sources.map((source) => (
-          <li key={source.id}>
-            <h2>
-              {APPS[source.id] ? (
-                <Link href={APPS[source.id]?.href as string}>{source.label}</Link>
-              ) : (
-                source.label
-              )}
-            </h2>
-            <Switch
-              checked={source.status !== "off"}
-              onCheckedChange={(on) => setOn(source.id, on)}
-              aria-label={`Read ${source.label}`}
-            />
-            <p>
-              {source.status === "found"
-                ? new Intl.ListFormat().format(
-                    source.series.filter((s) => s.points.length > 0).map((s) => s.label),
-                  )
-                : source.status === "off"
-                  ? "Off. Insights doesn't read it"
-                  : source.status === "unread"
-                    ? refreshing
+        {sources.map((source) => {
+          const measures = source.series.filter((s) => s.points.length > 0 || s.suppressed);
+          const shown = measures.filter((s) => !s.suppressed).map((s) => s.label);
+          const missing = measures.filter((s) => s.suppressed === "unread").map((s) => s.label);
+          return (
+            <li key={source.id}>
+              <h2>
+                {APPS[source.id] ? (
+                  <Link href={APPS[source.id]?.href as string}>{source.label}</Link>
+                ) : (
+                  source.label
+                )}
+              </h2>
+              <Switch
+                checked={source.status !== "off"}
+                onCheckedChange={(on) => setOn(source.id, on)}
+                aria-label={`Read ${source.label}`}
+              />
+              <p>
+                {source.status === "found"
+                  ? shown.length
+                    ? new Intl.ListFormat().format(shown)
+                    : !missing.length && "All measures hidden"
+                  : source.status === "off"
+                    ? "Off. Insights doesn't read it"
+                    : source.status === "unread"
+                      ? refreshing
+                        ? "Reading…"
+                        : "Not read yet. Refresh when you're online"
+                      : source.status === "error"
+                        ? source.message
+                        : "Nothing recorded yet. "}
+                {source.status === "empty" && APPS[source.id] && (
+                  <Link href={APPS[source.id]?.start as string}>{APPS[source.id]?.task}</Link>
+                )}
+                {missing.length > 0 && (
+                  <span role="status">
+                    {" "}
+                    {refreshing
                       ? "Reading…"
-                      : "Not read yet. Refresh when you're online"
-                    : source.status === "error"
-                      ? source.message
-                      : "Nothing recorded yet. "}
-              {source.status === "empty" && APPS[source.id] && (
-                <Link href={APPS[source.id]?.start as string}>{APPS[source.id]?.task}</Link>
+                      : `Refresh when you're online to show ${new Intl.ListFormat().format(missing)}.`}
+                  </span>
+                )}
+              </p>
+              <p className="ins-muted">
+                {source.days > 0 && `${source.days} ${source.days === 1 ? "day" : "days"}`}
+                {source.days > 0 &&
+                  !!source.droppedPoints &&
+                  `, ${source.droppedPoints} unreadable ${source.droppedPoints === 1 ? "record" : "records"} left out`}
+              </p>
+              {measures.length > 0 && (
+                <details className="ins-measures">
+                  <summary>Choose {source.label} measures</summary>
+                  <div>
+                    {measures.map((s) => (
+                      <Label key={s.id}>
+                        <Switch
+                          checked={s.suppressed !== "hidden"}
+                          onCheckedChange={(on) => setOn(s.id, on)}
+                          aria-label={`Show ${s.label}`}
+                        />
+                        {s.label}
+                      </Label>
+                    ))}
+                  </div>
+                </details>
               )}
-            </p>
-            <p className="ins-muted">
-              {source.status === "found" && `${source.days} ${source.days === 1 ? "day" : "days"}`}
-              {!!source.droppedPoints &&
-                `, ${source.droppedPoints} unreadable ${source.droppedPoints === 1 ? "record" : "records"} left out`}
-            </p>
-          </li>
-        ))}
+            </li>
+          );
+        })}
       </ul>
     </>
   );

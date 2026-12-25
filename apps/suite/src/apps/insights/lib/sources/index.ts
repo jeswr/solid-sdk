@@ -20,6 +20,8 @@ import { readCompletedTasks } from "../../sources/adapters/tasks";
 import { measure } from "../measures";
 
 export interface Measure extends Series {
+  /** No readings travel with a hidden measure, or one waiting for a fresh read. */
+  suppressed?: "hidden" | "unread";
   /** The current daily target in the same units as the points (steps or minutes). */
   goal?: number;
   /** The original readings, comparisons and thresholds stay in kilograms. */

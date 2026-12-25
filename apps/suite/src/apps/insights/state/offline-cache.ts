@@ -9,7 +9,10 @@ import type { Measure, Source } from "../lib/sources";
 import { insightsCacheKey } from "./offline-cache-key";
 import type { LastRead } from "./store";
 
-type SavedMeasure = Pick<Measure, "id" | "weightUnit" | "goal"> & { values: [string, number][] };
+type SavedMeasure = Pick<Measure, "id" | "weightUnit" | "goal"> & {
+  hidden?: true;
+  values: [string, number][];
+};
 type SavedSource = Pick<Source, "id" | "status" | "droppedPoints"> & { series: SavedMeasure[] };
 
 function restore(source: SavedSource, start: string, end: string): Source {
@@ -28,6 +31,10 @@ function restore(source: SavedSource, start: string, end: string): Source {
   const series = source.series.map((item): Measure => {
     if (!item.id.startsWith(`${id}.`) || seen.has(item.id)) throw new TypeError("Wrong source");
     seen.add(item.id);
+    if (item.hidden === true) {
+      if (item.values.length) throw new TypeError("Unexpected hidden values");
+      return { ...measure(item.id), points: [], suppressed: "hidden" };
+    }
     const { weightUnit, goal } = item;
     let previous = "";
     const points = item.values.map(([at, value]) => {
@@ -54,7 +61,7 @@ function restore(source: SavedSource, start: string, end: string): Source {
         (weightUnit === "kg" || weightUnit === "lb" || weightUnit === "st") && { weightUnit }),
     };
   });
-  const hasValues = days.size > 0;
+  const hasValues = days.size > 0 || series.some((s) => s.suppressed);
   if ((status === "found") !== hasValues) throw new TypeError("Incomplete source");
   return {
     id,
@@ -117,15 +124,18 @@ export class InsightsCopy {
         series:
           status !== "found"
             ? []
-            : series.map(({ id, weightUnit, points, aggregation, goal }) => ({
-                id,
-                goal,
-                weightUnit,
-                values: dailySeries(points, this.timeZone, aggregation).map(({ day, value }) => [
-                  day,
-                  value,
-                ]),
-              })),
+            : series.map(({ id, weightUnit, points, aggregation, goal, suppressed }) =>
+                suppressed
+                  ? { id, hidden: true, values: [] }
+                  : {
+                      id,
+                      goal,
+                      weightUnit,
+                      values: dailySeries(points, this.timeZone, aggregation).map(
+                        ({ day, value }) => [day, value],
+                      ),
+                    },
+              ),
       }));
       const text = JSON.stringify({
         key: this.key,

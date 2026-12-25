@@ -1,9 +1,10 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+import { calendarDay } from "@jeswr/suite-insights";
 import type { PodSession } from "@/lib/session/pod-session";
 import { ensureSample } from "../demo/sample";
-import { loadSources, type Source } from "../lib/sources";
+import { loadSources, type Measure, type Source } from "../lib/sources";
 import { readOff, writeOff } from "./switched-off";
 export interface InsightsSnapshot {
   status: "loading" | "ready" | "error";
@@ -13,6 +14,8 @@ export interface InsightsSnapshot {
   now: Date;
   /** The last refresh failed, so what was read before is still shown. */
   stale?: true;
+  /** This browser could not keep the current source choices. */
+  temporaryChoices?: boolean;
 }
 export interface StoreDependencies {
   seed: typeof ensureSample;
@@ -50,13 +53,38 @@ export function createInsightsStore(
   const listeners = new Set<() => void>();
   const publish = (next: InsightsSnapshot) => {
     snapshot = next;
+    if (!kept) snapshot.temporaryChoices = true;
+    else delete snapshot.temporaryChoices;
     for (const listener of listeners) listener();
   };
   const shown = () =>
     loaded.map((source): Source => {
       if (off.includes(source.id))
         return { id: source.id, label: source.label, status: "off", days: 0, series: [] };
-      return source.status === "off" ? { ...source, status: "unread" } : source;
+      if (source.status === "off") return { ...source, status: "unread" };
+      if (
+        source.status !== "found" ||
+        !source.series.some((s) => s.suppressed || off.includes(s.id))
+      )
+        return source;
+      const days = new Set<string>();
+      const series = source.series.map((s): Measure => {
+        const hidden = off.includes(s.id);
+        if (hidden || s.suppressed) {
+          const { id, label, unit, aggregation } = s;
+          return {
+            id,
+            label,
+            unit,
+            aggregation,
+            points: [],
+            suppressed: hidden ? "hidden" : "unread",
+          };
+        }
+        for (const point of s.points) days.add(calendarDay(point.at, timeZone));
+        return s;
+      });
+      return { ...source, series, days: days.size };
     });
   let snapshot: InsightsSnapshot = {
     status: last ? "ready" : "loading",
@@ -111,7 +139,13 @@ export function createInsightsStore(
     if (snapshot.status === "ready" && off.some((id) => !before.includes(id)))
       onRead?.({ sources: snapshot.sources, now: snapshot.now });
     const wanted = before.filter((id) => !off.includes(id));
-    if (loaded.some((source) => source.status === "off" && wanted.includes(source.id)))
+    if (
+      loaded.some(
+        (source) =>
+          (source.status === "off" && wanted.includes(source.id)) ||
+          source.series.some((s) => s.suppressed && wanted.includes(s.id)),
+      )
+    )
       await refresh();
   };
   return {

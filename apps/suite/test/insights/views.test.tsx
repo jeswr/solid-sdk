@@ -596,6 +596,47 @@ describe("coming back to a day chosen on a chart", () => {
   });
 });
 describe("sources and refreshing", () => {
+  it("can hide one measure, restore it later, and tells the person if the choice could not be kept", () => {
+    const shown = series[0];
+    if (!shown) throw new Error("missing steps");
+    current.temporaryChoices = true;
+    show(<Sources />);
+    fireEvent.click(screen.getByText("Choose Health measures"));
+    fireEvent.click(screen.getByRole("switch", { name: "Show Steps" }));
+    expect(current.setOn).toHaveBeenCalledWith("health.steps", false);
+    expect(screen.getByText(/only while Insights is open/)).toBeTruthy();
+    cleanup();
+    current.sources = [
+      {
+        id: "health",
+        label: "Health",
+        days: 0,
+        status: "found",
+        series: [{ ...shown, points: [], suppressed: "hidden" }],
+      },
+    ];
+    show(<Overview />);
+    expect(screen.getByText(/No measures showing/)).toBeTruthy();
+    expect(screen.queryByText(/Come back tomorrow/)).toBeNull();
+    cleanup();
+    show(<Sources />);
+    expect(screen.getByText("All measures hidden")).toBeTruthy();
+    fireEvent.click(screen.getByText("Choose Health measures"));
+    fireEvent.click(screen.getByRole("switch", { name: "Show Steps" }));
+    expect(current.setOn).toHaveBeenLastCalledWith("health.steps", true);
+    cleanup();
+    current.sources = [
+      {
+        id: "health",
+        label: "Health",
+        days: 0,
+        status: "found",
+        series: [{ ...shown, points: [], suppressed: "unread" }],
+      },
+    ];
+    show(<Sources />);
+    expect(screen.getByText(/Refresh when you're online to show Steps/)).toBeTruthy();
+  });
   it("turns an app off and on", () => {
     show(<Sources />);
     fireEvent.click(screen.getByRole("switch", { name: "Read Health" }));

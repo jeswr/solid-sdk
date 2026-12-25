@@ -189,6 +189,65 @@ describe("a refresh that fails, and sources turned off", () => {
     seed: async () => {},
     now: clock,
   });
+  it("hides one measure from every view and saved read while keeping the rest of its source", async () => {
+    const health: Source = {
+      ...of("health"),
+      days: 2,
+      series: [
+        {
+          id: "health.weight",
+          label: "Weight",
+          unit: "kg",
+          aggregation: "last",
+          weightUnit: "st",
+          points: [{ at: "2026-11-09", value: 72.5 }],
+        },
+        {
+          id: "health.steps",
+          label: "Steps",
+          unit: "steps",
+          aggregation: "sum",
+          goal: 8000,
+          points: [{ at: "2026-11-10", value: 9800 }],
+        },
+      ],
+    };
+    const load = vi.fn().mockResolvedValue([health]);
+    const onRead = vi.fn();
+    const store = createInsightsStore(session, "UTC", dependencies(load), undefined, onRead);
+    await store.refresh();
+    await store.setOn("health.weight", false);
+    const hidden = store.getSnapshot();
+    expect(hidden.sources[0]?.days).toBe(1);
+    expect(hidden.sources[0]?.series[0]).toMatchObject({
+      id: "health.weight",
+      suppressed: "hidden",
+      points: [],
+    });
+    expect(hidden.sources[0]?.series[0]).not.toHaveProperty("weightUnit");
+    expect(hidden.sources[0]?.series[1]).toEqual(health.series[1]);
+    expect(onRead).toHaveBeenLastCalledWith({ now, sources: hidden.sources });
+    await store.refresh();
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(store.getSnapshot().sources).toEqual(hidden.sources);
+    await store.setOn("health.weight", true);
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(store.getSnapshot().sources[0]).toEqual(health);
+    await store.setOn("health.weight", false);
+    const other = createInsightsStore(session, "UTC", dependencies(load), hidden);
+    await other.setOn("health.weight", true);
+    expect(load).toHaveBeenCalledTimes(3);
+    expect(other.getSnapshot().sources[0]).toEqual(health);
+    await store.follow();
+    expect(store.getSnapshot().sources[0]).toEqual(health);
+    const offline = createInsightsStore(session, "UTC", dependencies(load));
+    offline.connection(false, hidden);
+    expect(offline.getSnapshot().sources[0]?.series[0]).toMatchObject({
+      suppressed: "unread",
+      points: [],
+    });
+    expect(load).toHaveBeenCalledTimes(3);
+  });
   it("keeps what was read, and when, if nothing can be read again", async () => {
     const load = vi.fn().mockResolvedValue([of("health")]);
     let time = now;
@@ -376,6 +435,7 @@ describe("a refresh that fails, and sources turned off", () => {
     await store.setOn("health", false);
     expect(store.getSnapshot().sources[0]?.status).toBe("off");
     // It couldn't be kept, so what is stored must not turn it back on.
+    expect(store.getSnapshot().temporaryChoices).toBe(true);
     await store.refresh();
     expect(load).toHaveBeenLastCalledWith(expect.objectContaining({ off: ["health"] }));
     expect(store.getSnapshot().sources[0]?.status).toBe("off");

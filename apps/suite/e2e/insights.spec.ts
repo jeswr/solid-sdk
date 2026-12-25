@@ -500,3 +500,45 @@ test("Overview and Trends count recorded days against the goals saved in Health"
   await expect(steps).toContainText("Current goal of 30,007 steps");
   await expect(steps).toContainText(/Met on 0 of (?:[12]\d|30) recorded days/);
 });
+
+test("hide weight alone across views and reloads and bring it back from Sources", async ({
+  page,
+  context,
+}) => {
+  await open(page, "/sources");
+  const details = page.getByText("Choose Health measures", { exact: true });
+  const weight = page.getByRole("switch", { name: "Show Weight" });
+  await details.press("Enter");
+  await expect(weight).toBeChecked();
+  await weight.press("Space");
+  await expect(weight).not.toBeChecked();
+  await expect(page.getByRole("switch", { name: "Show Steps" })).toBeChecked();
+  await expect(page.getByRole("switch", { name: "Read Health" })).toBeChecked();
+  await accessible(page);
+  await noOverflow(page);
+  await page.goto("/insights");
+  const week = page.getByRole("region", { name: "Last seven days" });
+  await expect(week.getByRole("link", { name: "Sleep", exact: true })).toBeVisible();
+  await expect(week.getByRole("link", { name: "Weight", exact: true })).toHaveCount(0);
+  await week.getByRole("link", { name: "Steps", exact: true }).press("Enter");
+  await expect(page.getByRole("region", { name: "Steps", exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Weight", exact: true })).toHaveCount(0);
+  await page.goto("/insights/explore");
+  await page.getByRole("combobox", { name: "With", exact: true }).click();
+  await expect(page.getByRole("option", { name: "Weight", exact: true })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.goto("/insights/sources");
+  await details.press("Enter");
+  await expect(weight).not.toBeChecked();
+  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+  await context.setOffline(true);
+  await page.reload();
+  await details.press("Enter");
+  await expect(weight).not.toBeChecked();
+  await weight.press("Space");
+  await expect(page.getByText(/Refresh when you're online to show Weight/)).toBeVisible();
+  await context.setOffline(false);
+  await expect(page.getByText(/Refresh when you're online to show Weight/)).toHaveCount(0);
+  await page.goto("/insights");
+  await expect(week.getByRole("link", { name: "Weight", exact: true })).toBeVisible();
+});

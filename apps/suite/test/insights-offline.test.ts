@@ -123,6 +123,31 @@ it("drops unselected sources even if the choice changed while the pod read was p
   copy.save({ now, sources: [{ ...health, status: "empty", days: 0, series: [] }] });
   expect(copy.read()?.sources[0]?.status).toBe("empty");
 });
+it("remembers the names of hidden measures for Sources without keeping their values or targets", () => {
+  const copy = cache();
+  copy.save({
+    now,
+    sources: [
+      { ...health, series: health.series.map((s) => ({ ...s, suppressed: "hidden", goal: 8388 })) },
+    ],
+  });
+  expect(JSON.parse(stored()).sources[0].series).toEqual([
+    { id: "health.steps", hidden: true, values: [] },
+    { id: "health.weight", hidden: true, values: [] },
+  ]);
+  expect(stored()).not.toMatch(/\b2000\b|8388|weightUnit|2026-11-10/);
+  const restored = copy.read();
+  expect(restored?.sources[0]).toMatchObject({
+    days: 0,
+    status: "found",
+    series: [
+      { id: "health.steps", points: [], suppressed: "hidden" },
+      { id: "health.weight", points: [], suppressed: "hidden" },
+    ],
+  });
+  localStorage.setItem(key, stored().replace('"values":[]', '"values":[["2026-11-10",99]]'));
+  expect(copy.read()).toBeUndefined();
+});
 it("keeps valid step and sleep goals, never a goal for another measure", () => {
   const copy = cache();
   const [steps, weight] = health.series;
