@@ -3,7 +3,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 import { ErrorBoundary, ThemeProvider, ThemeToggle } from "@jeswr/app-shell";
-import { assertWithinPodScope } from "@jeswr/guarded-fetch";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   addRegistrations,
@@ -40,6 +39,7 @@ import {
   withPlaces,
 } from "./engine/places.js";
 import { type PauseReason, pauseFor } from "./engine/retry.js";
+import { assertDisjoint, checkedDestination } from "./engine/target-url.js";
 import {
   accountPair,
   listMoves,
@@ -723,39 +723,36 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
     );
     setBusy(null);
     setCancelling(false);
-    setTargetContainer(target?.root ?? "");
+    setTargetContainer("");
     resetChoices(source);
     setStep((current) =>
       current === 5 ? current : source ? (target ? Math.min(current, 2) : Math.min(current, 1)) : 0,
     );
   }, [source, target, resetChoices]);
 
-  let destination: string | null = null;
-  let destinationError: string | null = null;
-  if (target && targetContainer.trim()) {
+  const { destination, destinationError } = useMemo(() => {
+    if (!target) return { destination: null };
     try {
-      destination = assertWithinPodScope(target.root, targetContainer.trim());
-      const url = new URL(destination);
-      if (!url.pathname.endsWith("/") || url.hash || url.search) throw new Error("Not a container");
-      if (source) {
-        // Overlapping trees can cause recursive copies or modify the source.
-        const overlaps = (a: string, b: string) => {
-          try {
-            assertWithinPodScope(a, b);
-            return true;
-          } catch {
-            return false;
-          }
-        };
-        if (overlaps(source.root, destination) || overlaps(destination, source.root))
-          throw new Error("Overlapping pods");
-      }
+      if (source) assertDisjoint(source.root, target.root);
     } catch {
-      destination = null;
-      destinationError =
-        "Give the address of a folder in your new pod, with / at the end. It can’t be inside the old pod.";
+      return { destination: null, destinationError: "Choose two separate pods." };
     }
-  }
+    try {
+      const name = targetContainer.trim();
+      // Accept a pasted address from a previous move. A typed name is always one path segment.
+      let address = name || target.root;
+      if (name && !/^https?:\/\//i.test(name)) {
+        if (/[\\/?#]|%[a-f\d]{2}/i.test(name)) throw new TypeError("Use one folder name");
+        address = `${target.root}${encodeURIComponent(name)}/`;
+      }
+      return { destination: checkedDestination(target.root, address) };
+    } catch {
+      return {
+        destination: null,
+        destinationError: "Choose another folder name. Try a short name without slashes.",
+      };
+    }
+  }, [target, source, targetContainer]);
   const questions = useMemo(
     () => plan?.report.filter((item) => !isLeftOut(item, leftOut)) ?? [],
     [plan, leftOut],
@@ -828,7 +825,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
       setLeaving(settings.leaving);
       setRewriteIris(settings.rewriteIris);
       setRewriteWebId(settings.rewriteWebId);
-      setTargetContainer(place);
+      setTargetContainer(place === target.root ? "" : place);
     }
     prepared.current = null;
     const controller = new AbortController();
@@ -1329,7 +1326,8 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
                 <label className="field">
                   Folder in your new pod{" "}
                   <input
-                    type="url"
+                    type="text"
+                    placeholder="For example, Family photos"
                     value={targetContainer}
                     aria-describedby="destination-help"
                     onChange={(event) => {
@@ -1339,8 +1337,11 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
                   />
                 </label>
                 <p className="muted" id="destination-help">
-                  Defaults to the top of your new pod. To keep everything together, add a new folder
-                  name ending in /, and it will be created.
+                  Leave this blank for the top of your new pod. Or type a folder name. We’ll make
+                  the folder if it’s missing.
+                  {destination && (
+                    <output aria-label="Where your files will go">{destination}</output>
+                  )}
                 </p>
                 {destinationError && (
                   <p className="notice error" role="alert">
@@ -1359,11 +1360,10 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
                   <span>
                     <strong>Update links inside your data</strong>
                     <small>
-                      Links that lead to the old pod will lead to the same thing in the new pod.
-                      This covers linked data, the format Solid apps use. Other files, such as
-                      photos, PDFs and web pages, and signed files are copied exactly as they are.
-                      Where a link changes, comments that a file’s author typed between the data are
-                      lost.
+                      Solid apps use links between records. This is called linked data. Links to the
+                      old pod will point to the copies in your new pod. Other files, such as photos,
+                      PDFs and web pages, and signed files are copied exactly as they are. Where a
+                      link changes, comments that a file’s author typed between the data are lost.
                     </small>
                   </span>
                 </label>
@@ -1609,7 +1609,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
                     setPlan(null);
                     setReport(null);
                     setResolutions({});
-                    setTargetContainer(target?.root ?? "");
+                    setTargetContainer("");
                     resetChoices(source);
                     setStep(0);
                   }}

@@ -66,6 +66,11 @@ Data crosses from source to target only as bytes plus a content type. No header,
 
 ## 2. Pipeline
 
+Before the crawl, the options page previews the destination. It encodes a single folder
+name, uses the target root for a blank field and accepts an in-pod folder address. The page
+and engine both reject overlapping pod roots, reserved folder names, queries, fragments
+and dot segments. The check for dot segments runs before URL parsing can collapse them.
+
 1. **Crawl** (read only). Walk the source root breadth first through `ldp:contains`, read with
    `@jeswr/fetch-rdf` and `@solid/object`'s `Container`. Skip auxiliary resources (`.acl`,
    `.acr`, `.meta`, anything advertised as `rel="acl"` or `rel="describedby"`). An established ESS

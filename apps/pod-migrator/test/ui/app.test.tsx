@@ -232,10 +232,9 @@ describe("review gating", () => {
     fireEvent.click(screen.getByRole("button", { name: /Swap old and new pod/ }));
     expect(screen.getByRole("checkbox", { name: /Update links/ })).not.toBeChecked();
     await waitFor(() =>
-      expect(screen.getByRole("textbox", { name: "Folder in your new pod" })).toHaveValue(
-        sourceRoot,
-      ),
+      expect(screen.getByLabelText("Where your files will go")).toHaveTextContent(sourceRoot),
     );
+    expect(screen.getByRole("textbox", { name: "Folder in your new pod" })).toHaveValue("");
     expect(
       within(screen.getByRole("region", { name: "Your old pod" })).getByText(targetRoot),
     ).toBeVisible();
@@ -285,7 +284,35 @@ describe("review gating", () => {
     expect(planMigration).toHaveBeenLastCalledWith(expect.objectContaining({ rewriteIris: true }));
   });
 
+  it("takes one folder name and shows its exact address before planning", async () => {
+    await options();
+    const folder = screen.getByRole("textbox", { name: "Folder in your new pod" });
+    expect(folder).toHaveValue("");
+    expect(screen.getByLabelText("Where your files will go")).toHaveTextContent(targetRoot);
+    expect(screen.getByText(/Solid apps use links between records/)).toBeVisible();
+    fireEvent.change(folder, { target: { value: "  My trip to Zürich  " } });
+    const address = `${targetRoot}My%20trip%20to%20Z%C3%BCrich/`;
+    expect(screen.getByLabelText("Where your files will go").textContent).toBe(address);
+    fireEvent.click(screen.getByRole("button", { name: /Make the plan/ }));
+    await screen.findByRole("button", { name: "Start the move" });
+    expect(planMigration).toHaveBeenCalledWith(
+      expect.objectContaining({ targetContainer: address }),
+    );
+  });
+
   it.each([
+    ".",
+    "..",
+    "child/../",
+    "child\\secret",
+    "two/folders",
+    "bad?query",
+    "bad#hash",
+    "file.acl",
+    "%2e%2E",
+    "%252F",
+    "https://storage.example/bob/rules.acr/",
+    "https://storage.example/bob/../bob/",
     "https://storage.example/bob-evil/",
     "https://storage.example/alice/",
     "https://evil.example/",
@@ -394,7 +421,8 @@ describe("running and results", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Move something else" }));
     fireEvent.click(screen.getByRole("button", { name: /Continue to your new pod/ }));
     fireEvent.click(screen.getByRole("button", { name: /Continue to options/ }));
-    expect(screen.getByRole("textbox", { name: "Folder in your new pod" })).toHaveValue(targetRoot);
+    expect(screen.getByRole("textbox", { name: "Folder in your new pod" })).toHaveValue("");
+    expect(screen.getByLabelText("Where your files will go").textContent).toBe(targetRoot);
     expect(screen.getByRole("checkbox", { name: /Update links/ })).not.toBeChecked();
   });
 

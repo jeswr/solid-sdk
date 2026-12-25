@@ -62,7 +62,11 @@ and insecure loopback authentication require both a development build and a loop
 a production bundle on localhost does not enable either. Migration storage roots retain their
 HTTPS-only policy.
 
-The app uses shared app-shell light/dark/system themes. The flow is old pod → new pod → options → plan → move → result. The options ask first whether the person is leaving the old pod; see below. Targets must be folders inside the selected target pod; overlapping source and destination trees are refused. Only informational report items have preselected choices. Items of one kind that offer the same options are one question, answered once or item by item; its details give the engine’s explanation and the original Turtle rule of each. “Use all suggestions” answers every open question. Following the suggestions copies every file, except names the new pod can’t hold and items whose permissions can’t be read safely; the last step before the start always says how many files stay behind. The plain wording is in `src/ui/report-words.ts`.
+The app uses shared app-shell light/dark/system themes. The flow is old pod → new pod → options → plan → move → result. The options ask first whether the person is leaving the old pod.
+
+Leave the folder blank to copy to the top of the new pod, or type one folder name. The page shows its full address before planning. You can also paste an existing folder address in that pod ending in `/`. The two pods must be separate.
+
+Only informational report items have preselected choices. Items of one kind that offer the same options are one question, answered once or item by item. Its details give the engine’s explanation and the original Turtle rule of each. “Use all suggestions” answers every open question. The last step before the start says how many files the plan leaves behind. The plain wording is in `src/ui/report-words.ts`.
 
 ### Leaving the old service
 

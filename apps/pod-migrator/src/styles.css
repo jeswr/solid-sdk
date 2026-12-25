@@ -1,3 +1,4 @@
+/* AUTHORED-BY GPT-6.3 Astra */
 /* AUTHORED-BY Codex GPT-6 */
 @import "tailwindcss";
 @import "@jeswr/app-shell/styles.css";
@@ -343,8 +344,18 @@ authorization-code-flow:not(:defined) {
   background: var(--background);
   color: var(--foreground);
   border-radius: 0.55rem;
-  font-size: 0.85rem;
   font-weight: 400;
+}
+/* Smaller text makes iPhones zoom into the field, including the shared sign-in form. */
+.app-shell input:not([type="radio"], [type="checkbox"]),
+.app-shell select {
+  font-size: max(16px, 1rem);
+}
+#destination-help output {
+  display: block;
+  margin-top: 0.4rem;
+  color: var(--foreground);
+  overflow-wrap: anywhere;
 }
 .field input::placeholder {
   color: var(--muted-foreground);
@@ -719,14 +730,15 @@ progress {
     font-size: 0.72rem;
   }
   .stepper {
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     margin-bottom: 1.75rem;
   }
   .stepper li {
     flex-direction: row;
     align-items: center;
     padding: 0.8rem 0;
-    font-size: 0.65rem;
+    font-size: max(14px, 0.875rem);
+    line-height: 1.25;
     gap: 0.4rem;
   }
   .section-heading {

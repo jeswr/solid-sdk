@@ -37,7 +37,14 @@ import { pauseFor } from "./retry.js";
 import { linkedDocuments } from "./rewrite.js";
 import { type AcpDialect, isPolicyTooComplex } from "./systems/acp.js";
 import { assertSpecificAccess, targetAccessLinks } from "./target-access.js";
-import { isMovableName, isReservedName, reservedNames, targetUrlFor } from "./target-url.js";
+import {
+  assertDisjoint,
+  checkedDestination,
+  isMovableName,
+  isReservedName,
+  reservedNames,
+  targetUrlFor,
+} from "./target-url.js";
 import { reportItem, type TranslationContext, translatePolicy } from "./translation.js";
 import {
   type AccessDocument,
@@ -206,17 +213,8 @@ async function buildPlan(opts: {
 }): Promise<MigrationPlan> {
   const source = bound(opts.source);
   const target = bound(opts.target);
-  const destination = assertWithinPodScope(target.root, opts.targetContainer ?? target.root);
-  if (!destination.endsWith("/")) throw new TypeError("Target container must end with a slash");
-  const oldPod = new URL(source.root);
-  const newPod = new URL(target.root);
-  const oldPath = decodeURIComponent(oldPod.pathname).normalize();
-  const newPath = decodeURIComponent(newPod.pathname).normalize();
-  if (
-    oldPod.origin === newPod.origin &&
-    (oldPath.startsWith(newPath) || newPath.startsWith(oldPath))
-  )
-    throw new TypeError("Source and target pods must be disjoint");
+  const destination = checkedDestination(target.root, opts.targetContainer ?? target.root);
+  assertDisjoint(source.root, target.root);
   const report: MigrationPlan["report"] = [];
   const aclUrls = new Map<string, string | undefined>();
   const unmovable: string[] = [];

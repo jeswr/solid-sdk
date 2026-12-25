@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
@@ -44,6 +45,8 @@ describe("server identity on connection cards", () => {
         />,
       );
       // For support only, so it is folded away.
+      expect(screen.getByText("Account address (WebID)")).toBeVisible();
+      expect(screen.getByText(/This software checks who can open files/)).not.toBeVisible();
       expect(screen.getByText(`Software of the server: ${label}`)).not.toBeVisible();
       view.unmount();
     }

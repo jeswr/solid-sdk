@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY GPT-6.1 Sol
 // AUTHORED-BY Codex GPT-6
 import { mkdir } from "node:fs/promises";
@@ -18,6 +19,22 @@ test("connection, options, review, run, and result screens", async ({ page }, in
   const directory = fileURLToPath(new URL("./screens/", import.meta.url));
   await mkdir(directory, { recursive: true });
   const capture = async (screen: string) => {
+    for (const field of await page
+      .locator('input:visible:not([type="radio"],[type="checkbox"]),select:visible')
+      .all()) {
+      expect(
+        await field.evaluate((node) => parseFloat(getComputedStyle(node).fontSize)),
+      ).toBeGreaterThanOrEqual(16);
+    }
+    if (page.viewportSize()?.width === 375) {
+      const steps = page.locator(".stepper li");
+      await expect(steps).toHaveCount(6);
+      for (const step of await steps.all()) {
+        expect(
+          await step.evaluate((node) => parseFloat(getComputedStyle(node).fontSize)),
+        ).toBeGreaterThanOrEqual(14);
+      }
+    }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
     );
@@ -53,7 +70,11 @@ test("connection, options, review, run, and result screens", async ({ page }, in
   await page.getByRole("button", { name: "Continue to your new pod" }).click();
   await page.getByRole("button", { name: "Continue to options" }).click();
   await expect(page.getByRole("radio", { name: /leaving it/ })).toBeChecked();
+  const folder = page.getByRole("textbox", { name: "Folder in your new pod" });
+  await folder.fill("Family photos");
+  await expect(page.getByLabel("Where your files will go")).toHaveText(/\/Family%20photos\/$/);
   await capture("options");
+  await folder.clear();
   await page.getByRole("button", { name: "Make the plan" }).click();
   await expect(page.getByRole("button", { name: "Start the move" })).toBeDisabled();
   const suggestions = page.getByRole("radio", { name: /Suggested/ });

@@ -41,6 +41,26 @@ function without(response: Response, ...names: string[]): Response {
   return new Response(response.body, { status: response.status, headers });
 }
 describe("adversarial transport, metadata and planning edges", () => {
+  it.each([
+    "x.acl/",
+    "x%2Eacr/",
+    "x.meta/",
+    "x?at=/",
+    "x#/",
+    "child/../",
+    "child/%2e%2e/",
+  ])("refuses an ambiguous or reserved destination %s before any request", async (name) => {
+    const { source, target } = await pods();
+    await expect(
+      planMigration({
+        source: source.side(),
+        target: target.side(),
+        targetContainer: target.root + name,
+      }),
+    ).rejects.toThrow();
+    expect(source.requests).toHaveLength(0);
+    expect(target.requests).toHaveLength(0);
+  });
   it("validates roots, disjoint trees and destination parent existence", async () => {
     const { source, target } = await pods();
     await expect(
