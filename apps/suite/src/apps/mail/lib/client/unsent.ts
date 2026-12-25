@@ -12,7 +12,7 @@ const LEAF = /^(?!multipart\/|message\/|text\/)[\w!#$&^.+-]+\/[\w!#$&^.+-]+$/i;
 const fileName = (name: string) =>
   name
     .toWellFormed()
-    .replace(/[\p{Cc}\\/:*?"<>|]+/gu, " ")
+    .replace(/[\p{Cc}\\/:*?"<>|\s]+/gu, " ")
     .trim()
     .slice(0, 60) || "file";
 

@@ -432,6 +432,41 @@ it("hands a real pod's message to the email app and files it in Sent once it wen
   await view.unmount();
 });
 
+it("attaches dropped and pasted files, and gives them to the email app step", async () => {
+  mocks.session.mode = "solid";
+  const { view } = await editing();
+  const form = view.host.querySelector("form") as HTMLFormElement;
+  const plan = new File(["Beds"], "plan.txt", { type: "text/plain" });
+  const event = (type: string, name: string, value: object) =>
+    Object.assign(new Event(type, { bubbles: true, cancelable: true }), { [name]: value });
+  const item = { kind: "file", getAsFile: () => plan };
+  const dataTransfer = { types: ["Files"], items: [item] };
+  await act(() => form.dispatchEvent(event("dragover", "dataTransfer", dataTransfer)));
+  expect(view.host.textContent).toContain("Drop files to attach them");
+  await act(() => form.dispatchEvent(event("drop", "dataTransfer", dataTransfer)));
+  await vi.waitFor(() => expect(view.host.textContent).toContain("plan.txt"));
+  await vi.waitFor(() => expect(control(view.host, "Message").readOnly).toBe(false));
+  // Words copied from a document come with a picture of them: only the words are pasted.
+  const picture = new File(["x"], "words.png", { type: "image/png" });
+  const paste = (types: string[]) =>
+    act(() =>
+      form.dispatchEvent(event("paste", "clipboardData", { types: types, files: [picture] })),
+    );
+  await paste(["text/plain", "Files"]);
+  expect(view.host.textContent).not.toContain("words.png");
+  await paste(["Files"]);
+  await vi.waitFor(() => expect(view.host.textContent).toContain("words.png"));
+  await vi.waitFor(() => expect(control(view.host, "Message").readOnly).toBe(false));
+  await click(button(view.host, "Send"));
+  const dialog = () => document.querySelector('[role="dialog"]');
+  await vi.waitFor(() =>
+    expect(
+      [...(dialog()?.querySelectorAll("a[download]") ?? [])].map((a) => a.textContent),
+    ).toEqual(["plan.txt", "words.png", "save the whole message as a file"]),
+  );
+  await view.unmount();
+});
+
 it("waits for the pod's accounts before the first save, and stays in that account", async () => {
   // Saving under the guess made a second, empty-looking mail account.
   const accounts = deferred<string>();
