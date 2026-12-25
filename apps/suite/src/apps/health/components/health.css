@@ -865,8 +865,10 @@
 .hlt-doses {
   margin-top: var(--space-2);
 }
-.hlt-as-needed {
+.hlt-medication .hlt-as-needed {
   margin-top: var(--space-4);
+  border-top: 1px solid var(--border);
+  padding-top: var(--space-3);
   font-size: 1rem;
 }
 .hlt-as-needed + .hlt-doses {
@@ -906,6 +908,7 @@
 .hlt-dose-text {
   min-width: 0;
   overflow-wrap: anywhere;
+  text-wrap: balance;
 }
 .hlt-dose-actions {
   display: flex;
@@ -1195,8 +1198,10 @@
     padding: var(--space-4);
   }
 }
-@media (pointer: coarse) {
-  .hlt-dose-actions button {
+@media (max-width: 600px), (pointer: coarse) {
+  .hlt-dose .hlt-dose-actions button,
+  .hlt-dose-text .hlt-text-button {
+    min-width: 44px;
     min-height: 44px;
   }
 }

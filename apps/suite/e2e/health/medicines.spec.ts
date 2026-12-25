@@ -33,6 +33,25 @@ test("log a medicine as needed and see the same time on its card", async ({ page
   const medicines = page.getByRole("region", { name: "Medicines", exact: true });
   const group = medicines.getByRole("list", { name: "As needed" });
   const log = group.getByRole("button", { name: "Log a dose of Loratadine" });
+  await expect(log).toBeVisible();
+  const heading = medicines.getByRole("heading", { name: "As needed" });
+  const gap = await heading.evaluate(
+    (element) =>
+      element.getBoundingClientRect().top -
+      (element.previousElementSibling?.getBoundingClientRect().bottom ?? 0),
+  );
+  expect(gap).toBeGreaterThanOrEqual(12);
+  if ((page.viewportSize()?.width ?? 0) <= 600) {
+    for (const button of [
+      log,
+      medicines.getByRole("button", { name: "Skip Vitamin D", exact: true }),
+      medicines.getByRole("button", { name: "Taken Vitamin D", exact: true }),
+    ]) {
+      const box = await button.boundingBox();
+      expect(box?.width).toBeGreaterThanOrEqual(44);
+      expect(box?.height).toBeGreaterThanOrEqual(44);
+    }
+  }
   await log.dblclick();
   await expect(group).toContainText("Last taken just now");
   await group.getByRole("button", { name: "Undo last dose of Loratadine" }).press("Enter");
