@@ -40,6 +40,7 @@ function summary(board: Board): string {
 export function BoardList({
   boards,
   ready,
+  keyOf,
   query,
   onSearch,
   onOpen,
@@ -50,6 +51,8 @@ export function BoardList({
 }: {
   boards: Board[];
   ready: boolean;
+  /** What a board was called before it had an address, so its open menu stays when it gets one. */
+  keyOf: (board: Board) => string;
   /** What the header's search box asked for. */
   query: string;
   onSearch: (query: string) => void;
@@ -132,7 +135,7 @@ export function BoardList({
       ) : (
         <div className="wb-grid">
           {shown.map((board) => (
-            <article className="wb-card" aria-label={board.title} key={board.id}>
+            <article className="wb-card" aria-label={board.title} key={keyOf(board)}>
               <button
                 type="button"
                 className="wb-preview"

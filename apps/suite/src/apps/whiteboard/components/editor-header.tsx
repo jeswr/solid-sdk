@@ -118,11 +118,18 @@ export const EditorHeader = memo(function EditorHeader({
   onOnlySelected,
   onShare,
   readOnly,
+  canComment,
   selected,
   onlySelected,
   comments,
   listing,
   onListing,
+  canVote,
+  lastVote,
+  onVote,
+  onResult,
+  hasVersions,
+  onVersions,
 }: {
   title: string;
   status: SaveState;
@@ -146,12 +153,20 @@ export const EditorHeader = memo(function EditorHeader({
   /** Absent while the board has no address, or can't be shared from here. */
   onShare: (() => void) | undefined;
   readOnly: boolean;
+  canComment: boolean;
   selected: boolean;
   onlySelected: boolean;
   /** How many comments are not resolved. */
   comments: number;
   listing: boolean;
   onListing: (listing: boolean) => void;
+  canVote: boolean;
+  /** The last vote that ended, if there has been one. */
+  lastVote: string | undefined;
+  onVote: () => void;
+  onResult: (id: string) => void;
+  hasVersions: boolean;
+  onVersions: () => void;
 }) {
   const phone = usePhone();
   const failed = status === "error" || status === "conflict";
@@ -186,7 +201,7 @@ export const EditorHeader = memo(function EditorHeader({
       </IconButton>
       <BoardTitle title={title} onRename={onRename} />
       <span className="wb-save" data-state={readOnly ? "readonly" : status}>
-        {readOnly ? "View only" : SAVE_TEXT[status]}
+        {readOnly ? (canComment ? "Can comment" : "View only") : SAVE_TEXT[status]}
       </span>
       {/* Every pause saves, so only trouble is read out, and the end of it. */}
       <span role="status" className="wb-hidden">
@@ -252,6 +267,15 @@ export const EditorHeader = memo(function EditorHeader({
           <DropdownMenuItem onSelect={onFind}>
             Find on this board<DropdownMenuShortcut>Ctrl F</DropdownMenuShortcut>
           </DropdownMenuItem>
+          {hasVersions && (
+            <DropdownMenuItem onSelect={onVersions}>Version history…</DropdownMenuItem>
+          )}
+          {canVote && <DropdownMenuItem onSelect={onVote}>Start a vote…</DropdownMenuItem>}
+          {lastVote && (
+            <DropdownMenuItem onSelect={() => onResult(lastVote)}>
+              Result of the last vote
+            </DropdownMenuItem>
+          )}
           {!readOnly && (
             <>
               <DropdownMenuItem onSelect={onImage}>Add an image…</DropdownMenuItem>

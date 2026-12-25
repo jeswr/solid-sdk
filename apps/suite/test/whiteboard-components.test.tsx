@@ -57,6 +57,7 @@ const repo = vi.hoisted(() => ({
   save: vi.fn(),
   rename: vi.fn(),
   remove: vi.fn(),
+  versions: { folderOf: () => null, saved: vi.fn() },
   unreadable: [],
   truncated: false,
   registration: { state: "registered" } as { state: string; reason?: string },
@@ -681,6 +682,7 @@ it("memoises thumbnail SVGs across unrelated list rerenders and regenerates edit
   const props: ComponentProps<typeof BoardList> = {
     boards: [board],
     ready: true,
+    keyOf: ({ id }: Board) => id,
     query: "",
     onSearch() {},
     onNew() {},

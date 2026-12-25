@@ -983,3 +983,185 @@ test("a box of words has the browser's own menu, and a comment being corrected i
   await pin(page, /^Comment by/).click();
   await expect(talk.getByRole("textbox").first()).toHaveValue("Too wde, I think");
 });
+
+test("a vote is held on the sticky notes, counted when it ends, and puts the best first", async ({
+  page,
+}) => {
+  await page.goto("/whiteboard");
+  await createBoard(page, "Which first");
+  const canvas = canvasOf(page);
+  await canvas.focus();
+  await page.keyboard.press("n");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Fence");
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("Pond");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Shift+Digit1");
+  const menu = async (item: string) => {
+    await page.getByRole("button", { name: "Board menu" }).click();
+    await page.getByRole("menuitem", { name: item }).click();
+  };
+  await menu("Start a vote…");
+  const dialog = page.getByRole("dialog", { name: "Start a vote" });
+  await dialog.getByRole("textbox", { name: "Question" }).fill("What do we build?");
+  await dialog.getByRole("combobox", { name: "Votes for each person" }).selectOption("2");
+  await expect(dialog.getByRole("radio", { name: "All sticky notes (2)" })).toBeChecked();
+  expect((await new AxeBuilder({ page }).include("[role=dialog]").analyze()).violations).toEqual(
+    [],
+  );
+  await dialog.getByRole("button", { name: "Start the vote" }).click();
+  const panel = page.getByRole("region", { name: "Vote", exact: true });
+  await expect(panel.getByText("You have 2 of 2 votes left.")).toBeVisible();
+  const pond = page.getByRole("button", { name: /^Vote for sticky note “Pond”/ });
+  // By pointer, then by key.
+  await pond.click();
+  await pond.press("Enter");
+  await expect(panel.getByText("You have used all your votes.")).toBeVisible();
+  await expect(pond).toHaveAccessibleName("Vote for sticky note “Pond”, 2 votes from you");
+  await page.getByRole("button", { name: /^Vote for sticky note “Fence”/ }).click({ force: true });
+  await expect(pond).toHaveAccessibleName(/2 votes from you/);
+  await page.getByRole("button", { name: "Take back a vote for sticky note “Pond”" }).click();
+  await page.getByRole("button", { name: /^Vote for sticky note “Fence”/ }).click();
+  await page.getByRole("button", { name: "Take back a vote for sticky note “Fence”" }).click();
+  // Its button went with the vote, and left the focus beside it.
+  await expect(page.getByRole("button", { name: /^Vote for sticky note “Fence”/ })).toBeFocused();
+  await pond.click();
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  // Undo is for the drawing: nobody's vote is taken away by it.
+  await canvas.focus();
+  await page.keyboard.press("Control+z");
+  await page.keyboard.press("Control+Shift+z");
+  await expect(pond).toHaveAccessibleName(/2 votes from you/);
+  await expect(page.locator(".wb-save")).toHaveText("Saved");
+  await page.reload();
+  await panel.getByRole("button", { name: "End the vote" }).click();
+  const result = page.getByRole("region", { name: "Vote result" });
+  await expect(result.getByText("2 votes from 1 person.")).toBeVisible();
+  await expect(result.getByRole("listitem")).toHaveText([/Pond.*2 votes/]);
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  const [fence, winner] = [/sticky note “Fence” at/, /sticky note “Pond” at/];
+  const before = await shape(page, fence).textContent();
+  await result.getByRole("button", { name: "Arrange by votes" }).click();
+  const place = (words: string | null) => words?.replace(/.* at /, "");
+  await expect.poll(async () => place(await shape(page, winner).textContent())).toBe(place(before));
+  await result.getByRole("button", { name: "Close the result" }).click();
+  await expect(result).toHaveCount(0);
+  await menu("Result of the last vote");
+  await result.getByRole("button", { name: "Delete the vote" }).click();
+  await expect(result).toHaveCount(0);
+  await page
+    .locator("[data-sonner-toast]", { hasText: "Deleted the vote" })
+    .getByRole("button", { name: "Undo", exact: true })
+    .click();
+  await menu("Result of the last vote");
+  await expect(result.getByText("2 votes from 1 person.")).toBeVisible();
+});
+
+test("shapes behind More shapes hold words, take arrows and grow a diagram", async ({ page }) => {
+  await page.goto("/whiteboard");
+  await createBoard(page, "Shapes");
+  const canvas = canvasOf(page);
+  await page.getByRole("button", { name: "More shapes (G)" }).click();
+  const picker = page.getByRole("dialog", { name: "Shapes" });
+  await expect(picker.getByRole("button")).toHaveCount(12);
+  await expect(picker).toHaveCSS("opacity", "1");
+  expect((await new AxeBuilder({ page }).include(".wb-stickers").analyze()).violations).toEqual([]);
+  await picker.getByRole("button", { name: "Triangle" }).click();
+  await expect(page.getByRole("button", { name: "More shapes (G)" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  // Drawn by dragging from one corner to the other.
+  const box = (await canvas.boundingBox()) as { x: number; y: number; width: number };
+  // Clear of the style panel where there is room for one beside it.
+  const x = box.x + (box.width > 500 ? 300 : 60);
+  await page.mouse.move(x, box.y + 150);
+  await page.mouse.down();
+  await page.mouse.move(x + 60, box.y + 200);
+  await page.mouse.move(x + 120, box.y + 250, { steps: 4 });
+  await page.mouse.up();
+  await expect(shape(page, /\d\. triangle at/)).toHaveCount(1);
+  // Pressed twice in the middle, which is not filled: its words.
+  await page.mouse.dblclick(x + 60, box.y + 215);
+  await page.keyboard.type("Start");
+  await page.keyboard.press("Escape");
+  await expect(shape(page, /\d\. triangle “Start”/)).toHaveCount(1);
+  // The next step beside it is the same shape, joined by an arrow.
+  await page.mouse.click(x + 60, box.y + 247);
+  await page.locator('[data-grow="s"] circle').first().click({ force: true });
+  await page.keyboard.type("Next");
+  await page.keyboard.press("Escape");
+  await expect(shape(page, /\d\. triangle “Next”/)).toHaveCount(1);
+  await expect(shape(page, /\d\. arrow/)).toHaveCount(1);
+  // The key takes the last shape chosen, and Enter puts one down.
+  await canvas.focus();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("g");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".wb-status, [role=status]").getByText("Added triangle")).toHaveCount(
+    1,
+  );
+  await expect(shape(page, /\d\. triangle at/)).toHaveCount(1);
+  await expect(page.locator(".wb-save")).toHaveText("Saved");
+  await page.reload();
+  await expect(shape(page, /\d\. triangle “Start”/)).toHaveCount(1);
+});
+
+test("an earlier version of a board can be looked at, named and restored", async ({ page }) => {
+  await page.goto("/whiteboard");
+  await createBoard(page, "Garden path");
+  const canvas = canvasOf(page);
+  const saved = page.locator(".wb-save");
+  const add = async (words: string) => {
+    await canvas.focus();
+    await page.keyboard.press("n");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type(words);
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await expect(saved).toHaveText("Saved");
+  };
+  const open = async () => {
+    await page.getByRole("button", { name: "Board menu" }).click();
+    await page.getByRole("menuitem", { name: "Version history…" }).click();
+    const history = page.getByRole("dialog", { name: "Version history" });
+    await expect(history.getByText("Loading versions…")).toHaveCount(0);
+    return history;
+  };
+  const history = await open();
+  await expect(history.getByText(/^No earlier versions yet/)).toBeVisible();
+  await history.getByRole("button", { name: "Close version history" }).click();
+  await add("Gravel");
+  // The board as it was before this is what is kept.
+  await add("Bricks");
+  await open();
+  const entries = history.getByRole("list", { name: "Board versions" }).getByRole("listitem");
+  await expect(entries).toHaveCount(2);
+  await expect(history.getByRole("img", { name: "The board now" })).toBeVisible();
+  await expect(history).toHaveCSS("opacity", "1");
+  expect((await new AxeBuilder({ page }).include(".wb-versions").analyze()).violations).toEqual([]);
+  // One with a name.
+  await history.getByRole("textbox", { name: "Name for this version" }).fill("Both ideas");
+  await history.getByRole("button", { name: "Keep", exact: true }).click();
+  await expect(entries).toHaveCount(3);
+  await expect(entries.nth(1)).toHaveText(/^Both ideas .*You$/);
+  await entries.nth(2).getByRole("button").click();
+  await expect(history.getByRole("img", { name: /^The board on / })).toBeVisible();
+  await history.getByRole("button", { name: "Restore this version" }).click();
+  await expect(history).toHaveCount(0);
+  await expect(shape(page, /sticky note “Gravel”/)).toHaveCount(1);
+  await expect(shape(page, /sticky note “Bricks”/)).toHaveCount(0);
+  await page
+    .locator("[data-sonner-toast]", { hasText: "Restored the earlier version" })
+    .getByRole("button", { name: "Undo", exact: true })
+    .click();
+  await expect(shape(page, /sticky note “Bricks”/)).toHaveCount(1);
+  // What was there before restoring is kept too.
+  await expect(saved).toHaveText("Saved");
+  await page.reload();
+  await expect(shape(page, /sticky note “Bricks”/)).toHaveCount(1);
+  await open();
+  await expect(entries).toHaveCount(4);
+});

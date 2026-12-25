@@ -43,6 +43,11 @@ columns. `insertPoint` adds a corner to a path, and `shapeArrow` makes an arrow 
 elbowed. An elbow arrow drawn here carries Excalidraw's own fields plus `customData.route`; one that
 Excalidraw drew keeps the route it came with.
 
+`polygon(kind, …)` makes the shapes Excalidraw has no element for (`POLYGONS`: triangle, star, speech bubble,
+cloud and others). Each is a closed `line`, so Excalidraw draws it the same, with `customData.shape` naming its
+kind. `polygonOf` reads that back; such a shape holds a label and takes arrows like a rectangle does. A line
+fill follows every edge of a closed line, and a filled one is hit anywhere inside.
+
 Sections are Excalidraw's `frame` elements. `settleFrames` works out which section each shape is in,
 `withMembers` adds a section's shapes to a selection, and moving or duplicating a section takes them with
 it. Deleting a section leaves its shapes. A frame or `embeddable` whose fields are not valid stays opaque

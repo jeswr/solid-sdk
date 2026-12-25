@@ -278,6 +278,7 @@
   [data-tool="rectangle"],
   [data-tool="ellipse"],
   [data-tool="diamond"],
+  [data-polygon],
   [data-tool="line"],
   [data-tool="arrow"],
   [data-tool="freedraw"],
@@ -837,6 +838,241 @@
   font-size: 12px;
 }
 
+/* Earlier versions: the list beside the picture where there is room, above it on a phone */
+.wb-versions[data-slot] {
+  width: min(980px, calc(100vw - 32px));
+  max-width: 980px;
+  max-height: calc(100dvh - 48px);
+  overflow-y: auto;
+}
+.wb-versions-panel {
+  display: grid;
+  grid-template-columns: 250px minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  gap: 10px 20px;
+  align-items: start;
+}
+.wb-versions-panel > h2 {
+  align-self: center;
+}
+.wb-versions-panel > button {
+  justify-self: end;
+}
+.wb-versions-panel > p {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--foreground-muted);
+}
+.wb-versions-panel > p[role="alert"] {
+  color: var(--destructive);
+}
+.wb-versions-panel > ul {
+  grid-column: 1;
+  display: grid;
+  gap: 4px;
+  max-height: 58vh;
+  margin: 0;
+  padding: 2px;
+  overflow-y: auto;
+  list-style: none;
+}
+.wb-versions-panel li button {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: 44px;
+  justify-content: center;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.wb-versions-panel li button:hover {
+  background: var(--surface-2);
+}
+.wb-versions-panel li button[aria-current="true"] {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+.wb-versions-panel li button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.wb-versions-panel .document-version-label {
+  font-weight: 600;
+}
+.wb-version-preview {
+  grid-column: 2;
+  display: grid;
+  gap: 12px;
+}
+.wb-version-picture {
+  width: 100%;
+  height: 52vh;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--wb-handle);
+  object-fit: contain;
+}
+.wb-version-name {
+  display: flex;
+  gap: 8px;
+}
+.wb-versions-panel > button:last-child {
+  grid-column: 2;
+}
+
+/* A vote: a mark on the corner of each thing to choose, and what is being asked */
+.wb-votes {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 34px;
+  height: 34px;
+  border: 2px solid var(--wb-accent);
+  border-radius: 17px;
+  background: var(--wb-handle);
+  box-shadow: var(--shadow-2);
+  color: var(--wb-ink);
+  font-size: 15px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  transform: translate(-70%, -70%);
+}
+.wb-votes button {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-width: 30px;
+  height: 30px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 15px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  pointer-events: auto;
+  cursor: pointer;
+}
+/* A finger's worth to press, without reaching over the button beside it. */
+.wb-votes button::after {
+  position: absolute;
+  inset: -7px 0;
+  content: "";
+}
+.wb-votes button:only-child::after {
+  inset: -7px;
+}
+.wb-votes button[aria-disabled="true"] {
+  cursor: default;
+}
+.wb-votes button:focus-visible {
+  outline: 2px solid var(--wb-accent);
+  outline-offset: 2px;
+}
+.wb-votes:is([data-mine], [data-best]) {
+  background: var(--wb-accent);
+  color: var(--wb-handle);
+}
+.wb-vote {
+  position: absolute;
+  z-index: 3;
+  top: 68px;
+  left: 50%;
+  display: flex;
+  flex-direction: column;
+  width: min(380px, calc(100% - 24px));
+  max-height: min(420px, calc(100% - 140px));
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow-2);
+  font-size: 14px;
+  transform: translateX(-50%);
+}
+.wb-vote header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 8px 0 14px;
+}
+.wb-vote h2 {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 15px;
+  font-weight: 600;
+}
+.wb-vote p {
+  margin: 0;
+  padding: 4px 14px 10px;
+  color: var(--foreground-muted);
+}
+.wb-vote ol {
+  margin: 0;
+  padding: 0 6px 6px;
+  overflow-y: auto;
+  list-style: none;
+}
+.wb-vote li button {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  text-align: left;
+}
+.wb-vote li button:hover {
+  background: var(--surface-2);
+}
+.wb-vote li button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.wb-vote li span {
+  overflow-wrap: anywhere;
+}
+.wb-vote li strong {
+  flex: none;
+  font-weight: 600;
+}
+.wb-vote footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 14px 12px;
+  border-top: 1px solid var(--border);
+}
+.wb-vote-each {
+  width: 90px;
+  min-height: 40px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--foreground);
+}
+.wb-vote-on {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.wb-vote-on label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+}
+
 /* The board map, stickers and the menu */
 .wb-map {
   right: 12px;
@@ -865,6 +1101,8 @@
   padding: 6px;
 }
 .wb-stickers .wb-sticker {
+  display: grid;
+  place-items: center;
   width: 44px;
   height: 44px;
   padding: 0;
@@ -872,6 +1110,12 @@
   border-radius: 8px;
   background: none;
   font-size: 24px;
+}
+.wb-outline {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linejoin: round;
 }
 .wb-stickers .wb-sticker:hover {
   background: var(--surface-2);
@@ -931,6 +1175,52 @@
 }
 .wb-print {
   display: none;
+}
+/* Other people's boards, under one's own */
+.wb-opened {
+  margin-top: var(--space-6);
+}
+.wb-opened h2 {
+  margin: 0 0 2px;
+  font-size: 16px;
+  font-weight: 600;
+}
+.wb-opened > p {
+  margin: 0;
+}
+.wb-opened ul {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.wb-opened li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+.wb-opened li > svg {
+  flex: none;
+  color: var(--foreground-muted);
+}
+.wb-opened li > div {
+  flex: 1;
+  min-width: 0;
+}
+.wb-opened a {
+  display: block;
+  padding-block: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+.wb-opened a:hover {
+  text-decoration: underline;
+}
+.wb-opened a:focus-visible {
+  outline: 2px solid var(--ring);
 }
 @media print {
   body:has(> .wb-print) > *:not(.wb-print) {
@@ -1120,8 +1410,20 @@
     text-overflow: ellipsis;
   }
   /* Tools sit within reach of a thumb, in one row that scrolls sideways. */
-  .wb-find {
+  .wb-find,
+  .wb-vote {
     top: 64px;
+  }
+  .wb-versions-panel {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .wb-versions-panel > ul {
+    max-height: 28vh;
+  }
+  .wb-version-picture {
+    height: 34vh;
   }
   /* A conversation takes the foot of the screen, over the tools and clear of its pin. */
   .wb-context {

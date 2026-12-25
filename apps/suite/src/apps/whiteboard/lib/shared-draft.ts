@@ -9,6 +9,7 @@ export class SharedDraft {
   private board: Board | null = null;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private stored = true;
+  private over = false;
   constructor(
     private readonly drafts: BoardDrafts | null,
     private readonly id: string,
@@ -26,6 +27,8 @@ export class SharedDraft {
     return this.board !== null && (this.timer !== undefined || !this.stored);
   }
   keep(board: Board, pending: boolean) {
+    // The closing editor still tries its last edit, which is kept elsewhere by now.
+    if (this.over) return;
     this.board = pending ? board : null;
     if (!pending) {
       clearTimeout(this.timer);
@@ -36,6 +39,7 @@ export class SharedDraft {
   }
   /** Gives up the copy, once it is kept some other way. */
   drop() {
+    this.over = true;
     this.board = null;
     this.drafts?.remove(this.id);
   }

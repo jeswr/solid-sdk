@@ -9,6 +9,7 @@ import {
   isRenderable,
   looksSame,
   pictureView,
+  polygonOf,
   type Scene,
   type SceneElement,
   writtenIn,
@@ -16,6 +17,7 @@ import {
 import { memo, useDeferredValue, useRef } from "react";
 import { type DrawnArea, isInArea, isTooSmallToRead } from "../lib/cull";
 import { kindOf } from "../state/style";
+import { nameOfPolygon } from "./tools";
 
 /** Words too small to read, as one bar for each row. */
 function TextBars({ element }: { element: SceneElement }) {
@@ -137,7 +139,8 @@ const NAMES: Record<string, string> = {
 function nameWith(e: SceneElement, label: SceneElement | undefined): string {
   if (e.type === "text") return writtenIn(e);
   const words = e.type === "frame" ? frameName(e) : label && writtenIn(label);
-  return `${NAMES[kindOf(e)] ?? e.type}${words === undefined ? "" : ` “${words}”`}`;
+  const polygon = polygonOf(e);
+  return `${polygon ? nameOfPolygon(polygon) : (NAMES[kindOf(e)] ?? e.type)}${words === undefined ? "" : ` “${words}”`}`;
 }
 export const nameOfShape = (scene: Scene, e: SceneElement) =>
   nameWith(

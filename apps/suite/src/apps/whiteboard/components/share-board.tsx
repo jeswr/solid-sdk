@@ -34,8 +34,9 @@ export function ShareBoard({
       suiteHref={new URL(boardHref(descriptor), window.location.href).href}
       notice={
         <p>
-          Viewers can look at the board and its pictures. Editors can also draw on it: when two
-          people draw at the same time, both drawings are kept and appear within a few seconds.
+          Viewers can look at the board and its pictures. Commenters can also leave comments on it,
+          and editors can draw on it: when two people draw at the same time, both drawings are kept
+          and appear within a few seconds.
         </p>
       }
     />

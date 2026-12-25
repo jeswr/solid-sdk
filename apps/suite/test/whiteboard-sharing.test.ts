@@ -2,7 +2,7 @@
 // AUTHORED-BY Claude Opus 5.6
 // Whiteboard sharing (sst-af5c): a board is shared with its canvas through the shell's
 // DependentSharingAdapter, and only a canvas in the board's own folder is ever shared with it.
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { BoardSharingAdapter, canShare } from "../src/apps/whiteboard/lib/sharing";
 import { DependentSharingAdapter } from "../src/shell/share/dependent-adapter";
 import {
@@ -117,10 +117,17 @@ it.each([
 });
 
 it("uses the verified WAC adapter by default and says Canvas in its messages", async () => {
-  const adapter = new BoardSharingAdapter({ descriptor: BOARD, blob: CANVAS }, session);
-  expect(
-    (adapter as unknown as { access: SharingAdapter }).access instanceof VerifiedWacSharingAdapter,
-  ).toBe(true);
+  const load = vi.spyOn(VerifiedWacSharingAdapter.prototype, "load");
+  load.mockResolvedValue(new FakeAccess().state(BOARD));
+  const fetch = async (url: RequestInfo | URL) =>
+    new Response(null, { headers: { link: `<${url}.acl>; rel="acl"` } });
+  const adapter = new BoardSharingAdapter(
+    { descriptor: BOARD, blob: CANVAS },
+    { ...session, fetch },
+  );
+  await adapter.load(BOARD, signal());
+  expect(load.mock.calls.map(([url]) => url)).toEqual([BOARD, CANVAS]);
+  load.mockRestore();
   const access = new FakeAccess();
   access.load = async (url) => {
     if (url === CANVAS) throw new ShareError("network");

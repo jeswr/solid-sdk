@@ -37,12 +37,11 @@ import { warnRegistrationFailed } from "@/lib/registration-notice";
 import { registerOpenCopy } from "@/lib/session/open-copies";
 import { type PodSession, PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
-import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
+import { leaveBy, mayLeave, warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { useOptionalAccounts } from "@/shell/session/accounts-context";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { seedSamples } from "../demo/sample";
 import {
-  boardHref,
   boardInAddress,
   boardUrlIn,
   searchBoardsInAddress,
@@ -50,6 +49,7 @@ import {
   showInAddress,
 } from "../lib/address";
 import { recentBoards } from "../lib/boards";
+import { withoutComments } from "../lib/comments";
 import { Deletions } from "../lib/deletions";
 import {
   activateDraftOwner,
@@ -61,6 +61,8 @@ import {
 } from "../lib/drafts";
 import { lookOften } from "../lib/look";
 import { mergeScenes } from "../lib/merge";
+import { OpenedBoards } from "../lib/opened-boards";
+import { BoardRemarks, remarksOf } from "../lib/remarks";
 import {
   type Board,
   type BoardAccess,
@@ -75,9 +77,13 @@ import { canShare } from "../lib/sharing";
 import { UNDO_MS } from "../lib/undo-time";
 import type { Arrival, BoardAutosave } from "../state/autosave";
 import { mergeBoardFields } from "../state/board-fields";
+import { isSameScene } from "../state/history";
+import { BoardLink } from "./board-link";
 import { BoardList } from "./board-list";
 import { BoardEditor } from "./editor";
 import { NewBoardDialog } from "./new-board-dialog";
+import { OpenedBoardList } from "./opened-boards";
+import type { BoardHistory } from "./version-history";
 
 // Fetched when first wanted: most visits open one's own boards and share none.
 const ShareBoard = lazy(() =>
@@ -325,7 +331,7 @@ function Boards({ session }: { session: PodSession }) {
     return {
       version: repository ? (board) => repository.version(board) : undefined,
       read: async (url) => noteInPod(await pod.read(url)),
-      save: async (board, scene, keepalive) => {
+      save: async (board, scene, keepalive, before) => {
         // Without its pictures the board must not be sent, so each try reads them again.
         if (dirty.current.get(board.id)?.awaiting?.length)
           recover(
@@ -342,10 +348,18 @@ function Boards({ session }: { session: PodSession }) {
           );
         const pictures = recovered.current.get(board.id);
         const whole = pictures ? fillPictures(scene, pictures) : scene;
-        return noteInPod(await pod.save(board, whole, keepalive));
+        const saved = noteInPod(await pod.save(board, whole, keepalive));
+        // Nobody waits for this, and a pod that refuses it has still saved the board.
+        if (before && !isSameScene(withoutComments(before), withoutComments(whole)))
+          void repository?.versions.saved(saved, before, session.webId);
+        return saved;
+      },
+      replaced: (board, before, now) => {
+        if (!isSameScene(withoutComments(before), withoutComments(now)))
+          void repository?.versions.saved(board, before, session.webId);
       },
     };
-  }, [repository, noteInPod, recover]);
+  }, [repository, noteInPod, recover, session.webId]);
   /** Gives a new board its address, carrying over what was drawn since it was sent. */
   const settle = useCallback(
     (id: string, saved: Board, sent: Scene) => {
@@ -803,6 +817,28 @@ function Boards({ session }: { session: PodSession }) {
   };
   const board = boards.find((b) => b.id === selected);
   const open = board !== undefined;
+  const latestBoard = useRef(board);
+  latestBoard.current = board;
+  const keepsVersions = !!board?.descriptor && !!repository?.versions.folderOf(board);
+  const versions = useMemo((): BoardHistory | undefined => {
+    if (!repository || !keepsVersions) return undefined;
+    const now = () => latestBoard.current as Board;
+    return {
+      list: () => repository.versions.list(now()),
+      load: (version) => repository.versions.load(version),
+      keep: (scene, name) =>
+        repository.versions.keep(now(), scene, {
+          creator: session.webId,
+          ...(name ? { name } : {}),
+        }),
+    };
+  }, [repository, keepsVersions, session.webId]);
+  /** The board's address, when people it is shared with can leave comments beside it. */
+  const talkedAbout = repository && board && canShare(board) ? board.descriptor : null;
+  const remarks = useMemo(
+    () => (talkedAbout ? new BoardRemarks(remarksOf(talkedAbout), session.fetch) : undefined),
+    [talkedAbout, session.fetch],
+  );
   /** A link to a board in someone else's pod. */
   const shared = useMemo(
     () => (selected ? sharedBoardFiles(selected, session.storageUrl) : null),
@@ -839,20 +875,26 @@ function Boards({ session }: { session: PodSession }) {
     conflicted !== null &&
     missingPictures((dirty.current.get(conflicted.id) ?? conflicted).scene).length > 0;
   const recent = recentBoards(boards);
+  /** Someone else's board may hold a comment that its owner's pod has not taken. */
+  const leaveTo = (go: () => void) => {
+    if (shared && !open) leaveBy(go, () => mayLeave() && go());
+    else go();
+  };
+  const leave = (id: string | null) => leaveTo(() => show(id));
   const sidebar = (
     <div className="wb-sidebar">
-      <Button onClick={() => setNaming(true)}>
+      <Button onClick={() => leaveTo(() => setNaming(true))}>
         <Plus size={18} aria-hidden="true" />
         New board
       </Button>
       <nav aria-label="Boards">
-        <BoardLink id={null} current={!open && !query} onOpen={show}>
+        <BoardLink id={null} current={!open && !query} onOpen={leave}>
           <LayoutGrid size={16} aria-hidden="true" />
           <span>All boards</span>
         </BoardLink>
         {recent.length > 0 && <h2>Recent</h2>}
         {recent.slice(0, 30).map((item) => (
-          <BoardLink key={item.id} id={item.id} current={item.id === selected} onOpen={show}>
+          <BoardLink key={item.id} id={item.id} current={item.id === selected} onOpen={leave}>
             <Presentation size={16} aria-hidden="true" />
             <span>{item.title}</span>
           </BoardLink>
@@ -883,6 +925,14 @@ function Boards({ session }: { session: PodSession }) {
     },
     [session],
   );
+  const [opened] = useState(() => new OpenedBoards(session.webId, session.storageUrl));
+  const [others, setOthers] = useState(() => opened.list());
+  const rememberShared = useCallback(
+    (url: string, title: string) => setOthers(opened.remember(url, title)),
+    [opened],
+  );
+  const words = query.trim().toLowerCase();
+  const othersShown = others.filter(({ title }) => title.toLowerCase().includes(words));
   let content: ReactNode;
   if (shared && !open)
     content = (
@@ -892,7 +942,8 @@ function Boards({ session }: { session: PodSession }) {
           files={shared}
           session={session}
           headerSlot={headerSlot}
-          onBack={() => show(null)}
+          onBack={() => leave(null)}
+          onOpened={rememberShared}
           onCopy={(title, scene) => create(title, scene)}
         />
       </Suspense>
@@ -924,6 +975,8 @@ function Boards({ session }: { session: PodSession }) {
         onCopy={(scene) => copy(board, `${board.title} — recovered copy`, scene)}
         onDeleted={() => void showConflict(board, "deleted")}
         hasDraft={dirty.current.has(board.id)}
+        versions={versions}
+        remarks={remarks}
       />
     );
   else if (missing || (selected !== null && boot === "loading"))
@@ -947,6 +1000,7 @@ function Boards({ session }: { session: PodSession }) {
             <BoardList
               boards={boards}
               ready={!!repository}
+              keyOf={({ id }) => firstIds.current.get(id) ?? id}
               query={query}
               onSearch={search}
               onOpen={(b) => show(b.id)}
@@ -964,6 +1018,14 @@ function Boards({ session }: { session: PodSession }) {
               </p>
             )}
           </>
+        )}
+        {othersShown.length > 0 && (
+          <OpenedBoardList
+            boards={othersShown}
+            store={opened}
+            onOpen={show}
+            onForget={(url) => setOthers(opened.forget(url))}
+          />
         )}
       </div>
     );
@@ -1046,33 +1108,6 @@ function Boards({ session }: { session: PodSession }) {
         </Dialog>
       </div>
     </AppFrame>
-  );
-}
-/** A real link, so it opens in a new tab and closes the drawer on a phone. */
-function BoardLink({
-  id,
-  current,
-  onOpen,
-  children,
-}: {
-  id: string | null;
-  current: boolean;
-  onOpen: (id: string | null) => void;
-  children: ReactNode;
-}) {
-  return (
-    <a
-      href={id === null ? "/whiteboard" : boardHref(id)}
-      aria-current={current ? "page" : undefined}
-      onClick={(event) => {
-        if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
-          return;
-        event.preventDefault();
-        if (!current) onOpen(id);
-      }}
-    >
-      {children}
-    </a>
   );
 }
 export function WhiteboardApp() {

@@ -2,7 +2,9 @@
 import {
   fitLabels,
   followArrows,
+  isPolygonKind,
   isRenderable,
+  polygonOf,
   type Scene,
   type SceneElement,
   shapeArrow,
@@ -48,13 +50,14 @@ export const DEFAULT_DRAW_STYLE: DrawStyle = {
   path: "straight",
 };
 export type StyleKey = keyof DrawStyle;
-const BOXES = ["rectangle", "ellipse", "diamond"];
+const isBox = (type: string) =>
+  ["rectangle", "ellipse", "diamond"].includes(type) || isPolygonKind(type);
 /** Notes are ordinary filled rectangles, marked in the field Excalidraw keeps for other apps. */
 export const NOTE_DATA = { whiteboard: "note" };
 export const kindOf = (e: SceneElement): string => {
   const mark = (e.customData as { whiteboard?: unknown } | null | undefined)?.whiteboard;
   if (e.type === "rectangle" && mark === "note") return "note";
-  return e.type === "freedraw" && mark === "highlighter" ? "highlighter" : e.type;
+  return e.type === "freedraw" && mark === "highlighter" ? "highlighter" : (polygonOf(e) ?? e.type);
 };
 /** A highlighter stroke is an ordinary pen stroke: wide, even and see-through. */
 export const HIGHLIGHTER_DATA = { whiteboard: "highlighter" };
@@ -74,7 +77,7 @@ export function stylesFor(type: string): StyleKey[] {
   if (type === "note") return ["strokeColor", "backgroundColor", "fontSize", "opacity"];
   return [
     "strokeColor",
-    ...(BOXES.includes(type) ? (["backgroundColor", "fillStyle"] as const) : []),
+    ...(isBox(type) ? (["backgroundColor", "fillStyle"] as const) : []),
     "strokeWidth",
     "strokeStyle",
     "roughness",

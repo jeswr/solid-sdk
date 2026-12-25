@@ -175,6 +175,7 @@ export function BoardComments({
   size,
   me,
   owner,
+  mayChange,
   pins,
   open,
   listing,
@@ -194,6 +195,8 @@ export function BoardComments({
   me: string | undefined;
   /** The board is this person's own, so they may delete anyone's comment on it. */
   owner: boolean;
+  /** Whether what has been said can be changed, and not only added to. */
+  mayChange: boolean;
   /** Whether the pins show. The open conversation's always does. */
   pins: boolean;
   open: OpenComment | null;
@@ -326,7 +329,7 @@ export function BoardComments({
           <header>
             <h2>{place ? "New comment" : thread?.resolved ? "Resolved" : "Comment"}</h2>
             <span className="wb-space" />
-            {thread && me && (
+            {thread && me && mayChange && (
               <IconButton
                 label={thread.resolved ? "Open again" : "Resolve"}
                 variant="ghost"
@@ -355,8 +358,8 @@ export function BoardComments({
                   key={m.id}
                   message={m}
                   name={nameOf(m.by)}
-                  mine={me === m.by}
-                  removable={me !== undefined && (owner || me === m.by)}
+                  mine={mayChange && me === m.by}
+                  removable={mayChange && me !== undefined && (owner || me === m.by)}
                   draft={drafts[editKey(m.id)]}
                   onDraft={(text) => draftOf(editKey(m.id), text)}
                   onEdit={(text) => onChange((now) => editMessage(now, thread.id, m.id, text))}

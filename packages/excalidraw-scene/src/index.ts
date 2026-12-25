@@ -7,6 +7,7 @@ export * from "./images.js";
 export * from "./operations.js";
 export * from "./palette.js";
 export * from "./parse.js";
+export { isPolygonKind, POLYGONS, type PolygonKind, polygon, polygonOf } from "./shapes.js";
 export * from "./stroke.js";
 export * from "./svg.js";
 export * from "./types.js";
