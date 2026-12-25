@@ -498,6 +498,59 @@ it("does not claim a pending answer, or overwrite what the guest typed while wai
   expect(text(view)).toContain("You replied: Maybe");
   expect(noteOf(view.host).value).toBe("I missed the train");
 });
+it.each([
+  "closed",
+  "edited",
+  "cleared",
+  "signed out",
+])("handles the host's late reply after the form was %s, without restoring or losing edits", async (state) => {
+  const pending = deferred<Response>();
+  const fetch = vi.fn(() => pending.promise);
+  const onReply = vi.fn();
+  let active = true;
+  const session = {
+    mode: "solid" as const,
+    webId: event.organizer,
+    displayName: "Jo",
+    storageUrl: "https://host.example/",
+    fetch,
+    publicFetch: web,
+    subscribe: () => () => {},
+    active: () => active,
+  };
+  const day = "2027-01-21";
+  const form = () => h(RsvpPanel, { event, day, fetch, onReply, own: true, session });
+  const view = await mount(form());
+  await click(radio(view.host, "one"));
+  await typeNote(view.host, "Setting up");
+  await submit(view.host);
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
+  await view.unmount();
+  if (state === "edited") {
+    const second = await mount(form());
+    await typeNote(second.host, "Bringing a piano");
+  }
+  if (state === "cleared") sessionStorage.clear();
+  if (state === "signed out") active = false;
+  await act(async () =>
+    pending.resolve(
+      new Response(null, { status: 201, headers: { location: `${event.url}/../rsvps/own.ttl` } }),
+    ),
+  );
+  if (!active) {
+    expect(onReply).not.toHaveBeenCalled();
+    expect(readAnswers(session.webId, event.url).dates.size).toBe(0);
+    return;
+  }
+  await vi.waitFor(() => expect(onReply).toHaveBeenCalledTimes(1));
+  expect(onReply.mock.lastCall?.[0]).toMatchObject({ onDate: dayDate(day), comment: "Setting up" });
+  const answer = readAnswers(session.webId, event.url).dates.get(day);
+  if (state === "closed") expect(answer?.comment).toBe("Setting up");
+  else expect(answer).toBeUndefined();
+  if (state === "edited")
+    expect(sessionStorage.getItem(sessionStorage.key(0) as string)).toContain("Bringing a piano");
+  else expect(sessionStorage.length).toBe(0);
+});
 it("keeps a failed first reply available to retry after a date switch", async () => {
   const pending = deferred<Response>();
   const fetch = vi.fn(() => pending.promise);

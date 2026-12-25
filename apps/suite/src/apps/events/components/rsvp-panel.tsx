@@ -151,6 +151,22 @@ export function RsvpPanel({
     next.delete(day);
     remember(next);
   };
+  // A host can dismiss this dialog before the POST finishes. The list still needs the
+  // answer. Only finish the draft if it hasn't been changed, discarded or cleared since.
+  const finishAfterClose = (reply: RsvpData, result: Reply) => {
+    const kept = readReplyDrafts(draftKey);
+    if (
+      draft &&
+      kept &&
+      kept.guestKey === reply.guestKey &&
+      JSON.stringify(kept.drafts.get(day)) === JSON.stringify(draft)
+    ) {
+      keepAnswer(session?.webId, reply, event);
+      kept.drafts.delete(day);
+      keepReplyDrafts(draftKey, kept.guestKey, kept.drafts);
+    }
+    onReply(result);
+  };
   const closed = event.eventStatus !== EVENT_STATUS.scheduled || event.publication !== "published";
   const { endDate, startDate, rsvpDeadline } = date ? onDate(event, date) : event;
   const elsewhere = event.repeats && !date;
@@ -219,7 +235,11 @@ export function RsvpPanel({
             };
             void send().then(
               (result) => {
-                if (generation !== revision.current) return;
+                if (session?.active?.() === false) return;
+                if (generation !== revision.current) {
+                  if (own && result) finishAfterClose(reply, result);
+                  return;
+                }
                 setSending(false);
                 if (!result) {
                   toast.warning(
@@ -240,7 +260,7 @@ export function RsvpPanel({
                 toast.success(own ? "You're on the list" : "Your reply has been sent", notice);
               },
               () => {
-                if (generation !== revision.current) return;
+                if (generation !== revision.current || session?.active?.() === false) return;
                 setSending(false);
                 toast.error(
                   "Couldn't send your reply. Check your connection and try again.",
