@@ -85,6 +85,7 @@ import { loadSharing } from "../lib/sharing/adapter";
 import { isPrivate } from "../lib/view/sharing-summary";
 import { accessSummary } from "./access";
 import { copyDriveItems } from "./clipboard";
+import { isUnplaced, noteTitle, placedRows } from "./documents";
 import { useDrive } from "./drive-context";
 import { hold, leavingOf } from "./leaving";
 import { claimNativeSave, releaseNativeSave } from "./native-save";
@@ -832,8 +833,29 @@ export function useDriveActions() {
     [client],
   );
 
+  /**
+   * Do something to rows as what they are. For a moment after a folder opens, a document in it is
+   * only known as the file that points to it: renaming that file would lose the document's place.
+   */
+  const whenKnown = useCallback(
+    <R,>(rows: readonly DriveItem[], act: (rows: readonly DriveItem[]) => R) => {
+      const first = rows.find((row) => isUnplaced(row, session.storageUrl));
+      if (!first) return act(rows);
+      const transfer = showTransfer(`Looking up ${first.name}`, QUIET_MS, { stoppable: false });
+      return placedRows(client, rows)
+        .finally(transfer.end)
+        .then(act, () => void toast.error(`Couldn't read ${first.name}. Try again in a moment.`));
+    },
+    [client, session.storageUrl],
+  );
+  const whenItemKnown = useCallback(
+    <R,>(row: DriveItem, act: (item: DriveItem) => R) =>
+      whenKnown([row], (rows) => act(rows[0] as DriveItem)),
+    [whenKnown],
+  );
+
   /** Open Share for an item whose access Drive may change (04-drive §6: only while online). */
-  const share = useCallback(
+  const shareKnown = useCallback(
     (item: DriveItem) => {
       if (!rules.canShare(item)) toast(rules.whyNotShare(item));
       else if (navigator.onLine === false) toast(OFFLINE_REASON);
@@ -841,8 +863,12 @@ export function useDriveActions() {
     },
     [rules, openDialog],
   );
+  const share = useCallback(
+    (item: DriveItem) => void whenItemKnown(item, shareKnown),
+    [whenItemKnown, shareKnown],
+  );
 
-  const copyLink = useCallback(
+  const copyLinkKnown = useCallback(
     async (row: DriveItem) => {
       const item = subjectOf(row);
       // Only Drive's page can tell what another person's file is.
@@ -882,8 +908,12 @@ export function useDriveActions() {
     },
     [session, openDialog, rules],
   );
+  const copyLink = useCallback(
+    async (item: DriveItem) => whenItemKnown(item, copyLinkKnown),
+    [whenItemKnown, copyLinkKnown],
+  );
 
-  const toggleStar = useCallback(
+  const toggleStarKnown = useCallback(
     (rows: readonly DriveItem[]) => {
       const items = rows.map(subjectOf);
       const allStarred = items.every((item) => starred.has(item.url));
@@ -903,6 +933,10 @@ export function useDriveActions() {
         );
     },
     [starred, updatePrefs],
+  );
+  const toggleStar = useCallback(
+    (rows: readonly DriveItem[]) => void whenKnown(rows, toggleStarKnown),
+    [whenKnown, toggleStarKnown],
   );
 
   const colours = prefs.colours;
@@ -1096,6 +1130,7 @@ export function useDriveActions() {
       try {
         const { renameDocument } = await import("./document-work");
         await renameDocument(session, app, url, title);
+        noteTitle(client, url, title);
         if (!undoing)
           offerUndo(
             `Renamed to ${title}`,
@@ -1112,10 +1147,10 @@ export function useDriveActions() {
         if (item.url !== url) invalidate(item.url);
       }
     },
-    [session, invalidate, offerUndo],
+    [client, session, invalidate, offerUndo],
   );
 
-  const rename = useCallback(
+  const renameKnown = useCallback(
     async (item: DriveItem, name: string, onTaken: (message: string) => void = toast.error) => {
       const app = managedBy(item, session.storageUrl);
       if (app) return (await retitle(item, app, name.trim())) ? item.url : undefined;
@@ -1175,6 +1210,11 @@ export function useDriveActions() {
       undoMoves,
       offerUndo,
     ],
+  );
+  const rename = useCallback(
+    async (row: DriveItem, name: string, onTaken?: (message: string) => void) =>
+      whenItemKnown(row, (item) => renameKnown(item, name, onTaken)),
+    [whenItemKnown, renameKnown],
   );
 
   /** Put documents into a folder. They stay in their apps; the folder shows them too. */
@@ -1337,7 +1377,7 @@ export function useDriveActions() {
     [session, driveRoot, invalidate, place, router],
   );
 
-  const makeCopy = useCallback(
+  const makeCopyKnown = useCallback(
     async (item: DriveItem, folder?: string, { quiet = false } = {}) => {
       const app = managedBy(item, session.storageUrl);
       if (folder && !rules.canAddTo(folder))
@@ -1373,6 +1413,11 @@ export function useDriveActions() {
       }
     },
     [client, session.storageUrl, invalidate, rules, noteSharedCopies, copyManaged, place],
+  );
+  const makeCopy = useCallback(
+    async (row: DriveItem, folder?: string, options?: { quiet?: boolean }) =>
+      whenItemKnown(row, (item) => makeCopyKnown(item, folder, options)),
+    [whenItemKnown, makeCopyKnown],
   );
 
   /**
@@ -1677,7 +1722,7 @@ export function useDriveActions() {
     ],
   );
 
-  const trash = useCallback(
+  const trashKnown = useCallback(
     async (rows: readonly DriveItem[]) => {
       if (!driveRoot || rows.length === 0) return;
       if (!rules.canDelete(rows)) return void toast.error(rules.whyNotDelete(rows));
@@ -1706,6 +1751,10 @@ export function useDriveActions() {
       for (const { url } of shortcuts) invalidate(url);
     },
     [client, driveRoot, session.storageUrl, rules, trashListed, invalidate],
+  );
+  const trash = useCallback(
+    async (rows: readonly DriveItem[]) => whenKnown(rows, trashKnown),
+    [whenKnown, trashKnown],
   );
 
   /** Take a document out of a folder. It stays in its app, and in any other folder. */
