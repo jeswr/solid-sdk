@@ -14,6 +14,7 @@ import {
   mentions,
   putBack,
   takeReading,
+  WorkoutEnergy,
   type WorkoutSummary,
   withoutReadings,
   workouts,
@@ -38,6 +39,7 @@ export function appleWorkoutPlace(
 const pathOf = (place: string) => `${FOLDER}${place.split("#")[0]}`;
 const byAddress = (document: HealthDocument) =>
   new Map(workouts(document).map((workout) => [workout.iri, workout]));
+// Calories are left out: only a file gives them, and it may have done so later than the rest.
 const same = (a: WorkoutSummary, b: WorkoutSummary) =>
   a.start?.getTime() === b.start?.getTime() &&
   a.end?.getTime() === b.end?.getTime() &&
@@ -79,13 +81,23 @@ export async function saveAppleWorkouts(
   }
   for (const [path, year] of years) {
     let saved: SavedYear = { added: [], known: 0, leftOut: 0, tooMany: 0 };
+    let completed = false;
     await changeShard(store, path, async (document) => {
       // Afresh for each attempt: another device may have written the year meanwhile.
       saved = { added: [], known: 0, leftOut: 0, tooMany: 0 };
+      completed = false;
       const there = byAddress(document);
       for (const [index, workout] of year.entries()) {
         if (index % AT_ONCE === AT_ONCE - 1) await pause();
-        if (there.has(workout.iri)) saved.known++;
+        const known = there.get(workout.iri);
+        if (known) {
+          saved.known++;
+          // Health didn't always read them, so a workout saved before that gets them now.
+          if (known.calories === undefined && workout.calories !== undefined) {
+            energyOf(document, workout.iri).kilocalories = workout.calories;
+            completed = true;
+          }
+        }
         // No workout, yet something is said about it: a mark that it was deleted.
         else if (mentions(document, workout.iri)) saved.leftOut++;
         else if (there.size + saved.added.length >= MOST_IN_A_YEAR) saved.tooMany++;
@@ -95,12 +107,14 @@ export async function saveAppleWorkouts(
         }
       }
       onTry(saved.added);
-      return saved.added.length > 0;
+      return completed || saved.added.length > 0;
     });
     onYear(saved);
     await pause();
   }
 }
+const energyOf = (document: HealthDocument, iri: string) =>
+  new WorkoutEnergy(iri, document, DataFactory);
 function describe(document: HealthDocument, summary: WorkoutSummary, owner: string): void {
   const workout = document.mintWorkout(summary.iri);
   workout.patient = owner;
@@ -108,6 +122,7 @@ function describe(document: HealthDocument, summary: WorkoutSummary, owner: stri
   workout.startTime = summary.start;
   workout.endTime = summary.end;
   workout.distance = summary.distance as number | undefined;
+  energyOf(document, summary.iri).kilocalories = summary.calories;
   const details = new Details(summary.iri, document, DataFactory);
   details.name = summary.name;
   details.source = summary.source;

@@ -3,9 +3,14 @@ import { readFile } from "node:fs/promises";
 import { zipSync } from "fflate";
 import { expect, it, vi } from "vitest";
 import type { WorkoutSummary } from "../src/apps/health/lib/model";
+import { encodeRef } from "../src/lib/refs";
 import { act, click, h, mount } from "./drive-ui-dom";
 import { control, eventually, healthUi, says } from "./health-ui-harness";
 
+vi.mock("next/navigation", async (original) => ({
+  ...(await original<typeof import("next/navigation")>()),
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+}));
 vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<typeof import("@jeswr/suite-ui")>()),
   toast: { error: vi.fn(), success: vi.fn() },
@@ -17,6 +22,7 @@ const { ImportProgressBar, useFileProgress } = await import(
   "../src/apps/health/components/import-progress"
 );
 const { ImportOutcome } = await import("../src/apps/health/components/import-outcome");
+const { WorkoutView } = await import("../src/apps/health/components/workouts-view");
 const { ImportView } = await import("../src/apps/health/components/import-view");
 
 const fixture = readFile(
@@ -73,6 +79,28 @@ it("shows the workouts of an export, saves them or not, and undoes them", async 
   expect(await store.loadWorkouts()).toEqual([]);
   expect(() => control("Undo the workouts")).toThrow();
   await unmount();
+});
+
+it("shows the calories of a workout that came with them, and no gap for one without", async () => {
+  const { store, show } = await healthUi("https://apple-calories.test/");
+  const { host, unmount } = await show(h(ImportView));
+  const burned =
+    '<WorkoutStatistics type="HKQuantityTypeIdentifierActiveEnergyBurned" sum="1234.6" unit="kcal"/>';
+  await choose(await exported((await fixture).replace("<WorkoutRoute", `${burned}<WorkoutRoute`)));
+  await ready(BOTH);
+  await click(control(BOTH));
+  await says(host, "3 workouts saved.");
+  await unmount();
+  const all = await store.loadWorkouts();
+  const open = (item: WorkoutSummary | undefined) =>
+    show(h(WorkoutView, { reference: encodeRef(item?.iri as string) }));
+  const climb = await open(all.find(({ calories }) => calories !== undefined));
+  await says(climb.host, `Calories${(1235).toLocaleString()} kcal`);
+  await climb.unmount();
+  const swim = await open(all.find(({ calories }) => calories === undefined));
+  await says(swim.host, "Distance");
+  expect(swim.host.textContent).not.toContain("Calories");
+  await swim.unmount();
 });
 
 it("reads the ZIP, and imports workouts that come without readings", async () => {

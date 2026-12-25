@@ -50,6 +50,18 @@ export class WorkoutFile extends HealthTerm {
     OptionalAs.object(this, `${NS.SCHEMA}encodingFormat`, value, LiteralFrom.string);
   }
 }
+/** Written as schema.org writes an energy, and as the Garmin and Fitbit imports do: "312.5 kcal". */
+export class WorkoutEnergy extends HealthTerm {
+  get kilocalories(): number | undefined {
+    const text = OptionalFrom.subjectPredicate(this, `${NS.SCHEMA}calories`, LiteralAs.string);
+    const amount = /^(\d+(?:\.\d+)?(?:e[+-]?\d+)?) kcal$/.exec(text ?? "")?.[1];
+    return amount === undefined ? undefined : Number(amount);
+  }
+  set kilocalories(value: number | undefined) {
+    const text = value === undefined ? undefined : `${value} kcal`;
+    OptionalAs.object(this, `${NS.SCHEMA}calories`, text, LiteralFrom.string);
+  }
+}
 export interface WorkoutSummary {
   iri: string;
   name: string | undefined;
@@ -57,6 +69,8 @@ export interface WorkoutSummary {
   start: Date | undefined;
   end: Date | undefined;
   distance: number | string | undefined;
+  /** In kilocalories. */
+  calories?: number | undefined;
   gpx: string | undefined;
   source: string | undefined;
   note?: string | undefined;
@@ -70,6 +84,7 @@ export function workouts(document: HealthDocument): WorkoutSummary[] {
     start: workout.startTime,
     end: workout.endTime,
     distance: workout.distance,
+    calories: new WorkoutEnergy(workout as Term, document, DataFactory).kilocalories,
     gpx: new WorkoutFile(workout as Term, document, DataFactory).gpx,
     source: new Details(workout as Term, document, DataFactory).source,
     note: new Details(workout as Term, document, DataFactory).note,
@@ -85,6 +100,7 @@ export function workouts(document: HealthDocument): WorkoutSummary[] {
       start: date(workout.start),
       end: date(workout.end),
       distance: workout.distance,
+      calories: new WorkoutEnergy(workout as Term, document, DataFactory).kilocalories,
       gpx: new WorkoutFile(workout as Term, document, DataFactory).gpx,
       source: new Details(workout as Term, document, DataFactory).source,
       note: new Details(workout as Term, document, DataFactory).note,

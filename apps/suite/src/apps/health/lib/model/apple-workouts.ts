@@ -16,6 +16,8 @@ export interface AppleWorkout {
   end: Date;
   /** In metres. */
   distance: number | undefined;
+  /** Active energy, in kilocalories. */
+  calories: number | undefined;
   source: string;
 }
 export type AppleAttributes = Readonly<Record<string, string | undefined>>;
@@ -70,20 +72,26 @@ const TIMES = new Map<string, HealthUnit>([
   ["hr", "h"],
   ["h", "h"],
 ]);
-/** An amount in its own unit; undefined when there is none, or none that Health can convert. */
+/** Apple's "Cal" is a kilocalorie. */
+const ENERGIES = new Map<string, HealthUnit>([
+  ["kcal", "kcal"],
+  ["Cal", "kcal"],
+  ["kJ", "kJ"],
+  ["J", "J"],
+]);
+const KEPT_IN = { length: "m", duration: "s", energy: "kcal" } as const;
+/** An amount in the unit Health keeps it in; undefined when there is none, or none that Health can convert. */
 function amount(
   value: string | undefined,
   unit: string | undefined,
   units: ReadonlyMap<string, HealthUnit>,
-  measure: "length" | "duration",
+  measure: keyof typeof KEPT_IN,
 ): number | undefined {
   const code = units.get(unit ?? "");
   const number = Number(value);
   if (!code || !(number > 0) || !Number.isFinite(number)) return undefined;
   // Twelve figures, so that 5.1 km is 5100 m and not 5099.999999999999.
-  return Number(
-    convertUnit(number, code, measure === "length" ? "m" : "s", measure).toPrecision(12),
-  );
+  return Number(convertUnit(number, code, KEPT_IN[measure], measure).toPrecision(12));
 }
 
 const DISTANCE = "HKQuantityTypeIdentifierDistance";
@@ -115,6 +123,20 @@ function distanceOf(
   return found.find(({ type }) => type === TRAVELLED[activity])?.metres ?? Math.max(...all);
 }
 
+/** Energy burned. Older exports say so on the workout, newer ones in its statistics. */
+function caloriesOf(
+  { totalEnergyBurned, totalEnergyBurnedUnit }: AppleAttributes,
+  statistics: readonly AppleAttributes[],
+): number | undefined {
+  const active = statistics.find(
+    ({ type }) => type === "HKQuantityTypeIdentifierActiveEnergyBurned",
+  );
+  return (
+    amount(totalEnergyBurned, totalEnergyBurnedUnit, ENERGIES, "energy") ??
+    amount(active?.sum, active?.unit, ENERGIES, "energy")
+  );
+}
+
 /** Reads one workout, given the statistics directly inside it. Throws when it has no usable time. */
 export function appleWorkout(
   attributes: AppleAttributes,
@@ -140,6 +162,7 @@ export function appleWorkout(
     start,
     end,
     distance: distanceOf(attributes, statistics, kind.activity),
+    calories: caloriesOf(attributes, statistics),
     source,
   };
 }

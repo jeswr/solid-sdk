@@ -138,6 +138,28 @@ describe("reading a workout from an export", () => {
     expect(distance([], { totalDistance: amount, totalDistanceUnit: unit })).toBe(metres);
     expect(distance([travelled("WalkingRunning", amount, unit)])).toBe(metres);
   });
+  it.each([
+    ["312.5", "kcal", 312.5],
+    ["312", "Cal", 312],
+    ["1046", "kJ", 250],
+    ["4184", "J", 1],
+    ["0", "kcal", undefined],
+    ["-5", "kcal", undefined],
+    ["many", "kcal", undefined],
+    // A small calorie, or a unit that Apple adds later, is no kilocalorie.
+    ["300", "cal", undefined],
+  ])("reads %s %s as calories, in an older and a newer export", (sum, unit, calories) => {
+    const older = { ...RUN, totalEnergyBurned: sum, totalEnergyBurnedUnit: unit };
+    expect(appleWorkout(older, []).calories).toBe(calories);
+    const newer = [
+      { type: "HKQuantityTypeIdentifierBasalEnergyBurned", sum: "50", unit: "kcal" },
+      { type: "HKQuantityTypeIdentifierActiveEnergyBurned", sum, unit },
+    ];
+    const read = appleWorkout(RUN, newer);
+    expect(read.calories).toBe(calories);
+    expect(read.identity).toBe(appleWorkout(RUN, []).identity);
+    expect(appleWorkout(older, []).identity).toBe(read.identity);
+  });
   it("tells the distance that was meant from others beside it", () => {
     const both = [travelled("WalkingRunning", "0.4", "km"), travelled("Cycling", "20", "km")];
     const ride = { workoutActivityType: "HKWorkoutActivityTypeCycling" };
@@ -293,6 +315,56 @@ it("deletes one for good, brings it back as it was, and says when it had changed
   expect((await run()).workouts).toMatchObject({ known: 3, leftOut: 0 });
   expect(swim.name).toBe("Swimming");
 });
+/** The same export from a phone that says what the run on the watch burned. */
+const WITH_CALORIES = EXPORT.replace(
+  "<WorkoutRoute>",
+  '<WorkoutStatistics type="HKQuantityTypeIdentifierActiveEnergyBurned" sum="312.5" unit="kcal"/><WorkoutRoute>',
+);
+it("saves the calories as other imports write them, and keeps them", async () => {
+  const { run, all, puts, store, fetch } = setup();
+  await run({ xml: WITH_CALORIES });
+  const watch = (await all())[1] as WorkoutSummary;
+  expect((await all()).map(({ calories }) => calories)).toEqual([undefined, 312.5, undefined]);
+  const { document } = await store.read("workouts/apple-2026.ttl");
+  const said = [...document].filter(({ predicate }) => predicate.value.endsWith("/calories"));
+  expect(said.map(({ subject, object }) => [subject.value, object.value])).toEqual([
+    [watch.iri, "312.5 kcal"],
+  ]);
+  puts.length = 0;
+  // Neither the same file nor one that doesn't have them writes anything.
+  expect((await run({ xml: WITH_CALORIES })).workouts).toMatchObject({ written: 0, known: 3 });
+  expect((await run()).workouts).toMatchObject({ written: 0, known: 3 });
+  expect(puts).toEqual([]);
+  const gone = await deleteWorkout(store, watch, fetch);
+  await restoreWorkout(store, gone.id, gone.xml as string, gone.index);
+  expect((await all())[1]).toEqual(watch);
+});
+it("gives workouts that were saved without calories theirs, and changes nothing else", async () => {
+  const { run, all, puts, store, fetch } = setup();
+  const first = await run();
+  const [, watch, phone] = (await all()) as [WorkoutSummary, WorkoutSummary, WorkoutSummary];
+  await labelImportedWorkout(store, watch, {
+    kind: kindOf(watch).kind,
+    name: "Frosty run",
+    note: "Icy",
+  });
+  await deleteWorkout(store, phone, fetch);
+  const before = await all();
+  puts.length = 0;
+  expect((await run({ xml: WITH_CALORIES })).workouts).toMatchObject({
+    written: 0,
+    known: 2,
+    leftOut: 1,
+    saved: [],
+  });
+  expect(puts).toEqual([YEAR]);
+  const [swim, run2] = before as [WorkoutSummary, WorkoutSummary];
+  expect(await all()).toEqual([swim, { ...run2, calories: 312.5 }]);
+  // Seen before its calories came, it is still the same workout to delete or to undo.
+  await labelImportedWorkout(store, run2, { kind: kindOf(watch).kind, name: "", note: "" });
+  expect(await undoAppleWorkouts(store, first.workouts.saved)).toBe(1);
+  expect(await all()).toEqual([]);
+});
 it("undoes an import, except what was changed or deleted since", async () => {
   const { run, all, store, fetch } = setup();
   const { workouts } = await run();
@@ -335,6 +407,7 @@ const many = (count: number): AppleWorkout[] =>
     start: new Date(Date.UTC(2026, 0, 1) + index * 60_000),
     end: new Date(Date.UTC(2026, 0, 1) + (index + 1) * 60_000),
     distance: undefined,
+    calories: undefined,
     source: "Watch",
   }));
 it("stops at what a year's document can hold", { timeout: 60_000 }, async () => {

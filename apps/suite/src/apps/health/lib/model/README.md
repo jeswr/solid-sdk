@@ -26,7 +26,10 @@ read aliases come from `@jeswr/suite-vocab`. The original deployable is unchange
   deleted one comes back from its route together with the entry it had (`importGpx`'s `entry`).
   Workouts from Apple Health share one document a year, `workouts/apple-<year>.ttl`, each at the
   fragment `apple-<fingerprint>` (`../data/apple-workouts.ts`). A deleted one leaves the same mark
-  as a deleted reading. Their routes are not imported.
+  as a deleted reading. Their calories (active energy) are `schema:calories`, as the Garmin and
+  Fitbit imports write them ("312.5 kcal"). A workout that was saved without them gets them when a
+  file that has them is imported again, and nothing else of it changes. Their routes are not
+  imported.
 - `importAppleHealth(chunks, iriFor, onWorkout?)`: an async generator over extracted XML string chunks,
   yielding canonical measurements. `onWorkout` is told of each workout (`appleWorkout`), or
   undefined for one without a usable time. It normalizes Apple dates/units, skips unsupported types and

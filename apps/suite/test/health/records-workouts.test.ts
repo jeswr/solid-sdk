@@ -84,8 +84,8 @@ it("round-trips GPX index, route ordering, source and file metadata", async () =
 it("reads connector ExerciseAction variants, missing/invalid dates and avoids duplicate dual types", async () => {
   const document = await parseHealth(
     `@prefix s: <http://schema.org/>. @prefix ph: <https://jeswr.org/ns/pod-health#>.
-    <#a> a s:ExerciseAction; s:name "Morning run"; s:exerciseType "Running"; s:startTime "2025-01-01T08:00Z"; s:endTime "2025-01-01T09:00Z"; s:distance "5 km".
-    <#b> a s:ExerciseAction; s:startTime "invalid".
+    <#a> a s:ExerciseAction; s:name "Morning run"; s:exerciseType "Running"; s:startTime "2025-01-01T08:00Z"; s:endTime "2025-01-01T09:00Z"; s:distance "5 km"; s:calories "345 kcal".
+    <#b> a s:ExerciseAction; s:startTime "invalid"; s:calories "a lot".
     <#c> a s:ExerciseAction, ph:Workout.
   `,
     "https://pod.example/index.ttl",
@@ -96,8 +96,10 @@ it("reads connector ExerciseAction variants, missing/invalid dates and avoids du
     name: "Morning run",
     activity: "Running",
     distance: "5 km",
+    calories: 345,
     start: new Date("2025-01-01T08:00Z"),
     end: new Date("2025-01-01T09:00Z"),
   });
   expect(result.find((entry) => entry.iri.endsWith("#b"))?.start).toBeUndefined();
+  expect(result.find((entry) => entry.iri.endsWith("#b"))?.calories).toBeUndefined();
 });

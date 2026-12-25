@@ -130,6 +130,7 @@ function workoutDetail(workout: WorkoutSummary) {
   return [
     `Workout: ${kind || "kind not recorded"}`,
     ...(distance ? [`Distance: ${distance}`] : []),
+    ...(workout.calories === undefined ? [] : [`Calories: ${Math.round(workout.calories)} kcal`]),
     ...(workout.note ? [workout.note] : []),
   ].join("\n");
 }

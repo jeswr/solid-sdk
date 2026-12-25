@@ -1218,6 +1218,12 @@
 .hlt-workout-stats {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
+@media (min-width: 768px) {
+  /* With calories there are five, which would leave one alone on a second row. */
+  .hlt-workout-stats:has(> :nth-child(5)) {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
 .hlt-chart-bar {
   fill: color-mix(in oklab, var(--app-health) 60%, var(--surface));
 }

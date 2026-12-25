@@ -324,8 +324,8 @@ function AppleImport() {
                 {datesText({ start: workouts.start, end: workouts.end })}
               </p>
               <p className="hlt-muted hlt-small">
-                Health saves what each workout was, when it started, how long it took and how far
-                you went. Routes aren't imported.
+                Health saves what each workout was, when it started, how long it took, how far you
+                went and the calories you burned. Routes aren't imported.
               </p>
             </>
           )}

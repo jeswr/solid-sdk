@@ -52,6 +52,7 @@ import { WorkoutSheet } from "./workout-sheet";
 
 const noWorkouts = (items: WorkoutSummary[]) => items.length === 0;
 const number = (value: number) => value.toLocaleString(undefined, { maximumFractionDigits: 1 });
+const wholeText = (value: number) => Math.round(value).toLocaleString();
 function distance(item: WorkoutSummary) {
   const metres = metresOf(item);
   if (metres === null) return item.distance ?? "Not recorded";
@@ -511,6 +512,10 @@ export function WorkoutView({ reference }: { reference: string }) {
               ["Time", duration(loaded.workout)],
               [speed?.label ?? "Average pace", speed?.text ?? "Not recorded"],
               ["Climb", climb],
+              // Few files say, so this isn't shown as missing.
+              ...(loaded.workout.calories === undefined
+                ? []
+                : [["Calories", `${wholeText(loaded.workout.calories)} kcal`]]),
             ]
               // Nothing is missing from a workout somebody described themselves.
               .filter(([, value]) => !own || value !== "Not recorded")
