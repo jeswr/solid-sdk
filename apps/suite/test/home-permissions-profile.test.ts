@@ -4,6 +4,7 @@
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { readWac } from "@jeswr/pod-access";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { applyScopedSharing, loadScopedSharing } from "../src/apps/drive/lib/sharing/adapter";
 import { DriveSharingAdapter } from "../src/apps/drive/lib/sharing/share-adapter";
 import {
   type AgentRow,
@@ -270,6 +271,20 @@ it("is kept by the share dialog of a folder that holds it", async () => {
     "your profile couldn't be kept public",
   );
   expect(refused.writes).toEqual([]);
+});
+
+it("is kept when only what the folder holds is closed", async () => {
+  const pod = server({
+    [`${FOLDER}.acl`]: acl(owner(all(FOLDER)), rule(EVERYONE, all(FOLDER), "acl:Read")),
+  });
+  const scoped = await loadScopedSharing(pod.session, FOLDER);
+  await applyScopedSharing(pod.session, scoped, {
+    folder: scoped.folder,
+    contents: { ...scoped.contents, link: "none", public: "none" },
+  });
+  expect(pod.writes[0]).toBe(`${CARD}.acl`);
+  expect(new Set(pod.open)).toEqual(new Set([true]));
+  expect(await pod.everyone(NOTE)).toEqual([]);
 });
 
 describe("a profile that was closed", () => {

@@ -41,6 +41,9 @@ describe("words an address brings for a new task", () => {
     expect(again.priority).toBe(4);
     expect(again.chips.map(({ kind }) => kind)).toEqual(["label"]);
   });
+  it("takes a title as it is when its dates can't be read", () => {
+    expect(takenAsWritten("Call this week next Sunday", ctx)).toEqual(new Set());
+  });
   it("leaves the date that Today gives a new task", () => {
     const due = { date: new Date("2026-12-25T00:00:00Z"), allDay: "2026-12-25" };
     const today = { ...ctx, defaults: { due } };

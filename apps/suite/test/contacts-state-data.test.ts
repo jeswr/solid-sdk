@@ -144,6 +144,9 @@ describe("Contacts presentation and filters", () => {
     expect(displayPhone("+441632960123")).toBe("+44 1632 960123");
     expect(displayPhone("+443069990123")).toBe("+44 306 999 0123");
     expect(displayPhone("+33612345678")).toBe("+33612345678");
+    // Not a number at all, and one with an extension in a country whose plan isn't known.
+    expect(displayPhone("ask at reception")).toBe("ask at reception");
+    expect(displayPhone("tel:+33612345678;ext=7")).toBe("+33612345678 ext. 7");
     // A birthday is a calendar date: never shifted by the reader's time zone (sst-4b1z).
     expect(displayBirthday("1990-04-21", "en-GB")).toBe("21 April 1990");
     expect(displayBirthday("1990-01-01", "en-US")).toBe("January 1, 1990");
@@ -260,6 +263,15 @@ describe("Upcoming birthdays", () => {
   const born = (id: string, name: string, birthday?: string) => ({
     ...snap({ name, ...(birthday ? { birthday } : {}) }),
     url: `${BOOK}/../people/${id}.ttl`,
+  });
+  it("gives no age to someone whose year of birth isn't known", () => {
+    const person = {
+      ...snap({ name: "Noor", birthdayMonthDay: "--12-24" }),
+      url: `${BOOK}/../people/n.ttl`,
+    };
+    const [noor] = upcomingBirthdays([person], new Date(2026, 11, 23));
+    expect(noor).toMatchObject({ name: "Noor", date: "2026-12-24", days: 1 });
+    expect(noor).not.toHaveProperty("age");
   });
   it("lists the next thirty days across the new year, soonest first", () => {
     const people = [

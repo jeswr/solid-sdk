@@ -89,6 +89,7 @@ describe("a month before its day, in British English", () => {
   });
   it("takes repeated exclamation marks as emphasis, not a reminder", () => {
     expect(reminderPhrase("!!", ctx)).toBeUndefined();
-    expect(reminderPhrase("30 minutes before", ctx)).toBe("30 minutes before");
+    for (const locale of ["en-GB", "en-US"] as const)
+      expect(reminderPhrase("30 minutes before", { ...ctx, locale })).toBe("30 minutes before");
   });
 });

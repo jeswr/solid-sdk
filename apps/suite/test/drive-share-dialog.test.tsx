@@ -30,6 +30,7 @@ import {
   type SharingSnapshot,
 } from "../src/apps/drive/lib/sharing/adapter";
 import type { SharingState } from "../src/apps/drive/lib/sharing/types";
+import { CLOSE_PROFILE, PROFILE_STAYS_PUBLIC } from "../src/apps/home/lib/permissions";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import {
   ACP,
@@ -159,6 +160,21 @@ it("shows Drive access in the shared dialog with the owner locked and Commenter 
   expect(screen.getByRole("radio", { name: "Editor" })).toBeTruthy();
   expect(screen.queryByRole("radio", { name: "Commenter" })).toBeNull();
   expect(screen.queryByRole("radio", { name: "Manager" })).toBeNull();
+});
+
+it("asks before the account's own profile is closed, and says it stays public with its folder", async () => {
+  const open = { ...state, link: "viewer", public: "viewer" } as SharingState;
+  load.mockResolvedValue(snapshot(open));
+  const profile = ALICE.replace(/#.*$/, "");
+  show({ item: { name: "card", url: profile } });
+  await ready();
+  choose(general(), "Restricted");
+  expect(await screen.findByText(CLOSE_PROFILE.title)).toBeTruthy();
+  cleanup();
+  show({ item: { name: "example.org", url: session.storageUrl } });
+  await ready();
+  expect(await screen.findByText(PROFILE_STAYS_PUBLIC)).toBeTruthy();
+  expect(apply).not.toHaveBeenCalled();
 });
 
 it("adds, changes and removes people through conditional full selections", async () => {

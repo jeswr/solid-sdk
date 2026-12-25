@@ -26,6 +26,17 @@ describe("Contacts recoverable creation", () => {
     await ensureBook(model, WEBID);
     expect(pod.writes.map((r) => r.url)).toEqual([BOOK]);
   });
+  it("uses the address book that another device finished while this one looked", async () => {
+    const { model, pod } = await setup();
+    const book = pod.files.get(BOOK);
+    pod.files.delete(BOOK);
+    pod.fail = (url) => {
+      if (url === PEOPLE && book) pod.files.set(BOOK, book);
+      return undefined;
+    };
+    await ensureBook(model, WEBID);
+    expect(pod.writes).toEqual([]);
+  });
   it("only creates confirmed missing indexes and never overwrites unreadable documents", async () => {
     const pod = new MemoryPod();
     const model = new ContactsModel(pod.fetch, ROOT);

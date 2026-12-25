@@ -366,6 +366,21 @@ describe("undoing an import", () => {
     expect(names().sort()).toEqual(["Alice", "Bob"]);
   });
 
+  it("can be tried again when the pod answers nothing", async () => {
+    const { controller, pod, names } = await harness();
+    pod.fail = (url, method) =>
+      url === PEOPLE && method === "PUT" ? new Response(null, { status: 503 }) : undefined;
+    const { created, pending } = await controller.createMany(people(2));
+    const all = [...created, ...(pending ?? [])];
+    expect(all).toHaveLength(2);
+    pod.fail = () => new Response(null, { status: 503 });
+    const { moved, left } = await controller.undoImport(all);
+    expect({ moved, left: left.sort() }).toEqual({ moved: 0, left: all.sort() });
+    pod.fail = undefined;
+    expect(await controller.undoImport(left)).toEqual({ moved: 2, left: [] });
+    expect(names().sort()).toEqual(["Alice", "Bob"]);
+  });
+
   it("goes on offline when one of them is already gone", async () => {
     const { controller, link, names } = await harness();
     const { created } = await controller.createMany(people(3));
