@@ -124,6 +124,38 @@ it("links Reply, Reply all and Forward to a prefilled compose", async () => {
   await one.unmount();
 });
 
+it("offers the message as a file only when it is kept, and prints the conversation", async () => {
+  const onPrint = vi.fn();
+  const props = { iri: first, others: 1, subject: "Garden rota", thread, details: null };
+  const view = await mount(h(ReplyActions, { ...props, onPrint }));
+  const menu = async () => {
+    await key(view.host.querySelector('[aria-label="More about this message"]')!, "Enter");
+    return (name: string) =>
+      [...document.querySelectorAll('[role="menuitem"]')].find((n) => n.textContent === name);
+  };
+  let item = await menu();
+  expect(item("Download message")).toBeUndefined();
+  await click(item("Print conversation")!);
+  expect(onPrint).toHaveBeenCalledOnce();
+  const original = `${root}mail/personal/originals/1.eml`;
+  await view.render(h(ReplyActions, { ...props, onPrint, original }));
+  const read = vi.spyOn(client, "binaryFetch").mockResolvedValue(new Response("raw"));
+  const published = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:message");
+  const saved: string[] = [];
+  vi.spyOn(window.HTMLAnchorElement.prototype, "click").mockImplementation(function (
+    this: HTMLAnchorElement,
+  ) {
+    saved.push(this.download);
+  });
+  item = await menu();
+  await click(item("Download message")!);
+  await settle();
+  expect(read).toHaveBeenCalledWith(original);
+  expect(saved).toEqual(["1.eml"]);
+  expect((published.mock.calls[0]![0] as Blob).type).toBe("message/rfc822");
+  await view.unmount();
+});
+
 it("prefills a reply all, saves it in the message's account and joins the conversation", async () => {
   mocks.params.set("reply", encodeRef(first));
   mocks.params.set("mode", "all");

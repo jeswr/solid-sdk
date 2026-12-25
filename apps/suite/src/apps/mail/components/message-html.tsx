@@ -8,6 +8,7 @@ import { composeHref } from "../lib/client";
 import { inlineImages } from "../lib/mime";
 import { useMail } from "../state/mail-context";
 import { foldQuotes, placeImages, showLinkHosts } from "./message-frame";
+import { fitFrameToPaper } from "./print";
 
 // `break-word` splits a long word only when nothing else fits: a table keeps whole words, and one
 // that is too wide scrolls inside the frame.
@@ -16,6 +17,7 @@ img{max-width:100%;height:auto}img:not([src]){display:none}[data-alt]{font-style
 pre{white-space:pre-wrap}table{max-width:100%}
 blockquote{margin:8px 0;padding-inline-start:12px;border-inline-start:2px solid GrayText}
 summary{cursor:pointer;padding:8px 0;font-size:12px}
+@media print{summary{display:none}}
 [data-goes-to]{all:initial;unicode-bidi:isolate;direction:ltr;font:14px system-ui,sans-serif;color:CanvasText;background:Canvas}`;
 /** Longer mail scrolls inside its frame. */
 const MAX_HEIGHT = 20_000;
@@ -100,6 +102,7 @@ export function MessageHtml({
   const frame = useRef<HTMLIFrameElement>(null);
   const release = useRef<(() => void) | undefined>(undefined);
   useEffect(() => () => release.current?.(), []);
+  useEffect(() => fitFrameToPaper(() => frame.current), []);
   const fill = useCallback(() => {
     const element = frame.current;
     const doc = element?.contentDocument;

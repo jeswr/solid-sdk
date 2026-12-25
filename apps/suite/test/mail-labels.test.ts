@@ -107,6 +107,14 @@ it("offers both from the label's page, and says what went wrong in the dialog", 
     await click(item as Element);
   };
   const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 60)));
+  // Both dialogs can be left without a change.
+  for (const what of ["Rename label", "Delete label"]) {
+    await choose(what);
+    await click(button("Cancel"));
+    await settle();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  }
+  expect((await folder("Travel"))?.title).toBe("Travel");
   await choose("Rename label");
   const input = document.querySelector('[role="dialog"] input') as HTMLInputElement;
   expect(input.value).toBe("Travel");

@@ -8,14 +8,17 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
   IconButton,
+  toast,
 } from "@jeswr/suite-ui";
 import { Ellipsis, Forward, Reply, ReplyAll } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { encodeRef } from "@/lib/refs";
 import { CREATE_PARAM } from "@/shell/lib/registry";
-import type { ReplyMode } from "../lib/client";
+import { mailErrorMessage, type ReplyMode } from "../lib/client";
+import { downloadMessage } from "../state/files";
+import { useMail } from "../state/mail-context";
 import { useContactPage } from "../state/people";
 
 /** Where a reply, reply-all or forward of a message is composed. */
@@ -42,6 +45,8 @@ export function ReplyActions({
   subject,
   thread,
   details,
+  original,
+  onPrint,
 }: {
   iri: string;
   others: number;
@@ -50,8 +55,25 @@ export function ReplyActions({
   /** The conversation it is in. */
   thread: string;
   details: ReactNode;
+  /** Where the message is kept as it arrived, when it is. */
+  original?: string | undefined;
+  /** Prints the conversation. */
+  onPrint?: (() => void) | undefined;
 }) {
   const router = useRouter();
+  const { client } = useMail();
+  const downloading = useRef(false);
+  const download = async (url: string) => {
+    if (downloading.current) return;
+    downloading.current = true;
+    try {
+      await downloadMessage(client, url);
+    } catch (error) {
+      toast.error(mailErrorMessage(error));
+    } finally {
+      downloading.current = false;
+    }
+  };
   const [shown, setShown] = useState(false);
   const email = sender?.address ?? sender?.name;
   const known = email?.includes("@") ? email : undefined;
@@ -134,6 +156,12 @@ export function ReplyActions({
                 </DropdownMenuItem>
               </>
             )}
+            {original && (
+              <DropdownMenuItem onSelect={() => void download(original)}>
+                Download message
+              </DropdownMenuItem>
+            )}
+            {onPrint && <DropdownMenuItem onSelect={onPrint}>Print conversation</DropdownMenuItem>}
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
