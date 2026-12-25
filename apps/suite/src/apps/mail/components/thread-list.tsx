@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { Button, IconButton, toast } from "@jeswr/suite-ui";
 import {
@@ -30,7 +31,17 @@ import type { Place } from "../lib/model";
 import { useFolders, useMail, useMailActions } from "../state/mail-context";
 import { MailEmptyState } from "./async";
 import { ConfirmDelete, ConfirmDeleteForever, FilingButtons, LabelMenu } from "./filing";
-import { leaveList, placeToRestore, readerKey, restored, setComing, showRows } from "./list-place";
+import {
+  leaveList,
+  listAddress,
+  placeToRestore,
+  plainClick,
+  readerKey,
+  restored,
+  setComing,
+  showRows,
+  updateListAddress,
+} from "./list-place";
 import { type RowSwipes, type SwipeWay, watchRowSwipes } from "./swipe-row";
 import { MailKey } from "./thread-shortcuts";
 
@@ -176,10 +187,10 @@ function ListKeys({ away, press }: { away: boolean; press: (key: string) => void
 function SwipeHint({ way, place, label }: { way: SwipeWay; place: Place; label: string }) {
   const Icon = place === "trash" ? Trash2 : place === "inbox" ? Inbox : Archive;
   return (
-    <td className="mail-row-swipe" data-way={way} data-place={place} aria-hidden="true">
+    <span className="mail-row-swipe" data-way={way} data-place={place} aria-hidden="true">
       <Icon size={20} />
       <span>{label}</span>
-    </td>
+    </span>
   );
 }
 export function ThreadList({
@@ -281,9 +292,7 @@ export function ThreadList({
   const list = useRef<HTMLDivElement>(null);
   const reading = params.get("t");
   const openRow = reading ? rows.find((row) => encodeRef(row.iri) === reading) : undefined;
-  const here = new URLSearchParams(params);
-  here.delete("t");
-  const listHref = pathname + (here.size ? `?${here}` : "");
+  const listHref = listAddress(pathname, params);
   useEffect(
     () =>
       showRows(
@@ -398,18 +407,12 @@ export function ThreadList({
     [],
   );
   const href = (row: ThreadRow) =>
-    `/mail/t/${encodeRef(row.iri)}?back=${encodeURIComponent(pathname + (params.toString() ? `?${params}` : ""))}`;
+    `/mail/t/${encodeRef(row.iri)}?back=${encodeURIComponent(listHref)}`;
   const open = (row: ThreadRow, event?: MouseEvent) => {
-    if (
-      event &&
-      (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0)
-    )
-      return;
+    if (event && !plainClick(event)) return;
     if (window.matchMedia("(min-width: 1024px)").matches) {
       event?.preventDefault();
-      const query = new URLSearchParams(params);
-      query.set("t", encodeRef(row.iri));
-      router.push(`${pathname}?${query}`, { scroll: false });
+      updateListAddress(listAddress(pathname, params, row.iri), "push");
     } else {
       leaveList(row.iri);
       if (!event) router.push(href(row));
@@ -668,51 +671,51 @@ export function ThreadList({
                   </time>
                 )}
                 {row.hasAttachment && <Paperclip size={16} aria-label="Has attachment" />}
+                <div className="mail-row-quick">
+                  <IconButton
+                    tabIndex={row.iri === active ? 0 : -1}
+                    label={`${forwardLabel}: ${row.subject}`}
+                    variant="ghost"
+                    onClick={() => {
+                      settleOn(row);
+                      move([row], forward);
+                    }}
+                  >
+                    <ForwardIcon size={18} aria-hidden="true" />
+                  </IconButton>
+                  <IconButton
+                    tabIndex={row.iri === active ? 0 : -1}
+                    label={`${away ? "Delete for good" : "Delete"}: ${row.subject}`}
+                    variant="ghost"
+                    onClick={() => {
+                      settleOn(row);
+                      if (away) askDelete([row]);
+                      else move([row], "trash");
+                    }}
+                  >
+                    <Trash2 size={18} aria-hidden="true" />
+                  </IconButton>
+                  <IconButton
+                    tabIndex={row.iri === active ? 0 : -1}
+                    label={`${row.unread ? "Mark read" : "Mark unread"}: ${row.subject}`}
+                    variant="ghost"
+                    onClick={() => mark([row], row.unread)}
+                  >
+                    {row.unread ? (
+                      <MailCheck size={18} aria-hidden="true" />
+                    ) : (
+                      <MailOpen size={18} aria-hidden="true" />
+                    )}
+                  </IconButton>
+                </div>
+                {pulled?.iri === row.iri && (
+                  <SwipeHint
+                    way={pulled.way}
+                    place={pulled.way === "forward" ? forward : "trash"}
+                    label={pulled.way === "forward" ? forwardLabel : "Delete"}
+                  />
+                )}
               </td>
-              <td className="mail-row-quick">
-                <IconButton
-                  tabIndex={row.iri === active ? 0 : -1}
-                  label={`${forwardLabel}: ${row.subject}`}
-                  variant="ghost"
-                  onClick={() => {
-                    settleOn(row);
-                    move([row], forward);
-                  }}
-                >
-                  <ForwardIcon size={18} aria-hidden="true" />
-                </IconButton>
-                <IconButton
-                  tabIndex={row.iri === active ? 0 : -1}
-                  label={`${away ? "Delete for good" : "Delete"}: ${row.subject}`}
-                  variant="ghost"
-                  onClick={() => {
-                    settleOn(row);
-                    if (away) askDelete([row]);
-                    else move([row], "trash");
-                  }}
-                >
-                  <Trash2 size={18} aria-hidden="true" />
-                </IconButton>
-                <IconButton
-                  tabIndex={row.iri === active ? 0 : -1}
-                  label={`${row.unread ? "Mark read" : "Mark unread"}: ${row.subject}`}
-                  variant="ghost"
-                  onClick={() => mark([row], row.unread)}
-                >
-                  {row.unread ? (
-                    <MailCheck size={18} aria-hidden="true" />
-                  ) : (
-                    <MailOpen size={18} aria-hidden="true" />
-                  )}
-                </IconButton>
-              </td>
-              {pulled?.iri === row.iri && (
-                <SwipeHint
-                  way={pulled.way}
-                  place={pulled.way === "forward" ? forward : "trash"}
-                  label={pulled.way === "forward" ? forwardLabel : "Delete"}
-                />
-              )}
             </tr>
           ))}
         </tbody>

@@ -1,7 +1,9 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { createSolidDriveClient, isMissingItem } from "@/apps/drive/lib/client/client";
 import { createFolder, uploadFile } from "@/apps/drive/lib/operations/operations";
 import type { AttachmentView, MailClient } from "../lib/client";
+import { mailHttpError } from "../lib/model";
 
 type Reader = Pick<MailClient, "binaryFetch">;
 interface Storage {
@@ -11,9 +13,12 @@ interface Storage {
 }
 
 /** The bytes of one attachment. */
-export async function attachmentBlob(client: Reader, { url }: AttachmentView): Promise<Blob> {
+export async function attachmentBlob(
+  client: Reader,
+  { url }: Pick<AttachmentView, "url">,
+): Promise<Blob> {
   const response = await client.binaryFetch(url);
-  if (!response.ok) throw new Error("Attachment unavailable");
+  if (!response.ok) throw mailHttpError(response.status);
   return response.blob();
 }
 
@@ -61,7 +66,7 @@ export async function saveToDrive<File extends { name: string }>(
  */
 export async function downloadMessage(client: Reader, url: string): Promise<void> {
   const response = await client.binaryFetch(url);
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  if (!response.ok) throw mailHttpError(response.status);
   // A fixed message type: the browser never renders sender-controlled content.
   const href = URL.createObjectURL(
     new Blob([await response.arrayBuffer()], { type: "message/rfc822" }),

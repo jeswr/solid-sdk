@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 
 import { unzipSync } from "fflate";
 import type { ComponentProps } from "react";
@@ -24,6 +25,8 @@ vi.mock("../src/apps/mail/state/mail-context", () => ({
 
 import { MailAttachment } from "../src/apps/mail/components/attachment";
 import { MailAttachments } from "../src/apps/mail/components/attachments";
+import { mailErrorMessage } from "../src/apps/mail/lib/client";
+import { downloadMessage } from "../src/apps/mail/state/files";
 
 beforeEach(() => vi.clearAllMocks());
 afterEach(() => vi.restoreAllMocks());
@@ -159,6 +162,71 @@ it("downloads all files as one archive, says how far it is and names what is mis
   );
   await view.render(h(MailAttachments, { attachments: [file("a.txt")], subject: "Plans" }));
   expect(named("Download all")).toBeUndefined();
+  await view.unmount();
+});
+
+it("explains access refusals for a file and its original message without offering a download", async () => {
+  client.binaryFetch.mockImplementation(async () => new Response(null, { status: 403 }));
+  const attachment = file("private.txt");
+  const view = await mount(h(MailAttachment, { attachment }));
+  await click(view.host.querySelector("button") as HTMLButtonElement);
+  await vi.waitFor(() =>
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+      "You don't have access",
+    ),
+  );
+  expect(document.querySelector("a[download]")).toBeNull();
+  await expect(downloadMessage(client, "https://pod.example/mail/m.eml")).rejects.toMatchObject({
+    code: "forbidden",
+    status: 403,
+  });
+  expect(mailErrorMessage({ status: 403, message: "private details" })).toBe(
+    "You don't have access to this",
+  );
+  await view.unmount();
+});
+
+it("names inaccessible files while keeping the other copies and never downloads an empty archive", async () => {
+  const pod = createDemoPod({ root: "https://pod.example/" });
+  Object.assign(session, { fetch: pod.fetch, webId: `${pod.root}profile/card#me` });
+  const attachments = [file("plans.txt"), file("private.txt")];
+  let allDenied = false;
+  client.binaryFetch.mockImplementation(async (url: string) =>
+    allDenied || url.endsWith("private.txt")
+      ? new Response(null, { status: 403 })
+      : new Response("Plans"),
+  );
+  saveBlob.mockResolvedValue(true);
+  const view = await mount(h(MailAttachments, { attachments, subject: "Rota" }));
+  await click(named("Save all to Drive"));
+  await vi.waitFor(() =>
+    expect(toast.error.mock.calls[0]?.[0]).toBe(
+      "Saved 1 of 2 files. “private.txt” couldn't be saved. You don't have access.",
+    ),
+  );
+  await click(named("Download all"));
+  await vi.waitFor(() =>
+    expect(toast.error.mock.calls[1]?.[0]).toBe(
+      "Downloaded 1 of 2 files. “private.txt” couldn't be downloaded. You don't have access.",
+    ),
+  );
+  const archive = saveBlob.mock.calls[0]?.[0] as Blob;
+  expect(Object.keys(unzipSync(new Uint8Array(await archive.arrayBuffer())))).toEqual([
+    "plans.txt",
+  ]);
+  allDenied = true;
+  await click(named("Download all"));
+  await vi.waitFor(() =>
+    expect(toast.error).toHaveBeenLastCalledWith("You don't have access to these files."),
+  );
+  expect(saveBlob).toHaveBeenCalledOnce();
+  await click(named("Save the rest to Drive"));
+  await vi.waitFor(() =>
+    expect(toast.error).toHaveBeenLastCalledWith(
+      "No files were saved. You don't have access to this",
+    ),
+  );
+  expect(toast.success).not.toHaveBeenCalled();
   await view.unmount();
 });
 

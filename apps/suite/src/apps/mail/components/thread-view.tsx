@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   Badge,
@@ -29,7 +30,16 @@ import { useFolders, useMail, useMailActions, useThread } from "../state/mail-co
 import { MailAsync } from "./async";
 import { MailAttachments } from "./attachments";
 import { ConfirmDeleteForever, FilingButtons } from "./filing";
-import { comingNext, neighbour, nowReading, setComing, without } from "./list-place";
+import {
+  comingNext,
+  listAddress,
+  neighbour,
+  nowReading,
+  plainClick,
+  setComing,
+  updateListAddress,
+  without,
+} from "./list-place";
 import { MailText } from "./mail-text";
 import { MessageHtml } from "./message-html";
 import { printWhenReady } from "./print";
@@ -91,8 +101,8 @@ function MessageCard({
   thread: string;
   last: boolean;
   expandAll: boolean | undefined;
-  /** How often printing was asked for: every message opens for it. */
-  printing: number;
+  /** Print every message without changing which ones the reader opened. */
+  printing: boolean;
   onPrint: () => void;
 }) {
   const { session } = useMail();
@@ -102,10 +112,7 @@ function MessageCard({
   useEffect(() => {
     if (expandAll !== undefined) setOpen(expandAll);
   }, [expandAll]);
-  useEffect(() => {
-    if (printing) setOpen(true);
-  }, [printing]);
-  const visible = open;
+  const visible = printing || open;
   const said = message.quoted.segments
     .filter((s) => s.kind === "body" || s.kind === "signature")
     .map((s) => s.text)
@@ -220,6 +227,7 @@ function MessageCard({
               others={replyTargets(message)}
               sender={mine ? undefined : sender}
               subject={message.subject}
+              text={message.quoted.visibleText}
               thread={thread}
               original={message.originalUrl}
               onPrint={onPrint}
@@ -282,15 +290,16 @@ function focusBeside(button: HTMLElement): void {
 const DRAFT_LABEL_NOTE = "Applies when the draft is sent";
 export function ThreadView({
   iri,
-  back = "/mail/inbox",
+  back: returnTo = "/mail/inbox",
   folder,
-  headingLevel = 1,
+  beside = false,
 }: {
   iri: string;
   back?: string;
   /** The key of the folder it was opened from, when known. */
   folder?: string | undefined;
-  headingLevel?: 1 | 2;
+  /** Open in the reading pane of the current list. */
+  beside?: boolean;
 }) {
   const state = useThread(iri);
   const folders = useFolders();
@@ -301,15 +310,18 @@ export function ThreadView({
   const [deleting, setDeleting] = useState(false);
   const pathname = usePathname();
   const params = useSearchParams();
-  /** Read beside its list, rather than on a page of its own. */
-  const beside = params.has("t");
+  const back = beside ? listAddress(pathname, params) : returnTo;
   const section = useRef<HTMLElement>(null);
   const opened = useRef<string | undefined>(undefined);
   const markedRead = useRef<string | undefined>(undefined);
   const [expandAll, setExpandAll] = useState<boolean | undefined>(undefined);
-  const [printing, setPrinting] = useState(0);
+  const [printing, setPrinting] = useState(false);
   useEffect(() => {
-    if (printing && section.current) void printWhenReady(section.current);
+    if (!printing || !section.current) return;
+    const done = () => setPrinting(false);
+    window.addEventListener("afterprint", done);
+    void printWhenReady(section.current);
+    return () => window.removeEventListener("afterprint", done);
   }, [printing]);
   const unread = state.data?.messages.filter((m) => !m.read).map((m) => m.iri);
   const markRead = actions.markRead;
@@ -342,21 +354,21 @@ export function ThreadView({
   }, [iri, state.data, editing]);
   const show = (next: string) => {
     setComing(next);
-    const query = new URLSearchParams(params);
-    if (beside) query.set("t", encodeRef(next));
     // Going back leads to the list, not through everything read on the way.
-    router.replace(
-      beside
-        ? `${pathname}?${query}`
-        : `/mail/t/${encodeRef(next)}?back=${encodeURIComponent(back)}`,
-      { scroll: !beside },
-    );
+    if (beside) updateListAddress(listAddress(pathname, params, next), "replace");
+    else
+      router.replace(`/mail/t/${encodeRef(next)}?back=${encodeURIComponent(back)}`, {
+        scroll: true,
+      });
   };
   const step = (by: 1 | -1) => {
     const next = neighbour(comingNext() ?? iri, by);
     if (next) show(next);
   };
-  const close = () => router.push(back);
+  const close = () => {
+    if (beside) updateListAddress(back, "push");
+    else router.push(back);
+  };
   /** After filing or deleting: the next conversation beside a list, else back to the list. */
   const goOn = () => {
     const next = without(iri);
@@ -412,7 +424,15 @@ export function ThreadView({
           return (
             <>
               <div className="mail-actions">
-                <Link className="mail-back" href={back}>
+                <Link
+                  className="mail-back"
+                  href={back}
+                  onClick={(event) => {
+                    if (!beside || !plainClick(event)) return;
+                    event.preventDefault();
+                    close();
+                  }}
+                >
                   <ArrowLeft size={18} className="suite-rtl-mirror" aria-hidden="true" />
                   Back
                 </Link>
@@ -468,7 +488,7 @@ export function ThreadView({
                   }}
                 />
               )}
-              <AppHeading level={headingLevel} tabIndex={-1}>
+              <AppHeading level={beside ? 2 : 1} tabIndex={-1}>
                 {thread.subject}
               </AppHeading>
               <div className="mail-chips">
@@ -539,7 +559,7 @@ export function ThreadView({
                   last={i === thread.messages.length - 1}
                   expandAll={expandAll}
                   printing={printing}
-                  onPrint={() => setPrinting((n) => n + 1)}
+                  onPrint={() => setPrinting(true)}
                 />
               ))}
             </>

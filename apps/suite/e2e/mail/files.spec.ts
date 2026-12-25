@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { readFile } from "node:fs/promises";
 import { expect, type Page, test } from "@playwright/test";
 import { unzipSync } from "fflate";
@@ -54,6 +55,47 @@ async function openMessageWithFiles(page: Page) {
   await openThread(page, "Three files");
 }
 
+test("a reply keeps its words and quote when files are dropped and pasted", async ({ page }) => {
+  await importSampleMailbox(page);
+  await openThread(page, "Dinner on Friday?");
+  await page.getByRole("link", { name: "Reply", exact: true }).click();
+  const message = page.getByLabel("Message", { exact: true });
+  const files = page.getByRole("region", { name: "Attachments", exact: true });
+  const words = "Here are the plans and a picture.";
+  await message.fill(words);
+  const drop = await page.evaluateHandle(() => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File(["Meet at seven"], "plans.txt", { type: "text/plain" }));
+    return transfer;
+  });
+  await message.dispatchEvent("dragover", { dataTransfer: drop });
+  await expect(files.getByText("Drop files to attach them")).toBeVisible();
+  await message.dispatchEvent("drop", { dataTransfer: drop });
+  await drop.dispose();
+  await expect(page).toHaveURL(/\/mail\/compose\?draft=/);
+  await expect(files.getByRole("button", { name: "Remove plans.txt" })).toBeVisible();
+  await expect(message).toBeEditable();
+  await message.evaluate((box, data) => {
+    const clipboardData = new DataTransfer();
+    const bytes = Uint8Array.from(atob(data), (char) => char.charCodeAt(0));
+    clipboardData.items.add(new File([bytes], "river.png", { type: "image/png" }));
+    box.dispatchEvent(
+      new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }),
+    );
+  }, PNG);
+  await expect(files.getByRole("button", { name: "Remove river.png" })).toBeVisible();
+  await expect(message).toBeEditable();
+  await page.reload();
+  await expect(message).toHaveValue(words);
+  await expect(files.getByRole("listitem")).toHaveCount(2);
+  for (const name of ["plans.txt", "river.png"])
+    await expect(files.getByRole("button", { name: `Remove ${name}` })).toBeVisible();
+  await page.getByRole("button", { name: "Show quoted text" }).click();
+  await expect(message).toHaveValue(
+    /^Here are the plans and a picture\.\n\nOn [^\n]+ wrote:\n> I am making mushroom pie/,
+  );
+});
+
 test("a message's files are saved or downloaded together, and its picture shows itself", async ({
   page,
 }) => {
@@ -92,18 +134,27 @@ test("a message downloads as it arrived", async ({ page }) => {
 });
 
 test("a conversation prints as its messages, without the app around them", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
   await page.addInitScript(() => {
     window.print = () => document.documentElement.setAttribute("data-printed", "");
   });
   await importSampleMailbox(page);
   await openThread(page, "A bright afternoon by the river");
+  await expect(page.locator("html")).toHaveClass(/\bdark\b/);
+  const onScreen = await page.locator(".mail-message-content").count();
+  const screenColour = await page
+    .locator(".suite-shell")
+    .evaluate((el) => getComputedStyle(el).backgroundColor);
   await page.getByRole("button", { name: "More about this message", exact: true }).last().click();
   await page.getByRole("menuitem", { name: "Print conversation", exact: true }).click();
   await expect(page.locator("html[data-printed]")).toBeAttached();
   const messages = page.locator(".mail-message");
   await expect(page.locator(".mail-message-content")).toHaveCount(await messages.count());
 
-  await page.emulateMedia({ media: "print" });
+  await page.emulateMedia({ media: "print", colorScheme: "dark" });
+  await expect(page.locator(".suite-shell")).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await expect(page.locator(".mail-thread")).toHaveCSS("color", "rgb(0, 0, 0)");
+  await expect(messages.first().locator("time")).toHaveCSS("color", "rgb(68, 68, 68)");
   await expect(
     page.getByRole("heading", { name: "A bright afternoon by the river", exact: true }),
   ).toBeVisible();
@@ -114,6 +165,12 @@ test("a conversation prints as its messages, without the app around them", async
     page.locator(".mail-actions").first(),
     page.locator(".mail-reply-actions").first(),
     page.locator(".suite-topbar"),
+    page.locator(".suite-tabbar-slot"),
+    page.locator(".mail-compose-button"),
   ])
     await expect(gone).toBeHidden();
+  await page.emulateMedia({ media: "screen", colorScheme: "dark" });
+  await page.evaluate(() => window.dispatchEvent(new Event("afterprint")));
+  await expect(page.locator(".mail-message-content")).toHaveCount(onScreen);
+  await expect(page.locator(".suite-shell")).toHaveCSS("background-color", screenColour);
 });

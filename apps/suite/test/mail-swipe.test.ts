@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 // biome-ignore-all lint/style/noNonNullAssertion: DOM assertions establish the controls before use.
 import type { ComponentProps } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -96,6 +97,9 @@ it("says what a swipe will do while the row follows the finger, and springs back
   await touch(row, "touchmove", [200, 102]);
   expect(row.style.transform).toBe("translateX(50px)");
   expect(hint(host)?.textContent).toBe("Archive");
+  expect(row.querySelectorAll(":scope > td")).toHaveLength(4);
+  expect(row.querySelector(".mail-row-meta .mail-row-quick")).not.toBeNull();
+  expect(hint(host)?.closest("td")).toBe(row.querySelector(".mail-row-meta"));
   expect(row.dataset.swipeFar).toBeUndefined();
   await touch(row, "touchmove", [30, 102]);
   expect(hint(host)?.textContent).toBe("Delete");

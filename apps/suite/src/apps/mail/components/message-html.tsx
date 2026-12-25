@@ -1,24 +1,32 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { Button } from "@jeswr/suite-ui";
 import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { composeHref } from "../lib/client";
+import { composeHref, isForbidden } from "../lib/client";
 import { inlineImages } from "../lib/mime";
+import { mailHttpError } from "../lib/model";
 import { useMail } from "../state/mail-context";
 import { foldQuotes, placeImages, showLinkHosts } from "./message-frame";
 import { fitFrameToPaper } from "./print";
 
 // `break-word` splits a long word only when nothing else fits: a table keeps whole words, and one
-// that is too wide scrolls inside the frame.
-const STYLE = `html{overflow-x:auto}body{margin:0;font:15px/1.6 system-ui,sans-serif;overflow-wrap:break-word}
+// that is too wide scrolls inside the frame. Printers can omit backgrounds, so on paper even
+// inline white text needs dark ink. The sender's colours are left alone on screen.
+const STYLE = `html{overflow-x:auto;color:CanvasText}body{margin:0;font:15px/1.6 system-ui,sans-serif;overflow-wrap:break-word}
 img{max-width:100%;height:auto}img:not([src]){display:none}[data-alt]{font-style:italic}
 pre{white-space:pre-wrap}table{max-width:100%}
 blockquote{margin:8px 0;padding-inline-start:12px;border-inline-start:2px solid GrayText}
 summary{cursor:pointer;padding:8px 0;font-size:12px}
-@media print{summary{display:none}}
-[data-goes-to]{all:initial;unicode-bidi:isolate;direction:ltr;font:14px system-ui,sans-serif;color:CanvasText;background:Canvas}`;
+[data-goes-to]{all:initial;unicode-bidi:isolate;direction:ltr;font:14px system-ui,sans-serif;color:CanvasText;background:Canvas}
+@media print{
+html{color-scheme:light;overflow:visible}
+body,body *{color:#000 !important;background-color:transparent !important;overflow-wrap:anywhere;max-width:100%}
+a[href]{text-decoration:underline}
+summary{display:none}
+}`;
 /** Longer mail scrolls inside its frame. */
 const MAX_HEIGHT = 20_000;
 const NONE: ReadonlyMap<string, string> = new Map();
@@ -40,9 +48,8 @@ async function pictureAddress(picture: Blob): Promise<string> {
 function useInlineImages(html: string, original: string | undefined) {
   const { client } = useMail();
   const wanted = html.includes("data-inline-cid=");
-  const [state, setState] = useState<{ urls: ReadonlyMap<string, string>; failed: boolean }>({
+  const [state, setState] = useState<{ urls: ReadonlyMap<string, string>; error?: string }>({
     urls: NONE,
-    failed: false,
   });
   useEffect(() => {
     if (!wanted) return;
@@ -50,14 +57,22 @@ function useInlineImages(html: string, original: string | undefined) {
     const read = async () => {
       if (!original) throw new Error("The message has no original");
       const response = await client.binaryFetch(original);
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      if (!response.ok) throw mailHttpError(response.status);
       const images = await inlineImages(await response.arrayBuffer());
       const urls = await Promise.all(
         [...images].map(async ([id, blob]) => [id, await pictureAddress(blob)] as const),
       );
-      if (live) setState({ urls: new Map(urls), failed: false });
+      if (live) setState({ urls: new Map(urls) });
     };
-    read().catch(() => live && setState({ urls: NONE, failed: true }));
+    read().catch((failure: unknown) => {
+      if (live)
+        setState({
+          urls: NONE,
+          error: isForbidden(failure)
+            ? "You don't have access to these images."
+            : "Couldn't load the images that came with this message.",
+        });
+    });
     return () => {
       live = false;
     };
@@ -175,9 +190,7 @@ export function MessageHtml({
           </Button>
         </div>
       )}
-      {inline.failed && (
-        <p className="mail-muted">Couldn't load the images that came with this message.</p>
-      )}
+      {inline.error && <p className="mail-muted">{inline.error}</p>}
       <iframe
         // The policy of a page can't change, so another one is another page.
         key={String(showImages)}

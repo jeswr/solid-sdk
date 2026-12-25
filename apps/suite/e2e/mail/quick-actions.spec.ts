@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { importSampleMailbox, resetMailDemo } from "./helpers";
@@ -34,6 +35,17 @@ test.describe("with a mouse", () => {
     ];
     expect(buttons?.x).toBeLessThanOrEqual(date?.x ?? 0);
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    for (const [action, unread] of [
+      ["Mark read", "false"],
+      ["Mark unread", "true"],
+    ] as const) {
+      await button(page, `${action}: ${SUBJECT}`).click();
+      await expect(row).toHaveAttribute("data-unread", unread);
+      await expect(page.getByRole("status", { name: "Mail save status", exact: true })).toHaveText(
+        "",
+      );
+      await expect(page).toHaveURL(/\/mail\/inbox$/);
+    }
     await button(page, `Archive: ${SUBJECT}`).click();
     await expect(row).toHaveCount(0);
     await button(page, "Undo").click();

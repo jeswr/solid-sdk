@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { expect, type Page, test } from "@playwright/test";
 import { encodeRef } from "../../src/lib/refs";
 import { importSampleMailbox, resetMailDemo } from "./helpers";
@@ -39,10 +40,63 @@ test("answers without a click into the message, and returns to the conversation"
     await expect
       .poll(async () => (await message.boundingBox())?.y ?? height)
       .toBeLessThan(height / 3);
+    await page.setViewportSize({ width, height: 400 });
+    await expect(page.locator(".suite-tabbar-slot")).toBeHidden();
+    await expect(send).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole("button", { name: "Save draft", exact: true })).toBeInViewport({
+      ratio: 1,
+    });
   }
   await send.click();
   await expect(page).toHaveURL((url) => url.pathname === conversation);
   await expect(page.getByText("I'll bring the trowels.").last()).toBeVisible();
+});
+
+test("keeps Send and Save draft in view at 400px and above an overlaid keyboard", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto("/mail/compose?to=noel%40example.org");
+  const message = page.getByLabel("Message", { exact: true });
+  const tabs = page.locator(".suite-bottom-tabs");
+  const send = page.getByRole("button", { name: "Send", exact: true });
+  const save = page.getByRole("button", { name: "Save draft", exact: true });
+  await expect(message).toBeFocused();
+  await expect(tabs).toBeVisible();
+  await message.fill("Shall we meet at ten?");
+  // A browser that keeps the full layout height while the keyboard covers its lower half.
+  await page.evaluate(() => {
+    document.documentElement.setAttribute("data-phone-keyboard", "");
+    document.documentElement.style.setProperty("--keyboard-inset", "400px");
+  });
+  for (const action of [send, save]) {
+    await expect(action).toBeInViewport({ ratio: 1 });
+    await expect
+      .poll(() => action.evaluate((el) => el.getBoundingClientRect().bottom))
+      .toBeLessThanOrEqual(400);
+  }
+  await page.evaluate(() => {
+    document.documentElement.removeAttribute("data-phone-keyboard");
+    document.documentElement.style.removeProperty("--keyboard-inset");
+  });
+  // A short window, even without keyboard detection, must not scroll a strip of tabs into view.
+  await page.setViewportSize({ width: 320, height: 400 });
+  await expect(tabs).toBeHidden();
+  await expect(send).toBeInViewport({ ratio: 1 });
+  await expect(save).toBeInViewport({ ratio: 1 });
+  const main = page.locator(".suite-main");
+  await main.evaluate((el) => el.scrollTo(0, el.scrollHeight));
+  await expect(send).toBeInViewport({ ratio: 1 });
+  await expect(save).toBeInViewport({ ratio: 1 });
+  expect(await main.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await save.click();
+  await expect(page).toHaveURL(/\/mail\/compose\?draft=/);
+  await expect(tabs).toBeHidden();
+  await expect(save).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 390, height: 800 });
+  await expect(tabs).toBeInViewport({ ratio: 1 });
+  await page.reload();
+  await expect(message).toHaveValue("Shall we meet at ten?");
 });
 
 test("fills in a new task or event from a message, with the way back to it", async ({ page }) => {
@@ -58,9 +112,27 @@ test("fills in a new task or event from a message, with the way back to it", asy
     await expect(page).toHaveURL((url) => url.pathname === path);
     const title = page.getByRole("textbox", { name: /^(?:Task title|Title)/ }).first();
     await expect(title).toHaveValue(/aturday at the garden/);
-    await expect(page.getByRole("textbox", { name: /^Description/ })).toHaveValue(
-      `From this email: ${back}`,
-    );
+    const description = page.getByRole("textbox", { name: /^Description/ });
+    if (item === "Add to Tasks") {
+      await expect(description).toHaveValue(`From this email: ${back}`);
+      continue;
+    }
+    const excerpt =
+      "The east gate will be open from half past nine. Bring gloves if you have them; I have spare trowels and a flask of coffee.";
+    const text = `${excerpt}\n\nOpen the email: ${back}`;
+    const params = new URL(page.url()).searchParams;
+    expect(params.getAll("people")).toEqual(["noel@example.org"]);
+    expect(params.get("text")).toBe(text);
+    await expect(title).toHaveValue("Saturday at the garden");
+    await expect(description).toHaveValue(text);
+    const invitations = page.getByRole("list", { name: "Email invitations" });
+    await expect(invitations.getByRole("listitem")).toHaveText(["noel@example.org"]);
+    await expect(page.getByRole("button", { name: "Save", exact: true })).toBeVisible();
+    await expect(page.getByRole("alertdialog")).toHaveCount(0);
+    await description.fill("Meet at the east gate.");
+    await invitations.getByRole("button", { name: "Remove noel@example.org" }).click();
+    await expect(invitations).toHaveCount(0);
+    await expect(description).toHaveValue("Meet at the east gate.");
   }
 });
 

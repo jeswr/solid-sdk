@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   Button,
@@ -18,7 +19,7 @@ import { downloadBlobUrl, rasterBlobUrl } from "@jeswr/suite-ui/blob-url";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { encodeRef } from "@/lib/refs";
-import { type AttachmentView, mailErrorMessage } from "../lib/client";
+import { type AttachmentView, isForbidden, mailErrorMessage } from "../lib/client";
 import { attachmentBlob, saveToDrive } from "../state/files";
 import { useMail } from "../state/mail-context";
 
@@ -31,7 +32,7 @@ export function MailAttachment({ attachment }: { attachment: AttachmentView }) {
   const { client, session } = useMail();
   const [open, setOpen] = useState(false);
   const [blob, setBlob] = useState<Blob>();
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<"forbidden" | "unreachable">();
   const [attempt, setAttempt] = useState(0);
   const [saving, setSaving] = useState(false);
   const [download, setDownload] = useState<string>();
@@ -70,13 +71,13 @@ export function MailAttachment({ attachment }: { attachment: AttachmentView }) {
     // The picture beside the name may have brought the file already.
     if (!(open || near) || blob) return;
     let live = true;
-    setError(false);
+    setError(undefined);
     attachmentBlob(client, attachment).then(
       (value) => {
         if (live) setBlob(value);
       },
-      () => {
-        if (live) setError(true);
+      (failure: unknown) => {
+        if (live) setError(isForbidden(failure) ? "forbidden" : "unreachable");
       },
     );
     return () => {
@@ -145,8 +146,8 @@ export function MailAttachment({ attachment }: { attachment: AttachmentView }) {
             {formatBytes(attachment.size)} · {attachment.contentType}
           </DialogDescription>
           {error ? (
-            <ErrorState error="unreachable" actions={{ retry: () => setAttempt((n) => n + 1) }}>
-              <p>Couldn't load the attachment.</p>
+            <ErrorState error={error} actions={{ retry: () => setAttempt((n) => n + 1) }}>
+              {error === "unreachable" && <p>Couldn't load the attachment.</p>}
             </ErrorState>
           ) : !blob ? (
             <LoadingSkeleton preset="detail" />

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 /** Fits between the margins of A4 and Letter, where a frame can't grow with its text. */
 const PAPER_WIDTH = "680px";
 const WAIT = 3000;
@@ -16,6 +17,7 @@ const isReady = (frame: HTMLIFrameElement) => {
 export async function printWhenReady(view: HTMLElement): Promise<void> {
   const until = Date.now() + WAIT;
   do {
+    if (!view.isConnected) return;
     // Also lets the menu it was chosen from close first.
     await new Promise((resolve) => setTimeout(resolve, 100));
   } while (Date.now() < until && ![...view.querySelectorAll("iframe")].every(isReady));
@@ -49,5 +51,6 @@ export function fitFrameToPaper(current: () => HTMLIFrameElement | null): () => 
   return () => {
     window.removeEventListener("beforeprint", before);
     window.removeEventListener("afterprint", after);
+    after();
   };
 }
