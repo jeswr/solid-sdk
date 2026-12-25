@@ -1409,7 +1409,11 @@ describe("Solid shell over the account manager", () => {
     ).toBe("private content");
     // The request names its account and never prompts; the active-account fetch is unused.
     expect(h.manager.fetchFor).toHaveBeenCalledWith(alice.webId, { interactive: false });
-    expect(h.resourceFetch).toHaveBeenCalledWith(`${account.storageUrl}private`, init);
+    // A stored answer is checked with the pod before it is used.
+    expect(h.resourceFetch).toHaveBeenCalledWith(`${account.storageUrl}private`, {
+      ...init,
+      cache: "no-cache",
+    });
     expect(h.manager.fetch).not.toHaveBeenCalled();
     expect(h.manager.nonInteractiveFetch).not.toHaveBeenCalled();
   });
@@ -2310,6 +2314,85 @@ describe("Solid shell over the account manager", () => {
     h.remembered.set(bob.webId, bob);
     expect((await h.backend.restoreAll()).map((account) => account.webId)).toEqual([bob.webId]);
     expect(h.manager.remove).toHaveBeenCalledExactlyOnceWith(alice.webId);
+  });
+
+  it("reads the profile while the session is still being restored, and only once", async () => {
+    const h = harness();
+    h.remembered.set(alice.webId, alice);
+    Object.assign(h.manager, {
+      remembered: vi.fn(async () => [{ webId: alice.webId, live: false, active: true }]),
+    });
+    const gate = deferred<void>();
+    h.manager.restoreAll.mockImplementation(async () => {
+      await gate.promise;
+      return [h.commit(alice)];
+    });
+    const restoring = h.backend.restoreAll();
+    await vi.waitFor(() => expect(h.publicFetch).toHaveBeenCalledOnce());
+    // Nothing is listed until pod-auth has verified the session.
+    expect(h.manager.accounts()).toEqual([]);
+    gate.resolve();
+    expect(await restoring).toEqual([
+      expect.objectContaining({ webId: alice.webId, name: "Alice" }),
+    ]);
+    expect(h.publicFetch).toHaveBeenCalledOnce();
+    expect(h.publicFetch.mock.calls[0]?.[1]).toMatchObject({ credentials: "omit" });
+  });
+
+  it("lists no account for a profile read ahead when its session does not restore", async () => {
+    const h = harness();
+    Object.assign(h.manager, {
+      remembered: vi.fn(async () => [{ webId: alice.webId, live: false, active: true }]),
+    });
+    expect(await h.backend.restoreAll()).toEqual([]);
+    await vi.waitFor(() => expect(h.publicFetch).toHaveBeenCalledOnce());
+  });
+
+  it("reads the profile again when the early read failed", async () => {
+    const h = harness();
+    h.remembered.set(alice.webId, alice);
+    Object.assign(h.manager, {
+      remembered: vi.fn(async () => [{ webId: alice.webId, live: false, active: true }]),
+    });
+    h.publicFetch.mockRejectedValueOnce(new Error("offline"));
+    h.manager.restoreAll.mockImplementation(async () => {
+      await vi.waitFor(() => expect(h.publicFetch).toHaveBeenCalledOnce());
+      return [h.commit(alice)];
+    });
+    expect((await h.backend.restoreAll())[0]?.name).toBe("Alice");
+    expect(h.publicFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not wait a second time for a profile that took too long", async () => {
+    const h = harness();
+    h.remembered.set(alice.webId, alice);
+    Object.assign(h.manager, {
+      remembered: vi.fn(async () => [{ webId: alice.webId, live: false, active: true }]),
+    });
+    const limit = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(limit.signal);
+    try {
+      h.publicFetch.mockImplementation(async () => {
+        limit.abort(new DOMException("Too slow", "TimeoutError"));
+        throw limit.signal.reason;
+      });
+      expect((await h.backend.restoreAll())[0]?.name).toBe(alice.webId);
+      expect(h.publicFetch).toHaveBeenCalledOnce();
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
+  it("restores accounts when the remembered list cannot be read ahead", async () => {
+    const h = harness();
+    h.remembered.set(alice.webId, alice);
+    Object.assign(h.manager, {
+      remembered: vi
+        .fn(async () => [{ webId: alice.webId, live: true, active: true }])
+        .mockRejectedValueOnce(new Error("storage unavailable")),
+    });
+    expect((await h.backend.restoreAll())[0]?.name).toBe("Alice");
+    expect(h.publicFetch).toHaveBeenCalledOnce();
   });
 
   it("keeps verified roots and a WebID fallback when profile display reads fail", async () => {

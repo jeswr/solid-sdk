@@ -66,6 +66,12 @@ When ancestor discovery is exhausted, `evidence` records `assumed-origin-root`. 
 does not authorize `did:service`, `lws:capability`, or root ACQ statements; only
 `notify:subscription` entries are mapped until a root is verified (SSD-CLI-16).
 
+`discoverStorage(url, options)` returns `{ description, features }`: the description and what
+`capabilities()` derives from it. It probes a Solid root while the description is still being
+read, so it takes two round trips after the root is found instead of five; the probe is wasted
+when the description already says everything. `probe(root, fetch, { head })` accepts the root's
+own HEAD headers for the same reason.
+
 ```ts
 import { resolveStorageDescription, probe } from '@jeswr/storage-capabilities';
 import { createMemoryCache, createIndexedDbCache } from '@jeswr/storage-capabilities/cache';

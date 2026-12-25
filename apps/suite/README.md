@@ -65,6 +65,18 @@ one is made for the owner alone, and `privateTypeIndex.ttl` and `prefs.ttl` are 
 (the app sees 403) while others can read them. The demo pod skips both. Health, Money and other
 apps with only private data use `ownerOnlyContainers` (`src/lib/private-container.ts`).
 
+## Browser tests
+
+`e2e/<app>` drives each app in the demo pod, on a production build with fixtures. A pull request runs
+the specs of the apps it touches at 1280 and 375 px; the nightly run covers 375, 768 and 1280 px in
+light and dark. So check these before you call a spec done:
+
+- Below 1024 px the sidebar is a drawer: press "Toggle sidebar" first.
+- Phones are narrower than 768 px. Tablets get the desktop layout with the drawer.
+- Write files to `artifacts/`, never next to the specs.
+
+`e2e/shell-css` runs the shell against a Community Solid Server under `next dev`, nightly only.
+
 ## Journeys on a real server
 
 `e2e/live` walks a production build beside a real Community Solid Server, both over HTTPS on this
@@ -78,7 +90,8 @@ pnpm run test:e2e:live   # starts the servers, runs the journeys, stops them
 
 A page fails its test on an uncaught error, or when its owner's own pod answers 401 or 403.
 `SUITE_LIVE_REUSE=1` uses a stack already started with `node e2e/live/stack.mjs`;
-`SUITE_E2E_CHROMIUM` names another Chromium. Run them with `--trace off`: a trace would hold the
+`SUITE_E2E_CHROMIUM` names another Chromium, and `SUITE_LIVE_BROWSER` is `firefox` or `webkit` for
+those browsers. Run them with `--trace off`: a trace would hold the
 throwaway accounts' sign-in.
 
 `accounts.spec.ts` repeats signing in and saving over the ways an account can be set up: several
@@ -94,7 +107,7 @@ set-ups with ACP; the nightly gate runs every journey on all five combinations b
 | `SUITE_CSS_ACCESS` | WAC by default. `acp` with the server's root passing nothing on, as in its ready-made `file-acp.json`; `acp-open` as `default.json` comes when ACP is switched on in it, where everyone can read every pod and the suite refuses to save |
 | `SUITE_CSS_PODS` | `subdomain` gives each pod its own hostname |
 
-Nightly: 7, 7 with ACP, 7 with subdomains, 8, and 8 with ACP. `e2e/live/known-gaps.ts` lists what is
+Nightly: 7, 7 with ACP, 7 with subdomains, 8, and 8 with ACP, and 7 in Firefox and in WebKit. `e2e/live/known-gaps.ts` lists what is
 expected to fail where. Such a journey still runs, and fails the run once it passes, so remove its
 entry with the fix. Node Solid Server is not in the list: no suite app can sign in there
 (`scripts/sign-in-live/README.md` says why).

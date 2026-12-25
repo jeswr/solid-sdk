@@ -822,6 +822,11 @@ button.suite-chip[aria-pressed="true"]:disabled {
 .su-button-primary:hover {
   background: var(--primary);
 }
+/* The muted text of an unavailable button can't be read on the primary colour. */
+.su-button-primary:disabled {
+  background: var(--surface-2);
+  border-color: var(--surface-2);
+}
 .su-button:focus-visible,
 .su-image-viewport:focus-visible {
   outline: 2px solid var(--ring);

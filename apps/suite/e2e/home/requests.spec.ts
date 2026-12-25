@@ -76,7 +76,7 @@ test.describe("scenario 9: requests (accessRequests)", () => {
     page,
   }) => {
     await page.goto("/permissions");
-    const link = page.locator("a.hm-permission-requests");
+    const link = page.getByRole("link", { name: /^Requests/ });
     await expect(link).toHaveAccessibleName(/^Requests\s*1 pending$/);
     await expect(link.locator(".hm-permission-count")).toHaveText("1 pending");
     await link.click();
