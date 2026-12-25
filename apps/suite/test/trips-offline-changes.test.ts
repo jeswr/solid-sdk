@@ -6,6 +6,7 @@ import {
   aboutOf,
   addressed,
   apply,
+  changeText,
   differences,
   keptChanges,
   offlineStore,
@@ -631,4 +632,45 @@ it("does not attach a booking to an unrelated trip created at the same time", ()
       trips: [porto, { ...item, id: at("other"), name: "Separate holiday" }],
     }),
   ).toBeUndefined();
+});
+
+it("gives a person plain details to copy without internal names and ticket URLs", () => {
+  const plan = changeText({ kind: "new trip", id: porto.id, trip: porto });
+  expect(plan).toContain("New trip");
+  expect(plan).toContain("start date: 2027-01-01");
+  expect(plan).not.toContain(porto.id);
+  const entry = {
+    kind: "put",
+    id: porto.id,
+    create: true,
+    item: {
+      ...lunch,
+      reservationNumber: "TICKET9",
+      underName: "Lee",
+      tickets: [{ name: "Private", url: "https://private.example/ticket" }],
+    },
+  } as const;
+  const text = changeText({ ...entry, item: { ...entry.item, tickets: [...entry.item.tickets] } });
+  expect(text).toContain("Add booking");
+  expect(text).toContain("Restaurant");
+  expect(text).toContain("confirmation number: TICKET9");
+  expect(text).toContain("under name: Lee");
+  expect(text).not.toMatch(/Reservation|private.example|Private/);
+  expect(
+    changeText({ kind: "booking", id: lunch.id, from: lunch, to: { ...lunch, title: "Supper" } }),
+  ).toBe("Edit booking\ntitle: Supper");
+  expect(changeText({ kind: "take off", id: porto.id, item: lunch })).toContain("Remove booking");
+  expect(changeText({ kind: "delete trip", id: porto.id, trip: porto })).toContain("Delete trip");
+});
+it("waits for consent when a copy has no usable record of the previous audience", async () => {
+  const t = await away();
+  t.offline.edit(t.id, { name: "Books and cafés" });
+  await t.idle();
+  const result = await replay(t.kept, t.state, never, {
+    readers: () => ({ people: [], editors: [], link: true }),
+    retainMissing: true,
+  });
+  expect(result.wider).toHaveLength(1);
+  expect(t.trip(t.id).name).toBe("Lisbon");
+  expect(t.kept.read()?.now.trips[0]?.name).toBe("Books and cafés");
 });

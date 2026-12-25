@@ -15,6 +15,7 @@ import {
   type TripSnapshot,
   type TripsStore,
 } from "@jeswr/solid-trips";
+import { kindLabels } from "../booking-form";
 import { addItems, readNotes, readWords, removeItem, tickItem, writeText } from "../packing";
 import { type SeenReaders, savedStore } from "./saved";
 
@@ -683,9 +684,20 @@ export function changeText(op: Operation): string {
         value !== undefined &&
         (op.kind !== "booking" || value !== op.from[key as keyof Reservation]),
     )
-    .map(
-      ([key, value]) =>
-        `${key.replace(/[A-Z]/g, (letter) => " " + letter.toLowerCase())}: ${value}`,
-    );
-  return [op.kind, ...details].join("\n");
+    .map(([key, value]) => {
+      if (key === "kind") return kindLabels[value as Reservation["kind"]];
+      const label =
+        key === "reservationNumber"
+          ? "confirmation number"
+          : key.replace(/[A-Z]/g, (letter) => " " + letter.toLowerCase());
+      return `${label}: ${value}`;
+    });
+  const headings = {
+    "new trip": "New trip",
+    "delete trip": "Delete trip",
+    booking: "Edit booking",
+    put: "Add booking",
+    "take off": "Remove booking",
+  };
+  return [headings[op.kind], ...details].join("\n");
 }

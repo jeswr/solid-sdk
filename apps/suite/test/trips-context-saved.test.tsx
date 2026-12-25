@@ -6,12 +6,12 @@ import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi, onTestFinished as whenDone } from "vitest";
 import { StorageNotice } from "../src/apps/trips/components/storage-notice";
 import { tripChangesKey } from "../src/apps/trips/lib/data/offline-key";
 import { openTrips } from "../src/apps/trips/lib/data/open";
 import { savedStore, savedTripsKey } from "../src/apps/trips/lib/data/saved";
-import { ticketCopies } from "../src/apps/trips/lib/data/tickets";
+import { SPARE_FOR, ticketCopies, ticketUploads } from "../src/apps/trips/lib/data/tickets";
 import {
   TripsProvider,
   usePodAway,
@@ -859,4 +859,86 @@ it("treats the demo pod as unavailable offline and shows only confirmed or queue
   expect(text()).toBe("Faro live edit");
   expect(remote.store.saveTrip).toHaveBeenCalledTimes(1);
   expect(host.querySelector("output")?.textContent).toBe("there saved");
+});
+
+it("does not retry an abandoned conflict decision", async () => {
+  saved();
+  connection = "offline";
+  vi.mocked(openTrips).mockRejectedValueOnce(gone);
+  await show();
+  await press("Rename");
+  const remote = opened("Braga");
+  const reply = Promise.withResolvers<never>();
+  vi.mocked(remote.store.saveTrip).mockImplementationOnce(() => reply.promise);
+  vi.mocked(openTrips).mockResolvedValue(remote);
+  await setConnection("online");
+  const [, choice] = toasts.error.mock.lastCall ?? [];
+  await act(async () => choice.action.onClick());
+  await act(() => root.unmount());
+  root = createRoot(host);
+  await act(async () => reply.reject(new Error("Refused")));
+  expect(openTrips).toHaveBeenCalledTimes(2);
+  expect(localStorage.getItem(changes)).toContain("Faro");
+});
+it("waits for an active save before a focus retry, including browsers without Web Locks", async ({
+  onTestFinished,
+}) => {
+  onTestFinished(() => vi.unstubAllGlobals());
+  vi.stubGlobal("navigator", { ...navigator, locks: undefined });
+  const remote = opened();
+  vi.mocked(openTrips).mockResolvedValue(remote);
+  const reply = Promise.withResolvers<never>();
+  vi.mocked(remote.store.saveTrip)
+    .mockRejectedValueOnce(new Error("Refused"))
+    .mockImplementationOnce(() => reply.promise);
+  await show();
+  await setConnection("offline");
+  await press("Rename");
+  await setConnection("online");
+  expect(openTrips).toHaveBeenCalledTimes(2);
+  await press("Rename");
+  await act(async () => window.dispatchEvent(new Event("focus")));
+  expect(openTrips).toHaveBeenCalledTimes(2);
+  await act(async () => reply.reject(new Error("Offline")));
+  await act(async () => window.dispatchEvent(new Event("focus")));
+  expect(openTrips).toHaveBeenCalledTimes(3);
+});
+it.each([
+  true,
+  false,
+])("removes old unattached uploads and keeps the ones still queued (%s)", async (waiting) => {
+  whenDone(() => vi.unstubAllGlobals());
+  const { IDBFactory } = createRequire(resolve("../../packages/solid-offline/package.json"))(
+    "fake-indexeddb",
+  ) as { IDBFactory: new () => IDBFactory };
+  vi.stubGlobal("indexedDB", new IDBFactory());
+  vi.stubGlobal("Blob", NodeBlob);
+  const files = ticketUploads(session.webId, session.storageUrl);
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() - SPARE_FOR - 60_000);
+  const file = Object.assign(new NodeBlob(["%PDF-1.7 pass"]), {
+    name: "Pass.pdf",
+  }) as unknown as File;
+  const loose = await files.add(file);
+  const named = await files.add(file);
+  clock.mockRestore();
+  if (waiting) {
+    const base = { trips: [trip], reservations: [booking] };
+    localStorage.setItem(
+      changes,
+      JSON.stringify({
+        base,
+        now: { trips: [trip], reservations: [{ ...booking, tickets: [named] }] },
+        at: 1,
+      }),
+    );
+  }
+  saved();
+  connection = "offline";
+  vi.mocked(openTrips).mockRejectedValue(gone);
+  await show();
+  await vi.waitFor(async () => expect(await files.open(loose.url).catch(() => null)).toBeNull());
+  if (waiting) expect(await (await files.open(named.url)).text()).toBe("%PDF-1.7 pass");
+  else
+    await vi.waitFor(async () => expect(await files.open(named.url).catch(() => null)).toBeNull());
+  files.close();
 });
