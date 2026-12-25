@@ -186,8 +186,9 @@ export function CalendarTrash() {
     const { name, start } = item.event;
     setHomeless(undefined);
     void change(items.indexOf(item), async () => {
-      // Its deletion may be waiting for a connection, and would take it away again.
-      withdrawal(item.original)?.();
+      // Its deletion may be waiting for a connection, and would take it away again. One that is
+      // on its way must end first: until then the copy may be all there is.
+      if (withdrawal(item.original)?.() === false) throw new Error("Still being deleted");
       await restoreEvent(session, item, calendar);
       reload();
       const audience = await calendarAudience(session, calendar);
