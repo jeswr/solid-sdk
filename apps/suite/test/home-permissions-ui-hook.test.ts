@@ -513,6 +513,18 @@ it("keeps what it showed when the connection goes during a later check, and neve
   expect(mocks.load).toHaveBeenCalledTimes(4);
 });
 
+it("a check cut off after a change here doesn't show the list from before the change", async () => {
+  await mount(h(Probe));
+  mocks.load.mockImplementationOnce(async () => {
+    Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
+    return { ...snapshot, rows: [], failures: [{ url: `${ROOT}drive/`, reason: "network" }] };
+  });
+  await act(() => binding.revoke(binding.rows[0] as AgentRow));
+  expect(mocks.apply).toHaveBeenCalledTimes(1);
+  expect(binding.status).toBe("error");
+  expect(binding.rows).toEqual([]);
+});
+
 it("the first check, cut off by the connection, shows what it found or that it could not check", async () => {
   const failures = [{ url: `${ROOT}drive/`, reason: "network" }];
   mocks.load.mockImplementationOnce(async () => {

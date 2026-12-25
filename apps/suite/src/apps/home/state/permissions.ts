@@ -268,6 +268,8 @@ interface SessionCache {
   identity: string;
   people: ReturnType<typeof createPeopleNameResolver>;
   snapshot?: PermissionsSnapshot;
+  /** Access was changed here since the snapshot, so it no longer says who has it. */
+  outdated?: boolean;
   /**
    * Who had the whole pod checked. Later checks go as far, so that nothing found drops out. One that
    * the page started by itself does so only while the connection does not ask for little data.
@@ -427,6 +429,11 @@ export function usePermissions() {
     const run = { seq, changed: false };
     running.current = whole ? run : undefined;
     setChecking(true);
+    const showEarlier = () => {
+      if (!sessionCache.snapshot || sessionCache.outdated) return false;
+      dispatch({ type: "loaded", snapshot: sessionCache.snapshot });
+      return true;
+    };
     try {
       // Existing discovery supplies registrations; the permissions model owns all aggregation.
       let locations: Awaited<ReturnType<typeof readTypeIndexes>>["locations"] = [];
@@ -484,7 +491,7 @@ export function usePermissions() {
       // The connection went during the check. What an earlier one found says more than the rest of
       // this one, and "nothing shared" would be a guess. The page checks again once it is back.
       if (!navigator.onLine && snapshot.failures.length) {
-        if (sessionCache.snapshot) return;
+        if (showEarlier()) return;
         if (!snapshot.rows.length) {
           dispatch({ type: "error" });
           return;
@@ -501,6 +508,7 @@ export function usePermissions() {
         });
       const current: PermissionsSnapshot = { ...snapshot, rows: named(snapshot.rows) };
       sessionCache.snapshot = current;
+      sessionCache.outdated = false;
       dispatch({ type: "loaded", snapshot: current });
       // Paint fallback names immediately and apply each foreign name as it settles:
       // one slow profile or Client ID Document never holds back the others.
@@ -524,8 +532,8 @@ export function usePermissions() {
           void sessionCache.people(row.id).then((name) => apply(row.key, name));
       }
     } catch {
-      const kept = !navigator.onLine && sessionCache.snapshot;
-      if (mounted.current && seq === generation.current && !kept) dispatch({ type: "error" });
+      if (!mounted.current || seq !== generation.current) return;
+      if (navigator.onLine || !showEarlier()) dispatch({ type: "error" });
     } finally {
       if (mounted.current && walk.current?.signal === signal) {
         setChecking(false);
@@ -609,6 +617,7 @@ export function usePermissions() {
   const acquire = useCallback(() => {
     const lock = {};
     sessionCache.writing = lock;
+    sessionCache.outdated = true;
     for (const listener of sessionCache.busy) listener();
     return lock;
   }, [sessionCache]);
