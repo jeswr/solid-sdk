@@ -583,6 +583,38 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     await view.unmount();
   });
   it.each([
+    false,
+    true,
+  ])("returns to the same contact after a late virtual row, unless focus moved (%s)", async (moved) => {
+    env.width = 375;
+    const view = await setup();
+    const amir = findRow(view.host, "Amir Vale");
+    await click(amir.querySelector(".con-name") as Element);
+    await settle(() => expect(view.host.querySelector(".con-detail")).not.toBeNull());
+    // A narrow screen hides the virtual list until the card closes. Only its
+    // first row has been laid out when the list becomes visible again.
+    const parent = amir.parentElement as Element;
+    const next = amir.nextSibling;
+    amir.remove();
+    try {
+      await click(button(view.host.querySelector(".con-detail") as Element, "Back to contacts"));
+      await settle(() => expect(env.href).toBe("/contacts"));
+      const ada = findRow(view.host, "Ada Fern");
+      await act(async () => {
+        for (let frame = 0; frame < 5; frame++) {
+          await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        }
+      });
+      const star = ada.querySelector<HTMLButtonElement>('[aria-label="Star Ada Fern"]');
+      if (moved) star?.focus();
+      parent.insertBefore(amir, next);
+      await settle(() => expect(document.activeElement).toBe(moved ? star : amir));
+    } finally {
+      if (!amir.isConnected) parent.insertBefore(amir, next);
+      await view.unmount();
+    }
+  });
+  it.each([
     375, 1280,
   ])("restores focus to the empty-state action after unstarring the only rendered contact at %spx", async (width) => {
     env.width = width;
