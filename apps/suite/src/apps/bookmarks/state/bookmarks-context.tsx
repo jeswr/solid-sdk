@@ -5,9 +5,8 @@
 import { verifyPrivateDemoAccess } from "@jeswr/pod-access/roles";
 import { parseBookmark } from "@jeswr/solid-bookmark";
 import { BookmarkPrivacyError, createBookmarkRepository } from "@jeswr/solid-bookmark/pod";
-import { createMemoryCache } from "@jeswr/storage-capabilities/cache";
-import { createPodClient, StorageError } from "@jeswr/storage-client";
-import { ErrorState, toast } from "@jeswr/suite-ui";
+import { StorageError } from "@jeswr/storage-client";
+import { toast } from "@jeswr/suite-ui";
 import {
   createContext,
   type ReactNode,
@@ -19,13 +18,16 @@ import {
 } from "react";
 import { changeTouches, foldersOf, groupReloads } from "@/lib/pod-reloads";
 import { UNSAVED_BOOKMARK } from "@/lib/session/app-draft-cleanup";
+import { openPodClient } from "@/lib/session/pod-client";
 import type { PodSession } from "@/lib/session/pod-session";
 import { useOptionalAccounts } from "@/shell/session/accounts-context";
 import type { AccountsContextValue } from "@/shell/session/accounts-provider";
+import { signedOutAccounts } from "@/shell/session/signed-out";
 import { ensureSample } from "../demo/sample";
 import { createLibraryStore, type LibraryStore, type Unsaved } from "./library-store";
 
 const Context = createContext<LibraryStore | null>(null);
+const COPY_REFUSED = "bookmarks.copy-refused";
 const DISCOVERY_TIMEOUT_MS = 30_000;
 /** The same bound as the bookmark package's own reads. */
 const BOOKMARK_MAX_BYTES = 1_048_576;
@@ -53,9 +55,12 @@ function saveFailureMessage(error: unknown, { left, total }: Unsaved): string {
 export function BookmarksProvider({
   session,
   children,
+  fallback,
 }: {
   session: PodSession;
   children: ReactNode;
+  /** Shown when the storage can't be opened. */
+  fallback: (retry: () => void) => ReactNode;
 }) {
   const [store, setStore] = useState<LibraryStore | null>(null);
   const [error, setError] = useState(false);
@@ -70,8 +75,13 @@ export function BookmarksProvider({
      * when saves fail. The session's own `active` ends with the app, so ask the shell. */
     const current = () => {
       if (!opening?.active) return true;
-      const { webId, storageUrl } = opening.getActiveAccount?.() ?? {};
-      return webId === session.webId && storageUrl === session.storageUrl;
+      const account = opening.getActiveAccount?.();
+      return (
+        account?.webId === session.webId &&
+        account.storageUrl === session.storageUrl &&
+        // Signing out can take a while, with the messages of this account already closed.
+        !signedOutAccounts().some(({ id }) => id === account.id)
+      );
     };
     const controller = new AbortController();
     let opened: LibraryStore | undefined;
@@ -86,12 +96,7 @@ export function BookmarksProvider({
     void Promise.resolve()
       .then(async () => {
         controller.signal.throwIfAborted();
-        const { storage } = await createPodClient({
-          fetch: session.fetch,
-          storage: session.storageUrl,
-          capabilities: createMemoryCache(),
-          signal: controller.signal,
-        });
+        const { storage } = await openPodClient(session, { signal: controller.signal });
         clearTimeout(timeout);
         if (!live || controller.signal.aborted) return;
         const repository = createBookmarkRepository({
@@ -125,8 +130,13 @@ export function BookmarksProvider({
               try {
                 if (current()) await navigator.clipboard.writeText(typed);
                 toast.dismiss(id);
+                toast.dismiss(COPY_REFUSED);
               } catch {
-                toast.error("Couldn't copy. Allow this site to use the clipboard, then try again.");
+                // One message however often it is refused.
+                toast.error(
+                  "Couldn't copy. Allow this site to use the clipboard, then try again.",
+                  { id: COPY_REFUSED },
+                );
               }
             };
             toast.error(`Bookmarks: ${message}`, {
@@ -162,15 +172,18 @@ export function BookmarksProvider({
         setStore(opened);
         void opened.load();
         const library = opened;
-        const reloads = groupReloads(() => library.load());
+        const reloads = groupReloads(() => library.reload());
         const stop = session.subscribe((url) => {
           const { items, saving } = library.getSnapshot();
+          // Every write announces itself: working out the folders of thousands of bookmarks each
+          // time took a third of the time of a change to all of them.
+          if (saving) return;
           const folders = foldersOf(
             session.storageUrl,
             ["bookmarks/"],
             items.map(({ id }) => id),
           );
-          if (!saving && changeTouches(url, folders)) reloads.request();
+          if (changeTouches(url, folders)) reloads.request();
         });
         off = () => {
           stop();
@@ -189,14 +202,7 @@ export function BookmarksProvider({
       opened?.dispose();
     };
   }, [session, attempt]);
-  if (error)
-    return (
-      <div className="bkm-page">
-        <ErrorState error="unreachable" actions={{ retry: () => setAttempt((value) => value + 1) }}>
-          <p>Couldn't open your bookmark storage.</p>
-        </ErrorState>
-      </div>
-    );
+  if (error) return fallback(() => setAttempt((value) => value + 1));
   return <Context value={store}>{children}</Context>;
 }
 export function useBookmarks() {
@@ -210,6 +216,7 @@ const initial = {
   error: null,
   saving: 0,
   importRemaining: 0,
+  progress: null,
 };
 const noSubscribe = () => () => {};
 export function useBookmarkSnapshot() {

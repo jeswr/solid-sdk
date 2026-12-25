@@ -3,15 +3,18 @@
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import type { Deck, Slide } from "@jeswr/solid-slides";
+import type { Slide } from "@jeswr/solid-slides";
 import { type CSSProperties, type MouseEvent, memo, type ReactNode } from "react";
 import {
   BODY_SIZE,
   type Box,
+  deckFonts,
+  deckPalette,
   isOpening,
-  PALETTES,
+  type Look,
   type Regions,
   SLIDE_WIDTH,
+  sameLook,
   shownMedia,
   slideHeight,
   slideRegions,
@@ -37,11 +40,12 @@ export function SlidePaper({
   layout,
   children,
 }: {
-  deck: Pick<Deck, "theme" | "aspectRatio">;
+  deck: Look;
   layout: Slide["layout"];
   children: ReactNode;
 }) {
-  const palette = PALETTES[deck.theme];
+  const palette = deckPalette(deck);
+  const fonts = deckFonts(deck);
   const height = slideHeight(deck.aspectRatio);
   return (
     <div
@@ -61,7 +65,8 @@ export function SlidePaper({
     >
       <div
         className="sld-slide"
-        data-theme={deck.theme}
+        data-heading={fonts.heading}
+        data-text={fonts.body}
         data-layout={layout}
         style={{ width: SLIDE_WIDTH, height }}
       >
@@ -92,18 +97,18 @@ export function openSlideLink(event: MouseEvent<HTMLElement>): boolean {
 /** A slide as others see it. */
 export const SlideCanvas = memo(function SlideCanvas({
   slide,
-  deck: { theme, aspectRatio },
+  deck,
   mode = "stage",
 }: {
   slide: Slide;
-  deck: Pick<Deck, "theme" | "aspectRatio">;
+  deck: Look;
   mode?: PictureMode;
 }) {
   const { layout, title = "", body = "", secondBody = "" } = slide;
   const media = shownMedia(slide);
-  const boxes = slideRegions(slide, aspectRatio);
+  const boxes = slideRegions(slide, deck.aspectRatio);
   return (
-    <SlidePaper deck={{ theme, aspectRatio }} layout={layout}>
+    <SlidePaper deck={deck} layout={layout}>
       <SlideObjects objects={slide.objects} behind mode={mode} />
       {boxes.title && title.trim() && (
         <FitText box={boxes.title} size={titleSize(layout)} className="sld-title" watch={title}>
@@ -147,15 +152,14 @@ export const SlideCanvas = memo(function SlideCanvas({
 }, sameSlide);
 /** Slides keep their identity until they change, and most edits touch one slide. */
 function sameSlide(
-  a: { slide: Slide; deck: Pick<Deck, "theme" | "aspectRatio">; mode?: PictureMode },
-  b: { slide: Slide; deck: Pick<Deck, "theme" | "aspectRatio">; mode?: PictureMode },
+  a: { slide: Slide; deck: Look; mode?: PictureMode },
+  b: { slide: Slide; deck: Look; mode?: PictureMode },
 ) {
   const { position: _a, ...before } = a.slide;
   const { position: _b, ...after } = b.slide;
   return (
     a.mode === b.mode &&
-    a.deck.theme === b.deck.theme &&
-    a.deck.aspectRatio === b.deck.aspectRatio &&
+    sameLook(a.deck, b.deck) &&
     (a.slide === b.slide || JSON.stringify(before) === JSON.stringify(after))
   );
 }

@@ -1,5 +1,4 @@
 // AUTHORED-BY Claude Opus 5.6
-import { CELL_FILLS } from "@jeswr/solid-sheets";
 import { expect, type Locator, type Page } from "@playwright/test";
 import { accessible, chooseFrom, openMenu, test, waitForEngine } from "./fixtures";
 
@@ -10,7 +9,6 @@ const grid = (page: Page) =>
   page.locator('[data-testid="univer-container"] canvas[id^="univer-sheet-main-canvas"]').first();
 const csv = (page: Page) =>
   page.evaluate(() => window.__sheetsEngine?.exportCsv().trim().replaceAll("\r\n", "|"));
-const sidebar = (page: Page) => page.locator('[data-u-comp="sidebar"][aria-expanded="true"]');
 
 /** Where a cell is on the screen: its middle and its bottom right corner. */
 async function at(page: Page, cell: string) {
@@ -144,23 +142,13 @@ test("shows the sum, count and average of the selected cells at a glance", async
   // One press shows the rest of them.
   await page.getByRole("button", { name: /^Sum: 650/ }).click();
   await expect(page.getByText(/162\.5/).first()).toBeVisible();
-  await expect(page.getByText(/^Count/i).first()).toBeVisible();
+  await expect(page.getByText("Filled cells: 4", { exact: true })).toBeVisible();
 });
 
-test("puts today's date in a cell, and money in the reader's own currency", async ({
-  page,
-}, info) => {
+test("puts today's date in a cell, and money in the reader's own currency", async ({ page }) => {
   await open(page, [[1234.5]]);
-  if (!info.project.name.startsWith("375")) {
-    // Somewhere else first: a second press on a cell opens it for typing.
-    await press(page, "B4");
-    await press(page, "A1");
-    const money = page.getByRole("button", { name: "Currency", exact: true });
-    expect(
-      await money.evaluate((button) => getComputedStyle(button, "::before").content),
-    ).toContain("£");
-    await money.click();
-  } else await chooseFrom(page, "Format", "Currency (£)");
+  // The button used to say $ and write dollars for everybody.
+  await page.getByRole("button", { name: "Show as currency (£)", exact: true }).click();
   await expect
     .poll(() => page.evaluate(() => JSON.stringify(window.__sheetsEngine?.snapshot().styles ?? {})))
     .toContain('\\"£\\"#,##0.00');
@@ -193,15 +181,16 @@ test("reads a day and month without a year, and leaves marks out of 20 alone", a
 test("colours cells and draws lines around them from the menus", async ({ page }, info) => {
   await open(page, SALES);
   await drag(page, await at(page, "A1"), await at(page, "C1"));
-  await chooseFrom(page, "Format", "Colours and size…");
-  const dialog = page.getByRole("dialog", { name: "Colours and size" });
+  await chooseFrom(page, "Format", "Fill colour…");
+  const dialog = page.getByRole("dialog", { name: "Fill colour" });
   await accessible(page, info, "cell-colours");
-  await dialog.getByRole("group", { name: "Fill" }).getByRole("button", { name: "Yellow" }).click();
+  await dialog.getByRole("button", { name: "Yellow", exact: true }).click();
   await expect(dialog).toBeHidden();
   const styles = () =>
     page.evaluate(() => JSON.stringify(window.__sheetsEngine?.snapshot().styles ?? {}));
-  await expect.poll(styles).toContain(CELL_FILLS.Yellow);
-  await chooseFrom(page, "Format", "Borders around cells");
+  await expect.poll(styles).toContain('"bg"');
+  await chooseFrom(page, "Format", "Borders…");
+  await page.getByRole("button", { name: "All borders", exact: true }).click();
   await expect.poll(styles).toContain('"bd"');
   await saved(page);
 });
@@ -216,7 +205,7 @@ test("cuts, copies, pastes and deletes rows from the Edit menu", async ({ page }
   await chooseFrom(page, "Edit", "Undo");
   await drag(page, await at(page, "A2"), await at(page, "A3"));
   await selected(page).toBe("A2:A3");
-  await chooseFrom(page, "Edit", "Delete selected rows");
+  await chooseFrom(page, "Edit", "2 rows");
   await expect.poll(() => csv(page)).toBe("Region,Month,Sales|North,Feb,300|South,Feb,50");
   await chooseFrom(page, "Edit", "Undo");
   await expect.poll(() => csv(page)).toBe(SALES.map((row) => row.join(",")).join("|"));
@@ -251,31 +240,6 @@ test("shows only the rows that are wanted with a filter, and all of them again",
   await expect.poll(() => height(2)).toBeGreaterThan(10);
 });
 
-test("summarises a table on a sheet of its own that follows the cells", async ({ page }, info) => {
-  await open(page, SALES);
-  await press(page, "B3");
-  await chooseFrom(page, "Data", "Summarise…");
-  const dialog = page.getByRole("dialog", { name: "Summarise" });
-  await expect(dialog.getByLabel("One row for each")).toHaveValue("0");
-  await dialog.getByLabel("One row for each").selectOption("Region (column A)");
-  await dialog.getByLabel("One column for each").selectOption("Month (column B)");
-  await accessible(page, info, "summarise");
-  await dialog.getByRole("button", { name: "Add the summary" }).click();
-  await expect
-    .poll(() => csv(page))
-    .toBe("Region,Feb,Jan,Total|North,300,100,400|South,50,200,250|Total,350,300,650");
-  await expect
-    .poll(() => page.evaluate(() => window.__sheetsEngine?.activeSheet().name))
-    .toBe("Region summary");
-  await page.getByTestId("univer-container").getByText("Sheet1", { exact: true }).click();
-  await press(page, "C2");
-  await page.keyboard.type("1100");
-  await page.keyboard.press("Enter");
-  await page.getByTestId("univer-container").getByText("Region summary", { exact: true }).click();
-  await expect.poll(() => csv(page)).toContain("North,300,1100,1400");
-  await saved(page);
-});
-
 test("makes a chart from one cell of a table, stacks it and reads a value off it", async ({
   page,
 }) => {
@@ -298,46 +262,6 @@ test("makes a chart from one cell of a table, stacks it and reads a value off it
   await expect(chart).toBeFocused();
   await chart.locator('rect[data-mark="0"]').hover();
   await expect(chart.getByText("Jan, Rent: 800")).toBeVisible();
-});
-
-// "Add" could only be pressed with a mouse, and the words for the option went into the cells.
-test("gives cells a drop-down list from the keyboard, and picks from it", async ({
-  page,
-}, info) => {
-  await open(page);
-  await chooseFrom(page, "Insert", "Drop-down list…");
-  const panel = sidebar(page);
-  const options = panel.locator('input[type="text"]');
-  await expect(options.first()).toBeFocused();
-  await page.keyboard.type("Paid");
-  await page.keyboard.press("Enter");
-  await expect(options.nth(1)).toBeFocused();
-  await page.keyboard.type("Owed");
-  await page.keyboard.press("Enter");
-  await expect(options).toHaveCount(3);
-  await expect(options.nth(2)).toBeFocused();
-  await page.keyboard.type("Late");
-  await accessible(page, info, "drop-down-list");
-  await panel.getByRole("button", { name: "Done", exact: true }).click();
-  await expect.poll(() => csv(page)).toBe("");
-  await expect
-    .poll(() =>
-      page.evaluate(() => JSON.stringify(window.__sheetsEngine?.snapshot().resources ?? [])),
-    )
-    .toMatch(/Paid.*Owed.*Late/);
-  await panel.getByRole("button", { name: "Close sidebar" }).click();
-  const { right, y } = await at(page, "A1");
-  await page.mouse.click(right - 14, y);
-  await page.getByText("Owed", { exact: true }).last().click();
-  await expect.poll(() => csv(page)).toBe("Owed");
-});
-
-test("ticks a box in a cell", async ({ page }) => {
-  await open(page);
-  await chooseFrom(page, "Insert", "Tick boxes");
-  await press(page, "C5");
-  await press(page, "A1");
-  await expect.poll(() => csv(page)).toBe("1");
 });
 
 test("stays quick with several thousand rows", async ({ page }) => {

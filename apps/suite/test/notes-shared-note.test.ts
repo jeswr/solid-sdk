@@ -4,7 +4,12 @@ import { afterEach, expect, it, vi } from "vitest";
 import { serializeTurtle } from "../src/apps/docs/lib/model/rdf-io";
 import { buildNote } from "../src/apps/notes/lib/model/note";
 import { createNotesStore } from "../src/apps/notes/lib/model/store";
-import { noteHref, noteLink, readSharedNote } from "../src/apps/notes/lib/shared-note";
+import {
+  NotANoteError,
+  noteHref,
+  noteLink,
+  readSharedNote,
+} from "../src/apps/notes/lib/shared-note";
 import { encodeRef } from "../src/lib/refs";
 import { harness, POD } from "./sheets-workbook-helpers";
 
@@ -93,14 +98,39 @@ it.each([
     message: "Your account doesn't have access to this note. Ask its owner to share it with you.",
   });
 });
-it("reads a granted note through the account, still view only and without redirects", async () => {
+it("reads a granted note through the account without redirects, view only when its owner says so", async () => {
   const body = await serializeTurtle(buildNote(URL, { title: "Private", body: "<p>Hi</p>" }));
   const anonymous = vi.fn();
   const account = vi.fn(
     async () => new Response(body, { headers: { "content-type": "text/turtle" } }),
   );
   const { note } = await readSharedNote(REF, POD, anonymous, account);
-  expect(note).toMatchObject({ title: "Private", readOnly: true });
+  // A server that doesn't say who may write is asked by the first save.
+  expect(note).toMatchObject({ title: "Private", readOnly: false });
+  const allowed = async (allow: string, url = URL) =>
+    (
+      await readSharedNote(
+        encodeRef(url),
+        POD,
+        anonymous,
+        async () =>
+          new Response(body.replaceAll(URL, url), {
+            headers: { "content-type": "text/turtle", "wac-allow": allow },
+          }),
+      )
+    ).note;
+  expect((await allowed('user="read",public=""')).readOnly).toBe(true);
+  expect((await allowed('user="read write",public=""')).readOnly).toBe(false);
+  const archived = URL.replace("/notes/", "/notes/archive/");
+  expect(await allowed('user="read write"', archived)).toMatchObject({
+    location: "archived",
+    readOnly: false,
+  });
+  const trashed = URL.replace("/notes/", "/notes/.trash/");
+  expect(await allowed('user="read write"', trashed)).toMatchObject({
+    location: "trashed",
+    readOnly: true,
+  });
   expect(anonymous).not.toHaveBeenCalled();
   expect(account).toHaveBeenCalledExactlyOnceWith(
     URL,
@@ -130,7 +160,16 @@ it("refuses redirects and missing note bodies and propagates storage failures", 
           }),
       ),
     ),
-  ).rejects.toThrow("This shared note could not be read");
+  ).rejects.toThrow(NotANoteError);
+  await expect(
+    readSharedNote(
+      REF,
+      POD,
+      vi.fn(
+        async () => new Response("Shopping list", { headers: { "content-type": "text/plain" } }),
+      ),
+    ),
+  ).rejects.toThrow(NotANoteError);
   await expect(
     readSharedNote(
       REF,

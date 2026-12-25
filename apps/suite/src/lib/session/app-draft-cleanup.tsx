@@ -15,7 +15,7 @@ type Owner = Pick<SuiteAccount, "webId" | "storageUrl" | "kind">;
 
 /** The records of these apps that never outlive a session, of `DEVICE_KEYS`. Drafts do: they
  * are the only copy of unsaved work, so sign-out keeps and counts them and offers Discard. */
-const RECORDS = ["publish:outdated:1:", "events:reply:", "recipes:device:"];
+const RECORDS = ["publish:outdated:1:", "events:reply:", "recipes:device:", "recipes:copy:"];
 
 /** Whether a device-storage key holds one of these records of this account. */
 export function isAccountRecordKey(key: string, account: Owner): boolean {

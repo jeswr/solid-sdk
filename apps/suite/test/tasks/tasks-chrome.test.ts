@@ -8,22 +8,27 @@ import { frameCache } from "./tasks-frame-fixtures";
 
 let pathname = "/tasks/inbox";
 let search = "";
+let params: Record<string, string> = {};
+let session: object = { status: "ready", session: { webId } };
+let frameDetails: ReactNode;
 const replace = vi.fn();
 let cache: TasksCache;
 vi.mock("next/navigation", () => ({
   usePathname: () => pathname,
   useSearchParams: () => new URLSearchParams(search),
-  useParams: () => ({}),
+  useParams: () => params,
   useRouter: () => ({ replace, push: vi.fn() }),
 }));
 vi.mock("@/lib/refs", async () => import("../../src/lib/refs"));
 vi.mock("@/lib/session/pod-session", () => ({
   PodSessionProvider: ({ children }: { children: ReactNode }) => children,
-  usePodSessionState: () => ({ status: "ready", session: { webId } }),
+  usePodSessionState: () => session,
 }));
 vi.mock("@/components/interim-shell/suite-frame", () => ({
-  SuiteFrame: ({ actions, children }: { actions: ReactNode; children: ReactNode }) =>
-    h("div", null, h("header", null, actions), h("main", null, children)),
+  SuiteFrame: ({ actions, children, details }: Record<string, ReactNode>) => {
+    frameDetails = details;
+    return h("div", null, h("header", null, actions), h("main", null, children));
+  },
 }));
 vi.mock("../../src/apps/tasks/components/sidebar", () => ({ TasksSidebar: () => null }));
 vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
@@ -37,6 +42,8 @@ vi.mock("@jeswr/suite-ui", async (original) => ({
 
 import { TasksApp } from "../../src/apps/tasks/components/tasks-app";
 import { ViewToolsSlot } from "../../src/apps/tasks/components/view-tools";
+import { encodeRef } from "../../src/lib/refs";
+import * as frame from "../../src/shell/app-frame";
 
 beforeEach(async () => {
   vi.stubGlobal("matchMedia", window.matchMedia);
@@ -49,7 +56,11 @@ beforeEach(async () => {
   ] as const)
     vi.stubGlobal(name, window[name]);
   search = "";
-  replace.mockClear();
+  params = {};
+  session = { status: "ready", session: { webId } };
+  replace.mockReset().mockImplementation((href: string) => {
+    search = href.split("?")[1] ?? "";
+  });
   localStorage.clear();
   cache = (await frameCache()).cache;
 });
@@ -91,6 +102,21 @@ it("opens the composer for the launcher's New task and drops the request (sst-23
   }
 });
 
+it("fills the form with the words another app sends, saves nothing and clears the address", async () => {
+  pathname = "/tasks/inbox";
+  const link = "See https://suite.example/mail/t/abc";
+  search = `create=task&title=Boiler+tomorrow+p1&description=${encodeURIComponent(link)}&sort=due`;
+  await mount(h(TasksApp, null, "View content"));
+  expect(replace).toHaveBeenCalledWith("/tasks/inbox?sort=due");
+  const dialog = document.querySelector('[role="dialog"]');
+  const [title, description] = dialog?.querySelectorAll("textarea") ?? [];
+  expect(title?.value).toBe("Boiler tomorrow p1");
+  expect(description?.value).toBe(link);
+  // Its date and priority stay words until the person types their own.
+  expect(dialog?.textContent).not.toContain("Remove Tomorrow");
+  expect(dialog?.textContent).toContain("P4");
+});
+
 // The phone drawer closes when its "Add task" is pressed, so the button that opened the composer
 // is no longer there to take focus back.
 it("moves focus to the add button when what opened the composer has gone", async () => {
@@ -104,4 +130,90 @@ it("moves focus to the add button when what opened the composer has gone", async
   if (!title) throw new Error("Missing composer");
   await key(title, "Escape");
   await act(() => vi.waitFor(() => expect(document.activeElement?.className).toContain("tsk-fab")));
+});
+
+it("says how to sign in when signed out, and offers a retry when the pod cannot be opened", async () => {
+  session = { status: "signed-out" };
+  const shell = vi.spyOn(frame, "useAppShell").mockReturnValue({} as never);
+  const { host, render } = await mount(h(TasksApp, null, "View content"));
+  expect(host.querySelector("h1")?.textContent).toBe("Sign in to open your Tasks");
+  expect(host.querySelector("a")?.getAttribute("href")).toBe("/signin");
+  shell.mockRestore();
+  session = { status: "error", error: new Error("No storage"), mode: "demo" };
+  await render(h(TasksApp, null, "View content"));
+  expect(host.querySelector('[role="alert"] button')?.textContent).toBe("Retry");
+});
+
+// The panel used to say "This item isn't here any more" while its address was still there (T4).
+it("closes the open task as it is deleted, without calling it missing", async () => {
+  const inbox = cache.getSnapshot().projects[0];
+  const task = inbox && (await cache.createTask(inbox, { title: "Old plan" }));
+  if (!task) throw new Error("Missing task");
+  pathname = "/tasks/inbox";
+  search = `task=${encodeRef(task.url)}`;
+  const replaced = vi.spyOn(window.history, "replaceState");
+  const { host, render } = await mount(h(TasksApp, null, "View content"));
+  expect(frameDetails).toBeTruthy();
+  cache.hideTask(task.url, true);
+  await render(h(TasksApp, null, "View content"));
+  expect(frameDetails).toBeUndefined();
+  expect(host.textContent).not.toContain("isn't here");
+  expect(replaced).toHaveBeenCalledWith(null, "", "/tasks/inbox");
+  replaced.mockRestore();
+});
+
+// The form closed, with what had been typed, when a new project got its own address (sst-7863).
+it.each([
+  "",
+  "/board",
+])("keeps the open form and its words when a new project's address changes%s", async (view) => {
+  const release = Promise.withResolvers<void>();
+  const create = cache.store.createProject.bind(cache.store);
+  vi.spyOn(cache.store, "createProject").mockImplementation(async (...args) => {
+    await release.promise;
+    return create(...args);
+  });
+  const creating = cache.createProject("Garden");
+  const pending = cache.getSnapshot().projects.find(({ tracker }) => tracker.title === "Garden");
+  if (!pending) throw new Error("Missing project");
+  params = { ref: encodeRef(pending.url) };
+  pathname = `/tasks/p/${params.ref}${view}`;
+  const replaced = vi.spyOn(window.history, "replaceState").mockImplementation((_s, _t, url) => {
+    pathname = String(url);
+  });
+  const { render } = await mount(h(TasksApp, null, "View content"));
+  await act(() => window.dispatchEvent(new Event("tasks:quick-add")));
+  const title = () => document.querySelector<HTMLTextAreaElement>('[role="dialog"] textarea');
+  await act(() => {
+    const field = title() as HTMLTextAreaElement;
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
+      field,
+      "Buy seeds",
+    );
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  release.resolve();
+  const saved = await creating;
+  if (!saved) throw new Error("Not saved");
+  expect(saved.url).not.toBe(pending.url);
+  await render(h(TasksApp, null, "View content"));
+  await render(h(TasksApp, null, "View content"));
+  expect(pathname).toBe(`/tasks/p/${encodeRef(saved.url)}${view}`);
+  expect(title()?.value).toBe("Buy seeds");
+  await key(title() as HTMLElement, "Enter");
+  await act(() =>
+    vi.waitFor(() =>
+      expect(cache.getSnapshot().tasks[saved.url]?.items.map(({ task }) => task.title)).toEqual([
+        "Buy seeds",
+      ]),
+    ),
+  );
+  replaced.mockRestore();
+  // Going anywhere else still closes it.
+  await act(() => window.dispatchEvent(new Event("tasks:quick-add")));
+  expect(title()).not.toBeNull();
+  params = {};
+  pathname = "/tasks/today";
+  await render(h(TasksApp, null, "View content"));
+  expect(title()).toBeNull();
 });

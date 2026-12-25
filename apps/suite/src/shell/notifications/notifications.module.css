@@ -13,6 +13,10 @@
   inset-inline-end: -8px;
   pointer-events: none;
 }
+/* The phone's bell touches the top of the screen, which would cut the badge off. */
+.mobileBell .badge {
+  inset-block-start: 0;
+}
 .panel {
   width: 400px;
   max-width: calc(100vw - 24px);
@@ -36,6 +40,21 @@
 .header h2 {
   font-size: var(--text-lg);
   font-weight: 600;
+}
+.headerActions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.older {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 16px;
+  text-align: center;
+  text-wrap: balance;
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
 }
 .list {
   max-height: min(720px, calc(100dvh - 120px));
@@ -162,4 +181,26 @@
 /* AUTHORED-BY Claude Opus 5.5: an actor's Account ID (WebID) wraps instead of overflowing. */
 .account {
   overflow-wrap: anywhere;
+}
+
+/* AUTHORED-BY Claude Opus 5.6: the unread notifications that clearing would delete. */
+.old {
+  max-height: min(40vh, 280px);
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding-inline: 12px;
+  overflow-wrap: anywhere;
+}
+.old li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding-block: 8px;
+}
+.old li + li {
+  border-top: 1px solid var(--border);
+}
+.old time {
+  flex: none;
 }

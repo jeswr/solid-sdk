@@ -227,6 +227,7 @@ describe("Calendar repository discovery and demo", () => {
     expect(await discoverCalendars(missing)).toEqual({
       calendars: [],
       importFolders: [],
+      added: [],
       warnings: [],
     });
     const denied = altered(account, (url) =>

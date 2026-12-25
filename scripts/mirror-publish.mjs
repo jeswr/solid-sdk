@@ -65,8 +65,8 @@
  *     - registry (semver) deps pass through unchanged (e.g. @jeswr/fetch-rdf@^0.1.0)
  *     - everything else (exports, types, files, securityCritical, …) passes through
  *
- * Phase 0 note: this script is written + unit-shaped but NOT exercised against any real
- * mirror repo; Phase 1 (the 3-package pilot) is where --execute first runs.
+ * --execute first ran on 2026-07-15, for guarded-fetch, rdf-serialize and solid-vc. A mirror
+ * was published from here only if its history has a commit with the Mirror-Of trailer.
  */
 
 import { spawnSync } from "node:child_process";

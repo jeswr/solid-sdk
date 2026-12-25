@@ -270,6 +270,15 @@ export function streamOf(bytes: Uint8Array, chunkSize = 64): ReadableStream<Uint
   });
 }
 
+/** A stream that already failed: cancelling it rejects with its own error. */
+export function failedBody(): ReadableStream<Uint8Array> {
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.error(new Error("connection reset"));
+    },
+  });
+}
+
 /** A stream the test feeds by hand; `cancelled` records that the reader gave up. */
 export function gatedStream() {
   let controller!: ReadableStreamDefaultController<Uint8Array>;

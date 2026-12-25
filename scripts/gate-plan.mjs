@@ -97,7 +97,7 @@ const VISUAL_INPUTS = [
 
 // The browser and live jobs use the same affected graph as the shards, plus a few
 // inputs outside that graph (including the two CSS harnesses' pinned servers).
-export function deliveryJobs({ full, suite, relay, changed, browser }) {
+export function deliveryJobs({ full, suite, relay, migrator, changed, browser }) {
   const common =
     full ||
     changed([
@@ -107,6 +107,7 @@ export function deliveryJobs({ full, suite, relay, changed, browser }) {
       "scripts/delivery-report.mjs",
     ]);
   const rows = [];
+  if (migrator) rows.push({ name: "migrator-live" });
   if (common || relay) rows.push({ name: "relay-redis" }, { name: "relay-e2e" });
   const config = "playwright.config.ts";
   if (!common) {
@@ -141,6 +142,8 @@ export function deliveryJobs({ full, suite, relay, changed, browser }) {
     // what is expected to fail where).
     rows.push(
       liveJourneys,
+      // On a phone's screen with touch, which many people use for everything.
+      { ...liveJourneys, name: "suite-live-phone", phone: "1" },
       { name: "suite-live-acp", config: live, access: "acp" },
       { name: "suite-live-subdomain", config: live, pods: "subdomain" },
       { name: "suite-live-css8", config: live, css: "8" },
@@ -150,14 +153,14 @@ export function deliveryJobs({ full, suite, relay, changed, browser }) {
       { name: "suite-live-webkit", config: live, browser: "webkit" },
     );
     rows.push(visual);
-    // The default matrix exercises Home with requests unavailable. These two builds
-    // cover the opposite branch, with and without expiry, in all six projects.
+    // The default matrix exercises Home with requests on and no expiry. These two builds
+    // cover requests switched off, and expiry, in all six projects.
     for (const grantExpiry of [false, true]) {
       rows.push({
-        name: grantExpiry ? "home-expiry" : "home-requests",
+        name: grantExpiry ? "home-expiry" : "home-requests-off",
         config,
         specs: "e2e/home/requests.spec.ts",
-        caps: JSON.stringify({ accessRequests: true, ...(grantExpiry && { grantExpiry }) }),
+        caps: JSON.stringify({ accessRequests: grantExpiry, ...(grantExpiry && { grantExpiry }) }),
       });
     }
   } else {
@@ -171,7 +174,11 @@ export function deliveryJobs({ full, suite, relay, changed, browser }) {
       // Then the other access-control system, over the ways an account can be set up.
       {
         ...liveJourneys,
-        second: { name: "suite-live-acp", access: "acp", specs: "e2e/live/accounts.spec.ts" },
+        second: {
+          name: "suite-live-acp",
+          access: "acp",
+          specs: "e2e/live/accounts.spec.ts e2e/live/chat-access.spec.ts",
+        },
       },
     );
   }
@@ -320,6 +327,8 @@ function main() {
     suite: suiteBuilds > 0,
     relay:
       full || taskCount(dry(["test", ...affected, "--filter=@jeswr/app-notification-relay"])) > 0,
+    // Leaving PodSpaces: the Pod Migrator's journeys, also when the packages it uses change.
+    migrator: full || taskCount(dry(["test", ...affected, "--filter=@jeswr/app-pod-migrator"])) > 0,
     changed,
     // Set for pull requests only (see gate.yml).
     ...(process.env.TURBO_SCM_BASE && !full

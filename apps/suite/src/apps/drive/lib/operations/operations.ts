@@ -41,6 +41,8 @@ import { containerData, containsGraph, relocate, sameGraph } from "../client/rdf
 import { DriveOperationInProgressError } from "../client/source-operations";
 import { mayChange } from "../documents/rules";
 import { guessContentType } from "../files";
+import { isShortcut } from "../files/paths";
+import { matchesWords, queryWords } from "../find/match";
 import { folderGuard } from "../offline/guards";
 import { isNetworkFailure } from "../offline/network";
 import { keepBothName, normalizeUploadName } from "../upload";
@@ -85,9 +87,7 @@ export class TrashIndexWarning extends Error {
     readonly url: string,
     override readonly cause: unknown,
   ) {
-    super(
-      "The Trash index could not be read or saved. Open Trash to reconcile any completed changes.",
-    );
+    super("Drive couldn't save its list of what's in Trash. Open Trash to see what's there now.");
     this.name = "TrashIndexWarning";
   }
 }
@@ -298,7 +298,7 @@ export async function moveItems(
   urls: readonly (string | Pick<DriveItem, "url" | "etag" | "verifyHeaders">)[],
   targetFolder: string,
   /** Give an item whose name is taken there a free one, such as `notes (1).txt`. */
-  { keepBoth = false } = {},
+  { keepBoth = false, signal }: { keepBoth?: boolean; signal?: AbortSignal | undefined } = {},
 ): Promise<BatchResult<{ from: string; to: string; identity: MoveResult }>> {
   const result: BatchResult<{ from: string; to: string; identity: MoveResult }> = {
     done: [],
@@ -307,6 +307,7 @@ export async function moveItems(
   for (const selected of urls) {
     const url = typeof selected === "string" ? selected : selected.url;
     try {
+      signal?.throwIfAborted();
       if (parentOf(url) === targetFolder) continue;
       if (url.endsWith("/") && targetFolder.startsWith(url)) {
         throw new DriveError("conflict", 409, targetFolder);
@@ -771,7 +772,8 @@ export async function trashItems(
   client: DriveClient,
   driveRoot: string,
   items: readonly DriveItem[],
-  options: { webId?: string; now?: Date } = {},
+  /** Once the signal says stop, the items that were not begun are left as they are. */
+  options: { webId?: string; now?: Date; signal?: AbortSignal | undefined } = {},
 ): Promise<BatchResult<TrashEntry>> {
   return exclusiveBatch(
     client,
@@ -799,7 +801,7 @@ async function trashItemsUnlocked(
   client: DriveClient,
   driveRoot: string,
   items: readonly DriveItem[],
-  options: { webId?: string; now?: Date } = {},
+  options: { webId?: string; now?: Date; signal?: AbortSignal | undefined },
 ): Promise<BatchResult<TrashEntry>> {
   const owner = `urn:uuid:${crypto.randomUUID()}`;
   liveTransfers.add(owner);
@@ -835,7 +837,7 @@ async function runTrash(
   client: DriveClient,
   driveRoot: string,
   items: readonly DriveItem[],
-  options: { webId?: string; now?: Date },
+  options: { webId?: string; now?: Date; signal?: AbortSignal | undefined },
   owner: string,
 ): Promise<BatchResult<TrashEntry>> {
   const result: BatchResult<TrashEntry> = { done: [], failed: [] };
@@ -899,6 +901,7 @@ async function runTrash(
   // another entry between its placeholder creation and ACL installation.
   for (const [index, entry] of entries.entries()) {
     try {
+      options.signal?.throwIfAborted();
       const identity = await client.move(
         entry.original,
         entry.url,
@@ -1471,7 +1474,11 @@ async function restoreEntriesUnlocked(
       const target =
         restoredLocation ??
         (occupied && !merge
-          ? childUrl(parentOf(entry.original) as string, restoredName(entry.name), folder)
+          ? childUrl(
+              parentOf(entry.original) as string,
+              restoredName(nameOf(entry.original)),
+              folder,
+            )
           : entry.original);
       return {
         entry,
@@ -1676,7 +1683,7 @@ export async function deleteForever(
     (scoped) => deleteForeverUnlocked(scoped, driveRoot, entries),
   );
   result.failed.push(
-    ...(await removePresentationPictures(
+    ...(await removePresentationParts(
       client,
       driveRoot,
       result.done.map(({ original }) => original),
@@ -1686,10 +1693,10 @@ export async function deleteForever(
 }
 
 /**
- * The pictures uploaded to a presentation lie beside it, and are of no use once it is gone, unless
- * another presentation shows them too.
+ * The pictures uploaded to a presentation, its comments and its earlier versions lie beside it, and
+ * are of no use once it is gone, unless another presentation shows the pictures too.
  */
-async function removePresentationPictures(
+async function removePresentationParts(
   client: DriveClient,
   driveRoot: string,
   originals: readonly string[],
@@ -1708,6 +1715,18 @@ async function removePresentationPictures(
       for (const { url } of pictures)
         if (!shown.has(url))
           await removeTrashItem(client, url).catch((error: unknown) => failed.push({ url, error }));
+    // What people said about it and its earlier versions go with it.
+    const { commentsFolder } = await import("../../../slides/lib/data/comment-access");
+    const { purgeHistory } = await import("../versions/lifecycle");
+    for (const deck of gone) {
+      const comments = commentsFolder(deck);
+      await removeTrashItem(client, comments).catch((error: unknown) =>
+        failed.push({ url: comments, error }),
+      );
+      await purgeHistory(client, folder, deck).catch((error: unknown) =>
+        failed.push({ url: deck, error }),
+      );
+    }
     return failed;
   } catch (error) {
     return deleted.map((url) => ({ url, error }));
@@ -1824,14 +1843,21 @@ async function aggregateListing(
   client: DriveClient,
   url: string,
   missing: Set<string>,
+  onUnread?: (url: string, error: unknown) => void,
 ): Promise<DriveItem[]> {
   try {
     return await client.list(url);
   } catch (error) {
-    if (!isMissingItem(error)) throw error;
-    missing.add(url);
+    if (isMissingItem(error)) missing.add(url);
+    else if (onUnread) onUnread(url, error);
+    else throw error;
     return [];
   }
+}
+
+/** Told of a folder a scan left out because it couldn't be read. Without it, the scan fails. */
+interface ScanOptions {
+  readonly onUnread?: (url: string, error: unknown) => void;
 }
 
 /** Delete items trashed more than `days` ago (max `limit` per run). Online only. */
@@ -1865,7 +1891,12 @@ export async function purgeExpired(
 export async function recentFiles(
   client: DriveClient,
   roots: readonly string[],
-  options: { maxDepth?: number; maxContainers?: number; concurrency?: number; limit?: number } = {},
+  options: ScanOptions & {
+    maxDepth?: number;
+    maxContainers?: number;
+    concurrency?: number;
+    limit?: number;
+  } = {},
 ): Promise<(DriveItem & { folder: string })[]> {
   const maxDepth = options.maxDepth ?? 4;
   const maxContainers = options.maxContainers ?? 400;
@@ -1880,13 +1911,17 @@ export async function recentFiles(
     visited += batch.length;
     const listings = await Promise.all(
       batch.map(({ url, depth }) =>
-        aggregateListing(client, url, missing).then((items) => ({ url, depth, items })),
+        // The places asked for must be readable; a folder inside them may be left out.
+        aggregateListing(client, url, missing, depth > 0 ? options.onUnread : undefined).then(
+          (items) => ({ url, depth, items }),
+        ),
       ),
     );
     const next: { url: string; depth: number }[] = [];
     for (const { url, depth, items } of listings) {
       for (const item of items) {
-        if (isHidden(item) || seen.has(item.url)) continue;
+        // The document that a shortcut stands for is found where its app keeps it.
+        if (isHidden(item) || isShortcut(item.url) || seen.has(item.url)) continue;
         seen.add(item.url);
         if (item.kind === "folder" && !item.workbook) {
           if (depth + 1 <= maxDepth) next.push({ url: item.url, depth: depth + 1 });
@@ -1902,15 +1937,23 @@ export async function recentFiles(
     .slice(0, options.limit ?? 50);
 }
 
+interface NameSearchOptions extends ScanOptions {
+  readonly limit?: number;
+  /** Hears of every file and folder the scan meets, whatever its name. */
+  readonly onItem?: (item: DriveItem & { folder: string }) => void;
+  /** Told when there are more folders, or more matches, than one search takes. */
+  readonly onPartial?: () => void;
+}
+
 /** Name search within the Drive tree (local scan; 04-drive §4.10). */
 export async function searchByName(
   client: DriveClient,
   root: string,
   query: string,
-  options: { limit?: number } = {},
+  options: NameSearchOptions = {},
 ): Promise<(DriveItem & { folder: string })[]> {
-  const needle = query.trim().toLocaleLowerCase();
-  if (!needle) return [];
+  const words = queryWords(query);
+  if (words.length === 0) return [];
   const out: (DriveItem & { folder: string })[] = [];
   const missing = new Set<string>();
   const frontier = [root];
@@ -1919,17 +1962,25 @@ export async function searchByName(
     const batch = frontier.splice(0, 8);
     visited += batch.length;
     const listings = await Promise.all(
-      batch.map((url) => aggregateListing(client, url, missing).then((items) => ({ url, items }))),
+      batch.map((url) =>
+        aggregateListing(client, url, missing, url === root ? undefined : options.onUnread).then(
+          (items) => ({ url, items }),
+        ),
+      ),
     );
     for (const { url, items } of listings) {
       for (const item of items) {
-        if (isHidden(item)) continue;
+        if (isHidden(item) || isShortcut(item.url)) continue;
         if (item.kind === "folder" && !item.workbook) frontier.push(item.url);
-        if (item.name.toLocaleLowerCase().includes(needle)) out.push({ ...item, folder: url });
+        options.onItem?.({ ...item, folder: url });
+        if (matchesWords(item.name, words)) out.push({ ...item, folder: url });
       }
     }
   }
-  return out.filter((item) => !missing.has(item.url)).slice(0, options.limit ?? 100);
+  const limit = options.limit ?? 100;
+  const found = out.filter((item) => !missing.has(item.url));
+  if (frontier.length > 0 || found.length > limit) options.onPartial?.();
+  return found.slice(0, limit);
 }
 
 export interface TreeSurvey {
@@ -1984,7 +2035,7 @@ export async function surveyTree(
         if (item.kind === "folder") frontier.push({ url: item.url, hidden });
         else {
           bytes += item.size ?? 0;
-          if (!hidden && item.modified)
+          if (!hidden && item.modified && !isShortcut(item.url))
             recent.push({ ...item, folder: url, modified: item.modified });
         }
       }

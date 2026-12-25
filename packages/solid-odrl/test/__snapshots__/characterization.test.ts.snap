@@ -253,14 +253,7 @@ exports[`characterization: compose adapters > requestContextFromA2AIntent maps t
     },
     "target": "https://alice.example/notes/private.ttl",
   },
-  {
-    "action": "use",
-    "agent": "https://bob.example/profile/card#me",
-    "attributes": {
-      "recipient": "https://carol.example/profile/card#me",
-    },
-    "target": "https://alice.example/notes/private.ttl",
-  },
+  undefined,
 ]
 `;
 

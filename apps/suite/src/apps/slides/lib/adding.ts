@@ -3,6 +3,7 @@
 import type { Deck, Slide, SlideObject } from "@jeswr/solid-slides";
 import { imageBlobUrl } from "@jeswr/suite-ui/blob-url";
 import { BODY_SIZE, type Box, regions, SLIDE_WIDTH, slideHeight } from "./design";
+import type { Crop } from "./import/crop";
 import {
   fitted,
   freePlace,
@@ -107,9 +108,14 @@ export function withPictures(
     ...pictures.map((picture, index) => placed(picture, places[index] as (typeof places)[number])),
   ]);
 }
+/** A placed picture by its id. The slide's own has none, but someone may have placed it meanwhile. */
+const pictureIn = (slide: Slide, id: string | undefined) =>
+  slide.objects?.find((object) =>
+    id ? object.id === id : !!slide.image && object.image === slide.image,
+  );
 /** A slide's picture, or one placed on it, shown as another picture in the same room. */
 export function withReplaced(slide: Slide, id: string | undefined, picture: AddedPicture): Slide {
-  const old = slide.objects?.find((object) => object.id === id);
+  const old = pictureIn(slide, id);
   if (!old) return { ...slide, layout: "image", image: picture.url, imageAlt: "" };
   const { width, height } = fitted(
     // Large enough to fill the old one's room, whichever way round it is.
@@ -129,6 +135,42 @@ export function withReplaced(slide: Slide, id: string | undefined, picture: Adde
   return {
     ...slide,
     ...own,
+    objects: (slide.objects as SlideObject[]).map((object) => (object === old ? next : object)),
+  };
+}
+/**
+ * A slide once part of a picture was cut away: what is left stays exactly where it was. Undefined
+ * if the picture has gone or changed meanwhile.
+ */
+export function withCropped(
+  slide: Slide,
+  id: string | undefined,
+  image: string,
+  cropped: string,
+  crop: Crop,
+): Slide | undefined {
+  const old = pictureIn(slide, id);
+  if (!old) return !id && slide.image === image ? { ...slide, image: cropped } : undefined;
+  if (old.image !== image) return undefined;
+  const width = Math.max(1, Math.round(old.width * (1 - crop.left - crop.right)));
+  const height = Math.max(1, Math.round(old.height * (1 - crop.top - crop.bottom)));
+  // A turned picture is turned about its middle, so the new middle moves along with the turn.
+  const across = (old.width * (crop.left - crop.right)) / 2;
+  const down = (old.height * (crop.top - crop.bottom)) / 2;
+  const turn = ((old.rotation ?? 0) * Math.PI) / 180;
+  const x = old.x + old.width / 2 + across * Math.cos(turn) - down * Math.sin(turn);
+  const y = old.y + old.height / 2 + across * Math.sin(turn) + down * Math.cos(turn);
+  const next: SlideObject = {
+    ...old,
+    image: cropped,
+    x: Math.round(x - width / 2),
+    y: Math.round(y - height / 2),
+    width,
+    height,
+  };
+  return {
+    ...slide,
+    ...(slide.image === image ? { image: cropped } : {}),
     objects: (slide.objects as SlideObject[]).map((object) => (object === old ? next : object)),
   };
 }

@@ -19,17 +19,6 @@
   display: grid;
   gap: 4px;
 }
-.docs-sidebar nav a,
-.docs-sidebar nav button {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px;
-  min-height: 44px;
-  color: var(--foreground);
-  text-decoration: none;
-  border-radius: var(--radius-md);
-}
 .docs-sidebar nav svg {
   flex: none;
 }
@@ -56,7 +45,7 @@
   color: var(--foreground-muted);
 }
 .docs-list {
-  padding: 32px 24px;
+  padding: var(--page-top) var(--page-inline);
 }
 .docs-list-heading {
   display: flex;
@@ -387,9 +376,6 @@
   display: grid;
   gap: 20px;
   padding: 32px;
-}
-.docs-fab {
-  display: none;
 }
 .docs-editor-shell .ish-frame {
   grid-template-columns: 56px minmax(0, 1fr);
@@ -1404,20 +1390,6 @@
   .docs-list-heading {
     margin-bottom: 16px;
   }
-  .docs-desktop-new {
-    display: none;
-  }
-  .docs-fab[data-slot] {
-    position: fixed;
-    bottom: 72px;
-    right: 16px;
-    z-index: 10;
-    width: 56px;
-    height: 56px;
-    display: inline-flex;
-    border-radius: 50%;
-    box-shadow: var(--shadow-2);
-  }
   .docs-table,
   .docs-table tbody {
     display: block;
@@ -2026,6 +1998,7 @@
   overflow-wrap: anywhere;
   padding: 12px;
   text-align: start;
+  -webkit-user-select: none;
   user-select: none;
 }
 .docs-image-prompt > span {

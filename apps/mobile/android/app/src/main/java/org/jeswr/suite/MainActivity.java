@@ -77,7 +77,7 @@ public class MainActivity extends BridgeActivity {
             if (config == null) config = CapConfig.loadDefault(this);
             SecureStoreMigrationStartup.prepare(this, config);
         } catch (Exception e) {
-            refuse();
+            refuse(R.string.sign_ins_not_cleared);
             return;
         }
         super.load();
@@ -179,8 +179,12 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void refuse() {
+        refuse(R.string.webview_too_old);
+    }
+
+    private void refuse(int reason) {
         TextView message = new TextView(this);
-        message.setText(R.string.webview_too_old);
+        message.setText(reason);
         message.setGravity(Gravity.CENTER);
         message.setPadding(48, 48, 48, 48);
         setContentView(message);

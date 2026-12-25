@@ -43,6 +43,21 @@ describe("describing a document", () => {
     ).values();
     expect(item?.body).toBe("Ferries");
   });
+  // A note's words were shown as "Bob&#39;s".
+  it("reads the characters that editors write as codes", () => {
+    const [item] = describeDocument(
+      url,
+      facts(
+        [`${url}#it`, `${NS.DCT}title`, "Tea"],
+        [
+          `${url}#it`,
+          `${NS.SCHEMA}text`,
+          "<p>Bob&#39;s&nbsp;tea &amp;amp; &lt;b&gt; &quot;x&quot;</p>",
+        ],
+      ),
+    ).values();
+    expect(item?.body).toBe(`Bob's tea &amp; <b> "x"`);
+  });
   it("takes the main item's best name and all of the document's words", () => {
     const items = describeDocument(
       url,
@@ -83,6 +98,26 @@ describe("describing a document", () => {
     ).values();
     expect(item?.body).toBe("Marigolds");
   });
+  it("names a record by what it is about, unless it has a name of its own", () => {
+    const shelf = (...more: Fact[]) => [
+      ...describeDocument(
+        url,
+        facts(
+          [`${url}#it`, `${NS.CORE}about`, `${url}#work`],
+          [`${url}#it`, "https://jeswr.org/ns/media-log#status", "want"],
+          ...more,
+        ),
+      ).entries(),
+    ];
+    const work: Fact = [`${url}#work`, `${NS.DCT}title`, "Letters from the Moon"];
+    expect(shelf(work).map(([id, { title }]) => [id, title])).toEqual([
+      [`${url}#it`, "Letters from the Moon"],
+    ]);
+    expect(shelf(work, [`${url}#it`, `${NS.DCT}title`, "Mine"])[0]?.[1].title).toBe("Mine");
+    // About something that this document doesn't describe, and a record of another document.
+    expect(shelf()).toEqual([]);
+    expect(shelf(["_", `${NS.CORE}about`, `${url}#work`])).toEqual([]);
+  });
   it("lists each named item of a document without a main one", () => {
     const items = describeDocument(
       url,
@@ -122,6 +157,7 @@ describe("the pod index", () => {
       ".well-known/x",
       "drive/.acl",
       "drive/a.csv.acl",
+      "drive/Trip/Lisbon plan.shortcut.ttl",
       "settings/prefs.ttl",
       "groups/team.ttl",
       "wallet/credentials/a.json",

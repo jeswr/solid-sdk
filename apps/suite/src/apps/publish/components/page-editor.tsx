@@ -1,7 +1,13 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { type PageData, pageUrl, type StoredPage, type StoredSite } from "@jeswr/solid-publish";
+import {
+  homePage,
+  type PageData,
+  pageUrl,
+  type StoredPage,
+  type StoredSite,
+} from "@jeswr/solid-publish";
 import {
   Button,
   Dialog,
@@ -55,6 +61,7 @@ import { preparePicture } from "./prepare-picture";
 import { rememberPicture } from "./private-pictures";
 import { copyLink, PublicLink } from "./public-link";
 import { PreviewDialog } from "./site-preview";
+import { tellUnpublished } from "./site-view";
 
 function deviceStorage(): Storage | undefined {
   try {
@@ -104,7 +111,7 @@ export function PageEditor(props: PageEditorProps) {
   );
 }
 function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
-  const { session, workspace, repository } = usePublish();
+  const { session, workspace, repository, snapshot } = usePublish();
   const online = useConnectionState() === "online";
   const key = draftKey(session.webId, `${session.mode}:${session.storageUrl}`, url);
   const [blank] = useState(() => freshPage(fresh, pages));
@@ -127,7 +134,9 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
   const page = stored?.data ?? blank;
   const published = page.status === "published";
   // In a site that isn't public, publishing asks first, whatever an unfinished delete left behind.
-  const live = published && !!site.data.publicUrl;
+  // Closed: made private in another app, so nobody can read it until its author says so.
+  const closed = snapshot.closed.includes(site.url);
+  const live = published && !!site.data.publicUrl && !closed;
   const others = pages.filter((entry) => entry.url !== url);
   const taken = others.flatMap((entry) => [
     entry.data.slug,
@@ -154,7 +163,7 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
   /** Publish, unpublish and the like change the stored page themselves, so saving waits. */
   const acting = useRef<Promise<unknown>>(undefined);
   async function act(mode: "publish" | "unpublish" | "discard", data: PageData) {
-    const work = workspace.savePage(site.url, url, data, mode, true);
+    const work = workspace.savePage(site.url, url, data, mode, closed ? "reopen" : true);
     acting.current = work;
     const done = await work;
     acting.current = undefined;
@@ -323,9 +332,13 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
     setPreview(previewPages(pages, { url, data: savable(page, words, taken, new Date()) }));
   }
   const address = (data: PageData) => pageUrl({ ...site.data, publicUrl: root }, data);
+  /** Whether the page is being taken down: it is no draft until nobody can open it. */
+  const [leaving, setLeaving] = useState(false);
   async function unpublish() {
     if (!(await autosave.current?.flush())) return;
-    if (await act("unpublish", page)) toast.success("Unpublished. It is a private draft again.");
+    setLeaving(true);
+    await tellUnpublished(act("unpublish", page));
+    setLeaving(false);
   }
   async function discard() {
     if (!(await act("discard", page))) return;
@@ -359,6 +372,13 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
       : "Offline";
   const pictures = ownPictures(`${draft.body}\n${draft.image}`, site.url).length;
   const undescribed = undescribedPictures(draft.body);
+  /** Whether publishing this makes it what the site opens with. */
+  const opensSite =
+    page.kind === "page" &&
+    homePage([
+      ...others.flatMap((entry) => (site.data.publicUrl ? [entry.data] : [])),
+      { ...page, status: "published" },
+    ])?.slug === page.slug;
   return (
     <AppFrame
       app="publish"
@@ -374,8 +394,16 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
           >
             <ArrowLeft size={18} aria-hidden="true" />
           </IconButton>
-          <span className="pub-status" data-state={published ? "published" : "draft"}>
-            {published ? (upToDate ? "Published" : "Unpublished changes") : "Draft"}
+          <span className="pub-status" data-state={published || leaving ? "published" : "draft"}>
+            {leaving
+              ? "Unpublishing…"
+              : published && closed
+                ? "Published, but the site is closed"
+                : published
+                  ? upToDate
+                    ? "Published"
+                    : "Unpublished changes"
+                  : "Draft"}
           </span>
           <span
             className="pub-save-state"
@@ -603,11 +631,19 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
                     ` and its ${pictures === 1 ? "picture" : `${pictures} pictures`}`}
                 </li>
                 <li>
-                  {site.data.publicUrl
-                    ? `Your front page, which will ${page.kind === "post" ? "list this post" : "have this page in its menu"}`
-                    : `The front page of ${site.data.name}, with the name ${site.data.author}`}
+                  {opensSite
+                    ? `The front page of ${site.data.name}, which will be this page until you publish a post, with the name ${site.data.author}`
+                    : site.data.publicUrl
+                      ? `Your front page, which will ${page.kind === "post" ? "list this post" : "have this page in its menu"}`
+                      : `The front page of ${site.data.name}, with the name ${site.data.author}`}
                 </li>
               </ul>
+              {closed && (
+                <p className="pub-notice">
+                  This site was made private outside Publish. Publishing opens it again, with every
+                  page that was on it.
+                </p>
+              )}
               <p className="pub-muted">
                 Drafts and their pictures stay private. You can unpublish whenever you like, though
                 people may have kept a copy.
@@ -668,6 +704,11 @@ function TitleField({
   onDone: () => void;
 }) {
   const field = useRef<HTMLTextAreaElement>(null);
+  // A new page is ready to write in.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only when the page opens
+  useEffect(() => {
+    if (!value) field.current?.focus();
+  }, []);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a longer title needs more lines
   useEffect(() => {
     const element = field.current;

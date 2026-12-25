@@ -16,6 +16,7 @@ import {
   spendingByMonth,
 } from "../reports";
 import { resolveCategory } from "./categories";
+import { portionsOf } from "./splits";
 
 export type ReportPreset = "month" | "last-month" | "90-days" | "year";
 export const REPORT_PRESETS: readonly { id: ReportPreset; label: string; versus: string }[] = [
@@ -114,6 +115,8 @@ export function storedMoney(currency: string, amount: string): Money {
  * (bead MON-F1), transfer legs are transfers and signs classify income and spending.
  * Rows whose amount can't be represented exactly are left out and their IDs
  * pushed to `skipped`, so one malformed row never breaks a whole report.
+ *
+ * A split payment gives one row for each part, with an ID of its own.
  */
 export function reportRows(
   transactions: readonly Transaction[],
@@ -136,7 +139,7 @@ export function reportRows(
   };
   return transactions
     .filter((row) => row.currency === currency)
-    .flatMap((row) => {
+    .flatMap((row): ReportTransaction[] => {
       let amount: Money;
       try {
         amount = storedMoney(currency, row.amount);
@@ -150,16 +153,19 @@ export function reportRows(
           : row.amount.startsWith("-")
             ? ("expense" as const)
             : ("income" as const);
-      const category = kind === "expense" ? resolveCategory(row.category, categories) : undefined;
-      return [
-        {
-          id: row.id,
-          date: row.postingTime.slice(0, 10),
-          amount,
+      const date = row.postingTime.slice(0, 10);
+      // The parts of a transfer or of income say nothing here, so it counts as a whole.
+      if (kind !== "expense") return [{ id: row.id, date, amount, kind, categoryId: null }];
+      return portionsOf(row).map((part, index) => {
+        const category = resolveCategory(part.category, categories);
+        return {
+          id: index ? `${row.id}~${index}` : row.id,
+          date,
+          amount: storedMoney(currency, part.amount),
           kind,
           categoryId: category === undefined ? null : rollUp ? top(category) : category,
-        },
-      ];
+        };
+      });
     });
 }
 
@@ -186,9 +192,38 @@ export interface ReportChange {
   amount: string;
   previous: string;
   change: string;
-  /** Whole-percent change, rounded half away from zero; null when the baseline is zero. */
+  /**
+   * Whole-percent change, rounded half away from zero; null when the baseline is zero, and when
+   * money left over became money short or the other way round: "down 115%" says nothing.
+   */
   percent: number | null;
 }
+/**
+ * Whether there are records of the whole period before, of part of it, or of none. Without them
+ * nothing can be said about what was spent then, also not that it was nothing.
+ */
+export type Recorded = "all" | "part" | "none";
+/** Records that start this many days into a period still cover it: a week can pass with nothing. */
+const FIRST_DAYS = 6;
+/** The date of the first record, and how much of `period` there are records of from then on. */
+export function recordedIn(
+  rows: readonly ReportTransaction[],
+  period: Period,
+): { recorded: Recorded; since?: string } {
+  const since = rows.map((row) => row.date).sort()[0];
+  if (since === undefined) return { recorded: "none" };
+  const recorded =
+    since > period.end ? "none" : since > addDays(period.start, FIRST_DAYS) ? "part" : "all";
+  return { recorded, since };
+}
+/**
+ * How much there are records of the same days last month, which is what this month so far is
+ * compared with. Only all of it can be: records that start later leave out what was spent before.
+ */
+export const recordedLastMonth = (rows: readonly ReportTransaction[], today: string) =>
+  recordedIn(rows, presetPeriods("month", today).previous);
+/** What each category cost in the period before, for "is it going up?". */
+export type SpentBefore = ReadonlyMap<string | null, Money>;
 export interface CategoryBar {
   id: string | null;
   label: string;
@@ -212,6 +247,11 @@ export interface MoneyReport {
   expense: ReportChange;
   net: ReportChange;
   categories: CategoryBar[];
+  before: SpentBefore;
+  /** How much of `previous` there are records of, in this currency. */
+  recorded: Recorded;
+  /** The date of the first record in this currency. */
+  since?: string;
   months: MonthBar[];
   /** Non-transfer rows in the period left out because their amount isn't exact. */
   skipped: number;
@@ -231,7 +271,7 @@ function changeOf(value: PeriodChange): ReportChange {
     amount: formatMoney(value.current),
     previous: formatMoney(value.previous),
     change: formatMoney(value.change),
-    percent: percent(value.percentage),
+    percent: sizeOf(value.current) * sizeOf(value.previous) < 0 ? null : percent(value.percentage),
   };
 }
 function monthsBetween(period: Period): string[] {
@@ -265,6 +305,7 @@ export function buildReport(
     currency,
     current,
     previous,
+    ...recordedIn(rows, previous),
     income: changeOf(comparison.income),
     expense: changeOf(comparison.expense),
     net: changeOf(comparison.net),
@@ -279,6 +320,9 @@ export function buildReport(
         share: spent > 0 ? sizeOf(row.total) / spent : 0,
       }))
       .sort((a, b) => b.minor - a.minor || a.label.localeCompare(b.label)),
+    before: new Map(
+      spendingByCategory(rows, previous, { currency }).map((row) => [row.categoryId, row.total]),
+    ),
     months: monthsBetween(current).map((month) => {
       const total = byMonth.get(month);
       const value = total ?? money(currency, 0);

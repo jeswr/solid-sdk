@@ -26,7 +26,7 @@ import { goTo, PlaceLink, usePlace } from "./place";
 import { copyLink } from "./public-link";
 import { PreviewDialog, SiteThumbnail } from "./site-preview";
 import { SiteDialog } from "./site-settings";
-import { changed, dayOf, SiteView, siteStatus, startPage } from "./site-view";
+import { changed, SiteView, siteStatus, startPage, When } from "./site-view";
 import "./publish.css";
 
 function Boot({
@@ -51,11 +51,17 @@ function Boot({
     </div>
   );
 }
+const STATUS = {
+  public: "Public",
+  private: "Private",
+  closed: "Closed",
+  unfinished: "Not finished",
+};
 /** One site at a glance: what it looks like, who can see it, and the next thing to do. */
 function SiteCard({ site, pages }: { site: StoredSite; pages: StoredPage[] }) {
-  const { repository, session } = usePublish();
+  const { repository, session, snapshot } = usePublish();
   const [preview, setPreview] = useState(false);
-  const status = siteStatus(site, pages);
+  const status = siteStatus(site, pages, snapshot.closed);
   const live = pages.filter((page) => page.data.status === "published").length;
   const drafts = pages.length - live;
   const root = repository.publicUrl(site);
@@ -75,10 +81,10 @@ function SiteCard({ site, pages }: { site: StoredSite; pages: StoredPage[] }) {
         {site.data.description && <p>{site.data.description}</p>}
         <p className="pub-muted">
           <span className="pub-status" data-state={status === "public" ? "published" : "draft"}>
-            {status === "public" ? "Public" : status === "private" ? "Private" : "Not finished"}
+            {STATUS[status]}
           </span>
           {live} published{drafts > 0 && `, ${drafts} ${drafts === 1 ? "draft" : "drafts"}`} ·
-          Updated {dayOf(updated)}
+          Updated <When date={updated} />
         </p>
         <div className="pub-actions">
           <Button size="sm" onClick={() => startPage(site.url, "post")}>
@@ -293,7 +299,12 @@ function Session() {
     <PublishProvider
       key={`${state.session.mode}:${state.session.webId}`}
       session={state.session}
-      fallback={(error, retry, message) => <Boot error={error} retry={retry} message={message} />}
+      // The rail and the header stay, whatever the storage does.
+      fallback={(error, retry, message) => (
+        <AppFrame app="publish" sidebar={null}>
+          <Boot error={error} retry={retry} message={message} />
+        </AppFrame>
+      )}
     >
       <Suspense fallback={<Boot />}>
         <Workspace />
@@ -306,7 +317,7 @@ export function PublishApp() {
     <AppSessionGuard>
       <PodSessionProvider>
         <Session />
-        <Toaster position="bottom-center" />
+        <Toaster />
       </PodSessionProvider>
     </AppSessionGuard>
   );

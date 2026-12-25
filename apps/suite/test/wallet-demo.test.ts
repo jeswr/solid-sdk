@@ -5,7 +5,12 @@
 
 import { checkCredential } from "@jeswr/solid-wallet";
 import { expect, it } from "vitest";
-import { ensureWalletSample } from "@/apps/wallet/demo/sample";
+import {
+  ensureWalletSample,
+  SAMPLE_LOYALTY_CODE,
+  sampleBoardingPass,
+} from "@/apps/wallet/demo/sample";
+import { codeProblem, parseCode } from "@/apps/wallet/lib/card-code";
 import { cardType } from "@/apps/wallet/lib/card-types";
 import { code128 } from "@/apps/wallet/lib/code128";
 import { openWallet, walletVerification } from "@/apps/wallet/lib/data/client";
@@ -247,6 +252,28 @@ it("agrees with the story's flight, and gives every scannable card a barcode", a
   // Each sample is a different type of card.
   expect(byType.size).toBe(records.length);
   const scannable = records.filter((item) => cardType(item).scannable);
-  expect(scannable).toHaveLength(3);
+  expect(scannable).toHaveLength(4);
   for (const item of scannable) expect(code128(item.identifier).ok).toBe(true);
+  // What the pod kept, not only what the sample wrote.
+  expect(parseCode(byType.get("ticket")?.code)?.kind).toBe("aztec");
+  expect(parseCode(byType.get("loyalty")?.code)?.kind).toBe("ean");
+});
+
+it("gives the flight and one loyalty card the kind of code a real one has", async () => {
+  const flight = parseCode(sampleBoardingPass(new Date("2026-11-26T00:00:00Z")));
+  expect(flight).toEqual({
+    kind: "aztec",
+    // Name, booking, route, airline, flight, day of the year, cabin, seat, order, status, no more.
+    content: "M1WILDER/ALICE        EEX4Q8R LHRLISEX 0204 330Y012A0042 100",
+  });
+  expect(flight?.content).toHaveLength(60);
+  const loyalty = parseCode(SAMPLE_LOYALTY_CODE);
+  expect(loyalty).toEqual({ kind: "ean", content: "2633005550195" });
+  for (const code of [flight, loyalty]) expect(code && codeProblem(code)).toBeUndefined();
+  const { now, session } = await demoSession();
+  await ensureWalletSample(session, now);
+  const { repository } = await openWallet(session);
+  // The number printed on the loyalty card is the one in its code.
+  const card = (await repository.list()).find((item) => cardType(item).id === "loyalty");
+  expect(card?.identifier?.replaceAll(" ", "")).toBe(loyalty?.content);
 });

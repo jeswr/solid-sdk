@@ -7,9 +7,15 @@ import { parseRdf } from "@jeswr/fetch-rdf";
 import { AccessControlResource, AclResource } from "@solid/object";
 import { DataFactory } from "n3";
 import { describe, expect, it, vi } from "vitest";
+import { accountRequest, createAccount, rememberCookies } from "../../e2e/support/account.js";
+import {
+  createProofKey,
+  createSession,
+  exchangeToken,
+  localUrl,
+  mintProof,
+} from "../../e2e/support/auth.js";
 import { createPodHttp } from "../../src/engine/index.js";
-import { accountRequest, createAccount, rememberCookies } from "./account.js";
-import { createProofKey, createSession, exchangeToken, localUrl, mintProof } from "./auth.js";
 import { cssComponentState } from "./component-state.mjs";
 import { fixtureAccess, ownerRule } from "./fixtures.js";
 import {

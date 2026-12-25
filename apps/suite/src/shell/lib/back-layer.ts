@@ -27,7 +27,10 @@ const MARK = "suiteLayer";
 /** How long to wait for the event of a move made here: one that finds no entry raises none. */
 const EXPECT_MS = 1_000;
 
-const historyEntries = () => (window as { navigation?: HistoryEntries }).navigation;
+/** WebKitGTK has the API, but a push leaves its current entry where it was: then do without it. */
+let follows = true;
+const historyEntries = () =>
+  follows ? (window as { navigation?: HistoryEntries }).navigation : undefined;
 
 /** The open layers, the top one last. */
 const layers: { close: () => void }[] = [];
@@ -86,9 +89,11 @@ function settle() {
   }
   for (let next = here + 1; next <= layers.length; next++) {
     const mark: Mark = { depth: next, path: window.location.pathname };
+    const before = historyEntries()?.currentEntry?.key;
     window.history.pushState({ [MARK]: mark }, "");
     const key = historyEntries()?.currentEntry?.key;
-    if (key) marks.set(key, mark);
+    if (key && key === before) follows = false;
+    else if (key) marks.set(key, mark);
   }
   under = window.location.href;
 }

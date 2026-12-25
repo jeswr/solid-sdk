@@ -6,6 +6,7 @@ import {
   concat,
   deferred,
   type FakeRead,
+  failedBody,
   fakeStorage,
   fakeUrls,
   flush,
@@ -782,4 +783,74 @@ describe("invalidate", () => {
     expect(() => loader.invalidate(at("never-loaded"))).not.toThrow();
     expect(() => loader.invalidate(`${at("a")}?x=1`)).not.toThrow();
   });
+});
+
+describe("discarded responses whose body cannot be cancelled", () => {
+  // Vitest fails the run on an unhandled rejection, so these also prove each one is contained.
+  test("a late response after an abort", async () => {
+    const gate = deferred<FakeRead>();
+    const { loader, urls } = rig({}, () => gate.promise);
+    const ac = new AbortController();
+    const pending = loader.acquire(at("a"), { signal: ac.signal });
+    await flush();
+    ac.abort();
+    expect(await pending).toMatchObject({ ok: false, error: { code: "aborted" } });
+    gate.resolve({ body: failedBody() });
+    await flush();
+    expect(urls.created.size).toBe(0);
+  });
+
+  test("a status other than 200", async () => {
+    const { loader } = rig({}, () => ({ status: 204, body: failedBody() }));
+    expect(await loader.acquire(at("a"))).toMatchObject({ ok: false, error: { code: "failed" } });
+  });
+
+  test("a declared length above maxBytes", async () => {
+    const { loader } = rig({ maxBytes: 10 }, () => ({ contentLength: 11, body: failedBody() }));
+    expect(await loader.acquire(at("a"))).toMatchObject({
+      ok: false,
+      error: { code: "too-large" },
+    });
+  });
+
+  test("an abort while waiting for room", async () => {
+    const stuck = gatedStream();
+    const { loader } = rig({ maxBytes: 100, maxTotalBytes: 100 }, (url) =>
+      url === at("stuck")
+        ? { contentLength: 100, body: stuck.body }
+        : { contentLength: 100, body: failedBody() },
+    );
+    const first = loader.acquire(at("stuck"));
+    await flush();
+    const ac = new AbortController();
+    const second = loader.acquire(at("a"), { signal: ac.signal });
+    await flush();
+    expect(loader.stats().waiting).toBe(1);
+    ac.abort();
+    expect(await second).toMatchObject({ ok: false, error: { code: "aborted" } });
+    loader.purge();
+    expect(await first).toMatchObject({ ok: false, error: { code: "purged" } });
+  });
+});
+
+test("retiring a copy that is no longer the shared one leaves the newer copy in place", async () => {
+  const { loader, urls } = rig();
+  const handle = await must(loader.acquire(at("a")));
+  // No caller can retire a replaced copy today, because each looks it up in the same step.
+  // Hide the entry from the second lookup to reach the guard.
+  const get = Map.prototype.get;
+  let lookups = 0;
+  const spy = vi.spyOn(Map.prototype, "get").mockImplementation(function (this: unknown, key) {
+    if (key === at("a") && ++lookups > 1) return undefined;
+    return get.call(this as Map<unknown, unknown>, key);
+  });
+  try {
+    loader.invalidate(at("a"));
+  } finally {
+    spy.mockRestore();
+  }
+  expect(lookups).toBeGreaterThan(1);
+  expect(loader.stats().entries).toBe(1);
+  expect((await must(loader.acquire(at("a")))).url).toBe(handle.url);
+  expect(urls.revoked).toEqual([]);
 });

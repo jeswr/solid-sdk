@@ -7,6 +7,7 @@ import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui";
 import type * as React from "react";
 import { DensityProvider, useDensity } from "../../lib/density.js";
 import { InertOutside } from "../../lib/inert-outside.js";
+import { screenEdges } from "../../lib/screen-edges.js";
 import { cn } from "../../lib/utils.js";
 
 function DropdownMenu({ ...props }: React.ComponentProps<typeof DropdownMenuPrimitive.Root>) {
@@ -41,6 +42,7 @@ function DropdownMenuContent({
         data-slot="dropdown-menu-content"
         data-density={useDensity()}
         sideOffset={sideOffset}
+        collisionPadding={screenEdges()}
         className={cn(
           "z-50 max-h-(--radix-dropdown-menu-content-available-height) min-w-[8rem] origin-(--radix-dropdown-menu-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground           ",
           className,
@@ -207,7 +209,7 @@ function DropdownMenuSubTrigger({
 
 function DropdownMenuSubContent({
   className,
-  collisionPadding = 8,
+  collisionPadding = screenEdges(),
   forceMount,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.SubContent>) {

@@ -54,7 +54,11 @@ function PlayerBar({ player }: { player: Player }) {
         <span className="mus-bar-name">
           <strong>{current.title}</strong>
           <span role={audio.error ? "alert" : undefined}>
-            {audio.error ? "Couldn’t play this song" : current.artist}
+            {audio.error
+              ? "Couldn’t play this song"
+              : audio.reconnecting
+                ? "Waiting for your pod…"
+                : current.artist}
           </span>
         </span>
       </Link>

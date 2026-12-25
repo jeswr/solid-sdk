@@ -100,7 +100,7 @@ test("sample data is only added when asked for, keeps its URLs when repeated and
   const add = async () => {
     await page.getByText("See an example with sample data").click();
     await page.getByRole("button", { name: "Add sample data" }).click();
-    const added = page.getByRole("heading", { name: "Added 25 items to Music" });
+    const added = page.getByRole("heading", { name: "Added 17 items to Music" });
     await expect(added).toBeFocused();
   };
   await page.goto("/connect/spotify");

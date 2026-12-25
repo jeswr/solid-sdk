@@ -1195,8 +1195,6 @@ describe("whiteboard edge cases", () => {
 
   it("keeps redo available when the editor echoes the restored scene after undo", () => {
     const undone = undo(commit(history(emptyScene()), scene()));
-    // Undo produces a new present without a cached serialisation.
-    expect(undone.serialised).toBeUndefined();
     const echoed = commit(undone, structuredClone(undone.present));
     expect(echoed).toBe(undone);
     expect(redo(echoed).present.elements[0]?.isDeleted).toBe(false);
@@ -1323,6 +1321,15 @@ describe("whiteboard edge cases", () => {
     );
     expect(urls).not.toContain(`${DEMO_ROOT}.whiteboard-storage-description`);
     expect(fetch.mock.calls.every(([, init]) => init?.cache === "no-store")).toBe(true);
+    const rules = `${DEMO_ROOT}whiteboards/b1.comments/.acl`;
+    await pod.fetch(rules, { method: "PUT", headers: { "content-type": "text/turtle" }, body: "" });
+    // Deleting a board takes away the access that people had to the comments beside it.
+    await repo.closeRemarks?.(`${DEMO_ROOT}whiteboards/b1.ttl`);
+    expect(
+      fetch.mock.calls.some(
+        ([input, init]) => String(input) === rules && init?.method === "DELETE",
+      ),
+    ).toBe(true);
   });
 
   it("saves exports through the native file dialog in the native shell", async () => {

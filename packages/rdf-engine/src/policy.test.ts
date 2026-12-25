@@ -486,14 +486,14 @@ for (const [name, factory] of [
       }
     });
 
-    test("trace naming preserves blank targets and skips malformed nodes and duplicate graph references", async () => {
+    test("trace naming keeps unread duties and skips unread permissions and duplicate graph references", async () => {
       const engine = factory();
       const data = new Store(
         new Parser({ format: "application/trig" }).parse(`
         @prefix odrl: <${ODRL}> .
         <${POLICY}> a odrl:Set ; odrl:permission _:bad, _:read .
         _:bad odrl:action <https://example/unsupported> .
-        _:read odrl:action odrl:read ; odrl:target _:read ; odrl:duty _:badDuty, _:duty .
+        _:read odrl:action odrl:read ; odrl:duty _:badDuty, _:duty .
         _:badDuty odrl:action <https://example/unsupported> .
         _:duty odrl:action odrl:attribute .
         <https://example/g> { <${POLICY}> odrl:permission _:read . _:read odrl:duty _:duty . }
@@ -503,7 +503,53 @@ for (const [name, factory] of [
         expect(await engine.evaluatePolicy(data, { action: "read", target: RES })).toEqual({
           allow: true,
           matched: [`${POLICY}#rule-2`, `${POLICY}#rule-2`],
-          unmet: Array(4).fill(`${POLICY}#duty-2`),
+          unmet: Array(2)
+            .fill([`${POLICY}#duty-1`, `${POLICY}#duty-2`, `${POLICY}#duty-2`])
+            .flat(),
+        });
+      } finally {
+        engine.dispose();
+      }
+    });
+
+    test.each([
+      ["a blank target", "odrl:permission [ odrl:action odrl:read ; odrl:target [] ]"],
+      [
+        "an unknown constraint",
+        "odrl:permission [ odrl:action odrl:read ; odrl:constraint [ odrl:leftOperand odrl:payAmount ; odrl:operator odrl:lteq ; odrl:rightOperand 0 ] ]",
+      ],
+      [
+        "an unknown prohibition",
+        "odrl:permission [ odrl:action odrl:read ] ; odrl:prohibition [ odrl:action odrl:print ]",
+      ],
+    ])("does not allow what %s might exclude", async (_, body) => {
+      const engine = factory();
+      const data = new Store(
+        new Parser().parse(`@prefix odrl: <${ODRL}> . <${POLICY}> a odrl:Set ; ${body} .`),
+      );
+      try {
+        expect(await engine.evaluatePolicy(data, { action: "read", target: RES })).toEqual({
+          allow: false,
+          matched: [],
+          unmet: [],
+        });
+      } finally {
+        engine.dispose();
+      }
+    });
+
+    test("names rules that take their action from the policy", async () => {
+      const engine = factory();
+      const data = new Store(
+        new Parser().parse(
+          `@prefix odrl: <${ODRL}> . <${POLICY}> a odrl:Set ; odrl:action odrl:read ; odrl:permission [ odrl:target <${RES}> ] .`,
+        ),
+      );
+      try {
+        expect(await engine.evaluatePolicy(data, { action: "read", target: RES })).toEqual({
+          allow: true,
+          matched: [`${POLICY}#rule-1`],
+          unmet: [],
         });
       } finally {
         engine.dispose();

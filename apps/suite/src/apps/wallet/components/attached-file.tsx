@@ -6,6 +6,7 @@ import { imageBlobUrl } from "@jeswr/suite-ui/blob-url";
 import { ZoomIn } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useWallet } from "../state/wallet-context";
+import { usePodAccess } from "./use-pod-access";
 
 /** A local address for a picture, released when it changes or goes. */
 export function useBlobUrl(blob: Blob | undefined): string | undefined {
@@ -32,31 +33,45 @@ export function useBlobUrl(blob: Blob | undefined): string | undefined {
 }
 export function useAttachment(file: string | undefined) {
   const { state } = useWallet();
-  const [result, setResult] = useState<{ blob?: Blob; error?: boolean }>({});
+  const { online } = usePodAccess();
+  const [result, setResult] = useState<{ file?: string; blob?: Blob; error?: boolean }>({});
   const [attempt, setAttempt] = useState(0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: attempt retries the authenticated read
   useEffect(() => {
+    // A file never changes, so what has been read stays when the connection goes.
+    if (result.blob && result.file === file) return;
     let live = true;
     setResult({});
-    if (file)
+    if (file && online)
       state.repository.preview(file).then(
-        (blob) => live && setResult({ blob }),
+        (blob) => live && setResult({ file, blob }),
         () => live && setResult({ error: true }),
       );
     return () => {
       live = false;
     };
-  }, [file, state, attempt]);
-  return { ...result, retry: () => setAttempt((value) => value + 1) };
+  }, [file, state, attempt, online]);
+  const { blob, error } = result;
+  return {
+    blob,
+    error,
+    /** It has not been read, and there is no connection to read it with. */
+    needsConnection: !!file && !blob && !online,
+    retry: () => setAttempt((value) => value + 1),
+  };
 }
 export function AttachedFile({ item }: { item: WalletRecord }) {
-  const { blob, error, retry } = useAttachment(item.file);
+  const { blob, error, needsConnection, retry } = useAttachment(item.file);
   const image = blob?.type.startsWith("image/") ? blob : undefined;
   const url = useBlobUrl(image);
   const [zoom, setZoom] = useState(false);
   return (
     <section aria-label="Attached file" className="wallet-attachment">
-      {error ? (
+      {needsConnection ? (
+        <p role="status" className="wallet-muted">
+          The attached file isn't saved on this device. Opening it needs a connection.
+        </p>
+      ) : error ? (
         <ErrorState error="unreachable" actions={{ retry }}>
           <p>Couldn't open the attached file. Check your connection and try again.</p>
         </ErrorState>

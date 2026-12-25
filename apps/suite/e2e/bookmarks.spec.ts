@@ -113,7 +113,7 @@ test("saves a pasted link, edits, reads, tags, imports, exports and keeps it all
   await option(page, "menuitemradio", "Cards");
   await expect(page.locator(".bkm-collection")).toHaveClass(/bkm-cards/);
   await option(page, "menuitem", "Import");
-  await page.getByLabel("Bookmarks HTML file").setInputFiles({
+  await page.getByLabel("HTML, CSV or ZIP file").setInputFiles({
     name: "bookmarks.html",
     mimeType: "text/html",
     buffer: Buffer.from(
@@ -196,7 +196,7 @@ test("works from the keyboard and with a link pasted on the page", async ({ page
   // Phones have no such key, and keep the box behind a button.
   if ((page.viewportSize()?.width ?? 1280) >= 768) {
     await page.keyboard.press("/");
-    const search = page.getByRole("searchbox", { name: "Search bookmarks", exact: true });
+    const search = page.getByRole("combobox", { name: "Search bookmarks", exact: true });
     await expect(search).toBeFocused();
     await search.blur();
   }
@@ -235,6 +235,139 @@ test("on a phone the first bookmark is near the top and its actions are in a men
   await expect(page.getByRole("checkbox").first()).toBeChecked();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await context.close();
+});
+
+test("brings links from Raindrop, narrows to one site and explains the browser button", async ({
+  page,
+}) => {
+  await page.goto("/bookmarks");
+  await expect(page.locator(".bkm-item")).toHaveCount(6);
+  await option(page, "menuitem", "Import");
+  const dialog = page.getByRole("dialog");
+  const picker = page.getByLabel("HTML, CSV or ZIP file");
+  await picker.setInputFiles({
+    name: "holiday.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from("day,cost\nMonday,3"),
+  });
+  await expect(dialog.getByRole("alert")).toContainText("There are no bookmarks in this file");
+  await picker.setInputFiles({
+    name: "raindrop.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(
+      [
+        "id,title,note,excerpt,url,folder,tags,created,cover,highlights,favorite",
+        '1,Café bread,Try on Sunday,,https://loaves.example/one,Baking,"slow, weekend",2024-03-01T10:00:00Z,,Fold it twice,false',
+        "2,Café bread,,,http://www.loaves.example/one/,Sundays,,2024-03-02T10:00:00Z,,,false",
+        "3,Rolls,,,https://loaves.example/two,Unsorted,,2024-03-03T10:00:00Z,,,false",
+      ].join("\n"),
+    ),
+  });
+  await expect(dialog.getByRole("status")).toHaveText(
+    "2 bookmarks to import. 1 repeated in the file, with their tags put together.",
+  );
+  await dialog.getByRole("button", { name: "Import bookmarks", exact: true }).click();
+  await expect(page.locator(".bkm-item")).toHaveCount(8);
+  await saved(page);
+  await page.reload();
+  await searchFor(page, "Search bookmarks", "cafe twice");
+  const row = page.locator(".bkm-item");
+  await expect(row).toHaveCount(1);
+  for (const tag of ["#Baking", "#Sundays", "#slow", "#weekend"])
+    await expect(row.getByRole("button", { name: tag, exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Clear search: cafe twice" }).click();
+  await page.getByRole("button", { name: "loaves.example", exact: true }).first().click();
+  await expect(row).toHaveCount(2);
+  await expect(page).toHaveURL(/\/bookmarks$/);
+  await page.getByRole("button", { name: "Stop showing only loaves.example" }).click();
+  await expect(row).toHaveCount(8);
+  await option(page, "menuitem", "Save from your browser");
+  await expect(dialog.getByRole("link", { name: "Save to Bookmarks" })).toHaveAttribute(
+    "href",
+    /^javascript:/,
+  );
+  expect(
+    (await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze())
+      .violations,
+  ).toEqual([]);
+});
+
+test("the browser button brings a page's link, title and chosen words, and waits for Save", async ({
+  page,
+  context,
+}) => {
+  await page.goto("/bookmarks");
+  await expect(page.locator(".bkm-item")).toHaveCount(6);
+  await option(page, "menuitem", "Save from your browser");
+  const code = await page.getByLabel("Code for the button").inputValue();
+  const reading = await context.newPage();
+  await context.route("https://reading.example/**", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: "<!doctype html><title>Bread &amp; butter</title><p>Fold it twice</p>",
+    }),
+  );
+  await reading.goto("https://reading.example/bread?a=1");
+  await reading.locator("p").selectText();
+  const asked: string[] = [];
+  context.on("request", (request) => asked.push(request.url()));
+  const opening = context.waitForEvent("page");
+  await reading.evaluate((source) => {
+    location.href = source;
+  }, code);
+  const suite = await opening;
+  await expect(suite.getByLabel("Link to save")).toHaveValue("https://reading.example/bread?a=1");
+  await expect(suite.getByLabel("Title", { exact: true })).toHaveValue("Bread & butter");
+  await expect(suite.getByLabel("Notes", { exact: true })).toHaveValue("Fold it twice");
+  await expect(suite).toHaveURL(/\/bookmarks$/);
+  await suite.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(suite.getByRole("link", { name: "Bread & butter", exact: true })).toBeVisible();
+  // Neither the site nor the suite's server hears what is being saved.
+  expect(asked.filter((url) => /reading\.example|bread/i.test(url))).toEqual([]);
+});
+
+test("a link shared from an Android phone's share sheet arrives ready to save", async ({
+  page,
+  context,
+}) => {
+  await page.goto("/bookmarks");
+  await expect(page.locator(".bkm-item")).toHaveCount(6);
+  await page.waitForFunction(() => !!navigator.serviceWorker?.controller);
+  const asked: string[] = [];
+  context.on("request", (request) => asked.push(request.url()));
+  // What the phone sends: many apps put the address among the words, and no address of its own.
+  const [shared] = await Promise.all([
+    page.waitForEvent("framenavigated"),
+    page.evaluate(() => {
+      const form = document.createElement("form");
+      form.method = "POST";
+      form.action = "/bookmarks";
+      form.enctype = "multipart/form-data";
+      const sent = {
+        title: "A quiet page",
+        text: "Look at this https://reading.example/quiet",
+        url: "",
+      };
+      for (const [name, value] of Object.entries(sent)) {
+        const field = document.createElement("input");
+        field.name = name;
+        field.value = value;
+        form.append(field);
+      }
+      document.body.append(form);
+      form.submit();
+    }),
+  ]);
+  expect(shared.parentFrame()).toBeNull();
+  await expect(page.getByLabel("Link to save")).toHaveValue("https://reading.example/quiet");
+  await expect(page.getByLabel("Title", { exact: true })).toHaveValue("A quiet page");
+  await expect(page).toHaveURL(/\/bookmarks$/);
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("link", { name: "A quiet page", exact: true })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("link", { name: "A quiet page", exact: true })).toBeVisible();
+  // The site never hears of it.
+  expect(asked.filter((url) => new URL(url).host === "reading.example")).toEqual([]);
 });
 
 test("Undo remains available while its toast is hovered", async ({ page }) => {
@@ -281,4 +414,94 @@ test("responsive light and dark views, empty search, keyboard controls and offli
   await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
   await expect(page.locator(".bkm-item")).toHaveCount(6);
   await context.setOffline(false);
+});
+
+test("a link from the browser button is still there after signing in", async ({ page }) => {
+  // Signed out: what the browser button opens first is the sign-in page.
+  await page.addInitScript(() => {
+    if (!sessionStorage.getItem("started")) {
+      sessionStorage.setItem("started", "1");
+      localStorage.setItem("suite.accounts.v1", JSON.stringify({ accounts: [], activeId: null }));
+    }
+  });
+  const asked: string[] = [];
+  page.on("request", (request) => asked.push(request.url()));
+  await page.goto(
+    `/bookmarks#${"add"}=https%3A%2F%2Freading.example%2Fslow-bread&title=Slow+bread&note=Fold+it`,
+  );
+  await expect(page).toHaveURL(/\/signin\?next=%2Fbookmarks$/);
+  await page.getByRole("button", { name: /demo/i }).click();
+  await expect(page).toHaveURL(/\/bookmarks$/);
+  await expect(page.getByLabel("Link to save")).toHaveValue("https://reading.example/slow-bread");
+  await expect(page.getByLabel("Title", { exact: true })).toHaveValue("Slow bread");
+  // Nothing is saved until the person says so, and no server heard of the link.
+  await expect(page.getByRole("link", { name: "Slow bread", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("link", { name: "Slow bread", exact: true })).toBeVisible();
+  await saved(page);
+  await page.reload();
+  await expect(page.getByRole("link", { name: "Slow bread", exact: true })).toBeVisible();
+  await expect(page.getByLabel("Link to save")).toHaveValue("");
+  expect(asked.filter((url) => /reading\.example|slow-bread/i.test(url))).toEqual([]);
+});
+
+test("one press saves the link that was copied, and a wrong one is explained at the box", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.goto("/bookmarks");
+  await expect(page.locator(".bkm-item")).toHaveCount(6);
+  const copy = (text: string) =>
+    page.evaluate((value) => navigator.clipboard.writeText(value), text);
+  const paste = page.getByRole("button", { name: "Paste and save the link you copied" });
+  await copy("https://example.net/recipes/lemon-drizzle-cake");
+  await paste.click();
+  const added = page.locator(".bkm-item").filter({ hasText: "Lemon drizzle cake" });
+  await expect(added).toBeVisible();
+  await expect(added.locator("time")).toHaveText(/now|seconds? ago|minutes? ago/);
+  await saved(page);
+  await copy("not something to save");
+  await paste.click();
+  const box = page.getByLabel("Link to save");
+  await expect(box).toBeFocused();
+  await expect(box).toHaveAccessibleDescription(/^What you copied isn't a link\..*Add tags after/);
+  await expect(page.locator("main")).not.toContainText("not something to save");
+  await box.fill("two words");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(box).toBeFocused();
+  await expect(box).toHaveAccessibleDescription(/^That doesn't look like a link/);
+  await page.reload();
+  await expect(added).toBeVisible();
+});
+
+test("a search made far down a long list starts at its first result", async ({ page }) => {
+  await page.goto("/bookmarks");
+  await expect(page.locator(".bkm-item")).toHaveCount(6);
+  await option(page, "menuitem", "Import");
+  const days = Array.from({ length: 50 }, (_, day) => new Date(Date.UTC(2024, 0, day + 1)));
+  await page.getByLabel("HTML, CSV or ZIP file").setInputFiles({
+    name: "raindrop.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(
+      [
+        "id,title,note,excerpt,url,folder,tags,created,cover,highlights,favorite",
+        ...days.map(
+          (day, at) =>
+            `${at},Rye ${at + 1},,,https://loaves.example/${at},Unsorted,,${day.toISOString()},,,false`,
+        ),
+      ].join("\n"),
+    ),
+  });
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Import bookmarks", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await saved(page);
+  await page.locator(".bkm-item").nth(35).scrollIntoViewIfNeeded();
+  const top = () => page.locator("#main-content").evaluate((main) => main.scrollTop);
+  expect(await top()).toBeGreaterThan(1000);
+  await searchFor(page, "Search bookmarks", "rye");
+  await expect(page.locator(".bkm-item").first()).toContainText("Rye 50");
+  await expect(page.locator(".bkm-item").first()).toBeInViewport();
+  expect(await top()).toBe(0);
 });

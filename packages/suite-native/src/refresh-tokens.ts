@@ -24,6 +24,8 @@ export interface RefreshTokenStore {
   get(grant: RefreshTokenGrant, options?: RefreshTokenReadOptions): Promise<string | null>;
   set(grant: RefreshTokenGrant, token: string): Promise<void>;
   delete(grant: RefreshTokenGrant): Promise<void>;
+  /** Whether a `get` failure is a declined unlock ({@link isUnlockRefused}), so asking again can work. */
+  refused?(error: unknown): boolean;
 }
 
 /**
@@ -191,6 +193,8 @@ export function createRefreshTokenStore(
   };
 
   return {
+    refused: isUnlockRefused,
+
     async get(grant, options) {
       const signal = options?.signal;
       const key = await refreshTokenGrantKey(grant);

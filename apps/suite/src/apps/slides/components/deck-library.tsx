@@ -29,8 +29,11 @@ import {
   TabsList,
   TabsTrigger,
 } from "@jeswr/suite-ui";
-import { FileDown, MoreHorizontal, Plus, Presentation } from "lucide-react";
+import { FileDown, MoreHorizontal, Plus, Presentation, Trash2 } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
+import { withdrawAgreement } from "@/lib/other-pods/agreements";
+import { forgetOpenedItem, type OpenedItem, readOpenedItems } from "@/lib/other-pods/opened-items";
 import { AppHeading } from "@/shell/app-frame";
 import { useAppSearchItems } from "@/shell/search/search-context";
 import { deckHref } from "../lib/deck-link";
@@ -43,7 +46,6 @@ import {
   UNTITLED,
 } from "../lib/templates";
 import { whenChanged } from "../lib/when";
-import { forgetSharedDeck, readSharedDecks, type SharedDeck } from "../state/shared-decks";
 import { useSlides } from "../state/slides-context";
 import { deleteWithUndo } from "./delete-deck";
 import { ImportDialog } from "./import-dialog";
@@ -180,6 +182,14 @@ function DeckCard({
         >
           <DropdownMenuItem onSelect={() => onOpen(url)}>Open</DropdownMenuItem>
           <DropdownMenuItem
+            disabled={!store.isSaved(url)}
+            onSelect={() => {
+              later.current = onShare;
+            }}
+          >
+            Share
+          </DropdownMenuItem>
+          <DropdownMenuItem
             onSelect={() => {
               later.current = onRename;
             }}
@@ -188,14 +198,6 @@ function DeckCard({
           </DropdownMenuItem>
           <DropdownMenuItem disabled={copying} onSelect={() => void copy(url, deck)}>
             Make a copy
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            disabled={!store.isSaved(url)}
-            onSelect={() => {
-              later.current = onShare;
-            }}
-          >
-            Share
           </DropdownMenuItem>
           {url.startsWith(repository.container) && (
             <>
@@ -224,7 +226,7 @@ function SharedList({
   onOpen,
   onForget,
 }: {
-  decks: SharedDeck[];
+  decks: OpenedItem[];
   now: number;
   onOpen: (url: string) => void;
   onForget: (url: string) => void;
@@ -265,8 +267,8 @@ export function DeckLibrary({ onOpen }: { onOpen: (url: string) => void }) {
   const [sort, setSort] = useState<"recent" | "name">("recent");
   const [importing, setImporting] = useState(false);
   const [dialog, setDialog] = useState<{ kind: "rename" | "share"; url: string }>();
-  const [shared, setShared] = useState<SharedDeck[]>([]);
-  useEffect(() => setShared(readSharedDecks(device, sharedKey)), [device, sharedKey]);
+  const [shared, setShared] = useState<OpenedItem[]>([]);
+  useEffect(() => setShared(readOpenedItems(device, sharedKey)), [device, sharedKey]);
   const own = decks.filter((entry) => repository.isOwn(entry.url));
   const shown = [...own].sort((a, b) =>
     sort === "name"
@@ -357,6 +359,12 @@ export function DeckLibrary({ onOpen }: { onOpen: (url: string) => void }) {
       <header>
         <AppHeading>Presentations</AppHeading>
         <SaveState quiet />
+        <Button asChild variant="ghost" className="sld-trash">
+          <Link href="/drive/trash">
+            <Trash2 aria-hidden="true" size={18} />
+            <span>Trash</span>
+          </Link>
+        </Button>
         <Button variant="outline" onClick={() => setImporting(true)}>
           <FileDown aria-hidden="true" size={18} />
           Import
@@ -383,7 +391,7 @@ export function DeckLibrary({ onOpen }: { onOpen: (url: string) => void }) {
                 <span aria-hidden="true" inert>
                   <SlideCanvas
                     slide={templateCover(template)}
-                    deck={{ theme: template.theme, aspectRatio: "16:9" }}
+                    deck={{ ...template.look, theme: template.theme, aspectRatio: "16:9" }}
                     mode="thumbnail"
                   />
                 </span>
@@ -405,7 +413,10 @@ export function DeckLibrary({ onOpen }: { onOpen: (url: string) => void }) {
               decks={shared}
               now={now}
               onOpen={onOpen}
-              onForget={(url) => setShared(forgetSharedDeck(device, sharedKey, url))}
+              onForget={(url) => {
+                withdrawAgreement(session, url);
+                setShared(forgetOpenedItem(device, sharedKey, url));
+              }}
             />
           </TabsContent>
         </Tabs>

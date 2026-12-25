@@ -4,6 +4,7 @@ import type { PageData, StoredPage } from "@jeswr/solid-publish";
 import { describe, expect, it, vi } from "vitest";
 import {
   addressProblem,
+  copyOf,
   draftKey,
   editorDraft,
   editorPage,
@@ -190,4 +191,38 @@ describe("words kept on this device", () => {
     ])
       expect(recoverDraft({ getItem: () => raw }, "key")).toBeUndefined();
   });
+});
+
+it("starts a copy as a private draft with an address and a place of its own", () => {
+  const original: PageData = {
+    ...page,
+    title: "Tides",
+    slug: "tides",
+    body: "High water",
+    image: "https://pod.example/a.png",
+    keywords: ["Sea"],
+    status: "published",
+    published: at,
+    position: 3,
+  };
+  const stored = (data: PageData, changes?: PageData): StoredPage => ({
+    url: data.slug,
+    etag: "1",
+    data,
+    ...(changes ? { changes: { url: "c", etag: "1", data: changes } } : {}),
+  });
+  const first = copyOf(original, [stored(original)]);
+  expect(first).toMatchObject({
+    title: "Copy of Tides",
+    slug: "copy-of-tides",
+    body: "High water",
+    image: original.image,
+    keywords: ["Sea"],
+    kind: "page",
+    status: "draft",
+    position: 4,
+  });
+  expect(first).not.toHaveProperty("published");
+  const second = copyOf(original, [stored(original, { ...original, slug: "copy-of-tides" })]);
+  expect(second.slug).toBe("copy-of-tides-2");
 });

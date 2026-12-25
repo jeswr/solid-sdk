@@ -18,7 +18,9 @@ const title = (page: Page) => page.getByRole("textbox", { name: "Slide title", e
 const text = (page: Page) => page.getByRole("textbox", { name: "Slide text", exact: true });
 const subtitle = (page: Page) => page.getByRole("textbox", { name: "Subtitle", exact: true });
 const strip = (page: Page) => page.getByRole("navigation", { name: "Slides", exact: true });
-const saved = (page: Page) => expect(page.getByText("Saved", { exact: true })).toBeVisible();
+// After trouble it is there twice: once to see and once to hear.
+const saved = (page: Page) =>
+  expect(page.getByText("Saved", { exact: true }).first()).toBeVisible();
 async function accessible(page: Page) {
   const result = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
@@ -179,7 +181,7 @@ test("a PowerPoint file opens with its slides, notes and picture, and says what 
 });
 test("types, formats and undoes on the slide, and keeps it after a reload", async ({ page }) => {
   await blank(page);
-  await expect(title(page)).toHaveAttribute("placeholder", "Click to add a title");
+  await expect(title(page)).toHaveAttribute("placeholder", /^(Click|Tap) to add a title$/);
   await title(page).click();
   await page.keyboard.type("Harvest supper");
   // An unnamed presentation takes the name of its first title.
@@ -252,9 +254,18 @@ test("a table is made, filled in, kept and presented", async ({ page }) => {
     await page.keyboard.type(words);
     await page.keyboard.press("Tab");
   }
+  // The editor hears of a new cursor place a frame later; no hand is quicker than that.
+  const settled = () =>
+    page.evaluate(
+      () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+    );
   const act = async (name: string) => {
     await tool.click();
     await page.getByRole("menuitem", { name, exact: true }).click();
+    // The closing menu gives the text its cursor back, which would undo a click made meanwhile.
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    await expect(text(page)).toBeFocused();
+    await settled();
   };
   await act("Delete row");
   await expect(table.getByRole("row")).toHaveCount(2);
@@ -263,6 +274,7 @@ test("a table is made, filled in, kept and presented", async ({ page }) => {
   await expect(table.getByRole("row")).toHaveText(["ItemCost", "Rope40"]);
   // Nothing follows the table, and there was once no way to write below it.
   await table.getByText("40").click();
+  await settled();
   await page.keyboard.press("ArrowDown");
   await page.keyboard.type("Still to pay");
   await expect(text(page).locator(":scope > p")).toHaveText(["So far:", "Still to pay"]);
@@ -335,6 +347,14 @@ for (const width of [375, 1280])
     await page.keyboard.type("Here");
     await expect(text(page)).toHaveText("Here");
   });
+test("the notes can be reached in a window as low as a phone on its side", async ({ page }) => {
+  await page.setViewportSize({ width: 844, height: 390 });
+  await page.goto("/slides");
+  await page.getByRole("button", { name: "A greener neighbourhood", exact: true }).click();
+  const notes = page.getByLabel("Speaker notes");
+  await notes.scrollIntoViewIfNeeded();
+  await expect(notes).toBeInViewport({ ratio: 1 });
+});
 test("prints the slides with what to say about each", async ({ page }) => {
   await page.addInitScript(() => {
     window.print = () => document.body.setAttribute("data-printed", "");
@@ -381,6 +401,83 @@ test("a picture is dropped or chosen, described, and still there after a reload"
   await strip(page).getByRole("button", { name: "Slide 2: Our plot" }).click();
   await expect(page.getByRole("img", { name: "Five raised beds" })).toBeVisible();
 });
+test("a picture is cropped by dragging or from the keyboard, and undo brings all of it back", async ({
+  page,
+}) => {
+  await blank(page);
+  await page.getByRole("button", { name: "New slide", exact: true }).click();
+  await page.keyboard.type("Our plot");
+  // Half green and half blue, so that what is left shows which part was kept.
+  const dropped = await page.evaluateHandle(async () => {
+    const canvas = document.createElement("canvas");
+    Object.assign(canvas, { width: 800, height: 400 });
+    const context = canvas.getContext("2d");
+    for (const [colour, x] of [
+      ["green", 0],
+      ["blue", 400],
+    ] as const) {
+      if (context) context.fillStyle = colour;
+      context?.fillRect(x, 0, 400, 400);
+    }
+    const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, "image/png"));
+    const data = new DataTransfer();
+    data.items.add(new File([blob as Blob], "plot.png", { type: "image/png" }));
+    return data;
+  });
+  await page.locator(".sld-editing").dispatchEvent("dragover", { dataTransfer: dropped });
+  await page.locator(".sld-editing").dispatchEvent("drop", { dataTransfer: dropped });
+  const size = () =>
+    page
+      .locator(".sld-stage :is(.sld-media, .sld-object) img")
+      .evaluate((image: HTMLImageElement) => [image.naturalWidth, image.naturalHeight])
+      .catch(() => []);
+  await expect.poll(size).toEqual([800, 400]);
+  await page.getByLabel("Picture description", { exact: true }).fill("Four raised beds");
+  await page.getByRole("button", { name: "Crop", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Crop picture" });
+  const crop = dialog.getByRole("button", { name: "Crop", exact: true });
+  await expect(crop).toBeDisabled();
+  const handle = dialog.getByRole("button", { name: "Left edge", exact: true });
+  await expect(handle).toBeVisible();
+  await accessible(page);
+  const area = await dialog.locator(".sld-crop-picture").boundingBox();
+  const from = await handle.boundingBox();
+  if (!area || !from) throw new Error("The picture isn't shown");
+  const middle = from.y + from.height / 2;
+  await page.mouse.move(from.x + from.width / 2, middle);
+  await page.mouse.down();
+  await page.mouse.move(area.x + area.width * 0.3, middle);
+  await page.mouse.move(area.x + area.width / 2, middle);
+  await page.mouse.up();
+  await expect(dialog.getByRole("status")).toHaveText(/Keeping 50% of the width and 100%/);
+  await dialog.getByRole("button", { name: "Bottom edge", exact: true }).focus();
+  await page.keyboard.press("Shift+ArrowUp");
+  await page.keyboard.press("Shift+ArrowUp");
+  await expect(dialog.getByRole("status")).toHaveText(/50% of the width and 80% of the height/);
+  await crop.click();
+  await expect(dialog).toBeHidden();
+  await expect.poll(async () => (await size())[1]).toBe(320);
+  // The drag lands on a whole pixel of the screen, not of the picture.
+  expect(Math.abs(((await size())[0] ?? 0) - 400)).toBeLessThan(8);
+  const kept = await page
+    .locator(".sld-stage :is(.sld-media, .sld-object) img")
+    .evaluate((image: HTMLImageElement) => {
+      const canvas = document.createElement("canvas");
+      const context = canvas.getContext("2d");
+      context?.drawImage(image, -image.naturalWidth / 2, 0);
+      return [...(context?.getImageData(0, 0, 1, 1).data ?? [])];
+    });
+  expect(kept).toEqual([0, 0, 255, 255]);
+  await expect(page.getByRole("img", { name: "Four raised beds" })).toBeVisible();
+  await saved(page);
+  await page.getByRole("button", { name: /^Undo/ }).click();
+  await expect.poll(size).toEqual([800, 400]);
+  await page.getByRole("button", { name: /^Redo/ }).click();
+  await saved(page);
+  await page.reload();
+  await strip(page).getByRole("button", { name: "Slide 2: Our plot" }).click();
+  await expect.poll(async () => (await size())[1]).toBe(320);
+});
 test("slides are dragged into order, duplicated, skipped and deleted from the strip", async ({
   page,
 }) => {
@@ -408,6 +505,9 @@ test("slides are dragged into order, duplicated, skipped and deleted from the st
   await page.getByRole("button", { name: /^Undo/ }).click();
   await expect(slides).toHaveCount(5);
   await page.keyboard.press("ControlOrMeta+z");
+  // The copy that was open is gone, and the editor stays where it was.
+  await expect(slides).toHaveCount(4);
+  await expect(slides.nth(2)).toHaveAttribute("aria-current", "true");
   await slides.nth(0).focus();
   await slides.nth(0).click({ button: "right" });
   await page.getByRole("menuitemcheckbox", { name: "Skip when presenting" }).click();
@@ -415,7 +515,65 @@ test("slides are dragged into order, duplicated, skipped and deleted from the st
   await page.getByRole("button", { name: "Present", exact: true }).click();
   await expect(
     page.getByRole("dialog", { name: "Presentation", exact: true }).getByRole("status"),
-  ).toContainText(/1.*3/);
+  ).toHaveText("Slide 2 of 3");
+});
+test("several slides are chosen and moved, copied, skipped and deleted together", async ({
+  page,
+  isMobile,
+}) => {
+  await page.goto("/slides");
+  await page.getByRole("button", { name: "A greener neighbourhood", exact: true }).click();
+  const slides = strip(page).getByRole("button", { name: /^Slide / });
+  const names = () =>
+    slides.evaluateAll((all) =>
+      all.map((slide) => slide.getAttribute("aria-label")?.replace(/^Slide \d+: /, "")),
+    );
+  await expect(slides).toHaveCount(4);
+  const [first, second, third, fourth] = await names();
+  const options = (name: string) => choose(page, "Slide options", name);
+  if (isMobile) {
+    await options("Choose several slides");
+    await slides.nth(1).tap();
+    await expect(
+      page.getByText("2 slides chosen. Tap more, then use Slide options."),
+    ).toBeVisible();
+  } else {
+    await slides.nth(0).click();
+    await slides.nth(1).click({ modifiers: ["Shift"] });
+  }
+  await expect(strip(page).getByRole("button", { pressed: true })).toHaveCount(2);
+  await options("Move later");
+  await expect.poll(names).toEqual([third, first, second, fourth]);
+  // They stay chosen, so the next key moves them on.
+  await slides.nth(2).press("Alt+End");
+  await expect.poll(names).toEqual([third, fourth, first, second]);
+  await options("Duplicate 2 slides");
+  await expect.poll(names).toEqual([third, fourth, first, second, first, second]);
+  await expect(strip(page).getByRole("button", { pressed: true })).toHaveCount(2);
+  await options("Delete 2 slides");
+  await expect.poll(names).toEqual([third, fourth, first, second]);
+  await page.getByRole("button", { name: /^Undo/ }).click();
+  await expect(slides).toHaveCount(6);
+  await page.getByRole("button", { name: /^Redo/ }).click();
+  await slides.nth(0).click();
+  await expect(strip(page).getByRole("button", { pressed: true })).toHaveCount(0);
+  await slides.nth(0).press("Control+a");
+  await expect(strip(page).getByRole("button", { pressed: true })).toHaveCount(4);
+  await accessible(page);
+  await page.keyboard.press("Escape");
+  await expect(strip(page).getByRole("button", { pressed: true })).toHaveCount(0);
+  if (isMobile) return;
+  // Dragging one of those chosen takes the others along.
+  await slides.nth(0).click();
+  await slides.nth(1).click({ modifiers: ["ControlOrMeta"] });
+  const from = (await slides.nth(1).boundingBox()) as { x: number; y: number; height: number };
+  const to = (await slides.nth(3).boundingBox()) as { x: number; y: number; height: number };
+  await page.mouse.move(from.x + 60, from.y + 30);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 60, from.y + 60, { steps: 4 });
+  await page.mouse.move(to.x + 60, to.y + to.height / 2 + 10, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(names).toEqual([first, second, third, fourth]);
 });
 test("presenting advances by click, goes black, and returns to the slide shown", async ({
   page,
@@ -440,6 +598,59 @@ test("presenting advances by click, goes black, and returns to the slide shown",
     "true",
   );
   await expect(page.getByRole("button", { name: "Present", exact: true })).toBeFocused();
+});
+test("goes straight to a slide, and points with a laser from either window", async ({
+  page,
+  context,
+  isMobile,
+}) => {
+  await page.goto("/slides");
+  await page.getByRole("button", { name: "A greener neighbourhood", exact: true }).click();
+  const popup = context.waitForEvent("page");
+  await choose(page, "File", "Presenter view");
+  const presenter = await popup;
+  const presentation = page.getByRole("dialog", { name: "Presentation", exact: true });
+  const shown = presentation.getByRole("status");
+  // By number, from the list, and from the list in presenter view.
+  await presentation.press("3");
+  await presentation.press("Enter");
+  await expect(shown).toContainText("Slide 3 of 4");
+  await presentation.getByLabel("Go to slide").selectOption({ label: "2. What we grew together" });
+  await expect(shown).toContainText("Slide 2 of 4");
+  await presentation.press("ArrowRight");
+  await expect(shown).toContainText("Slide 3 of 4");
+  await presenter.getByLabel("Go to slide").selectOption("0");
+  await expect(shown).toContainText("Slide 1 of 4");
+
+  await presentation.press("l");
+  await expect(
+    presentation.getByRole("button", { name: "Laser pointer (L)", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  const slide = presentation.locator(".sld-present-slide");
+  const dot = presentation.locator(".sld-laser");
+  const box = (await slide.boundingBox()) as {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  };
+  if (isMobile) {
+    await page.touchscreen.tap(box.x + box.width / 4, box.y + box.height / 2);
+    // Pointing with a finger must not turn the page.
+    await expect(shown).toContainText("Slide 1 of 4");
+  } else await page.mouse.move(box.x + box.width / 4, box.y + box.height / 2);
+  await expect(dot).toBeVisible();
+  const at = (await dot.boundingBox()) as { x: number; width: number };
+  expect(Math.abs(at.x + at.width / 2 - box.x - box.width / 4)).toBeLessThan(3);
+  await presentation.press("l");
+  await expect(dot).toHaveCount(0);
+
+  await presenter.getByRole("button", { name: "Laser pointer", exact: true }).click();
+  await presenter.locator(".sld-presenter-current").hover();
+  await expect(dot).toBeVisible();
+  await presenter.getByRole("heading", { name: "Presenter view" }).hover();
+  await expect(dot).toHaveCount(0);
+  await presenter.close();
 });
 test("presenter view syncs notes and navigation between windows", async ({ page, context }) => {
   await page.goto("/slides");
@@ -528,6 +739,8 @@ async function theirs(page: Page, allow: string | undefined, patch: Partial<Deck
     headers: [] as Record<string, string>[],
     version: 1,
     refuse: false,
+    /** What someone else does just before the next save arrives. */
+    meanwhile: undefined as (() => void) | undefined,
     body: await serializeDeck(url, {
       ...newDeck("Open day", new Date("2026-12-01T09:00:00Z")),
       slides: [
@@ -551,6 +764,8 @@ async function theirs(page: Page, allow: string | undefined, patch: Partial<Deck
     const etag = () => `"${pod.version}"`;
     if (request.method() === "PUT") {
       if (pod.refuse) return route.fulfill({ status: 403, headers: cors });
+      pod.meanwhile?.();
+      pod.meanwhile = undefined;
       if (request.headers()["if-match"] !== etag())
         return route.fulfill({ status: 412, headers: cors });
       pod.body = request.postData() ?? "";
@@ -572,6 +787,20 @@ async function theirs(page: Page, allow: string | undefined, patch: Partial<Deck
   });
   return pod;
 }
+test("a template starts a presentation that already has its look", async ({ page }) => {
+  await page.goto("/slides");
+  const start = page.getByRole("region", { name: "Start a new presentation" });
+  await expect(start.getByRole("button")).toHaveCount(10);
+  await start.getByRole("button", { name: "Research findings", exact: true }).click();
+  await expect(title(page)).toHaveText("What we found out");
+  await expect(strip(page).getByRole("button", { name: /^Slide \d/ })).toHaveCount(6);
+  await expect(page.locator(".sld-stage [data-heading]").first()).toHaveAttribute(
+    "data-heading",
+    /serif/,
+  );
+  await saved(page);
+  await accessible(page);
+});
 test("someone else's presentation opens to view and present, and is easy to find again", async ({
   page,
 }) => {
@@ -623,19 +852,30 @@ test("an editor's change is saved to the owner's copy, and never over a newer on
   await saved(page);
   await page.reload();
   await expect(title(page)).toHaveValue("Open day in June");
-  // Bea renames the presentation meanwhile, and only one of the two names can stay.
-  const theirName = pod.body.replace('"Open day"', '"Open day outside"');
-  expect(theirName).not.toBe(pod.body);
-  pod.body = theirName;
-  pod.version++;
-  const writes = pod.writes.length;
+  // Bea changes the same title meanwhile. Any earlier, and Slides may show it before the edit here.
+  pod.meanwhile = () => {
+    pod.body = pod.body.replace("Open day in June", "Open day in May");
+    pod.version++;
+  };
   await title(page).fill("Open day in July");
-  await page.getByLabel("Presentation name", { exact: true }).fill("Open day for all");
+  // What both of them wrote is kept, without a question.
+  await expect(title(page)).toHaveValue("Open day in May July");
+  await expect.poll(() => pod.body).toContain("Open day in May July");
+  await saved(page);
+  // Two names can't be joined, so that is asked, and Bea's stays until it is answered.
+  pod.meanwhile = () => {
+    pod.body = pod.body.replace('"Open day"', '"Summer day"');
+    pod.version++;
+  };
+  const writes = pod.writes.length;
+  await page.getByLabel("Presentation name", { exact: true }).fill("Winter day");
+  await page.keyboard.press("Enter");
   const conflict = page.getByRole("dialog", { name: /was changed somewhere else/ });
   await expect(conflict).toBeVisible();
   expect(pod.writes).toHaveLength(writes);
+  expect(pod.body).toContain('"Summer day"');
   await conflict.getByRole("button", { name: "Keep mine as a copy", exact: true }).click();
-  await expect(title(page)).toHaveValue("Open day in July");
+  await expect(title(page)).toHaveValue("Open day in May July");
   await expect(page.getByText(/shared this presentation/)).toHaveCount(0);
 });
 test("two people work on one presentation at once, and each sees what the other did", async ({
@@ -717,6 +957,10 @@ test("a deleted presentation waits in Trash, and opens again once restored", asy
   await expect(deleted).toBeHidden({ timeout: 20_000 });
   // Loading another page while the file is moving stops it until Slides is opened again.
   await expect.poll(deleting).toBe(false);
+  await expect(page.locator(".sld-library").getByRole("link", { name: "Trash" })).toHaveAttribute(
+    "href",
+    "/drive/trash",
+  );
   const restore = page.getByRole("button", { name: "Restore: Spring fair", exact: true });
   await expect(async () => {
     await page.goto("/drive/trash");

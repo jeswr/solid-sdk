@@ -199,13 +199,16 @@ export function CaptureList({
             aria-hidden="true"
             onPointerDown={(event) => drag(event, index)}
           />
-          <input
-            disabled={disabled}
-            type="checkbox"
-            aria-label={`Complete item ${index + 1}`}
-            checked={item.checked}
-            onChange={() => replace(index, { ...item, checked: !item.checked })}
-          />
+          {/* The label only makes the box easier to hit. */}
+          <label className="notes-capture-tick">
+            <input
+              disabled={disabled}
+              type="checkbox"
+              aria-label={`Complete item ${index + 1}`}
+              checked={item.checked}
+              onChange={() => replace(index, { ...item, checked: !item.checked })}
+            />
+          </label>
           <Input
             disabled={disabled}
             aria-label={`List item ${index + 1}`}

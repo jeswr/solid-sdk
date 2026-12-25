@@ -39,6 +39,7 @@ import {
   PlaylistCards,
 } from "./cards";
 import { useDeletePlaylist } from "./deleting";
+import { DownloadButton } from "./downloads";
 import { HistoryView } from "./history-view";
 import { MusicSurface } from "./music-states";
 import { PlayCollection } from "./player";
@@ -306,7 +307,7 @@ function Playlists({ snapshot }: { snapshot: MusicSnapshot }) {
   );
 }
 
-function Songs({ library }: { library: Library }) {
+function Songs({ library, offline }: { library: Library; offline: boolean }) {
   const [files, setFiles] = useState<"all" | "files">("all");
   const playable = useMemo(
     () => library.tracks.filter((track) => track.contentUrl),
@@ -322,7 +323,7 @@ function Songs({ library }: { library: Library }) {
           label="Songs to show"
           options={[
             { id: "all", label: "All songs" },
-            { id: "files", label: "Your files" },
+            { id: "files", label: offline ? "Downloaded" : "Your files" },
           ]}
           value={files}
           onChange={setFiles}
@@ -508,6 +509,7 @@ function albumDetail(snapshot: MusicSnapshot, album: LibraryAlbum): Detail {
     line: facts("Album", album.year, songs(tracks.length), total(tracks)),
     actions: (
       <PlayCollection tracks={tracks}>
+        <DownloadButton name={album.title} tracks={tracks} />
         <CollectionMenu
           name={album.title}
           tracks={tracks}
@@ -657,6 +659,7 @@ function playlistDetail(snapshot: MusicSnapshot, playlist: MusicPlaylist): Detai
     line: facts("Playlist", songs(playlist.tracks.length), total(tracks)),
     actions: (
       <PlayCollection tracks={tracks} total={playlist.tracks.length}>
+        <DownloadButton name={playlist.name} tracks={tracks} />
         <PlaylistMenu playlist={playlist} tracks={tracks} />
       </PlayCollection>
     ),
@@ -684,6 +687,7 @@ function smartDetail(list: SmartList): Detail {
     line: facts("Smart playlist", songs(tracks.length), total(tracks)),
     actions: (
       <PlayCollection tracks={tracks}>
+        <DownloadButton name={list.name} tracks={tracks} />
         <SmartMenu list={list} />
       </PlayCollection>
     ),
@@ -747,7 +751,7 @@ function Content({ view, query }: { view: MusicView; query: string }) {
     case "home":
       return <Home snapshot={snapshot} />;
     case "tracks":
-      return <Songs library={library} />;
+      return <Songs library={library} offline={Boolean(snapshot.offline)} />;
     case "albums":
       return <AlbumCards albums={library.albums} />;
     case "artists":
@@ -762,7 +766,9 @@ function Content({ view, query }: { view: MusicView; query: string }) {
       const liked = library.tracks.filter((track) => track.loved);
       return liked.length ? (
         <TrackList tracks={liked} label="Liked songs">
-          <PlayCollection tracks={liked} />
+          <PlayCollection tracks={liked}>
+            <DownloadButton name="Liked songs" tracks={liked} />
+          </PlayCollection>
         </TrackList>
       ) : (
         <Empty title="No liked songs yet" body="Use the heart beside a song to keep it here." />

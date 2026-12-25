@@ -74,6 +74,6 @@ test("offline, Share and Empty trash are disabled with the reconnect reason (sce
 test("an invalid folder reference shows the not-found page (scenario 15)", async ({ page }) => {
   await page.goto("/drive/f/not%20a%20ref");
   await expect(
-    page.getByRole("heading", { level: 1, name: "We couldn't find that page", exact: true }),
+    page.getByRole("heading", { level: 1, name: "Nothing at this link", exact: true }),
   ).toBeVisible();
 });

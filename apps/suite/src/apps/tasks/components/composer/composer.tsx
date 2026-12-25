@@ -36,14 +36,16 @@ import {
   TagInput,
   toast,
 } from "@jeswr/suite-ui";
-import { Bell, Flag, FolderPlus, Mic, Repeat2, Square, Tag, X } from "lucide-react";
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { Bell, Flag, FolderPlus, Mic, Repeat2, Square, Tag, User, X } from "lucide-react";
+import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useBackLayer } from "@/shell/lib/back-layer";
 import {
   applyControls,
   type ComposeOverrides,
   preferTyped,
   rebaseKeepText,
+  takenAsWritten,
 } from "../../lib/compose/draft";
 import { needsConfirm } from "../../lib/compose/paste";
 import {
@@ -63,22 +65,30 @@ import {
 } from "../../lib/compose/quick-add";
 import { inputLocale } from "../../lib/format/locale";
 import type { StoredProject, StoredTask } from "../../lib/model/store";
-import { offerNotificationPermission } from "../../state/reminders";
+import { reminderChoices } from "../../lib/reminders/choices";
+import { useMemberNames, useMemberNamesRead } from "../../lib/views/use-member-names";
+import { failureMessage } from "../../state/offline";
+import { offerNotificationPermission, reminderPromise } from "../../state/reminders";
 import {
+  addReturned,
   draftKey,
+  dropReturned,
   dropSentDraft,
   readDraft,
+  readReturned,
   useKeepDraft,
   useSentDraft,
   writeDraft,
 } from "../../state/session-draft";
 import { useTasks } from "../../state/tasks-context";
+import { tellAssignee } from "../../state/tell-assignee";
 import { usePhone } from "../../state/use-phone";
 import { DueControl } from "./due-control";
 import { TitleField } from "./title-field";
 import { useDictation } from "./use-dictation";
 
 export const TASK_PLACEHOLDER = "Add a task… e.g. Pay rent Friday 5pm p2";
+const SUBTASK_PLACEHOLDER = "Add a sub-task… e.g. Buy paint Friday p2";
 type TaskSave = () => Promise<{ task: StoredTask; project: StoredProject } | undefined>;
 interface PasteBatch {
   entries: PasteEntry[];
@@ -86,11 +96,38 @@ interface PasteBatch {
   created: Map<number, { task: StoredTask; project: StoredProject }>;
   save?: TaskSave | undefined;
 }
+/** Choices made with buttons, kept beside the words; dates come back as dates. */
+function readChoices(choices: string | undefined): ComposeOverrides | undefined {
+  if (!choices) return undefined;
+  try {
+    return JSON.parse(choices, (key, value) =>
+      (key === "date" || key === "time") && typeof value === "string" ? new Date(value) : value,
+    ) as ComposeOverrides;
+  } catch {
+    return undefined;
+  }
+}
+/** "+44 20" is a number and "1 + 2" a sum. */
+const mentionsPerson = (text: string) => /(?:^|\s)\+(?![\s\d])/.test(text);
+const hasWords = (draft: Record<string, string>) =>
+  Boolean(draft.title?.trim() || draft.description?.trim());
+/** A task that starts with words from elsewhere. */
+export interface GivenTask {
+  title: string;
+  description: string;
+}
 interface DraftSave {
   revision: number;
+  /** Everything needed to put the form back as it was. */
+  kept: Record<string, string>;
   /** The words as typed, which name the draft this save makes unnecessary. */
   typed: { title: string; description: string };
+  controls: ComposeOverrides;
   draft: ComposeResult;
+  /** The form was closed during this save: its words are not a draft unless it fails. */
+  closed?: "sent" | "returned";
+  /** The words were given back once: failing again must not offer them again. */
+  returned?: true;
   save?: TaskSave | undefined;
 }
 const parseFailure = "Couldn't interpret this task. Edit the text and try again.";
@@ -101,7 +138,9 @@ export function Composer({
   due,
   onClose,
   modal = false,
+  given,
   labels,
+  parent,
 }: {
   project: StoredProject;
   sectionId?: string | undefined;
@@ -110,11 +149,19 @@ export function Composer({
   modal?: boolean;
   /** Labels every new task starts with, as in a label's own view. */
   labels?: string[] | undefined;
+  /**
+   * Words from elsewhere, such as an email's subject, to start with. They are taken as they are:
+   * a date or label is read only from what the person then types.
+   */
+  given?: GivenTask | undefined;
+  /** Adds sub-tasks of this task, which stay in its project. */
+  parent?: StoredTask | undefined;
 }) {
-  const { cache, projects, webId } = useTasks();
+  const tasks = useTasks();
+  const { cache, projects, webId } = tasks;
   const mobile = usePhone();
   const [now, setNow] = useState(() => new Date());
-  const [defaults] = useState<ComposeContext["defaults"]>(() => ({
+  const [first] = useState<NonNullable<ComposeContext["defaults"]>>(() => ({
     projectUrl: project.url,
     ...(sectionId
       ? {
@@ -125,21 +172,69 @@ export function Composer({
       : {}),
     ...(due ? { due } : {}),
   }));
+  // A project that was new when this opened has its own address by now.
+  const defaults = { ...first, projectUrl: cache.addressOf(first.projectUrl as string) };
   // Each place to add from keeps its own words, so a reload gives them back where they were typed.
-  const [storageKey] = useState(() =>
+  const [day] = useState(due?.allDay ?? "");
+  const placeKey = (projectUrl: string) =>
     draftKey(
       webId,
-      modal ? "quick-add" : `${project.url} ${sectionId ?? ""} ${due?.allDay ?? ""}`.trim(),
-    ),
-  );
-  const [restored] = useState(() => readDraft(storageKey));
+      modal
+        ? "quick-add"
+        : parent
+          ? `${parent.url} sub-task`
+          : `${projectUrl} ${sectionId ?? ""} ${day}`.trim(),
+    );
+  const place = placeKey(project.url);
+  // Words that were given leave what was being typed in quick add alone.
+  const storageKey = given ? `${place} given` : place;
+  // Words from saves that failed after their form had moved on wait here for the next form.
+  const unsavedKey = `${place} unsaved`;
+  // A save outlives this drawing of the form: it writes to the place the form has by then.
+  const latestKey = useRef({ place, storageKey, unsavedKey });
+  latestKey.current = { place, storageKey, unsavedKey };
+  const [restored] = useState(() => {
+    // What a filled-in form was left with waits for the next form here, and that is this one.
+    const left = readDraft(`${place} given`);
+    if (hasWords(left)) {
+      addReturned(unsavedKey, left);
+      writeDraft(`${place} given`, {});
+    }
+    if (given) return { ...given };
+    // Typed while this project was new, before it had an address of its own.
+    const early = placeKey(cache.firstAddressOf(project.url));
+    if (early !== place) {
+      const words = readDraft(early);
+      if (hasWords(words) && !hasWords(readDraft(place))) writeDraft(place, words);
+      writeDraft(early, {});
+      for (const draft of readReturned(`${early} unsaved`)) {
+        addReturned(unsavedKey, draft);
+        dropReturned(`${early} unsaved`, draft);
+      }
+    }
+    const own = readDraft(storageKey);
+    return hasWords(own) ? own : (readReturned(unsavedKey)[0] ?? {});
+  });
   const [text, setText] = useState(restored.title ?? "");
   const [description, setDescription] = useState(restored.description ?? "");
-  useKeepDraft(storageKey, { title: text, description });
   const [added, setAdded] = useState("");
-  const [keepText, setKeepText] = useState(new Set<ChipId>());
+  const [keepText, setKeepText] = useState(
+    () => new Set((restored.literal?.split(" ") ?? []) as ChipId[]),
+  );
   const [initial] = useState<ComposeOverrides>(() => (labels?.length ? { labels } : {}));
-  const [controls, setControls] = useState<ComposeOverrides>(initial);
+  const [chosen, setControls] = useState<ComposeOverrides>(() => {
+    const choices = readChoices(restored.choices);
+    if (!choices) return initial;
+    const { projectUrl, ...rest } = choices;
+    // The project may have gone since.
+    return projects.some((item) => item.url === projectUrl) ? choices : rest;
+  });
+  const chosenUrl = chosen.projectUrl && cache.addressOf(chosen.projectUrl);
+  const controls = useMemo(
+    () =>
+      chosenUrl && chosenUrl !== chosen.projectUrl ? { ...chosen, projectUrl: chosenUrl } : chosen,
+    [chosen, chosenUrl],
+  );
   const [discard, setDiscard] = useState(false);
   const [batch, setBatch] = useState<PasteBatch>();
   const [confirmPaste, setConfirmPaste] = useState(false);
@@ -150,17 +245,59 @@ export function Composer({
   const input = useRef<HTMLTextAreaElement>(null);
   const revision = useRef(0);
   const preparedSave = useRef<DraftSave | undefined>(undefined);
+  /** The save on its way, which may be an earlier task's, tried again from its message. */
+  const sending = useRef<DraftSave | undefined>(undefined);
+  /** The revision Enter was pressed on, while something it needs is still on its way. */
+  const enteredAhead = useRef<number | undefined>(undefined);
   const requestCloseRef = useRef<() => void>(() => {});
   const id = useId();
   const [labelName, setLabelName] = useState("");
+  // Reading a name asks that person's server, so only this task's project is read, and only once
+  // someone is about to be named.
+  const [peopleOf, setPeopleOf] = useState(project.url);
+  const [assigning, setAssigning] = useState(Boolean(controls.assignee));
+  const naming = assigning || mentionsPerson(text);
+  /** Pasted lines that name someone, until the names in the projects they go to are read. */
+  const [heldPaste, setHeldPaste] = useState<{ text: string; projects: string[] }>();
+  const named = [
+    ...new Set(
+      projects
+        .filter(
+          ({ url }) => (naming && url === peopleOf) || heldPaste?.projects.includes(url) === true,
+        )
+        .map(({ tracker }) => tracker.groupMembers)
+        .filter((members) => members.some((member) => member !== webId))
+        .flat(),
+    ),
+  ];
+  const nameOf = useMemberNames(named);
+  const nameOfRef = useRef(nameOf);
+  nameOfRef.current = nameOf;
+  const namesRead = useMemberNamesRead(named);
+  const [waiting, setWaiting] = useState(false);
   const ctx = composeContext(
     projects,
     defaults,
     now,
     Intl.DateTimeFormat().resolvedOptions().timeZone,
     inputLocale(),
+    nameOf,
+    webId,
   );
-  ctx.keepText = keepText;
+  ctx.subtask = Boolean(parent);
+  if (controls.projectUrl) ctx.projectUrl = controls.projectUrl;
+  // Words that came from elsewhere stay as they are; what is typed into them is read as usual.
+  const literal = given && text === given.title ? takenAsWritten(text, ctx) : keepText;
+  ctx.keepText = literal;
+  const kept: Record<string, string> = {
+    title: text,
+    description,
+    ...(controls !== initial && hasWords({ title: text, description })
+      ? { choices: JSON.stringify(controls) }
+      : {}),
+    ...(literal.size && text.trim() ? { literal: [...literal].join(" ") } : {}),
+  };
+  useKeepDraft(storageKey, kept);
   let parsed: ComposeResult = {
     title: text,
     priority: 4,
@@ -183,8 +320,26 @@ export function Composer({
   };
   const editText = (next: string) => {
     revision.current++;
+    const sent = sending.current === preparedSave.current ? sending.current : undefined;
+    if (sent?.typed.title === text) {
+      // The words on their way are replaced by the next task, which starts with nothing of theirs.
+      const fresh = { ...ctx, keepText: new Set<ChipId>() };
+      delete fresh.projectUrl;
+      setKeepText(fresh.keepText);
+      if (description === sent.typed.description) setDescription("");
+      if (controls === sent.controls)
+        try {
+          setControls(preferTyped(initial, parseQuickAdd("", fresh), parseQuickAdd(next, fresh)));
+        } catch {
+          setControls(initial);
+        }
+      setAdded("");
+      setNow(new Date());
+      setText(next);
+      return;
+    }
     try {
-      setKeepText(rebaseKeepText(text, next, keepText, ctx));
+      setKeepText(rebaseKeepText(text, next, literal, ctx));
       // What was typed last wins over a choice made earlier with a button.
       const typed = parseQuickAdd(next, ctx);
       setControls((previous) => preferTyped(previous, parsed, typed));
@@ -198,15 +353,40 @@ export function Composer({
   };
   const projectValue =
     result.project?.kind === "existing"
-      ? result.project.url
+      ? cache.addressOf(result.project.url)
       : result.project?.kind === "create"
         ? "__create__"
         : project.url;
+  const candidates = ctx.people?.(projectValue) ?? [];
+  const people = [...new Map(candidates.map((person) => [person.webId, person.label]))];
+  useEffect(() => setPeopleOf(projectValue), [projectValue]);
+  const namesPending = naming && people.length > 0 && (peopleOf !== projectValue || !namesRead);
   const focus = () => requestAnimationFrame(() => input.current?.focus());
+  /** After a save: never away from where the next task is being written or its date chosen. */
+  const returnFocus = () =>
+    requestAnimationFrame(() => {
+      const title = input.current;
+      const active = document.activeElement;
+      if (
+        !active ||
+        active.contains(title) ||
+        (title?.form?.contains(active) && !active.matches("input, textarea"))
+      )
+        title?.focus();
+    });
   const dictation = useDictation((transcript) => {
     editText([text.trimEnd(), transcript].filter(Boolean).join(" "));
     focus();
   });
+  useEffect(() => {
+    // They are shown by the next form that opens empty, not by one that came filled in.
+    if (given) return;
+    const [returned] = readReturned(unsavedKey);
+    if (returned && !hasWords(readDraft(storageKey))) {
+      writeDraft(storageKey, returned);
+      dropReturned(unsavedKey, returned);
+    }
+  }, [given, storageKey, unsavedKey]);
   useEffect(() => {
     mounted.current = true;
     input.current?.focus();
@@ -218,7 +398,16 @@ export function Composer({
   useSentDraft(storageKey, reset);
   const requestClose = () => {
     dictation.cancel();
-    if (text.trim() || description.trim() || batch) setDiscard(true);
+    if (waiting) {
+      enteredAhead.current = undefined;
+      setWaiting(false);
+    }
+    // What is on its way to the pod needs no question; if it fails, the words come back as a draft.
+    if (sending.current?.revision === revision.current) {
+      sending.current.closed = "sent";
+      writeDraft(storageKey, {});
+      onClose();
+    } else if (text.trim() || description.trim() || batch || heldPaste) setDiscard(true);
     else onClose();
   };
   requestCloseRef.current = requestClose;
@@ -228,12 +417,13 @@ export function Composer({
   // The owning Dialog sees Escape before the input. Both paths use the same discard guard.
   const remove = (chip: Chip) => {
     revision.current++;
-    const removed = removeChip(text, chip, keepText);
+    const removed = removeChip(text, chip, literal);
     setKeepText(removed.keepText);
     setControls((previous) => {
       const next = { ...previous };
       if (chip.kind === "due") delete next.due;
       if (chip.kind === "priority") delete next.priority;
+      if (chip.kind === "assignee") delete next.assignee;
       if (chip.kind === "project") delete next.projectUrl;
       if (chip.kind === "label" && next.labels)
         next.labels = next.labels.filter((name) => `@${name}` !== chip.label);
@@ -275,8 +465,9 @@ export function Composer({
             target = await createProject();
           }
         } else if (!target) {
-          const targetUrl =
-            draft.project?.kind === "existing" ? draft.project.url : defaults?.projectUrl;
+          const targetUrl = cache.addressOf(
+            draft.project?.kind === "existing" ? draft.project.url : defaults.projectUrl,
+          );
           target =
             snapshot.projects.find((item) => item.url === targetUrl) ??
             (targetUrl === project.url ? project : undefined);
@@ -289,7 +480,7 @@ export function Composer({
           onRetry,
         );
         if (!target) return undefined;
-        await cache.loadTasks(target, cache.getSnapshot().tasks[target.url]?.status === "error");
+        await cache.settleTasks(target, cache.getSnapshot().tasks[target.url]?.status === "error");
         if (cache.getSnapshot().tasks[target.url]?.status !== "ready")
           throw new Error("Couldn't load the project's tasks. Try again.");
         create = cache.prepareTaskCreate(
@@ -301,6 +492,16 @@ export function Composer({
       }
       const task = await create();
       if (!task || !destination) return undefined;
+      const { assignee } = task.task;
+      if (!announced && assignee && assignee !== webId) {
+        const { title } = destination.tracker;
+        void tellAssignee(tasks, destination, task).then((told) => {
+          if (!told)
+            toast.success(
+              `${nameOfRef.current(assignee)} will see this when they open ${title ?? "the project"}`,
+            );
+        });
+      }
       if (!announced && destination.url !== project.url)
         toast.success(`Added to ${destination.tracker.title}`);
       announced = true;
@@ -308,7 +509,19 @@ export function Composer({
     };
   }
   async function submit() {
-    if (parseError || !result.canSubmit || busyRef.current || batch) return;
+    if (parseError || !result.canSubmit || batch) return;
+    if (namesPending || heldPaste) {
+      // "+Ben" can't be read until the names are here; the effect below submits then.
+      enteredAhead.current = revision.current;
+      setWaiting(true);
+      return;
+    }
+    setWaiting(false);
+    if (busyRef.current) {
+      // The next task, typed and entered while this one is still being saved.
+      if (sending.current?.revision !== revision.current) enteredAhead.current = revision.current;
+      return;
+    }
     if (preparedSave.current?.revision !== revision.current) {
       // Capture a fresh interpretation once; retries keep this submission and its reservations.
       const current = { ...ctx, now: new Date() };
@@ -318,6 +531,8 @@ export function Composer({
         preparedSave.current = {
           revision: revision.current,
           typed: { title: text, description },
+          controls,
+          kept,
           draft: description.trim() ? { ...draft, description: description.trim() } : draft,
         };
       } catch {
@@ -325,8 +540,25 @@ export function Composer({
         return;
       }
     }
+    // Typing the next task replaces these words; if they can't be saved they are still here.
+    if (document.activeElement === input.current) input.current?.select();
     await saveDraft(preparedSave.current);
   }
+  useEffect(() => {
+    if (enteredAhead.current === undefined) return;
+    // Typing on after Enter takes it back: a half-written title must not be saved.
+    const changed = enteredAhead.current !== revision.current;
+    if (!changed && (busy || namesPending || heldPaste || batch)) return;
+    enteredAhead.current = undefined;
+    setWaiting(false);
+    if (!changed) void submit();
+  });
+  useEffect(() => {
+    // While the question about discarding is open, the lines wait for its answer.
+    if (!heldPaste || !namesRead || discard || busy) return;
+    setHeldPaste(undefined);
+    takePaste(heldPaste.text);
+  });
   function reset() {
     revision.current++;
     preparedSave.current = undefined;
@@ -335,28 +567,59 @@ export function Composer({
     setKeepText(new Set());
     setControls(initial);
     setLabelName("");
+    setDiscard(false);
     setNow(new Date());
+  }
+  /**
+   * The form was closed, or holds the next task, and the save failed: the next form opened there
+   * starts with the words.
+   */
+  function returnWords(prepared: DraftSave) {
+    // After signing out nothing more is written for the account.
+    if (tasks.groupSession?.active?.() === false) return;
+    if (!prepared.closed && revision.current === prepared.revision) return;
+    if (!prepared.returned) addReturned(latestKey.current.unsavedKey, prepared.kept);
+    prepared.returned = true;
+    if (prepared.closed) prepared.closed = "returned";
   }
   async function saveDraft(prepared: DraftSave) {
     if (busyRef.current) return;
     dictation.cancel();
     busyRef.current = true;
+    sending.current = prepared;
     setBusy(true);
     try {
-      prepared.save ??= prepareSave(prepared.draft, undefined, () => void saveDraft(prepared));
+      prepared.save ??= prepareSave(
+        prepared.draft,
+        parent && { task: parent, project },
+        () => void saveDraft(prepared),
+      );
       const saved = await prepared.save?.();
       if (saved && prepared.draft.reminders.length) offerNotificationPermission();
-      if (saved && revision.current === prepared.revision) {
-        reset();
-        setAdded(prepared.draft.title);
+      // At once, or an Escape before the next draw still finds the saved words and asks to discard.
+      if (saved && revision.current === prepared.revision)
+        flushSync(() => {
+          reset();
+          setAdded(prepared.draft.title);
+        });
+      if (!saved) returnWords(prepared);
+      else if (prepared.closed !== "sent") {
+        // Tried again from its message, after the words were given back.
+        dropReturned(latestKey.current.unsavedKey, prepared.typed);
+        if (!mounted.current) {
+          const { place, storageKey } = latestKey.current;
+          // Quick add may have taken over the words of a filled-in form.
+          for (const key of new Set([storageKey, place])) dropSentDraft(key, prepared.typed);
+        }
       }
-      if (saved && !mounted.current) dropSentDraft(storageKey, prepared.typed);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Couldn't add task");
+      returnWords(prepared);
+      toast.error(failureMessage(error));
     } finally {
+      sending.current = undefined;
       busyRef.current = false;
       setBusy(false);
-      focus();
+      returnFocus();
     }
   }
   async function addPaste(pending: PasteBatch) {
@@ -368,9 +631,11 @@ export function Composer({
     try {
       while (pending.index < pending.entries.length) {
         const entry = pending.entries[pending.index] as PasteEntry;
-        const parent =
-          entry.parentIndex === undefined ? undefined : pending.created.get(entry.parentIndex);
-        pending.save ??= prepareSave(entry.result, parent, () => void addPaste(pending));
+        const under =
+          entry.parentIndex === undefined
+            ? parent && { task: parent, project }
+            : pending.created.get(entry.parentIndex);
+        pending.save ??= prepareSave(entry.result, under, () => void addPaste(pending));
         const saved = await pending.save?.();
         if (!saved) {
           setPasteFailed(true);
@@ -385,15 +650,47 @@ export function Composer({
       if (pending.entries.some((entry) => entry.result.reminders.length))
         offerNotificationPermission();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Couldn't add tasks");
+      toast.error(failureMessage(error));
       setPasteFailed(true);
     } finally {
       busyRef.current = false;
       setBusy(false);
-      focus();
+      returnFocus();
     }
   }
-  const titleLabel = sectionId ? "Task title in section" : "Task title";
+  function plan(pasted: string) {
+    // Each line can still name its own project, so the chosen one is only where they start.
+    const { projectUrl, ...rest } = ctx;
+    return planPaste(pasted, {
+      ...rest,
+      now: new Date(),
+      keepText: new Set(),
+      ...(projectUrl && projectUrl !== defaults?.projectUrl
+        ? { defaults: { projectUrl, ...(defaults?.due ? { due: defaults.due } : {}) } }
+        : {}),
+    });
+  }
+  function takePaste(pasted: string) {
+    let entries: PasteEntry[];
+    try {
+      entries = plan(pasted);
+    } catch {
+      editText(pasted.replace(/[\r\n]+/g, " "));
+      return;
+    }
+    if (!entries.length) return;
+    if (entries.some((entry) => !entry.result.canSubmit)) {
+      toast.error("Every task needs a title");
+      return;
+    }
+    const pending = { entries, index: 0, created: new Map() };
+    setBatch(pending);
+    if (needsConfirm(entries.length)) setConfirmPaste(true);
+    else void addPaste(pending);
+  }
+  const noun = parent ? "sub-task" : "task";
+  const add = `Add ${noun}`;
+  const titleLabel = parent ? "Sub-task title" : sectionId ? "Task title in section" : "Task title";
   const chipOf = (kind: Chip["kind"]) => result.chips.find((chip) => chip.kind === kind);
   const removeButton = (chip: Chip) => (
     <button
@@ -416,6 +713,7 @@ export function Composer({
         </span>
       ));
   const dueChip = chipOf("due");
+  const assigneeChip = chipOf("assignee");
   const priorityChip = chipOf("priority");
   const newProject = result.project?.kind === "create" ? result.project.name : undefined;
   const projectChip = chipOf("project");
@@ -423,7 +721,7 @@ export function Composer({
     <>
       <form
         className="tsk-composer"
-        aria-label="Add task"
+        aria-label={add}
         onKeyDown={(event) => {
           if (event.defaultPrevented) return;
           if (event.key === "Escape") {
@@ -443,53 +741,64 @@ export function Composer({
         <TitleField
           id={id}
           label={titleLabel}
-          placeholder={TASK_PLACEHOLDER}
+          placeholder={parent ? SUBTASK_PLACEHOLDER : TASK_PLACEHOLDER}
           ref={input}
           text={text}
           chips={parsed.chips}
-          context={ctx}
+          context={{
+            projects: parent ? [] : ctx.projects,
+            labels: ctx.labels,
+            sections: parent
+              ? []
+              : (ctx.sections ?? []).filter((section) => section.projectUrl === projectValue),
+            // Until the names are read, a pick sets the person beside the title: the label it
+            // would write is about to change.
+            people: namesPending
+              ? candidates.map(({ webId, label }) => ({ webId, label }))
+              : candidates,
+          }}
           invalid={parseError}
           describedBy={parseError ? `${id}-error` : undefined}
           onChange={editText}
-          onPick={(suggestion) =>
+          onPick={(suggestion) => {
+            if (suggestion.assignee) setAssigning(true);
             editControls((previous) =>
-              suggestion.projectUrl
-                ? { ...previous, projectUrl: suggestion.projectUrl }
-                : {
-                    ...previous,
-                    labels: [
-                      ...new Set([
-                        ...result.labels.map((label) => label.name),
-                        suggestion.labelName as string,
-                      ]),
-                    ],
-                  },
-            )
-          }
+              suggestion.assignee
+                ? { ...previous, assignee: suggestion.assignee }
+                : suggestion.projectUrl
+                  ? { ...previous, projectUrl: suggestion.projectUrl }
+                  : {
+                      ...previous,
+                      labels: [
+                        ...new Set([
+                          ...result.labels.map((label) => label.name),
+                          suggestion.labelName as string,
+                        ]),
+                      ],
+                    },
+            );
+          }}
           onSubmit={() => void submit()}
           onEscape={requestClose}
           onPaste={(event) => {
             const pasted = event.clipboardData.getData("text/plain");
             if (!/[\r\n]/.test(pasted)) return;
             event.preventDefault();
-            if (busyRef.current || batch) return;
+            if (busyRef.current || batch || heldPaste) return;
             dictation.cancel();
-            let entries: PasteEntry[];
+            if (!mentionsPerson(pasted)) {
+              takePaste(pasted);
+              return;
+            }
+            let targets: string[] = [];
             try {
-              entries = planPaste(pasted, { ...ctx, now: new Date(), keepText: new Set() });
+              targets = plan(pasted).flatMap(({ result }) =>
+                result.project?.kind === "existing" ? [result.project.url] : [],
+              );
             } catch {
-              editText(pasted.replace(/[\r\n]+/g, " "));
-              return;
+              // Read again, and answered for, once it is taken.
             }
-            if (!entries.length) return;
-            if (entries.some((entry) => !entry.result.canSubmit)) {
-              toast.error("Every task needs a title");
-              return;
-            }
-            const pending = { entries, index: 0, created: new Map() };
-            setBatch(pending);
-            if (needsConfirm(entries.length)) setConfirmPaste(true);
-            else void addPaste(pending);
+            setHeldPaste({ text: pasted, projects: targets });
           }}
         />
         <div className="tsk-composer-description">
@@ -509,7 +818,7 @@ export function Composer({
           />
         </div>
         <fieldset className="tsk-composer-chips" aria-label="Task properties">
-          {listed("section")}
+          {!parent && listed("section")}
           <span
             className="tsk-compose-chip"
             data-set={dueChip ? "" : undefined}
@@ -583,7 +892,7 @@ export function Composer({
                 ].map((name) => ({ id: name, label: name }))}
                 value={result.labels.map((label) => label.name)}
                 onChange={(names) => {
-                  let kept = keepText;
+                  let kept = literal;
                   for (const chip of parsed.chips.filter(
                     (chip) => chip.kind === "label" && !names.includes(chip.label.slice(1)),
                   ))
@@ -618,6 +927,34 @@ export function Composer({
               </Button>
             </PopoverContent>
           </Popover>
+          {people.length > 0 && (
+            <span className="tsk-compose-chip" data-set={result.assignee ? "" : undefined}>
+              <DropdownMenu onOpenChange={(open) => open && setAssigning(true)}>
+                <DropdownMenuTrigger asChild>
+                  <button type="button" className="tsk-chip-button">
+                    <User size={16} aria-hidden="true" />
+                    {assigneeChip ? assigneeChip.label.slice(1) : "Assignee"}
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start">
+                  <DropdownMenuRadioGroup
+                    value={result.assignee ?? ""}
+                    onValueChange={(assignee) =>
+                      editControls((previous) => ({ ...previous, assignee: assignee || null }))
+                    }
+                  >
+                    <DropdownMenuRadioItem value="">Nobody</DropdownMenuRadioItem>
+                    {people.map(([id, name]) => (
+                      <DropdownMenuRadioItem key={id} value={id}>
+                        {name}
+                      </DropdownMenuRadioItem>
+                    ))}
+                  </DropdownMenuRadioGroup>
+                </DropdownMenuContent>
+              </DropdownMenu>
+              {assigneeChip && removeButton(assigneeChip)}
+            </span>
+          )}
           {listed("reminder", <Bell size={16} aria-hidden="true" />)}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -642,15 +979,16 @@ export function Composer({
                 }
               >
                 <DropdownMenuRadioItem value="none">None</DropdownMenuRadioItem>
-                <DropdownMenuRadioItem
-                  value="PT0S"
-                  disabled={!result.due || Boolean(result.due.allDay)}
-                >
-                  At due time
-                </DropdownMenuRadioItem>
-                <DropdownMenuRadioItem value="-PT1H">1 hour before</DropdownMenuRadioItem>
-                <DropdownMenuRadioItem value="-P1D">1 day before</DropdownMenuRadioItem>
+                {result.due &&
+                  reminderChoices({ due: result.due.date, allDay: result.due.allDay }).map(
+                    ({ offset, label }) => (
+                      <DropdownMenuRadioItem key={offset} value={offset}>
+                        {label}
+                      </DropdownMenuRadioItem>
+                    ),
+                  )}
               </DropdownMenuRadioGroup>
+              <p className="tsk-compose-reminder-note">{reminderPromise()}</p>
             </DropdownMenuContent>
           </DropdownMenu>
           {dictation.available && (
@@ -702,51 +1040,61 @@ export function Composer({
           </div>
         )}
         <div className="tsk-composer-actions">
-          <span className="tsk-composer-project">
-            <Select
-              value={projectValue}
-              onValueChange={(url) => {
-                // Radix's native form bridge can emit an empty change while its
-                // options update after parsing. It is not a project selection.
-                if (!url) return;
-                editControls((previous) => {
-                  const next = { ...previous };
-                  if (url === "__create__") delete next.projectUrl;
-                  else next.projectUrl = url;
-                  return next;
-                });
-              }}
-            >
-              <SelectTrigger aria-label="Project" size="sm">
-                <SelectValue placeholder="Project" />
-              </SelectTrigger>
-              <SelectContent>
-                {ctx.projects.map((item) => (
-                  <SelectItem key={item.url} value={item.url}>
-                    {item.title}
-                  </SelectItem>
-                ))}
-                {newProject && (
-                  <SelectItem value="__create__">
-                    <FolderPlus size={16} aria-hidden="true" />
-                    Create project '{newProject}'
-                  </SelectItem>
-                )}
-              </SelectContent>
-            </Select>
-            {projectChip && removeButton(projectChip)}
-          </span>
+          {!parent && (
+            <span className="tsk-composer-project">
+              <Select
+                value={projectValue}
+                onValueChange={(url) => {
+                  // Radix's native form bridge can emit an empty change while its
+                  // options update after parsing. It is not a project selection.
+                  if (!url) return;
+                  editControls((previous) => {
+                    const next = { ...previous };
+                    if (url === "__create__") delete next.projectUrl;
+                    else next.projectUrl = url;
+                    return next;
+                  });
+                }}
+              >
+                <SelectTrigger aria-label="Project" size="sm">
+                  <SelectValue placeholder="Project" />
+                </SelectTrigger>
+                <SelectContent>
+                  {ctx.projects.map((item) => (
+                    <SelectItem key={item.url} value={item.url}>
+                      {item.title}
+                    </SelectItem>
+                  ))}
+                  {newProject && (
+                    <SelectItem value="__create__">
+                      <FolderPlus size={16} aria-hidden="true" />
+                      Create project '{newProject}'
+                    </SelectItem>
+                  )}
+                </SelectContent>
+              </Select>
+              {projectChip && removeButton(projectChip)}
+            </span>
+          )}
           <span role="status" className="tsk-composer-status">
-            {busy ? "Saving…" : added ? `Added '${added}'` : ""}
+            {busy
+              ? "Saving…"
+              : waiting || heldPaste
+                ? "Reading names…"
+                : added
+                  ? `Added '${added}'`
+                  : ""}
           </span>
           <Button type="button" variant="ghost" onClick={requestClose}>
             Cancel
           </Button>
           <Button
             type="submit"
-            disabled={parseError || !result.canSubmit || busy || Boolean(batch)}
+            // Moving focus to the button would close a phone's keyboard between tasks.
+            onMouseDown={(event) => event.preventDefault()}
+            disabled={parseError || !result.canSubmit || busy || Boolean(batch || heldPaste)}
           >
-            Add task
+            {add}
           </Button>
         </div>
       </form>
@@ -758,8 +1106,8 @@ export function Composer({
           }}
         >
           <AlertDialogHeader>
-            <AlertDialogTitle>Discard task?</AlertDialogTitle>
-            <AlertDialogDescription>Your task draft will be discarded.</AlertDialogDescription>
+            <AlertDialogTitle>Discard {noun}?</AlertDialogTitle>
+            <AlertDialogDescription>Your {noun} draft will be discarded.</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
@@ -821,7 +1169,7 @@ export function Composer({
             if (!document.querySelector("[data-suggesting]")) requestCloseRef.current();
           }}
         >
-          <SheetTitle className="sr-only">Add task</SheetTitle>
+          <SheetTitle className="sr-only">{add}</SheetTitle>
           {field}
         </SheetContent>
       </Sheet>
@@ -844,7 +1192,7 @@ export function Composer({
             if (!document.querySelector("[data-suggesting]")) requestCloseRef.current();
           }}
         >
-          <DialogTitle className="sr-only">Add task</DialogTitle>
+          <DialogTitle className="sr-only">{add}</DialogTitle>
           {field}
         </DialogContent>
       </Dialog>

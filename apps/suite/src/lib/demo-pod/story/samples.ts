@@ -57,7 +57,7 @@ export async function seedSamples(session: DemoPodSession, now: Date): Promise<v
   await slides.initialise();
   await seedSlides(session, slides);
 
-  await openTrips(session);
+  await openTrips(session, now);
   // Its insurance ends on the day of the flight, so it must share the story's date.
   await ensureWalletSample(session, now);
 }

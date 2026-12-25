@@ -1,9 +1,10 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { formatNumber, parseYield, type RecipeData } from "@jeswr/solid-recipe";
+import { formatNumber, MEALS, type Meal, parseYield, type RecipeData } from "@jeswr/solid-recipe";
 import { Button, IconButton } from "@jeswr/suite-ui";
 import { ChevronLeft, ChevronRight, Minus, Plus, Star } from "lucide-react";
 import { useId } from "react";
+import { MEAL_NAMES } from "../lib/meals";
 import { isoDay, weekDays, weekLabel } from "../lib/recipes";
 
 /** How much to make: people think in servings, so step by one of whatever the recipe yields. */
@@ -43,6 +44,15 @@ export function Servings({
         <Plus aria-hidden="true" />
       </IconButton>
     </fieldset>
+  );
+}
+
+/** The web page a recipe came from, by its site's name. */
+export function SourceLink({ url }: { url: string }) {
+  return (
+    <a href={url} rel="noopener noreferrer" target="_blank">
+      {new URL(url).host.replace(/^www\./, "")}
+    </a>
   );
 }
 
@@ -102,6 +112,39 @@ export function StarInput({
           Clear rating
         </Button>
       )}
+    </fieldset>
+  );
+}
+
+/** Breakfast, lunch or dinner, side by side. */
+export function MealChoice({
+  value,
+  onChange,
+  focused = false,
+}: {
+  value: Meal;
+  onChange: (meal: Meal) => void;
+  /** A dialog that opens starts at its first control, which need not be the chosen one. */
+  focused?: boolean;
+}) {
+  const name = useId();
+  return (
+    <fieldset className="recipes-meal-choice">
+      <legend className="sr-only">Meal</legend>
+      {MEALS.map((meal) => (
+        <label key={meal}>
+          <input
+            type="radio"
+            name={name}
+            className="sr-only"
+            checked={meal === value}
+            // biome-ignore lint/a11y/noAutofocus: a dialog has to put the focus somewhere.
+            autoFocus={focused && meal === value}
+            onChange={() => onChange(meal)}
+          />
+          {MEAL_NAMES[meal]}
+        </label>
+      ))}
     </fieldset>
   );
 }

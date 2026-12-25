@@ -1,6 +1,7 @@
 {
   "name": "@jeswr/solid-listening",
   "version": "0.1.0",
+  "securityCritical": false,
   "description": "The media-sector listening-history / scrobble RDF model (the data model a Web Scrobbler\u2192Solid fork writes one-per-play to a pod) \u2014 a media:PlaybackEvent referencing a media:Track/Artist/Album, reusing the @jeswr/solid-federation-vocab media sector (mints nothing), with typed accessors, a SHACL shape, an owner-only ACL helper, and fedcon:Proposal candidates for the sector gaps real scrobble data surfaced.",
   "type": "module",
   "license": "MIT",

@@ -47,6 +47,13 @@ export function money(value: number, currency: string): string {
 /** "once", "twice", "three times", "no times". */
 export const timesText = (count: number): string =>
   count === 1 ? "once" : count === 2 ? "twice" : amountOf(count, "time");
+/** Rounded to a whole number, 37.5 °C would read as a fever. */
+const TO_A_TENTH = new Set(["kg", "km", "cm", "°C", "°F", "mmol/L", "lb", "in", "mi"]);
+/** Units that people give in two parts. The value counts the smaller one. */
+const IN_TWO_PARTS: Record<string, readonly [whole: string, rest: string, per: number]> = {
+  st: ["st", "lb", 14],
+  ft: ["ft", "in", 12],
+};
 /** A reading with its unit: "73.2 kg", "118/76 mmHg", or "7 hours 12 minutes" for seconds. */
 export function measureText(unit: string, value: number, second?: number): string {
   if (unit === "s") {
@@ -61,10 +68,20 @@ export function measureText(unit: string, value: number, second?: number): strin
         .join(" ") || "0 minutes"
     );
   }
+  const parts = IN_TWO_PARTS[unit];
+  if (parts) {
+    const [whole, rest, per] = parts;
+    const tenths = Math.round(value * 10);
+    const first = Math.floor(tenths / (per * 10));
+    const left = (tenths - first * per * 10) / 10;
+    return [first ? `${first} ${whole}` : "", left || !first ? `${left} ${rest}` : ""]
+      .filter(Boolean)
+      .join(" ");
+  }
   const written = [value, ...(second === undefined ? [] : [second])]
     .map((number) =>
       new Intl.NumberFormat("en-GB", {
-        maximumFractionDigits: unit === "kg" || unit === "km" ? 1 : 0,
+        maximumFractionDigits: TO_A_TENTH.has(unit) ? 1 : 0,
       }).format(number),
     )
     .join("/");
@@ -76,23 +93,41 @@ export function isOver(span: Span, corpus: Corpus): boolean {
   if (span.lastDay !== now.day) return span.lastDay < now.day;
   return !!span.start.time && (span.end?.at ?? span.start.at) < now.at;
 }
+/** A night shift, or a ferry that sails in the evening and lands in the morning. */
+export const isOvernight = ({ start, end, lastDay }: Span): boolean =>
+  !!start.time &&
+  !!end?.time &&
+  daysBetween(start.day, lastDay) === 1 &&
+  end.at - start.at < 24 * 60 * 60_000;
 /** "on Friday 8 January, from 09:30 to 12:15", or "from Friday 8 to Monday 11 January". */
 export function whenOf(span: Span, corpus: Corpus): string {
   const { today } = corpus.calendar;
   const { start, end, lastDay } = span;
-  if (lastDay !== start.day) return `from ${daySpan(start.day, lastDay, today)}`;
   const day = onDay(start.day, today);
+  if (isOvernight(span))
+    return `${day}, from ${clockText(start.time as string)} to ${clockText(end?.time as string)} the next day`;
+  if (lastDay !== start.day) return `from ${daySpan(start.day, lastDay, today)}`;
   if (!start.time) return day;
   return end?.time && end.at > start.at
     ? `${day}, from ${clockText(start.time)} to ${clockText(end.time)}`
     : `${day} at ${clockText(start.time)}`;
 }
 /** "14:00 to 15:00 “Design review”", for a list whose day is already said. */
-export function briefly(entry: Entry, span: Span, singleDay: boolean, today: string): string {
+export function briefly(
+  entry: Entry,
+  span: Span,
+  singleDay: boolean,
+  today: string,
+  on?: string,
+): string {
   const { start, lastDay } = span;
   const title = quote(titleOf(entry.item), 80);
-  if (lastDay !== start.day) return `${title} (${daySpan(start.day, lastDay, today)})`;
+  if (lastDay !== start.day && !isOvernight(span))
+    return `${title} (${daySpan(start.day, lastDay, today)})`;
   if (!start.time) return title;
+  // A night shift is in the day that it ends too, but doesn't begin on it.
+  if (singleDay && on && start.day < on && span.end?.time)
+    return `${title} until ${clockText(span.end.time)}`;
   // Tickets show the time where it leaves from.
   const elsewhere = start.elsewhere && entry.item.kind === "booking";
   const zone = elsewhere ? " (your time)" : "";
@@ -144,8 +179,8 @@ export function happening(entry: Entry, span: Span, corpus: Corpus): string {
         : zone;
     if (type === "flight" && to)
       return `You ${over ? "flew" : "fly"}${from ? ` from ${from}` : ""} to ${to} ${leaving}${arriving}${number ? `, on flight ${clean(number, 20)}` : ""}${reference(item)}.`;
-    if (type === "train" && to)
-      return `You ${over ? "took" : "take"} the train${from ? ` from ${from}` : ""} to ${to} ${leaving}${arriving}${reference(item)}.`;
+    if (/^(?:train|ferry|bus|coach|boat)$/u.test(type) && to)
+      return `You ${over ? "took" : "take"} the ${type}${from ? ` from ${from}` : ""} to ${to} ${leaving}${arriving}${reference(item)}.`;
     if (type === "stay") {
       const place = clean(item.location ?? "", 120);
       return `You ${over ? "stayed" : "are staying"} at ${placeName(item.title)}${place ? `, ${place},` : ""} ${when}${reference(item)}.`;

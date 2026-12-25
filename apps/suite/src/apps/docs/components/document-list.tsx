@@ -97,6 +97,7 @@ export function DocumentList({ session }: { session: PodSession }) {
   const listRef = useRef<HTMLDivElement>(null);
   const refreshRef = useRef<HTMLButtonElement>(null);
   const dialogRowIndex = useRef(0);
+  const removing = useRef(false);
   const focusFallback = () => {
     const controls = listRef.current?.querySelectorAll<HTMLButtonElement>(
       ".docs-row-actions button[aria-label]",
@@ -217,6 +218,7 @@ export function DocumentList({ session }: { session: PodSession }) {
     act(async () => {
       const urls = gone.map((entry) => entry.url);
       const stars = urls.filter((url) => starred.includes(url));
+      removing.current = true;
       setLeaving((current) => [...current, ...urls]);
       setChosen((current) => current.filter((url) => !urls.includes(url)));
       try {
@@ -236,7 +238,9 @@ export function DocumentList({ session }: { session: PodSession }) {
   // The row that had focus has gone: land on the one in its place.
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs when a document leaves the list
   useEffect(() => {
-    if (leaving.length && document.activeElement === document.body) focusFallback()?.focus();
+    if (removing.current && document.activeElement === document.body) focusFallback()?.focus();
+    // A quick answer from the pod can take the row away and finish in one step.
+    if (!leaving.length) removing.current = false;
   }, [leaving]);
   const rowActions = (entry: DocumentEntry) => (
     <ActionsMenu label={`Actions for ${entry.title || "Untitled document"}`}>

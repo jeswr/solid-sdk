@@ -322,12 +322,14 @@ it("shows and announces a private write refusal that arrives while offline", asy
   onLine.mockReturnValue(false);
   await act(() => window.dispatchEvent(new Event("offline")));
   await act(() => acknowledge.resolve());
-  const warning = "A file was written to your pod and may be visible to other people.";
+  const warning =
+    "we couldn't make sure that only you can see it. It may be visible to other people.";
   await vi.waitFor(() => {
     expect(host.querySelector(".hm-connect-offline")?.textContent).toContain(warning);
     expect(liveRegion(host)).toBe(region);
     expect(region.textContent).toContain(warning);
-    expect(region.textContent).toContain("Removal of the file could not be confirmed.");
+    // What to do about it: adding the data again makes the check that was cut off.
+    expect(region.textContent).toContain("Add your data again to check it and to finish.");
   });
 });
 

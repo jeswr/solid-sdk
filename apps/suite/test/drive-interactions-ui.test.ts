@@ -45,6 +45,7 @@ vi.mock("../src/apps/drive/state/undo", () => ({ moveWithValidator: mocks.undoMo
 
 import { DriveError } from "../src/apps/drive/lib/client/client";
 import * as operations from "../src/apps/drive/lib/operations/operations";
+import { leavingOf } from "../src/apps/drive/state/leaving";
 import {
   DriveUiProvider,
   repointStarred,
@@ -114,6 +115,8 @@ function row(host: Element, item = items[0]) {
   return found;
 }
 afterEach(() => {
+  // The next test has the same files again.
+  leavingOf(drive.client).back(items.map(({ url }) => url));
   vi.restoreAllMocks();
   vi.clearAllMocks();
   mocks.client.stat.mockReset();
@@ -350,7 +353,9 @@ it.each([
     });
   }
   expect(operation).toHaveBeenCalledTimes(1);
-  await key(document.querySelector('[role="dialog"]') as Element, "Escape");
+  // Move closes as soon as it is asked: a message shows how far it is.
+  if (kind === "move") expect(document.querySelector('[role="dialog"]')).toBeNull();
+  else await key(document.querySelector('[role="dialog"]') as Element, "Escape");
   await act(async () => ui.openDialog({ kind: "new-folder", parent: ROOT }));
   const create = [...document.querySelectorAll("button")].find(
     (button) => button.textContent === "Create",
@@ -738,7 +743,7 @@ it("catches unexpected trash failures and shows an error toast", async () => {
   await act(async () => {
     await expect(actions.trash([items[0] as DriveItem])).resolves.toBeUndefined();
   });
-  expect(mocks.toast.error).toHaveBeenCalledWith("Couldn't delete");
+  expect(mocks.toast.error).toHaveBeenCalledWith("Couldn't delete. Try again in a moment.");
   await view.unmount();
   trash.mockRestore();
 });

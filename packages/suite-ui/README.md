@@ -121,13 +121,20 @@ load `@jeswr/suite-ui/styles/sign-in.css` after the token, theme, density and co
 styles. Tailwind consumers must scan this package's source, as for the primitives.
 
 Remembered `recentAccounts` open a single account list. “Use another account” moves to
-WebID entry and provider pills; Back restores focus to that row. With no accounts the
+account ID (WebID) entry and provider pills; Back restores focus to that row. With no accounts the
 sign-in step opens directly. `defaultView` (`"accounts"` or `"sign-in"`) sets only the initial view.
 `accountsTitle` defaults to “Choose an account”; `title` applies to sign-in (default “Sign in”).
 `subtitle` is optional. Pass ordered `providers` (home first), `recentProviders`, and
 `onWebId`, `onProvider`, `onCustomProvider`, `onAccount` callbacks. Forms submit trimmed,
-non-empty strings, including provider URLs pasted into WebID. The host owns validation,
+non-empty strings, including provider URLs pasted into WebID. An email address is
+answered in the card and never reaches `onWebId`. The host owns other validation,
 authentication and history; the card has no auth dependency or network transport.
+
+Pass `newcomer` (what to offer someone without an account, such as a demo; `null` counts) to
+lead the sign-in step with a “New here?” part that links to every provider's `signUpUrl`, or to
+its issuer where none is given. Without it the footer keeps one “Get a pod” link.
+`Explainer`, `SignUpLinks` and `useSignInText` give other sign-in pages the same sheet, links
+and words.
 
 Provider pills show `label ?? name`; `description` is deprecated and no longer displayed.
 `PROVIDER_BRANDS` maps issuer origins to colours and bundled Solid / Inrupt logos.
@@ -142,7 +149,7 @@ and “Signing in…” on the matching account, provider or form. Keys are prov
 issuer URL), account WebID or submitted form input. Supply `onCancel` for cancellation.
 `error` stays with the last action: on accounts, under the submitted input, or above
 providers. `allowCustomProvider={false}` hides custom entry; `defaultCustomProviderOpen`
-sets its initial expansion. `webIdHelpHref` replaces the WebID explanation sheet with
+sets its initial expansion. `webIdHelpHref` replaces the account ID explanation sheet with
 a native link for an absolute HTTP(S) URL or a single-slash local path. Footer links
 keep 44px targets and are disabled while pending; host `footer` content becomes inert.
 

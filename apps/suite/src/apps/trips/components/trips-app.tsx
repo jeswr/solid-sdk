@@ -2,7 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import type { Trip } from "@jeswr/solid-trips";
+
 import {
   Button,
   DropdownMenu,
@@ -13,52 +13,33 @@ import {
   ErrorState,
   LoadingSkeleton,
   Toaster,
+  toast,
 } from "@jeswr/suite-ui";
-import { Archive, CalendarDays, ChevronDown, History, Plus } from "lucide-react";
+import { ChevronDown, Plus } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { type ComponentProps, useEffect, useState } from "react";
+import { type ComponentProps, useEffect, useMemo, useRef, useState } from "react";
 import { CreateButton } from "@/components/create-button";
-import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
+import { formatDateTime } from "@/lib/dates";
+import { type PodSession, PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
-import { useConnectionState } from "@/shell/sync/connection-state";
-import { useNeedsConnection } from "@/shell/sync/requires-online";
-import {
-  findTrip,
-  readView,
-  tripHolding,
-  tripHref,
-  tripsIn,
-  viewHref,
-  viewLabels,
-  views,
-} from "../lib/address";
+import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
+import { findTrip, othersTrip, readView, tripHolding, tripHref, tripsIn } from "../lib/address";
 import { localDay } from "../lib/when";
-import { TripsProvider, useTrips } from "../state/trips-context";
+import { TripsProvider, useReadOnly, useTrips } from "../state/trips-context";
 import { BookingEditor, TripEditor } from "./editors";
 import { ImportDialog } from "./import-dialog";
+import { OpenedTrips } from "./opened-trips";
 import { ReadNotice } from "./read-notice";
 import { type Scan, ScanResults } from "./scan-results";
+import { SharedTripPage } from "./shared-trip";
 import { StorageNotice } from "./storage-notice";
 import { TripList } from "./trip-list";
 import { TripPage } from "./trip-page";
+import { useNow } from "./use-now";
+import { ViewLinks } from "./view-links";
 import "./trips.css";
 
-const viewIcons = { upcoming: CalendarDays, past: History, archive: Archive };
-/** The time, kept fresh so that "next" and "in 3 days" stay true on a page left open. */
-function useNow(): Date {
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    const tick = () => setNow(new Date());
-    const timer = setInterval(tick, 60_000);
-    document.addEventListener("visibilitychange", tick);
-    return () => {
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", tick);
-    };
-  }, []);
-  return now;
-}
 const empty = {
   upcoming: {
     title: "No trips planned",
@@ -68,7 +49,8 @@ const empty = {
   archive: { title: "Nothing archived", body: "Trips you archive are kept here, out of the way." },
 };
 function Workspace() {
-  const { trips, reservations, store, state, saving, error, notice } = useTrips();
+  const { trips, reservations, store, state, saving, error, notice, session, savedAt, retry } =
+    useTrips();
   const router = useRouter();
   const params = useSearchParams();
   const now = useNow();
@@ -76,20 +58,62 @@ function Workspace() {
   const view = readView(params.get("view"));
   // A link to a booking stands for the trip that holds it.
   const booked = params.get("booking");
-  const param = params.get("trip") ?? (booked && tripHolding(trips, booked)?.id);
+  const asked = params.get("trip") ?? (booked && tripHolding(trips, booked)?.id);
+  /** The trip that was just deleted: its address stays a moment longer than it does. */
+  const [left, setLeft] = useState<string>();
+  useEffect(() => {
+    if (!asked) setLeft(undefined);
+  }, [asked]);
+  const param = asked && asked === left ? undefined : asked;
+  const current = param ? undefined : view;
   const trip = param ? findTrip(trips, param, state.resolveId) : undefined;
   // Each form keeps the trip it opened with: a refresh that drops or renames the trip on screen
   // must not close the form, or turn "Edit trip" into "New trip".
-  const [editing, setEditing] = useState<{ trip?: Trip }>();
-  const [booking, setBooking] = useState<Omit<ComponentProps<typeof BookingEditor>, "close">>();
+  const [editing, setEditing] =
+    useState<Pick<ComponentProps<typeof TripEditor>, "trip" | "copyOf" | "unkept">>();
+  const [booking, setBooking] =
+    useState<Omit<ComponentProps<typeof BookingEditor>, "close" | "onRefused">>();
   const [importing, setImporting] = useState<{ file?: File }>();
+  const formOpen = useRef(false);
+  formOpen.current = !!(editing || booking || importing);
+  /** A form that closed on changes that weren't saved: what was typed is offered back. */
+  const offers = useRef(new Set<string | number>());
+  useEffect(() => {
+    const { current } = offers;
+    const stop = warnBeforeLeaving(() => current.size > 0);
+    return () => {
+      stop();
+      // They open forms of this page.
+      for (const id of current) toast.dismiss(id);
+    };
+  }, []);
+  function offerBack(message: string, open: () => void) {
+    const id = toast.error(message, {
+      duration: Number.POSITIVE_INFINITY,
+      onDismiss: () => offers.current.delete(id),
+      action: {
+        label: "Open what you typed",
+        onClick: (event) => {
+          // Another form has words of its own, which this must not replace.
+          if (formOpen.current) return event.preventDefault();
+          offers.current.delete(id);
+          open();
+        },
+      },
+    });
+    offers.current.add(id);
+  }
+  const latest = <T extends { id: string }>(
+    records: (snapshot: ReturnType<typeof state.getSnapshot>) => readonly T[],
+    record: T,
+  ) => records(state.getSnapshot()).find(({ id }) => id === state.resolveId(record.id)) ?? record;
   const [scan, setScan] = useState<Scan>();
-  const online = useConnectionState() === "online";
-  const connection = useNeedsConnection();
+  const connection = useReadOnly();
   // A new trip opens at a temporary address; once saved, the page takes its lasting one.
   const address = trip && !trip.id.startsWith("pending:") ? tripHref(trip.id) : undefined;
   useEffect(() => {
-    if ((booked || param?.startsWith("pending:")) && address) router.replace(address);
+    // So does one that was opened by the link the person gave to others.
+    if ((booked || param?.includes(":")) && address) router.replace(address);
   }, [booked, param, address, router]);
   const visible = tripsIn(view, trips, today);
   function runScan() {
@@ -102,7 +126,7 @@ function Workspace() {
   const addMenu = (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant={trip ? "default" : "outline"}>
+        <Button variant={trip ? "default" : "outline"} disabled={connection.disabled}>
           Add bookings
           <ChevronDown size={16} aria-hidden="true" />
         </Button>
@@ -113,32 +137,17 @@ function Workspace() {
             Enter the details
           </DropdownMenuItem>
         )}
+        {trip && (
+          <DropdownMenuItem onSelect={() => setBooking({ trip, idea: true })}>
+            Something without a date
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem onSelect={() => setImporting({})}>From an email or file</DropdownMenuItem>
-        <DropdownMenuItem
-          onSelect={runScan}
-          disabled={connection.disabled || scan?.status === "running"}
-        >
+        <DropdownMenuItem onSelect={runScan} disabled={scan?.status === "running"}>
           Find bookings in my pod
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
-  );
-  const tabs = (className: string) => (
-    <nav aria-label="Trips views" className={className}>
-      {views.map((value) => {
-        const Icon = viewIcons[value];
-        return (
-          <Link
-            key={value}
-            href={viewHref(value)}
-            aria-current={!param && view === value ? "page" : undefined}
-          >
-            <Icon size={18} aria-hidden="true" />
-            {viewLabels[value]}
-          </Link>
-        );
-      })}
-    </nav>
   );
   const create = () => setEditing({});
   return (
@@ -146,14 +155,23 @@ function Workspace() {
       app="trips"
       sidebar={
         <div className="tr-sidebar">
-          <CreateButton label="New trip" place="sidebar" onClick={create} />
-          {tabs("tr-views")}
+          <CreateButton
+            label="New trip"
+            place="sidebar"
+            disabled={connection.disabled}
+            onClick={create}
+          />
+          <ViewLinks className="tr-views" current={current} />
         </div>
       }
       actions={
         trip ? undefined : (
           // For the widths between: no docked sidebar, and no floating button either.
-          <Button className="tr-new suite-in-sidebar" onClick={create}>
+          <Button
+            className="tr-new suite-in-sidebar"
+            disabled={connection.disabled}
+            onClick={create}
+          >
             <Plus size={16} aria-hidden="true" />
             New trip
           </Button>
@@ -168,15 +186,27 @@ function Workspace() {
         }}
         onDrop={(event) => {
           const file = event.dataTransfer.files[0];
-          if (!file) return;
+          if (!file || connection.disabled) return;
           event.preventDefault();
           setImporting({ file });
         }}
       >
-        {!online && (
-          <p className="tr-notice" role="status">
-            You're offline. You can read your trips; wait until you're back online to change them.
-          </p>
+        {savedAt !== undefined ? (
+          <div className="tr-notice tr-sharing" role="status">
+            <p>
+              We couldn't reach your pod, so these are your trips as they were on{" "}
+              {formatDateTime(savedAt)}. You can change them once you're connected.
+            </p>
+            <Button size="sm" variant="outline" onClick={retry}>
+              Try again
+            </Button>
+          </div>
+        ) : (
+          connection.disabled && (
+            <p className="tr-notice" role="status">
+              You're offline. You can read your trips; wait until you're back online to change them.
+            </p>
+          )
         )}
         <ReadNotice notice={notice} />
         <StorageNotice store={store} />
@@ -188,8 +218,12 @@ function Workspace() {
             now={now}
             add={addMenu}
             edit={() => setEditing({ trip })}
+            copy={() => setEditing({ copyOf: trip })}
             book={(what) => setBooking({ trip, ...what })}
-            leave={(list) => router.replace(list)}
+            leave={(list) => {
+              setLeft(param ?? undefined);
+              router.replace(list);
+            }}
           />
         ) : param ? (
           <>
@@ -207,7 +241,7 @@ function Workspace() {
           </>
         ) : (
           <>
-            {tabs("tr-tabs")}
+            <ViewLinks className="tr-tabs" current={current} />
             <header className="tr-head">
               <AppHeading>
                 {view === "upcoming"
@@ -225,15 +259,24 @@ function Workspace() {
                 headingLevel={2}
                 {...empty[view]}
                 {...(view === "upcoming" && {
-                  primaryAction: <Button onClick={create}>Create a trip</Button>,
+                  primaryAction: (
+                    <Button disabled={connection.disabled} onClick={create}>
+                      Create a trip
+                    </Button>
+                  ),
                   secondaryAction: (
-                    <Button variant="outline" onClick={() => setImporting({})}>
+                    <Button
+                      variant="outline"
+                      disabled={connection.disabled}
+                      onClick={() => setImporting({})}
+                    >
                       Use a confirmation
                     </Button>
                   ),
                 })}
               />
             )}
+            {view === "upcoming" && <OpenedTrips session={session} />}
           </>
         )}
         <p className="tr-save" role="status" aria-live="polite">
@@ -241,16 +284,46 @@ function Workspace() {
         </p>
       </div>
       {!param && !editing && !importing && (
-        <CreateButton label="New trip" place="phone" onClick={create} />
+        <CreateButton
+          label="New trip"
+          place="phone"
+          disabled={connection.disabled}
+          onClick={create}
+        />
       )}
       {editing && (
         <TripEditor
-          trip={editing.trip}
+          {...editing}
           close={() => setEditing(undefined)}
           created={(id) => router.push(tripHref(id))}
+          onRefused={(unkept) =>
+            offerBack(unkept.message, () =>
+              setEditing({
+                ...editing,
+                trip: editing.trip && latest(({ trips }) => trips, editing.trip),
+                unkept,
+              }),
+            )
+          }
         />
       )}
-      {booking && <BookingEditor {...booking} close={() => setBooking(undefined)} />}
+      {booking && (
+        <BookingEditor
+          {...booking}
+          close={() => setBooking(undefined)}
+          onRefused={(unkept) =>
+            offerBack(unkept.message, () =>
+              setBooking({
+                ...booking,
+                trip: latest(({ trips }) => trips, booking.trip),
+                booking:
+                  booking.booking && latest(({ reservations }) => reservations, booking.booking),
+                unkept,
+              }),
+            )
+          }
+        />
+      )}
       {importing && (
         <ImportDialog
           trip={trip}
@@ -281,13 +354,23 @@ function Opening({ failed = false, retry }: { failed?: boolean; retry?: () => vo
     </AppFrame>
   );
 }
+function SharedTrip({ session, url }: { session: PodSession; url: string }) {
+  const params = useSearchParams();
+  const named = useMemo(() => params.getAll("with"), [params]);
+  return <SharedTripPage session={session} url={url} named={named} />;
+}
 function Session() {
   const session = usePodSessionState();
+  const params = useSearchParams();
   if (session.status !== "ready")
     return <Opening failed={session.status === "error"} retry={() => window.location.reload()} />;
+  const { storageUrl } = session.session;
+  const theirs = othersTrip(params.get("trip"), storageUrl);
+  // Outside the provider: opening someone else's trip sets up nothing in the reader's own pod.
+  if (theirs) return <SharedTrip key={theirs} session={session.session} url={theirs} />;
   return (
     <TripsProvider
-      key={`${session.session.webId}:${session.session.storageUrl}`}
+      key={`${session.session.webId}:${storageUrl}`}
       session={session.session}
       fallback={(failed, retry) => <Opening failed={failed} retry={retry} />}
     >

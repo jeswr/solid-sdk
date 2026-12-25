@@ -70,7 +70,7 @@ non-fatal role-first naming advisory (`modelledOn` must not appear inside `appNa
   route anywhere real. Zone URLs are read at BUILD time — changing one needs a shell
   redeploy, and the build env allowlist must include the zone vars.
 - `envMatrix(doc)` — zone-URL vars target the shell project; the
-  `{envPrefix}_TRUST_FORWARDED_HEADERS=1` spec targets exactly the `podRoutes` apps.
+  `{envPrefix}_PUBLIC_ORIGIN` spec targets exactly the `podRoutes` apps.
 - `appVercelJson(app, doc)` — pair with a project-level `rootDirectory` of `apps/{slug}`
   and CLEARED project-level build overrides (they silently win over `vercel.json`).
 - `healthRoute(service)` → `export const { GET } = healthRoute("{slug}")`; the payload is

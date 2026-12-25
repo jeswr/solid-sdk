@@ -304,7 +304,7 @@ describe("opening one shared photo", () => {
     expect(shared.photos[0]).not.toHaveProperty("thumbnailUrl");
     const hijacked = await save({ contentUrl: "https://tracker.example/one.jpg" });
     await expect(readSharedPhotos(ITEM, "items", hijacked.fetch, true)).rejects.toMatchObject({
-      reason: "missing",
+      reason: "other",
     });
   });
   it("asks no server about an address that isn't a photo's or an album's", async () => {
@@ -315,7 +315,7 @@ describe("opening one shared photo", () => {
       ).rejects.toMatchObject({ reason: "missing" });
     expect(pod.fetch).not.toHaveBeenCalled();
   });
-  it("says that an album is missing when its document holds none, and shows its description", async () => {
+  it("says so when a document holds no album, and shows its description", async () => {
     const pod = await carolsAlbum();
     const io = photoStorage(pod.fetch, "https://carol.example/pod/", {
       verifyDestination: async () => true,
@@ -332,7 +332,17 @@ describe("opening one shared photo", () => {
     });
     pod.files.set(ALBUM, { body: "", type: "text/turtle", etag: '"empty"' });
     await expect(readSharedPhotos(ALBUM, "albums", pod.fetch, true)).rejects.toMatchObject({
-      reason: "missing",
+      reason: "other",
+    });
+  });
+  it.each([
+    ["Shopping list", "text/turtle"],
+    ["Shopping list", "text/plain"],
+  ])("says so of a file that holds no RDF at all: %s as %s", async (body, type) => {
+    const pod = await carolsAlbum();
+    pod.files.set(ALBUM, { body, type, etag: '"text"' });
+    await expect(readSharedPhotos(ALBUM, "albums", pod.fetch, true)).rejects.toMatchObject({
+      reason: "other",
     });
   });
   it("can't be written to, whatever the server would allow", async () => {

@@ -13,6 +13,7 @@ import { NS } from "@jeswr/suite-vocab";
 import { DataFactory, Writer } from "n3";
 import { useContext, useEffect, useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { podCapabilities, sharePodDescription } from "../src/lib/session/pod-client";
 import type { SearchResponse, SearchSource } from "../src/shell/lib/search-results";
 import { ShellSearchProvider, useShellSearchSource } from "../src/shell/search/search-context";
 import { AccountsContext } from "../src/shell/session/accounts-context";
@@ -173,7 +174,10 @@ it("uses the advertised server and account fetch, reusing one discovery cache", 
     }),
   );
   const options = vi.mocked(createPodClient).mock.calls[0]?.[0];
-  expect(options?.capabilities).toBeDefined();
+  // The apps of this account and its search know the same about the pod.
+  const inApp = (async () => new Response()) as typeof fetch;
+  sharePodDescription(inApp, alice);
+  expect(options?.capabilities).toBe(podCapabilities(inApp));
   await options?.fetch(alice.storageUrl, { method: "HEAD" });
   expect(accounts.current.fetch).toHaveBeenCalledTimes(2);
   await source.search("again", { signal: signal() });
@@ -390,4 +394,19 @@ it("follows what the apps write, create and delete through their own requests", 
   await appFetch(url, { method: "DELETE" });
   expect(await titles("daffodils")).toEqual([]);
   expect(vi.mocked(pod.list)).toHaveBeenCalledTimes(1);
+});
+
+it("reads through the phone's saved copies", async () => {
+  vi.stubEnv("NEXT_PUBLIC_SUITE_TARGET", "native");
+  try {
+    documents = { [`${alice.storageUrl}plan.ttl`]: "Plan" };
+    accounts.current = { ...accounts.current, isActiveAccount: () => true };
+    render(tree());
+    await source.search("plan", { signal: signal() });
+    const send = vi.mocked(createPodClient).mock.calls[0]?.[0].fetch as typeof fetch;
+    const response = await send(`${alice.storageUrl}plan.ttl`);
+    expect(response.headers.get("x-solid-offline-cache")).toBe("miss");
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });

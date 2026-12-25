@@ -362,3 +362,29 @@ it("the hook follows `open` and always calls the newest `close`", async () => {
   await later();
   expect(history.state).toEqual({ page: "drive" });
 });
+
+it("does without the browser's entries where a push does not move them, as in WebKitGTK", async () => {
+  vi.resetModules();
+  const own = await import("../../src/shell/lib/back-layer");
+  const traverseTo = vi.fn();
+  const currentEntry = { key: "page", index: 0, url: location.href };
+  vi.stubGlobal(
+    "navigation",
+    Object.assign(new EventTarget(), { currentEntry, entries: () => [currentEntry], traverseTo }),
+  );
+  history.pushState(null, "", "/music");
+  const close = vi.fn(() => release());
+  const release = own.openLayer(close);
+  await later();
+  await move(-1);
+  expect(close).toHaveBeenCalledOnce();
+  expect(place()).toBe("/music");
+  const again = own.openLayer(vi.fn());
+  await later();
+  again();
+  await later();
+  await later();
+  expect(place()).toBe("/music");
+  expect(traverseTo).not.toHaveBeenCalled();
+  vi.unstubAllGlobals();
+});

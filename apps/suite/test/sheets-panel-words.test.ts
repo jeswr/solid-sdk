@@ -29,7 +29,7 @@ it("says what the rule, format and filter panels do in plain words", () => {
     expect(text).not.toMatch(/please|legal|illegal|color|advance |creator|dropdown|must be not/i);
   const words = Object.fromEntries(said);
   expect(words).toMatchObject({
-    "/sheets-data-validation-ui/list/title": "Drop-down list",
+    "/sheets-data-validation-ui/list/title": "Drop-down",
     "/sheets-data-validation-ui/panel/options": "More options",
     "/sheets-data-validation/validFail/list": "Add the options",
     "/sheets-data-validation/validFail/number": "Enter a number or formula",

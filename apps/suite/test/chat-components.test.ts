@@ -394,10 +394,15 @@ it("keeps the message notice live region mounted while room metadata is loading"
     }),
   );
   const status = view.host.querySelector(".chat-message-notice");
-  expect(status?.textContent).toContain("This message couldn't be found");
+  expect(status?.textContent).toBe("");
   await act(() => pending.resolve(room));
   expect(view.host.querySelector("h1")?.textContent).toBe("Slow metadata");
   expect(view.host.querySelector(".chat-message-notice")).toBe(status);
+  await vi.waitFor(() =>
+    expect(view.host.querySelector(".chat-past [role=status]")?.textContent).toContain(
+      "This message couldn't be found",
+    ),
+  );
 });
 it("bounds missing-message history loads to four older pages and announces an unavailable target", async () => {
   const pod = createDemoPod({ root: ROOT });
@@ -425,10 +430,18 @@ it("bounds missing-message history loads to four older pages and announces an un
       children: h(RoomView, { url: room.url, messageId: `${room.url}2026/01/01.ttl#absent` }),
     }),
   );
-  expect(view.host.textContent).toContain("This message couldn't be found in the loaded history.");
+  await vi.waitFor(() =>
+    expect(view.host.querySelector(".chat-past [role=status]")?.textContent).toContain(
+      "This message couldn't be found",
+    ),
+  );
   expect(view.host.querySelector(".chat-message-notice")).toBe(notice);
+  // Apart from the week of the message itself, which is read once the way back was given up.
+  const around = Date.parse("2026-02-01");
   const earliest = Math.min(
-    ...loads.mock.calls.map(([, options]) => options?.before?.getTime() ?? Date.now()),
+    ...loads.mock.calls
+      .map(([, options]) => options?.before?.getTime() ?? Date.now())
+      .filter((before) => before > around),
   );
   expect(earliest).toBeGreaterThanOrEqual(Date.now() - 28 * 86400000 - 1000);
   expect(earliest).toBeLessThan(Date.now() - 27 * 86400000);
@@ -489,7 +502,9 @@ it("adds reactions from the compact picker and restores focus on Escape", async 
     "😢",
     "🙏",
     "👀",
+    "",
   ]);
+  expect(choices.at(-1)?.getAttribute("aria-label")).toBe("More emoji");
   await key(choices[0] as Element, "Escape");
   await nextFrame();
   expect(document.querySelector('[role="menu"]')).toBeNull();
@@ -824,10 +839,16 @@ it("keeps the editor and room drafts through transient refresh errors, recovery 
     await act(() => chat.invalidate());
     expect(view.host.querySelector("textarea")).toBe(field);
     expect(field.value).toBe("My unsent draft");
-    expect(view.host.querySelector('[role="alert"]')).not.toBeNull();
+    // One line says so; the conversation and its field stay.
+    expect(view.host.querySelector(".chat-away")?.textContent).toContain(
+      "Can't reach your storage. Messages you write are kept and sent later.",
+    );
+    expect(view.host.querySelector('[role="alert"]')).toBeNull();
+    expect(field.disabled).toBe(false);
   }
   fail = undefined;
   await act(() => chat.invalidate());
+  expect(view.host.querySelector(".chat-away")).toBeNull();
   expect(view.host.querySelector("textarea")).toBe(field);
   await view.unmount();
   const reopened = await mount(h(ChatProvider, { session: activeSession, children: h(Probe) }));
@@ -1010,9 +1031,8 @@ it("opens a room with no invitees immediately instead of showing the invite step
   const input = document.querySelector('input[placeholder="e.g. Book club"]') as HTMLInputElement;
   await fill(input, "Just me");
   await click(document.querySelector('button[type="submit"]') as HTMLButtonElement);
-  expect(routing.replace).toHaveBeenCalledWith(
-    `/chat/r/${encodeRef(`${ROOT}chat/rooms/just-me/`)}`,
-  );
+  // Opened without asking for a page, so it works offline too.
+  expect(window.location.pathname).toBe(`/chat/r/${encodeRef(`${ROOT}chat/rooms/just-me/`)}`);
   expect(document.querySelector('[role="dialog"]')?.textContent).not.toContain("Invite link");
 });
 

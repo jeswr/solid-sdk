@@ -9,7 +9,7 @@ type StorageDescription = PodClient["description"];
 import { NamedNodeAs, OptionalFrom, TermWrapper } from "@rdfjs/wrapper";
 import { DataFactory } from "n3";
 import { beforeEach, expect, it, vi } from "vitest";
-import { createWebhookSubscriptions } from "./webhook-subscriptions.js";
+import { createWebhookSubscriptions, WebhookCleanupError } from "./webhook-subscriptions.js";
 
 vi.mock("@jeswr/storage-client", () => ({ createPodClient: vi.fn() }));
 function discovered(value: StorageDescription) {
@@ -58,13 +58,19 @@ function description(protocol: "solid" | "lws" = "solid", service = endpoint): S
   };
 }
 function turtle(
-  overrides: { topic?: string; expires?: string; sender?: string; channel?: string } = {},
+  overrides: {
+    topic?: string;
+    expires?: string;
+    sender?: string;
+    channel?: string;
+    sendTo?: string;
+  } = {},
 ): Response {
   const returnedChannel = overrides.channel ?? channel;
   return new Response(
     `@prefix n: <${NS}>.
     <${returnedChannel}> a n:WebhookChannel2023; n:topic <${overrides.topic ?? request.topics[0]}>;
-    n:sendTo <${request.inbox}>; n:endAt "${overrides.expires ?? new Date(500_000_000).toISOString()}".
+    n:sendTo <${overrides.sendTo ?? request.inbox}>; n:endAt "${overrides.expires ?? new Date(500_000_000).toISOString()}".
     ${overrides.sender ? `<${returnedChannel}> n:sender <${overrides.sender}>.` : ""}`,
     { headers: { "content-type": "text/turtle" } },
   );
@@ -566,4 +572,77 @@ it("discovers and cleans an LWS subscription through the real storage client", a
     channel,
     expect.objectContaining({ method: "DELETE" }),
   );
+});
+
+// int3 A-13: the request sends normalised URLs, but the answer was compared with the caller's text.
+it.each([
+  [
+    "an inbox without its trailing slash",
+    { inbox: "https://relay.example" },
+    "https://relay.example/",
+  ],
+  ["a host in capitals", { inbox: "https://RELAY.example/in" }, "https://relay.example/in"],
+  [
+    "a server that spells out the port",
+    { inbox: "https://relay.example/in" },
+    "https://relay.example:443/in",
+  ],
+])("accepts %s", async (_label, change, sendTo) => {
+  const transport = vi.fn<typeof fetch>(async () => turtle({ sendTo }));
+  const callbacks = createWebhookSubscriptions(transport, () => 0);
+  expect(await callbacks.subscribe({ ...request, ...change })).toHaveLength(1);
+  expect(transport).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ["another path", { sendTo: "https://relay.example/inbox/registration/other" }],
+  ["another path case", { sendTo: "https://relay.example/inbox/registration/SECRET" }],
+  ["another host", { sendTo: "https://relay.example.evil.example/inbox/registration/secret" }],
+  ["a query", { sendTo: `${request.inbox}?x` }],
+  ["a fragment", { sendTo: `${request.inbox}#x` }],
+  ["credentials", { sendTo: "https://a:b@relay.example/inbox/registration/secret" }],
+  ["plain http", { sendTo: "http://relay.example/inbox/registration/secret" }],
+  ["a relative address that is no URL", { sendTo: "https://" }],
+  ["another topic", { topic: `${storage}inbox/private` }],
+])("refuses a channel bound to %s and removes it", async (_label, change) => {
+  const transport = vi.fn<typeof fetch>(async (_url, init) =>
+    init?.method === "DELETE" ? new Response(null, { status: 204 }) : turtle(change),
+  );
+  const failure = await createWebhookSubscriptions(transport, () => 0)
+    .subscribe(request)
+    .catch((error: unknown) => error);
+  expect(failure).toBeInstanceOf(Error);
+  expect(failure).not.toBeInstanceOf(WebhookCleanupError);
+  expect(transport.mock.calls.at(-1)).toMatchObject([channel, { method: "DELETE" }]);
+});
+
+it.each([
+  ["refuses", async () => new Response(null, { status: 500 }), true],
+  [
+    "redirects",
+    async () => Object.defineProperty(new Response(null), "redirected", { value: true }),
+    true,
+  ],
+  [
+    "does not answer",
+    async () => {
+      throw new TypeError("offline");
+    },
+    true,
+  ],
+  ["already dropped", async () => new Response(null, { status: 404 }), false],
+])("reports a refused channel whose deletion the pod %s", async (_label, answer, left) => {
+  const transport = vi.fn<typeof fetch>(async (_url, init) =>
+    init?.method === "DELETE" ? answer() : turtle({ topic: `${storage}other/` }),
+  );
+  const failure = await createWebhookSubscriptions(transport, () => 0)
+    .subscribe(request)
+    .catch((error: unknown) => error);
+  if (left)
+    expect(failure).toMatchObject({
+      name: "WebhookCleanupError",
+      channels: [channel],
+      cause: { message: "Webhook channel binding changed" },
+    });
+  else expect(failure).toMatchObject({ message: "Webhook channel binding changed" });
 });

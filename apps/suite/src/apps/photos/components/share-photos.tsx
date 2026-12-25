@@ -4,8 +4,10 @@ import type { SharingPerson } from "@jeswr/suite-ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { encodeRef } from "@/lib/refs";
 import type { PodSession } from "@/lib/session/pod-session";
+import { refusalMessage } from "@/lib/wac-view";
 import { GroupRemovalContext } from "@/shell/groups/group-sharing";
 import { ShareDialog, wacShareCapabilities } from "@/shell/share";
+import { SAVE_WRITE_TIMEOUT_MS } from "@/shell/share/bounded";
 import { ShareError } from "@/shell/share/types";
 import { VerifiedWacSharingAdapter } from "@/shell/share/verified-wac-adapter";
 import { has, type Principal, sharedWith } from "../lib/data/access";
@@ -65,7 +67,7 @@ export function useSharedCount(url: string, changing: boolean): string | undefin
     setText(undefined);
     sharedWith(session, url).then(
       (who) => live && setText(sharedText(who)),
-      () => live && setText("Couldn't check who can open this"),
+      (error) => live && setText(refusalMessage(error) ?? "Couldn't check who can open this"),
     );
     return () => {
       live = false;
@@ -205,7 +207,9 @@ function Dialog({ target, onClose }: { target: ShareTarget; onClose: () => void 
         refs: refs.current,
         who: [{ type: "group", id }],
       });
-      return () => void closing.run();
+      const sent = Date.now();
+      // Given up on for lack of an answer, the removal may still go through after this.
+      return () => void closing.run({ late: Date.now() - sent >= SAVE_WRITE_TIMEOUT_MS });
     },
     [access, url],
   );

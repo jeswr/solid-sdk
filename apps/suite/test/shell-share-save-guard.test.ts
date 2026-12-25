@@ -46,13 +46,9 @@ const { cleanup, fireEvent, render, screen, waitFor, within } = requireUi(
 ) as typeof import("../../../packages/suite-ui/node_modules/@testing-library/react");
 
 import type { GroupsSession } from "../src/shell/groups/client";
-import { SAVE_WRITE_TIMEOUT_MS } from "../src/shell/share/bounded";
+import { SAVE_RELOAD_TIMEOUT_MS, SAVE_WRITE_TIMEOUT_MS } from "../src/shell/share/bounded";
 import { MemorySharingAdapter } from "../src/shell/share/memory-adapter";
-import {
-  SAVE_RELOAD_TIMEOUT_MS,
-  ShareDialog,
-  type ShareDialogProps,
-} from "../src/shell/share/share-dialog";
+import { ShareDialog, type ShareDialogProps } from "../src/shell/share/share-dialog";
 import type { ShareCapabilities, SharingState } from "../src/shell/share/types";
 
 const caps: ShareCapabilities = {

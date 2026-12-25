@@ -1,5 +1,7 @@
+// AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2-Astra
+// AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it, vi } from "vitest";
 import {
   installServiceWorker,
@@ -196,10 +198,69 @@ describe("install and activate", () => {
     expect(context.sw.clients.claim).toHaveBeenCalledOnce();
   });
 
+  /** The next build's worker, over the caches of the one before it. */
+  async function replaced(before: [string, string][]) {
+    const context = scope({ ...shellRoutes, ...assets });
+    installServiceWorker(context.sw as unknown as WorkerScope, "v1", SHELL_ROUTES);
+    await context.dispatch("install");
+    await context.dispatch("activate");
+    const old = await context.sw.caches.open("app-shell-v1");
+    for (const [path, body] of before) await old.put(`${origin}${path}`, basic(body));
+    installServiceWorker(context.sw as unknown as WorkerScope, "v2", SHELL_ROUTES);
+    await context.dispatch("install");
+    return context;
+  }
+  // A page of the new build loads them through the old worker, whose cache is then deleted.
+  it("keeps what the previous worker fetched when it was first needed", async () => {
+    const module = "/_next/static/media/writer.wasm";
+    const chunk = "/_next/static/chunks/writer.js";
+    const context = await replaced([
+      [module, "module"],
+      [chunk, "chunk"],
+      ["/other.js", "no asset"],
+      // The new build brought this one along itself.
+      ["/_next/static/chunks/shared.js", "old copy"],
+    ]);
+    const calls = context.fetcher.mock.calls.length;
+    await context.dispatch("activate");
+    for (const [path, body] of [
+      [module, "module"],
+      [chunk, "chunk"],
+      ["/_next/static/chunks/shared.js", "shared"],
+    ] as const) {
+      const request = new Request(`${origin}${path}`);
+      expect(await (await context.dispatch("fetch", { request }))?.text()).toBe(body);
+    }
+    expect(context.fetcher.mock.calls.length).toBe(calls);
+    const kept = context.stores.get("app-shell-v2") as FakeCache;
+    expect(kept.entries.has(`${origin}/other.js`)).toBe(false);
+    // The new build's own pages are never replaced by the old ones.
+    expect(context.stores.has("app-shell-v1")).toBe(false);
+  });
+
+  it("keeps only the latest of what old builds left behind", async () => {
+    const left = Array.from({ length: 200 }, (_, i) => `/_next/static/chunks/old-${i}.js`);
+    const context = await replaced(left.map((path) => [path, path]));
+    await context.dispatch("activate");
+    const kept = [...(context.stores.get("app-shell-v2") as FakeCache).entries.keys()].filter(
+      (url) => url.includes("/old-"),
+    );
+    expect(kept).toEqual(left.slice(-120).map((path) => `${origin}${path}`));
+  });
+
+  it("takes over even when the old files can't be kept", async () => {
+    const context = await replaced([["/_next/static/chunks/a.js", "a"]]);
+    const shell = context.stores.get("app-shell-v2") as FakeCache;
+    vi.spyOn(shell, "match").mockRejectedValue(new Error("unreadable"));
+    await context.dispatch("activate");
+    expect(context.stores.has("app-shell-v1")).toBe(false);
+    expect(context.sw.clients.claim).toHaveBeenCalled();
+  });
+
   it("precaches the launch and shortcut routes so an installed app opens offline", async () => {
     const { stores } = await installed();
     const shell = stores.get("app-shell-v2") as FakeCache;
-    for (const route of ["/home", "/docs", "/mail", "/calendar", "/tasks", "/drive/my"])
+    for (const route of ["/home", "/docs", "/mail", "/calendar", "/tasks", "/drive/my", "/wallet"])
       expect(shell.entries.has(`${origin}${route}`), route).toBe(true);
     // Launched offline, /home and a shortcut open their own precached page, not /offline.
     let online = true;
@@ -589,5 +650,63 @@ describe("remember-page", () => {
     const { dispatch, stores } = await installed();
     await dispatch("message", { data: { type: "forget-pages" } });
     expect(stores.has("app-shell-v2")).toBe(true);
+  });
+});
+
+describe("a link from a phone's share sheet", () => {
+  const send = async (fields: Record<string, string>, path = "/bookmarks", from = origin) => {
+    const body = new FormData();
+    for (const [name, value] of Object.entries(fields)) body.set(name, value);
+    const request = new Request(`${from}${path}`, { method: "POST", body });
+    Object.defineProperty(request, "mode", { value: "navigate" });
+    const context = scope();
+    installServiceWorker(context.sw as unknown as WorkerScope, "v2", SHELL_ROUTES);
+    const response = await context.dispatch("fetch", { request });
+    // Nothing that was shared goes to the network.
+    expect(context.fetcher).not.toHaveBeenCalled();
+    return response;
+  };
+  const given = (response: Response | undefined) => {
+    expect(response?.status).toBe(303);
+    const {
+      origin: to,
+      pathname,
+      search,
+      hash,
+    } = new URL(response?.headers.get("location") as string);
+    expect([to, pathname, search]).toEqual([origin, "/bookmarks", ""]);
+    return Object.fromEntries(new URLSearchParams(hash.slice(1)));
+  };
+
+  it("opens Bookmarks with the link, its title and the words beside it after the #", async () => {
+    const link = "https://bread.example/loaf?a=1&b=2";
+    expect(given(await send({ title: "A loaf", text: "Try this", url: link }))).toEqual({
+      add: link,
+      title: "A loaf",
+      note: "Try this",
+    });
+    expect(given(await send({ title: "", text: link, url: link }))).toEqual({ add: link });
+  });
+
+  it("takes a link that arrives as text, as most phone apps send it", async () => {
+    expect(given(await send({ title: "", text: "Look https://a.example/x" }))).toEqual({
+      add: "Look https://a.example/x",
+    });
+    expect(given(await send({ title: "Only a title" }))).toEqual({});
+  });
+
+  it("still opens Bookmarks when what was sent can't be read", async () => {
+    const request = new Request(`${origin}/bookmarks`, { method: "POST", body: "not a form" });
+    Object.defineProperty(request, "mode", { value: "navigate" });
+    const context = scope();
+    installServiceWorker(context.sw as unknown as WorkerScope, "v2", SHELL_ROUTES);
+    expect(given(await context.dispatch("fetch", { request }))).toEqual({});
+  });
+
+  it("leaves every other post alone", async () => {
+    expect(await send({ url: "https://a.example/" }, "/notes")).toBeUndefined();
+    expect(
+      await send({ url: "https://a.example/" }, "/bookmarks", "https://pod.example"),
+    ).toBeUndefined();
   });
 });

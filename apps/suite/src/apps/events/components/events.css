@@ -22,6 +22,9 @@
   min-height: var(--control-h);
   margin-bottom: var(--space-4);
 }
+.ev-place:not(:last-child)::after {
+  content: ", ";
+}
 .ev-title:focus-visible {
   outline: none;
 }
@@ -45,6 +48,13 @@
   border-radius: var(--radius-md);
   background: var(--surface-2);
   font-size: var(--text-sm);
+}
+.ev-kept {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
 }
 .ev-error {
   color: var(--destructive);
@@ -184,20 +194,78 @@
   color: var(--foreground);
 }
 
+.ev-card-picture {
+  flex: none;
+  align-self: flex-start;
+  width: 5rem;
+  aspect-ratio: 1;
+  border-radius: var(--radius-md);
+  object-fit: cover;
+}
+.ev-news {
+  color: var(--primary);
+  font-weight: 500;
+}
+
 .ev-back {
   margin: 0 0 var(--space-2) calc(-1 * var(--space-3));
 }
 .ev-head {
   display: grid;
+  gap: var(--space-3) var(--space-8);
+  margin-bottom: var(--space-6);
+}
+.ev-head-text {
+  display: grid;
+  align-content: start;
   justify-items: start;
   gap: var(--space-3);
-  margin-bottom: var(--space-6);
+  min-width: 0;
 }
 .ev-cover-image {
   width: 100%;
-  max-height: 18rem;
+  max-height: 16rem;
   object-fit: cover;
   border-radius: var(--radius-lg);
+}
+/* Beside what, when and where it is: seen nearly whole, and it pushes nothing down. */
+@media (min-width: 768px) {
+  .ev-head:has(> .ev-cover-image) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 24rem);
+  }
+  .ev-head > .ev-cover-image {
+    grid-area: 1 / 2;
+    max-height: 20rem;
+  }
+}
+.ev-picture {
+  display: grid;
+  gap: var(--space-2);
+}
+.ev-picture .ev-cover-image {
+  max-height: 11rem;
+}
+.ev-picture-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.ev-camera {
+  display: none;
+}
+@media (pointer: coarse) {
+  .ev-camera {
+    display: inline-flex;
+  }
+}
+.ev-tell {
+  /* Clear of the messages and the tabs along the bottom of the window. */
+  scroll-margin-block: var(--space-4) 10.5rem;
+  margin-bottom: var(--space-5);
+  border-color: var(--primary);
+}
+.ev-fold {
+  justify-self: start;
 }
 .ev-facts {
   display: grid;
@@ -362,6 +430,25 @@
   font-size: var(--text-sm);
 }
 
+/* What others will see of an answer: read before it is sent. */
+.ev-seen {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+.ev-changed {
+  display: grid;
+  gap: 2px;
+}
+.ev-list-switch {
+  display: grid;
+  gap: var(--space-1);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+}
+
 .ev-rsvp form,
 .ev-form {
   display: grid;
@@ -388,6 +475,7 @@
   width: 100%;
 }
 .ev-dialog {
+  --ev-dialog-pad: 1.5rem;
   max-height: calc(100dvh - var(--space-8));
   overflow-y: auto;
 }
@@ -399,36 +487,55 @@
 .ev-form[hidden] {
   display: none;
 }
-.ev-form-grid {
+/* What a field is for, beside it. */
+.ev-row {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-4);
-  align-items: start;
-}
-.ev-when {
-  display: grid;
-  grid-template-columns: 4.25rem minmax(0, 1fr) minmax(7.375rem, 0.7fr);
+  grid-template-columns: 4.25rem minmax(0, 1fr);
   align-items: center;
   gap: var(--space-2);
 }
+.ev-form .ev-row > label {
+  margin: 0;
+  font-weight: 400;
+}
+.ev-when {
+  grid-template-columns: 4.25rem minmax(0, 1fr) minmax(7.375rem, 0.7fr);
+}
+.ev-when > .ev-error {
+  grid-column: 2 / -1;
+}
+.ev-add {
+  justify-self: start;
+  margin-inline-start: 4.25rem;
+}
 .ev-section {
   display: grid;
-  gap: var(--space-4);
+  gap: var(--space-2);
   min-width: 0;
   margin: 0;
   padding: var(--space-4) 0 0;
   border: 0;
   border-top: 1px solid var(--border);
 }
-.ev-section > legend {
+.ev-section > legend:not(.sr-only) {
   float: left;
   width: 100%;
   padding: 0;
   font-weight: 600;
 }
+/* A long guest list scrolls by itself, so that what follows it stays in reach. */
+.ev-dialog [aria-label="Selected people"] {
+  max-height: 19rem;
+  overflow-y: auto;
+}
 .ev-choices {
   display: grid;
   gap: var(--space-2);
+}
+@media (min-width: 640px) {
+  .ev-choices {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 .ev-form .ev-choice {
   display: flex;
@@ -465,6 +572,16 @@
   font-weight: 400;
   line-height: 1.4;
 }
+.ev-check:has(small) {
+  align-items: start;
+}
+.ev-check > span {
+  display: grid;
+}
+.ev-check small {
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+}
 .ev-choice input,
 .ev-check input {
   flex: none;
@@ -481,7 +598,19 @@
 }
 .ev-form-buttons {
   justify-content: end;
-  padding-top: var(--space-2);
+}
+/* In reach however far the form is scrolled. */
+.ev-form-foot {
+  position: sticky;
+  bottom: calc(-1 * var(--ev-dialog-pad));
+  z-index: 1;
+  display: grid;
+  gap: var(--space-2);
+  margin: 0 calc(-1 * var(--ev-dialog-pad)) calc(-1 * var(--ev-dialog-pad));
+  padding: var(--space-3) var(--ev-dialog-pad);
+  padding-bottom: max(var(--space-3), env(safe-area-inset-bottom));
+  border-top: 1px solid var(--border);
+  background: var(--surface);
 }
 
 .ev-public {
@@ -504,10 +633,7 @@
     font-size: var(--text-lg);
     line-height: var(--lh-lg);
   }
-  /* The floating + makes a new event here, and the last row scrolls clear of it. */
-  .ev-list-heading .ev-new {
-    display: none;
-  }
+  /* The last row scrolls clear of the floating +. */
   .ev-list {
     padding-bottom: 5.5rem;
   }
@@ -544,12 +670,8 @@
     align-content: start;
     border: 0;
     border-radius: 0;
+    --ev-dialog-pad: var(--space-4);
     padding: var(--space-4);
-  }
-}
-@media (max-width: 480px) {
-  .ev-form-grid {
-    grid-template-columns: minmax(0, 1fr);
   }
 }
 @media (min-width: 768px) {

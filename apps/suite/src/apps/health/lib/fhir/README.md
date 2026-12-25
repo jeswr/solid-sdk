@@ -1,5 +1,6 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6 -->
+<!-- AUTHORED-BY Claude Opus 5.6 -->
 
 # Health FHIR R4 export (HLT-L6)
 
@@ -12,7 +13,7 @@ optionally `patientReference` (an absolute HTTP(S) REST Patient URL).
 An empty Bundle omits `entry`, following R4's rule to omit empty arrays in
 [FHIR JSON](https://hl7.org/fhir/R4/json.html).
 
-Observations have `{id, metric, value, unit, effective, source}`. Only these exact
+Observations have `{id, metric, value, unit, effective, source, detail?}`. Only these exact
 metric/unit combinations are accepted:
 
 | Metric | LOINC | UCUM | Category |
@@ -21,6 +22,9 @@ metric/unit combinations are accepted:
 | height | 8302-2 | cm | vital-signs |
 | heartRate | 8867-4 | /min | vital-signs |
 | steps | 55423-8 | {steps} | activity |
+| sleepDuration | 93832-4 | h | activity |
+| exerciseDuration | 55411-3 | min | activity |
+| bloodGlucose | 15074-8 | mmol/L | laboratory |
 | bodyTemperature | 8310-5 | Cel | vital-signs |
 | oxygenSaturation | 59408-5 | % | vital-signs |
 | bloodPressure | 85354-9 | mm[Hg] | vital-signs |
@@ -30,7 +34,21 @@ components 8480-6 then 8462-4, with no panel-level value. Other values are finit
 numbers within JavaScript's safe magnitude. Values are never clinically
 interpreted, rounded, converted, or paired across records. Status is `final`.
 Source is preserved in `note: [{text: "Source: <source>"}]`, without inventing a
-device or clinical actor.
+device or clinical actor. `detail`, when given, follows it on a new line.
+
+Sleep and workout codes were checked against HL7's own published pages on 24 Dec 2026:
+
+- 93832-4 "Sleep duration" in hours is what the
+  [Personal Health Records guide's sleep example](https://hl7.org/fhir/uv/phr/2025May/Observation-PCDSleepObservation-duration-example.json.html)
+  uses. R4's [category code system](https://hl7.org/fhir/R4/codesystem-observation-category.html)
+  names sleep data among its examples of `activity`.
+- 55411-3 "Exercise duration" in minutes, category `activity`, is what the
+  [Physical Activity guide's example](https://hl7.org/fhir/us/physical-activity/Observation-ExampleActivityDuration.html)
+  uses. That guide has no code for distance, and its activity type (73985-4) needs coded answers
+  Health doesn't keep, so a workout's kind and distance go in the note, as text.
+
+The app gives sleep the time it was saved with, and says in the note whether that is when the
+sleep began or when it was noted. These are plain Observations; no guide's profile is claimed.
 
 Medications have `{id, name, dosageText, start, end?}`; names map to
 `medicationCodeableConcept.text`, dosage to `dosage[0].text`, dates to
@@ -42,6 +60,11 @@ The optional `administrations` list has `{id, name, effective, taken}`: one logg
 A taken dose is a `MedicationAdministration` with status `completed` at the time it was taken; a
 skipped one is `not-done` at the time it was due.
 
+The optional `immunizations` list has `{id, name, occurrence}`. Each is an
+[Immunization](https://hl7.org/fhir/R4/immunization.html) with its four required elements: status
+`completed`, the name in `vaccineCode.text`, `patient`, and `occurrenceDateTime`. No vaccine code
+is guessed from a name.
+
 An explicit `patientReference`, e.g. `https://example.org/fhir/Patient/person-1`,
 is preserved as `subject.reference` on every resource. It must be a canonical
 HTTP(S) URL ending in `/Patient/<FHIR logical ID>`, without credentials, query
@@ -49,21 +72,21 @@ or fragment. This replaces the former `patientId` option: bare IDs and relative
 references cannot resolve against UUID entry URLs under
 [R4's bundle reference rules](https://hl7.org/fhir/R4/bundle.html#references)
 and are rejected. Without a reference, Observation omits subject; MedicationStatement,
-MedicationAdministration and Condition retain their required subject using the display-only Reference
+MedicationAdministration, Condition and Immunization (as `patient`) retain their required subject using the display-only Reference
 `{display: "Patient not supplied"}`. No Patient resource is generated.
 
 IDs use FHIR's 1–64 ASCII letter/digit/hyphen/dot syntax and must be unique
 within a resource kind; the same ID across kinds is valid. Full URLs use unique
 UUIDs from the injected generator (hex case canonicalized to lowercase).
-Resources sort by lexical FHIR kind (Condition, MedicationAdministration, MedicationStatement,
+Resources sort by lexical FHIR kind (Condition, Immunization, MedicationAdministration, MedicationStatement,
 Observation), chronological onset/start/effective instant, then code-unit ID.
 Callbacks run only after all input records validate, and UUID assignment follows
 sorted order. Deterministic callbacks therefore give identical JSON for any
 input permutation. Clock runs once, even for an empty bundle.
 
-Dates use strict Gregorian years 0001–9999. Observation effective time requires
-`YYYY-MM-DDTHH:mm:ss[.SSS]Z` or an explicit offset up to ±14:00. Medication and
-condition dates also accept `YYYY-MM-DD`, sorted at midnight UTC. Original date
+Dates use strict Gregorian years 0001–9999, as `YYYY-MM-DDTHH:mm:ss[.SSS]Z` or with an
+explicit offset up to ±14:00. `YYYY-MM-DD` is accepted everywhere but for a dose, sorted at
+midnight UTC: an observation has it when nobody recorded a time. Original date
 strings are preserved. Invalid dates, unzoned times, rollover dates, excess
 precision and reversed medication periods fail. A period's endpoints may match.
 Period comparisons use calendar days when either endpoint is date-only; an end

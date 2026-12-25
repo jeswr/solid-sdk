@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { type Invitation, type InviteeData, PublicationError } from "@jeswr/solid-events";
+import { type Invitation, PublicationError } from "@jeswr/solid-events";
 import { Button, EmptyState, ErrorState, LoadingSkeleton, Toaster, toast } from "@jeswr/suite-ui";
 import {
   ArrowLeft,
@@ -21,7 +21,15 @@ import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
 import { count } from "../lib/format";
 import { duplicateOf, filterInvitations, filterOf } from "../lib/forms";
 import type { InvitedRow } from "../lib/invitations";
-import { type EventsView, eventsHref, type Place, readPlace, VIEWS } from "../lib/links";
+import { type FormGuest, type KeptForm, keepForm, keptForm } from "../lib/kept-form";
+import {
+  type EventsView,
+  eventsHref,
+  type Place,
+  readNewEvent,
+  readPlace,
+  VIEWS,
+} from "../lib/links";
 import { EventsProvider, useEvents } from "../state/events-context";
 import { useInvited } from "../state/invited";
 import { ownEventFetch } from "../state/transport";
@@ -29,6 +37,7 @@ import { EventCard, InvitedCard } from "./event-cards";
 import { OrganiserDetail } from "./event-detail";
 import { EventForm } from "./event-form";
 import { GuestInvitation } from "./guest-invitation";
+import { Opening } from "./opening";
 import { sendInvitations } from "./send-invitations";
 import "./events.css";
 
@@ -90,11 +99,53 @@ function EventsWorkspace() {
     /** The new event's own for as long as its form is open, so that saving it again after a lost
      * answer never makes a second one. */
     id: string;
-    template?: Partial<Invitation>;
-    invitees?: readonly InviteeData[];
+    template?: KeptForm["template"];
+    invitees?: readonly FormGuest[];
+    /** Whether it is one that was being written before the page was loaded again. */
+    kept?: boolean;
+    send?: boolean;
+    toEmail?: KeptForm["toEmail"];
+    /** Whether it copies another event, which can be done again after a reload. */
+    copy?: boolean;
   }>();
   const create = (from: Omit<NonNullable<typeof creating>, "id"> = {}) =>
     setCreating({ ...from, id: crypto.randomUUID() });
+  /** What was being written, unless that is done: the page can be loaded again while it is being
+   * published. */
+  const unfinished = () => {
+    const kept = keptForm(session.webId);
+    const made = kept && controller.addressOf(kept.id);
+    return events.some(({ url }) => url === made) ? undefined : kept;
+  };
+  const createNew = () => {
+    const kept = unfinished();
+    if (kept) setCreating({ ...kept, kept: !kept.untouched });
+    else create();
+  };
+  // A link can ask for a new event with its details, as Calendar does to invite people. The address
+  // loses them once they are in the form, so that a reload or Back doesn't start another.
+  const wanted = useRef(readNewEvent(query));
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, when the events are known
+  useEffect(() => {
+    const template = wanted.current;
+    if (!template || loading) return;
+    wanted.current = undefined;
+    router.replace(eventsHref({ view: "upcoming" }));
+    const kept = unfinished();
+    // One that another link filled in, and nobody wrote in, can be had again from that link.
+    if (kept && !kept.untouched) {
+      setCreating({ ...kept, kept: true });
+      toast("You were still writing this event. Save or discard it, then start the new one again.");
+    } else {
+      const id = crypto.randomUUID();
+      keepForm(session.webId, { id, template, invitees: [], untouched: true });
+      setCreating({ template, id });
+    }
+  }, [loading, router, session]);
+  /** The form that is open now is done with. Another may have been started since. */
+  const forget = () => {
+    if (creating && keptForm(session.webId)?.id === creating.id) keepForm(session.webId, undefined);
+  };
   const [offline, setOffline] = useState(false);
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
@@ -134,6 +185,7 @@ function EventsWorkspace() {
         cancelled: lists.cancelled.length,
       };
   const waiting = invited.rows.filter((row) => !row.response && !row.over).length;
+  const changed = invited.rows.filter((row) => row.response && row.news && !row.over).length;
   const open = place.invitation ?? place.event;
   // Opening moves focus to the event's title, and Back returns it to the card it came from.
   const last = useRef(open);
@@ -165,7 +217,7 @@ function EventsWorkspace() {
       app="events"
       sidebar={
         <div className="ev-sidebar">
-          <CreateButton label="New event" place="sidebar" onClick={() => create()} />
+          <CreateButton label="New event" place="sidebar" onClick={createNew} />
           <Views place={place.view} counts={counts} className="ev-links" />
         </div>
       }
@@ -198,7 +250,7 @@ function EventsWorkspace() {
             back={back(filterOf(event, now), labelOf(filterOf(event, now)))}
             focus={arrived.current}
             onDuplicate={(source, invitees) =>
-              create({ template: duplicateOf(source, now), invitees })
+              create({ template: duplicateOf(source, now), invitees, copy: true })
             }
             onEditing={setEditing}
             onDeleted={() => router.replace(eventsHref({ view: place.view }))}
@@ -225,7 +277,7 @@ function EventsWorkspace() {
             <div className="ev-list-heading">
               <AppHeading>{VIEWS.find(({ view }) => view === place.view)?.heading}</AppHeading>
               {/* For a window too narrow for the sidebar, or with it closed. */}
-              <Button className="ev-new suite-in-sidebar" onClick={() => create()}>
+              <Button className="ev-new suite-in-sidebar" onClick={createNew}>
                 <Plus size={16} aria-hidden="true" />
                 New event
               </Button>
@@ -234,6 +286,13 @@ function EventsWorkspace() {
               <p className="ev-notice">
                 <Link href={eventsHref({ view: "invited" })}>
                   {count(waiting, "invitation is", "invitations are")} waiting for your reply
+                </Link>
+              </p>
+            )}
+            {place.view === "upcoming" && changed > 0 && (
+              <p className="ev-notice">
+                <Link href={eventsHref({ view: "invited" })}>
+                  {count(changed, "event", "events")} you replied to may have changed
                 </Link>
               </p>
             )}
@@ -258,6 +317,7 @@ function EventsWorkspace() {
                         key={row.url}
                         event={row}
                         fetch={fetch}
+                        controller={controller}
                         now={now}
                         href={eventsHref({ view: place.view, event: row.url })}
                       />
@@ -271,7 +331,7 @@ function EventsWorkspace() {
                       icon={<CalendarDays aria-hidden="true" />}
                       primaryAction={
                         place.view === "upcoming" || place.view === "drafts" ? (
-                          <Button onClick={() => create()}>New event</Button>
+                          <Button onClick={createNew}>New event</Button>
                         ) : undefined
                       }
                     />
@@ -282,15 +342,33 @@ function EventsWorkspace() {
           </>
         )}
       </div>
-      {!open && !creating && (
-        <CreateButton label="New event" place="phone" onClick={() => create()} />
-      )}
+      {!open && !creating && <CreateButton label="New event" place="phone" onClick={createNew} />}
       {creating && (
         <EventForm
           session={session}
-          onClose={() => setCreating(undefined)}
+          key={creating.id}
+          onClose={() => {
+            forget();
+            setCreating(undefined);
+          }}
           template={creating.template}
+          copy={creating.copy}
           invitees={creating.invitees}
+          kept={
+            creating.kept
+              ? {
+                  send: creating.send,
+                  toEmail: creating.toEmail,
+                  onRestart: () => {
+                    forget();
+                    create();
+                  },
+                }
+              : undefined
+          }
+          onEdit={(form) => {
+            if (!creating.copy) keepForm(session.webId, { ...form, id: creating.id });
+          }}
           onSave={async (data, { added, send }, isOpen) => {
             const { id } = creating;
             let saved: Invitation;
@@ -298,6 +376,7 @@ function EventsWorkspace() {
               saved = await controller.submit(data, { added, removed: [] }, undefined, id);
             } catch (error) {
               if (!(error instanceof PublicationError)) throw error;
+              forget();
               // The event is in the pod: only sharing it failed, which its own page can repeat.
               toast.error(error.message);
               await controller.refresh();
@@ -308,6 +387,7 @@ function EventsWorkspace() {
                 });
               return undefined;
             }
+            forget();
             const draft = saved.publication === "draft";
             if (isOpen()) go({ view: draft ? "drafts" : "upcoming", event: saved.url });
             if (send && !draft) void sendInvitations(controller, saved, added);
@@ -367,14 +447,20 @@ function InvitedList({
 
 function SessionGate() {
   const state = usePodSessionState();
-  if (state.status === "loading") return <LoadingSkeleton preset="list" />;
-  if (state.status === "error") return <ErrorState error="unreachable" />;
-  if (state.status === "signed-out")
+  if (state.status !== "ready")
     return (
-      <EmptyState
-        title="Sign in to see your events"
-        body="You can still open an invitation link and reply as a guest."
-      />
+      <Opening>
+        {state.status === "loading" ? (
+          <LoadingSkeleton preset="list" />
+        ) : state.status === "error" ? (
+          <ErrorState error="unreachable" />
+        ) : (
+          <EmptyState
+            title="Sign in to see your events"
+            body="You can still open an invitation link and reply as a guest."
+          />
+        )}
+      </Opening>
     );
   return (
     <EventsProvider
@@ -392,7 +478,7 @@ export function EventsApp() {
         <Suspense fallback={<LoadingSkeleton preset="list" />}>
           <SessionGate />
         </Suspense>
-        <Toaster position="bottom-center" />
+        <Toaster />
       </PodSessionProvider>
     </AppSessionGuard>
   );

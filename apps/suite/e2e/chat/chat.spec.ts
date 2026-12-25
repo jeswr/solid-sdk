@@ -11,7 +11,7 @@ import { expect, type Page, type TestInfo, test } from "@playwright/test";
 // solid-agent-notify is pod-access's transport (a declared dev dependency, so Turbo reruns
 // this suite when it changes).
 import { buildActivity, serializeTurtle } from "solid-agent-notify";
-import { createRoom, resetChatDemo, send } from "./helpers";
+import { backToList, createRoom, detailsToggle, onPhone, resetChatDemo, send } from "./helpers";
 
 const BOB = "https://bob.example.org/profile/card#me";
 test.use({ locale: "en" });
@@ -19,7 +19,8 @@ test.beforeEach(async ({ page }) => {
   await resetChatDemo(page);
 });
 async function accessible(page: Page) {
-  await expect(page).toHaveTitle("Chat · Solid Suite");
+  // "Book club · Chat · Solid Suite" with a conversation open, "Chat · Solid Suite" without.
+  await expect(page).toHaveTitle(/^(.+ · )?Chat · Solid Suite$/);
   // Radix animates the closing portal; wait for its content to leave the DOM
   // before scanning the full page (keep every axe rule enabled).
   await expect(page.locator("[data-radix-popper-content-wrapper]")).toHaveCount(0);
@@ -35,6 +36,12 @@ async function capture(page: Page, info: TestInfo, view: string) {
   await page.screenshot({ path: `${directory}/${info.project.name}-${view}.png`, fullPage: true });
 }
 async function newConversation(page: Page) {
+  if (onPhone(page)) {
+    await backToList(page);
+    await page.getByRole("link", { name: "New conversation", exact: true }).click();
+    await expect(page.getByRole("dialog", { name: "New conversation", exact: true })).toBeVisible();
+    return;
+  }
   if ((page.viewportSize()?.width ?? 1280) < 1024)
     await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
   const navigation =
@@ -74,9 +81,10 @@ test("searches messages and follows a highlighted result to the focused room mes
   await send(page, "Garden plans for Saturday");
   await send(page, "Bring a picnic blanket");
   // On phones the header has a button that opens the box.
-  if ((page.viewportSize()?.width ?? 1280) < 768)
+  if (onPhone(page)) await backToList(page);
+  if (onPhone(page))
     await page.getByRole("button", { name: "Search messages", exact: true }).click();
-  const search = page.getByRole("searchbox", { name: "Search messages", exact: true });
+  const search = page.getByRole("combobox", { name: "Search messages", exact: true });
   await search.fill("garden");
   await search.press("Enter");
   await expect(page).toHaveURL(/\/chat\/search\?q=garden$/);
@@ -317,7 +325,16 @@ test("demo inbox offers open, join and disappear after leaving through the UI", 
   await invitations.getByRole("link").click();
   await page.getByRole("button", { name: "Join room", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "Message", exact: true })).toBeEnabled();
-  // On a phone the region lives in the drawer: see the drawer open before reading its absence.
+  if (onPhone(page)) {
+    // The list is a page of its own there, with the invitations above it.
+    await backToList(page);
+    await expect(invitations).toBeHidden();
+    await page.reload();
+    await expect(page.getByRole("link", { name: /^Invited book club/ })).toBeVisible();
+    await expect(invitations).toBeHidden();
+    return;
+  }
+  // On a tablet the region lives in the drawer: see the drawer open before reading its absence.
   const drawer = page.getByRole("dialog", { name: "Chat navigation", exact: true });
   if ((page.viewportSize()?.width ?? 1280) < 1024) {
     await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
@@ -336,7 +353,7 @@ test("slash reaches the header's search", async ({ page }) => {
   await page.getByRole("main").focus();
   await page.keyboard.press("/");
   // On phones it opens the box first.
-  await expect(page.getByRole("searchbox", { name: "Search messages", exact: true })).toBeFocused();
+  await expect(page.getByRole("combobox", { name: "Search messages", exact: true })).toBeFocused();
 });
 
 test("closes the narrow drawer after selecting a room and returns details focus to its only toggle", async ({
@@ -353,7 +370,7 @@ test("closes the narrow drawer after selecting a room and returns details focus 
     await expect(page.locator(".chat-room-heading")).toContainText("Drawer room");
   }
   await expect(page.getByRole("button", { name: "Show details", exact: true })).toHaveCount(0);
-  const toggle = page.getByRole("button", { name: "Toggle details pane", exact: true });
+  const toggle = detailsToggle(page);
   await expect(toggle).toHaveCount(1);
   await toggle.click();
   await expect(

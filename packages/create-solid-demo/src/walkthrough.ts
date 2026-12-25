@@ -204,8 +204,8 @@ export interface EnvMatrixRow {
  * The initial env matrix for docs/deploy.md. Regenerate later from the document via
  * `envMatrix(doc)` in `@jeswr/solid-showcase/next` — the rules are the same: zone-URL
  * vars are read at BUILD time by the shell's rewrites; every app with an authenticated
- * pod route needs the forwarded-headers trust var behind a TLS-terminating proxy, plus
- * the pod-guard issuer/origin allowlists (which fail closed while unset).
+ * pod route needs the public origin its callers use, plus the pod-guard issuer/origin
+ * allowlists (which fail closed while unset).
  */
 export function envMatrixRows(spec: DemoSpec): EnvMatrixRow[] {
   const prefix = envPrefixFor(spec);
@@ -215,31 +215,31 @@ export function envMatrixRows(spec: DemoSpec): EnvMatrixRow[] {
       name: zoneEnvFor(spec, app),
       project: "tour (shell)",
       purpose: `Production URL of ${app.name}, no trailing slash — read at BUILD time by the shell's zone rewrites.`,
-      value: "https://…",
+      value: "https://<deployment>",
     });
   }
   const appProjects = spec.apps.map((app) => app.slug).join(", ");
   rows.push(
     {
-      name: `${prefix}_TRUST_FORWARDED_HEADERS`,
+      name: `${prefix}_PUBLIC_ORIGIN`,
       project: appProjects,
       purpose:
-        "Trust proxy-forwarded host headers on authenticated pod routes; without it the proof-bound request URL is computed from the internal host and every authenticated call is rejected.",
-      value: "1",
+        "The walkthrough's public address (the shell's domain, no path), which callers' sign-in proofs must be made for. Required outside Vercel: while unset there, every authenticated call is rejected. On Vercel preview deployments leave it unset.",
+      value: "https://…",
     },
     {
       name: `${prefix}_TRUSTED_OIDC_ISSUERS`,
       project: appProjects,
       purpose:
         "Comma-separated Solid-OIDC issuers trusted to mint caller tokens. The pod-guard rail fails closed (503) while unset.",
-      value: "https://…",
+      value: "https://<issuer>",
     },
     {
       name: `${prefix}_POD_ALLOWED_ORIGINS`,
       project: appProjects,
       purpose:
         "Comma-separated pod ORIGINS server-side pod IO may touch (SSRF allowlist). Fails closed while unset.",
-      value: "https://…",
+      value: "https://<pod-host>",
     },
   );
   return rows;

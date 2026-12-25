@@ -10,7 +10,7 @@ import { COMMENT_FILTERS, type CommentFilter } from "../lib/editor/comment-navig
 import type { CommentAnchor, CommentThread, DocumentComment } from "../lib/model/comments";
 import { ActionsMenu } from "./actions-menu";
 import { ModifiedTime } from "./modified-time";
-import { VersionAction } from "./version-history";
+import { VersionAction } from "./version-action";
 
 export type MentionSearch = (query: string, signal: AbortSignal) => Promise<SharingPerson[]>;
 function useMentionProfile() {
@@ -177,6 +177,8 @@ export function CommentComposer({
 }
 export interface CommentActions {
   owner?: boolean;
+  /** False for someone who may add comments but not change what is there. */
+  change?: boolean;
   reply: (root: DocumentComment, text: string, mentions?: string[]) => Promise<boolean>;
   edit: (comment: DocumentComment, text: string) => Promise<boolean>;
   delete: (comment: DocumentComment) => Promise<boolean>;
@@ -199,6 +201,7 @@ function CommentMessage({
   reason: string | undefined;
   actions: CommentActions;
 }) {
+  const changes = (own || actions.owner) && actions.change !== false;
   const [editing, setEditing] = useState(false);
   const message = useRef<HTMLDivElement>(null);
   const reasonId = useId();
@@ -223,7 +226,7 @@ function CommentMessage({
           {authorName(comment.creator)}
         </span>
         <ModifiedTime value={comment.created} />
-        {(own || actions.owner || root) && (
+        {(changes || root) && (
           <ActionsMenu label="Comment options">
             {(choose) => (
               <>
@@ -232,18 +235,19 @@ function CommentMessage({
                     Copy link
                   </DropdownMenuItem>
                 )}
-                {own && (
+                {changes && own && (
                   <DropdownMenuItem onSelect={choose(() => setEditing(true))}>
                     Edit
                   </DropdownMenuItem>
                 )}
-                {(own || actions.owner) &&
+                {changes &&
                   item(
                     "Delete",
                     choose(() => void actions.delete(comment)),
                   )}
                 {root &&
                   comment.resolved &&
+                  actions.change !== false &&
                   item(
                     "Reopen",
                     choose(() => void actions.resolve(comment, false)),
@@ -295,6 +299,8 @@ export function CommentsSidebar({
   search,
   actions,
   orphan,
+  onReplying,
+  orphanNote = "The text these comments were about has changed or been removed.",
 }: {
   threads: CommentThread[];
   authorName: (webId: string) => string;
@@ -314,10 +320,14 @@ export function CommentsSidebar({
   create: (text: string, mentions?: string[]) => Promise<boolean>;
   actions: CommentActions;
   orphan: (comment: DocumentComment) => boolean;
+  /** Told which conversation a reply is being written in. */
+  onReplying?: ((root: string | undefined) => void) | undefined;
+  orphanNote?: string;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
   const panel = useRef<HTMLElement>(null);
   const [replying, setReplying] = useState<string>();
+  useEffect(() => onReplying?.(replying), [onReplying, replying]);
   useEffect(() => {
     if (!panel.current?.querySelector("textarea")) heading.current?.focus();
   }, []);
@@ -399,13 +409,15 @@ export function CommentsSidebar({
         ))}
         {!root.resolved && (
           <div className="docs-comment-actions">
-            <VersionAction
-              variant="outline"
-              reason={reason}
-              run={() => void threadActions.resolve(root, true)}
-            >
-              <Check aria-hidden="true" size={16} /> Resolve
-            </VersionAction>
+            {actions.change !== false && (
+              <VersionAction
+                variant="outline"
+                reason={reason}
+                run={() => void threadActions.resolve(root, true)}
+              >
+                <Check aria-hidden="true" size={16} /> Resolve
+              </VersionAction>
+            )}
             <VersionAction variant="ghost" reason={reason} run={() => setReplying(root.url)}>
               Reply to thread
             </VersionAction>
@@ -484,7 +496,7 @@ export function CommentsSidebar({
       {unanchored.length > 0 && (
         <section className="docs-comment-unanchored" aria-labelledby={unanchoredId}>
           <h3 id={unanchoredId}>Unanchored</h3>
-          <p>The text these comments were about has changed or been removed.</p>
+          <p>{orphanNote}</p>
           {unanchored.map(renderThread)}
         </section>
       )}

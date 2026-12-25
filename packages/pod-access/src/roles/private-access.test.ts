@@ -285,7 +285,7 @@ describe("ensurePrivateContainerAccess", () => {
   it("passes a trusted ESS dialect to both the writer and the verifier", async () => {
     const ess = (target: string) => `<> a acp:AccessControlResource; acp:resource <${target}>;
         acp:accessControl <#c>; acp:memberAccessControl <#c>.
-      <#c> acp:apply <#p>. <#p> acp:allow acp:Read, acp:Write; acp:allOf <#m>.
+      <#c> acp:apply <#p>. <#p> acp:allow acl:Read, acl:Write; acp:allOf <#m>.
       <#m> acp:agent <${owner}>.`;
     const { session, storage, writes } = pod("acp", { [`${root}.acr`]: ess(root) });
     const result = await ensurePrivateContainerAccess(session, folder, {

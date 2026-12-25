@@ -70,10 +70,6 @@ export function chartValues(
     throw new Error("Range too large to chart. Select at most 10,000 cells.");
   type Cells = Record<string, Record<string, { v?: unknown; s?: unknown }>> | undefined;
   const cells = sheet.cellData as Cells;
-  // Results that a formula wrote beside its own cell (`SheetEngine.peek`).
-  const beside = (snapshot.spilled as { cells?: Record<string, Cells> } | undefined)?.cells?.[
-    sheetId
-  ];
   const styles = snapshot.styles as Record<string, Style | null> | undefined;
   type Style = { n?: { pattern?: string } | null };
   const pattern = (style: unknown) =>
@@ -81,7 +77,7 @@ export function chartValues(
   return Array.from({ length: range.endRow - range.startRow + 1 }, (_, row) =>
     Array.from({ length: range.endColumn - range.startColumn + 1 }, (_, column) => {
       const cell = cells?.[range.startRow + row]?.[range.startColumn + column];
-      const value = cell?.v ?? beside?.[range.startRow + row]?.[range.startColumn + column]?.v;
+      const value = cell?.v;
       return (dates === "text" && dateText(value, pattern(cell?.s))) || (value ?? null);
     }),
   );

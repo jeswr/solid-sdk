@@ -6,8 +6,10 @@ import {
   calendarCacheKey,
   calendarCacheStorage,
   deviceOffline,
+  sharedCacheKey,
+  unreachable,
 } from "../src/apps/calendar/state/offline-cache";
-import { clearCopiedKeys } from "../src/lib/session/device-storage";
+import { clearCopiedKeys, purgeDeviceKeys } from "../src/lib/session/device-storage";
 
 const ROOT = "https://pod.example/";
 const WEBID = `${ROOT}profile/card#me`;
@@ -96,6 +98,32 @@ it("serves a saved document only for a network failure while the device is offli
   state.down = new Error("session expired");
   await expect(read(EVENT)).rejects.toBe(state.down);
   expect(cache.usedCopy).toBe(false);
+});
+
+it("keeps other people's calendars apart from the person's own, and removes both together", async () => {
+  const storage = new MemoryStorage();
+  const theirs = "https://alice.example/calendar/team.ttl";
+  const { fetch } = pod();
+  const options = { enabled: true, offline: () => false };
+  const account = { webId: WEBID, storageUrl: ROOT, fetch };
+  const shared = new CalendarReadCache(account, storage, options, sharedCacheKey(WEBID, ROOT));
+  await shared.track(async (reading) => (await reading.fetch(theirs)).text());
+  await reader(storage).read(EVENT);
+  expect(storage.items.size).toBe(2);
+  expect(saved(storage)).toEqual([EVENT]);
+  const alice = { id: "a", webId: WEBID, storageUrl: ROOT, kind: "solid" } as const;
+  purgeDeviceKeys(alice, [], [storage]);
+  expect(storage.items.size).toBe(0);
+});
+it("tells an unreachable pod from one that answered", () => {
+  vi.stubGlobal("navigator", { onLine: true });
+  expect(unreachable(new TypeError("Failed to fetch"))).toBe(true);
+  expect(unreachable(new Error("wrapped", { cause: new TypeError("Failed to fetch") }))).toBe(true);
+  expect(unreachable(new DOMException("Too slow", "TimeoutError"))).toBe(true);
+  expect(unreachable(new Error("refused"))).toBe(false);
+  vi.stubGlobal("navigator", { onLine: false });
+  expect(unreachable(new Error("refused"))).toBe(true);
+  vi.unstubAllGlobals();
 });
 
 it("passes refusals through and drops a document that is refused or gone", async () => {
@@ -246,4 +274,28 @@ it("drops the least recently read events over the cap, never the calendar list o
   for (const month of [1, 2, 3, 4, 5])
     await cache.track((account) => account.fetch(event(month)), "window");
   expect(saved(storage)).toEqual([WORK, event(2), event(3), event(4), event(5)]);
+});
+
+it.each([
+  "integrations/google-calendar/calendar/",
+  "events/",
+])("keeps the person's calendars when the documents in %s are larger than the whole copy", async (folder) => {
+  const storage = new MemoryStorage();
+  const large = "x".repeat(160_000);
+  const fetch = vi.fn(
+    async (input: RequestInfo | URL) =>
+      new Response(String(input) === WORK ? `<#it> <#v> "work" .` : `# ${large}`, {
+        headers: { "content-type": "text/turtle", etag: '"1"' },
+      }),
+  );
+  const cache = new CalendarReadCache({ webId: WEBID, storageUrl: ROOT, fetch }, storage, {
+    enabled: true,
+    offline: () => false,
+  });
+  await cache.track(async (account) => (await account.fetch(WORK)).text(), "calendars");
+  await cache.track(async (account) => {
+    for (let index = 0; index < 14; index++)
+      await (await account.fetch(`${ROOT}${folder}${index}.ttl`)).text();
+  }, "hosted");
+  expect(saved(storage)).toContain(WORK);
 });
