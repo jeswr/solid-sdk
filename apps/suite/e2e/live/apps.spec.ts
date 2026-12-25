@@ -164,8 +164,9 @@ test("Notes shows the same pins, colours and order in the person's other browser
   };
   await pin(page, "Radish");
   await paint(page, "Parsnip", "Teal");
-  await card(page, "Leek").locator(".notes-card-body").focus();
-  await page.keyboard.press("Shift+J");
+  // The colours give the keyboard back to their button as they close.
+  await expect(page.getByTitle("Teal", { exact: true })).toHaveCount(0);
+  await card(page, "Leek").locator(".notes-card-body").press("Shift+J");
   await expect(list(page).getByRole("heading")).toHaveText(["Radish", "Parsnip", "Leek"]);
   await settled(page);
 

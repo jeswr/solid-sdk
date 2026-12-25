@@ -44,6 +44,8 @@ const closeDetails = (page: Page) =>
 async function rename(page: Page, from: string, to: string) {
   await task(page, from).click();
   const title = details(page).getByRole("textbox", { name: "Task title", exact: true });
+  // Until then the field is still the one of the task that was open before.
+  await expect(title).toHaveValue(from);
   await title.fill(to);
   await title.press("Enter");
   if (PHONE) await closeDetails(page);
