@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import { Button, EmptyState, LoadingSkeleton, toast } from "@jeswr/suite-ui";
 import { FileCode2, Footprints, LockKeyhole } from "lucide-react";
@@ -8,7 +9,7 @@ import { useRef, useState } from "react";
 import { encodeRef } from "@/lib/refs";
 import { ExportFileError, exportChunks } from "../lib/browser/apple-export";
 import { fingerprint } from "../lib/browser/chunks";
-import { undoAppleWorkouts } from "../lib/data/apple-workouts";
+import { undoAppleWorkouts, type WorkoutFill } from "../lib/data/apple-workouts";
 import {
   type ImportProgress,
   type ImportResult,
@@ -73,24 +74,25 @@ const previewError = (cause: unknown) => {
 const sameFile = (a: File, b: File) =>
   a.name === b.name && a.size === b.size && a.lastModified === b.lastModified;
 /** Both lists by address: a second try can save what the answer to the first was lost for. */
-const together = (before: readonly WorkoutSummary[], more: readonly WorkoutSummary[]) => [
+const together = <T extends { iri: string }>(before: readonly T[], more: readonly T[]) => [
   ...new Map([...before, ...more].map((workout) => [workout.iri, workout])).values(),
 ];
-const cancelledText = ({ samplesWritten, workouts: { written } }: ImportProgress) => {
+const cancelledText = ({ samplesWritten, workouts: { written, updated } }: ImportProgress) => {
   const saved = [
     ...(samplesWritten ? [plural(samplesWritten, "measurement")] : []),
     ...(written ? [plural(written, "workout")] : []),
+    ...(updated ? [plural(updated, "workout update")] : []),
   ].join(" and ");
   if (!saved) return "Import cancelled. Nothing was saved.";
-  const one = samplesWritten + written === 1;
+  const one = samplesWritten + written + updated === 1;
   return `Import cancelled. ${saved} ${one ? "was" : "were"} saved and ${one ? "is" : "are"} kept. You can import the file again to add the rest: nothing is saved twice.`;
 };
 const removedText = (removed: number | undefined) => {
   if (removed === undefined) return "Removed the workouts from this import.";
   return removed ? `Removed ${plural(removed, "workout")}.` : "No workouts removed.";
 };
-const undoneText = ({ removed, kept }: Undone) =>
-  `${removedText(removed)}${
+const undoneText = ({ removed, kept, updates }: Undone) =>
+  `${updates ? "Undid the workout changes from this import." : removedText(removed)}${
     kept
       ? ` ${kept} that you changed or deleted since ${kept === 1 ? "was left as it is" : "were left as they are"}.`
       : ""
@@ -99,6 +101,7 @@ interface Undone {
   /** Undefined when an answer was lost, so that nobody knows how many had been saved. */
   removed: number | undefined;
   kept: number;
+  updates: boolean;
 }
 function AppleImport() {
   const { store, session, mutate } = useHealth();
@@ -117,6 +120,7 @@ function AppleImport() {
   const [withWorkouts, setWithWorkouts] = useState(true);
   // From every try with this file: one that finishes an import that stopped is undone with it.
   const [saved, setSaved] = useState<readonly WorkoutSummary[]>([]);
+  const [filled, setFilled] = useState<readonly WorkoutFill[]>([]);
   // Whether some of them may never have been saved.
   const [unsure, setUnsure] = useState(false);
   const [undo, setUndo] = useState<"no" | "undoing" | "failed" | Undone>("no");
@@ -145,6 +149,7 @@ function AppleImport() {
     setWithWorkouts(true);
     if (!file || !sameFile(next, file)) {
       setSaved([]);
+      setFilled([]);
       setUnsure(false);
     }
     setUndo("no");
@@ -205,6 +210,7 @@ function AppleImport() {
       );
       setProgress(result);
       setSaved((before) => together(before, result.workouts.saved));
+      setFilled((before) => together(before, result.workouts.filled));
       if (result.cancelled) {
         setCancelled(cancelledText(result));
         setPhase("cancelled");
@@ -217,6 +223,7 @@ function AppleImport() {
         const stopped = cause.progress;
         setProgress(stopped);
         setSaved((before) => together(before, stopped.workouts.saved));
+        setFilled((before) => together(before, stopped.workouts.filled));
         if (stopped.workouts.saved.length > stopped.workouts.written) setUnsure(true);
         setError(cause.message);
       } else
@@ -229,9 +236,14 @@ function AppleImport() {
   const undoWorkouts = async () => {
     setUndo("undoing");
     try {
-      const kept = await mutate(() => undoAppleWorkouts(store, saved));
-      setUndo({ removed: unsure ? undefined : saved.length - kept, kept });
+      const kept = await mutate(() => undoAppleWorkouts(store, saved, filled));
+      setUndo({
+        removed: unsure ? undefined : saved.length - kept,
+        kept,
+        updates: filled.length > 0,
+      });
       setSaved([]);
+      setFilled([]);
       setUnsure(false);
       // They say how many workouts were saved, which is no longer so.
       setError("");
@@ -402,7 +414,7 @@ function AppleImport() {
             Retry preview
           </Button>
         )}
-      {saved.length > 0 && ["done", "error", "cancelled"].includes(phase) && (
+      {saved.length + filled.length > 0 && ["done", "error", "cancelled"].includes(phase) && (
         <Button variant="outline" disabled={undo === "undoing"} onClick={() => void undoWorkouts()}>
           {undo === "undoing" ? "Undoing…" : "Undo the workouts"}
         </Button>

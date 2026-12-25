@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // Workouts from an Apple Health export. A phone can have thousands, so a year of them shares one
 // document rather than each having its own, which the list would have to fetch one by one.
 import { DataFactory } from "n3";
@@ -49,15 +50,22 @@ const same = (a: WorkoutSummary, b: WorkoutSummary) =>
 const AT_ONCE = 200;
 /** Health reads a document whole and none over 16 MiB, so a year with more couldn't be opened. */
 export const MOST_IN_A_YEAR = 10_000;
+/** Only the missing fields filled in on an existing workout. */
+export interface WorkoutFill {
+  iri: string;
+  calories: number;
+}
 /** What became of one year's workouts from a file. */
 export interface SavedYear {
   added: WorkoutSummary[];
+  filled: WorkoutFill[];
   /** How many an earlier import had saved. */
   known: number;
   /** How many the person has deleted since. */
   leftOut: number;
   tooMany: number;
 }
+const emptyYear = (): SavedYear => ({ added: [], filled: [], known: 0, leftOut: 0, tooMany: 0 });
 /**
  * Saves workouts, each at the address the file always gives it, so none is saved twice and one
  * that was deleted stays away. `onTry` is told what is about to be saved: when the answer is lost,
@@ -69,7 +77,7 @@ export async function saveAppleWorkouts(
   items: readonly AppleWorkout[],
   fingerprint: (identity: string) => Promise<string>,
   onYear: (saved: SavedYear) => void,
-  onTry: (added: readonly WorkoutSummary[]) => void = () => {},
+  onTry: (saved: SavedYear) => void = () => {},
 ): Promise<void> {
   const years = new Map<string, WorkoutSummary[]>();
   for (const { identity, ...workout } of items) {
@@ -80,12 +88,10 @@ export async function saveAppleWorkouts(
     year.push({ ...workout, iri, gpx: undefined, note: undefined });
   }
   for (const [path, year] of years) {
-    let saved: SavedYear = { added: [], known: 0, leftOut: 0, tooMany: 0 };
-    let completed = false;
+    let saved = emptyYear();
     await changeShard(store, path, async (document) => {
       // Afresh for each attempt: another device may have written the year meanwhile.
-      saved = { added: [], known: 0, leftOut: 0, tooMany: 0 };
-      completed = false;
+      saved = emptyYear();
       const there = byAddress(document);
       for (const [index, workout] of year.entries()) {
         if (index % AT_ONCE === AT_ONCE - 1) await pause();
@@ -93,9 +99,9 @@ export async function saveAppleWorkouts(
         if (known) {
           saved.known++;
           // Health didn't always read them, so a workout saved before that gets them now.
-          if (known.calories === undefined && workout.calories !== undefined) {
+          if (workout.calories !== undefined && !energyOf(document, workout.iri).hasValue) {
             energyOf(document, workout.iri).kilocalories = workout.calories;
-            completed = true;
+            saved.filled.push({ iri: workout.iri, calories: workout.calories });
           }
         }
         // No workout, yet something is said about it: a mark that it was deleted.
@@ -106,8 +112,8 @@ export async function saveAppleWorkouts(
           saved.added.push(workout);
         }
       }
-      onTry(saved.added);
-      return completed || saved.added.length > 0;
+      onTry(saved);
+      return saved.filled.length + saved.added.length > 0;
     });
     onYear(saved);
     await pause();
@@ -135,12 +141,17 @@ function describe(document: HealthDocument, summary: WorkoutSummary, owner: stri
 export async function undoAppleWorkouts(
   store: HealthStore,
   added: readonly WorkoutSummary[],
+  filled: readonly WorkoutFill[] = [],
 ): Promise<number> {
-  const years = new Map<string, WorkoutSummary[]>();
-  for (const workout of added) {
-    const path = pathOf(workout.iri.slice(store.base.length + FOLDER.length));
-    years.set(path, [...(years.get(path) ?? []), workout]);
+  const years = new Map<string, { added: WorkoutSummary[]; filled: WorkoutFill[] }>();
+  function yearOf(iri: string) {
+    const path = pathOf(iri.slice(store.base.length + FOLDER.length));
+    const year = years.get(path) ?? { added: [], filled: [] };
+    years.set(path, year);
+    return year;
   }
+  for (const workout of added) yearOf(workout.iri).added.push(workout);
+  for (const change of filled) yearOf(change.iri).filled.push(change);
   let kept = 0;
   for (const [path, year] of years) {
     let left = 0;
@@ -148,13 +159,24 @@ export async function undoAppleWorkouts(
       const there = byAddress(document);
       const taken: string[] = [];
       left = 0;
-      for (const workout of year) {
+      let changed = false;
+      for (const { iri, calories } of year.filled) {
+        const now = there.get(iri);
+        // A retry may have already removed these calories. Keep later edits to other fields.
+        if (now && now.calories === undefined) continue;
+        if (now?.calories !== calories) left++;
+        else {
+          energyOf(document, iri).kilocalories = undefined;
+          changed = true;
+        }
+      }
+      for (const workout of year.added) {
         const now = there.get(workout.iri);
         if (now && same(now, workout)) taken.push(workout.iri);
         // One that an earlier try took back left nothing.
         else if (now || mentions(document, workout.iri)) left++;
       }
-      return taken.length > 0 && withoutReadings(document, taken);
+      return taken.length ? withoutReadings(document, taken) : changed;
     });
     kept += left;
     await pause();

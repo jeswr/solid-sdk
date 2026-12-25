@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { readFile } from "node:fs/promises";
 import { zipSync } from "fflate";
 import { expect, it, vi } from "vitest";
@@ -101,6 +102,28 @@ it("shows the calories of a workout that came with them, and no gap for one with
   await says(swim.host, "Distance");
   expect(swim.host.textContent).not.toContain("Calories");
   await swim.unmount();
+});
+
+it("offers Undo when the only change was filling in missing calories", async () => {
+  const { store, show } = await healthUi("https://apple-backfill.test/");
+  const { host, unmount } = await show(h(ImportView));
+  await choose(await exported());
+  await ready(BOTH);
+  await click(control(BOTH));
+  await says(host, "3 workouts saved.");
+  const before = await store.loadWorkouts();
+  const burned =
+    '<WorkoutStatistics type="HKQuantityTypeIdentifierActiveEnergyBurned" sum="100" unit="kcal"/>';
+  await choose(await exported((await fixture).replace("<WorkoutRoute", `${burned}<WorkoutRoute`)));
+  await ready(BOTH);
+  await click(control(BOTH));
+  await says(host, "3 workouts were already in Health.");
+  expect(host.textContent).toContain("Updated 1 earlier workout.");
+  expect((await store.loadWorkouts()).some((item) => item.calories === 100)).toBe(true);
+  await press("Undo the workouts");
+  await says(host, "Undid the workout changes from this import.");
+  expect(await store.loadWorkouts()).toEqual(before);
+  await unmount();
 });
 
 it("reads the ZIP, and imports workouts that come without readings", async () => {

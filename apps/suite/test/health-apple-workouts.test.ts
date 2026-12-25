@@ -1,5 +1,9 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { createHash } from "node:crypto";
+import { NS } from "@jeswr/suite-vocab";
+import { LiteralFrom, OptionalAs } from "@rdfjs/wrapper";
+import { DataFactory } from "n3";
 import { describe, expect, it, vi } from "vitest";
 import { healthHref } from "../src/apps/health/lib/address";
 import {
@@ -23,6 +27,7 @@ import {
   type AppleWorkout,
   appleWorkout,
   importAppleHealth,
+  WorkoutEnergy,
   type WorkoutSummary,
 } from "../src/apps/health/lib/model";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
@@ -365,6 +370,69 @@ it("gives workouts that were saved without calories theirs, and changes nothing 
   expect(await undoAppleWorkouts(store, first.workouts.saved)).toBe(1);
   expect(await all()).toEqual([]);
 });
+it("never replaces another app's energy in an unfamiliar format", async () => {
+  const { run, all, store, puts } = setup();
+  await run();
+  const watch = (await all())[1] as WorkoutSummary;
+  const { document, etag } = await store.read(YEAR);
+  const energy = new WorkoutEnergy(watch.iri, document, DataFactory);
+  OptionalAs.object(energy, `${NS.SCHEMA}calories`, "900 kJ", LiteralFrom.string);
+  await store.write(YEAR, document, { etag: etag as string });
+  puts.length = 0;
+  expect((await run({ xml: WITH_CALORIES })).workouts.filled).toEqual([]);
+  expect(puts).toEqual([]);
+});
+
+it("undoes calories added to an older workout without undoing the owner's later note", async () => {
+  const { run, all, store, puts } = setup();
+  await run();
+  const progress = await run({ xml: WITH_CALORIES });
+  const { workouts } = progress;
+  expect(new PartialImportError(progress, new Error()).message).toContain(
+    "Import stopped. 1 workout update saved.",
+  );
+  const watch = (await all())[1] as WorkoutSummary;
+  expect(workouts.filled).toEqual([{ iri: watch.iri, calories: 312.5 }]);
+  expect((await run({ xml: WITH_CALORIES })).workouts.filled).toEqual([]);
+  await labelImportedWorkout(store, watch, {
+    kind: kindOf(watch).kind,
+    name: "Mine",
+    note: "Windy",
+  });
+  const edited = await all();
+  puts.length = 0;
+  expect(await undoAppleWorkouts(store, workouts.saved, workouts.filled)).toBe(0);
+  expect(await all()).toEqual(edited.map((item) => ({ ...item, calories: undefined })));
+  expect(await undoAppleWorkouts(store, workouts.saved, workouts.filled)).toBe(0);
+  expect(puts).toEqual([YEAR]);
+});
+
+it("keeps a replacement calorie value or a deletion when undoing an interrupted update", async () => {
+  let lost = false;
+  const { run, all, store, fetch } = setup((url, method) =>
+    lost && method === "PUT" && url === YEAR ? "lose" : undefined,
+  );
+  await run();
+  lost = true;
+  const stopped = await run({ xml: WITH_CALORIES }).then(
+    () => expect.fail("The response was lost"),
+    (error: PartialImportError) => error.progress.workouts,
+  );
+  lost = false;
+  const watch = (await all())[1] as WorkoutSummary;
+  expect(stopped.filled).toEqual([{ iri: watch.iri, calories: 312.5 }]);
+  expect(stopped.updated).toBe(0);
+  const { document, etag } = await store.read(YEAR);
+  new WorkoutEnergy(watch.iri, document, DataFactory).kilocalories = 99;
+  await store.write(YEAR, document, { etag: etag as string });
+  const undo = () => undoAppleWorkouts(store, stopped.saved, stopped.filled);
+  expect(await undo()).toBe(1);
+  expect((await all())[1]?.calories).toBe(99);
+  await deleteWorkout(store, watch, fetch);
+  expect(await undo()).toBe(1);
+  expect(await all()).toHaveLength(2);
+});
+
 it("undoes an import, except what was changed or deleted since", async () => {
   const { run, all, store, fetch } = setup();
   const { workouts } = await run();

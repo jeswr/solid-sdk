@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import {
   type AppleWorkout,
   addMeasurement,
@@ -26,7 +27,7 @@ import {
   type Given,
   sameValue,
 } from "./apple-readings";
-import { saveAppleWorkouts } from "./apple-workouts";
+import { type SavedYear, saveAppleWorkouts, type WorkoutFill } from "./apple-workouts";
 import {
   changeShard,
   type HealthStore,
@@ -66,6 +67,9 @@ export interface WorkoutProgress {
   tooMany: number;
   /** Those this import saved, or may have saved when an answer was lost. Undo needs them. */
   saved: readonly WorkoutSummary[];
+  /** Confirmed updates, and fields to undo including any whose reply was lost. */
+  updated: number;
+  filled: readonly WorkoutFill[];
 }
 export interface ImportResult extends ImportProgress {
   /** The workouts in the file. Given back to the import after a preview, they are saved first. */
@@ -81,8 +85,11 @@ export class PartialImportError extends Error {
   ) {
     const { samplesWritten, workouts } = progress;
     const saved = [
-      ...(samplesWritten || !workouts.written ? [some(samplesWritten, "measurement")] : []),
+      ...(samplesWritten || !(workouts.written || workouts.updated)
+        ? [some(samplesWritten, "measurement")]
+        : []),
       ...(workouts.written ? [some(workouts.written, "workout")] : []),
+      ...(workouts.updated ? [some(workouts.updated, "workout update")] : []),
     ].join(" and ");
     super(
       `Import stopped. ${saved} saved. What was saved is kept. You can safely import the whole file again: nothing is saved twice.`,
@@ -429,6 +436,8 @@ export async function importHealth(
       leftOut: 0,
       tooMany: 0,
       saved: [],
+      updated: 0,
+      filled: [],
     },
   };
   // Unlike the readings these are all kept: they are few, and a year is written once.
@@ -459,29 +468,34 @@ export async function importHealth(
   });
   const report = () => options.onProgress?.(current());
   const saveWorkouts = async () => {
-    let trying: readonly WorkoutSummary[] = [];
+    let trying: SavedYear | undefined;
     try {
       await saveAppleWorkouts(
         store,
         owner,
         [...workouts.values()],
         options.fingerprint,
-        ({ added, known, leftOut, tooMany }) => {
+        ({ added, filled, known, leftOut, tooMany }) => {
           count.saved = [...count.saved, ...added];
+          count.filled = [...count.filled, ...filled];
+          count.updated = count.filled.length;
           count.written = count.saved.length;
           count.known += known;
           count.leftOut += leftOut;
           count.tooMany += tooMany;
-          trying = [];
+          trying = undefined;
           report();
           signal?.throwIfAborted();
         },
-        (added) => {
-          trying = added;
+        (year) => {
+          trying = year;
         },
       );
     } catch (error) {
-      count.saved = [...count.saved, ...trying];
+      if (trying) {
+        count.saved = [...count.saved, ...trying.added];
+        count.filled = [...count.filled, ...trying.filled];
+      }
       throw error;
     }
   };

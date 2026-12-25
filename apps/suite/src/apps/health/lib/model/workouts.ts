@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 
 import { NS } from "@jeswr/suite-vocab";
 import type { Term } from "@rdfjs/types";
@@ -11,6 +12,7 @@ import {
   NamedNodeFrom,
   OptionalAs,
   OptionalFrom,
+  TermAs,
 } from "@rdfjs/wrapper";
 import { DataFactory } from "n3";
 import { HealthTerm } from "./canonical-vocab.js";
@@ -52,10 +54,15 @@ export class WorkoutFile extends HealthTerm {
 }
 /** Written as schema.org writes an energy, and as the Garmin and Fitbit imports do: "312.5 kcal". */
 export class WorkoutEnergy extends HealthTerm {
+  /** An unfamiliar unit or spelling still belongs to the person who wrote it. */
+  get hasValue(): boolean {
+    return OptionalFrom.subjectPredicate(this, `${NS.SCHEMA}calories`, TermAs.term) !== undefined;
+  }
   get kilocalories(): number | undefined {
     const text = OptionalFrom.subjectPredicate(this, `${NS.SCHEMA}calories`, LiteralAs.string);
     const amount = /^(\d+(?:\.\d+)?(?:e[+-]?\d+)?) kcal$/.exec(text ?? "")?.[1];
-    return amount === undefined ? undefined : Number(amount);
+    const kcal = Number(amount);
+    return Number.isFinite(kcal) ? kcal : undefined;
   }
   set kilocalories(value: number | undefined) {
     const text = value === undefined ? undefined : `${value} kcal`;
