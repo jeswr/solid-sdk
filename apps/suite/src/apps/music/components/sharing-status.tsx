@@ -4,7 +4,7 @@
 import { Button, IconButton, Progress } from "@jeswr/suite-ui";
 import { Share2, Square } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { PrivateContainerError } from "@/lib/private-container-error";
 import { useRoutePathname } from "@/lib/route-params";
 import { type PodSession, usePodSessionState } from "@/lib/session/pod-session";
@@ -60,6 +60,7 @@ export function SharingStatus({ target }: { target: ShareTarget }) {
   const { snapshot } = useMusic();
   const audience = useAudience(folder);
   const [ending, setEnding] = useState(false);
+  const stop = useRef<HTMLButtonElement>(null);
   const { progress } = job ?? {};
   if (job?.state === "ending" || job?.state === "stuck")
     return (
@@ -137,11 +138,19 @@ export function SharingStatus({ target }: { target: ShareTarget }) {
         <Button variant="ghost" onClick={() => share(target)}>
           Manage access
         </Button>
-        <Button variant="ghost" onClick={() => setEnding(true)}>
+        <Button ref={stop} variant="ghost" onClick={() => setEnding(true)}>
           Stop sharing
         </Button>
       </div>
-      {ending && <EndSharing target={target} open onOpenChange={setEnding} />}
+      {ending && (
+        <EndSharing
+          target={target}
+          open
+          onOpenChange={setEnding}
+          // The button goes with the sharing; the page itself is the place to go on then.
+          returnFocus={() => stop.current ?? document.querySelector<HTMLElement>("h1") ?? undefined}
+        />
+      )}
     </section>
   );
 }

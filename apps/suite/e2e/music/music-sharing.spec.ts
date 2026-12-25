@@ -131,6 +131,7 @@ test("a playlist is shared and closed again with the keyboard alone", async ({ p
     .first();
   await list.press("Enter", { timeout: 30_000 });
   const share = page.getByRole("button", { name: /^Share / });
+  await expect(share).toBeEnabled();
   await share.press("Enter");
   const dialog = page.getByRole("dialog", { name: /^Share/ });
   await tabTo(page, dialog.getByRole("combobox", { name: "Add people", exact: true }));

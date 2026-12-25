@@ -255,6 +255,8 @@ it("shares a playlist: says what is copied, waits for access, copies, follows ed
   await until(() => {
     expect(document.querySelector('section[aria-label="Sharing"]')).toBeNull();
     expect(mocks.toast.success).toHaveBeenCalledWith("“Evening” is no longer shared");
+    // The button that asked for it has gone, and the keyboard goes on from the page's title.
+    expect(document.activeElement?.textContent).toBe("Evening");
   });
   expect(
     (await loadLibrary(pod.http, storage)).models.playlists.map(({ value }) => value),
