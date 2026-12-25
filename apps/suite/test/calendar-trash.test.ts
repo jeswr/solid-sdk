@@ -297,14 +297,19 @@ describe("deleting an event", () => {
     await gone;
     expect(await only()).toMatchObject({ original: url });
   });
-  it("keeps the copy when nobody can tell whether the event went", async () => {
+  it.each([
+    412, 503,
+  ])("keeps the copy when nobody can tell whether the event went (%i)", async (status) => {
     let refused = false;
     on.net.hook = (at, method) => {
       if (at !== url) return undefined;
-      if (method === "DELETE") refused = true;
-      return refused ? new Response(null, { status: 503 }) : undefined;
+      if (method === "DELETE") {
+        refused = true;
+        return new Response(null, { status });
+      }
+      return answer(refused, 503);
     };
-    await expect(on.remove()).rejects.toMatchObject({ status: 503 });
+    await expect(on.remove()).rejects.toMatchObject({ status });
     expect(on.inTrash()).toHaveLength(1);
     expect(await on.text(url)).toBe(BODY);
   });
