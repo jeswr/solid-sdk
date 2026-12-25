@@ -17,12 +17,19 @@ These checks live in the small shell `VerifiedWacSharingAdapter`, also used by S
 
 Images under the owner's `notes/media/` referenced by the note are listed in the
 Share dialog. Saving sharing changes grants read-only access to only those listed
-images; opening the dialog and ordinary note saves never grant collaborator or
-public image access. Images added later need the owner to open Share again and
-save sharing changes or choose Share pictures for the existing audience; the dialog says so,
-and counts the pictures that are shared and the Docs pictures that are not.
+images; opening the dialog never grants anything. An image the owner uploads into a note that is
+already shared is given to the same people, to look at only, once a save of the note contains it
+(`state/share-pictures.ts`, `shareAddedPictures`). An image address that merely stands in the
+text (pasted, or written by a collaborator) is never shared by itself, because anyone who may edit
+the note could name another of the owner's images: it waits for Share pictures, and the dialog
+counts those that some people can't see yet. If somebody is taken off the note while its new
+image is being shared, the image is taken from them again. A failure says so, with Try again.
 Images can appear in several notes. Grants are additive, but removing a collaborator,
-lowering a role or restricting general access also narrows access to the listed images.
+lowering a role or restricting general access also narrows access to the listed images, and to
+those only the note's earlier versions show. A person (or everyone with the link) who has the
+same image from another of the owner's shared notes keeps it; when that note's access can't be
+read, the image is left as it is and the dialog names it. So a collaborator who may edit two
+shared notes can keep an image they already had by writing its address into the other one.
 These revocations save the note first and continue across image failures, reporting
 images that could not be updated. An unreadable image policy never blocks opening
 Share or revoking note access. It disables granting controls until all listed image
@@ -54,14 +61,34 @@ consent: it names the note's address and grants the account that one note throug
 resource grants until sign-out, then reads it through the session with redirects refused. If the
 pod's `WAC-Allow` lets that account write, the note opens in `components/shared-note-editor.tsx`:
 ticks and edits go through the same draft registry and conditional, merging writer as an own
-note, and the page looks for other people's changes every eight seconds and on focus. A note
-that is public to write but not granted asks for the account first; the write never goes out
+note. A note that is public to write but not granted asks for the account first; the write never goes out
 anonymously. Switching accounts requires fresh consent. If the account is denied, Notes
 revokes the grant and asks the reader to contact the owner. The consent names the owner's
 `notes/media/` too, so the note's pictures load with the account; without that second grant
-they load anonymously, as they do in a public note. Cross-origin, auxiliary and ambiguous URLs
+they load anonymously, as they do in a public note. An image that is refused is asked for again
+for about ten seconds, because an owner's new image is shared a moment after its text. Cross-origin, auxiliary and ambiguous URLs
 are refused with an explanation for foreign links. Owned notes use the existing
 Notes scope rules, including extensionless note URLs.
+
+An open shared note follows the other people in it (`state/use-live-note.ts`,
+`lib/live-note.ts`): the owner's dialog, the editor of somebody else's note, and a note opened to
+view only. It subscribes to the pod's change notices for that one note, through a fetch that
+keeps to the note's own server, never reaches the reader's own storage for another person's
+note, and carries a sign-in only where the account already may. While notices arrive the note
+is looked at once a minute; otherwise every five seconds, and every two for a minute after a
+change. A hidden window doesn't ask. A look is a `HEAD`: the note is read only when its version
+or the right to write it changed. On a Community Solid Server the notices of a private note need
+credentials at `/.notifications/`, which the web shell's credential boundary doesn't send there, so
+private notes are looked at and notes with a public link are listened to.
+What comes in is merged beside unsaved words and leaves the caret, the focus and the line under the
+reader's hands in place. `components/note-news.tsx` says once that a change came in, politely
+to screen readers, and by whom where the history names a new author. While a note is shared,
+somebody typing without a pause saves every three seconds.
+
+When two people change the same words, Keep mine keeps one's own there and every other change of
+both; texts that can't be compared are replaced whole and the other stays in the history. Load latest
+drops what isn't saved. When a note can't be changed or opened any more, words that wait for it
+can be saved as a note of one's own (without the other pod's pictures) or discarded.
 
 An explicit `WAC-Allow` without Write opens an own-pod note as View only. A 403 on
 autosave switches the mounted editor to View only and stops debounce, reconnect,
