@@ -152,6 +152,9 @@ DESIGN.md as follows. These notes are colocated with the engine and reflected in
 
 Before the first write the executor rechecks relevant source and target controls, group snapshots,
 content validators, and root-merge validators. It checks source permissions again before each grant.
+If a translation decision loses effective permissions the new copy is owner-only. This is
+checked against inherited permissions too. The executor rechecks the children of a shared
+folder and verifies the bytes of files awaiting a grant, including on a resumed move.
 These checks detect stale review decisions; they cannot provide a transaction across independent
 pods. Concurrent external permission edits after a check are outside the migration's control.
 Cancellation stops subsequent requests after the current safe unit, finishing an owner-only lock

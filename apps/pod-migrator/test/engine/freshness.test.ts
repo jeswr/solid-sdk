@@ -2,7 +2,53 @@
 import { expect, it } from "vitest";
 import { executeMigration, finalizePlan, planMigration } from "../../src/engine/index.js";
 import { reasons } from "../../src/engine/places.js";
+import { FakePod } from "./fake-pod.js";
 import { acl, grant, pods, policy, resolve } from "./helpers.js";
+
+it.each([
+  "file",
+  "folder/",
+])("keeps the entire %s private when only part of its sharing can be stated", async (name) => {
+  const { source, target } = await pods("acp", "wac");
+  const from = source.root + name,
+    to = target.root + name;
+  const friend = { kind: "agent" as const, webId: "https://people.example/reader" };
+  const except = { kind: "agent" as const, webId: "https://people.example/except" };
+  const partial = policy(grant([[friend]]), grant(undefined, { except: [except] }));
+  source.store(from, name.endsWith("/") ? "" : "private");
+  source.setAcl(from, await acl(source, from, partial));
+  const opts = { source: source.side(), target: target.side() };
+  const plan = await planMigration(opts);
+  expect(plan.report.some((i) => i.kind === "exclusion-unsupported")).toBe(true);
+  const result = await executeMigration(finalizePlan(plan, resolve(plan)), opts);
+  expect(result.failed).toEqual([]);
+  expect(target.data.has(to)).toBe(true);
+  for (const agent of [friend.webId, except.webId, source.owner])
+    expect(await target.permissions(to, { agent })).toEqual(new Set());
+  expect(result.stillPrivate).toContain(to);
+  expect(result.log.some((line) => line.level === "warn" && line.message.includes(to))).toBe(true);
+});
+
+it("reports only private copies, including when the source rules could not be read", async () => {
+  const { source, target } = await pods("wac", "wac");
+  source.store(`${source.root}x`, "x");
+  source.denied.set(`GET ${source.acl(`${source.root}x`)}`, 403);
+  const opts = { source: source.side(), target: target.side() };
+  const plan = await planMigration(opts);
+  const result = await executeMigration(finalizePlan(plan, resolve(plan)), opts);
+  expect(result.stillPrivate).toEqual([`${target.root}x`]);
+});
+
+it("refuses overlapping pod roots even when a server decodes unreserved URL characters", async () => {
+  const { source } = await pods();
+  const target = new FakePod("https://shared.example/%61lice/", "wac");
+  await target.initialize(await acl(target, target.root));
+  await expect(planMigration({ source: source.side(), target: target.side() })).rejects.toThrow(
+    "disjoint",
+  );
+  expect(source.requests).toEqual([]);
+  expect(target.requests).toEqual([]);
+});
 
 it("does not share changed bytes on a sharing-only resume, even under an unchanged tag", async () => {
   const { source, target } = await pods("wac", "wac");

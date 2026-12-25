@@ -89,6 +89,9 @@ A damaged, missing, refused or changed file is listed under “Files that were l
 own reason. Other files can still move. If a folder cannot be listed or the sharing cannot be
 checked safely, the app stops or asks how to handle it before copying.
 
+If a rule cannot be carried over and dropping it would change who can open or change
+the item, a new copy stays private. The report lists it after checking the actual rules.
+
 The app reads, validates and copies one file at a time. It hashes the exact bytes to send,
 including any chosen link updates. Before opening a shared copy, and again in the final check,
 it reads back the file and compares its media type and SHA-256 digest.

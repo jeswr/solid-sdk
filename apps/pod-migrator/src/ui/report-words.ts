@@ -41,7 +41,7 @@ const keepBoth: Words = {
 
 const leaveOutAccess: Words = {
   label: "Leave out this access",
-  effect: "The people in the rule lose it. No one gains access.",
+  effect: "If the new pod can’t keep the same sharing, only you can open the copy.",
 };
 const unreadable: KindWords["options"] = {
   skip: {
@@ -79,7 +79,7 @@ const options: Record<OptionId, Words> = {
   },
   "drop-overlapping": {
     label: "Leave out access it might block",
-    effect: "Some people may lose access. No one gains any.",
+    effect: "If that changes who has access, the copy stays private.",
   },
   abort: { label: "Stop the move", effect: "Nothing is written to the new pod." },
   acknowledge: { label: "Understood", effect: "There is nothing to choose." },
@@ -127,7 +127,12 @@ export const kindWords: Record<ReportKind, KindWords> = {
   "group-unsupported": {
     title: "Access through groups",
     about: "The new pod can’t follow a group as its members change.",
-    options: { skip: { label: "Leave out the group", effect: "Its members lose this access." } },
+    options: {
+      skip: {
+        label: "Leave out the group",
+        effect: "If that changes who has access, the copy stays private.",
+      },
+    },
   },
   "origin-unsupported": {
     title: "Access limited to certain websites",

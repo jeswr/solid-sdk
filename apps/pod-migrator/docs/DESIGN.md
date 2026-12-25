@@ -430,7 +430,13 @@ translated denials of either mode deny both; existing target denials of just one
 CSS supplies no owner/creator/VC matcher context: uncertain exclusions cannot weaken a source
 denial and cannot be relied on as target restrictions.
 
-Translation works on effective policies, never on raw documents. The target owner (the WebID
+Translation works on effective policies, never on raw documents. The rules below describe how
+the translator computes a candidate. When a decision drops a clause or condition, the migrator
+also proves that the candidate covers the original effective permissions, accounting for the
+two owner identities and any explicitly chosen group snapshot. If it cannot, the whole item
+is copied privately and reported. This includes folder defaults. A new grant cannot rely on
+the absence of a child that arrived during a pause. The executor lists the folder again and
+checks its children's own controls before sharing. The target owner (the WebID
 signed in on the target) always gets `read`, `write`, `control` on everything written, so the
 migration can never lock the user out; this is not a widening because the owner already
 controls the target pod.

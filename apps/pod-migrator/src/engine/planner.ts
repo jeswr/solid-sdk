@@ -112,6 +112,8 @@ export interface ExecutionState {
     shared: boolean;
     /** What is there stays private to the new owner, although the old one was shared. */
     staysPrivate: boolean;
+    /** No partial set of grants may survive an inexact translation. */
+    privateOnly?: boolean;
   }[];
 }
 /** Whether this run sets the sharing of what it copies. Otherwise its rules stay as they are. */
@@ -201,7 +203,14 @@ async function buildPlan(opts: {
   const target = bound(opts.target);
   const destination = assertWithinPodScope(target.root, opts.targetContainer ?? target.root);
   if (!destination.endsWith("/")) throw new TypeError("Target container must end with a slash");
-  if (isWithinPodScope(source.root, destination) || isWithinPodScope(target.root, source.root))
+  const oldPod = new URL(source.root);
+  const newPod = new URL(target.root);
+  const oldPath = decodeURIComponent(oldPod.pathname).normalize();
+  const newPath = decodeURIComponent(newPod.pathname).normalize();
+  if (
+    oldPod.origin === newPod.origin &&
+    (oldPath.startsWith(newPath) || newPath.startsWith(oldPath))
+  )
     throw new TypeError("Source and target pods must be disjoint");
   const report: MigrationPlan["report"] = [];
   const aclUrls = new Map<string, string | undefined>();
@@ -1134,28 +1143,43 @@ function* review(
       state.targetSystem,
       translationContext,
       resolutions,
-    ).policy;
-    const members =
+    );
+    const descendants =
       resource.kind === "container" && !state.materializeMembers
         ? translatePolicy(
             resourceState.sourceMembers,
             state.targetSystem,
             { ...translationContext, scopeId: "members:" },
             resolutions,
-          ).policy
-        : emptyPolicy();
+          )
+        : { policy: emptyPolicy(), report: [] };
+    const members = descendants.policy;
+    // The safety proof bounds access from above. For a reported loss, also
+    // check the other direction. A grant covered by another grant loses no
+    // access. A genuine gap means that this copy must remain owner-only.
+    const inexact = (original: EffectivePolicy, translation: typeof translated) =>
+      translation.report.some((item) => item.severity === "needs-decision") &&
+      !admits(translation.policy, original, {
+        sourceOwner: state.target.ownerWebId,
+        targetOwner: state.source.ownerWebId,
+        groups: state.groups,
+      });
+    const privateOnly =
+      unknown ||
+      resourceState.unreadable ||
+      inexact(resourceState.sourceEffective, translated) ||
+      inexact(resourceState.sourceMembers, descendants);
     const asMembers: EffectivePolicy = {
       grants: members.grants.map((rule) => ({ ...rule, appliesTo: "members" })),
       denials: members.denials.map((rule) => ({ ...rule, appliesTo: "members" })),
     };
-    const policy =
-      unknown || resourceState.unreadable
-        ? ownerPolicy(state.target.ownerWebId, resource.kind === "container")
-        : unionPolicies(
-            translated,
-            asMembers,
-            ownerPolicy(state.target.ownerWebId, resource.kind === "container"),
-          );
+    const policy = privateOnly
+      ? ownerPolicy(state.target.ownerWebId, resource.kind === "container")
+      : unionPolicies(
+          translated.policy,
+          asMembers,
+          ownerPolicy(state.target.ownerWebId, resource.kind === "container"),
+        );
     const isOut = out.has(resource.sourceUrl);
     /** Whether anybody besides the new owner, and people in `apart`, may open the copy. */
     const opens = (apart: string[] = []) =>
@@ -1208,12 +1232,14 @@ function* review(
       finishes,
       opens: open,
       shared,
+      privateOnly,
       staysPrivate:
-        lacksSharing &&
-        shared &&
-        !shareOnly &&
-        !finishes &&
-        (kept || replaces || resource.already === true),
+        (privateOnly && !isOut && (!resourceState.exists || resourceState.targetPrivate)) ||
+        (lacksSharing &&
+          shared &&
+          !shareOnly &&
+          !finishes &&
+          (kept || replaces || resource.already === true)),
       decision: protectedDecision ?? existingDecision,
     });
     yield {
@@ -1293,7 +1319,11 @@ export function* proveExecutionPhases(
     const actual = effectivePolicy(state.targetSystem, url, state.target.root, documents);
     // WAC inherited Read on a new, still empty item gives away only its name.
     const shown = state.targetSystem === "wac" && created && !documents.get(url);
-    assertNotWider(entry.state.sourceEffective, shown ? changesOnly(actual) : actual, context);
+    assertNotWider(
+      entry.privateOnly ? owner : entry.state.sourceEffective,
+      shown ? changesOnly(actual) : actual,
+      context,
+    );
     assertNotWider(actual, owner);
   };
   const containers = active

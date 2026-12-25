@@ -842,10 +842,15 @@ export async function executeMigration(
     if (stillPrivate.size) {
       const docs = await currentDocuments(state.target, [...stillPrivate], state.targetSystem);
       const owner = ownerPolicy(state.target.ownerWebId);
-      const confirmed = [...stillPrivate].filter((url) => {
+      const confirmed = [];
+      for (const url of stillPrivate) {
+        if (!(await state.target.http.head(url, { signal: opts.signal })).ok) continue;
         const actual = effectivePolicy(state.targetSystem, url, state.target.root, docs);
-        return policiesEqual(owner, actual);
-      });
+        if (policiesEqual(owner, actual)) {
+          confirmed.push(url);
+          log("warn", `Still private in the new pod: ${url}`);
+        }
+      }
       if (confirmed.length) result.stillPrivate = confirmed;
     }
     current = state.target.root;
