@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import { Button, DropZoneOverlay, EmptyState, LoadingSkeleton } from "@jeswr/suite-ui";
 import { Check, FileUp } from "lucide-react";
@@ -100,6 +101,7 @@ export function ImportScreen() {
   const [unclear, setUnclear] = useState<string>();
   /** What signs alone say of the file's directions, and what is settled about them. */
   const [signs, setSigns] = useState<Pick<BankFile, "bySign" | "minus">>({});
+  const [direction, setDirection] = useState<"accepted" | "changed">();
   const [options, setOptions] = useState<CsvOptions>({
     columns: { date: 0, description: 1, amount: 2 },
   });
@@ -139,7 +141,10 @@ export function ImportScreen() {
     generation.current++;
     reviewed.current = null;
     reading.current = undefined;
-    if (!keepRows) setRows([]);
+    if (!keepRows) {
+      setRows([]);
+      setDirection(undefined);
+    }
     setRecover(false);
     setError("");
     setRetry(undefined);
@@ -381,11 +386,15 @@ export function ImportScreen() {
   const cardHint = doubted && (
     <p className="mon-hint">
       {doubted === "received"
-        ? `${received === 1 ? "1 row comes" : `${received.toLocaleString()} rows come`} in as money received. If those are payments you made, tick`
-        : `${paidOut === 1 ? "1 row comes" : `${paidOut.toLocaleString()} rows come`} in as money out. If that is money paid to this account, such as paying off a card, ${options.flip ? "untick" : "tick"}`}{" "}
-      “Money in and money out are the wrong way round”.
+        ? `${received === 1 ? "1 row comes" : `${received.toLocaleString()} rows come`} in as money received. Did you spend it instead?`
+        : `${paidOut === 1 ? "1 row comes" : `${paidOut.toLocaleString()} rows come`} in as money out. Was it paid into this account, for example to pay off a card?`}
     </p>
   );
+  const checkDirection =
+    file?.format === "csv" &&
+    !recover &&
+    direction !== "changed" &&
+    (unclear !== undefined || doubted !== undefined);
   const unsorted = rows.filter((row) => row.include && !row.category).length;
   /** What was just imported and still has no category, as the ledger has it now. */
   const imported = new Set(made?.transactions.map((row) => row.id));
@@ -419,6 +428,7 @@ export function ImportScreen() {
   const flip = (turned: boolean) => {
     const { flip: _flip, ...rest } = options;
     const next = turned ? { ...rest, flip: true } : rest;
+    setDirection("changed");
     setOptions(next);
     void preview(next, true);
   };
@@ -793,7 +803,7 @@ export function ImportScreen() {
             )}
             {!recover && transferHint}
             {!recover && signHint}
-            {!recover && cardHint}
+            {checkDirection && cardHint}
             {bank && bank.skipped > 0 && (
               <p className="mon-hint">
                 {bank.skipped === 1 ? "1 line was" : `${bank.skipped.toLocaleString()} lines were`}{" "}
@@ -915,12 +925,27 @@ export function ImportScreen() {
                 </tbody>
               </table>
             </section>
+            {checkDirection && (
+              <label className="mon-checkbox-label">
+                <input
+                  type="checkbox"
+                  checked={direction === "accepted"}
+                  onChange={(event) => setDirection(event.target.checked ? "accepted" : undefined)}
+                />
+                Money in and out look right
+              </label>
+            )}
             <div className="mon-wizard-actions">
               <Button variant="outline" onClick={() => back(matching ? "map" : "choose")}>
                 Back
               </Button>
               <Button
-                disabled={(!recover && !rows.some((row) => row.include)) || money.saving || busy}
+                disabled={
+                  (checkDirection && !direction) ||
+                  (!recover && !rows.some((row) => row.include)) ||
+                  money.saving ||
+                  busy
+                }
                 onClick={async () => {
                   if (!file || !account || reviewed.current !== generation.current) return;
                   setStep("import");

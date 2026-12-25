@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
@@ -137,5 +138,46 @@ test("a category is made while adding a payment, and Escape gives up only the ne
   await name.fill("Pets");
   await sheet.getByRole("button", { name: "Add", exact: true }).click();
   await expect(category).toHaveText("Pets");
+  await fits(page);
+});
+test("a lone card payment needs a choice, then a month of purchases and a payment reopens correctly", async ({
+  page,
+}) => {
+  await openMoney(page, "/money/import");
+  await choose(page, "Import into account", "Current account · GBP");
+  const header = "Date,Description,Amount (GBP),Type\n";
+  await take(page, `${header}2026-09-20,ACH DEPOSIT,-100.00,Payment\n`);
+  await next(page).click();
+  const add = page.getByRole("button", { name: "Import 1 transaction", exact: true });
+  await expect(add).toBeDisabled();
+  await expect(page.getByText(/1 row comes in as money out/)).toBeVisible();
+  const change = page.getByRole("checkbox", { name: /wrong way round/ });
+  await change.press("Space");
+  await expect(change).toBeFocused();
+  await expect(list(page).getByText("+£100.00", { exact: true })).toBeVisible();
+  await add.press("Enter");
+  await expect(page.getByRole("heading", { name: "Done", exact: true })).toBeVisible();
+  await page.reload();
+  await choose(page, "Import into account", "Current account · GBP");
+  await take(
+    page,
+    `${header}2026-10-18,Museum,5.00,Purchase\n2026-10-20,ACH DEPOSIT,-102.00,Payment\n`,
+  );
+  await next(page).click();
+  await expect(list(page).getByText("-£5.00", { exact: true })).toBeVisible();
+  await expect(list(page).getByText("+£102.00", { exact: true })).toBeVisible();
+  await fits(page);
+});
+
+test("accept a debit whose text could also mean a payment into a card", async ({ page }) => {
+  await openMoney(page, "/money/import");
+  await take(page, "Date,Description,Amount\n2026-10-15,Payment,-8.25\n");
+  await next(page).click();
+  const add = page.getByRole("button", { name: "Import 1 transaction", exact: true });
+  await expect(add).toBeDisabled();
+  await expect(list(page).getByText("-£8.25", { exact: true })).toBeVisible();
+  await page.getByRole("checkbox", { name: "Money in and out look right" }).press("Space");
+  await add.press("Enter");
+  await expect(page.getByRole("heading", { name: "Done", exact: true })).toBeVisible();
   await fits(page);
 });

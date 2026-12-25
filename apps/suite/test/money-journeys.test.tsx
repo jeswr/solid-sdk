@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -1241,4 +1242,30 @@ it("keeps the filters in the address, and reads them back from it", async () => 
   f.show(<TransactionsScreen />);
   expect(screen.getByRole("combobox", { name: "Direction" }).textContent).toBe("Money out");
   expect(screen.queryByText("Pay")).toBeNull();
+});
+it("waits for a direction on a card payment, and resets the answer for a new file", async () => {
+  await open(() => <ImportScreen />);
+  const payment = (day: string) => `Date,Description,Amount\n${day},Payment,-100.00\n`;
+  await choose(payment("2026-10-12"));
+  press("Continue");
+  await shows("1 row comes in as money out");
+  const start = () =>
+    screen.getByRole<HTMLButtonElement>("button", { name: "Import 1 transaction" });
+  expect(start().disabled).toBe(true);
+  const keep = () => screen.getByRole("checkbox", { name: "Money in and out look right" });
+  fireEvent.click(keep());
+  expect(start().disabled).toBe(false);
+  press("Back");
+  await choose(payment("2026-11-13"));
+  press("Continue");
+  await shows("1 row comes in as money out");
+  expect(start().disabled).toBe(true);
+  fireEvent.click(screen.getByRole("checkbox", { name: /the wrong way round$/ }));
+  await waitFor(() =>
+    expect(document.querySelector(".mon-preview-list")?.textContent).toContain("+£100.00"),
+  );
+  expect(start().disabled).toBe(false);
+  press("Import 1 transaction");
+  await shows("1 transaction added to Main");
+  expect(state.transactions.map(({ amount }) => amount)).toEqual(["100"]);
 });
