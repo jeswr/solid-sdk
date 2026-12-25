@@ -19,7 +19,7 @@ import {
 import { fold, stemmed, stems, words } from "../words.js";
 import { type Answerer, asks, during, having, inPeriod, occurrence, overlaps } from "./common.js";
 import { isOwn } from "./gaps.js";
-import { isTransfer, totals, value, written } from "./money.js";
+import { cameIn, isTransfer, totals, written } from "./money.js";
 import { ended, linesOf } from "./passage.js";
 import { CANCELLED, isOfOthers, shiftsOf } from "./shifts.js";
 import { relationIn, relative } from "./state.js";
@@ -178,7 +178,7 @@ export const moneyFrom: Answerer = (context) => {
     .filter(
       (entry) =>
         entry.item.kind === "transaction" &&
-        value(entry) > 0 &&
+        cameIn(entry, corpus) &&
         !isTransfer(entry) &&
         isWith(entry.item.title, person.name, corpus) &&
         (!period || inPeriod(entry.date, period)),

@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { series } from "./health-pod.js";
 import { make } from "./pod.js";
-import { answer } from "./rows.js";
+import { answer, pay } from "./rows.js";
 
 const reading = (title: string, unit: string, value: number) =>
   make("health", title, {
@@ -47,6 +47,39 @@ describe("whether a reading is healthy", () => {
     const { text, unchecked } = answer("Ok, what is my oxygen right now?", health);
     expect(text).toContain("97 %");
     expect(unchecked).toBeUndefined();
+  });
+});
+
+describe("a payment that is split between categories, and pay", () => {
+  const parts = (day: string) => [
+    pay("Tesco", day, -55, { group: "Groceries", part: { payment: `urn:${day}` } }),
+    pay("Tesco", day, 15, { group: "Household", part: { payment: `urn:${day}` } }),
+  ];
+  const bills = [...parts("2026-12-20"), ...parts("2026-11-20")];
+  const wages = [pay("Northbank", "2026-11-28", 900), pay("Northbank", "2026-10-28", 900)];
+  // The discount on a shop was "You were last paid £15.00, “Tesco”".
+  it.each([
+    "When do I get paid?",
+    "When was I last paid?",
+    "When is payday?",
+    "Did I get paid in December?",
+    "How much do I earn a month?",
+    "How much did I receive from household?",
+  ])("%s", (question) => {
+    expect(answer(question, bills).text).not.toMatch(/£15|£30|^Yes/u);
+    expect(answer(question, [...bills, ...wages]).text).not.toMatch(/£\d*15|£30|Tesco/u);
+  });
+  it("finds the pay behind it", () => {
+    expect(answer("When do I get paid?", [...bills, ...wages]).text).toContain(
+      "last paid on Saturday 28 November: £900.00, “Northbank”",
+    );
+  });
+  it("says what was received of pay that is split itself", () => {
+    const split = [
+      pay("Northbank", "2026-11-28", -100, { group: "Pension", part: { payment: "urn:pay" } }),
+      pay("Northbank", "2026-11-28", 1000, { group: "Salary", part: { payment: "urn:pay" } }),
+    ];
+    expect(answer("When do I get paid?", split).text).toContain("£900.00");
   });
 });
 

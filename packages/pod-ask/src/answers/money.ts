@@ -47,6 +47,16 @@ export function payments(entries: readonly Entry[]): Entry[] {
     return { ...first, item: { ...first.item, amount: { ...amount, value: sum } } };
   });
 }
+/** The whole payment that this is a part of, or else itself. */
+export function wholeOf(entry: Entry, corpus: Corpus): Entry {
+  const { part } = entry.item;
+  if (!part) return entry;
+  const all = corpus.entries.filter(({ item }) => item.part?.payment === part.payment);
+  return payments(all)[0] ?? entry;
+}
+/** Whether money came in. The discount in a bill that is split between categories did not. */
+export const cameIn = (entry: Entry, corpus: Corpus): boolean =>
+  value(entry) > 0 && value(wholeOf(entry, corpus)) > 0;
 /** Sums per currency, in ten-thousandths so that pennies add up exactly. */
 export function totals(entries: readonly Entry[]): Map<string, number> {
   const sums = new Map<string, number>();
@@ -61,10 +71,7 @@ export const written = (sums: Map<string, number>) =>
 
 export function spent(found: Entry, corpus: Corpus): string {
   // Somebody who finds one part of a split payment asked about the payment.
-  const { part } = found.item;
-  const [entry = found] = part
-    ? payments(corpus.entries.filter(({ item }) => item.part?.payment === part.payment))
-    : [];
+  const entry = wholeOf(found, corpus);
   const { amount } = entry.item;
   const day = entry.date ? ` ${onDay(entry.date.day, corpus.calendar.today)}` : "";
   if (!amount) return `${quote(titleOf(entry.item))}${day}.`;
@@ -457,7 +464,7 @@ export const spending: Answerer = (context) => {
   }
   const matches = payments(parts);
   const out = matches.filter((entry) => value(entry) < 0);
-  const back = matches.filter((entry) => value(entry) > 0);
+  const back = matches.filter((entry) => (income ? cameIn(entry, corpus) : value(entry) > 0));
   // "My wages" are filed as pay, and are not a refund or a gift.
   const wages = income && !terms.length && /\b(?:salary|wages)\b/u.test(full);
   const pay = wages
