@@ -176,7 +176,8 @@ it("keeps an answer for one date beside the one for all, until all are answered 
   // Another event, and something that isn't a day.
   localStorage.setItem(receiptKey(ME, `${event.url}x#${day}`), "{}");
   localStorage.setItem(receiptKey(ME, `${event.url}#it`), "{}");
-  localStorage.setItem(receiptKey(ME, `${event.url}#2027-01-28`), "{");
+  const corruptDay = "2027-01-28";
+  localStorage.setItem(receiptKey(ME, `${event.url}#${corruptDay}`), "{");
   expect([...readAnswers(ME, event.url).dates.keys()]).toEqual([day]);
   keepAnswer(ME, reply(maybe), event);
   expect([answer(), answer(day)]).toEqual([maybe, maybe]);
