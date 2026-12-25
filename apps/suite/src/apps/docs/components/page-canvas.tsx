@@ -1,25 +1,34 @@
 // AUTHORED-BY Codex
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { tokens } from "@jeswr/suite-ui";
 import { type CSSProperties, type ReactNode, useLayoutEffect, useRef, useState } from "react";
 
-/**
- * The page is paper: like a printed page it keeps the light palette in every theme, so
- * document ink (including explicit black text and light highlights) stays legible in dark
- * mode while the surrounding chrome follows the theme.
- */
-export const PAPER_STYLE = Object.fromEntries(
+const palette = Object.fromEntries(
   tokens.filter((token) => token.category === "colour").map((token) => [token.name, token.light]),
-) as CSSProperties;
+);
+/**
+ * The page is paper: printed, in the light theme and as a "Light page" it has the light palette.
+ * On a dark screen docs.css puts the theme's own colours over these. Words on a highlight that
+ * a person chose keep the paper's ink, so that is passed on under names of its own.
+ */
+export const PAPER_STYLE = {
+  ...palette,
+  "--docs-paper-ink": palette["--foreground"],
+  "--docs-paper-link": palette["--primary"],
+} as CSSProperties;
 
 /** Reserve the transformed page's exact size, including when its content grows. */
 export function PageCanvas({
   zoom,
   title,
+  light = false,
   children,
 }: {
   zoom: number;
   title: string;
+  /** Keep the page light where the suite is dark. */
+  light?: boolean;
   children?: ReactNode;
 }) {
   const page = useRef<HTMLElement>(null);
@@ -42,7 +51,13 @@ export function PageCanvas({
         className="docs-page-scale"
         style={{ "--docs-zoom": scale, "--docs-page-height": `${height}px` } as CSSProperties}
       >
-        <article ref={page} className="docs-page" aria-label="Document page" style={PAPER_STYLE}>
+        <article
+          ref={page}
+          className="docs-page"
+          aria-label="Document page"
+          data-paper={light ? "light" : undefined}
+          style={PAPER_STYLE}
+        >
           <h1 className="sr-only">{title || "Untitled document"}</h1>
           {children}
         </article>

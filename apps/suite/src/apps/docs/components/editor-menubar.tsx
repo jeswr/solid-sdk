@@ -85,6 +85,9 @@ export interface EditorMenubarProps extends Partial<VersionMenuProps> {
   setOutline: (value: boolean) => void;
   zoom: number;
   setZoom: (value: number) => void;
+  lightPage?: boolean;
+  /** Present while the suite is dark, when the page can be light or dark. */
+  setLightPage?: ((value: boolean) => void) | undefined;
   rename: () => void;
   copy: () => void;
   saveTemplate?: () => void;
@@ -268,6 +271,14 @@ export function EditorMenubar(props: EditorMenubarProps) {
         <DropdownMenuCheckboxItem checked={props.outline} onCheckedChange={props.setOutline}>
           Show outline
         </DropdownMenuCheckboxItem>
+        {props.setLightPage && (
+          <DropdownMenuCheckboxItem
+            checked={props.lightPage ?? false}
+            onCheckedChange={props.setLightPage}
+          >
+            Light page
+          </DropdownMenuCheckboxItem>
+        )}
         <DropdownMenuSub>
           <DropdownMenuSubTrigger>Zoom</DropdownMenuSubTrigger>
           <DropdownMenuSubContent className="docs-editor-menu">

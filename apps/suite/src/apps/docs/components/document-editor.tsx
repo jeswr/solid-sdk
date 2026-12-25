@@ -36,6 +36,7 @@ import { setDocumentTitle } from "../../../shell/lib/document-title";
 import { RequestAccess } from "../../../shell/share/request-access";
 import { accessRequestProps } from "../../../shell/share/request-props";
 import { editorActions } from "../editor/actions";
+import { CLEAR_OF_BAR } from "../editor/bar-cover";
 import { copyDocument } from "../editor/copy";
 import { documentImageConsent, documentScopedFetch } from "../editor/document-fetch";
 import { type DownloadFormat, downloadDocument } from "../editor/export-document";
@@ -52,6 +53,7 @@ import { useDocument } from "../hooks/use-document";
 import { useDocumentComments } from "../hooks/use-document-comments";
 import { useDocumentSharing } from "../hooks/use-document-sharing";
 import { formattingState, useStableHandlers } from "../hooks/use-editor-changes";
+import { useLightPage } from "../hooks/use-light-page";
 import { useNow } from "../hooks/use-now";
 import { useStarred } from "../hooks/use-starred";
 import { commentNavigationKey } from "../lib/editor/comment-navigation";
@@ -90,6 +92,8 @@ import { trashDocumentsWithUndo } from "./trash-actions";
 import { VersionHistory } from "./version-history";
 
 const smallScreen = () => !!window.matchMedia?.("(max-width: 767px)").matches;
+/** Beside an open outline, the page of an upright tablet would be a narrow column. */
+const narrowScreen = () => !!window.matchMedia?.("(max-width: 1023px)").matches;
 // The menu dispatches a transaction whenever these change identity, so they never do.
 const BUBBLE_ABOVE = { placement: "top" } as const;
 const BUBBLE_BELOW = { placement: "bottom" } as const;
@@ -319,6 +323,7 @@ function HydratedEditor({
     returnToOutline.current = false;
   }, [outline]);
   const [zoom, setZoom] = useState(100);
+  const page = useLightPage();
   const [slash, setSlash] = useState<SlashPosition | null>(null);
   const [image, setImage] = useState<{
     file: File | null;
@@ -341,6 +346,7 @@ function HydratedEditor({
       editable: !runtime.readOnly,
       autofocus: runtime.stored ? false : "start",
       editorProps: {
+        ...CLEAR_OF_BAR,
         attributes: {
           tabindex: "0",
           role: "textbox",
@@ -438,8 +444,8 @@ function HydratedEditor({
   };
   useEffect(() => {
     setMac(/Mac|iPhone|iPad/.test(navigator.platform));
-    // On a phone the outline would take half the screen; it starts hidden there.
-    if (smallScreen()) setOutline(false);
+    // On phones and upright tablets the page needs the room; the outline is one tap away.
+    if (narrowScreen()) setOutline(false);
   }, []);
   useEffect(() => {
     setTitle(runtime.title);
@@ -509,6 +515,28 @@ function HydratedEditor({
     addEventListener("keydown", outsideKeys);
     return () => removeEventListener("keydown", outsideKeys);
   }, []);
+  useEffect(() => {
+    if (!editor) return;
+    // A keyboard that comes up shortens the page: keep the line it is for in view.
+    const viewport = window.visualViewport;
+    let height = viewport?.height ?? 0;
+    let frame = 0;
+    const resized = () => {
+      const next = viewport?.height ?? 0;
+      const shorter = next < height;
+      height = next;
+      if (!shorter || !smallScreen()) return;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        if (!editor.isDestroyed && editor.isFocused) editor.commands.scrollIntoView();
+      });
+    };
+    viewport?.addEventListener("resize", resized);
+    return () => {
+      cancelAnimationFrame(frame);
+      viewport?.removeEventListener("resize", resized);
+    };
+  }, [editor]);
   const print = useCallback(() => {
     if (!editor) return;
     printAbort.current?.abort();
@@ -691,6 +719,7 @@ function HydratedEditor({
       }).finally(() => toast.dismiss(note));
     },
     help: () => setHelp(true),
+    setLightPage: page.choose,
   });
   // Rendering every menu and button for each letter typed made long documents lag, so the
   // controls are built again only when something they show has changed.
@@ -730,11 +759,13 @@ function HydratedEditor({
           readOnly={readOnly || history}
           versionReason={versionReason}
           suggesting={suggesting}
+          lightPage={page.light}
           commentReason={comments.reason}
           shareDisabledReason={sharing.disabledReason}
           setSuggesting={controls.suggest}
           addComment={controls.comment}
           {...controls}
+          setLightPage={page.dark ? controls.setLightPage : undefined}
         />
       ),
     [
@@ -752,6 +783,8 @@ function HydratedEditor({
       comments.reason,
       sharing.disabledReason,
       controls,
+      page.light,
+      page.dark,
     ],
   );
   const toolbar = useMemo(
@@ -859,6 +892,7 @@ function HydratedEditor({
         actions={
           <>
             <SaveIndicator
+              offline={!runtime.online}
               state={
                 runtime.trashed || !runtime.online || runtime.localState !== "saved"
                   ? runtime.localState
@@ -998,6 +1032,7 @@ function HydratedEditor({
               editor={editor}
               title={title}
               zoom={zoom}
+              lightPage={page.light}
               open={history}
               close={closeHistory}
               naming={namingVersion}
