@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6
 
 import { once } from "node:events";
@@ -219,7 +220,7 @@ it("CSS 7.2 counts string chunks as characters after PATCH and Fetch accepts tru
   ]);
   expect(result.copied).toEqual([]);
   expect(result.verified).toBe(false);
-  expect(result.skipped).toContainEqual({ url, reason: reasons.unfinished });
+  expect(result.skipped).toContainEqual({ url, reason: reasons.invalid });
   expect((await options.target.http.head(`${options.target.root}length.ttl`)).status).toBe(404);
 });
 

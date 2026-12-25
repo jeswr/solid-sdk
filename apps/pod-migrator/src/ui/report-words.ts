@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 // What the plan says to a person. The engine's own explanations are precise but technical, so
 // they stay in each item's details; nothing here changes what a choice does.
@@ -209,6 +210,12 @@ export const kindWords: Record<ReportKind, KindWords> = {
 
 /** What to say about something that needs no answer. */
 export function noteWords({ kind, id }: Pick<ReportItem, "kind" | "id">): KindWords {
+  if (kind === "resource-unreadable")
+    return {
+      title: "Files that can’t be read",
+      about:
+        "These files are missing or the old pod refused access. The other files can still move.",
+    };
   if (kind === "target-exists" && id.endsWith(":moved"))
     return {
       title: "Copied to a new folder of their own",

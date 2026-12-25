@@ -1,7 +1,7 @@
 // AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 // What a file of the old pod holds once it is ready for its place in the new one.
-import { requireRepresentation } from "./rdf.js";
+import { requireOk, requireRepresentation } from "./rdf.js";
 import { readResourceBytes } from "./resource-body.js";
 import { rewriteLinks } from "./rewrite.js";
 import type { PodSide } from "./types.js";
@@ -14,8 +14,13 @@ export interface MovedContent {
   /** The new address of every planned item, by its old one. */
   places: Pick<ReadonlyMap<string, string>, "get">;
   signal?: AbortSignal;
+  version?: string;
   onGraphProofOnly: (reason: string) => void;
 }
+export const versionOf = (response: Response) =>
+  response.headers.get("etag") || response.headers.get("last-modified") || undefined;
+
+export class SourceChanged extends Error {}
 
 export async function movedContent(
   sourceUrl: string,
@@ -31,6 +36,11 @@ export async function movedContent(
     verbatim: !rewrites,
     onGraphProofOnly,
   });
+  if (options.version) {
+    const version =
+      versionOf(response) ?? versionOf(requireOk(await source.http.head(sourceUrl, { signal })));
+    if (version !== options.version) throw new SourceChanged("Source changed after review");
+  }
   const contentType = response.headers.get("content-type") ?? "application/octet-stream";
   if (!rewrites) return { bytes, contentType, oldLinks: false };
   const rewritten = await rewriteLinks(bytes, contentType, sourceUrl, targetUrl, {

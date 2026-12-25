@@ -85,6 +85,10 @@ A new pod is not empty: solidcommunity.net starts one with `public/`, `inbox/`, 
 
 The rules are in `src/engine/planner.ts` and `src/engine/places.ts`, the reasons in [`docs/DESIGN.md`](docs/DESIGN.md).
 
+A damaged, missing, refused or changed file is listed under “Files that were left out” with its
+own reason. Other files can still move. If a folder cannot be listed or the sharing cannot be
+checked safely, the app stops or asks how to handle it before copying.
+
 For large plans the app checks choices and sharing in small steps. Each change to a folder's
 rules rechecks the files and folders below it. The same checks run on fresh rules before any
 write. File uploads use Blob bodies, including files above the sign-in library's 16 MiB raw

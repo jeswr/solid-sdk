@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY GPT-6.1 Sol
 // AUTHORED-BY Codex GPT-6
 import { parseRdf } from "@jeswr/fetch-rdf";
@@ -5,6 +6,7 @@ import { LiteralFrom, SetFrom, TermWrapper } from "@rdfjs/wrapper";
 import { DataFactory, Store, Writer } from "n3";
 import { expect, it, vi } from "vitest";
 import { executeMigration, finalizePlan, planMigration } from "../../src/engine/index.js";
+import { reasons } from "../../src/engine/places.js";
 import { serialize } from "../../src/engine/rdf.js";
 import { writeAcp } from "../../src/engine/systems/acp.js";
 import { acl, grant, pods, resolve, stranger } from "./helpers.js";
@@ -154,15 +156,37 @@ it("copies intact remote-context JSON-LD verbatim without context requests", asy
   }
 });
 
-it("validates all nested files before creating any containers or ACLs", async () => {
+it.each([
+  false,
+  true,
+])("never creates an invalid file or its empty branch (healthy sibling %s)", async (sibling) => {
   const { source, target } = await pods();
   source.store(`${source.root}nested/`, "", "text/turtle");
   source.store(`${source.root}nested/deeper/`, "", "text/turtle");
-  source.store(`${source.root}nested/good`, "good");
+  if (sibling) source.store(`${source.root}nested/good`, "good");
   source.store(`${source.root}nested/deeper/bad.ttl`, '<urn:s> <urn:p> "unfinished', "text/turtle");
   const options = { source: source.side(), target: target.side() };
   const plan = await planMigration(options);
   const result = await executeMigration(finalizePlan(plan, resolve(plan)), options);
+  if (sibling) {
+    const folder = `${target.root}nested/`;
+    const file = `${folder}good`;
+    expect(result.copied).toEqual([file]);
+    expect(result.skipped).toContainEqual({
+      url: `${source.root}nested/deeper/bad.ttl`,
+      reason: reasons.invalid,
+    });
+    expect(target.requests.filter(({ method }) => method === "PUT").map(({ url }) => url)).toEqual([
+      folder,
+      target.acl(folder),
+      file,
+      target.acl(file),
+      file,
+      target.acl(file),
+      target.acl(folder),
+    ]);
+    return;
+  }
   expect(result.failed).toEqual([
     expect.objectContaining({ url: `${target.root}nested/deeper/bad.ttl` }),
   ]);

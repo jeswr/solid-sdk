@@ -175,6 +175,7 @@ it("matches full replay across generated inheritance, replacements, denials, gro
       materializeMembers: false,
       snapshot: "",
       unmovable: [],
+      unavailable: new Map(),
     };
     const outcome = (check: () => void) => {
       try {

@@ -197,7 +197,18 @@ function ProgressView({
 
 /** What became of every file, whichever way the run ended. */
 function outcome({ plan, target }: RunReport, result: MigrationResult) {
-  const failed = result.failed[0]?.url;
+  const first = result.failed[0]?.url;
+  const affected = plan?.resources?.find(
+    ({ sourceUrl, targetUrl }) => first === targetUrl || first === sourceUrl,
+  );
+  // If no file made it, the detailed report also includes the first read error.
+  // It still counts as a file left out, once, with its own reason.
+  const failed = result.skipped.some(
+    ({ url, reason }) =>
+      url === affected?.sourceUrl && !RAN_OUT.includes(reason) && reason !== reasons.already,
+  )
+    ? undefined
+    : first;
   const stoppedAt = plan?.resources?.find(
     ({ sourceUrl, targetUrl }) => failed === targetUrl || failed === sourceUrl,
   )?.sourceUrl;
@@ -238,7 +249,7 @@ function resultTitle(
   if (!result || !after) return "The move was interrupted";
   if (result.cancelled) return "You stopped the move";
   if (result.stopped === "quota") return "Your new pod is full";
-  if (result.failed.length) return "The move stopped before the end";
+  if (after.failed) return "The move stopped before the end";
   const behind = after.leftOut.length + after.tooBig.length;
   if (result.copied.length)
     return behind ? `Copied, except ${files(behind)}` : "Your move is finished";
@@ -263,7 +274,7 @@ function ResultView({ report }: { report: RunReport }) {
           The last step may still have been done, so some files may be in the new pod already. Your
           old pod still has everything. Make a new plan to go on: it finds the files that arrived.
         </p>
-      ) : result.stopped === "quota" ? null : result.cancelled || result.failed.length > 0 ? (
+      ) : result.stopped === "quota" ? null : result.cancelled || after.failed ? (
         <p>
           <strong>{files(result.copied.length)} arrived.</strong>{" "}
           {after.notTried.length > 0
@@ -656,10 +667,13 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
     () => (plan && target ? staysBehind(plan, resolutions, leftOut, target.root) : []),
     [plan, resolutions, leftOut, target],
   );
+  const excluded = useMemo(() => new Set(behind), [behind]);
   const nothingLeft =
     plan !== null &&
     plan.resources.length > 0 &&
-    plan.resources.filter((resource) => resource.kind === "resource").length <= behind.length;
+    !plan.resources.some(
+      (resource) => resource.kind === "resource" && !excluded.has(resource.sourceUrl),
+    );
   const ready = Boolean(
     plan &&
       source &&

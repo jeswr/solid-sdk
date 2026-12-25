@@ -80,8 +80,8 @@ Data crosses from source to target only as bytes plus a content type. No header,
 5. **Execute** (writes, target only). Four phases, in order:
    - *Validate.* Before any destination mutation, recheck source and target access, then
      fetch, validate and retain every selected file body (including any requested IRI rewrite).
-     A failure in a nested file therefore leaves no containers, placeholders or ACLs from this
-     attempt. The retained bodies consume memory proportional to the selected content; this
+     Skip unreadable, missing, malformed and changed files individually. A branch with only
+     bad files gets no new containers, placeholders or ACLs. The retained bodies consume memory proportional to the selected content. This
      implementation buffers the complete migration rather than re-fetching bodies after validation.
    - *Lock.* Create each target container top down. Immediately after creating one, write an
      owner-only ACL/ACR on it (owner gets Read, Write, Control on the container and its members;
@@ -102,9 +102,10 @@ Data crosses from source to target only as bytes plus a content type. No header,
      and browser CORS can hide Content-Encoding while exposing Content-Length. Compression can
      expand small bodies: a shorter CORS body with no visible Content-Encoding is treated as
      length-free. A longer decoded body remains accepted. Exposed compressed lengths are not compared.
-     Stream, length, decoding and integrity failures carry the resource URL. Planning failures
-     become blocking report items; execution failures appear against the affected destination
-     resource in `MigrationResult.failed`, with the source/document URL in the explanation.
+     Stream, length, decoding and integrity failures carry the resource URL. A failed inventory
+     of a folder blocks the plan. Individual file refusals are listed with reasons in
+     `MigrationResult.skipped`. If none could be copied the diagnostics also appear against the
+     affected destination in `MigrationResult.failed`.
 
      CSS 7.2's memory backend can count string characters after PATCH, so a response can end
      exactly between triples, parse successfully, and match an incorrect Content-Length. HEAD

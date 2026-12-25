@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6
 
 import { LiteralFrom, SetFrom, TermWrapper } from "@rdfjs/wrapper";
@@ -125,7 +126,7 @@ describe("resource body integrity before copying", () => {
     ]);
     expect(result.copied).toEqual([]);
     expect(result.verified).toBe(false);
-    expect(result.skipped).toContainEqual({ url: sourceUrl, reason: reasons.unfinished });
+    expect(result.skipped).toContainEqual({ url: sourceUrl, reason: reasons.invalid });
     expect(target.requests.filter((request) => request.method === "PUT")).toEqual([]);
     if (existing)
       expect(new TextDecoder().decode(target.data.get(targetUrl)?.bytes)).toBe(

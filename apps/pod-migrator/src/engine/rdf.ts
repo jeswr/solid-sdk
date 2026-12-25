@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY GPT-6.1 Sol
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
@@ -29,9 +30,17 @@ export async function parse(
   return (await readBody(response, url, { http, signal, semantic: true, securityRelevant }))
     .dataset as Store;
 }
+export class PodResponseError extends Error {
+  constructor(
+    readonly status: number,
+    message = "Pod request failed",
+  ) {
+    super(`${message} (${status})`);
+  }
+}
 export function requireRepresentation(response: Response): Response {
   if (response.status !== 200)
-    throw new Error(`Expected a complete representation (${response.status})`);
+    throw new PodResponseError(response.status, "Expected a complete representation");
   return response;
 }
 export function links(response: Response, url: string, rel: string): string[] {
@@ -56,9 +65,9 @@ export function requireStored(response: Response): Response {
 }
 export function requireOk(response: Response, url?: string): Response {
   if (!response.ok) {
-    const message = `Pod request failed (${response.status})`;
-    if (url) throw new ResourceReadError(url, message);
-    throw new Error(message);
+    const error = new PodResponseError(response.status);
+    if (url) throw new ResourceReadError(url, error.message, error);
+    throw error;
   }
   return response;
 }

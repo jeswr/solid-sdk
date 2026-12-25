@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
@@ -209,6 +210,21 @@ describe("leaving a service", () => {
 });
 
 describe("choosing what to move", () => {
+  it("lists the reason even when the only file is damaged", async () => {
+    vi.mocked(executeMigration).mockResolvedValue({
+      ...result,
+      verified: false,
+      copied: [],
+      skipped: [{ url: `${old}contacts/index.ttl`, reason: reasons.invalid }],
+      failed: [{ url: `${fresh}contacts/index.ttl`, error: "Invalid RDF" }],
+    });
+    await review();
+    await run();
+    expect(screen.getByRole("heading", { name: "No files were copied" })).toBeVisible();
+    expect(screen.getByText("Files that were left out (1)")).toBeVisible();
+    expect(screen.getByText(`contacts/index.ttl: ${reasons.invalid}`)).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "What stopped the move" })).not.toBeInTheDocument();
+  });
   it("shows the size, the largest file and files of unknown size", async () => {
     await review();
     expect(screen.getByText(/needs room for at least 62/)).toBeVisible();

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 // What changes when a person leaves the old pod's service.
 import { isUnder, notCopied } from "../engine/places.js";
@@ -42,7 +43,11 @@ export function staysBehind(
       .map((resource) => resource.sourceUrl),
     // Names the new pod can't hold never became part of the plan.
     ...plan.report
-      .filter(({ kind, resourceUrl }) => kind === "name-conflict" && !planned.has(resourceUrl))
+      .filter(
+        ({ kind, resourceUrl, severity }) =>
+          (kind === "name-conflict" || (kind === "resource-unreadable" && severity === "info")) &&
+          !planned.has(resourceUrl),
+      )
       .map((item) => item.resourceUrl),
   ];
 }

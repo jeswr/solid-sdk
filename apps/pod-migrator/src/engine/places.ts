@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 // Where things end up once the questions are answered, and what stays behind. The engine and the
 // screens both use this, so what a person is told is what happens.
@@ -9,11 +10,22 @@ export const reasons = {
   leftOut: "You left it out",
   notChosen: "You chose not to copy it",
   name: "The new pod can't hold this name",
+  invalid: "The file is damaged or could not be read in full",
+  missing: "The file is no longer in the old pod",
+  refused: "The old pod would not let us read this file",
+  rejected: "The new pod would not accept this file",
+  changed: "The file changed in the old pod during the move",
+  targetChanged: "The file in the new pod changed after you made the plan",
   tooBig: "It is too big for the room that is left, or for the new service",
   full: "The new pod is full",
   cancelled: "You stopped the move before this file arrived",
   unfinished: "The move stopped before this file arrived",
 } as const;
+export function refusedFile(status: number): string | undefined {
+  if (status === 404 || status === 410) return reasons.missing;
+  if (status === 403) return reasons.refused;
+  return undefined;
+}
 /** Reasons that mean the run ended first. */
 export const RAN_OUT: readonly string[] = [reasons.full, reasons.cancelled, reasons.unfinished];
 

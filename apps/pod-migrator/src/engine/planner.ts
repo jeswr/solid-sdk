@@ -5,13 +5,14 @@ import { inventoryPod } from "@jeswr/pod-export";
 import { Container, Group } from "@solid/object";
 import { DataFactory } from "n3";
 import { detectAccessSystem, isOwnLock, readAccess } from "./access.js";
-import { type MovedContent, movedContent } from "./content.js";
+import { type MovedContent, movedContent, versionOf } from "./content.js";
 import {
   isLeftOut,
   isUnder,
   nameBefore,
   nameBeside,
   notCopied,
+  refusedFile,
   shareAgainId,
   withoutReservedEnding,
   withPlaces,
@@ -49,6 +50,7 @@ export interface ResourceState {
   sourceEffective: EffectivePolicy;
   sourceMembers: EffectivePolicy;
   sourceDocument?: AccessDocument;
+  sourceVersion?: string;
   unreadable: boolean;
   exists: boolean;
   /** The existing folder lets in someone the source folder does not. */
@@ -80,6 +82,7 @@ export interface PlanState {
   materializeMembers: boolean;
   /** Source items whose names cannot be asked for, or cannot exist in the target. */
   unmovable: string[];
+  unavailable: Map<string, string>;
 }
 export interface ExecutionState {
   state: PlanState;
@@ -194,6 +197,8 @@ async function buildPlan(opts: {
   const report: MigrationPlan["report"] = [];
   const aclUrls = new Map<string, string | undefined>();
   const unmovable: string[] = [];
+  const unavailable = new Map<string, string>();
+  const versions = new Map<string, string>();
   const dollar = target.implementation !== "ess";
   /** Inrupt keeps rules at `?ext=acr`, so there every listed name is the person's own. */
   const ownNames = source.implementation === "ess";
@@ -217,10 +222,18 @@ async function buildPlan(opts: {
     fetch: async (input, init) => {
       // The shared inventory transport passes only checked primitive URL strings.
       const url = names.real(input as string);
-      const head = requireOk(
-        await source.http.head(url, { signal: init?.signal ?? undefined }),
-        url,
-      );
+      const head = await source.http.head(url, { signal: init?.signal ?? undefined });
+      const refused = refusedFile(head.status);
+      if (refused && !url.endsWith("/")) {
+        // Keep the listing and any auxiliary advertisements. Never plan content or
+        // infer a policy from an inaccessible file. Folders must remain fail-fast.
+        unavailable.set(url, refused);
+        report.push(reportItem("resource-unreadable", url, refused, ["acknowledge"]));
+        return new Response(null, { status: 204, headers: head.headers });
+      }
+      requireOk(head, url);
+      const version = versionOf(head);
+      if (version) versions.set(url, version);
       // The transport has checked that the answer is from `url`, which the inventory doesn't know.
       return url === input ? head : new Response(null, { headers: head.headers });
     },
@@ -271,6 +284,7 @@ async function buildPlan(opts: {
   const listed = inventory.resources
     .map((item) => ({ ...item, url: names.real(item.url) }))
     .filter(({ url }) => {
+      if (unavailable.has(url)) return false;
       if (!auxiliary.has(url)) return true;
       skippedAuxiliary(url, true);
       return false;
@@ -858,6 +872,7 @@ async function buildPlan(opts: {
       sourceEffective,
       sourceMembers,
       sourceDocument,
+      sourceVersion: versions.get(resource.sourceUrl),
       unreadable,
       exists,
       targetDocument,
@@ -944,6 +959,7 @@ async function buildPlan(opts: {
     targetDocuments: targetDocs,
     materializeMembers,
     unmovable,
+    unavailable,
   });
   opts.onProgress?.({ phase: "plan", done: resources.length, total: resources.length });
   return plan;

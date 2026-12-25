@@ -4,8 +4,8 @@ import { extractMediaType } from "@jeswr/fetch-rdf";
 import { Group } from "@solid/object";
 import { DataFactory } from "n3";
 import { readAccess, writeAccess } from "./access.js";
-import { movedContent } from "./content.js";
-import { RUN_RECORD, reasons } from "./places.js";
+import { movedContent, SourceChanged } from "./content.js";
+import { RUN_RECORD, reasons, refusedFile } from "./places.js";
 import { executions, getsSharing, proveExecutionPhases, runInSlices } from "./planner.js";
 import {
   assertNotWider,
@@ -18,6 +18,7 @@ import {
 import {
   aclLink,
   PodFullError,
+  PodResponseError,
   parent,
   parse,
   requireOk,
@@ -108,6 +109,7 @@ export async function executeMigration(
             : reasons.notChosen,
     });
   for (const url of state.unmovable) result.skipped.push({ url, reason: reasons.name });
+  for (const [url, reason] of state.unavailable) result.skipped.push({ url, reason });
   const context = {
     sourceOwner: state.source.ownerWebId,
     targetOwner: state.target.ownerWebId,
@@ -119,7 +121,16 @@ export async function executeMigration(
   const bytesCopied = new Map<string, { bytes: Uint8Array; contentType: string }>();
   const written = new Map<string, EffectivePolicy>();
   const oldLinks: string[] = [];
-  const tooBig = new Set<string>();
+  const omitted = new Set<string>();
+  const problems: MigrationResult["failed"] = [];
+  function omit(entry: (typeof active)[number], reason: string, error: unknown) {
+    const { sourceUrl, targetUrl } = entry.state.resource;
+    const message = error instanceof Error ? error.message : String(error);
+    omitted.add(sourceUrl);
+    problems.push({ url: targetUrl, error: message });
+    result.skipped.push({ url: sourceUrl, reason });
+    log("warn", `${sourceUrl} — ${message}`);
+  }
   const checkCancel = () => opts.signal?.throwIfAborted();
   /** Created in the step that is running, so still empty. */
   let created: string | undefined;
@@ -296,8 +307,12 @@ export async function executeMigration(
         entry.state.exists
           ? !head.ok || head.headers.get("etag") !== entry.state.targetEtag
           : head.status !== 404
-      )
-        throw new TypeError("Target changed after review");
+      ) {
+        const error = new TypeError("Target changed after review");
+        if (entry.state.resource.kind === "container" || entry.shareOnly) throw error;
+        omit(entry, reasons.targetChanged, error);
+        continue;
+      }
       const targetEffective = effectivePolicy(
         state.targetSystem,
         current,
@@ -358,7 +373,12 @@ export async function executeMigration(
         );
     }
     await runInSlices(proveExecutionPhases(state, resources, targetDocs), opts);
-    const files = active.filter((e) => e.state.resource.kind === "resource" && !e.shareOnly);
+    const files = active.filter(
+      (e) =>
+        e.state.resource.kind === "resource" &&
+        !e.shareOnly &&
+        !omitted.has(e.state.resource.sourceUrl),
+    );
     const places = new Map(
       resources.map(({ state: { resource } }) => [resource.sourceUrl, resource.targetUrl]),
     );
@@ -368,25 +388,56 @@ export async function executeMigration(
       checkCancel();
       current = entry.state.resource.targetUrl;
       const { sourceUrl, targetUrl } = entry.state.resource;
-      const moved = await movedContent(sourceUrl, targetUrl, {
-        source: state.source,
-        target: state.target,
-        rewriteIris: state.rewriteIris,
-        rewriteWebId: state.rewriteWebId,
-        places,
-        signal: opts.signal,
-        onGraphProofOnly: (reason) =>
-          log(
-            "warn",
-            `${reason}. Copied the received bytes; their RDF graph matches the complete source graph, but duplicate triples, comments or formatting may differ.`,
-          ),
-      });
-      const { bytes, contentType } = moved;
-      if (moved.oldLinks) oldLinks.push(targetUrl);
-      validated.set(current, { bytes, contentType });
+      try {
+        const moved = await movedContent(sourceUrl, targetUrl, {
+          version: entry.state.sourceVersion,
+          source: state.source,
+          target: state.target,
+          rewriteIris: state.rewriteIris,
+          rewriteWebId: state.rewriteWebId,
+          places,
+          signal: opts.signal,
+          onGraphProofOnly: (reason) =>
+            log(
+              "warn",
+              `${reason}. Copied the received bytes; their RDF graph matches the complete source graph, but duplicate triples, comments or formatting may differ.`,
+            ),
+        });
+        const { bytes, contentType } = moved;
+        if (moved.oldLinks) oldLinks.push(targetUrl);
+        validated.set(current, { bytes, contentType });
+      } catch (error) {
+        checkCancel();
+        if (error instanceof PodResponseError && error.status === 401) throw error;
+        omit(
+          entry,
+          error instanceof SourceChanged
+            ? reasons.changed
+            : (error instanceof PodResponseError && refusedFile(error.status)) || reasons.invalid,
+          error,
+        );
+      }
+    }
+    // A folder containing only unreadable files must not leave a trail of empty
+    // containers behind. Truly empty source folders still move.
+    const hasChildren = new Set(
+      active.map((e) => parent(e.state.resource.targetUrl, state.target.root)),
+    );
+    const needed = new Set<string>();
+    for (const {
+      state: { resource },
+    } of active) {
+      if (hasChildren.has(resource.targetUrl) || omitted.has(resource.sourceUrl)) continue;
+      let url: string | undefined = resource.targetUrl;
+      while (url !== undefined && !needed.has(url)) {
+        needed.add(url);
+        url = parent(url, state.target.root);
+      }
     }
     const containers = active
-      .filter((e) => e.state.resource.kind === "container")
+      .filter(
+        (e) => e.state.resource.kind === "container" && needed.has(e.state.resource.targetUrl),
+      )
       .sort((a, b) => a.state.resource.targetUrl.length - b.state.resource.targetUrl.length);
     const lockFolder = async (index: number, entry: (typeof active)[number]) => {
       checkCancel();
@@ -467,12 +518,22 @@ export async function executeMigration(
       for (const [index, entry] of containers.entries()) await lockFolder(index, entry);
       for (const [index, entry] of files.entries()) {
         const { sourceUrl, targetUrl } = entry.state.resource;
+        if (omitted.has(sourceUrl)) continue;
         const size = validated.get(targetUrl)?.bytes.length as number;
         if (size < refused)
           try {
             await copyFile(index, entry);
             continue;
           } catch (error) {
+            if (
+              error instanceof PodResponseError &&
+              [400, 403, 404, 409, 410, 412, 415, 422].includes(error.status)
+            ) {
+              filling = false;
+              created = undefined;
+              omit(entry, error.status === 412 ? reasons.targetChanged : reasons.rejected, error);
+              continue;
+            }
             // Others may still fit, unless a smaller one was refused as well.
             const first = refused === Number.POSITIVE_INFINITY;
             if (!(error instanceof PodFullError && filling && first)) throw error;
@@ -481,7 +542,7 @@ export async function executeMigration(
             await takeBack();
           }
         log("warn", `${targetUrl} is too big for the new pod`);
-        tooBig.add(sourceUrl);
+        omitted.add(sourceUrl);
         result.skipped.push({ url: sourceUrl, reason: reasons.tooBig });
       }
     } catch (error) {
@@ -601,8 +662,12 @@ export async function executeMigration(
     } catch {
       throw new TypeError("Target owner no longer controls the root");
     }
-    result.verified = !result.stopped;
-    log("info", result.stopped ? "What arrived is verified" : "Migration verified");
+    if (problems.length && !result.copied.length && !result.stopped) {
+      result.failed.push(...problems);
+    } else {
+      result.verified = !result.stopped;
+      log("info", result.stopped ? "What arrived is verified" : "Migration verified");
+    }
   } catch (error) {
     if (opts.signal?.aborted) {
       result.cancelled = true;
@@ -621,8 +686,8 @@ export async function executeMigration(
     if (
       entry.state.resource.kind === "resource" &&
       !entry.shareOnly &&
-      !tooBig.has(entry.state.resource.sourceUrl) &&
-      !result.copied.includes(entry.state.resource.targetUrl) &&
+      !omitted.has(entry.state.resource.sourceUrl) &&
+      !bytesCopied.has(entry.state.resource.targetUrl) &&
       !(result.stopped && result.failed[0]?.url === entry.state.resource.targetUrl)
     )
       result.skipped.push({
@@ -633,7 +698,7 @@ export async function executeMigration(
             ? reasons.cancelled
             : reasons.unfinished,
       });
-  const mentions = oldLinks.filter((url) => result.copied.includes(url));
+  const mentions = oldLinks.filter((url) => bytesCopied.has(url));
   if (mentions.length) result.oldLinks = mentions;
   persist();
   return result;
