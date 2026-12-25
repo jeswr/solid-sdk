@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 // The real engine without its canvas, and everything the grid tells a screen reader about it.
 import "./drive-ui-dom";
 import type { IWorkbookData } from "@univerjs/core";
@@ -39,12 +40,16 @@ const headless = await vi.hoisted(async () => {
     return { univer, univerAPI: FUniver.newAPI(univer) };
   };
   const bridge = core.createIdentifier<{ getEditorDirty(): boolean }>("test.bridge");
+  const editors = core.createIdentifier<{ getFocusEditor(): unknown }>("test.editors");
+  const getFocusEditor = vi.fn();
   return {
     core,
     sheets,
     formula,
     create,
     bridge,
+    editors,
+    getFocusEditor,
     current: null as ReturnType<typeof create> | null,
   };
 });
@@ -60,6 +65,9 @@ vi.mock("@univerjs/presets", () => ({
     headless.current.univer
       .__getInjector()
       .add([headless.bridge, { useValue: { getEditorDirty: () => false } }]);
+    headless.current.univer
+      .__getInjector()
+      .add([headless.editors, { useValue: { getFocusEditor: headless.getFocusEditor } }]);
     return headless.current;
   },
 }));
@@ -70,6 +78,7 @@ vi.mock("@univerjs/preset-sheets-core", () => ({
   },
   IShortcutService: "shortcuts",
   IEditorBridgeService: headless.bridge,
+  IEditorService: headless.editors,
   ILayoutService: "layout",
   KeyCode: { F2: 113 },
   BaseFunction: headless.formula.BaseFunction,
@@ -260,6 +269,48 @@ it("describes the grid from the start, when a cell is already selected", () => {
     speech: { say, here },
   }).dispose();
   expect(here).toHaveBeenCalledExactlyOnceWith("blank, A1");
+});
+
+it("says what a key changed in the active editor, including a cell picked for a formula", async () => {
+  edit(true);
+  const editor = document.getElementById(CELL_EDITOR) as HTMLElement;
+  const press = (key: string, init: KeyboardEventInit = {}) =>
+    editor.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, ...init }));
+  let text = "New date";
+  let from = text.length;
+  let to = from;
+  headless.getFocusEditor.mockReturnValue({
+    getDocumentData: () => ({ body: { dataStream: `${text}\r\n` } }),
+    getSelectionRanges: () => [{ startOffset: from, endOffset: to }],
+  });
+  press("ArrowLeft");
+  from = to = 7;
+  expect(await said()).toEqual(["e"]);
+  press("ArrowLeft", { shiftKey: true });
+  from = 6;
+  expect(await said()).toEqual(["t selected"]);
+  press("Backspace");
+  text = "New dae";
+  to = 6;
+  expect(await said()).toEqual(["Deleted t"]);
+  press("ArrowLeft", { ctrlKey: true });
+  from = to = 4;
+  expect(await said()).toEqual(["da"]);
+  press("=");
+  text = "=";
+  from = to = 1;
+  expect(await said()).toEqual([]);
+  press("ArrowRight");
+  text = "=B1";
+  from = to = 3;
+  expect(await said()).toEqual(["B1"]);
+  press("ArrowRight");
+  text = "=C1";
+  expect(await said()).toEqual(["C1"]);
+  press("ArrowLeft");
+  edit(false);
+  expect(await said()).toEqual(["blank, A1"]);
+  headless.getFocusEditor.mockReset();
 });
 
 it("drops what it was about to say when typing starts", async () => {

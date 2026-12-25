@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 
 import { SHEET_PALETTE } from "@jeswr/solid-sheets";
 import {
@@ -23,6 +24,7 @@ import UniverPresetSheetsConditionalFormattingEnUS from "@univerjs/preset-sheets
 import {
   IDescriptionService,
   IEditorBridgeService,
+  IEditorService,
   ILayoutService,
   ISheetClipboardService,
   IShortcutService,
@@ -102,6 +104,7 @@ import { workbookToCsv } from "../univer-spike/workbook";
 import { combineExtras } from "../xlsx/combine";
 import { LIMITS } from "../xlsx/common";
 import { engineBar, hideFromAnyCell } from "./bar";
+import { readCaret } from "./caret";
 import { READING, sheetCommand } from "./commands";
 import { completeFunctions } from "./complete";
 import { followDateOrder, followPastedDates } from "./date-order";
@@ -220,6 +223,7 @@ export const mountUniver: MountEngine = async (container, options) => {
     options.speech &&
     gridKeyboard(container, {
       editing: () => editing,
+      caret: () => readCaret(injector.get(IEditorService).getFocusEditor()),
       say: options.speech.say,
       heading: (axis) => reader.heading(axis),
       moved: () => speaker?.changed(),
