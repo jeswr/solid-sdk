@@ -80,6 +80,8 @@ test("files from a phone and Outlook keep every detail, their groups and their p
   const detail = page.getByRole("region", { name: "Contact details", exact: true });
   await expect(detail.getByText(/^(2 January|January 2)$/)).toBeVisible();
   await detail.getByRole("button", { name: "Back to contacts", exact: true }).click();
+  // Back puts the keyboard on the row it came from, a frame or two later.
+  await expect(contactRow(page, "Import Aster")).toBeFocused();
   await contactRow(page, "Import Clover").press("Enter");
   await expect(detail.getByText("Baker", { exact: true })).toBeVisible();
   await page.goto("/contacts");
