@@ -13,6 +13,9 @@ const { SUITE_CSS_ACCESS, SUITE_CSS_PODS } = process.env;
 /** Pods under one ACP root can't read its rules, so an owner's answers can't be kept private. */
 const NO_ANSWERS = SUITE_CSS_ACCESS === "acp" && SUITE_CSS_PODS !== "subdomain";
 
+/** What needs an answer isn't listed where there can be none: every listed journey has to run. */
+const answered: typeof test = NO_ANSWERS ? (Object.assign(() => {}, test) as typeof test) : test;
+
 test.describe("asking for access", () => {
   // Two people throughout, and the first test turns requests on for the owner.
   test.describe.configure({ mode: "serial" });
@@ -143,53 +146,55 @@ test.describe("asking for access", () => {
     await theirs.close();
   });
 
-  test("where answers can't be kept private, the owner is pointed to Share", async () => {
-    test.skip(!NO_ANSWERS, "this server lets owners answer requests");
-    test.slow();
-    const theirs = await refused(await privateDocument("Allotment rota", "Alice: Mondays"));
-    await ask(theirs);
-    await sent(theirs);
-    const title = `${bob.person.name} would like to view Allotment rota`;
-    const page = await review(title);
-    const request = page.getByRole("dialog", { name: title });
-    await expect(request).toContainText(
-      "Requests can't be approved on this storage. Open the item and choose Share to give this person access.",
-    );
-    await expect(request.getByRole("button", { name: "Approve", exact: true })).toHaveCount(0);
-    const opened = page.waitForEvent("popup");
-    await request.getByRole("link", { name: /^Allotment rota/ }).click();
-    const document = await opened;
-    await document.getByRole("button", { name: "Share", exact: true }).click();
-    const dialog = document.getByRole("dialog");
-    const picker = dialog.getByRole("combobox", { name: "Add people", exact: true });
-    await picker.fill(bob.person.webId);
-    await picker.press("Enter");
-    await dialog.getByRole("button", { name: "Add", exact: true }).click();
-    await expect(
-      dialog
-        .getByRole("region", { name: "People with access", exact: true })
-        .getByRole("listitem")
-        .filter({ hasText: bob.person.name }),
-    ).toBeVisible({ timeout: 45_000 });
-    await dialog.getByRole("button", { name: "Done", exact: true }).click();
-    await theirs.reload();
-    await theirs.getByRole("button", { name: "Open with your account", exact: true }).click();
-    await expect(theirs.getByText("Alice: Mondays")).toBeVisible();
-    // Denying clears the request here too, instead of leaving it waiting for good.
-    await request.getByRole("button", { name: "Deny", exact: true }).click();
-    await page.getByRole("alertdialog").getByRole("button", { name: "Deny", exact: true }).click();
-    await expect(page.getByText(`You denied ${bob.person.name}'s request.`)).toBeVisible({
-      timeout: 45_000,
+  if (NO_ANSWERS)
+    test("where answers can't be kept private, the owner is pointed to Share", async () => {
+      test.slow();
+      const theirs = await refused(await privateDocument("Allotment rota", "Alice: Mondays"));
+      await ask(theirs);
+      await sent(theirs);
+      const title = `${bob.person.name} would like to view Allotment rota`;
+      const page = await review(title);
+      const request = page.getByRole("dialog", { name: title });
+      await expect(request).toContainText(
+        "Requests can't be approved on this storage. Open the item and choose Share to give this person access.",
+      );
+      await expect(request.getByRole("button", { name: "Approve", exact: true })).toHaveCount(0);
+      const opened = page.waitForEvent("popup");
+      await request.getByRole("link", { name: /^Allotment rota/ }).click();
+      const document = await opened;
+      await document.getByRole("button", { name: "Share", exact: true }).click();
+      const dialog = document.getByRole("dialog");
+      const picker = dialog.getByRole("combobox", { name: "Add people", exact: true });
+      await picker.fill(bob.person.webId);
+      await picker.press("Enter");
+      await dialog.getByRole("button", { name: "Add", exact: true }).click();
+      await expect(
+        dialog
+          .getByRole("region", { name: "People with access", exact: true })
+          .getByRole("listitem")
+          .filter({ hasText: bob.person.name }),
+      ).toBeVisible({ timeout: 45_000 });
+      await dialog.getByRole("button", { name: "Done", exact: true }).click();
+      await theirs.reload();
+      await theirs.getByRole("button", { name: "Open with your account", exact: true }).click();
+      await expect(theirs.getByText("Alice: Mondays")).toBeVisible();
+      // Denying clears the request here too, instead of leaving it waiting for good.
+      await request.getByRole("button", { name: "Deny", exact: true }).click();
+      await page
+        .getByRole("alertdialog")
+        .getByRole("button", { name: "Deny", exact: true })
+        .click();
+      await expect(page.getByText(`You denied ${bob.person.name}'s request.`)).toBeVisible({
+        timeout: 45_000,
+      });
+      await page.goto("/permissions/requests");
+      await expect(page.getByText("No requests waiting", { exact: false })).toBeVisible();
+      await page.close();
+      await document.close();
+      await theirs.close();
     });
-    await page.goto("/permissions/requests");
-    await expect(page.getByText("No requests waiting", { exact: false })).toBeVisible();
-    await page.close();
-    await document.close();
-    await theirs.close();
-  });
 
-  test("a document: asked for, approved from the notice, and opened to edit", async () => {
-    test.skip(NO_ANSWERS, "answers can't be kept private here");
+  answered("a document: asked for, approved from the notice, and opened to edit", async () => {
     test.slow();
     const link = await privateDocument("Allotment rota", "Alice: Mondays");
     const theirs = await refused(link);
@@ -240,8 +245,7 @@ test.describe("asking for access", () => {
     await theirs.close();
   });
 
-  test("a document: asked for and denied, and still shut", async () => {
-    test.skip(NO_ANSWERS, "answers can't be kept private here");
+  answered("a document: asked for and denied, and still shut", async () => {
     const link = await privateDocument("Surprise party", "Alice: the cake");
     const theirs = await refused(link);
     await ask(theirs);
@@ -261,8 +265,7 @@ test.describe("asking for access", () => {
     await theirs.close();
   });
 
-  test("an editor's request can be approved for viewing only", async () => {
-    test.skip(NO_ANSWERS, "answers can't be kept private here");
+  answered("an editor's request can be approved for viewing only", async () => {
     test.slow();
     const link = await privateDocument("Water rates", "Alice: 40 pounds");
     const theirs = await refused(link);
@@ -300,8 +303,7 @@ test.describe("asking for access", () => {
     await theirs.close();
   });
 
-  test("a note and a spreadsheet open in their apps once approved", async () => {
-    test.skip(NO_ANSWERS, "answers can't be kept private here");
+  answered("a note and a spreadsheet open in their apps once approved", async () => {
     test.slow();
     const page = await alice.context.newPage();
     await page.goto("/notes");
@@ -346,8 +348,7 @@ test.describe("asking for access", () => {
       });
   });
 
-  test("a file kept in Drive opens once approved", async () => {
-    test.skip(NO_ANSWERS, "answers can't be kept private here");
+  answered("a file kept in Drive opens once approved", async () => {
     test.slow();
     const page = await alice.context.newPage();
     await page.goto("/drive/my");
@@ -369,8 +370,7 @@ test.describe("asking for access", () => {
     await theirs.close();
   });
 
-  test("a project opens with its tasks once approved", async () => {
-    test.skip(NO_ANSWERS, "answers can't be kept private here");
+  answered("a project opens with its tasks once approved", async () => {
     test.slow();
     const page = await alice.context.newPage();
     await page.goto("/tasks/inbox");
@@ -399,8 +399,7 @@ test.describe("asking for access", () => {
     await theirs.close();
   });
 
-  test("a photo opens once approved", async () => {
-    test.skip(NO_ANSWERS, "answers can't be kept private here");
+  answered("a photo opens once approved", async () => {
     test.slow();
     const page = await alice.context.newPage();
     await page.goto("/photos");

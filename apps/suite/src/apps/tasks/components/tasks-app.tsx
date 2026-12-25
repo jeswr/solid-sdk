@@ -86,7 +86,7 @@ function TasksChrome({ children }: { children: ReactNode }) {
       projectUrl === lastingUrl &&
       tasks.status === "ready" &&
       !activeProject &&
-      !projectLoad
+      (!projectLoad || (projectLoad.status === "error" && projectLoad.refreshing))
     )
       void tasks.cache.openProject(projectUrl);
   }, [projectUrl, lastingUrl, activeProject, projectLoad, tasks.status, tasks.cache]);
