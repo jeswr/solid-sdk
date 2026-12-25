@@ -2,14 +2,19 @@
 // AUTHORED-BY Claude Opus 5.6
 // "Make private" in Permissions on a real server: it leaves the person's own profile readable, or
 // they could not sign in again. And the way back for someone whose profile was closed.
-import type { BrowserContext, Page } from "@playwright/test";
+import { parseRdf } from "@jeswr/fetch-rdf";
+import { writeAcp } from "@jeswr/pod-access";
+import { serialize } from "@jeswr/rdf-serialize";
+import type { Browser, BrowserContext, Page } from "@playwright/test";
+import { Agent } from "@solid/object";
+import { DataFactory } from "n3";
 import { POD_ORIGIN } from "./origins";
 import {
   createPerson,
   expect,
   newContext,
   type Person,
-  requestAs,
+  requestsAs,
   settled,
   signIn,
   test,
@@ -78,35 +83,58 @@ async function publicDocument(page: Page): Promise<string> {
   return url;
 }
 
-/** Another app of this person's closes their profile. */
-async function closeOutside(page: Page) {
-  await page.goto(`${POD_ORIGIN}/.account/login/password/`);
-  const client = await page.evaluate(async ({ email, password, webId }) => {
-    const call = async (url: string, body?: object) => {
-      const response = await fetch(url, {
-        // CSS refuses a content type on a request without a body.
-        headers: {
-          accept: "application/json",
-          ...(body && { "content-type": "application/json" }),
+/** Give just the owner access from this rule, independently of the Suite. */
+async function ownerOnly(resource: string) {
+  const url = `${resource}.acr`;
+  const body = await writeAcp(
+    {
+      grants: [
+        {
+          who: [[{ kind: "agent", webId: robin.webId }]],
+          modes: new Set(["read", "write", "control"]),
+          appliesTo: resource.endsWith("/") ? "both" : "resource",
+          except: [],
+          source: { url, node: url },
         },
-        ...(body && { method: "POST", body: JSON.stringify(body) }),
-      });
-      if (!response.ok) throw new Error(`Account API ${response.status}`);
-      return response.json();
-    };
-    await call("/.account/login/password/", { email, password });
-    const { controls } = await call("/.account/");
-    return call(controls.account.clientCredentials, { name: "outside", webId });
-  }, robin);
-  const url = `${profile()}.acr`;
-  const body = `@prefix acl: <http://www.w3.org/ns/auth/acl#>. @prefix acp: <http://www.w3.org/ns/solid/acp#>.
-<${url}> a acp:AccessControlResource; acp:resource <${profile()}>; acp:accessControl [ acp:apply [
-  acp:allow acl:Read, acl:Write, acl:Control; acp:anyOf [ acp:agent <${robin.webId}> ] ] ].`;
-  const refused = await page.evaluate(requestAs, {
-    ...{ id: client.id, secret: client.secret, endpoint: `${POD_ORIGIN}/.oidc/token` },
-    requests: [{ method: "PUT", url, body }],
-  });
-  expect(refused).toEqual([]);
+      ],
+      denials: [],
+    },
+    resource,
+    url,
+    "css",
+  );
+  return { method: "PUT", url, body };
+}
+
+/** CSS 7 and 8 also open the top listing and README on a new ACP account. */
+async function onlyProfilePublic(browser: Browser) {
+  const page = await stranger.newPage();
+  await page.goto(`${POD_ORIGIN}/.account/login/password/`);
+  const text = await page.evaluate(async (url) => {
+    const response = await fetch(url, {
+      credentials: "omit",
+      redirect: "error",
+      headers: { accept: "text/turtle" },
+    });
+    if (!response.ok) throw new Error("Expected an open profile");
+    return response.text();
+  }, profile());
+  await page.close();
+  const dataset = await parseRdf(text, "text/turtle", { baseIRI: profile() });
+  // Sign-in must still find the storage with a private top folder on CSS 8.
+  new Agent(robin.webId, dataset, DataFactory).pimStorage.add(robin.storage);
+  const body = await serialize([...dataset], { format: "text/turtle" });
+  const readme = `${robin.storage}README`;
+  expect(
+    await requestsAs(browser, robin, [
+      { method: "PUT", url: profile(), body },
+      await ownerOnly(readme),
+      await ownerOnly(robin.storage),
+    ]),
+  ).toEqual([]);
+  expect(await strangerGets(robin.storage)).toBe(401);
+  expect(await strangerGets(readme)).toBe(401);
+  expect(await strangerGets(profile())).toBe(200);
 }
 
 test("Make private leaves the profile open, and its owner can sign in again", async () => {
@@ -123,6 +151,7 @@ test("Make private leaves the profile open, and its owner can sign in again", as
   await expect(page.getByText("Other public and signed-in access removed")).toBeVisible();
   await settled(page);
   expect(await strangerGets(holiday)).toBe(401);
+  expect(await strangerGets(robin.storage)).toBe(401);
   expect(await strangerGets(profile())).toBe(200);
   await expect(
     everyone(page).getByRole("button", { name: "Make private", exact: true }),
@@ -140,7 +169,10 @@ test("Make private leaves the profile open, and its owner can sign in again", as
 });
 
 if (ACP)
-  test("on an ACP pod with only the profile public, Make private is disabled", async () => {
+  test("on an ACP pod with only the profile public, Make private is disabled", async ({
+    browser,
+  }) => {
+    await onlyProfilePublic(browser);
     const page = await context.newPage();
     await signIn(page, robin);
     await page.goto("/permissions");
@@ -158,9 +190,7 @@ test("a closed profile can be opened again from the page, and closing it is aske
   const page = await context.newPage();
   await signIn(page, robin);
   if (ACP) {
-    const outside = await newContext(browser);
-    await closeOutside(await outside.newPage());
-    await outside.close();
+    expect(await requestsAs(browser, robin, [await ownerOnly(profile())])).toEqual([]);
   } else {
     await page.goto("/permissions/a/public");
     await page.getByRole("switch", { name: "Identity for Anyone with the link" }).click();
