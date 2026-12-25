@@ -1,12 +1,15 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 /**
  * What Home shows for today, read from the records it has already loaded: no extra requests,
  * and the same live updates and saved copies as the cards.
  */
 
+import { EVENT_STATUS, eventDates } from "@jeswr/solid-events";
 import { resolveSuiteResource } from "@jeswr/suite-sdk/shared";
 import { NS } from "@jeswr/suite-vocab";
 import { type CalendarEvent, expandEvent, readEvent } from "@/apps/calendar/lib/model";
+import { invitationData } from "@/apps/events/lib/agenda";
 import { taskDetails } from "@/apps/tasks/lib/model/task";
 import { localDayKey } from "@/apps/tasks/lib/views/days";
 import { appItemPage } from "@/lib/app-item";
@@ -97,6 +100,24 @@ export function weekEvents(
     .filter((item) => !subjectOf(item.dataset, item.subject).types.includes(CALENDAR))
     .flatMap((item) => {
       const found = tryRead(() => {
+        const invitation = invitationData(item.subject.value, item.dataset);
+        if (invitation) {
+          if (
+            invitation.eventStatus === EVENT_STATUS.cancelled ||
+            invitation.publication === "draft"
+          )
+            return [];
+          // Home keeps this list for the week. Keep the following dates too so that
+          // listsOn can advance offline, with room for the clock difference either side.
+          return eventDates(invitation, { from: now, most: DAYS_AHEAD + 2 }).map(
+            ({ start, end }) => ({
+              name: invitation.name,
+              location: invitation.location,
+              start,
+              end,
+            }),
+          );
+        }
         const event = readEvent(item.subject.value, item.dataset);
         return event && expandEvent(event, from, to, zone);
       });
@@ -198,6 +219,11 @@ export function openIn(item: DomainItem, storageUrl: string) {
   const { termType, value } = item.subject;
   if (termType === "NamedNode" && value.includes("#") && !value.endsWith("#it"))
     return { app: "home" as const, href: itemHref(item) };
+  // A hosted invitation also says schema:Event, but its own link opens Events.
+  if (item.dataType?.id === "agenda") {
+    const page = appItemPage(item.url, storageUrl);
+    if (page?.app === "events") return { app: page.app, href: page.href };
+  }
   const { app, href } = resolveSuiteResource(
     {
       url: isWorkbookIndex(item) ? new URL(".", item.url).href : item.url,

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 import { createEventsRepository, EVENT_STATUS, type EventData } from "@jeswr/solid-events";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PodSession } from "../src/lib/session/pod-session";
@@ -130,6 +131,37 @@ function failing(prefix: string, response?: () => Response) {
 const refused = () => new Response(null, { status: 500 });
 
 describe("the events a person hosts", () => {
+  it("lists the next date still going ahead, with the same link and no second recurrence", async () => {
+    const series = {
+      startDate: new Date("2026-12-21T15:00:00Z"),
+      endDate: new Date("2026-12-21T17:00:00Z"),
+      timeZone: "UTC",
+      repeats: "FREQ=WEEKLY;COUNT=3",
+      skippedDates: [new Date("2026-12-28")],
+    };
+    await host("weekly", series);
+    await host("none", {
+      ...series,
+      skippedDates: [new Date("2026-12-21"), ...series.skippedDates, new Date("2027-01-04")],
+    });
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-23") });
+    try {
+      const { items } = await loadHosted(demo.visit().session);
+      expect(items).toMatchObject([
+        {
+          url: address("weekly"),
+          data: {
+            start: new Date("2027-01-04T15:00:00Z"),
+            end: new Date("2027-01-04T17:00:00Z"),
+          },
+        },
+      ]);
+      expect(items[0]?.data.recurrence).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("are a layer beside the calendars, with only those that take place", async () => {
     await host("launch");
     await host("draft", { name: "Seed swap", publication: "draft" });
