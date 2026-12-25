@@ -26,6 +26,8 @@ export interface KeptChanges {
   formAnswers?: number;
   /** Changes to the Recipes shopping list not sent. */
   shopping?: number;
+  /** Changes to trips not sent. */
+  trips?: number;
   /** Calendar changes not sent. */
   calendar?: number;
   /** Deletions confirmed in Home and not carried out. */
@@ -94,6 +96,7 @@ export function keptChangesPhrase(kept: KeptChanges) {
     ),
     ...counted(kept.formAnswers, "form with unsent answers", "forms with unsent answers"),
     ...counted(kept.shopping, "change to your shopping list", "changes to your shopping list"),
+    ...counted(kept.trips, "change to your trips", "changes to your trips"),
     ...counted(kept.contacts, "change to your contacts", "changes to your contacts"),
     ...counted(kept.calendar, "change to your calendar", "changes to your calendar"),
     ...counted(

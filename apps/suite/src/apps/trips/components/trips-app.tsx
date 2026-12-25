@@ -26,7 +26,13 @@ import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { findTrip, othersTrip, readView, tripHolding, tripHref, tripsIn } from "../lib/address";
 import { localDay } from "../lib/when";
-import { TripsProvider, useReadOnly, useTrips } from "../state/trips-context";
+import {
+  TripsProvider,
+  usePodAway,
+  useReadOnly,
+  useTrips,
+  useWaiting,
+} from "../state/trips-context";
 import { BookingEditor, TripEditor } from "./editors";
 import { ImportDialog } from "./import-dialog";
 import { OpenedTrips } from "./opened-trips";
@@ -53,6 +59,7 @@ function Workspace() {
     useTrips();
   const router = useRouter();
   const params = useSearchParams();
+  const waiting = useWaiting();
   const now = useNow();
   const today = localDay(now);
   const view = readView(params.get("view"));
@@ -109,6 +116,7 @@ function Workspace() {
   ) => records(state.getSnapshot()).find(({ id }) => id === state.resolveId(record.id)) ?? record;
   const [scan, setScan] = useState<Scan>();
   const connection = useReadOnly();
+  const away = usePodAway();
   // A new trip opens at a temporary address; once saved, the page takes its lasting one.
   const address = trip && !trip.id.startsWith("pending:") ? tripHref(trip.id) : undefined;
   useEffect(() => {
@@ -143,7 +151,7 @@ function Workspace() {
           </DropdownMenuItem>
         )}
         <DropdownMenuItem onSelect={() => setImporting({})}>From an email or file</DropdownMenuItem>
-        <DropdownMenuItem onSelect={runScan} disabled={scan?.status === "running"}>
+        <DropdownMenuItem onSelect={runScan} disabled={away.disabled || scan?.status === "running"}>
           Find bookings in my pod
         </DropdownMenuItem>
       </DropdownMenuContent>
@@ -195,7 +203,12 @@ function Workspace() {
           <div className="tr-notice tr-sharing" role="status">
             <p>
               We couldn't reach your pod, so these are your trips as they were on{" "}
-              {formatDateTime(savedAt)}. You can change them once you're connected.
+              {formatDateTime(savedAt)}.{" "}
+              {connection.disabled
+                ? "You can change them once you're connected."
+                : waiting
+                  ? "Saved on this device. It goes to your pod when you're back online."
+                  : "Changes you make are kept on this device and go to your pod when you're back online."}
             </p>
             <Button size="sm" variant="outline" onClick={retry}>
               Try again

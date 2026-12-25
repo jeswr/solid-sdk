@@ -28,6 +28,7 @@ import {
   purgeCacheKey,
   CACHE_PREFIX as TASKS_CACHE_PREFIX,
 } from "@/apps/tasks/state/offline-cache-key";
+import { TRIP_CHANGES_PREFIX } from "@/apps/trips/lib/data/offline-key";
 import { SAVED_TRIPS_PREFIX } from "@/apps/trips/lib/data/saved";
 import { SPARE_TICKETS_PREFIX } from "@/apps/trips/lib/data/tickets";
 import { WALLET_CACHE_PREFIX } from "@/apps/wallet/state/offline-cache-key";
@@ -47,7 +48,8 @@ export type UnsavedKind =
   | "presentations"
   | "pages"
   | "formAnswers"
-  | "shopping";
+  | "shopping"
+  | "trips";
 export type UnsavedCount = Partial<Record<UnsavedKind, number>>;
 
 /** Whether the rest of a key (after the entry's prefix) names this account. */
@@ -361,6 +363,15 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
     atSignOut: "unsaved",
     counts: "shopping",
     items: (rest, value) => listItems(rest, value),
+  },
+  // Changes to trips made with no connection, until the pod has them.
+  {
+    prefix: TRIP_CHANGES_PREFIX,
+    owns: byWebId,
+    shared: "storage",
+    atSignOut: "unsaved",
+    counts: "trips",
+    items: (rest, value) => listItems(rest, value, "waiting"),
   },
   // A note typed on a recipe, until Recipes has saved it. Removed when it is.
   {
