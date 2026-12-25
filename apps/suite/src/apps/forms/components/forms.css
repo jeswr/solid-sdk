@@ -68,6 +68,7 @@
 .fm-sidebar,
 .fm-sidebar nav {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
 }
 .fm-sidebar {
@@ -100,6 +101,7 @@
 }
 .fm-sidebar ul {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-1);
 }
 .fm-sidebar a {
@@ -228,6 +230,10 @@
 .fm-form-card {
   gap: var(--space-3);
   border-top: 4px solid var(--app-forms);
+}
+.fm-page .fm-trash-name {
+  font-size: var(--text-md);
+  overflow-wrap: anywhere;
 }
 .fm-card-head {
   display: flex;

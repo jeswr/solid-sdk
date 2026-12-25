@@ -14,6 +14,7 @@ import type { PodSession } from "@/lib/session/pod-session";
 import { useAppSearchItems } from "@/shell/search/search-context";
 import type { FormAccess } from "../lib/data/access";
 import { type FormsLibrary, openForms } from "../lib/data/open-store";
+import { eraseForm, hasExpired } from "../lib/data/remove";
 import type { StoredForm } from "../lib/data/store";
 import { formHref } from "../lib/form-url";
 import { type FormModel, hasClosedEverywhere } from "../lib/questions";
@@ -32,6 +33,8 @@ interface FormsState {
   skipped: number;
 }
 interface FormsValue extends FormsState {
+  /** Deleted forms that can still be brought back, the last one deleted first. */
+  trash: FormEntry[];
   session: PodSession;
   /** Undefined until the person's forms folder is open. */
   library: FormsLibrary | undefined;
@@ -86,9 +89,9 @@ export function FormsProvider({ session, children }: { session: PodSession; chil
       setLibrary(opened);
       const { forms, skipped } = await opened.store.list();
       if (!live) return;
-      const newest = forms.sort(
-        (a, b) => (b.modified?.getTime() ?? 0) - (a.modified?.getTime() ?? 0),
-      );
+      const newest = forms
+        .filter(({ model }) => !hasExpired(model))
+        .sort((a, b) => (b.modified?.getTime() ?? 0) - (a.modified?.getTime() ?? 0));
       setState((current) => ({
         status: "ready",
         // What is already known about a form stays while it is checked again.
@@ -123,6 +126,9 @@ export function FormsProvider({ session, children }: { session: PodSession; chil
           ),
         }));
       }
+      // One that can't be deleted now is tried again the next time Forms opens.
+      for (const form of forms)
+        if (live && hasExpired(form.model)) await eraseForm(opened, form).catch(() => {});
     };
     load().catch(() => {
       // A list that is already showing stays; only a first load that fails has nothing to show.
@@ -135,11 +141,19 @@ export function FormsProvider({ session, children }: { session: PodSession; chil
       live = false;
     };
   }, [session, attempt]);
+  const kept = useMemo(() => state.entries.filter(({ model }) => !model.deleted), [state.entries]);
+  const trash = useMemo(
+    () =>
+      state.entries
+        .filter(({ model }) => model.deleted)
+        .sort((a, b) => String(b.model.deleted).localeCompare(String(a.model.deleted))),
+    [state.entries],
+  );
   useAppSearchItems(
     session.webId,
     "forms",
     state.status === "ready"
-      ? state.entries.map(({ url, model, modified }) => ({
+      ? kept.map(({ url, model, modified }) => ({
           id: url,
           title: model.label ?? "Untitled form",
           body: model.description ?? "",
@@ -154,6 +168,8 @@ export function FormsProvider({ session, children }: { session: PodSession; chil
   const value = useMemo<FormsValue>(
     () => ({
       ...state,
+      entries: kept,
+      trash,
       session,
       library,
       put,
@@ -175,7 +191,7 @@ export function FormsProvider({ session, children }: { session: PodSession; chil
         put(form);
       },
     }),
-    [state, session, library, put],
+    [state, kept, trash, session, library, put],
   );
   return <FormsContext.Provider value={value}>{children}</FormsContext.Provider>;
 }

@@ -2,14 +2,6 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
   Badge,
   Button,
   DropdownMenu,
@@ -28,19 +20,16 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { formatDay } from "@/lib/dates";
 import { AppHeading } from "@/shell/app-frame";
-import { formParam } from "../lib/form-url";
+import { formParam, TRASH } from "../lib/form-url";
 import { atAddress, hasClosed } from "../lib/questions";
 import { type FormTemplate, templates } from "../lib/templates";
 import { type AnswerView, answerViews } from "./answers-view";
 import { FormPage, type FormView, formViews } from "./form-page";
 import { type FormEntry, useForms } from "./forms-context";
 import { accessText, copyFillLink, isOpen, ShareDialog } from "./share-dialog";
+import { TrashView } from "./trash-view";
 import { useDeleteForm } from "./use-delete-form";
 import { useMakeForm } from "./use-make-form";
-
-/** The day it was here, as `formatDay` takes it. */
-const localDay = (date: Date) =>
-  new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
 
 /** The address bar names the open form and what is showing, so Back and reload both work. */
 function address(name: string, view?: FormView, answers?: AnswerView) {
@@ -58,10 +47,10 @@ export function FormsHome() {
   const params = useSearchParams();
   const name = params.get("form");
   const { library } = forms;
-  const entry = forms.entries.find(
-    ({ url }) => library && (formParam(url, library.store.formsFolder) === name || url === name),
-  );
-  if (!name) return <FormsList />;
+  const isNamed = ({ url }: FormEntry) =>
+    !!library && (formParam(url, library.store.formsFolder) === name || url === name);
+  const entry = forms.entries.find(isNamed);
+  if (!name) return params.get("view") === "trash" ? <TrashView /> : <FormsList />;
   if (entry)
     return (
       <FormPage
@@ -76,6 +65,19 @@ export function FormsHome() {
     return <LoadingSkeleton preset="document" label="Opening form…" />;
   if (forms.status === "error")
     return <ErrorState error="unreachable" actions={{ retry: forms.reload }} />;
+  if (forms.trash.some(isNamed))
+    return (
+      <EmptyState
+        headingLevel={2}
+        title="This form is in Trash"
+        body="Restore it there to see its questions and answers."
+        primaryAction={
+          <Button asChild>
+            <Link href={TRASH}>Open Trash</Link>
+          </Button>
+        }
+      />
+    );
   return (
     <EmptyState
       headingLevel={2}
@@ -144,7 +146,7 @@ function FormsList() {
                   address(formParam(form.url, library?.store.formsFolder ?? ""), view)
                 }
                 share={() => setSharing(form)}
-                remove={() => deleting.remove(form)}
+                remove={() => void deleting.remove(form)}
                 duplicate={() =>
                   void make(
                     form.url,
@@ -164,7 +166,6 @@ function FormsList() {
         )}
       </section>
       {sharing && <ShareDialog form={sharing} close={() => setSharing(undefined)} />}
-      <DeleteForm form={deleting.asking} close={deleting.cancel} confirm={deleting.confirm} />
       <IconButton
         className="fm-fab"
         size="icon"
@@ -230,40 +231,8 @@ function Card({
           <span className="sr-only"> to {label}</span>
         </Link>
         {!!fresh && <Badge>{fresh} new</Badge>}
-        {modified && <span className="fm-muted">Edited {formatDay(localDay(modified))}</span>}
+        {modified && <span className="fm-muted">Edited {formatDay(modified)}</span>}
       </div>
     </li>
-  );
-}
-
-function DeleteForm({
-  form,
-  close,
-  confirm,
-}: {
-  form: FormEntry | undefined;
-  close: () => void;
-  confirm: () => void;
-}) {
-  const answers = form?.answers;
-  return (
-    <AlertDialog open={!!form} onOpenChange={(value) => !value && close()}>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>Delete “{form?.model.label ?? "Untitled form"}”?</AlertDialogTitle>
-          <AlertDialogDescription>
-            The form and{" "}
-            {answers ? `its ${answers} ${answers === 1 ? "answer" : "answers"}` : "all its answers"}{" "}
-            are deleted. You can't undo this.
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>Cancel</AlertDialogCancel>
-          <AlertDialogAction variant="destructive" onClick={confirm}>
-            Delete form
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
   );
 }

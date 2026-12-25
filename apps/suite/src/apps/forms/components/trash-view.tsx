@@ -1,0 +1,133 @@
+// AUTHORED-BY Claude Opus 5.6
+"use client";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  Button,
+  EmptyState,
+  ErrorState,
+  LoadingSkeleton,
+  toast,
+} from "@jeswr/suite-ui";
+import { useEffect, useRef, useState } from "react";
+import { formatDay } from "@/lib/dates";
+import { AppHeading } from "@/shell/app-frame";
+import { erasedAfter, eraseForm, TRASH_DAYS } from "../lib/data/remove";
+import { type FormEntry, useForms } from "./forms-context";
+import { useDeleteForm } from "./use-delete-form";
+
+const nameOf = (form: FormEntry) => form.model.label ?? "Untitled form";
+const answersOf = ({ answers }: FormEntry) =>
+  answers === undefined
+    ? "all its answers"
+    : `its ${answers} ${answers === 1 ? "answer" : "answers"}`;
+
+/** Deleted forms, which come back with their answers until their time is up. */
+export function TrashView() {
+  const { status, trash, library, reload, drop, restore } = useForms();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const deleting = useDeleteForm(() => {});
+  const [asking, setAsking] = useState<FormEntry>();
+  useEffect(() => {
+    document.title = "Trash · Forms · Solid Suite";
+  }, []);
+  if (status === "loading") return <LoadingSkeleton preset="grid" label="Loading Trash…" />;
+  if (status === "error") return <ErrorState error="unreachable" actions={{ retry: reload }} />;
+  const erase = async (form: FormEntry) => {
+    if (!library) return;
+    drop(form.url);
+    try {
+      await eraseForm(library, form);
+      toast(`Deleted “${nameOf(form)}” for good`);
+    } catch {
+      restore(form);
+      toast.error("Couldn't delete all of the form. Try again.");
+    }
+  };
+  return (
+    <section className="fm-stack">
+      <AppHeading ref={heading} tabIndex={-1}>
+        Trash
+      </AppHeading>
+      <p className="fm-muted">
+        Deleted forms stay here with their answers for {TRASH_DAYS} days. Nobody can answer them.
+      </p>
+      {!trash.length ? (
+        <EmptyState
+          title="Trash is empty"
+          body="A form you delete can be brought back from here."
+        />
+      ) : (
+        <ul className="fm-grid">
+          {trash.map((form) => {
+            const { url, model, answers } = form;
+            return (
+              <li key={url} className="fm-card fm-form-card">
+                <h2 className="fm-trash-name">{nameOf(form)}</h2>
+                <p className="fm-muted">
+                  {answers === undefined
+                    ? ""
+                    : `${answers} ${answers === 1 ? "answer" : "answers"} · `}
+                  Deleted for good on {formatDay(erasedAfter(model.deleted as string))}
+                </p>
+                <div className="fm-actions">
+                  <Button
+                    variant="outline"
+                    aria-label={`Restore ${nameOf(form)}`}
+                    size="sm"
+                    onClick={() => {
+                      heading.current?.focus();
+                      void deleting.restore(form);
+                    }}
+                  >
+                    Restore
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-label={`Delete forever: ${nameOf(form)}`}
+                    onClick={() => setAsking(form)}
+                  >
+                    Delete forever
+                  </Button>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <AlertDialog open={!!asking} onOpenChange={(open) => !open && setAsking(undefined)}>
+        <AlertDialogContent
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            heading.current?.focus();
+          }}
+        >
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete “{asking && nameOf(asking)}” forever?</AlertDialogTitle>
+            <AlertDialogDescription>
+              The form and {asking && answersOf(asking)} are deleted. This can't be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={() => {
+                if (asking) void erase(asking);
+              }}
+            >
+              Delete forever
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </section>
+  );
+}

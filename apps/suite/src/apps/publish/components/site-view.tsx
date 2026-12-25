@@ -53,8 +53,12 @@ export async function tellUnpublished(work: Promise<boolean>): Promise<void> {
   else toast.dismiss(notice);
 }
 /** Whether readers can reach the site, or publishing it stopped part of the way. */
-export function siteStatus(site: StoredSite, pages: readonly StoredPage[]) {
-  if (site.data.publicUrl) return "public";
+export function siteStatus(
+  site: StoredSite,
+  pages: readonly StoredPage[],
+  closed: readonly string[],
+) {
+  if (site.data.publicUrl) return closed.includes(site.url) ? "closed" : "public";
   return pages.some((page) => page.data.status === "published") ? "unfinished" : "private";
 }
 /** The state of the public copy, and one button to finish it if something went wrong. */
@@ -62,12 +66,32 @@ function Freshness({ site, pages }: { site: StoredSite; pages: readonly StoredPa
   const { workspace, snapshot } = usePublish();
   const offline = useNeedsConnection();
   const behind = snapshot.outdated.includes(site.url);
-  const unfinished = siteStatus(site, pages) === "unfinished";
+  const status = siteStatus(site, pages, snapshot.closed);
+  const unfinished = status === "unfinished";
   if (snapshot.pending && (behind || unfinished))
     return (
       <p className="pub-notice" role="status">
         Updating your public site…
       </p>
+    );
+  if (status === "closed")
+    return (
+      <div className="pub-notice" role="status">
+        <p>
+          Readers can't open this site, because it was made private outside Publish. What you change
+          here stays private too.
+        </p>
+        <Button
+          size="sm"
+          disabled={offline.disabled || snapshot.pending > 0}
+          title={offline.disabled ? offline.reason : undefined}
+          onClick={async () => {
+            if (await workspace.reopen(site.url)) toast.success("Your site is public again.");
+          }}
+        >
+          Make it public again
+        </Button>
+      </div>
     );
   if (!behind && !unfinished) return null;
   async function finish() {
@@ -97,7 +121,7 @@ function Freshness({ site, pages }: { site: StoredSite; pages: readonly StoredPa
   );
 }
 export function SiteView({ site, pages }: { site: StoredSite; pages: StoredPage[] }) {
-  const { workspace, repository, session } = usePublish();
+  const { workspace, repository, session, snapshot } = usePublish();
   const offline = useNeedsConnection();
   const [settings, showSettings] = useState(false);
   const [preview, setPreview] = useState<{ slug?: string }>();
@@ -106,7 +130,7 @@ export function SiteView({ site, pages }: { site: StoredSite; pages: StoredPage[
   const root = repository.publicUrl(site);
   // Until readers can't open a page any more, it stays where it was.
   const [leaving, setLeaving] = useState<ReadonlyMap<string, StoredPage>>(new Map());
-  const status = leaving.size ? "public" : siteStatus(site, pages);
+  const status = leaving.size ? "public" : siteStatus(site, pages, snapshot.closed);
   const demo = session.mode === "demo";
   const content = useMemo(() => previewPages(pages), [pages]);
   const shown = pages.filter((page) =>
@@ -190,7 +214,7 @@ export function SiteView({ site, pages }: { site: StoredSite; pages: StoredPage[
             </IconButton>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            {published && (
+            {published && status === "public" && (
               <>
                 {demo ? (
                   <DropdownMenuItem onSelect={() => setPreview({ slug: page.data.slug })}>
@@ -207,15 +231,15 @@ export function SiteView({ site, pages }: { site: StoredSite; pages: StoredPage[
                   Copy link
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  disabled={offline.disabled || leaving.has(page.url)}
-                  onSelect={() =>
-                    setQuestion(questions.unpublish(title, () => void unpublish(page)))
-                  }
-                >
-                  Unpublish
-                </DropdownMenuItem>
               </>
+            )}
+            {published && (
+              <DropdownMenuItem
+                disabled={offline.disabled || leaving.has(page.url)}
+                onSelect={() => setQuestion(questions.unpublish(title, () => void unpublish(page)))}
+              >
+                Unpublish
+              </DropdownMenuItem>
             )}
             <DropdownMenuItem disabled={offline.disabled} onSelect={() => void duplicate(page)}>
               Duplicate
@@ -298,7 +322,7 @@ export function SiteView({ site, pages }: { site: StoredSite; pages: StoredPage[
                   onSelect={() =>
                     setQuestion({
                       title: `Delete “${site.data.name}”?`,
-                      body: `The site and ${pages.length === 1 ? "its one page" : `all ${pages.length} of its pages`} are deleted for good, along with their pictures. Its public address stops working.`,
+                      body: `The site and ${pages.length === 1 ? "its one page" : `all ${pages.length} of its pages`} are deleted, along with their pictures, and its public address stops working. This can't be undone.`,
                       action: "Delete site",
                       run: () => void removeSite(),
                     })

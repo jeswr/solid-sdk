@@ -6,6 +6,7 @@ import {
   type PageData,
   PublicationError,
   type PublishRepository,
+  SiteClosedError,
   type SiteData,
   type StoredPage,
   type StoredSite,
@@ -29,6 +30,8 @@ export interface PublishSnapshot extends PublishData {
   error: string | null;
   /** Public sites whose readers do not yet see everything that is saved. */
   outdated: readonly string[];
+  /** Sites with published pages that readers can't open, because they were closed in another app. */
+  closed: readonly string[];
 }
 type Change = (data: PublishData) => PublishData;
 export const CHANGED_ELSEWHERE = "This was changed in another tab or on another device.";
@@ -53,10 +56,12 @@ export function createPublishWorkspace(
     pending: 0,
     error: null,
     outdated: [],
+    closed: [],
   };
   // The public files say themselves whether they are up to date (`repository.isCurrent`), so this
   // needs no memory: whatever a closed tab left unfinished is found when Publish next opens.
   const outdated = new Set<string>();
+  const closed = new Set<string>();
   const refreshing = new Set<string>();
   /** Drafts out of sight that are deleted once there has been time to undo that. */
   const leaving = new Map<string, () => void>();
@@ -80,7 +85,14 @@ export function createPublishWorkspace(
           ]),
         ),
       };
-    snapshot = { ...visible, status, pending: pending.length, error, outdated: [...outdated] };
+    snapshot = {
+      ...visible,
+      status,
+      pending: pending.length,
+      error,
+      outdated: [...outdated],
+      closed: [...closed],
+    };
     for (const listener of listeners) listener();
   }
   const site = (url: string) => {
@@ -149,12 +161,22 @@ export function createPublishWorkspace(
         entry.url.startsWith(new URL("./", url).href),
       );
       let current = true;
+      let shut = false;
       try {
-        current = await repository.isCurrent(value, { items, invalid });
+        shut =
+          items.some((page) => page.data.status === "published") &&
+          (await repository.isClosed(value));
+        current = shut || (await repository.isCurrent(value, { items, invalid }));
       } catch {
         // The public site can't be read now. It is checked again the next time Publish opens.
+        continue;
       }
       if (!active || check !== checking) return;
+      if (shut !== closed.has(url)) {
+        if (shut) closed.add(url);
+        else closed.delete(url);
+        emit();
+      }
       if (!current && baseline.sites.some((entry) => entry.url === url)) void refresh(url);
     }
   }
@@ -179,9 +201,9 @@ export function createPublishWorkspace(
     baseline = { ...baseline, pages: { ...baseline.pages, [siteUrl]: items } };
   }
   /** Bring the public files up to date after the writes already queued. */
-  function refresh(siteUrl: string): Promise<boolean> {
+  function refresh(siteUrl: string, reopen = false): Promise<boolean> {
     outdated.add(siteUrl);
-    if (refreshing.has(siteUrl)) return Promise.resolve(true);
+    if (refreshing.has(siteUrl) && !reopen) return Promise.resolve(true);
     refreshing.add(siteUrl);
     return mutate(
       (value) => value,
@@ -189,7 +211,8 @@ export function createPublishWorkspace(
         refreshing.delete(siteUrl);
         const current = site(siteUrl);
         if (current.data.publicUrl) {
-          baseline = replaceSite(baseline, await repository.refreshPublic(current));
+          baseline = replaceSite(baseline, await repository.refreshPublic(current, reopen));
+          if (reopen) closed.delete(siteUrl);
           // It also finishes an unpublish that stopped, which makes that page a draft.
           await rereadPages(siteUrl).catch(() => {});
         }
@@ -337,7 +360,7 @@ export function createPublishWorkspace(
       url: string,
       data: PageData,
       mode: "draft" | "publish" | "unpublish" | "discard",
-      confirmed = false,
+      confirmed: boolean | "reopen" = false,
     ) {
       return mutate(
         (value) => {
@@ -384,6 +407,7 @@ export function createPublishWorkspace(
                   ? await repository.publish(currentSite, currentPage, data, confirmed)
                   : await repository.unpublish(currentSite, currentPage);
               baseline = replaceSite(baseline, result.site);
+              if (mode === "publish" && confirmed === "reopen") closed.delete(siteUrl);
               store(result.page);
               // In a site that wasn't public, any other page marked as published became a draft.
               if (
@@ -398,6 +422,11 @@ export function createPublishWorkspace(
               if (outdated.delete(siteUrl)) await rereadPages(siteUrl).catch(() => {});
             }
           } catch (error) {
+            // Nothing was written, and the author has to decide whether readers may come back.
+            if (error instanceof SiteClosedError) {
+              closed.add(siteUrl);
+              throw error;
+            }
             if (mode !== "draft") outdated.add(siteUrl);
             await reread(siteUrl);
             throw error;
@@ -506,7 +535,9 @@ export function createPublishWorkspace(
       });
     },
     /** Try again to bring the public files up to date. */
-    updatePublic: refresh,
+    updatePublic: (siteUrl: string) => refresh(siteUrl),
+    /** Let readers back into a site that was closed in another app. */
+    reopen: (siteUrl: string) => refresh(siteUrl, true),
   };
 }
 export type PublishWorkspace = ReturnType<typeof createPublishWorkspace>;

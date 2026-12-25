@@ -17,6 +17,7 @@ import { FormsProvider } from "../src/apps/forms/components/forms-context";
 import { FormsHome } from "../src/apps/forms/components/forms-home";
 import { ShareDialog } from "../src/apps/forms/components/share-dialog";
 import { openForms } from "../src/apps/forms/lib/data/open-store";
+import { trashForm } from "../src/apps/forms/lib/data/remove";
 import * as storeModule from "../src/apps/forms/lib/data/store";
 import { answersFolder, formParam } from "../src/apps/forms/lib/form-url";
 import { asked, type FormModel, literal } from "../src/apps/forms/lib/questions";
@@ -100,19 +101,86 @@ async function chooseDelete() {
   fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
 }
 
-it("deletes a form nobody answered at once, and Undo brings it back open", async () => {
-  const { session, access, form, pod } = await setup();
+it("deletes a form at once, answers and all, and Undo brings it back open", async () => {
+  const { session, access, form, pod, answer, store } = await setup();
   await access.open(form.model.shape, { kind: "anyone" });
+  await answer("a", "Robin");
   show(session);
-  await screen.findByText("0 answers");
+  await screen.findByText("1 answer");
   await chooseDelete();
-  fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+  const undo = await screen.findByRole("button", { name: "Undo" });
   expect(screen.queryByRole("alertdialog")).toBeNull();
   expect(screen.getByText("Deleted “Tea”")).toBeTruthy();
+  expect(screen.queryByRole("link", { name: "Tea" })).toBeNull();
+  expect(await access.read(form.model.shape)).toMatchObject({ status: "closed" });
+  fireEvent.click(undo);
   await screen.findByRole("link", { name: "Tea" });
   await screen.findByText("Open to anyone");
+  await screen.findByText("1 answer");
   expect(pod.has(form.url)).toBe(true);
   expect(await access.read(form.model.shape)).toMatchObject({ status: "open" });
+  expect((await store.answers(form.model)).answers).toHaveLength(1);
+});
+
+it("brings a form back from Trash, or deletes it for good after asking", async () => {
+  // Deleting used to take a form's answers with it at once, with no way back.
+  const { session, form, pod, answer, store, access } = await setup();
+  await answer("a", "Robin");
+  await trashForm({ store, access }, form);
+  at.query = "view=trash";
+  const page = show(session);
+  await screen.findByRole("heading", { name: "Tea" });
+  await screen.findByText(/^1 answer · Deleted for good on /);
+  fireEvent.click(screen.getByRole("button", { name: "Restore Tea" }));
+  await screen.findByText("“Tea” is back");
+  await screen.findByText("Trash is empty");
+  expect((await store.read(form.url)).model.deleted).toBeUndefined();
+  page.unmount();
+
+  await trashForm({ store, access }, await store.read(form.url));
+  at.query = `form=${formParam(form.url, store.formsFolder)}`;
+  const opened = show(session);
+  await screen.findByRole("heading", { name: "This form is in Trash" });
+  opened.unmount();
+  at.query = "view=trash";
+  show(session);
+  await screen.findByText(/^1 answer/);
+  const forever = () => screen.getByRole("button", { name: "Delete forever: Tea" });
+  fireEvent.click(forever());
+  let dialog = await screen.findByRole("alertdialog");
+  expect(dialog.textContent).toContain("its 1 answer are deleted. This can't be undone.");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(pod.has(form.url)).toBe(true);
+  fireEvent.click(forever());
+  dialog = await screen.findByRole("alertdialog");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Delete forever" }));
+  await screen.findByText("Deleted “Tea” for good");
+  expect(pod.has(form.url)).toBe(false);
+  expect(pod.has(answersFolder(form.model.shape))).toBe(false);
+});
+
+it("clears out what was deleted over 30 days ago when Forms opens", async () => {
+  const { session, form, pod, store, access } = await setup();
+  await trashForm({ store, access }, form, new Date(Date.now() - 31 * 86_400_000));
+  show(session);
+  await screen.findByText("No forms yet");
+  await waitFor(() => expect(pod.has(form.url)).toBe(false));
+});
+
+it("offers the link in an email", async () => {
+  const { session, form, access } = await setup();
+  await access.open(form.model.shape, { kind: "anyone" });
+  show(session);
+  fireEvent.keyDown(await screen.findByRole("button", { name: "More for Tea" }), { key: "Enter" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Share" }));
+  const email = await screen.findByRole("link", { name: "Email" });
+  const href = new URL(email.getAttribute("href") as string);
+  expect(href.protocol).toBe("mailto:");
+  expect(href.searchParams.get("subject")).toBe("Tea");
+  expect(href.searchParams.get("body")).toContain(
+    `/forms/f?form=${encodeURIComponent(form.model.shape)}`,
+  );
 });
 
 it("finds out who could answer before deleting, and says when it couldn't", async () => {
@@ -151,20 +219,34 @@ it("finds out who could answer before deleting, and says when it couldn't", asyn
   }
 });
 
-it("asks before deleting a form with answers, and says what is lost", async () => {
-  const { session, access, form, pod, answer } = await setup();
+it("keeps a form in the list when it can't be deleted, and in Trash when it can't come back", async () => {
+  const { session, access, form, store } = await setup();
   await access.open(form.model.shape, { kind: "anyone" });
-  await answer("a", "Robin");
-  show(session);
-  await screen.findByText("1 answer");
+  // Everything but writing the form itself works.
+  const real = session.fetch;
+  let broken = true;
+  session.fetch = async (input, init) =>
+    broken && String(input) === form.url && ["PUT", "DELETE"].includes(init?.method ?? "")
+      ? new Response(null, { status: 503 })
+      : real(input, init);
+  const page = show(session);
+  await screen.findByText("Open to anyone");
   await chooseDelete();
+  await screen.findByText("Couldn't delete the form. Check your connection and try again.");
+  await screen.findByText("Open to anyone");
+  page.unmount();
+  broken = false;
+  await trashForm({ store, access }, form);
+  broken = true;
+  at.query = "view=trash";
+  show(session);
+  fireEvent.click(await screen.findByRole("button", { name: "Restore Tea" }));
+  await screen.findByText("Couldn't bring the form back. Check your connection and try again.");
+  fireEvent.click(await screen.findByRole("button", { name: "Delete forever: Tea" }));
   const dialog = await screen.findByRole("alertdialog");
-  expect(dialog.textContent).toContain("its 1 answer are deleted");
-  expect(pod.has(form.url)).toBe(true);
-  fireEvent.click(within(dialog).getByRole("button", { name: "Delete form" }));
-  await screen.findByText("Deleted “Tea”");
-  expect(pod.has(form.url)).toBe(false);
-  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Delete forever" }));
+  await screen.findByText("Couldn't delete all of the form. Try again.");
+  await screen.findByRole("button", { name: "Restore Tea" });
 });
 
 it("says that a new form is not open yet", async () => {

@@ -162,6 +162,13 @@ unreadable slug-folder ACL fails as a `PublicationError` naming the folder.
 A failed permission change still surfaces rather than claiming the folder is private.
 It cannot recall reader copies.
 
+A site that was made public can be made private in another app, by taking the public grant off its
+folder. `isClosed(site)` says so. Such a site stays closed: `savePage`, `saveSite`, `unpublish` and
+`refreshPublic(site)` still bring its files up to date, but give nobody access, and
+`publish(site, page, data, true)` refuses with `SiteClosedError` before anything is written.
+`refreshPublic(site, true)` and `publish(site, page, data, "reopen")` let readers back in, to every
+published page, also one that was closed by a rule of its own.
+
 Every read, listing and HEAD is revalidated, so a copy kept by the browser never decides what is
 deleted or who may read it. All writes/deletes use observed strong ETags; stale saves are refused. Saved source
 versions must come from the write response itself: a later HEAD's ETag may belong to

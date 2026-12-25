@@ -111,7 +111,7 @@ export function PageEditor(props: PageEditorProps) {
   );
 }
 function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
-  const { session, workspace, repository } = usePublish();
+  const { session, workspace, repository, snapshot } = usePublish();
   const online = useConnectionState() === "online";
   const key = draftKey(session.webId, `${session.mode}:${session.storageUrl}`, url);
   const [blank] = useState(() => freshPage(fresh, pages));
@@ -134,7 +134,9 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
   const page = stored?.data ?? blank;
   const published = page.status === "published";
   // In a site that isn't public, publishing asks first, whatever an unfinished delete left behind.
-  const live = published && !!site.data.publicUrl;
+  // Closed: made private in another app, so nobody can read it until its author says so.
+  const closed = snapshot.closed.includes(site.url);
+  const live = published && !!site.data.publicUrl && !closed;
   const others = pages.filter((entry) => entry.url !== url);
   const taken = others.flatMap((entry) => [
     entry.data.slug,
@@ -161,7 +163,7 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
   /** Publish, unpublish and the like change the stored page themselves, so saving waits. */
   const acting = useRef<Promise<unknown>>(undefined);
   async function act(mode: "publish" | "unpublish" | "discard", data: PageData) {
-    const work = workspace.savePage(site.url, url, data, mode, true);
+    const work = workspace.savePage(site.url, url, data, mode, closed ? "reopen" : true);
     acting.current = work;
     const done = await work;
     acting.current = undefined;
@@ -395,11 +397,13 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
           <span className="pub-status" data-state={published || leaving ? "published" : "draft"}>
             {leaving
               ? "Unpublishing…"
-              : published
-                ? upToDate
-                  ? "Published"
-                  : "Unpublished changes"
-                : "Draft"}
+              : published && closed
+                ? "Published, but the site is closed"
+                : published
+                  ? upToDate
+                    ? "Published"
+                    : "Unpublished changes"
+                  : "Draft"}
           </span>
           <span
             className="pub-save-state"
@@ -634,6 +638,12 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
                       : `The front page of ${site.data.name}, with the name ${site.data.author}`}
                 </li>
               </ul>
+              {closed && (
+                <p className="pub-notice">
+                  This site was made private outside Publish. Publishing opens it again, with every
+                  page that was on it.
+                </p>
+              )}
               <p className="pub-muted">
                 Drafts and their pictures stay private. You can unpublish whenever you like, though
                 people may have kept a copy.

@@ -16,12 +16,13 @@ import {
   type SharingPerson,
   toast,
 } from "@jeswr/suite-ui";
-import { QrCode, Share2 } from "lucide-react";
+import { Mail, QrCode, Share2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { formatDay } from "@/lib/dates";
 import { ContactPicker } from "@/shell/share/contact-picker";
 import { MissingAccounts } from "@/shell/share/missing-accounts";
 import { useAccountCheck } from "@/shell/share/use-account-check";
+import { emailAppLink } from "../../mail/lib/client/handoff";
 import { type Audience, type FormAccess, FormAccessError, MAX_PEOPLE } from "../lib/data/access";
 import { fillLink } from "../lib/form-url";
 import { type FormModel, hasClosed, unfinished } from "../lib/questions";
@@ -78,6 +79,13 @@ function sendFillLink({ shape, label }: FormModel) {
       // Closing the sheet is a choice, not a failure.
       if ((error as { name?: string }).name !== "AbortError") void copyFillLink(shape);
     });
+}
+
+/** An email to write in the person's own email app, about the form as it is called now. */
+function emailLink({ label }: FormModel, link: string) {
+  const name = label?.trim() || "A form for you";
+  return emailAppLink({ to: [], cc: [], subject: name, text: `${name}\n\nAnswer here: ${link}\n` })
+    .href;
 }
 
 export async function copyFillLink(shape: string) {
@@ -233,6 +241,11 @@ export function ShareDialog({
                   </Button>
                 </div>
                 <div className="fm-actions">
+                  <Button variant="outline" asChild>
+                    <a href={emailLink(form.model, link)}>
+                      <Mail aria-hidden="true" /> Email
+                    </a>
+                  </Button>
                   {canSend && (
                     <Button variant="outline" onClick={() => sendFillLink(form.model)}>
                       <Share2 aria-hidden="true" /> Send link

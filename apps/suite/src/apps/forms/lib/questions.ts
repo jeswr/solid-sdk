@@ -56,6 +56,8 @@ export interface FormModel extends Omit<ShapeForm, "fields" | "groups"> {
   thanks?: string;
   /** The last day the form takes answers, as YYYY-MM-DD. */
   closes?: string;
+  /** When its author put it in the trash. It is closed then, and kept for a while. */
+  deleted?: string;
   /**
    * Answers are marked. `shown`: people see their marks once they have answered, for which the
    * right answers have to travel with the form.
@@ -109,7 +111,7 @@ export const literal = (value: string) => ({ value, termType: "Literal" as const
 
 /** The form as a SHACL shape can hold it. What is left out is written by `addExtras`. */
 export function shapeOf(form: FormModel): ShapeForm {
-  const { thanks: _thanks, closes: _closes, quiz: _quiz, ...rest } = form;
+  const { thanks: _thanks, closes: _closes, deleted: _deleted, quiz: _quiz, ...rest } = form;
   const fields = form.fields.flatMap(cellsOf).flatMap((cell) => {
     const { other, files: _files, marks: _marks, right: _right, options, ...field } = cell;
     const choices = options?.map(({ right: _is, ...option }) => option);
@@ -291,6 +293,7 @@ export function formFrom(dataset: DatasetCore, shape: string): FormModel {
     ...compiled,
     ...(extras.thanks === undefined ? {} : { thanks: extras.thanks }),
     ...(extras.closes === undefined ? {} : { closes: extras.closes }),
+    ...(extras.deleted === undefined ? {} : { deleted: extras.deleted }),
     ...(extras.quiz ? { quiz: extras.quiz } : {}),
     groups: compiled.groups.map((group) => {
       const when = extras.when.get(group.iri);

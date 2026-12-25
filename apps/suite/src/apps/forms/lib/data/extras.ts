@@ -50,13 +50,19 @@ class Said extends TermWrapper {
     OptionalAs.object(this, predicate, value, NamedNodeFrom.string);
   }
 }
-/** The document: `schema:expires` is the last day the form is of use. */
+/** The document: `schema:expires` is the last day the form is of use, `dateDeleted` when it went to the trash. */
 class FormDocument extends Said {
   get expires(): Date | undefined {
     return OptionalFrom.subjectPredicate(this, `${SCHEMA}expires`, LiteralAs.date);
   }
   set expires(value: Date | undefined) {
     OptionalAs.object(this, `${SCHEMA}expires`, value, LiteralFrom.date);
+  }
+  get deleted(): Date | undefined {
+    return OptionalFrom.subjectPredicate(this, `${SCHEMA}dateDeleted`, LiteralAs.date);
+  }
+  set deleted(value: Date | undefined) {
+    OptionalAs.object(this, `${SCHEMA}dateDeleted`, value, LiteralFrom.dateTime);
   }
 }
 /** The author's reply to everyone who answers. */
@@ -226,6 +232,8 @@ export function addExtras(dataset: DatasetCore, form: FormModel): void {
     new FormDocument(documentOf(form.shape), dataset, DataFactory).expires = new Date(
       `${form.closes}T00:00:00Z`,
     );
+  if (form.deleted !== undefined)
+    new FormDocument(documentOf(form.shape), dataset, DataFactory).deleted = new Date(form.deleted);
   if (form.thanks !== undefined)
     new Reply(replyOf(form.shape), dataset, DataFactory).words = form.thanks;
   if (form.quiz) {
@@ -277,6 +285,7 @@ const attempt = <T>(read: () => T): T | undefined => {
 export interface Extras {
   thanks?: string;
   closes?: string;
+  deleted?: string;
   when: Map<string, Condition>;
   quiz?: { shown: boolean };
   /** Each of these by the question's own address. */
@@ -297,6 +306,10 @@ export function readExtras(
   const thanks = attempt(() => new Reply(replyOf(shape), dataset, DataFactory).words);
   const closes = attempt(() =>
     new FormDocument(document, dataset, DataFactory).expires?.toISOString().slice(0, 10),
+  );
+  // A date that makes no sense can't be written as one either, and is no date.
+  const deleted = attempt(() =>
+    new FormDocument(document, dataset, DataFactory).deleted?.toISOString(),
   );
   const when = new Map<string, Condition>();
   for (const { iri } of groups) {
@@ -345,6 +358,7 @@ export function readExtras(
   return {
     ...(thanks?.trim() ? { thanks: thanks.slice(0, MAX_WORDS) } : {}),
     ...(closes && /^\d{4}-\d{2}-\d{2}$/.test(closes) ? { closes } : {}),
+    ...(deleted ? { deleted } : {}),
     ...(quiz ? { quiz } : {}),
     when,
     grids,

@@ -67,3 +67,5 @@ export function formParam(url: string, container: string): string {
 export function formHref(url: string, container: string): string {
   return `/forms?form=${encodeURIComponent(formParam(url, container))}`;
 }
+/** Where deleted forms wait. */
+export const TRASH = "/forms?view=trash";

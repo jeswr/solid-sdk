@@ -9,6 +9,8 @@ import {
   parsePage,
   publishRepository,
   RetainedFilesError,
+  SiteClosedError,
+  type StoredPage,
 } from "../src/index.js";
 import { at, editSourceDirectly, owner, pageData, podFixture, root, siteData } from "./fixtures.js";
 
@@ -132,6 +134,86 @@ describe("pod source, Type Index and public artifacts", () => {
     await repo.publish(live.site, live.page, changed, true);
     const html = await (await pod.fetch(`${folder}index.html`)).text();
     expect(html).toContain("A new title");
+  });
+  it.each([
+    "wac",
+    "acp",
+  ] as const)("keeps a site closed that its owner made private elsewhere, until told to reopen it (%s)", async (model) => {
+    // Any later change, even of the site's name, made it public again without a word.
+    const pod = await podFixture(owner, model);
+    const repo = publishRepository(pod.storage, pod.fetch, owner);
+    const created = await repo.createSite("field", siteData);
+    expect(await repo.isClosed(created)).toBe(false);
+    const pages = [];
+    let site = created;
+    for (const slug of ["one", "two", "three"]) {
+      const page = await repo.createPage(site, slug, { ...pageData, slug });
+      if (slug === "three") {
+        pages.push(page);
+        continue;
+      }
+      const live = await repo.publish(site, page, page.data, true);
+      site = live.site;
+      pages.push(live.page);
+    }
+    const [one, two, three] = pages as [StoredPage, StoredPage, StoredPage];
+    const front = repo.publicUrl(site);
+    const makePrivate = async (url: string) => {
+      const options = {
+        ...{ fetch: pod.fetch, webId: owner, root, model },
+        kind: "folder" as const,
+      };
+      const expected = await readGrants(url, options);
+      const mine = {
+        ...{ agent: { type: "webid" as const, id: owner }, role: "manager" as const },
+        ...{ inherited: false, source: "" },
+      };
+      const done = await setGrants([url], [mine], { ...options, expected, ownOnly: true });
+      expect(done.failed).toEqual([]);
+    };
+    const isPublic = async (path: string) =>
+      !(
+        await checkOwnerOnly({
+          ...{ storage: pod.storage, url: `${front}${path}`, ownerWebId: owner },
+          ...(model === "acp" ? { acpDialect: "css" as const } : {}),
+        })
+      ).private;
+    expect(await repo.isClosed(site)).toBe(false);
+    expect(await isPublic("one/index.html")).toBe(true);
+    await makePrivate(front);
+    await makePrivate(`${front}one/`);
+    expect(await repo.isClosed(site)).toBe(true);
+    // A new name still reaches the files, but not the readers.
+    site = await repo.refreshPublic(await repo.saveSite(site, { ...siteData, name: "Renamed" }));
+    expect(await (await pod.fetch(`${front}two/index.html`)).text()).toContain("Renamed");
+    for (const path of ["index.html", "one/index.html", "two/index.html"])
+      expect(await isPublic(path), path).toBe(false);
+    await expect(repo.publish(site, three, three.data, true)).rejects.toBeInstanceOf(
+      SiteClosedError,
+    );
+    const left = await repo.unpublish(site, two);
+    expect(await repo.isClosed(left.site)).toBe(true);
+    // Asked for: everything that is published can be read again.
+    const back = await repo.publish(left.site, three, three.data, "reopen");
+    expect(await repo.isClosed(back.site)).toBe(false);
+    for (const path of ["index.html", "one/index.html", "three/index.html"])
+      expect(await isPublic(path), path).toBe(true);
+    expect(one.data.status).toBe("published");
+  });
+  it("lets go of a public address whose files were all deleted in another app", async () => {
+    const pod = await podFixture(owner);
+    const repo = publishRepository(pod.storage, pod.fetch, owner);
+    const site = await repo.createSite("field", siteData);
+    const page = await repo.createPage(site, "one", { ...pageData, slug: "one" });
+    const live = await repo.publish(site, page, page.data, true);
+    const erase = async (url: string, recursive = false) => {
+      const { etag } = await pod.storage.head(url);
+      await pod.storage.delete(url, { recursive, ifMatch: etag as string });
+    };
+    await erase(repo.publicUrl(site), true);
+    expect(await repo.isClosed(live.site)).toBe(false);
+    await erase(live.page.url);
+    expect((await repo.refreshPublic(live.site)).data.publicUrl).toBeUndefined();
   });
   it("saves on a server that sends no version with a write, unless another writer got in", async () => {
     // Community Solid Server's PUT has no ETag, so no site could be created there at all.

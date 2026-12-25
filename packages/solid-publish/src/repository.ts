@@ -60,7 +60,8 @@ export interface PublishRepository {
     site: StoredSite,
     page: StoredPage,
     data: PageData,
-    confirmed: boolean,
+    /** The author knows that anyone may read it; `reopen`: and the rest of a site that was closed. */
+    confirmed: boolean | "reopen",
   ): Promise<{ site: StoredSite; page: StoredPage }>;
   unpublish(site: StoredSite, page: StoredPage): Promise<{ site: StoredSite; page: StoredPage }>;
   /** Keep private edits to a published page. The public copy and its source stay as they are. */
@@ -75,13 +76,25 @@ export interface PublishRepository {
   addPicture(site: StoredSite, picture: Blob): Promise<string>;
   /** Whether the public files were made from exactly this site and these published pages. */
   isCurrent(site: StoredSite, listing: PublishListing<StoredPage>): Promise<boolean>;
-  refreshPublic(site: StoredSite): Promise<StoredSite>;
+  /**
+   * Whether readers have been shut out of a site that was made public, which its owner does with
+   * another app. Nothing but `reopen` lets them in again.
+   */
+  isClosed(site: StoredSite): Promise<boolean>;
+  refreshPublic(site: StoredSite, reopen?: boolean): Promise<StoredSite>;
   publicUrl(site: StoredSite): string;
 }
 export class PublicationError extends Error {
   constructor(message: string, options?: ErrorOptions) {
     super(message, options);
     this.name = "PublicationError";
+  }
+}
+/** The site was made private somewhere else. Only its author can decide to open it again. */
+export class SiteClosedError extends PublicationError {
+  constructor() {
+    super("This site was made private, so readers can't open it. Open it again to publish.");
+    this.name = "SiteClosedError";
   }
 }
 export class UnsupportedPublishAccessError extends PublicationError {
@@ -807,7 +820,8 @@ export function publishRepository(
   }
   // A slug folder made owner-only by an earlier unpublish may still hold unrelated files, which
   // widening it would publish. Detect that read-only, so every refusal precedes any public write.
-  async function hasRetainedFiles(directory: string): Promise<boolean> {
+  // In a site that was closed, a folder that still has its page was closed with it.
+  async function hasRetainedFiles(directory: string, closed = false): Promise<boolean> {
     if (!(await exists(directory))) return false;
     const access = await currentGrants(directory);
     if (!access.grants.some((grant) => !grant.inherited)) return false;
@@ -815,17 +829,18 @@ export function publishRepository(
     if (open.some((grant) => !grant.inherited)) return false;
     // A public grant from above reaches an ACP folder whatever its own rules say, so there only
     // the page tells a live folder with sharing of its own from one left by an unpublish.
-    if (open.length && (await exists(new URL("index.html", directory).href))) return false;
+    if ((open.length || closed) && (await exists(new URL("index.html", directory).href)))
+      return false;
     // Some pods list the folder's own access document.
     const policies = new Set(access.grants.map((grant) => grant.source));
     for await (const entry of storage.listAll(directory)) if (!policies.has(entry.url)) return true;
     return false;
   }
-  async function assertNoRetainedFiles(slugs: readonly string[], site: StoredSite) {
+  async function assertNoRetainedFiles(slugs: readonly string[], site: StoredSite, closed = false) {
     for (const slug of slugs) {
       assertSlug(slug);
       const directory = new URL(`${slug}/`, publicUrl(site)).href;
-      if (await hasRetainedFiles(directory)) throw new RetainedFilesError(directory);
+      if (await hasRetainedFiles(directory, closed)) throw new RetainedFilesError(directory);
     }
   }
   /** The page whose unpublish stopped part of the way, unless it is the one given. */
@@ -841,7 +856,16 @@ export function publishRepository(
         page.data.status === "published" && idOf(page) === leaving && page.url !== given?.url,
     );
   }
-  async function rebuild(site: StoredSite, publishing?: StoredPage): Promise<StoredSite> {
+  async function isClosed(site: StoredSite): Promise<boolean> {
+    const root = publicUrl(site);
+    if (!site.data.publicUrl || !(await exists(root))) return false;
+    return !(await currentGrants(root)).grants.some(({ agent }) => agent.type === "public");
+  }
+  /** `reopen` lets readers back into a site that was closed. Otherwise one that is stays closed. */
+  async function rebuild(
+    site: StoredSite,
+    { publishing, reopen = false }: { publishing?: StoredPage; reopen?: boolean } = {},
+  ): Promise<StoredSite> {
     const listing = await listPages(site);
     const pages = listing.items.map((p) => p.data).filter((p) => p.status === "published");
     const incomplete = listing.invalid.length > 0;
@@ -866,9 +890,11 @@ export function publishRepository(
           work.push({ page, url, html });
         }),
       );
+    const closed = await isClosed(site);
     await assertNoRetainedFiles(
       work.map(({ page }) => page.slug),
       site,
+      closed,
     );
     if (incomplete) {
       unreadableWarning(listing.invalid);
@@ -880,18 +906,26 @@ export function publishRepository(
       if (await exists(root)) await permissions(root, false);
       return writeSite(site, { ...site.data, publicUrl: undefined });
     }
+    const open = reopen || !closed;
     const publicRoot = await container(storage.root, "public");
     const sites = await container(publicRoot, "sites");
     await container(sites, siteKey(site));
     for (const { page, url, html } of work) {
       const directory = await container(root, page.slug);
       // Checked again here: files can appear between the pre-check and this write.
-      if (await hasRetainedFiles(directory)) throw new RetainedFilesError(directory);
+      if (await hasRetainedFiles(directory, closed)) throw new RetainedFilesError(directory);
       const access = await currentGrants(directory);
-      if (access.grants.some((grant) => !grant.inherited)) await permissions(directory, true);
+      if (access.grants.some((grant) => !grant.inherited)) await permissions(directory, open);
       await copyPictures(directory, page);
       await output(url, html, "text/html; charset=utf-8", incomplete);
     }
+    if (closed && reopen)
+      // A live page's folder may have been closed by a rule of its own.
+      for (const { slug } of pages) {
+        const directory = new URL(`${slug}/`, root).href;
+        const { grants } = await currentGrants(directory);
+        if (grants.some((grant) => !grant.inherited)) await permissions(directory, true);
+      }
     // Every page, not only those rewritten: removing an old picture may have failed last time.
     if (!incomplete)
       await mapBounded(pages, (page) =>
@@ -904,7 +938,7 @@ export function publishRepository(
       copies,
       incomplete ? undefined : await publicationFingerprint(renderSite, pages),
     );
-    await permissions(root, true);
+    if (open) await permissions(root, true);
     return writeSite(site, { ...site.data, publicUrl: root });
   }
   const writeFeed = (site: RenderSite, pages: readonly PageData[]) =>
@@ -953,17 +987,24 @@ export function publishRepository(
       if (page.data.status === "published") await assertOwnerOnly(page.url);
     return listing;
   }
-  async function refreshPublic(site: StoredSite): Promise<StoredSite> {
+  async function refreshPublic(site: StoredSite, reopen = false): Promise<StoredSite> {
     if (!site.data.publicUrl)
       throw new PublicationError("Confirm publication before creating public files.");
     await requireCurrent(site);
     await verifySources(site);
-    return rebuild(site);
+    return rebuild(site, { reopen });
   }
-  async function publish(site: StoredSite, page: StoredPage, data: PageData, confirmed: boolean) {
+  async function publish(
+    site: StoredSite,
+    page: StoredPage,
+    data: PageData,
+    confirmed: boolean | "reopen",
+  ) {
     pageScope(site, page);
     if (!site.data.publicUrl && !confirmed)
       throw new PublicationError("Confirm that anyone may read this site before publishing.");
+    const reopen = confirmed === "reopen";
+    if (!reopen && (await isClosed(site))) throw new SiteClosedError();
     await requireCurrent(site);
     const listing = await verifySources(site);
     await assertOwnerOnly(page.url);
@@ -979,7 +1020,7 @@ export function publishRepository(
       published: data.published ?? page.data.published ?? new Date(),
     };
     // Refuse before the source is marked published or any public byte is written.
-    await assertNoRetainedFiles([validatePage(next).slug], site);
+    await assertNoRetainedFiles([validatePage(next).slug], site, reopen);
     // Only this page was confirmed. Others marked as published in a site that isn't public were
     // left so by a delete, or a first publish, that stopped: they become drafts.
     if (!site.data.publicUrl)
@@ -994,7 +1035,7 @@ export function publishRepository(
       const html = await publicText(front);
       if (html !== undefined && readLeaving(html) === idOf(page))
         await output(front, html.replace(leavingMark(idOf(page)), ""), "text/html; charset=utf-8");
-      const rebuilt = await rebuild(site, saved);
+      const rebuilt = await rebuild(site, { publishing: saved, reopen });
       // Finishing an interrupted update publishes the same words again, not the edits made since.
       if (page.changes && Number(data.modified) === Number(page.data.modified))
         return { page: { ...saved, changes: page.changes }, site: rebuilt };
@@ -1201,6 +1242,7 @@ export function publishRepository(
     deleteSite,
     addPicture,
     isCurrent,
+    isClosed,
     refreshPublic,
     publicUrl,
   };

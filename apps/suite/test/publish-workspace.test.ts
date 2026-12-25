@@ -4,6 +4,7 @@ import {
   type PageData,
   PublicationError,
   type PublishRepository,
+  SiteClosedError,
   type SiteData,
   type StoredPage,
   type StoredSite,
@@ -97,6 +98,7 @@ function fixture() {
     deleteSite: vi.fn(async () => {}),
     addPicture: vi.fn(async (site) => new URL("images/one.png", site.url).href),
     isCurrent: vi.fn(async () => true),
+    isClosed: vi.fn(async () => false),
     refreshPublic: vi.fn(async (site) => ({ ...site, etag: `"site-${++revision}"` })),
     publicUrl: () => `${root}public/sites/notes/`,
   };
@@ -208,6 +210,43 @@ describe("Publish optimistic workspace", () => {
       await workspace.load();
       await vi.waitFor(() => expect(repo.isCurrent).toHaveBeenCalledTimes(2));
       expect(repo.refreshPublic).not.toHaveBeenCalled();
+    });
+    it("never lets readers back into a site that was made private elsewhere, unless asked", async () => {
+      const { workspace, repo, site, sites, pages, first, failure } = fixture();
+      sites[0] = publicSite(site);
+      const live: StoredPage = { ...first, data: { ...first.data, status: "published" } };
+      pages.splice(0, pages.length, live);
+      vi.mocked(repo.isClosed).mockResolvedValue(true);
+      vi.mocked(repo.isCurrent).mockResolvedValue(false);
+      const closed = () => workspace.getSnapshot().closed;
+      await workspace.load();
+      await vi.waitFor(() => expect(closed()).toEqual([site.url]));
+      expect(repo.refreshPublic).not.toHaveBeenCalled();
+      // A change of settings reaches the files, and leaves them closed.
+      await workspace.settings(site.url, { ...siteData, name: "One" });
+      await vi.waitFor(() => expect(workspace.getSnapshot().outdated).toEqual([]));
+      expect(vi.mocked(repo.refreshPublic).mock.calls.map(([, reopen]) => reopen)).toEqual([false]);
+      expect(closed()).toEqual([site.url]);
+      expect(await workspace.reopen(site.url)).toBe(true);
+      expect(vi.mocked(repo.refreshPublic).mock.lastCall?.[1]).toBe(true);
+      expect(closed()).toEqual([]);
+      // Closed while Publish was open: publishing finds out, writes nothing and says so.
+      vi.mocked(repo.publish).mockRejectedValueOnce(new SiteClosedError());
+      expect(await workspace.savePage(site.url, live.url, live.data, "publish", true)).toBe(false);
+      expect(failure).toHaveBeenLastCalledWith(expect.stringContaining("made private"));
+      expect(closed()).toEqual([site.url]);
+      expect(workspace.getSnapshot().outdated).toEqual([]);
+      expect(await workspace.savePage(site.url, live.url, live.data, "publish", "reopen")).toBe(
+        true,
+      );
+      expect(closed()).toEqual([]);
+      // Opened again in another app.
+      vi.mocked(repo.isCurrent).mockResolvedValue(true);
+      await workspace.load();
+      await vi.waitFor(() => expect(closed()).toEqual([site.url]));
+      vi.mocked(repo.isClosed).mockResolvedValue(false);
+      await workspace.load();
+      await vi.waitFor(() => expect(closed()).toEqual([]));
     });
     it("does not rebuild a site deleted, or a screen closed, during the check", async () => {
       const { workspace, repo, site, sites } = fixture();
