@@ -1,6 +1,13 @@
 // AUTHORED-BY Claude Opus 5.6
 import { expect, type Page, test } from "@playwright/test";
-import { agentScreenshot, openAgent } from "./helpers";
+import { seedDemoSession } from "../demo-session";
+import { agentScreenshot } from "./helpers";
+
+// The demo's own agent answers here. The other agent specs play the agent themselves.
+test.use({ storageState: { cookies: [], origins: [] } });
+test.beforeEach(async ({ page }) => {
+  await seedDemoSession(page, { story: true });
+});
 
 /** Browsers under test bring no voices, so these stand in. What was said is kept on the page. */
 async function giveVoices(page: Page, voices: { lang: string; localService: boolean }[]) {
@@ -27,7 +34,7 @@ async function giveVoices(page: Page, voices: { lang: string; localService: bool
 const said = (page: Page) =>
   page.evaluate(() => (window as unknown as { said: { text: string; lang: string }[] }).said);
 async function askInNew(page: Page, words: string) {
-  await openAgent(page, "chat?new=1");
+  await page.goto("/agent/chat?new=1");
   const box = page.getByRole("textbox", { name: "Message your agent" });
   await box.fill(words);
   await box.press("Enter");

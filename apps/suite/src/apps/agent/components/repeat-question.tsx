@@ -179,8 +179,9 @@ function RepeatDialog({
             onValueChange={setDays}
           >
             {WEEKDAYS.map((day) => (
-              <ToggleGroupItem key={day} value={day} aria-label={day}>
-                {day.slice(0, 3)}
+              <ToggleGroupItem key={day} value={day}>
+                <span aria-hidden="true">{day.slice(0, 3)}</span>
+                <span className="sr-only">{day}</span>
               </ToggleGroupItem>
             ))}
           </ToggleGroup>

@@ -1,6 +1,12 @@
 // AUTHORED-BY Claude Opus 5.6
 import { expect, type Page, test } from "@playwright/test";
-import { openAgent } from "./helpers";
+import { seedDemoSession } from "../demo-session";
+
+// The demo's own agent answers here. The other agent specs play the agent themselves.
+test.use({ storageState: { cookies: [], origins: [] } });
+test.beforeEach(async ({ page }) => {
+  await seedDemoSession(page, { story: true });
+});
 
 const box = (page: Page) => page.getByRole("textbox", { name: "Message your agent" });
 const log = (page: Page) => page.getByRole("log");
@@ -30,7 +36,7 @@ const inPod = (page: Page, part: string) =>
   );
 /** A conversation with a file and an answer, open on the screen. */
 async function start(page: Page) {
-  await openAgent(page, "chat?new=1");
+  await page.goto("/agent/chat?new=1");
   await page.getByLabel("Choose pictures or files").setInputFiles({
     name: "beds.txt",
     mimeType: "text/plain",

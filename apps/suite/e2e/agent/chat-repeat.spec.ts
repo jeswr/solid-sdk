@@ -1,11 +1,18 @@
 // AUTHORED-BY Claude Opus 5.6
 import { expect, test } from "@playwright/test";
-import { agentScreenshot, openAgent } from "./helpers";
+import { seedDemoSession } from "../demo-session";
+import { agentScreenshot } from "./helpers";
+
+// The demo's own agent answers here. The other agent specs play the agent themselves.
+test.use({ storageState: { cookies: [], origins: [] } });
+test.beforeEach(async ({ page }) => {
+  await seedDemoSession(page, { story: true });
+});
 
 test("a question can repeat at a set time, be changed, and be stopped with Undo", async ({
   page,
 }, info) => {
-  await openAgent(page, "chat?new=1");
+  await page.goto("/agent/chat?new=1");
   const box = page.getByRole("textbox", { name: "Message your agent" });
   await box.fill("What can you do?");
   await box.press("Enter");
