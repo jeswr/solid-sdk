@@ -50,7 +50,7 @@ import {
   eventMutations,
   loadRange,
 } from "./repository";
-import { findReturnPlace, placeOf, type ReturnPlace } from "./return-focus";
+import { findReturnPlace, placeOf, type ReturnPlace, type SavedEvent } from "./return-focus";
 import { selectionHref } from "./selection";
 import { SharedSaveError } from "./shared";
 import { useSharedCalendars } from "./shared-calendars";
@@ -152,6 +152,9 @@ interface CalendarContextValue {
   focusRequest: { current: { view: CalendarView; date: string; slot: number } | undefined };
   /** Where the calendar takes focus once the editor has closed. */
   returnPlace: { current: ReturnPlace | undefined };
+  /** An event just saved, until the view has shown it or said where it is. */
+  savedEvent: SavedEvent | undefined;
+  setSavedEvent: (saved: SavedEvent | undefined) => void;
   openEvent: (event: Occurrence, trigger: HTMLElement, day?: HTMLElement) => void;
   /** Follow the address: open or close an event without changing the address or the focus. */
   showEvent: (event: Occurrence | undefined) => void;
@@ -251,6 +254,7 @@ function SessionCalendarProvider({
   const trigger = useRef<HTMLElement>(null);
   const returnDay = useRef<HTMLElement | null>(null);
   const returnPlace = useRef<ReturnPlace | undefined>(undefined);
+  const [savedEvent, setSavedEvent] = useState<SavedEvent>();
   const focusRequest = useRef<{ view: CalendarView; date: string; slot: number } | undefined>(
     undefined,
   );
@@ -698,6 +702,8 @@ function SessionCalendarProvider({
         selected,
         focusRequest,
         returnPlace,
+        savedEvent,
+        setSavedEvent,
         openEvent,
         showEvent: select,
         closeEvent,

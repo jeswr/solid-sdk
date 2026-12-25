@@ -109,6 +109,37 @@ export function quickDraft(
     throw error;
   }
 }
+/**
+ * What a typed title says about when the event is, on top of what the form holds; undefined when
+ * it says nothing, or repeats an event that already repeats. A place already filled in stays, and
+ * the one in the title stays in the title.
+ */
+export function readTitle(
+  title: string,
+  slot: CalendarEvent,
+  now: Date,
+  tz: string,
+): CalendarEvent | undefined {
+  let read: CalendarEvent;
+  try {
+    read = quickDraft(title, slot, now, tz);
+    validateEvent({ ...read, inCalendar: undefined });
+  } catch {
+    return undefined;
+  }
+  // `quickDraft` gives back the title itself when it found no time in it.
+  if (read.name === title.trim() || (read.recurrence && slot.recurrence)) return undefined;
+  return {
+    ...read,
+    recurrence: read.recurrence ?? slot.recurrence,
+    ...(slot.location
+      ? {
+          location: slot.location,
+          name: read.location ? `${read.name} at ${read.location}` : read.name,
+        }
+      : {}),
+  };
+}
 /** The words name a time of day that `quickDraft` could not use, so it isn't when the event is. */
 export const timeUnread = (title: string, draft: Pick<CalendarEvent, "name">): boolean =>
   draft.name === title.trim() && namesClock(title);
