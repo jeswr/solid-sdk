@@ -52,6 +52,7 @@ import { drawCode } from "../lib/code-engine";
 import { addYears, localDay, renewsFrom, storedDay } from "../lib/dates";
 import { whyFileStays } from "../lib/files";
 import { type PassCard, readPassFile } from "../lib/pass-file";
+import { readTicket, writeTicketField } from "../lib/ticket";
 import { FILE_TYPES, MAX_FILE_BYTES } from "../state/offline-files";
 import { useWallet } from "../state/wallet-context";
 import { useBlobUrl } from "./attached-file";
@@ -397,6 +398,7 @@ function CardForm({
     item?.expires && !renew ? storedDay(item.expires) : (pass?.date ?? ""),
   );
   const [notes, setNotes] = useState(item?.notes ?? pass?.notes ?? "");
+  const ticket = type.dated && !signed ? readTicket(notes) : undefined;
   const [tags, setTags] = useState((item ? ownTags(item) : []).join(", "));
   const [file, setFile] = useState<File>();
   const [back, setBack] = useState<File>();
@@ -646,6 +648,31 @@ function CardForm({
               />
               {issue("expires")}
             </div>
+            {ticket && (
+              <>
+                <div>
+                  <Label htmlFor={`${prefix}-time`}>Time</Label>
+                  <Input
+                    id={`${prefix}-time`}
+                    type="time"
+                    aria-describedby={`${prefix}-ticket-hint`}
+                    value={ticket.time ? ticket.time.padStart(5, "0") : ""}
+                    onChange={(event) =>
+                      setNotes(writeTicketField(notes, "time", event.target.value))
+                    }
+                  />
+                </div>
+                {text("seat", "Seat", ticket.seat, (value) =>
+                  setNotes(writeTicketField(notes, "seat", value)),
+                )}
+                {text("gate", "Gate", ticket.gate, (value) =>
+                  setNotes(writeTicketField(notes, "gate", value)),
+                )}
+                <p id={`${prefix}-ticket-hint`} className="wallet-muted wallet-ticket-hint">
+                  Use the local time on the ticket. Time, seat and gate also appear in Notes.
+                </p>
+              </>
+            )}
             {type.years && (
               <fieldset className="wallet-quick">
                 <legend>

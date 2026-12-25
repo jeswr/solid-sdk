@@ -353,6 +353,21 @@
 .wallet-face-number {
   margin: var(--space-5) 0 var(--space-3);
 }
+.wallet-ticket-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-4);
+  margin-block: var(--space-2);
+  overflow-wrap: anywhere;
+}
+.wallet-ticket-line strong {
+  font-size: var(--text-2xl);
+  font-variant-numeric: tabular-nums;
+}
+.wallet-ticket-hint {
+  grid-column: 1 / -1;
+}
 .wallet-face-number span {
   display: block;
   font-size: var(--text-sm);

@@ -1163,3 +1163,49 @@ test("contact details in a card's Notes are keyboard links and the original text
   await detail.getByRole("button", { name: "Edit" }).press("Enter");
   await expect(page.getByLabel("Notes", { exact: true })).toHaveValue(notes);
 });
+
+test("ticket time, gate and seat stay on the ticket and only the time goes to the all-day event", async ({
+  page,
+}) => {
+  const name = "Coastal ferry";
+  await addCard(page, "Ticket or booking", {
+    "Name for this card": name,
+    "Booking reference": "REF-PRIVATE",
+    Date: "2026-11-11",
+    Notes: "Take photo ID",
+    Time: "18:40",
+    Gate: "West 4",
+    Seat: "16A",
+  });
+  const card = page.getByRole("article").filter({ hasText: name });
+  await expect(card).toContainText("Today");
+  await expect(card).toContainText("18:40");
+  await card.getByRole("button", { name, exact: true }).press("Enter");
+  const detail = page.getByRole("dialog", { name, exact: true });
+  await expect(detail.locator(".wallet-face")).toContainText("18:40");
+  await detail.getByRole("button", { name: "Show full screen" }).press("Enter");
+  const show = page.locator(".wallet-show");
+  await expect(show).toContainText("18:40");
+  await expect(show).toContainText("West 4");
+  await expect(show).toContainText("16A");
+  await expect(show).not.toContainText("Take photo ID");
+  await show.getByRole("button", { name: "Done" }).press("Enter");
+  await expect(detail).toBeVisible();
+  await detail.getByRole("button", { name: "Edit" }).click();
+  const form = page.getByRole("dialog", { name: "Edit Coastal ferry" });
+  await expect(form.getByLabel("Time", { exact: true })).toHaveValue("18:40");
+  await form.getByLabel("Time", { exact: true }).fill("18:45");
+  await expect(form.getByLabel("Notes", { exact: true })).toHaveValue(/Take photo ID/);
+  await form.getByRole("button", { name: "Save changes" }).press("Enter");
+  await detail.getByRole("button", { name: "Add to calendar" }).click();
+  const panel = page.getByRole("dialog", { name: "Add to calendar" });
+  const choose = panel.getByRole("button", { name: "Add event", exact: true });
+  const open = panel.getByRole("link", { name: "Open in Calendar" });
+  await expect(choose.or(open)).toBeVisible({ timeout: 30_000 });
+  if (await choose.isVisible()) await choose.click();
+  await open.click();
+  await expect(page.locator(".cal-details")).toContainText("Coastal ferry, 18:45");
+  await expect(page.locator(".cal-details")).not.toContainText(
+    /REF-PRIVATE|Take photo ID|West 4|16A/,
+  );
+});

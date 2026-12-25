@@ -30,6 +30,7 @@ import { cardType, issuerText, numberTail, ownTags } from "../lib/card-types";
 import { expiryAlert, expiryText, longDate } from "../lib/dates";
 import { whyFileStays } from "../lib/files";
 import { noteLinks } from "../lib/note-links";
+import { readTicket } from "../lib/ticket";
 import { useWallet } from "../state/wallet-context";
 import { AttachedFile } from "./attached-file";
 import { CardCodeView, useCardCode, useWakeLock } from "./card-code-view";
@@ -80,6 +81,7 @@ export function ItemDetail({
   const alert = expiryAlert(item, now);
   const expiry = expiryText(item, now);
   const claimed = !!item.credential;
+  const ticket = type.dated && readTicket(item.notes);
   const stays =
     item.file && whyFileStays({ ...item, file: item.file }, snapshot, session.storageUrl);
   const tail = numberTail(item.identifier);
@@ -115,6 +117,7 @@ export function ItemDetail({
             </div>
           )}
           <CardFace type={type} size="large">
+            {ticket && <TicketLine {...ticket} />}
             {item.identifier && (
               <div className="wallet-face-number">
                 <span>{type.numberLabel}</span>
@@ -133,7 +136,10 @@ export function ItemDetail({
             </div>
           </CardFace>
           <div className="wallet-row wallet-card-actions">
-            {(item.identifier || item.file || item.code) && (
+            {(item.identifier ||
+              item.file ||
+              item.code ||
+              (ticket && (ticket.time || ticket.seat || ticket.gate))) && (
               <Button onClick={show}>
                 {showsCode(item) ? (
                   <ScanBarcode aria-hidden="true" />
@@ -265,5 +271,16 @@ export function ItemDetail({
         </div>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function TicketLine({ time, gate, seat }: ReturnType<typeof readTicket>) {
+  if (!time && !seat && !gate) return null;
+  return (
+    <div className="wallet-ticket-line">
+      {time && <strong>{time}</strong>}
+      {gate && <span>Gate {gate}</span>}
+      {seat && <span>Seat {seat}</span>}
+    </div>
   );
 }

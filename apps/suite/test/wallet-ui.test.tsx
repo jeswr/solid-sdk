@@ -1768,3 +1768,28 @@ it("links a helpline, email address and web page in the original note without se
   ]);
   expect(links[2]?.rel).toContain("noreferrer");
 });
+
+it("keeps ticket details and Notes in sync without overwriting other lines on the card", async () => {
+  const save = vi.spyOn(state, "save").mockResolvedValue(passport);
+  const trip = {
+    ...passport,
+    kind: "ticket" as const,
+    notes: "Bring ID\nDeparts: 2027-02-03 9:05\nGate: G7\nSeat: 2B\nContact: Sam",
+  };
+  await act(async () => root.render(<ItemForm item={trip} close={vi.fn()} />));
+  expect(field("Time").value).toBe("09:05");
+  expect(field("Seat").value).toBe("2B");
+  expect(field("Gate").value).toBe("G7");
+  await fill("Time", "06:30");
+  await fill("Seat", "15 C");
+  await fill("Gate", "");
+  expect(field("Notes").value).toBe(
+    "Bring ID\nDeparts: 2027-02-03 06:30\nSeat: 15 C\nContact: Sam",
+  );
+  await fill("Notes", `${field("Notes").value}\nGate: West 4`);
+  expect(field("Gate").value).toBe("West 4");
+  await press("Save changes");
+  expect(savedCard(save).notes).toBe(
+    "Bring ID\nDeparts: 2027-02-03 06:30\nSeat: 15 C\nContact: Sam\nGate: West 4",
+  );
+});

@@ -37,6 +37,7 @@ import {
   searchCards,
 } from "../lib/card-types";
 import { expiryAlert, expiryText } from "../lib/dates";
+import { readTicket } from "../lib/ticket";
 import { verdict } from "../lib/verdict";
 import { useWallet } from "../state/wallet-context";
 import type { UndoableDelete } from "../state/wallet-state";
@@ -248,6 +249,7 @@ export function WalletHome({ tellSidebar }: { tellSidebar?: (cards: SidebarCards
     const busy = snapshot.busy.includes(item.url);
     const tail = numberTail(item.identifier);
     const issuer = issuerText(item.issuerName);
+    const time = type.dated && readTicket(item.notes).time;
     const checked = item.credential && checks[item.credential];
     return (
       <article className="wallet-card" key={item.url}>
@@ -310,6 +312,12 @@ export function WalletHome({ tellSidebar }: { tellSidebar?: (cards: SidebarCards
                     ? verdict(checked).brief
                     : "Open to check"
                   : expiryText(item, now)}
+              {!busy && !claimed(item) && time && (
+                <>
+                  {item.expires && " · "}
+                  <strong>{time}</strong>
+                </>
+              )}
             </span>
             {showsCode(item) && (
               <button
