@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // Real access requests in the shell: the share/403 sender, and the owner's tray source.
 import { createRequire } from "node:module";
 import type { AccessRequestEntry } from "@jeswr/pod-access/requests-solid";
@@ -223,6 +224,7 @@ it("lists the owner's pending requests for review at /permissions/requests", asy
     fetch,
   });
   expect(source.optional).toBe(true);
+  expect(source.retryOnTimeout).toBe(true);
   const signal = new AbortController().signal;
   expect(await source.list(signal)).toEqual([
     {
