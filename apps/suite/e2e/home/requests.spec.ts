@@ -276,13 +276,22 @@ test.describe("requests that ask for more than they seem to", () => {
   });
 
   // Editing a group is a way into everything the group can open.
-  test("editing a group: refused with the reason, and denied", async ({ page }, info) => {
+  test("editing a group: refused with the reason, only viewing is offered, and denied", async ({
+    page,
+  }, info) => {
     const pod = await answered(page);
     await put(pod, "people/team.ttl", "<#it> a <http://www.w3.org/2006/vcard/ns#Group> .");
     await asks(pod, [`${ROOT}people/team.ttl`], ["read", "write"]);
     const { sheet } = await reviewed(page, pod);
     await expect(sheet).toContainText("This would let them change who can open your things");
-    await expect(sheet.getByRole("button", { name: "Approve", exact: true })).toHaveCount(0);
+    await expect(sheet).toContainText("you can choose Viewer.");
+    const approve = sheet.getByRole("button", { name: "Approve", exact: true });
+    await expect(approve).toBeDisabled();
+    await sheet.getByRole("radio", { name: "Viewer", exact: true }).check();
+    await expect(approve).toBeEnabled();
+    await expect(sheet).not.toContainText("This would let them change");
+    await sheet.getByRole("radio", { name: "Editor", exact: true }).check();
+    await expect(approve).toBeDisabled();
     await accessible(page);
     await fits(sheet);
     await page.screenshot({ path: info.outputPath("group.png") });
