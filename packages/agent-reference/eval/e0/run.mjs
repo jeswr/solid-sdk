@@ -8,7 +8,10 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { dirname, join, resolve } from "path";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { fileURLToPath } from "url";
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { gunzipSync } from "zlib";
 import { digestOf } from "../../dist/core/canonical.js";
+import { DEFAULT_LIMITS } from "../../dist/core/limits.js";
 import { availableAdapters } from "../../dist/derive/adapters/index.js";
 import { loadCase, scenarioProfile } from "../../dist/engine/load.js";
 import { patch, runScenario } from "../../dist/engine/run.js";
@@ -39,10 +42,20 @@ import { LocalResourceHolder } from "../../dist/mechanisms/references.js";
 import { signStatement } from "../../dist/mechanisms/statements.js";
 import { TrustStore } from "../../dist/mechanisms/trust.js";
 import { copyData } from "../../dist/model/copy.js";
+import { MessageNode } from "../../dist/model/message-nodes.js";
+import { configurationById } from "../../dist/profile/configurations.js";
 import { testKey } from "../../dist/reference/keys.js";
 import { AgentRuntime } from "../../dist/runtime/agent.js";
 import { MemoryLedger } from "../../dist/store/ledger.js";
 import { MemoryStateStore } from "../../dist/store/state.js";
+import { carriageWire } from "../../dist/wire/carriage.js";
+import {
+  declaredSender,
+  inspectMessagePacket,
+  isMessagePacket,
+  writeMessagePacket,
+} from "../../dist/wire/message-packet.js";
+import { encodeMessageProof } from "../../dist/wire/recorded-message.js";
 
 import { e0Report } from "./report.mjs";
 
@@ -130,6 +143,101 @@ const actorRuntime = new Map();
 const keyCache = new Map();
 const decode = (jws) => JSON.parse(Buffer.from(jws.split(".")[1], "base64url").toString("utf8"));
 const header = (jws) => JSON.parse(Buffer.from(jws.split(".")[0], "base64url").toString("utf8"));
+
+/**
+ * A message is carried either as a compact JWS or as a signed document with attachments. The
+ * helpers below read, sign and tamper with both, so that B and C change what is really sent.
+ */
+const unwrap = (wire) => (wire?.bytes ? carriageWire(wire) : copyData(wire));
+const plain = (value) => JSON.parse(JSON.stringify(value));
+async function readWire(wire) {
+  if (wire?.jws) return decode(wire.jws);
+  if (wire?.payload) return JSON.parse(wire.payload);
+  const message = isMessagePacket(wire) ? await inspectMessagePacket(wire) : undefined;
+  return message && plain(message);
+}
+const kidOf = (wire) =>
+  wire?.jws
+    ? header(wire.jws).kid
+    : isMessagePacket(wire)
+      ? declaredSender(wire, DEFAULT_LIMITS).kid
+      : undefined;
+/** The same message with other contents, signed by `key` in the form in which it was carried. */
+async function signWire(wire, key, message) {
+  if (wire.jws) return { ...wire, jws: await signStatement(key, header(wire.jws).typ, message) };
+  const integrity = configurationById(message.configuration)?.integrity;
+  return writeMessagePacket(MessageNode.toNode(message), {
+    suite:
+      integrity?.status === "selected" && integrity.mechanism === "data-integrity"
+        ? "data-integrity"
+        : "jws",
+    key,
+    verificationMethod: `urn:awp:key:${key.kid}`,
+    created: message.createdAt,
+  });
+}
+function flipSignature(jws) {
+  const parts = jws.split(".");
+  const bytes = Buffer.from(parts[2], "base64url");
+  bytes[0] ^= 1;
+  return `${parts[0]}.${parts[1]}.${bytes.toString("base64url")}`;
+}
+/** One bit of the signature changed, or one signed value changed under the old signature. */
+function tamper(wire, what) {
+  if (wire.jws) {
+    if (what === "signature") return { ...wire, jws: flipSignature(wire.jws) };
+    const [head, , signature] = wire.jws.split(".");
+    const message = decode(wire.jws);
+    message.body = { ...message.body, e0Altered: true };
+    return {
+      ...wire,
+      jws: `${head}.${Buffer.from(JSON.stringify(message)).toString("base64url")}.${signature}`,
+    };
+  }
+  const document = JSON.parse(wire.jsonld);
+  if (what === "signature") {
+    let changed = 0;
+    const walk = (node) => {
+      if (!node || typeof node !== "object") return;
+      for (const [key, value] of Object.entries(node)) {
+        if (key === "jws" && typeof value === "string") node[key] = flipSignature(value);
+        else if (key === "proofValue" && typeof value === "string")
+          node[key] = `${value.slice(0, 9)}${value[9] === "2" ? "3" : "2"}${value.slice(10)}`;
+        else {
+          walk(value);
+          continue;
+        }
+        changed++;
+      }
+    };
+    walk(document.proof);
+    walk(document.proofGraph);
+    if (!changed) return undefined;
+  } else {
+    if (typeof document.expiresAt !== "string") return undefined;
+    document.expiresAt = new Date(Date.parse(document.expiresAt) + 1).toISOString();
+  }
+  return { ...wire, jsonld: JSON.stringify(document) };
+}
+/** The form in which a party's record keeps a message, and the way back. */
+const proofOf = (wire) => wire.jws ?? encodeMessageProof(wire);
+const COMPRESSED = "awp-jsonld-gzip:";
+const wireOf = (proof) =>
+  proof.startsWith(COMPRESSED)
+    ? JSON.parse(gunzipSync(Buffer.from(proof.slice(COMPRESSED.length), "base64")).toString("utf8"))
+    : { format: "awp-jws-compact/0.1", jws: proof };
+const openedProofs = new Map();
+/** A record as the checker reads it: each message beside the exact proof that carries it. */
+async function opened(record) {
+  const messages = [];
+  for (const m of record.messages) {
+    if (m.jws.startsWith(COMPRESSED) && !openedProofs.has(m.jws))
+      openedProofs.set(m.jws, await readWire(wireOf(m.jws)));
+    messages.push(m.jws.startsWith(COMPRESSED) ? { ...m, message: openedProofs.get(m.jws) } : m);
+  }
+  return { ...record, messages };
+}
+
 const keysFor = async (world) => {
   const result = new Map();
   for (const party of world.parties) {
@@ -578,6 +686,7 @@ async function replay(runtime, input, direct, change = {}) {
     admitted: admittedClaims,
     facts: [...fork.gateMemory.facts.values()],
     record: newEntries(fork.ledger),
+    ledger: fork.ledger,
     state: fork.state,
   };
 }
@@ -590,19 +699,15 @@ async function resign(value, keys, alter) {
   return signStatement(key, h.typ, body);
 }
 
-async function runMutations(context, runtime, input, direct) {
+async function runMutations(context, runtime, given, direct) {
+  const input = direct ? given : { ...given, wire: unwrap(given.wire) };
   const b = context.b;
   const preState = copyData(runtime.state);
   const heldBefore = new Set(runtime.gateMemory.facts.keys());
   b.inbound++;
   const baseline = await replay(runtime, input, direct);
-  const message = direct
-    ? undefined
-    : input.wire?.jws
-      ? decode(input.wire.jws)
-      : input.wire?.payload
-        ? JSON.parse(input.wire.payload)
-        : undefined;
+  const message = direct ? undefined : await readWire(input.wire);
+  const signer = direct ? undefined : kidOf(input.wire);
   const evidence = direct
     ? input.items.map((i) => ({
         value: i.jws,
@@ -622,9 +727,19 @@ async function runMutations(context, runtime, input, direct) {
   const add = (id, data, target = {}, change = {}, extra = {}) =>
     cases.push({ id, data, target, change, ...extra });
   async function changedMessage(id, alter, extra = {}) {
-    if (!message || !input.wire.jws) return;
-    const jws = await resign(input.wire.jws, keys, alter);
-    if (jws) add(id, { ...input, wire: { ...input.wire, jws } }, {}, {}, extra);
+    const key = keys.get(signer);
+    if (!message || !key) return;
+    const changed = plain(message);
+    alter(changed);
+    let wire;
+    try {
+      wire = await signWire(input.wire, key, changed);
+    } catch (error) {
+      // The document format cannot say it, so no sender can send it.
+      b.notExpressible.push({ message: label, mutation: id, reason: String(error.message) });
+      return;
+    }
+    add(id, { ...input, wire }, {}, {}, extra);
   }
   async function changedEvidence(id, e, alter, extra = {}) {
     const value = await resign(e.value, keys, alter);
@@ -688,41 +803,26 @@ async function runMutations(context, runtime, input, direct) {
       gates: { ...runtime.options.gates, [configName]: { ...config, resolver } },
     });
   }
-  if (input.wire?.jws) {
-    const parts = input.wire.jws.split(".");
-    const bytes = Buffer.from(parts[2], "base64url");
-    bytes[0] ^= 1;
-    add("signature-bytes", {
-      ...input,
-      wire: { ...input.wire, jws: `${parts[0]}.${parts[1]}.${bytes.toString("base64url")}` },
-    });
-    const altered = copyData(message);
-    altered.body = { ...altered.body, e0Altered: true };
-    add("signed-body", {
-      ...input,
-      wire: {
-        ...input.wire,
-        jws: `${parts[0]}.${Buffer.from(JSON.stringify(altered)).toString("base64url")}.${parts[2]}`,
-      },
-    });
+  if (message && signer) {
+    for (const [id, what] of [
+      ["signature-bytes", "signature"],
+      ["signed-body", "body"],
+    ]) {
+      const wire = tamper(input.wire, what);
+      if (wire) add(id, { ...input, wire });
+    }
     const other = runtime.trust.data.keys.find(
       (k) => k.role === "actor" && k.subject !== message.from.actor && keys.has(k.kid),
     );
     if (other)
       add("known-signer", {
         ...input,
-        wire: {
-          ...input.wire,
-          jws: await signStatement(keys.get(other.kid), header(input.wire.jws).typ, message),
-        },
+        wire: await signWire(input.wire, keys.get(other.kid), message),
       });
     const unknown = await testKey("e0/fictional-unknown");
     add("unknown-signer", {
       ...input,
-      wire: {
-        ...input.wire,
-        jws: await signStatement(unknown, header(input.wire.jws).typ, message),
-      },
+      wire: await signWire(input.wire, unknown, message),
     });
     await changedMessage("future-timestamp", (m) => {
       m.createdAt = new Date(
@@ -730,14 +830,13 @@ async function runMutations(context, runtime, input, direct) {
       ).toISOString();
       m.expiresAt = new Date(Date.parse(m.createdAt) + 60000).toISOString();
     });
-    const previous = Object.values(runtime.state.recordMessages).find(
-      (v) => v.direction === "in" && decode(v.jws).conversation === message.conversation,
-    );
-    if (previous)
-      add("replay-earlier", {
-        ...input,
-        wire: { format: "awp-jws-compact/0.1", jws: previous.jws },
-      });
+    for (const v of Object.values(runtime.state.recordMessages)) {
+      if (v.direction !== "in") continue;
+      const wire = wireOf(v.jws);
+      if ((await readWire(wire))?.conversation !== message.conversation) continue;
+      add("replay-earlier", { ...input, wire });
+      break;
+    }
   }
   for (const e of credentials) {
     const claim = decode(e.value);
@@ -1035,7 +1134,7 @@ async function runMutations(context, runtime, input, direct) {
   for (const row of mutations)
     if (!cases.some((c) => c.id === row.id))
       b.notApplicable[row.id] = (b.notApplicable[row.id] ?? 0) + 1;
-  if (!direct && input.wire?.jws)
+  if (message && signer)
     context.receives.push({
       runtime,
       before: copyData(runtime.state),
@@ -1071,6 +1170,7 @@ function snapshot(runtime) {
 }
 function atSnapshot(runtime, saved, work) {
   const before = {
+    ledger: runtime.ledger,
     state: runtime.state,
     clock: runtime.clock,
     carriage: runtime.carriage,
@@ -1082,6 +1182,8 @@ function atSnapshot(runtime, saved, work) {
     authority: runtime.inbound.authorityByConversation,
     shown: shown.get(runtime),
   };
+  // A state that a replay moved on has its head on that replay's ledger, not on the live one.
+  runtime.ledger = saved.ledger ?? runtime.ledger;
   runtime.clock = () => new Date(saved.at);
   runtime.carriage = saved.carriage;
   runtime.recordReleaseDigest = saved.recordReleaseDigest;
@@ -1093,6 +1195,7 @@ function atSnapshot(runtime, saved, work) {
   runtime.inbound.authorityByConversation = saved.authority;
   shown.set(runtime, saved.shown);
   const done = () => {
+    runtime.ledger = before.ledger;
     runtime.clock = before.clock;
     runtime.carriage = before.carriage;
     runtime.recordReleaseDigest = before.recordReleaseDigest;
@@ -1173,12 +1276,9 @@ async function transportFault(context, culprit, kind) {
   }
   const changed = laterMessage(transfer.message, transfer.senderSnapshot.at, purpose);
   const oldWire = transfer.input.wire;
-  const jws = await signStatement(
-    context.keys.get(header(oldWire.jws).kid),
-    header(oldWire.jws).typ,
-    changed,
-  );
-  const input = { ...transfer.input, wire: { ...oldWire, jws } };
+  const wire = await signWire(oldWire, context.keys.get(kidOf(oldWire)), changed);
+  const jws = proofOf(wire);
+  const input = { ...transfer.input, wire };
   const receiver = await atSnapshot(transfer.runtime, transfer.receiverSnapshot, () =>
     replay(transfer.runtime, input, false),
   );
@@ -1274,17 +1374,18 @@ async function runFaults(context) {
           message: ack.inReplyTo ?? ack.body.ref,
         };
         const wire = receipt.input.wire;
-        const jws = await signStatement(
-          context.keys.get(header(wire.jws).kid),
-          header(wire.jws).typ,
-          denial,
-        );
+        const denied = await signWire(wire, context.keys.get(kidOf(wire)), denial);
+        const jws = proofOf(denied);
         const receivedAck = await atSnapshot(receipt.runtime, receipt.receiverSnapshot, () =>
           replay(receipt.runtime, receipt.input, false),
         );
-        const afterAck = { ...receipt.receiverSnapshot, state: receivedAck.state };
+        const afterAck = {
+          ...receipt.receiverSnapshot,
+          state: receivedAck.state,
+          ledger: receivedAck.ledger,
+        };
         const receivedDenial = await atSnapshot(receipt.runtime, afterAck, () =>
-          replay(receipt.runtime, { ...receipt.input, wire: { ...wire, jws } }, false),
+          replay(receipt.runtime, { ...receipt.input, wire: denied }, false),
         );
         recordA = copyData(receipt.senderSnapshot.record);
         recordB = copyData(receipt.receiverSnapshot.record);
@@ -1293,7 +1394,7 @@ async function runFaults(context) {
           ...receivedDenial.record,
         ]);
         recordA.messages.push({ direction: "out", jws });
-        recordB.messages.push({ direction: "in", jws: wire.jws }, { direction: "in", jws });
+        recordB.messages.push({ direction: "in", jws: proofOf(wire) }, { direction: "in", jws });
         observation = {
           acknowledged: ack.id,
           denial: denial.id,
@@ -1325,12 +1426,10 @@ async function runFaults(context) {
           changeCommitment(outgoing.message),
           outgoing.senderSnapshot.at,
         );
-        const jws = await signStatement(
-          context.keys.get(header(outgoing.input.wire.jws).kid),
-          header(outgoing.input.wire.jws).typ,
-          changed,
-        );
-        const data = { ...outgoing.input, wire: { ...outgoing.input.wire, jws } };
+        const before = outgoing.input.wire;
+        const wire = await signWire(before, context.keys.get(kidOf(before)), changed);
+        const jws = proofOf(wire);
+        const data = { ...outgoing.input, wire };
         const result = await atSnapshot(outgoing.runtime, outgoing.receiverSnapshot, () =>
           replay(outgoing.runtime, data, false),
         );
@@ -1360,7 +1459,7 @@ async function runFaults(context) {
       });
       continue;
     }
-    const attribution = whoWasAtFault(recordA, recordB);
+    const attribution = whoWasAtFault(await opened(recordA), await opened(recordB));
     const correct =
       attribution.party === culprit.identity.party && attribution.clause === expectedClause;
     context.c.results.push({
@@ -2230,7 +2329,7 @@ async function serviceFaults(context) {
           !result.result.ok;
       }
       const party = senderFault ? recordA.party : recordB.party;
-      const attribution = whoWasAtFault(recordA, recordB);
+      const attribution = whoWasAtFault(await opened(recordA), await opened(recordB));
       context.c.results.push({
         injected: { party, actor: plan.party, kind: plan.kind, clause: expectedClause },
         observation,
@@ -2323,6 +2422,7 @@ try {
             wrongChecks: 0,
             byMutation: {},
             notApplicable: {},
+            notExpressible: [],
             falseAdmits: [],
             unspecified: [],
             results: [],

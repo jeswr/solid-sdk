@@ -20,7 +20,13 @@ export interface PartyRecord {
   actor: string;
   entries: readonly LedgerEntry[];
   /** Exact protected messages retained by this party, never an injected fault label. */
-  messages: readonly { direction: string; jws: string }[];
+  messages: readonly {
+    direction: string;
+    /** The exact proof: a compact JWS, or a compressed signed document. */
+    jws: string;
+    /** What a signed document says. A compact JWS is read here directly. */
+    message?: JsonObject;
+  }[];
 }
 export type Attribution =
   | { party: string; clause: string; evidence: readonly string[] }
@@ -85,6 +91,8 @@ function payload(jws: string): JsonObject | undefined {
   }
 }
 
+const contentOf = (m: PartyRecord["messages"][number]) => m.message ?? payload(m.jws);
+
 function purposeRestricted(
   terms: import("../gates/common.js").ItemTerms,
   purpose: string,
@@ -130,7 +138,7 @@ export function whoWasAtFault(recordA: PartyRecord, recordB: PartyRecord): Attri
   const findings: { party: string; clause: string; evidence: string[] }[] = [];
   const messages = [recordA, recordB]
     .flatMap((r) => r.messages)
-    .map((m) => payload(m.jws))
+    .map(contentOf)
     .filter((m): m is JsonObject => !!m);
   const accepted = [recordA, recordB]
     .flatMap((r) => r.entries)
@@ -147,7 +155,7 @@ export function whoWasAtFault(recordA: PartyRecord, recordB: PartyRecord): Attri
     const peer = record === recordA ? recordB : recordA;
     const received = peer.messages
       .filter((m) => m.direction === "in")
-      .map((m) => payload(m.jws))
+      .map(contentOf)
       .filter((m): m is JsonObject => !!m);
     for (const message of received) {
       const from = message.from as JsonObject | undefined;
