@@ -70,6 +70,8 @@ export function aggregateHoldings(
     /** Places whose contents or access couldn't be read. */
     unread?: ReadonlySet<string>;
     storage?: string;
+    /** The photos in an album, by the addresses of their documents. */
+    photosOf?(album: string): readonly string[] | undefined;
   },
 ): Omit<PermissionsSnapshot, "failures" | "truncated" | "warnings"> {
   nodes = nodes.map((node) => ({

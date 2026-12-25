@@ -58,12 +58,12 @@ import { walletCacheKey } from "../src/apps/wallet/state/offline-cache-key";
 import { createLocalOutbox, type Outbox } from "../src/shell/lib/outbox";
 import {
   localOutboxFactory,
-  OFFLINE_HINT,
   OfflineProvider,
   OutboxFactoryContext,
   useOutbox,
   useRecentTitle,
 } from "../src/shell/sync/offline-provider";
+import { offlineHint } from "../src/shell/sync/offline-words";
 import { useSyncSnapshot } from "../src/shell/sync/online";
 import { useNeedsConnection } from "../src/shell/sync/requires-online";
 
@@ -152,6 +152,31 @@ it("removes the apps' saved copies when Offline is turned off, wherever the pers
   expect(localStorage.getItem(wallet)).toBeNull();
   expect(localStorage.getItem(other)).toBe("{}");
   Reflect.deleteProperty(fixture.account.active, "webId");
+});
+
+// Slides, Forms and others show every item on one path, so history opened the list instead.
+it("keeps what names the item in the address, one entry for each item", async () => {
+  fixture.pathname = "/slides";
+  window.history.replaceState(null, "", "/slides?deck=one&panel=notes");
+  document.title = "Launch · Slides · Solid Suite";
+  render(h(OfflineProvider, { children: h(Snapshot) }));
+  await tick();
+  // Another deck, on the same path.
+  window.history.replaceState(null, "", "/slides?deck=two");
+  await reactAct(async () => {
+    document.title = "Review · Slides · Solid Suite";
+  });
+  await tick();
+  // A new name for it is not another entry.
+  await reactAct(async () => {
+    document.title = "Yearly review · Slides · Solid Suite";
+  });
+  await tick();
+  window.history.replaceState(null, "", "/drive/my");
+  expect(JSON.parse(localStorage.getItem("suite.recent.v1.one") ?? "[]")).toMatchObject([
+    { href: "/slides?deck=two", title: "Yearly review" },
+    { href: "/slides?deck=one", title: "Launch" },
+  ]);
 });
 
 it("records a route's title after navigation and disconnects the previous title observer", async () => {
@@ -463,7 +488,11 @@ it("explains offline use once per account, the first time it goes offline", asyn
   const view = render(h(OfflineProvider, { children: h(Snapshot) }));
   expect(fixture.toast).not.toHaveBeenCalled();
   await connection("offline");
-  expect(fixture.toast).toHaveBeenCalledWith(OFFLINE_HINT, { duration: 8000 });
+  expect(fixture.toast).toHaveBeenCalledWith(
+    // Drive doesn't keep changes made without a connection.
+    "You're offline. Some changes can't be saved until you're back.",
+    { duration: 8000 },
+  );
   expect(fixture.settings.update).toHaveBeenCalledWith("offlineHintSeen", true);
   expect(fixture.toast.dismiss).not.toHaveBeenCalled();
   // The preference write may lag: this tab never repeats the hint for the same account.
@@ -476,6 +505,15 @@ it("explains offline use once per account, the first time it goes offline", asyn
   fixture.account.active.id = "two";
   view.rerender(h(OfflineProvider, { children: h(Snapshot) }));
   expect(fixture.toast).toHaveBeenCalledOnce();
+});
+
+it("promises to keep changes only in an app that does", () => {
+  expect(offlineHint({ slug: "notes", name: "Notes" })).toBe(
+    "You're offline. Changes in Notes are saved on this device and sync when you reconnect.",
+  );
+  const plain = "You're offline. Some changes can't be saved until you're back.";
+  expect(offlineHint({ slug: "mail", name: "Mail" })).toBe(plain);
+  expect(offlineHint()).toBe(plain);
 });
 
 it("keeps a later page name when an earlier one unmounts, and absorbs a failed flush", async () => {

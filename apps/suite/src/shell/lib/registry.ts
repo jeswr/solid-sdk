@@ -52,7 +52,8 @@ export const appRegistry: readonly AppDefinition[] = suiteApps
   .filter(({ slug }) => hasApp(slug))
   .map(defineApp);
 
-export function appForPath(pathname: string, apps = appRegistry): AppDefinition | undefined {
+export function appForPath(href: string, apps = appRegistry): AppDefinition | undefined {
+  const pathname = href.split("?")[0] as string;
   return apps
     .filter((app) => pathname === app.basePath || pathname.startsWith(`${app.basePath}/`))
     .sort((a, b) => b.basePath.length - a.basePath.length)[0];
@@ -68,15 +69,54 @@ export interface CreateLink {
   label: string;
   href: string;
   app: AppSlug;
+  /** Other words people type for it in the palette. */
+  words?: string;
 }
 /** The query parameter an app reads to start a create flow on arrival (`?create=folder`). */
 export const CREATE_PARAM = "create";
 /**
- * Creates that open a real page. Tasks and Drive have no create pages, so their entries open a
- * view with `?create=<action>`, which the app acts on once it is ready (sst-239c).
+ * Creates that open a real page. Apps without a create page, such as Tasks and Drive, open a view
+ * with `?create=<action>`, which the app acts on once it is ready (sst-239c).
  */
-export const createLinks: readonly CreateLink[] = [
-  { id: "docs.new", label: "New document", href: "/docs/new", app: "docs" },
+const everyCreateLink: readonly CreateLink[] = [
+  { id: "docs.new", label: "New document", href: "/docs/new", app: "docs", words: "doc" },
+  {
+    id: "sheets.new",
+    label: "New spreadsheet",
+    href: "/sheets/new",
+    app: "sheets",
+    words: "sheet table",
+  },
+  {
+    id: "slides.new",
+    label: "New presentation",
+    href: `/slides?${CREATE_PARAM}=presentation`,
+    app: "slides",
+    words: "slides deck",
+  },
+  {
+    id: "forms.new",
+    label: "New form",
+    href: `/forms?${CREATE_PARAM}=form`,
+    app: "forms",
+    words: "survey questionnaire",
+  },
+  {
+    id: "mail.new",
+    label: "New email",
+    href: "/mail/compose",
+    app: "mail",
+    words: "compose write mail message",
+  },
+  {
+    id: "calendar.new",
+    label: "New event",
+    href: "/calendar/e/new",
+    app: "calendar",
+    words: "meeting appointment calendar",
+  },
+  { id: "contacts.new", label: "New contact", href: "/contacts/new", app: "contacts" },
+  { id: "chat.new", label: "New conversation", href: "/chat/new", app: "chat", words: "chat" },
   { id: "notes.new", label: "New note", href: `/notes?${CREATE_PARAM}=note`, app: "notes" },
   { id: "tasks.new", label: "New task", href: `/tasks/inbox?${CREATE_PARAM}=task`, app: "tasks" },
   {
@@ -103,7 +143,9 @@ export const createLinks: readonly CreateLink[] = [
     href: `/money/transactions?${CREATE_PARAM}=transaction`,
     app: "money",
   },
+  { id: "wallet.new", label: "New card", href: "/wallet?view=new", app: "wallet" },
 ];
+export const createLinks = everyCreateLink.filter(({ app }) => hasApp(app));
 
 /** The same address without its create request, so a reload or Back doesn't create again. */
 export function withoutCreateParam(pathname: string, search: string): string {

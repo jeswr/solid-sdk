@@ -13,11 +13,14 @@ import {
 import {
   Calendar,
   CheckSquare,
+  ClipboardList,
   File,
   FileText,
   Link,
   Lock,
+  Mail,
   MapPin,
+  Presentation,
   Sheet,
   StickyNote,
   User,
@@ -41,6 +44,9 @@ const icons = {
   file: File,
   doc: FileText,
   sheet: Sheet,
+  presentation: Presentation,
+  form: ClipboardList,
+  email: Mail,
   note: StickyNote,
   event: Calendar,
   task: CheckSquare,
@@ -53,6 +59,9 @@ const kindNames: Record<ChipKind, string> = {
   file: "File",
   doc: "Document",
   sheet: "Spreadsheet",
+  presentation: "Presentation",
+  form: "Form",
+  email: "Email",
   note: "Note",
   event: "Event",
   task: "Task",
@@ -301,7 +310,7 @@ export function ChipPicker({
               tabIndex={-1}
               key={ref.iri}
               role="option"
-              aria-label={`${ref.label} (${ref.kind})`}
+              aria-label={`${ref.label} (${kindNames[ref.kind].toLowerCase()})`}
               id={`${id}-${index}`}
               aria-selected={active === index}
               onMouseMove={() => setActive(index)}
@@ -310,7 +319,7 @@ export function ChipPicker({
             >
               <Icon size={16} aria-hidden="true" />
               <span>{ref.label}</span>
-              <small>{ref.kind}</small>
+              <small>{kindNames[ref.kind].toLowerCase()}</small>
             </button>
           );
         })}

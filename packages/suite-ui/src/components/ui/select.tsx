@@ -5,15 +5,23 @@
 import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react";
 import { Select as SelectPrimitive } from "radix-ui";
 import type * as React from "react";
+import { type BackLayerProps, useBackLayerRoot } from "../../lib/back-layer.js";
 import { DensityProvider, useDensity } from "../../lib/density.js";
 import { InertOutside } from "../../lib/inert-outside.js";
 import { screenEdges, underSystemBars } from "../../lib/screen-edges.js";
 import { cn } from "../../lib/utils.js";
 
-function Select({ ...props }: React.ComponentProps<typeof SelectPrimitive.Root>) {
+function Select({
+  open,
+  defaultOpen,
+  onOpenChange,
+  backLayer,
+  ...props
+}: React.ComponentProps<typeof SelectPrimitive.Root> & BackLayerProps) {
+  const layer = useBackLayerRoot({ open, defaultOpen, onOpenChange, backLayer });
   return (
     <DensityProvider>
-      <SelectPrimitive.Root data-slot="select" {...props} />
+      <SelectPrimitive.Root data-slot="select" {...props} {...layer} />
     </DensityProvider>
   );
 }

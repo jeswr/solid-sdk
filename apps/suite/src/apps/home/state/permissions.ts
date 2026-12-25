@@ -806,6 +806,8 @@ export function usePermissions() {
     clients: stateOwner.current === sessionCache ? clients : {},
     refresh,
     checking,
+    /** The last check went as far as this page can go. */
+    thorough: !!sessionCache.thorough,
     checkRest,
     revoke,
     undo,

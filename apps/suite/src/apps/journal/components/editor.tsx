@@ -28,6 +28,7 @@ import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { escapeSuggestionsFirst, TagField } from "@/apps/bookmarks/components/tag-field";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
+import { chooseFiles } from "@/shell/pickers/pick";
 import { dayName, entryPlaces, entryTags, promptFor, timeOfDay } from "../lib/entries";
 import { useJournal } from "../state/journal-context";
 import { MoodIcon, moodName } from "./mood";
@@ -484,7 +485,11 @@ export function Editor({
                     onChange={(event) => change({ weather: event.target.value })}
                   />
                 </div>
-                <Button type="button" variant="outline" onClick={() => files.current?.click()}>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => chooseFiles(files.current, { maxBytes: 10 * 1024 * 1024 })}
+                >
                   <ImagePlus size={16} aria-hidden="true" />
                   Add photos
                 </Button>

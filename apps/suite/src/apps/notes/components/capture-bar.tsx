@@ -2,12 +2,13 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { Button, IconButton, Input, toast } from "@jeswr/suite-ui";
+import { Button, IconButton, Input, toast, useBackLayer } from "@jeswr/suite-ui";
 import { ImagePlus, ListTodo, Pin, PinOff, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { z } from "zod";
 import { validateImage } from "@/apps/docs/lib/editor/logic";
+import { chooseFiles } from "@/shell/pickers/pick";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import type { ChecklistItem } from "../lib/capture";
 import { NoteColour } from "../lib/model/prefs";
@@ -269,6 +270,8 @@ export function CaptureBar({ label }: { label?: string }) {
     announce();
   };
   latestClose.current = finish;
+  // Back keeps the note, as a press outside the box does.
+  useBackLayer(expanded, () => void latestClose.current());
   useEffect(() => {
     const removeExact = (key: string, text: string) => {
       if (localStorage.getItem(key) === text) localStorage.removeItem(key);
@@ -688,7 +691,7 @@ export function CaptureBar({ label }: { label?: string }) {
               disabled={busy}
               label="Add image"
               variant="ghost"
-              onClick={() => imageInput.current?.click()}
+              onClick={() => chooseFiles(imageInput.current, { maxBytes: 20 * 1024 * 1024 })}
             >
               <ImagePlus size={18} aria-hidden="true" />
             </IconButton>

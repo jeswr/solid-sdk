@@ -35,6 +35,7 @@ import { validateImage, validLink } from "@/apps/docs/lib/editor/logic";
 import { ChipEditorTools, suiteChipExtension } from "@/components/chips";
 import { SaveTemplateDialog } from "@/components/templates/save-template-dialog";
 import { dateLocale, formatDay } from "@/lib/dates";
+import { chooseFiles } from "@/shell/pickers/pick";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { ChecklistTools, NotesTaskItem, showCaret } from "../editor/checklist";
 import { notesExtensions } from "../editor/extensions";
@@ -460,7 +461,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
           <NoteToolbar
             editor={editor}
             announce={announce}
-            onImage={() => imageInput.current?.click()}
+            onImage={() => chooseFiles(imageInput.current, { maxBytes: 20 * 1024 * 1024 })}
             onImageAlt={() => setImage({ file: null })}
             onLink={() => {
               setUrl(editor.getAttributes("link").href ?? "");

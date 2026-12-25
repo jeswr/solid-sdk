@@ -22,7 +22,6 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { SuiteFrameProps } from "@/components/interim-shell/suite-frame";
-import { useBackLayer } from "../lib/back-layer";
 import { searchPageHref } from "../lib/search-results";
 import { runSearch, type SearchOutcome } from "../lib/search-run";
 import { ShellLink, useShellNavigate } from "../shell-link";
@@ -268,7 +267,6 @@ export function AppSearch({ app, search }: AppSearchProps) {
     left.current = true;
     setOpen(false);
   };
-  useBackLayer(phone && open, () => setOpen(false));
   if (!phone) return <SearchBoxWithSuite app={app} search={search} />;
   return (
     <Sheet open={open} onOpenChange={setOpen}>

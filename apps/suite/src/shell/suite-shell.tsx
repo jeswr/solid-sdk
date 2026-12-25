@@ -29,7 +29,6 @@ import { WalkthroughDock } from "@/welcome/walkthrough";
 import { AccountMenu } from "./account/account-menu";
 import { BootFrame } from "./boot-frame";
 import { useSuiteEnvironment } from "./environment";
-import { useBackLayer } from "./lib/back-layer";
 import { setDocumentTitle } from "./lib/document-title";
 import { parseRailPreferences } from "./lib/preferences";
 import { withCreateActions } from "./lib/registry";
@@ -38,6 +37,7 @@ import { defaultPreferences } from "./lib/settings-preferences";
 import { NotificationsBell } from "./notifications/notifications-bell";
 import { appRegistry, visibleApps } from "./registry";
 import { useRouteFocus } from "./route-focus";
+import { useScrollMemory } from "./scroll-memory";
 import { GlobalSearch } from "./search/global-search";
 import { useShellSearchSource } from "./search/search-context";
 import { useAccounts } from "./session/accounts-provider";
@@ -172,12 +172,12 @@ function Frame({
   }, [title]);
   useRecentTitle(title);
   useRouteFocus(pathname);
+  useScrollMemory(pathname);
   const [preferences, setPreferences] = useState<ShellPreferences>(defaultShellPreferences);
   // Below 1024px the sidebar is a modal drawer whose open state lives in memory only: closing it
   // never overwrites the saved desktop preference, and a reload never reopens it (#620 F4).
   const desktop = useDesktop();
   const [drawerOpen, setDrawerOpen] = useState(false);
-  useBackLayer(!desktop && drawerOpen, () => setDrawerOpen(false));
   const previousPathname = useRef(pathname);
   useEffect(() => {
     if (previousPathname.current === pathname) return;

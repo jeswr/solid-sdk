@@ -145,6 +145,17 @@ describe("Chip in an editor", () => {
     fireEvent.pointerEnter(chip, { pointerType: "mouse" });
     await waitFor(() => expect(card()).toBeTruthy());
   });
+  it("lists what things are in words people use", async () => {
+    const kinds = { doc: "document", sheet: "spreadsheet", presentation: "presentation" } as const;
+    const refs = Object.keys(kinds).map((kind) => ({ ...file, iri: file.iri + kind, kind }));
+    render(
+      <ChipPicker search={async () => refs as ChipRef[]} onChoose={() => {}} onClose={() => {}} />,
+    );
+    await screen.findByRole("option", { name: "File (document)" });
+    expect(screen.getAllByRole("option").map((option) => option.lastChild?.textContent)).toEqual(
+      Object.values(kinds),
+    );
+  });
   it("names the kind and leaves out an owner that isn't known", async () => {
     render(<Chip reference={event} />);
     fireEvent.focus(screen.getByRole("link", { name: "Launch" }));

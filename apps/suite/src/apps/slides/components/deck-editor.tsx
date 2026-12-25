@@ -43,11 +43,12 @@ import { ArrowLeft, Ellipsis, MonitorPlay, Play, Plus, Share2 } from "lucide-rea
 import { type ReactNode, useCallback, useContext, useEffect, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { AppFrame } from "@/shell/app-frame";
+import { chooseFiles } from "@/shell/pickers/pick";
 import { setDocumentTitle } from "../../../shell/lib/document-title";
 import { choosePicture } from "../lib/data/pictures";
 import { LAYOUT_LABELS } from "../lib/design";
 import { downloadMarkdown, downloadPptx } from "../lib/export";
-import { PICTURE_TYPES, pictureProblem } from "../lib/picture-files";
+import { PICTURE_LIMIT, PICTURE_TYPES, pictureProblem } from "../lib/picture-files";
 import { blankDeck, UNTITLED } from "../lib/templates";
 import { changedSlide, DECK_FIELD, historyShortcut } from "../state/history";
 import { useSlides } from "../state/slides-context";
@@ -638,7 +639,7 @@ export function DeckEditor({
             onLayout={(layout) => update({ layout })}
             onTheme={(theme) => edit(() => ({ theme }))}
             onAspectRatio={(aspectRatio) => edit(() => ({ aspectRatio }))}
-            onUploadPicture={() => fileInput.current?.click()}
+            onUploadPicture={() => chooseFiles(fileInput.current, { maxBytes: PICTURE_LIMIT })}
             onLinkPicture={() => setDialog("picture-address")}
             onMarkdown={() => setDialog("markdown")}
             actions={actions}
@@ -659,7 +660,7 @@ export function DeckEditor({
                   update={update}
                   onEditor={onEditor}
                   onLink={() => setLinking(true)}
-                  onAddPicture={() => fileInput.current?.click()}
+                  onAddPicture={() => chooseFiles(fileInput.current, { maxBytes: PICTURE_LIMIT })}
                   onPictures={(files) => void addPictures(files)}
                   onSmallText={setSmallText}
                   busy={adding > 0}
@@ -697,7 +698,11 @@ export function DeckEditor({
                         Add text
                       </Button>
                     )}
-                    <Button variant="ghost" size="sm" onClick={() => fileInput.current?.click()}>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => chooseFiles(fileInput.current, { maxBytes: PICTURE_LIMIT })}
+                    >
                       Replace
                     </Button>
                     <Button

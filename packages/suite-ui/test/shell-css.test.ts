@@ -56,3 +56,19 @@ it("starts every page's content at one edge, closer on phones", () => {
     "--page-inline: var(--space-4)",
   ]);
 });
+
+it("keeps a phone form's Save row in view, above the keyboard", () => {
+  const phone = block("@media (max-width: 767px), (max-height: 480px)");
+  expect(phone).toMatch(
+    /\[data-form-actions\] \{ position: sticky; bottom: var\(--keyboard-inset, 0px\);/u,
+  );
+  expect(phone).toContain('[data-slot="dialog-content"]:has([data-form-actions])');
+});
+
+it("scrolls the rail's apps on a screen that is too short, and keeps the bell and account", () => {
+  const navigation = readFileSync("src/styles/navigation.css", "utf8");
+  expect(navigation).not.toContain("min-height: 100dvh");
+  expect(navigation).toMatch(/\.suite-rail \{[^}]*overflow-y: auto;/u);
+  expect(navigation).toMatch(/\.suite-rail-bottom \{[^}]*position: sticky;\s+bottom: 0;/u);
+  expect(block(".suite-rail-slot > .suite-rail")).toContain("height: 100%");
+});

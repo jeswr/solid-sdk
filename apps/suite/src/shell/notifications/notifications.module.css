@@ -13,6 +13,10 @@
   inset-inline-end: -8px;
   pointer-events: none;
 }
+/* The rail scrolls on short screens, which would cut off what sticks out of it. */
+.bell .badge {
+  inset-inline-end: -4px;
+}
 /* The phone's bell touches the top of the screen, which would cut the badge off. */
 .mobileBell .badge {
   inset-block-start: 0;
@@ -100,6 +104,30 @@
 }
 .actions > button {
   flex: 1;
+}
+/* The whole row is the target; its other buttons stay above it. */
+.item:has(> .content > .whole) {
+  position: relative;
+  cursor: pointer;
+}
+.item:has(> .content > .whole):hover {
+  background: var(--surface-3);
+}
+.whole::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.whole:focus-visible {
+  outline: none;
+}
+.whole:focus-visible::after {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.item > button {
+  position: relative;
+  z-index: 1;
 }
 .open {
   width: fit-content;

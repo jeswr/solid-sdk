@@ -74,6 +74,7 @@ beforeEach(() =>
     clients: {},
     refresh: vi.fn(async () => {}),
     checking: false,
+    thorough: false,
     checkRest: vi.fn(async () => {}),
     revoke: vi.fn(async () => {}),
     undo: vi.fn(async () => {}),

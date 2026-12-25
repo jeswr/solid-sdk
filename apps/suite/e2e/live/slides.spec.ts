@@ -44,13 +44,12 @@ async function openShare(page: Page) {
   await page.getByRole("button", { name: "Share", exact: true }).click();
   return page.getByRole("dialog");
 }
-async function shareWithBob(page: Page, dialog: Locator, role: "Viewer" | "Editor") {
+async function shareWithBob(_page: Page, dialog: Locator, role: "Viewer" | "Editor") {
   const picker = dialog.getByRole("combobox", { name: "Add people", exact: true });
   await picker.fill(bob.person.webId);
   await picker.press("Enter");
-  await dialog.getByRole("combobox", { name: "New person's role", exact: true }).click();
-  await page.getByRole("option", { name: role, exact: true }).click();
-  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  await dialog.getByRole("radio", { name: role, exact: true }).check();
+  await dialog.getByRole("button", { name: "Share", exact: true }).click();
   const row = dialog.getByRole("listitem").filter({ hasText: bob.person.name });
   await expect(row.getByRole("combobox")).toContainText(role);
 }
@@ -75,7 +74,8 @@ test("a presentation shared to view opens and presents for that person", async (
   await presentation(page, "Open day");
   const chooser = page.waitForEvent("filechooser");
   await page.getByRole("button", { name: "Picture", exact: true }).click();
-  await page.getByRole("menuitem", { name: /Upload/ }).click();
+  await page.getByRole("menuitem", { name: "Choose a picture" }).click();
+  await page.getByRole("button", { name: "This device", exact: true }).click();
   await (await chooser).setFiles({ name: "plot.png", mimeType: "image/png", buffer: PICTURE });
   await page.getByLabel("Picture description", { exact: true }).fill("The plot");
   await expect(page.getByText("Saved", { exact: true })).toBeVisible();

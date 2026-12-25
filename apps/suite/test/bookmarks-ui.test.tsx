@@ -9,6 +9,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { BookmarksApp } from "../src/apps/bookmarks/components/bookmarks-app";
 import type { LibrarySnapshot } from "../src/apps/bookmarks/state/library-store";
 import { useHandFile } from "../src/lib/handed-file";
+import { leavingNeedsWarning } from "../src/shell/lib/leave-warning";
 
 let snapshot: LibrarySnapshot;
 const retryImport = vi.hoisted(() => vi.fn());
@@ -157,6 +158,15 @@ it("starts selecting from one bookmark, selects all and leaves with Done", async
   expect(bar()?.textContent).toContain("0 selected");
   await click(button("Done"));
   expect(bar()).toBeNull();
+});
+
+it("warns before a typed link is lost by leaving", async () => {
+  await render();
+  expect(leavingNeedsWarning()).toBe(false);
+  await type(field("Link to save"), "https://example.com/half-ty");
+  expect(leavingNeedsWarning()).toBe(true);
+  await type(field("Link to save"), "");
+  expect(leavingNeedsWarning()).toBe(false);
 });
 
 it("saves a pasted link once, with a title from its address, and warns about a repeat", async () => {

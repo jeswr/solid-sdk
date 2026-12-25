@@ -150,7 +150,7 @@ it("opens the shared shell dialog from the heading and the sidebar project menu;
   });
   expect(document.querySelector('[role="dialog"]')?.textContent).not.toContain("Notify people");
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
-    "Link sharing isn't available on this storage.",
+    "Not available on this storage: “Anyone with the link”, “Anyone signed in” and end dates.",
   );
   const query = document.querySelector<HTMLInputElement>('[role="dialog"] input[role="combobox"]');
   if (!query) throw new Error("Missing people picker");
@@ -159,7 +159,7 @@ it("opens the shared shell dialog from the heading and the sidebar project menu;
     query.dispatchEvent(new Event("input", { bubbles: true }));
   });
   await key(query, "Enter");
-  await click(button("Add", document.querySelector('[role="dialog"]') as HTMLElement));
+  await click(button("Share", document.querySelector('[role="dialog"]') as HTMLElement));
   await act(async () => {
     await vi.waitFor(() => expect(toast.success).toHaveBeenCalledWith("Shared Home with 1 people"));
   });
@@ -206,7 +206,7 @@ it("offers Notify people on a session that reaches inboxes and notifies only tho
     query.dispatchEvent(new Event("input", { bubbles: true }));
   });
   await key(query, "Enter");
-  await click(button("Add", dialog));
+  await click(button("Share", dialog));
   await act(async () => {
     await vi.waitFor(() => expect(notify).toHaveBeenCalledWith(home.url, [bob], "Groceries list"));
   });
@@ -474,7 +474,7 @@ it("shows saved-access member-sync copy without a contradictory success toast", 
     query.dispatchEvent(new Event("input", { bubbles: true }));
   });
   await key(query, "Enter");
-  await click(button("Add", document.querySelector('[role="dialog"]') as HTMLElement));
+  await click(button("Share", document.querySelector('[role="dialog"]') as HTMLElement));
   await act(async () => {
     await vi.waitFor(() =>
       expect(document.querySelector('[role="alert"]')?.textContent).toBe(

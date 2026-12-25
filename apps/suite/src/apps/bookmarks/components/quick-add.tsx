@@ -4,6 +4,7 @@ import { Button, Input, toast } from "@jeswr/suite-ui";
 import { Link2 } from "lucide-react";
 import { type FormEvent, type RefObject, useEffect, useRef, useState } from "react";
 import { formatDay } from "@/lib/dates";
+import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { type BookmarkItem, bookmarkTitle, cleanTags, localDay } from "../lib/library";
 import { findSaved, guessTitle, parseQuickAdd } from "../lib/links";
@@ -27,6 +28,11 @@ export function QuickAdd({
   /** The title a shared link came with. It is shown, and belongs to that link only. */
   const [title, setTitle] = useState<string>();
   const [error, setError] = useState("");
+  const typed = !!text.trim();
+  useEffect(
+    () => (typed ? warnBeforeLeaving(undefined, { within: "/bookmarks" }) : undefined),
+    [typed],
+  );
   const [saved, setSaved] = useState<{ item: BookmarkItem; raw: string; title: string }>();
   const add = (raw: string, givenTitle = "", again = false) => {
     const link = parseQuickAdd(raw);

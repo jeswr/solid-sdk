@@ -4,6 +4,7 @@
 import { Check } from "lucide-react";
 import { AlertDialog, Checkbox } from "radix-ui";
 import { type ButtonHTMLAttributes, type ReactNode, type RefObject, useId, useRef } from "react";
+import { useBackLayerRoot } from "../lib/back-layer.js";
 
 export function Button({ className = "", ...props }: ButtonHTMLAttributes<HTMLButtonElement>) {
   return <button type="button" className={`su-button ${className}`} {...props} />;
@@ -65,8 +66,9 @@ export function ConfirmAction({
 }) {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const confirmed = useRef(false);
+  const layer = useBackLayerRoot({});
   return (
-    <AlertDialog.Root>
+    <AlertDialog.Root {...layer}>
       <AlertDialog.Trigger asChild ref={triggerRef}>
         <Button disabled={disabled} className={destructive ? "su-destructive" : ""}>
           {trigger}

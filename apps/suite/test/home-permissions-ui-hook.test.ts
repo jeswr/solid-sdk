@@ -257,7 +257,7 @@ it("checks the rest of a large pod on request, and as far again on later checks"
   await act(() => {
     checking = binding.checkRest();
   });
-  expect(binding.checking).toBe(true);
+  expect(binding).toMatchObject({ checking: true, thorough: true });
   await act(async () => {
     pending.resolve(snapshot);
     await checking;

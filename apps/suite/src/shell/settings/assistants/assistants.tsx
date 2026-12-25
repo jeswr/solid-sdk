@@ -26,6 +26,7 @@ import { useDateFormat } from "@/lib/use-date-format";
 import { CopyButton } from "@/shell/account/account-card";
 import { useSuiteEnvironment } from "@/shell/environment";
 import { dpvPurposeLabel } from "@/shell/lib/dpv-labels";
+import { readFailure } from "@/shell/lib/read-failure";
 import { useOnline } from "@/shell/lib/use-online";
 import { ConnectedAssistants } from "./connected";
 import { assistantSetup, CHANGES, hardToReach, LOOK_UPS } from "./copy";
@@ -218,7 +219,12 @@ export function ConnectAssistant({
 
 type AuditState =
   | { session: PodSession; attempt: number; status: "ready"; rows: PersonalDataRead[] }
-  | { session: PodSession; attempt: number; status: "error" };
+  | {
+      session: PodSession;
+      attempt: number;
+      status: "error";
+      error: ReturnType<typeof readFailure>;
+    };
 export function PersonalDataReads({
   session,
   serverUrl,
@@ -248,8 +254,8 @@ export function PersonalDataReads({
       (rows) => {
         if (live) setState({ session, attempt, status: "ready", rows });
       },
-      () => {
-        if (live) setState({ session, attempt, status: "error" });
+      (error: unknown) => {
+        if (live) setState({ session, attempt, status: "error", error: readFailure(error) });
       },
     );
     return () => {
@@ -276,7 +282,7 @@ export function PersonalDataReads({
         <LoadingSkeleton preset="list" count={3} label="Loading sensitive data reads" />
       ) : current.status === "error" ? (
         <ErrorState
-          error="unreachable"
+          error={current.error}
           actions={{ retry: () => setAttempt((value) => value + 1) }}
         />
       ) : current.rows.length === 0 ? (

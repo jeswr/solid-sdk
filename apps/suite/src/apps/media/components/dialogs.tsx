@@ -21,12 +21,25 @@ import {
   Textarea,
 } from "@jeswr/suite-ui";
 import Link from "next/link";
-import { type ReactNode, type Ref, useId, useRef, useState } from "react";
+import { type ReactNode, type Ref, useEffect, useId, useRef, useState } from "react";
+import { useDiscardQuestion } from "@/components/discard-question";
+import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { itemHref } from "../lib/links";
 import { localMediaDate, progressUnitFor, shelfKind, statusLabel, statusPatch } from "../lib/view";
 import { useMediaApp } from "../state/media-context";
 import { Choices, Field, formReader, KindChoices, saveError, WorkFields } from "./fields";
 import { StarInput } from "./stars";
+
+/** Everything typed in the form; the choices are quick to make again. */
+const typedIn = (form: HTMLFormElement) =>
+  JSON.stringify(
+    [...form.elements].flatMap((field) =>
+      field instanceof HTMLTextAreaElement ||
+      (field instanceof HTMLInputElement && !["radio", "checkbox"].includes(field.type))
+        ? [field.value]
+        : [],
+    ),
+  );
 
 /** The frame that Media's forms share: it stays open, with what was typed, until the save worked. */
 function FormDialog({
@@ -51,8 +64,13 @@ function FormDialog({
   const { offline } = useMediaApp();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const form = useRef<HTMLFormElement | null>(null);
+  const opened = useRef("");
+  const [typed, setTyped] = useState(false);
+  useEffect(() => (typed ? warnBeforeLeaving() : undefined), [typed]);
+  const { close, question } = useDiscardQuestion(typed, "Discard your changes?", onClose);
   return (
-    <Dialog open onOpenChange={(open) => !open && !saving && onClose()}>
+    <Dialog open onOpenChange={(open) => !open && !saving && close()}>
       <DialogContent
         className="media-dialog"
         {...(description ? {} : { "aria-describedby": undefined })}
@@ -62,8 +80,16 @@ function FormDialog({
           {description && <DialogDescription>{description}</DialogDescription>}
         </DialogHeader>
         <form
-          ref={formRef}
+          ref={(node) => {
+            if (node && node !== form.current) {
+              form.current = node;
+              opened.current = typedIn(node);
+            }
+            if (typeof formRef === "function") formRef(node);
+            else if (formRef) formRef.current = node;
+          }}
           className="media-form"
+          onChange={(event) => setTyped(typedIn(event.currentTarget) !== opened.current)}
           onSubmit={async (event) => {
             event.preventDefault();
             if (saving || offline) return;
@@ -71,7 +97,11 @@ function FormDialog({
             setError("");
             setSaving(true);
             try {
-              await onSubmit(event.currentTarget, submitter?.getAttribute("value") ?? "");
+              const form = event.currentTarget;
+              await onSubmit(form, submitter?.getAttribute("value") ?? "");
+              // "Add another" goes on with an empty form.
+              opened.current = typedIn(form);
+              setTyped(false);
             } catch (cause) {
               setError(saveError(cause));
             } finally {
@@ -92,11 +122,12 @@ function FormDialog({
               {saving ? "Saving…" : save}
             </Button>
             {extra}
-            <Button variant="ghost" onClick={onClose} disabled={saving}>
+            <Button variant="ghost" onClick={close} disabled={saving}>
               Cancel
             </Button>
           </div>
         </form>
+        {question}
       </DialogContent>
     </Dialog>
   );

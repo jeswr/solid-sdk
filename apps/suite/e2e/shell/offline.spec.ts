@@ -4,7 +4,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 
 // Inlined rather than imported: e2e specs must not reach app modules.
-const HINT = "You're offline. Changes are saved on this device and sync when you reconnect.";
+const HINT = "You're offline. Some changes can't be saved until you're back.";
 const REASON = "You're offline. This needs a connection.";
 const OUTBOX_KEY = "suite.outbox.v1.demo";
 
@@ -209,7 +209,7 @@ test("requiresOnline: share changes are disabled offline with an explanation", a
   const dialog = page.getByRole("dialog", { name: "Share Project notes" });
   await dialog.getByRole("combobox", { name: "Add people", exact: true }).fill("Sage");
   await page.getByRole("option", { name: /Sage Brook/ }).click();
-  const add = dialog.getByRole("button", { name: "Add", exact: true });
+  const add = dialog.getByRole("button", { name: "Share", exact: true });
   await expect(add).toBeEnabled();
   await expect(dialog.getByRole("group", { name: REASON })).toHaveCount(0);
 

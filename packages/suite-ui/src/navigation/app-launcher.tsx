@@ -8,6 +8,7 @@ import { Popover } from "radix-ui";
 import { useId, useRef, useState } from "react";
 import { useDirection } from "../components/direction.js";
 import { IconButton } from "../components/ui/icon-button.js";
+import { useBackLayerRoot } from "../lib/back-layer.js";
 import { AppGrid } from "./app-grid.js";
 import {
   type AppSlug,
@@ -56,22 +57,16 @@ export function AppLauncher({
     setFilter("");
     setCustomise(false);
   };
+  const layer = useBackLayerRoot({
+    open,
+    onOpenChange: (value) => (value ? setOpen(true) : close()),
+  });
   const typeFilter = (key: string) => {
     setFilter((value) => value + key);
     input.current?.focus();
   };
   return (
-    <Popover.Root
-      modal
-      open={open}
-      onOpenChange={(value) => {
-        setOpen(value);
-        if (!value) {
-          setFilter("");
-          setCustomise(false);
-        }
-      }}
-    >
+    <Popover.Root modal {...layer}>
       <Popover.Trigger asChild>
         <IconButton
           variant="ghost"

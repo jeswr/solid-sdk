@@ -176,8 +176,12 @@ const APP_FOLDERS: Readonly<Record<string, string>> = {
   chat: "Chat",
   contacts: "Contacts",
   docs: "Docs",
+  events: "Events",
+  forms: "Forms",
   mail: "Mail",
   notes: "Notes",
+  photos: "Photos",
+  publish: "Publish",
   sheets: "Sheets",
   slides: "Slides",
   whiteboards: "Whiteboard",
@@ -405,6 +409,7 @@ export function consequenceText(
 
 /** What the access lets someone do, as the line says it. */
 export function lineRole(line: PermissionLine): string {
+  if (line.item?.kind === "form" && line.role === "commenter") return "Can answer";
   if (line.item?.unsure) return "Can read, and may be able to send messages";
   return line.item?.kind === "room" && line.role !== "viewer" && line.role !== "manager"
     ? "Can read and send messages"

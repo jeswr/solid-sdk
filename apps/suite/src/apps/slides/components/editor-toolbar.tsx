@@ -448,7 +448,7 @@ export function EditorToolbar({
               later.current = onUploadPicture;
             }}
           >
-            Upload from this device
+            Choose a picture
           </DropdownMenuItem>
           <DropdownMenuItem
             onSelect={() => {

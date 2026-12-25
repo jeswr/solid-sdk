@@ -40,6 +40,7 @@ import {
 import { useRoutePathname } from "@/lib/route-params";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
+import { takeHandedOver } from "../lib/browser/handed-over";
 import { REMOVE_LOCATION_HELP } from "../lib/model/location-copy";
 import { PhotosProvider, usePhotos } from "../state/photos-context";
 import { AlbumDialog } from "./album-dialogs";
@@ -66,12 +67,17 @@ function Chrome({ children }: { children: ReactNode }) {
   const picker = useRef<HTMLInputElement>(null);
   const folderPicker = useRef<HTMLInputElement>(null);
   const [strip, setStrip] = useState(true);
+  const uploadNow = useRef(photos.upload);
   useEffect(() => {
+    let remove = true;
     try {
-      setStrip(localStorage.getItem("photos-remove-location") !== "false");
+      remove = localStorage.getItem("photos-remove-location") !== "false";
     } catch {
       /* Storage may be disabled. */
     }
+    setStrip(remove);
+    const files = takeHandedOver();
+    if (files.length) uploadNow.current(files, remove);
   }, []);
   const request = () => picker.current?.click();
   // biome-ignore lint/correctness/useExhaustiveDependencies: request only reads a ref

@@ -114,6 +114,7 @@ export default defineConfig({
         "src/apps/sheets/lib/pending-saves.ts",
         "src/apps/sheets/lib/sharing.ts",
         "src/apps/sheets/lib/routes.ts",
+        "src/shell/pickers/{choices,list-keys,pick,sources}.ts",
         "src/shell/share/verified-wac-adapter.ts",
         "src/shell/share/dependent-adapter.ts",
         "src/apps/sheets/hooks/use-workbook.ts",

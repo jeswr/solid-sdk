@@ -97,7 +97,7 @@ it.each([
   fireEvent.focus(picker);
   fireEvent.change(picker, { target: { value: "Reviewers" } });
   fireEvent.click(await screen.findByRole("option", { name: /Reviewers/ }));
-  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  fireEvent.click(screen.getByRole("button", { name: "Share" }));
   const remove = await screen.findByRole("button", { name: "Remove group access" });
   await checkGrants(true);
   expect(remove.matches(":disabled")).toBe(false);

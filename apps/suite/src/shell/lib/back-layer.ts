@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { useEffect, useRef } from "react";
+import type { OpenBackLayer } from "@jeswr/suite-ui";
 
 /**
  * Back closes what is open on top: a preview, a full-screen player, a sheet on a phone. Each open
@@ -22,6 +22,8 @@ interface HistoryEntries extends EventTarget {
 interface Mark {
   depth: number;
   path: string;
+  /** The page's own entry, below the layers. */
+  page: string;
 }
 const MARK = "suiteLayer";
 /** How long to wait for the event of a move made here: one that finds no entry raises none. */
@@ -39,18 +41,34 @@ const marks = new Map<string, Mark>();
 /** The address under the open layers, for browsers that do not say what was left. */
 let under = "";
 let left: HistoryEntry | null = null;
+/** The address under each open layer, when its entry was added; the lowest layer's first. */
+const bases: string[] = [];
 /** A move made here, whose event is not for the pages. */
-let removing: { href: string; timer: ReturnType<typeof setTimeout> } | undefined;
+let removing: { href: string; state: unknown; timer: ReturnType<typeof setTimeout> } | undefined;
 /** A page that opened while a closed layer's entry was being removed. */
 let overtook: { entries: HistoryEntries; entry: HistoryEntry } | undefined;
 
-/** How many layers the current history entry stands for. */
-function depth(): number {
+/** The mark of the current history entry, if a layer is what it stands for. */
+function markHere(): Mark | undefined {
   const key = historyEntries()?.currentEntry?.key;
   const mark =
     (key && marks.get(key)) || (window.history.state?.[MARK] as Mark | undefined) || undefined;
-  return mark?.path === window.location.pathname ? mark.depth : 0;
+  return mark?.path === window.location.pathname ? mark : undefined;
 }
+const depth = () => markHere()?.depth ?? 0;
+const entryKey = () => historyEntries()?.currentEntry?.key ?? window.location.href;
+
+/** Names the page's own history entry, whatever is open over it. */
+export function pageEntry(): string {
+  const mark = markHere();
+  return mark ? mark.page : entryKey();
+}
+
+/** The page on which the person last pressed something. */
+let pressedOn: string | undefined;
+const pressed = () => {
+  pressedOn = pageEntry();
+};
 
 function traverseTo(entries: HistoryEntries, key: string) {
   // Not `history.go`, which Chrome drops at times (see leave-warning.ts).
@@ -72,15 +90,33 @@ function expectMove(href: string) {
   overtook = undefined;
   removing = {
     href,
+    state: window.history.state,
     timer: setTimeout(() => {
       removing = undefined;
     }, EXPECT_MS),
   };
 }
 
+/** How long a page that is on its way out is left alone. A download starts as one, and stays. */
+const LEAVE_MS = 3_000;
+let leaving: ReturnType<typeof setTimeout> | undefined;
+/** A plain link in a layer, or a redirect, loads another page: any move here would cancel that. */
+const navigating = (event: Event) => {
+  const { destination, navigationType } = event as Event & {
+    destination: { sameDocument: boolean };
+    navigationType: string;
+  };
+  if (destination.sameDocument || navigationType === "traverse") return;
+  clearTimeout(leaving);
+  leaving = setTimeout(() => {
+    leaving = undefined;
+    settle();
+  }, LEAVE_MS);
+};
+
 /** Makes the history match what is open: an entry for each layer, and none for a closed one. */
 function settle() {
-  if (removing) return;
+  if (removing || leaving) return;
   const here = depth();
   if (here > layers.length) {
     expectMove(window.location.href);
@@ -88,7 +124,8 @@ function settle() {
     return;
   }
   for (let next = here + 1; next <= layers.length; next++) {
-    const mark: Mark = { depth: next, path: window.location.pathname };
+    const mark: Mark = { depth: next, path: window.location.pathname, page: pageEntry() };
+    bases[next - 1] = window.location.href;
     const before = historyEntries()?.currentEntry?.key;
     window.history.pushState({ [MARK]: mark }, "");
     const key = historyEntries()?.currentEntry?.key;
@@ -115,9 +152,28 @@ const moved = (event: Event) => {
     overtook = { entries, entry: entries.currentEntry as HistoryEntry };
 };
 
+/**
+ * Whether a move that closed layers ended on the page under them, so that the router need not
+ * hear of it. A choice made in the layer, such as a filter, may have changed the page's address to
+ * `href`: that stays, though the page's own entry still has the old one.
+ */
+function backOnPage(href: string, state: unknown): boolean {
+  if (window.location.href === href) return true;
+  if (window.location.href !== bases[depth()]) return false;
+  const { [MARK]: _closed, ...rest } = (state ?? {}) as Record<string, unknown>;
+  const mark = window.history.state?.[MARK];
+  window.history.replaceState({ ...rest, ...(mark ? { [MARK]: mark } : {}) }, "", href);
+  return true;
+}
+/** The address of the layer's entry that was left, where the browser says so. */
+function leftAddress(): string {
+  const url = historyEntries() && left && marks.has(left.key) ? left.url : undefined;
+  return url && new URL(url).pathname === window.location.pathname ? url : under;
+}
+
 function popped(event: PopStateEvent) {
   if (removing) {
-    const { href } = removing;
+    const { href, state } = removing;
     clearTimeout(removing.timer);
     removing = undefined;
     const page = overtook;
@@ -129,7 +185,7 @@ function popped(event: PopStateEvent) {
       return;
     }
     // The router must not hear of it: it would give up a page that is still opening.
-    if (window.location.href === href) event.stopImmediatePropagation();
+    if (backOnPage(href, state)) event.stopImmediatePropagation();
     settleSoon();
     return;
   }
@@ -146,7 +202,7 @@ function popped(event: PopStateEvent) {
     return;
   }
   if (here === layers.length) return;
-  if (window.location.href === under) event.stopImmediatePropagation();
+  if (backOnPage(leftAddress(), window.history.state)) event.stopImmediatePropagation();
   for (const layer of layers.slice(here).reverse()) layer.close();
   // One that stayed open, to ask about unsaved work, gets its entry back.
   settleSoon();
@@ -159,6 +215,9 @@ function popped(event: PopStateEvent) {
 export function watchLayers(): void {
   window.addEventListener("popstate", popped, true);
   historyEntries()?.addEventListener("currententrychange", moved);
+  historyEntries()?.addEventListener("navigate", navigating);
+  for (const event of ["click", "keydown", "contextmenu"])
+    window.addEventListener(event, pressed, true);
 }
 
 /** A page can load on a layer's entry, as after a reload, with nothing open for Back to close. */
@@ -181,12 +240,16 @@ export function openLayer(close: () => void): () => void {
   };
 }
 
+/** Below this the shell is a phone's or a tablet's; there and on touch, people use Back. */
+const BACK_SCREENS = "(max-width: 1023px), (pointer: coarse)";
+
 /**
- * While `open`, Back asks the layer to close with `close` and leaves the page under it alone.
- * Closing it any other way takes its history entry away again. `close` may refuse.
+ * For every dialog, sheet and menu of `@jeswr/suite-ui` (its `BackLayerProvider`). A dialog that
+ * the page's own address opened, with nothing pressed there first, has a history entry already:
+ * Back leaves that page, as it would any other.
  */
-export function useBackLayer(open: boolean, close: () => void): void {
-  const latest = useRef(close);
-  latest.current = close;
-  useEffect(() => (open ? openLayer(() => latest.current()) : undefined), [open]);
-}
+export const openSharedLayer: OpenBackLayer = (close, { always, page }) => {
+  if (!always && !window.matchMedia(BACK_SCREENS).matches) return undefined;
+  if (!always && page && pressedOn !== pageEntry()) return undefined;
+  return openLayer(close);
+};

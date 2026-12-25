@@ -33,6 +33,7 @@ import {
 import { AppSearch } from "../src/shell/search/app-search";
 import { CommandPalette } from "../src/shell/search/command-palette";
 import { GlobalSearch } from "../src/shell/search/global-search";
+import { paletteCreateActions } from "../src/shell/search/palette-sources";
 import { SearchResultsView } from "../src/shell/search/results-view";
 import { ShortcutHelpSheet } from "../src/shell/shortcuts/help-sheet";
 import { ShortcutsProvider, useShortcut } from "../src/shell/shortcuts/provider";
@@ -674,6 +675,53 @@ it("shows matching items in the palette, after its actions and with Recent and C
   expect(app).not.toBe(item);
   fireEvent.click(item);
   expect(push).toHaveBeenCalledWith("/drive/x");
+});
+
+it("finds a create action by the words people use for it", async () => {
+  const createActions = paletteCreateActions(push);
+  render(
+    h(CommandPalette, { open: true, onOpenChange: vi.fn(), onSearch: vi.fn(), createActions }),
+  );
+  const input = screen.getByRole("combobox");
+  for (const [typed, label] of [
+    ["new event", "New event"],
+    ["compose", "New email"],
+    ["new sheet", "New spreadsheet"],
+    ["new deck", "New presentation"],
+  ] as const) {
+    fireEvent.change(input, { target: { value: typed } });
+    await waitFor(() =>
+      expect(screen.getByRole("option", { selected: true }).textContent).toBe(label),
+    );
+  }
+});
+
+it("tells recent items with one name apart, and says which app each is in", async () => {
+  render(
+    h(CommandPalette, {
+      open: true,
+      onOpenChange: vi.fn(),
+      onSearch: vi.fn(),
+      recent: [
+        { id: "/slides?deck=a", title: "Launch", href: "/slides?deck=a", app: "slides" },
+        { id: "/slides?deck=b", title: "Launch", href: "/slides?deck=b", app: "slides" },
+        { id: "/docs/d/c", title: "Launch", href: "/docs/d/c", app: "docs" },
+      ],
+    }),
+  );
+  const rows = () => screen.getAllByRole("option", { name: /Launch/ });
+  expect(rows().map((row) => row.textContent)).toEqual([
+    "LaunchSlides",
+    "LaunchSlides",
+    "LaunchDocs",
+  ]);
+  expect(rows().filter((row) => row.getAttribute("aria-selected") === "true")).toHaveLength(1);
+  const input = screen.getByRole("combobox");
+  // An address isn't something to find a row by.
+  fireEvent.change(input, { target: { value: "deck" } });
+  await waitFor(() => expect(screen.queryByRole("option", { name: /Launch/ })).toBeNull());
+  fireEvent.change(input, { target: { value: "launch docs" } });
+  await waitFor(() => expect(rows()).toHaveLength(1));
 });
 
 it("lists the app's own matches while typing, and its chip widens the search", async () => {

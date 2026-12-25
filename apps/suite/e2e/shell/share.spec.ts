@@ -29,9 +29,8 @@ test("add a contact as Editor, change role, remove and Undo", async ({ page }, i
   await audit(page, "restricted", info.project.name);
   await dialog.getByRole("combobox", { name: "Add people", exact: true }).fill("Sage");
   await page.getByRole("option", { name: /Sage Brook/ }).click();
-  await dialog.getByRole("combobox", { name: "New person's role" }).click();
-  await page.getByRole("option", { name: "Editor", exact: true }).click();
-  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  await dialog.getByRole("radio", { name: "Editor", exact: true }).check();
+  await dialog.getByRole("button", { name: "Share", exact: true }).click();
   // Someone added from Contacts is listed by name.
   const person = dialog.getByRole("listitem", { name: "Sage Brook", exact: true });
   await expect(person.getByRole("combobox")).toContainText("Editor");
@@ -57,13 +56,12 @@ test("unsupported link option and end dates explain why", async ({ page }, info)
   await page.getByRole("button", { name: "Open share dialog" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("radio", { name: "1 day", exact: true })).toHaveCount(0);
-  await expect(dialog.getByText("Not available on this storage", { exact: true })).toBeVisible();
   await dialog.getByRole("combobox", { name: "General access", exact: true }).click();
   const link = page.getByRole("option", { name: "Anyone with the link", exact: true });
   await expect(link).toBeDisabled();
   await page.keyboard.press("Escape");
   await expect(
-    dialog.getByText("Link sharing isn't available on this storage.", { exact: true }),
+    dialog.getByText("Not available on this storage: “Anyone with the link” and end dates."),
   ).toBeVisible();
   await audit(page, "unsupported", info.project.name);
 });
@@ -145,13 +143,13 @@ test("keyboard-only add and reflow at 320px", async ({ page }, info) => {
   for (let index = 0; index < 12; index++) {
     if (
       await page
-        .getByRole("button", { name: "Add", exact: true })
+        .getByRole("button", { name: "Share", exact: true })
         .evaluate((element) => element === document.activeElement)
     )
       break;
     await page.keyboard.press("Tab");
   }
-  await expect(page.getByRole("button", { name: "Add", exact: true })).toBeFocused();
+  await expect(page.getByRole("button", { name: "Share", exact: true })).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(
     page.getByRole("listitem", { name: "https://example.org/fern#me", exact: true }),

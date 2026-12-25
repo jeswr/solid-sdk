@@ -83,8 +83,32 @@ export function PermissionViewToggle({
   );
 }
 
+/** Whether the person or their connection asks for little data. */
+function savesData(): boolean {
+  const { connection } = navigator as {
+    connection?: { saveData?: boolean; effectiveType?: string };
+  };
+  return !!connection?.saveData || !!connection?.effectiveType?.endsWith("2g");
+}
+
+/** Finish a check that stopped early, without being asked. Leaving the page stops it. */
+function useCheckRest({
+  truncated,
+  thorough,
+  checking,
+  online,
+  busy,
+  checkRest,
+}: PermissionsBinding) {
+  const due = truncated && !thorough && !checking && online && !busy;
+  useEffect(() => {
+    if (due && !savesData()) void checkRest();
+  }, [due, checkRest]);
+}
+
 export function PermissionNotices({ binding }: { binding: PermissionsBinding }) {
   const { storageUrl } = useHomeSession();
+  useCheckRest(binding);
   const waiting = binding.checking || !binding.online;
   return (
     <>
@@ -107,12 +131,18 @@ export function PermissionNotices({ binding }: { binding: PermissionsBinding }) 
         <div className="hm-permission-notice">
           <p role="status">
             {binding.checking
-              ? "Checking the rest of your pod…"
+              ? "Still checking the rest of your pod. There may be more to come."
               : uncheckedNotice(binding.unchecked, storageUrl)}
           </p>
-          <Button variant="outline" disabled={waiting} onClick={() => void binding.checkRest()}>
-            Check the rest
-          </Button>
+          {!binding.checking && (
+            <Button
+              variant="outline"
+              disabled={!binding.online}
+              onClick={() => void binding.checkRest()}
+            >
+              Check the rest
+            </Button>
+          )}
         </div>
       )}
       {binding.recordsUntrusted && (

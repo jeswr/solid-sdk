@@ -315,6 +315,24 @@ describe("adding and finishing", () => {
     expect(calls[0]?.[1]).toBe(calls[1]?.[1]);
     expect(calls[1]?.[1]).not.toBe(calls[2]?.[1]);
   });
+  it("asks before typed text is lost, and closes at once without any", async () => {
+    const close = vi.fn();
+    render(
+      within(
+        mediaContext(),
+        <AddDialog initialKind="book" onClose={close} onSave={async () => {}} />,
+      ),
+    );
+    const title = screen.getByLabelText<HTMLInputElement>("Title");
+    fireEvent.change(title, { target: { value: "Winter Kitchen" } });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(close).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole("button", { name: "Keep editing" }));
+    expect(title.value).toBe("Winter Kitchen");
+    fireEvent.change(title, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(close).toHaveBeenCalledOnce();
+  });
   it("asks for a rating and date only when something is finished, and notices repeats", () => {
     render(
       within(

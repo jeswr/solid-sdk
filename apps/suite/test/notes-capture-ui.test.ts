@@ -385,3 +385,24 @@ it("brings back a checklist's levels and images after a failed save", async () =
     "default",
   );
 });
+
+it("keeps the note and closes when Back is pressed", async () => {
+  const { BackLayerProvider } = await import("@jeswr/suite-ui");
+  let back: (() => void) | undefined;
+  const open = (close: () => void) => {
+    back = close;
+    return () => {
+      back = undefined;
+    };
+  };
+  const ui = await mount(h(BackLayerProvider, { value: open }, h(CaptureBar)));
+  expect(back).toBeUndefined();
+  await click(button("New list"));
+  await fill("List item 1", "Milk");
+  await act(() => back?.());
+  await frame();
+  expect(create()).toHaveBeenCalledOnce();
+  expect(document.querySelector(".notes-capture-collapsed")).not.toBeNull();
+  expect(back).toBeUndefined();
+  await ui.unmount();
+});

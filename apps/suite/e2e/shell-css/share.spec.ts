@@ -61,10 +61,15 @@ async function addPerson(
     await picker.fill(webId);
     await picker.press("Enter");
   }
-  const added = dialog.getByRole("combobox", { name: "New person's role", exact: true });
-  await choose(page, added, role, keyboardOnly);
-  await expect(added).toContainText(role);
-  await activate(page, dialog.getByRole("button", { name: "Add", exact: true }), keyboardOnly);
+  const wanted = dialog.getByRole("radio", { name: role, exact: true });
+  if (keyboardOnly) {
+    // Tab stops at the role that is chosen; the arrow keys choose another.
+    await tabTo(page, dialog.getByRole("radio", { checked: true }).first());
+    for (let step = 0; step < 4 && !(await wanted.isChecked()); step++)
+      await page.keyboard.press("ArrowRight");
+  } else await wanted.check();
+  await expect(wanted).toBeChecked();
+  await activate(page, dialog.getByRole("button", { name: "Share", exact: true }), keyboardOnly);
 }
 
 async function tabTo(page: Page, target: Locator) {
@@ -228,13 +233,11 @@ for (const keyboardOnly of [false, true]) {
         await expect(dialog.getByRole("note")).toContainText(
           "Items inside that have their own sharing aren't shared with people you add here. Access given directly on an item stays. Open an item's sharing to change it.",
         );
-        await expect(dialog.getByRole("button", { name: "Add", exact: true })).toBeDisabled();
+        await expect(dialog.getByRole("button", { name: "Share", exact: true })).toHaveCount(0);
         await expect(
           dialog.getByRole("combobox", { name: "Add people", exact: true }),
         ).toBeEnabled();
-        await expect(
-          dialog.getByRole("combobox", { name: "New person's role", exact: true }),
-        ).toBeEnabled();
+        await expect(dialog.getByRole("radio", { name: "Viewer", exact: true })).toBeEnabled();
         await expect(
           dialog.getByRole("combobox", { name: "General access", exact: true }),
         ).toBeEnabled();

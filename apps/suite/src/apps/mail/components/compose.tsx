@@ -11,6 +11,7 @@ import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from 
 import { decodeRef, encodeRef } from "@/lib/refs";
 import { AppHeading } from "@/shell/app-frame";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
+import { chooseFiles } from "@/shell/pickers/pick";
 import {
   isReplyMode,
   mailErrorMessage,
@@ -22,6 +23,7 @@ import {
   type DraftAttachment,
   type DraftCreation,
   isDraftAddress,
+  MAX_DRAFT_ATTACHMENT_BYTES,
   MailError,
   type SavedDraft,
 } from "../lib/model";
@@ -736,7 +738,7 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
               type="button"
               variant="outline"
               aria-disabled={busy}
-              onClick={() => picker.current?.click()}
+              onClick={() => chooseFiles(picker.current, { maxBytes: MAX_DRAFT_ATTACHMENT_BYTES })}
             >
               <Paperclip size={16} aria-hidden="true" />
               Attach files

@@ -58,7 +58,19 @@ it("adapts shell search types and combines contacts, including an absent source"
   const search = vi.fn(async () => ({
     source: "local" as const,
     results: [
-      ...["calendar", "notes", "sheets", "docs", "tasks", "contacts", "drive"].map((app) => ({
+      ...[
+        "calendar",
+        "notes",
+        "sheets",
+        "docs",
+        "tasks",
+        "contacts",
+        "drive",
+        "events",
+        "slides",
+        "forms",
+        "mail",
+      ].map((app) => ({
         id: `https://pod.example/${app}`,
         title: app,
         type: "file",
@@ -74,7 +86,9 @@ it("adapts shell search types and combines contacts, including an absent source"
   }));
   const refs = await createChipSearch({ search })("", signal);
   expect(refs.map((ref) => ref.kind).sort()).toEqual(
-    ["event", "note", "sheet", "doc", "task", "person", "file", "link"].sort(),
+    ["event", "note", "sheet", "doc", "task", "person", "file", "link"]
+      .concat("event", "presentation", "form", "email")
+      .sort(),
   );
   expect(search).toHaveBeenCalledWith("", { signal });
 });

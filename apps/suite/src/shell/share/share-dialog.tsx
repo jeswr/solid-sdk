@@ -40,19 +40,21 @@ import {
   toast,
 } from "@jeswr/suite-ui";
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useDiscardQuestion } from "@/components/discard-question";
 import { shortWebId } from "@/lib/profile/display-name";
 import { canTell, MESSAGE_LIMIT, tellShared } from "@/lib/shared/tell";
 import { useDateFormat } from "@/lib/use-date-format";
 import { refusalMessage } from "@/lib/wac-view";
 import type { GroupsSession } from "../groups/client";
 import { GroupSharing, type GroupSharingHandle } from "../groups/group-sharing";
-import { useBackLayer } from "../lib/back-layer";
 import {
+  generalAccessNote,
   generalAccessOptions,
   grantExpires,
   shareRoleOptions,
   shareRoleRank,
   shareSubtitle,
+  unavailableSharing,
 } from "../lib/share-options";
 import { useDisplayPreferences } from "../settings/display";
 import { RequiresOnline, useNeedsConnection } from "../sync/requires-online";
@@ -66,6 +68,7 @@ import { inheritedFrom } from "./inherited";
 import { clearInside, type InsideOptions } from "./inside-access";
 import { MissingAccounts } from "./missing-accounts";
 import { RequestAccess } from "./request-access";
+import { RoleChoice } from "./role-choice";
 import styles from "./share.module.css";
 import { useShareContacts, useShareNames, useShareSession } from "./share-people";
 import { addressOf, typedRecipient } from "./typed-recipient";
@@ -122,8 +125,8 @@ export interface ShareSaveEvent {
   url: string;
   change: "people" | "general" | "group" | "additional";
 }
-/** How long an address stays on screen before Add takes a press as "yes, that person". */
-export const READ_ADDRESS_MS = 500;
+/** How long an address stays on screen before Share takes a press as "yes, that person". */
+export const READ_ADDRESS_MS = 1000;
 /** AUTHORED-BY Claude Opus 5.6: a change that takes access away, and what it leaves. */
 interface Narrowing {
   agent: { type: "webid"; id: string } | { type: "public" };
@@ -192,11 +195,15 @@ export function ShareDialog(props: ShareDialogProps) {
       },
     };
   }, []);
+  /** Whoever is chosen and has no access yet: closing now would leave them without it. */
+  const [unshared, setUnshared] = useState("");
+  const discard = useDiscardQuestion(!!unshared, `Close without sharing with ${unshared}?`, () =>
+    props.onOpenChange(false),
+  );
   const onOpenChange = (next: boolean) => {
-    if (!next && guard.busy()) return;
-    props.onOpenChange(next);
+    if (next) return props.onOpenChange(next);
+    if (!guard.busy()) discard.close();
   };
-  useBackLayer(mobile && props.open, () => onOpenChange(false));
   useEffect(() => {
     const query = matchMedia("(max-width: 767px)");
     const update = () => setMobile(query.matches);
@@ -237,8 +244,10 @@ export function ShareDialog(props: ShareDialogProps) {
               mobile={mobile}
               guard={guard}
               blocked={blocked}
+              onUnshared={setUnshared}
             />
           )}
+          {props.open && discard.question}
         </Content>
       </Root>
     </TooltipProvider>
@@ -266,7 +275,13 @@ function SharingContent({
   roles: allowedRoles,
   guard,
   blocked,
-}: ShareDialogProps & { mobile: boolean; guard: SaveGuard; blocked: boolean }) {
+  onUnshared,
+}: ShareDialogProps & {
+  mobile: boolean;
+  guard: SaveGuard;
+  blocked: boolean;
+  onUnshared: (names: string) => void;
+}) {
   const id = useId();
   const { formatDay } = useDateFormat();
   const session = useShareSession();
@@ -295,6 +310,8 @@ function SharingContent({
   const tells = caps.notifyAgents && (!!adapter.notify || canTell(session));
   /** People who were given access but could not be told about it. */
   const [untold, setUntold] = useState<readonly string[]>([]);
+  /** People who were given access without a notice about it, as nobody was asked to send one. */
+  const [quiet, setQuiet] = useState<readonly string[]>([]);
   /** An app's own notices failed. Apart from `error`, which goes when the list loads again. */
   const [noticesFailed, setNoticesFailed] = useState(false);
   /** Who a typed name turned out to be: shown for a check before anything is shared. */
@@ -476,6 +493,30 @@ function SharingContent({
   const generalAllowed = generalAccessOptions(caps).some(
     (option) => option.value === state?.general.mode && !option.disabled,
   );
+  const unavailable = unavailableSharing(caps);
+  const mayShare = !!state?.canManage && !state.readOnly;
+  /** Someone is chosen, or typed, who has no access yet: the main button gives it. */
+  const pending = mayShare && (selected.length > 0 || !!query.trim());
+  const namesOf = (webIds: readonly string[], known: readonly SharingPerson[] = []) =>
+    new Intl.ListFormat("en").format(
+      webIds.map(
+        (webId) =>
+          people.find((person) => person.webId === webId)?.name ??
+          known.find((person) => person.webId === webId)?.displayName ??
+          nameOf(webId) ??
+          shortWebId(webId),
+      ),
+    );
+  const unshared = mayShare
+    ? namesOf(
+        selected.map((person) => person.webId),
+        selected,
+      )
+    : "";
+  useEffect(() => {
+    onUnshared(unshared);
+    return () => onUnshared("");
+  }, [onUnshared, unshared]);
   const app = openingApp(suiteHref);
   const Title = mobile ? SheetTitle : DialogTitle;
   const Description = mobile ? SheetDescription : DialogDescription;
@@ -483,7 +524,8 @@ function SharingContent({
   async function act(
     row: string,
     write: (signal: AbortSignal) => Promise<void>,
-    success?: (loaded: SharingState) => void,
+    /** What to announce once it is saved, when "Saved" says too little. */
+    success?: (loaded: SharingState) => string | undefined,
     /** For writes that change several grants: whether any of them landed before a failure. */
     partial?: () => boolean,
     /** A write that only takes access away: closing the dialog does not cancel it. */
@@ -509,6 +551,7 @@ function SharingContent({
     setAnnouncement("");
     setNoticesFailed(false);
     setUntold([]);
+    setQuiet([]);
     let wrote = false;
     let unknown = false;
     let refused = false;
@@ -534,8 +577,7 @@ function SharingContent({
       setState(loaded);
       if (loaded.readOnly)
         throw new ShareError(loaded.readOnly === "forbidden" ? "forbidden" : "network");
-      success?.(loaded);
-      setAnnouncement("Saved");
+      setAnnouncement(success?.(loaded) ?? "Saved");
     } catch (cause) {
       // A write the dialog stopped waiting for may still land: callers refresh as for a save.
       unknown = !wrote && cause instanceof ShareTimeoutError;
@@ -636,6 +678,7 @@ function SharingContent({
             }),
           }),
         );
+        return undefined;
       },
       undefined,
       {
@@ -644,21 +687,53 @@ function SharingContent({
       },
     );
   }
-  // "Add" pressed while an account is still being looked up: it goes ahead once every account is
+  function changeGeneral(next: SharingState["general"], undone = false) {
+    const before = current.current?.general;
+    if (!before || !sharingGrantPolicy(current.current).allowsGeneral(before, next)) return;
+    const restrict = next.mode === "restricted";
+    void act(
+      "general",
+      (signal) => adapter.setGeneral(url, next, { signal }),
+      ({ general }) => {
+        // It counts at once, as it does in the list of people: say so, with the way back.
+        if (undone || general.mode === "restricted" || before.mode !== "restricted")
+          return undefined;
+        const who = general.mode === "link" ? "Anyone with the link" : "Anyone signed in";
+        toasts.current.push(
+          toast(`${who} now has access`, {
+            duration: 8000,
+            toasterId: SHARE_TOASTER,
+            action: {
+              label: "Undo",
+              onClick: () => {
+                // Only the choice this message is about.
+                if (current.current?.general.mode === next.mode) changeGeneral(before, true);
+              },
+            },
+          }),
+        );
+        return undefined;
+      },
+      undefined,
+      restrict ? { agent: { type: "public" }, name: LINK_NAME } : undefined,
+      restrict ? undefined : () => inside.regained("public", LINK_NAME),
+    );
+  }
+  // "Share" pressed while an account is still being looked up: it goes ahead once every account is
   // found, and otherwise stops at the warning, so the person decides with it in view.
   const [adding, setAdding] = useState<readonly SharingPerson[]>();
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the look-ups settle.
   useEffect(() => {
     if (!adding || accounts.checking) return;
     setAdding(undefined);
-    // Only those chosen when Add was pressed: another may be half typed by now.
+    // Only those chosen when Share was pressed: another may be half typed by now.
     if (!adding.some((person) => accounts.missing.includes(person.webId))) void share(adding);
   }, [adding, accounts.checking]);
   async function add() {
     if (sharingGrantPolicy(current.current).disabled) return;
     // The second half of a double-click is no answer to an address that has only just appeared.
     if (toCheck && performance.now() - foundAt.current < READ_ADDRESS_MS) return;
-    // An address still in the box counts: people press Add straight after typing it. A name does
+    // An address still in the box counts: people press Share straight after typing it. A name does
     // not: names repeat and can be imitated, so its address is shown for a second press.
     let picked = selected;
     setFound("");
@@ -702,7 +777,7 @@ function SharingContent({
       setAdding(picked);
       return;
     }
-    // Typed again after it wasn't found: the warning still asks for "Add anyway".
+    // Typed again after it wasn't found: the warning still asks for "Share anyway".
     if (query.trim() && accounts.missing.length) return;
     await share(picked);
   }
@@ -726,6 +801,7 @@ function SharingContent({
     const epoch = generation.current;
     const active = () => alive.current && generation.current === epoch;
     const added: string[] = [];
+    const told = tells && notify;
     /** Whose access was being saved when the add stopped. */
     const attempt = { webId: "" };
     if (pickedPeople.length) await addPeople();
@@ -743,6 +819,11 @@ function SharingContent({
       tellFromHere((grouped?.members ?? []).filter((member) => !added.includes(member)));
       complete = !!grouped?.complete;
     } else if (pickedGroups.length) complete = false;
+    if (alive.current && !told)
+      setQuiet([
+        ...added,
+        ...(complete ? pickedGroups.map((group) => addressOf(group.webId)) : []),
+      ]);
     // Written for these people: nobody added later gets it. Those who failed still can.
     if (complete && notify) setMessage((now) => (now === message ? "" : now));
     async function addPeople() {
@@ -771,6 +852,7 @@ function SharingContent({
         },
         () => {
           if (added.length) onPeopleAdded?.(added.length);
+          return added.length ? `Shared with ${namesOf(added, picked)}` : undefined;
         },
         () => added.length > 0,
         undefined,
@@ -930,8 +1012,8 @@ function SharingContent({
               />
               {toCheck && (
                 <p role="status" className="text-sm">
-                  Check that this is the right {toCheck.displayName ?? "person"}, then press Add
-                  again to share.
+                  Check that this is the right {toCheck.displayName ?? "person"}, then press Share
+                  again.
                 </p>
               )}
               {unaddressed && (
@@ -940,12 +1022,11 @@ function SharingContent({
                 </p>
               )}
               <MissingAccounts webIds={accounts.missing} />
-              <RoleSelect
+              <RoleChoice
                 label="New person's role"
                 value={addRoles.includes(role) ? role : "viewer"}
                 roles={addRoles}
                 onChange={setRole}
-                disabled={grantsDisabled}
               />
               {tells && (
                 <>
@@ -993,25 +1074,11 @@ function SharingContent({
                   />
                 </div>
               )}
-              <RequiresOnline>
-                <Button
-                  disabled={grantsDisabled || (!selected.length && !query.trim())}
-                  onClick={(event) => {
-                    // Closes the box's list, or it would now cover the place that was pressed.
-                    event.currentTarget.focus();
-                    void add();
-                  }}
-                  // Focus stays in the box until the click, or its list would close and move this
-                  // button away from the pointer first.
-                  onMouseDown={(event) => event.preventDefault()}
-                  // A held Enter is one press: the next one confirms an address just shown.
-                  onKeyDown={(event) => {
-                    if (event.repeat) event.preventDefault();
-                  }}
-                >
-                  {accounts.missing.length && !query.trim() ? "Add anyway" : "Add"}
-                </Button>
-              </RequiresOnline>
+              {pending && !(tells && notify) && (
+                <p className="text-sm text-muted-foreground">
+                  They aren't told. Send them the link.
+                </p>
+              )}
               {adding && <span role="status">Checking the account…</span>}
               {saving === "add" && <span role="status">Saving access…</span>}
             </fieldset>
@@ -1129,7 +1196,10 @@ function SharingContent({
                                 },
                                 // On success this button unmounts and the dialog's focus trap
                                 // would park focus on the dialog: keep focus in the row.
-                                () => setFocusAfterSave(`${id}-expiry-${person.webId}`),
+                                () => {
+                                  setFocusAfterSave(`${id}-expiry-${person.webId}`);
+                                  return undefined;
+                                },
                               )
                             }
                           >
@@ -1226,35 +1296,14 @@ function SharingContent({
               disabled={disabled}
               onValueChange={(mode) => {
                 const option = generalAccessOptions(caps).find((entry) => entry.value === mode);
-                if (
-                  option &&
-                  !option.disabled &&
-                  current.current &&
-                  sharingGrantPolicy(current.current).allowsGeneral(current.current.general, {
+                if (option && !option.disabled)
+                  changeGeneral({
                     mode: option.value,
-                  })
-                ) {
-                  const restrict = option.value === "restricted";
-                  void act(
-                    "general",
-                    (signal) =>
-                      adapter.setGeneral(
-                        url,
-                        {
-                          mode: option.value,
-                          ...(option.value === "restricted" ? {} : { role: "viewer" as const }),
-                        },
-                        { signal },
-                      ),
-                    undefined,
-                    undefined,
-                    restrict ? { agent: { type: "public" }, name: LINK_NAME } : undefined,
-                    restrict ? undefined : () => inside.regained("public", LINK_NAME),
-                  );
-                }
+                    ...(option.value === "restricted" ? {} : { role: "viewer" as const }),
+                  });
               }}
             >
-              <SelectTrigger id={`${id}-general`}>
+              <SelectTrigger id={`${id}-general`} aria-describedby={`${id}-general-note`}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -1274,9 +1323,9 @@ function SharingContent({
                 ))}
               </SelectContent>
             </Select>
-            {generalAccessOptions(caps).some((option) => option.disabled) && (
-              <p className="text-sm text-muted-foreground" id={`${id}-general-note`}>
-                Link sharing isn't available on this storage.
+            {generalAccessNote(state.general) && (
+              <p className="text-sm" id={`${id}-general-note`}>
+                {generalAccessNote(state.general)}
               </p>
             )}
             {state.general.mode !== "restricted" && (
@@ -1321,10 +1370,10 @@ function SharingContent({
             )}
             {saving === "general" && <span role="status">Saving general access…</span>}
           </section>
-          {!caps.grantExpiry && (
+          {unavailable && (
             <p className="text-sm text-muted-foreground">
-              End dates: <span>Not available on this storage</span>.{" "}
-              <a href="/settings/storage">Learn what your storage supports</a>
+              Not available on this storage: {unavailable}.{" "}
+              <a href="/settings/storage">See what works here</a>
             </p>
           )}
         </>
@@ -1344,7 +1393,12 @@ function SharingContent({
       )}
       {untold.length > 0 && (
         <p role="status" className="text-sm">
-          {`${new Intl.ListFormat("en").format(untold.map((webId) => people.find((person) => person.webId === webId)?.name ?? nameOf(webId) ?? shortWebId(webId)))} can open this, but couldn't be told. Copy the link and send it to them.`}
+          {`${namesOf(untold)} can open this, but couldn't be told. Copy the link and send it to them.`}
+        </p>
+      )}
+      {quiet.length > 0 && (
+        <p role="status" className="text-sm">
+          {`${namesOf(quiet, [...contacts.people, ...sharedGroups, ...groups])} can open this, but ${quiet.length === 1 ? "isn't" : "aren't"} told. Send them the link.`}
         </p>
       )}
       <div className={styles.footer}>
@@ -1366,9 +1420,39 @@ function SharingContent({
           {announcement}
         </span>
         {/* A save in flight must finish (or fail) before the dialog can close. */}
-        <Button disabled={!!saving || blocked} onClick={() => onOpenChange(false)}>
-          Done
-        </Button>
+        {pending ? (
+          <RequiresOnline>
+            <Button
+              key="share"
+              disabled={grantsDisabled}
+              onClick={(event) => {
+                // Closes the box's list, or it would now cover the place that was pressed.
+                event.currentTarget.focus();
+                void add();
+              }}
+              // Focus stays in the box until the click, or its list would close and move this
+              // button away from the pointer first.
+              onMouseDown={(event) => event.preventDefault()}
+              // A held Enter is one press: the next one confirms an address just shown.
+              onKeyDown={(event) => {
+                if (event.repeat) event.preventDefault();
+              }}
+            >
+              {accounts.missing.length && !query.trim() ? "Share anyway" : "Share"}
+            </Button>
+          </RequiresOnline>
+        ) : (
+          <Button
+            key="done"
+            disabled={!!saving || blocked}
+            onClick={(event) => {
+              // It takes the place of Share: the second half of a double-click isn't meant for it.
+              if (event.detail < 2) onOpenChange(false);
+            }}
+          >
+            Done
+          </Button>
+        )}
       </div>
     </>
   );

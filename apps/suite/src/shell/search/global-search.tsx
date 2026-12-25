@@ -17,7 +17,6 @@ import {
 } from "@jeswr/suite-ui";
 import { Search } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
-import { useBackLayer } from "../lib/back-layer";
 import {
   emptySearchMessage,
   groupSearchResults,
@@ -386,7 +385,6 @@ export function GlobalSearch(props: GlobalSearchProps) {
     when: () => !!props.scope,
     run: () => setScopeEnabled((value) => !value),
   });
-  useBackLayer(mobile && sheetOpen, () => setSheetOpen(false));
   const box = (
     <SearchBox
       {...props}

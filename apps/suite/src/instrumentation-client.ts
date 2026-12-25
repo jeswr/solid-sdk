@@ -4,6 +4,7 @@ import { config } from "zod/v4/core";
 import { ensureDisposeSymbols } from "./lib/symbol-dispose";
 import { settleAfterLoad, watchLayers } from "./shell/lib/back-layer";
 import { watchHistory } from "./shell/lib/leave-warning";
+import { watchScroll } from "./shell/scroll-memory";
 
 // Next runs this before any application module. Zod checks for JIT support with
 // `Function("")` when it builds an object schema; the native export's CSP has no
@@ -20,4 +21,6 @@ ensureDisposeSymbols();
 watchHistory();
 // After it: Back closes the preview or sheet on top, and the router need not hear of that.
 watchLayers();
+// Then this: only a Back that leaves the page returns a list to where the person left it.
+watchScroll();
 settleAfterLoad();

@@ -32,6 +32,7 @@ import { TemplatePicker } from "@/components/templates/template-picker";
 import { encodeRef } from "@/lib/refs";
 import type { PodSession } from "@/lib/session/pod-session";
 import { AppFrame } from "@/shell/app-frame";
+import { chooseFiles } from "@/shell/pickers/pick";
 import { setDocumentTitle } from "../../../shell/lib/document-title";
 import { RequestAccess } from "../../../shell/share/request-access";
 import { accessRequestProps } from "../../../shell/share/request-props";
@@ -597,7 +598,7 @@ function HydratedEditor({
   };
   const opens = {
     link: () => setLink(true),
-    image: () => fileRef.current?.click(),
+    image: () => chooseFiles(fileRef.current, { maxBytes: 20 * 1024 * 1024 }),
     find: openFind,
     count: () => setCount(true),
   };

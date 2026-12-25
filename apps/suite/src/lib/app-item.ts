@@ -82,6 +82,8 @@ export function appItemPage(iri: string, storageUrl: string): AppItemPage | unde
     }
     case "events":
       return item === "index.ttl" ? page(query("/events", "event", encodeRef(url))) : page();
+    case "forms":
+      return direct && url.endsWith(".ttl") ? page(query("/forms", "form", section)) : page();
     case "health":
       return page(healthHref(iri, `${storageUrl}health/`));
     case "journal":
@@ -103,6 +105,8 @@ export function appItemPage(iri: string, storageUrl: string): AppItemPage | unde
       return section === "places" && item
         ? page(query("/places", "place", item.replace(/\.ttl$/u, "")))
         : page();
+    case "publish":
+      return item === "site.ttl" ? page(query("/publish", "site", section)) : page();
     case "recipes":
       return direct ? page(`/recipes?recipe=${encodeRef(url)}`) : page();
     case "sheets": {
