@@ -495,7 +495,6 @@ export function send(
       ),
     );
   return new Promise<boolean>((resolve) => {
-    let stop = () => {};
     const look = () => {
       const { saving, error } = state.getSnapshot();
       if (saving && !signal.aborted) return;
@@ -503,7 +502,7 @@ export function send(
       signal.removeEventListener("abort", look);
       resolve(!signal.aborted && !error && !overtaken);
     };
-    stop = state.subscribe(look);
+    const stop = state.subscribe(look);
     signal.addEventListener("abort", look);
     look();
   });
