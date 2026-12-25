@@ -1255,6 +1255,25 @@ it("takes the attached photo off a card", async () => {
   await press("Save changes");
   expect(savedCard(save).file).toBeUndefined();
 });
+it("an empty file can't replace a saved scan when the owner also edits the notes", async () => {
+  const save = vi.spyOn(state, "save").mockResolvedValue(passport);
+  const scanned = { ...passport, file: "https://pod.example/wallet/files/scan.jpg" };
+  await act(async () => root.render(<ItemForm item={scanned} close={vi.fn()} />));
+  await fill("Notes", "Keep these directions");
+  await act(async () => {
+    const input = photoOf("Choose another");
+    Object.defineProperty(input, "files", {
+      configurable: true,
+      value: [new File([], "unreadable.pdf", { type: "application/pdf" })],
+    });
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(alertText()).toContain("This file is empty");
+  expect(document.body.textContent).not.toContain("The old one is deleted");
+  await press("Save changes");
+  expect(savedCard(save)).toMatchObject({ file: scanned.file, notes: "Keep these directions" });
+  expect(save.mock.calls[0]?.[2]).toBeUndefined();
+});
 it("explains the short Undo window and any file deletion before the person presses Delete", async () => {
   state.repository.preview = vi.fn(async () => new Blob(["%PDF"], { type: "application/pdf" }));
   await holding(

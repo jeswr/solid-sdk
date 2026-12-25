@@ -452,6 +452,14 @@ test("adds a passport with a PDF by keyboard, reads and copies its number and op
   const edit = page.getByRole("dialog", { name: "Edit Robin's passport", exact: true });
   await expect(edit.getByText("One is attached to this card")).toBeVisible();
   await expect(edit.getByText("The old one is deleted when you save.")).toBeHidden();
+  await edit.getByLabel("Choose another").setInputFiles({
+    name: "empty.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.alloc(0),
+  });
+  await expect(edit.getByRole("alert")).toContainText("This file is empty.");
+  await expect(edit.getByText("One is attached to this card")).toBeVisible();
+  await expect(edit.getByText("The old one is deleted when you save.")).toBeHidden();
   await page.keyboard.press("Escape");
   await expect(open.getByRole("button", { name: "Edit" })).toBeFocused();
   await page.keyboard.press("Escape");
@@ -1434,5 +1442,66 @@ test("after turning copies off an open Wallet never promises a device save", asy
   await expect(page.getByText(/These are the cards saved on this device/)).toHaveCount(0);
   await passport.press("Enter");
   await expect(page.getByRole("dialog", { name: "Alice's passport", exact: true })).toBeVisible();
+  await context.setOffline(false);
+});
+
+test("a refused photo disappears from the device while its card stays available offline", async ({
+  page,
+  context,
+}) => {
+  const name = "Climbing permit";
+  await newCard(page).click();
+  const form = page.getByRole("dialog");
+  await form.getByRole("button", { name: /^Membership/ }).click();
+  await form.getByLabel("Name for this card").fill(name);
+  await form.getByLabel("Choose a file").setInputFiles({
+    name: "entry.png",
+    mimeType: "image/png",
+    buffer: await codePicture("permit", "QRCode"),
+  });
+  await form.getByRole("button", { name: "Add to wallet" }).click();
+  await expect(form).toBeHidden();
+  await saved(page);
+  const card = page.getByRole("button", { name, exact: true });
+  const file = page.getByRole("region", { name: "Attached file" });
+  await card.click();
+  await expect(file.getByRole("img", { name })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(form).toBeHidden();
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.ready;
+  });
+  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+
+  // The card can still be read. Only a request for its private file gets a refusal.
+  await page.addInitScript(() => {
+    let pod: typeof window.__suiteDemoPod;
+    Object.defineProperty(window, "__suiteDemoPod", {
+      get: () => pod,
+      set(next: NonNullable<typeof pod>) {
+        const send = next.fetch;
+        const check: typeof fetch = async (input, init) => {
+          const url = input instanceof Request ? input.url : String(input);
+          const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+          if (method === "GET" && /\/wallet\/files\/[^/.]+$/.test(url))
+            return new Response(null, { status: 403 });
+          return send(input, init);
+        };
+        pod = Object.assign(next, { fetch: check });
+      },
+    });
+  });
+  await page.reload();
+  await card.click();
+  await expect(file.getByText(/You don't have access/)).toBeVisible();
+  await expect(file.getByRole("img")).toHaveCount(0);
+  await expect(file.getByText(/Can't reach your storage/)).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(form).toBeHidden();
+  await context.setOffline(true);
+  await page.reload();
+  await card.press("Enter");
+  await expect(file.getByText(/isn't saved on this device/)).toBeVisible();
+  await expect(file.getByRole("img")).toHaveCount(0);
   await context.setOffline(false);
 });

@@ -500,6 +500,7 @@ function CardForm({
     if (second && !next.type.startsWith("image/")) return fail("Choose a photo of the back.");
     if (!FILE_TYPES.includes(next.type))
       return fail("Choose a photo (JPEG, PNG or WebP) or a PDF.");
+    if (!next.size) return fail("This file is empty. Choose another photo or PDF.");
     if (next.size > MAX_FILE_BYTES) return fail("Choose a file smaller than 10 MB.");
     setError("");
     if (second) setBack(next);
