@@ -17,7 +17,7 @@ async function docs(session: PodSession) {
     fetchImpl: appFolderFetch(session, "docs"),
   });
 }
-async function sheets(session: PodSession) {
+export async function sheetsService(session: PodSession) {
   const { createWorkbookService } = await import("../../sheets/lib/workbook");
   return createWorkbookService({
     fetch: appFolderFetch(session, "sheets"),
@@ -43,7 +43,7 @@ export async function renameDocument(
     if (!stored) throw gone(url);
     await store.save(stored, { title });
   } else if (app === "sheets") {
-    const service = await sheets(session);
+    const service = await sheetsService(session);
     const { version } = await service.open(url);
     await service.rename(url, title, version);
   } else {
@@ -71,7 +71,7 @@ export async function copyDocument(
   const named = `${title} (copy)`;
   if (app === "sheets")
     return {
-      url: (await (await sheets(session)).copy(url, named)).container,
+      url: (await (await sheetsService(session)).copy(url, named)).container,
       title: named,
       missing: 0,
     };
@@ -119,7 +119,8 @@ export async function createDocument(
   app: Exclude<ManagedApp, "docs">,
 ): Promise<string> {
   if (app === "sheets")
-    return (await (await sheets(session)).create({ title: "Untitled spreadsheet" })).container;
+    return (await (await sheetsService(session)).create({ title: "Untitled spreadsheet" }))
+      .container;
   const repository = await slides(session);
   await repository.initialise({ deferRegistration: true });
   const { blankDeck } = await import("../../slides/lib/templates");

@@ -9,7 +9,7 @@
 
 import type { Entry, PageCursor, StorageClient } from "@jeswr/storage-client";
 import { visibleTarget } from "@/apps/drive/state/saved-items";
-import { sampleUrls } from "@/lib/demo-pod/assets";
+import { type sampleUrls, storedSize } from "@/lib/demo-pod/assets";
 
 export type LargestItem = { url: string; size: number };
 /** A bounded ranking from the same listing pages that produce usage. */
@@ -47,17 +47,19 @@ export function folderTrail(url: string, root: string): string {
     .join(" › ");
 }
 
-/** The demo pod is measured from its saved copy. Samples shipped with the app use no storage. */
+/**
+ * The demo pod is measured from its saved copy. Every file counts at the size its listing reports,
+ * samples included, so the total is never below what Drive shows for the same files.
+ */
 export function demoUsage(
   resources: Parameters<typeof sampleUrls>[0],
   include: (url: string, size: number) => void,
 ): UsageReport {
-  const samples = sampleUrls(resources);
   let used = 0;
   for (const [url, { body }] of resources) {
-    if (samples.has(url)) continue;
-    include(url, body.byteLength);
-    used += body.byteLength;
+    const size = storedSize(body);
+    include(url, size);
+    used += size;
   }
   return { status: "known", used };
 }

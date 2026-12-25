@@ -222,6 +222,14 @@ export function PeoplePicker({
   const id = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const chosenRef = useRef<HTMLUListElement>(null);
+  const chosenCount = useRef(value.length);
+  // The list of chosen people scrolls once it is long: keep whoever was just added in view.
+  useLayoutEffect(() => {
+    const list = chosenRef.current;
+    if (list && value.length > chosenCount.current) list.scrollTop = list.scrollHeight;
+    chosenCount.current = value.length;
+  }, [value.length]);
   const [open, setOpen] = useState(false);
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const [error, setError] = useState<EntryError>();
@@ -378,7 +386,7 @@ export function PeoplePicker({
         {label ?? t("sharing.addPeople")}
       </label>
       {value.length > 0 && (
-        <ul className="su-stack" aria-label={t("sharing.selected")}>
+        <ul ref={chosenRef} className="su-stack su-chosen" aria-label={t("sharing.selected")}>
           {value.map((person) => (
             <li className="su-person-chip" key={person.webId}>
               <SelectedPersonLabel person={person} useProfile={useProfile} />

@@ -348,7 +348,11 @@ export const pt = {
     noPhotos: "Não há fotos para mostrar aqui.",
     noMatch: "Nada encontrado para “{query}”.",
     documents:
-      "Os documentos, folhas de cálculo e apresentações têm de ser transferidos primeiro a partir da respetiva aplicação.",
+      "Os documentos, folhas de cálculo e apresentações são adicionados como ficheiros Word, Excel e PowerPoint. A pesquisa encontra-os pelo nome.",
+    incomplete:
+      "{name} foi adicionado sem algumas das suas imagens ou desenhos. Abra o ficheiro para ver o que falta.",
+    openFirst:
+      "Uma parte de {name} só é calculada enquanto está aberta. Abra-a no Sheets, transfira-a a partir daí e adicione depois o ficheiro.",
   },
   signin: {
     signingOut: "A concluir o fim de sessão…",
@@ -380,6 +384,8 @@ export const pt = {
         "Demasiadas tentativas de desbloqueio. Desbloqueie o dispositivo com o código e tente novamente.",
       "storage-full":
         "Este dispositivo guarda demasiados inícios de sessão. Termine sessão nesta conta e volte a iniciar sessão.",
+      "profile-closed":
+        "O perfil desta conta não é público, por isso não foi possível iniciar sessão. As aplicações e os servidores precisam de o poder ler. Quem gere o seu serviço de pods pode voltar a abri-lo.",
       "no-storage":
         "Esta conta não indica onde está o seu pod. Peça ao seu fornecedor de pods para adicionar o armazenamento ao seu perfil e tente novamente.",
       "invalid-identity":

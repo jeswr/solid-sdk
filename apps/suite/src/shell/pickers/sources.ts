@@ -6,11 +6,12 @@ import { asDocument, listDocuments } from "@/apps/drive/lib/documents/documents"
 import { subjectOf } from "@/apps/drive/lib/documents/shortcuts";
 import { isShortcut } from "@/apps/drive/lib/files/paths";
 import { isHidden, surveyTree } from "@/apps/drive/lib/operations/operations";
+import { loadTitles, withTitles } from "@/apps/drive/state/documents";
 import { listLibrary } from "@/apps/photos/lib/data/library";
 import { photoDataStorage } from "@/apps/photos/lib/data/storage";
 import { dayOf, UNDATED } from "@/apps/photos/lib/library/dates";
 import type { PodSession } from "@/lib/session/pod-session";
-import { type Choice, driveChoice, photoChoice } from "./choices";
+import { type Choice, driveChoice, officeChoice, photoChoice } from "./choices";
 
 /** A file in Drive, as the picker shows it. */
 export interface DriveFile {
@@ -21,20 +22,32 @@ export interface DriveFile {
 /** Enough to search the Drive of most people with one walk. */
 const FOLDERS_READ = 200;
 const FILES_KEPT = 5_000;
+/** The documents changed last whose titles are read before they show. The rest show a file name. */
+const TITLES_READ = 30;
+
+/** Whether to show what other apps made: no, for its address, or as the Office file it becomes. */
+export type Documents = boolean | "office";
 
 const newestFirst = (a: DriveItem, b: DriveItem) =>
   (b.modified?.getTime() ?? 0) - (a.modified?.getTime() ?? 0);
-const asFile = (item: DriveItem): DriveFile => ({ item, choice: driveChoice(item) });
+const asFile =
+  (documents: Documents) =>
+  (item: DriveItem): DriveFile[] => {
+    if (!item.app || documents === true) return [{ item, choice: driveChoice(item) }];
+    const choice = documents ? officeChoice(item) : undefined;
+    return choice ? [{ item, choice }] : [];
+  };
 
 /**
  * A folder's own folders and files. What another app made is left out for a caller that wants
- * files: its bytes are the app's data, which nobody could open as an attachment. A shortcut is the
+ * files: its bytes are the app's data, which nobody could open as an attachment. Documents with an
+ * Office file stay in for one that takes those. A shortcut is the
  * document it stands for, and is left out until that is known.
  */
 export function folderView(
   items: readonly DriveItem[],
   storageUrl: string,
-  documents: boolean,
+  documents: Documents,
 ): { folders: DriveItem[]; files: DriveFile[] } {
   const seen = new Set<string>();
   const shown = items
@@ -45,10 +58,7 @@ export function folderView(
     .sort((a, b) => a.name.localeCompare(b.name));
   return {
     folders: shown.filter((item) => item.kind === "folder" && !item.workbook),
-    files: shown
-      .filter((item) => item.kind === "file" || item.workbook)
-      .filter((item) => documents || !item.app)
-      .map(asFile),
+    files: shown.filter((item) => item.kind === "file" || item.workbook).flatMap(asFile(documents)),
   };
 }
 
@@ -56,7 +66,7 @@ export function folderView(
 export async function allDriveFiles(
   client: DriveClient,
   root: string,
-  documents: boolean,
+  documents: Documents,
 ): Promise<DriveFile[]> {
   const [survey, made] = await Promise.all([
     surveyTree(client, root, { maxContainers: FOLDERS_READ, recent: FILES_KEPT }),
@@ -65,7 +75,9 @@ export async function allDriveFiles(
   const files = survey.recent
     .map((item) => asDocument(item as DriveItem, client.storageUrl))
     .filter((item) => !item.app);
-  return [...files, ...(made?.items ?? [])].sort(newestFirst).map(asFile);
+  const all = [...files, ...(made?.items ?? [])].sort(newestFirst);
+  await loadTitles(client, all.filter(({ app }) => app).slice(0, TITLES_READ));
+  return withTitles(client, all).flatMap(asFile(documents));
 }
 
 export interface PhotoChoice extends Choice {

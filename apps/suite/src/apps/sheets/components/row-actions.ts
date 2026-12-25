@@ -11,7 +11,7 @@ interface Row {
 }
 
 /** What the list does with a spreadsheet's contents starts from everything typed in this tab. */
-async function sendPending(service: WorkbookService, container: string) {
+export async function sendPending(service: WorkbookService, container: string) {
   const pending = pendingSaves.get(container, service.webId);
   await pending?.retry();
   if (pending?.dirty) throw new Error("Unsaved changes");

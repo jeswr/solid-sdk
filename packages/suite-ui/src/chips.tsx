@@ -403,16 +403,97 @@ function placeBeside(node: HTMLElement, words: DOMRect, dialog: DOMRect | undefi
   style.top = `${(below ? under : over - height) - y}px`;
 }
 
+/** Where the character at `index` is drawn, from the outer corner of the field. */
+export function caretPoint(
+  field: HTMLTextAreaElement,
+  index: number,
+): { x: number; y: number; height: number } {
+  const style = getComputedStyle(field);
+  const copy = document.createElement("div");
+  for (const property of [
+    "padding",
+    "border",
+    "font",
+    "letterSpacing",
+    "wordSpacing",
+    "lineHeight",
+    "textAlign",
+    "textIndent",
+    "textTransform",
+    "tabSize",
+    "direction",
+  ] as const)
+    copy.style[property] = style[property];
+  const borders =
+    (Number.parseFloat(style.borderLeftWidth) || 0) +
+    (Number.parseFloat(style.borderRightWidth) || 0);
+  Object.assign(copy.style, {
+    position: "absolute",
+    top: "0",
+    left: "0",
+    visibility: "hidden",
+    whiteSpace: "pre-wrap",
+    overflowWrap: "break-word",
+    boxSizing: "border-box",
+    // A scrollbar takes its width from the text.
+    width: `${field.clientWidth + borders}px`,
+  });
+  copy.textContent = field.value.slice(0, index);
+  const mark = document.createElement("span");
+  mark.textContent = "@";
+  copy.append(mark);
+  document.body.append(copy);
+  const point = {
+    x: mark.offsetLeft + field.clientLeft,
+    y: mark.offsetTop + field.clientTop - field.scrollTop,
+    height: mark.offsetHeight,
+  };
+  copy.remove();
+  return point;
+}
+
+/** Where the character at `index` is on the screen; the field's edge if it is scrolled away. */
+function caretRect(field: HTMLTextAreaElement, index: number): DOMRect | undefined {
+  if (!field.isConnected) return undefined;
+  const box = field.getBoundingClientRect();
+  const { x, y, height } = caretPoint(field, index);
+  const within = (at: number) => box.top + Math.min(Math.max(at, 0), box.height);
+  const top = within(y);
+  return new DOMRect(box.left + x, top, 0, within(y + height) - top);
+}
+
+/** Remembers the text cursor as it is now, to say later where it is on the screen. */
+function currentCaret(): () => DOMRect | undefined {
+  const field = document.activeElement;
+  if (field instanceof HTMLTextAreaElement) {
+    const at = field.selectionStart;
+    return () => caretRect(field, at);
+  }
+  const selection = document.getSelection();
+  if (!field?.closest("[contenteditable]") || !selection?.rangeCount) return () => undefined;
+  const cursor = selection.getRangeAt(0).cloneRange();
+  cursor.collapse(false);
+  return () => {
+    const { startContainer: node } = cursor;
+    if (!node.isConnected) return undefined;
+    // An empty line has no text to measure, so its own box stands in for it.
+    const drawn = cursor.getClientRects?.()[0];
+    return drawn ?? (node instanceof Element ? node : node.parentElement)?.getBoundingClientRect();
+  };
+}
+
 /** Shared portal positioning for text and rich-text composers. */
 export function ChipPickerAnchor({
   children,
   beside,
 }: {
   children: ReactNode;
-  /** Where the words being completed are. Without it the picker sits in the lower corner. */
+  /** Where the words being completed are. Without it the picker opens at the text cursor. */
   beside?: (() => DOMRect | undefined) | undefined;
 }) {
   const anchor = useRef<HTMLDivElement>(null);
+  // Read before the picker's own search box takes the focus.
+  const [caret] = useState(currentCaret);
   const words = useRef(beside);
   words.current = beside;
   // A dialog keeps focus and clicks inside itself, so a picker for its text has to be there too.
@@ -421,9 +502,9 @@ export function ChipPickerAnchor({
   );
   useLayoutEffect(() => {
     const node = anchor.current;
-    if (!node || !words.current) return;
+    if (!node) return;
     const place = () => {
-      const at = words.current?.();
+      const at = words.current?.() ?? caret();
       if (at)
         placeBeside(node, at, host === document.body ? undefined : host.getBoundingClientRect());
     };
@@ -445,7 +526,7 @@ export function ChipPickerAnchor({
       window.visualViewport?.removeEventListener("resize", place);
       window.visualViewport?.removeEventListener("scroll", place);
     };
-  }, [host]);
+  }, [host, caret]);
   return createPortal(
     <div
       ref={anchor}
@@ -544,7 +625,9 @@ export function ChipTextarea({
         onBlur={onBlur}
       />
       {range && (
-        <ChipPickerAnchor>
+        <ChipPickerAnchor
+          beside={() => (field.current ? caretRect(field.current, range.from) : undefined)}
+        >
           <ChipPicker
             initialQuery={range.query}
             search={search}

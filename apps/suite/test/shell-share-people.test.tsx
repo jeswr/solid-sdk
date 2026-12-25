@@ -2,6 +2,7 @@
 // @vitest-environment jsdom
 // The share dialog finds contacts by name, lists people by name, and adds people and groups
 // through one box, one role and one button.
+import { readFileSync } from "node:fs";
 import type { SharingPerson } from "@jeswr/suite-ui";
 import { type Ref, useEffect, useImperativeHandle } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -14,6 +15,7 @@ import {
   waitFor,
   within,
 } from "../../../packages/suite-ui/node_modules/@testing-library/react";
+import userEvent from "../../../packages/suite-ui/node_modules/@testing-library/user-event";
 import { ABSENT } from "../src/lib/session/extension-session";
 import { SessionContext } from "../src/lib/session/shell-pod-session";
 import type { GroupsSession } from "../src/shell/groups/client";
@@ -547,4 +549,41 @@ it("keeps the box focused while Add is pressed, and takes a held Enter as one pr
   expect(fireEvent.mouseDown(button)).toBe(false);
   expect(fireEvent.keyDown(button, { key: "Enter" })).toBe(true);
   expect(fireEvent.keyDown(button, { key: "Enter", repeat: true })).toBe(false);
+});
+
+it("shares when Enter is pressed on the chosen role, once for a held key", async () => {
+  const { open, setPerson } = show();
+  open();
+  const editor = await screen.findByRole("radio", { name: "Editor" });
+  fireEvent.click(editor);
+  fireEvent.keyDown(editor, { key: "Enter" });
+  expect(setPerson).not.toHaveBeenCalled();
+  await pick("dana", /Dana Finch/);
+  fireEvent.keyDown(editor, { key: "ArrowRight" });
+  fireEvent.keyDown(editor, { key: "Enter", repeat: true });
+  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  expect(setPerson).not.toHaveBeenCalled();
+  fireEvent.keyDown(editor, { key: "Enter" });
+  await waitFor(() => expect(setPerson).toHaveBeenCalledOnce());
+  expect(setPerson.mock.calls[0]?.slice(1, 3)).toEqual([DANA, "editor"]);
+});
+
+it("reaches Share in a few Tabs, before everyone who has access, and shows it last", async () => {
+  show({ caps: telling }).open();
+  await pick("dana", /Dana Finch/);
+  const user = userEvent.setup();
+  (await box()).focus();
+  const button = screen.getByRole("button", { name: "Share" });
+  let tabs = 0;
+  while (document.activeElement !== button && tabs < 10) {
+    await user.tab();
+    tabs += 1;
+  }
+  // The role, whether to tell them, the message, Copy link, then Share.
+  expect(tabs).toBe(5);
+  expect(
+    button.compareDocumentPosition(screen.getByRole("region", { name: "People with access" })),
+  ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  const css = readFileSync("src/shell/share/share.module.css", "utf8");
+  expect(css).toMatch(/\.footer \{[^}]*\border: 1;/);
 });

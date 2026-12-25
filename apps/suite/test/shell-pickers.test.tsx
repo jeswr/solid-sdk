@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { serialize } from "@jeswr/rdf-serialize";
 import { serializeBookmark } from "@jeswr/solid-bookmark";
 import { buildPhoto, type Photo } from "@jeswr/solid-photos";
+import { buildDeck, newDeck, newSlide } from "@jeswr/solid-slides";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import {
   act,
@@ -149,7 +150,7 @@ it("hands files from Drive to the input's own change handler", async () => {
 
   const dialog = await screen.findByRole("dialog", { name: "Add files" });
   const recent = await within(dialog).findByRole("list", { name: "Recent" });
-  // The newest first, from every folder, and nothing hidden or made by another app.
+  // The newest first, from every folder, and nothing hidden. A presentation shows as its file.
   expect(
     within(recent)
       .getAllByRole("button")
@@ -158,6 +159,7 @@ it("hands files from Drive to the input's own change handler", async () => {
     expect.stringMatching(/^plan\.pdf 4 B/),
     expect.stringMatching(/^budget\.csv 3 B.*Work$/),
     expect.stringMatching(/^notes\.md 7 B/),
+    expect.stringMatching(/^Party\.pptx .*slides$/i),
     expect.stringMatching(/^hills\.png 5 B.*Old$/),
   ]);
   fireEvent.click(within(recent).getByRole("button", { name: /plan/ }));
@@ -277,6 +279,34 @@ it("gives the document that a shortcut in a folder stands for, and only for link
     { url: deck, title: "Party", kind: "document", app: "slides" },
   ]);
 });
+
+it("adds a presentation as a PowerPoint file, and says when that can't be done", async () => {
+  const url = `${ROOT}slides/k3.ttl`;
+  const deck = { ...newDeck("Harbour tour"), slides: [{ ...newSlide("a"), title: "Welcome" }] };
+  const body = await serialize([...buildDeck(url, deck)], { format: "text/turtle" });
+  let broken = true;
+  open(
+    [file("drive/a.txt"), file("slides/k3.ttl", body, "text/turtle")],
+    (fetch) => async (input, init) => {
+      const asked = String(input instanceof Request ? input.url : input);
+      return broken && asked === url ? new Response("", { status: 500 }) : fetch(input, init);
+    },
+  );
+  const onPick = vi.fn<(files: File[]) => void>();
+  pick({ give: "files", multiple: true, onPick });
+  const recent = await screen.findByRole("list", { name: "Recent" });
+  fireEvent.click(within(recent).getByRole("button", { name: /\.pptx/ }));
+  fireEvent.click(await button("Add 1 item"));
+  expect(await screen.findByText(/^Couldn't add .*\.pptx\. Try again\.$/)).toBeTruthy();
+  broken = false;
+  fireEvent.click(await button("Add 1 item"));
+  await waitFor(() => expect(onPick).toHaveBeenCalledOnce(), { timeout: 5000 });
+  const made = onPick.mock.calls[0]?.[0][0];
+  expect(made?.name).toBe("Harbour tour.pptx");
+  expect(made?.type).toContain("presentationml");
+  // A zip archive, which is what an Office file is.
+  expect((await made?.text())?.slice(0, 2)).toBe("PK");
+}, 20_000);
 
 it("says so when a file is too large, and reads no more than that", async () => {
   open([file("drive/long.txt", "0123456789")]);

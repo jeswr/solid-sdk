@@ -639,6 +639,29 @@ it("keeps the first account when adding a second is cancelled or refused", async
 });
 
 describe("fails closed", () => {
+  it.each([
+    [401, "profile-closed"],
+    [403, "profile-closed"],
+    [404, "failed"],
+    [503, "failed"],
+  ] as const)("tells a profile that isn't public from other trouble: %i is %s", async (status, code) => {
+    const f = fixture();
+    const transport = globalThis.fetch;
+    const profile = f.webIds.alice.split("#")[0];
+    const refused = vi.fn(async () => new Response(null, { status }));
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
+      (input instanceof Request ? input.url : String(input)) === profile
+        ? refused()
+        : transport(input, init),
+    );
+    // The provider's address was given, so the account is known only once it has answered.
+    await expect(f.backend().signIn({ issuer: f.ops.alice.issuer })).rejects.toMatchObject({
+      code,
+    });
+    expect(f.authorizations()).toBe(1);
+    expect(refused).toHaveBeenCalled();
+  });
+
   it("refuses unknown, altered and non-Solid accounts before any request", async () => {
     const f = fixture();
     const shell = f.backend();

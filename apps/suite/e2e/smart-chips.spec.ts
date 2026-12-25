@@ -184,6 +184,19 @@ test("a linked item in a note shows its card without leaving the note", async ({
   await page.getByRole("button", { name: "Linked note", exact: true }).click();
   const body = page.getByRole("textbox", { name: "Note body", exact: true });
   await body.press("ControlOrMeta+End");
+  // The list opens beside the "@", and Escape closes the list but not the note.
+  await body.pressSequentially(" @");
+  const list = page.getByRole("dialog", { name: "Insert a mention" });
+  const place = await list.boundingBox();
+  const line = await body.locator("p").last().boundingBox();
+  if (!place || !line) throw new Error("The list or its line is not shown.");
+  const below = place.y - (line.y + line.height);
+  const above = line.y - (place.y + place.height);
+  expect(Math.max(below, above)).toBeGreaterThanOrEqual(-4);
+  expect(Math.max(below, above)).toBeLessThan(24);
+  await page.keyboard.press("Escape");
+  await expect(list).toBeHidden();
+  await expect(body).toBeFocused();
   await body.pressSequentially(" ");
   const chip = await linkReport(page, body);
   await chip.click();

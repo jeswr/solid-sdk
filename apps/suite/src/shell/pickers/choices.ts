@@ -67,6 +67,47 @@ export function driveChoice(item: DriveItem): Choice {
   };
 }
 
+/** The Office file that each app's documents can be added as. Notes have none. */
+const OFFICE: Partial<Record<DocumentApp, { ending: string; type: string }>> = {
+  docs: {
+    ending: "docx",
+    type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  },
+  sheets: {
+    ending: "xlsx",
+    type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  },
+  slides: {
+    ending: "pptx",
+    type: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  },
+};
+
+/** The caller takes files that a document could be added as. */
+export const takesOffice = (accept: string) =>
+  Object.values(OFFICE).some(({ ending, type }) => accepts(accept, `a.${ending}`, type));
+
+/** A name that every system can save a file under. */
+export function officeName(title: string, app: DocumentApp): string {
+  const name = title
+    .replace(/[\p{Cc}<>:"/\\|?*]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^\.+/, "")
+    .slice(0, 120);
+  return `${name || app}.${OFFICE[app]?.ending}`;
+}
+
+/**
+ * A document as the Office file it becomes when it is added. What its app stores says nothing of
+ * that file's size, so there is none.
+ */
+export function officeChoice(item: DriveItem): Choice | undefined {
+  const { app, url, name } = item;
+  const office = app && OFFICE[app];
+  return office && { url, name: officeName(name, app), kind: "document", type: office.type, app };
+}
+
 const extension = (name: string) => /\.[a-z\d]{2,5}$/i.exec(name)?.[0] ?? "";
 
 /** A photo by its title, with the ending of the file behind it, which its type is read from. */
@@ -105,7 +146,7 @@ export function matches(query: string, ...texts: readonly (string | undefined)[]
 
 /** A choice that can't be used, said in the picker beside its name. */
 export class ChoiceError extends Error {
-  constructor(readonly reason: "large" | "type") {
+  constructor(readonly reason: "large" | "type" | "open") {
     super(reason);
   }
 }

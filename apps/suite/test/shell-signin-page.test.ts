@@ -181,3 +181,21 @@ it.each([
   expect(alert).toMatch(/\bID\b/);
   expect(alert).not.toContain("WebID");
 });
+
+it("says that the account's profile isn't public, and who can open it", async () => {
+  fixture.status = "signed-out";
+  fixture.signIn.mockRejectedValueOnce(new SignInError("profile-closed"));
+  const view = await mount(h(SignInPage));
+  const input = view.host.querySelector("input[type=url]") as HTMLInputElement;
+  await act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
+      input,
+      "https://alice.example/profile/card#me",
+    );
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(() => input.form?.requestSubmit());
+  const alert = view.host.querySelector("[role=alert]")?.textContent;
+  expect(alert).toContain("profile isn't public");
+  expect(alert).toContain("Whoever runs your pod service can open it again.");
+});

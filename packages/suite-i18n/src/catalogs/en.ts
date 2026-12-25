@@ -341,7 +341,11 @@ export const en = {
     noPhotos: "No photos to show here.",
     noMatch: "Nothing found for “{query}”.",
     documents:
-      "Documents, spreadsheets and presentations have to be downloaded from their app first.",
+      "Documents, spreadsheets and presentations are added as Word, Excel and PowerPoint files. Search finds them by name.",
+    incomplete:
+      "{name} was added without some of its pictures or drawings. To see what is missing, open the file.",
+    openFirst:
+      "Part of {name} is worked out only while it is open. Open it in Sheets and download it there, then add the file.",
   },
   signin: {
     signingOut: "Finishing signing out…",
@@ -374,6 +378,8 @@ export const en = {
         "Too many unlock attempts. Unlock your device with its passcode, then try again.",
       "storage-full":
         "This device holds too many saved sign-ins. Sign out of this account, then sign in again.",
+      "profile-closed":
+        "This account's profile isn't public, so we couldn't sign you in. Apps and servers need to be able to read it. Whoever runs your pod service can open it again.",
       "no-storage":
         "This account doesn't say where its pod is. Ask your pod provider to add your storage to your profile, then try again.",
       "invalid-identity": "This account needs a WebID and one pod storage to use Solid Suite.",
