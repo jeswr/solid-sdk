@@ -294,7 +294,7 @@ it.each([
     if (change === "deleted") return undefined;
     return {
       ...stored,
-      readOnly: change === "read only",
+      ...(change === "read only" && { readOnly: true as const }),
       data: { ...stored.data, instanceId: change === "replacement" ? "new" : f.owner.instanceId },
     };
   });
@@ -303,4 +303,32 @@ it.each([
   expect(retry).toHaveBeenCalledWith(f.url);
   expect(f.puts).toEqual([src]);
   expect(await f.queued()).toBe(1);
+});
+
+it("gives a new picture a home during continuous typing from the first letter", async () => {
+  const f = await fixture();
+  f.upload(f.pod.fetch);
+  const runtime = new DocumentPersistence(f.session);
+  await runtime.open();
+  const editor = f.edit(runtime);
+  const flush = runtime.flush.bind(runtime);
+  let count = 0;
+  const saves = vi.spyOn(runtime, "flush").mockImplementation((...args) => {
+    const saving = flush(...args);
+    // A key lands during every save preparation while the file is being named.
+    if (count++ < 2) editor.commands.insertContent("word ");
+    return saving;
+  });
+  try {
+    const inserted = await insertPictures(editor, runtime, file());
+    expect(inserted).toHaveLength(1);
+    expect(runtime.stored?.url).toBeTruthy();
+    expect(editor.getText()).toContain("word");
+    await runtime.flush();
+    expect(runtime.stored?.data.body).toContain(inserted?.[0]?.src);
+  } finally {
+    saves.mockRestore();
+    editor.destroy();
+    await runtime.destroy();
+  }
 });

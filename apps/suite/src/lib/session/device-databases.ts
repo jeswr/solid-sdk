@@ -175,15 +175,17 @@ async function inspect(
       if (!stores.length) return { updates: [] };
       const transaction = db.transaction(stores, "readonly");
       const custom = stores.includes("custom") ? transaction.objectStore("custom") : undefined;
-      const [updates, pending, confirmed, promoted] = await Promise.all([
+      const [updates, pending, confirmed, promoted, folder] = await Promise.all([
         stores.includes("updates")
           ? settled(transaction.objectStore("updates").getAll() as IDBRequest<Uint8Array[]>)
           : [],
         custom && settled(custom.get("pending")),
         custom && settled(custom.get("confirmed")),
         custom && settled(custom.get("promoted")),
+        name.startsWith("suite.docs.draft:") && custom && settled(custom.get("startFolder")),
       ]);
-      return { updates, pending, confirmed, promoted };
+      // A saved document may still need its shortcut in the chosen Drive folder.
+      return { updates, pending: pending || (promoted && folder), confirmed, promoted };
     });
     const as = typeof promoted === "string" ? { promoted } : {};
     if (pending) return { unsaved: true, ...as };

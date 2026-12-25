@@ -218,3 +218,31 @@ test("keeps a picture and its keyboard description when the tab closes during up
   await back.reload();
   await expect(picture).toHaveAttribute("data-docs-image-state", "loaded");
 });
+
+test("files a new document in the open Drive folder when leaving before the first save", async ({
+  page,
+}) => {
+  const row = (name: string) =>
+    page.locator("tr[data-url]").filter({ has: page.getByText(name, { exact: true }) });
+  const open = async () => {
+    await page.goto("/drive/my");
+    if ((page.viewportSize()?.width ?? 0) < 768) await row("Lisbon").click();
+    else await row("Lisbon").dblclick();
+    await expect(page.getByRole("heading", { name: "Lisbon", exact: true })).toBeVisible();
+  };
+  await open();
+  await page.getByRole("button", { name: "New", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Document", exact: true }).click();
+  const body = bodyOf(page);
+  await expect(body).toBeFocused({ timeout: 20_000 });
+  const title = "Hillside directions";
+  await page.keyboard.insertText(title);
+  await expect(page).toHaveURL(/\/docs\/new\?/);
+  await page.getByRole("link", { name: "Back to documents" }).click();
+  await expect(page).toHaveURL(/\/docs$/);
+  await expect(page.getByRole("link", { name: new RegExp(title) }).first()).toBeVisible({
+    timeout: 20_000,
+  });
+  await open();
+  await expect(row(title)).toHaveCount(1);
+});

@@ -158,7 +158,7 @@ export function DocumentList({ session }: { session: PodSession }) {
   }, [session]);
   useEffect(() => {
     let active = true;
-    void listLocalDrafts(session.webId).then(
+    void listLocalDrafts(session.webId, { session, store }).then(
       (local) => {
         if (active) setLocalDrafts({ webId: session.webId, entries: local });
       },
@@ -169,7 +169,7 @@ export function DocumentList({ session }: { session: PodSession }) {
     return () => {
       active = false;
     };
-  }, [session.webId]);
+  }, [session, store]);
   useEffect(() => {
     void reload();
     const online = () => void reload();

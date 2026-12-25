@@ -69,9 +69,10 @@ export async function insertPictures(
   try {
     if (!runtime.stored) {
       runtime.change(editor.getHTML(), editor.getJSON());
-      await runtime.flush();
-      // A letter typed while that began puts it off until the next pause.
-      if (!runtime.stored && !editor.isDestroyed) await runtime.flush();
+      await runtime.flush("picture");
+      // If a save that was already in flight waited for the title, start one
+      // explicitly for this picture when the first finishes.
+      if (!runtime.stored && !editor.isDestroyed) await runtime.flush("picture");
     }
     if (editor.isDestroyed || runtime.readOnly || runtime.session.active?.() === false) return [];
     if (!runtime.stored) {

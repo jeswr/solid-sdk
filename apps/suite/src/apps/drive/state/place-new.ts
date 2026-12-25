@@ -6,13 +6,14 @@ import { decodeRef } from "@/lib/refs";
 import type { PodSession } from "@/lib/session/pod-session";
 import { createSolidDriveClient } from "../lib/client/client";
 import { mayAddTo } from "../lib/documents/rules";
-import { placeDocument } from "../lib/documents/shortcuts";
+import { isAnswer, placeDocument } from "../lib/documents/shortcuts";
 
 export async function placeNewDocument(
   session: PodSession,
   folderRef: string,
   url: string,
-): Promise<void> {
+): Promise<"added" | "retry" | "unavailable"> {
+  let valid = false;
   try {
     const folder = decodeRef(folderRef);
     const { storageUrl, webId } = session;
@@ -25,13 +26,16 @@ export async function placeNewDocument(
       new URL(folder).pathname.split("/").some((part) => decodeURIComponent(part).startsWith("."))
     )
       throw new TypeError("Not a folder of this Drive");
+    valid = true;
     const client = createSolidDriveClient({
       storageUrl,
       webId,
       fetch: createPodScopedFetch(storageUrl, { fetch: session.fetch }),
     });
     await placeDocument(client, folder, { url });
-  } catch {
+    return "added";
+  } catch (error) {
     toast.error("Your document is saved, but couldn't be added to the folder you started it in.");
+    return valid && !isAnswer(error) ? "retry" : "unavailable";
   }
 }

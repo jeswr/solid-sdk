@@ -87,7 +87,7 @@ import { CollaborativeProvider, documentServices, type Services } from "./collab
 import { copyDocument } from "./copy";
 import { documentEdit } from "./document-edit";
 import { documentScopedFetch } from "./document-fetch";
-import { draftMirrorName, withDraftLock } from "./drafts";
+import { draftMirrorName, placeDraft, withDraftLock } from "./drafts";
 import { baseExtensions } from "./extensions";
 import { hasUnconfirmedLocalState, loadPersistedLocalState } from "./local-state";
 import { updateMirrorMetadata } from "./mirror-metadata";
@@ -264,7 +264,7 @@ export class DocumentPersistence {
     readonly session: PodSession,
     readonly draftId: string = crypto.randomUUID(),
     private readonly capabilities?: Parameters<typeof documentServices>[1],
-    private readonly draftDefaults?: { paper: PageSetup },
+    private readonly draftDefaults?: { paper: PageSetup; folder?: string },
   ) {
     const keepaliveFetch: typeof fetch = (input, init) => {
       const body = init?.body;
@@ -1035,6 +1035,15 @@ export class DocumentPersistence {
       if (!url) {
         const creating = await this.metadata<StoredDocument>("creating");
         this.assertActive();
+        if (
+          !creating &&
+          !pending &&
+          this.draftDefaults?.folder &&
+          (await this.local.get("startFolder")) === undefined
+        ) {
+          await this.local.set("startFolder", this.draftDefaults.folder);
+          this.assertActive();
+        }
         if (creating) {
           this.stored = creating;
           this.creation = "creating";
@@ -1699,7 +1708,7 @@ export class DocumentPersistence {
     this.markDirty();
     await (this.refused ? this.reconnect() : this.flush());
   }
-  async flush(): Promise<void> {
+  async flush(need?: "picture"): Promise<void> {
     this.dirtySince = undefined;
     const held = this.refused && !this.asking;
     this.naming = false;
@@ -1716,7 +1725,7 @@ export class DocumentPersistence {
     if (!this.online || held || this.keeping) return;
     if (this.tail) return this.tail;
     if (this.invalidVersion === this.version) return;
-    const write = () => this.write();
+    const write = () => this.write(0, need === "picture");
     this.tail = (
       this.creation === "created"
         ? write()
@@ -1769,13 +1778,18 @@ export class DocumentPersistence {
       );
     }
   }
-  private async write(replacements = 0): Promise<void> {
+  private async write(replacements = 0, needsAddress = false): Promise<void> {
     let writingSnapshot = false;
     try {
       await this.mirrorRestart;
       await this.refreshLocalState();
-      // Typing that began while this was being prepared waits for its own pause.
-      if (this.creation === "draft" && (this.naming || this.version === this.savedVersion)) return;
+      // Normally wait until the writer has finished the title. A picture needs
+      // an address now, including while keystrokes keep postponing that pause.
+      if (
+        this.creation === "draft" &&
+        ((this.naming && !needsAddress) || this.version === this.savedVersion)
+      )
+        return;
       if (this.creation === "created") await this.reconcileProvider(this.stopped);
       if (this.readOnly) return;
       await this.recoverRetiredMirrors();
@@ -1850,6 +1864,8 @@ export class DocumentPersistence {
           await this.persistFullState();
           this.creation = "created";
           await this.linkMirror(stored.url, this.local.name);
+          if (this.draftMirror)
+            await placeDraft(this.session, this.store, this.draftMirror, stored.url);
           this.onCreated(stored.url);
           if (stored.data.body !== snapshot.body || stored.data.title !== title) {
             writingSnapshot = true;
