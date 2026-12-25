@@ -64,6 +64,7 @@ jobs:
       - name: Lint every project when the shared rules change
         run: |
           if ! git diff --quiet HEAD^1 HEAD -- biome.json; then
+            pnpm exec turbo run build --filter='@jeswr/solid-seed^...' --concurrency=4
             pnpm exec turbo run lint --only --concurrency=4
           elif ! git diff --quiet HEAD^1 HEAD -- packages/agent-reference; then
             pnpm --filter @jeswr/agent-reference run lint
@@ -91,12 +92,13 @@ jobs:
       - name: Install the agent daemon's Chromium
         if: matrix.browser
         run: pnpm --filter @jeswr/app-agent-daemon exec playwright install chromium
-      - name: Lint, build, check the types and test
+      - name: Build, check the types, test and lint
         run: |
           read -ra filters <<< "$FILTER"
-          # `--only`: the root job runs the root checks that `lint` waits for elsewhere.
-          pnpm exec turbo run lint --only "${filters[@]}" --concurrency=3
           pnpm exec turbo run typecheck test "${filters[@]}" --concurrency=3
+          # After the build, which one project's lint bundles. `--only`: the root job runs the
+          # root checks that `lint` waits for elsewhere.
+          pnpm exec turbo run lint --only "${filters[@]}" --concurrency=3
 
   suite-types:
     needs: plan
