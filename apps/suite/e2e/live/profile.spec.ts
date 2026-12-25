@@ -77,7 +77,7 @@ async function publicDocument(page: Page): Promise<string> {
   return url;
 }
 
-/** Another app of this person's closes their profile. No page of the suite can on an ACP pod. */
+/** Another app of this person's closes their profile. */
 async function closeOutside(page: Page) {
   await page.goto(`${POD_ORIGIN}/.account/login/password/`);
   const client = await page.evaluate(async ({ email, password, webId }) => {
