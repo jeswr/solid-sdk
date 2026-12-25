@@ -42,7 +42,7 @@ function follower(session: PodSession, settled: (version: Version) => void = () 
 
   async function put(
     event: Invitation,
-    was: CalendarEntry,
+    was: CalendarEntry | undefined,
     { calendars, warnings }: Found,
     target: CalendarInfo | undefined,
   ) {
@@ -67,14 +67,18 @@ function follower(session: PodSession, settled: (version: Version) => void = () 
     event: Invitation,
     was: CalendarEntry | undefined,
     { calendars, warnings }: Found,
+    sure: boolean,
   ) {
-    const found = await removeEntry(session, calendars, calendarEntry(event).source, was);
+    const { source } = calendarEntry(event);
+    const expected = sure ? undefined : (was ?? calendarEntry(event));
+    const found = await removeEntry(session, calendars, source, expected);
     if (found === "none") complete(warnings);
     else if (found === "removed") toast.success(`'${event.name}' is no longer in your calendar`);
     else
-      toast.info(`'${event.name}' is still in your calendar, because you changed it there.`, {
-        action: { label: "Take it out", onClick: () => void run(event.url, false, true) },
-      });
+      toast.info(
+        `'${event.name}' is still in your calendar, ${was ? "because you changed it there" : "with other details than the event has"}.`,
+        { action: { label: "Take it out", onClick: () => void run(event.url, false, true) } },
+      );
   }
   /** It may be in a calendar that couldn't be read; one that was deleted holds nothing. */
   function complete(warnings: Found["warnings"]) {
@@ -85,9 +89,9 @@ function follower(session: PodSession, settled: (version: Version) => void = () 
   async function follow(url: string, adding: boolean, sure: boolean) {
     const version = latest.get(url) as Version;
     const { event, wanted } = version;
-    const was = shown.get(url) ?? calendarEntry(event);
+    const was = shown.get(url);
     const found = await discoverCalendars(session);
-    if (!wanted) await takeOut(event, sure ? undefined : was, found);
+    if (!wanted) await takeOut(event, was, found, sure);
     else {
       let target: CalendarInfo | undefined;
       let visible: CalendarInfo | undefined;
@@ -160,7 +164,7 @@ export function ownCalendar(session: PodSession) {
     // Nothing the entry shows has changed.
     if (version.wanted && live(before) && was && alike(calendarEntry(event), was))
       return keep(version);
-    return change(version, was, !live(before));
+    return change(version, was ?? calendarEntry(event), !live(before));
   };
 }
 
@@ -174,31 +178,31 @@ const accepts = (response: RsvpData["response"] | undefined) =>
  * change can be told from what the person wrote there.
  */
 function answeredCalendar(session: PodSession) {
-  const { change } = follower(session, ({ event, wanted }) =>
+  const { change, keep } = follower(session, ({ event, wanted }) =>
     writeOffered(session.webId, event.url, wanted ? calendarEntry(event) : undefined),
   );
-  const version = (event: Invitation) => {
-    const receipt = readReceipt(session.webId, event.url);
-    return {
-      event,
-      offered: receipt?.offered,
-      wanted: live(event) && accepts(receipt?.response),
-    };
-  };
+  let queue: Promise<void> = Promise.resolve();
+  /** One after another, so that each starts from what the one before it left in the calendar. */
+  function next(event: Invitation, response?: RsvpData["response"]): Promise<void> {
+    queue = queue.then(async () => {
+      const receipt = readReceipt(session.webId, event.url);
+      const offered = receipt?.offered;
+      const wanted = live(event) && accepts(response ?? receipt?.response);
+      // Opened again: only what an answer put there, or still has to, is brought up to date.
+      if (!response && !offered && !(receipt?.due && wanted)) return;
+      if (offered && wanted && alike(calendarEntry(event), offered)) {
+        // Also what a "Try again" from before then goes by.
+        await keep({ event, wanted });
+        writeOffered(session.webId, event.url, offered);
+      } else await change({ event, wanted }, offered, !offered);
+    });
+    return queue;
+  }
   return {
-    /** The person has just answered, and the receipt says what. */
-    async answered(event: Invitation): Promise<void> {
-      const { offered, wanted } = version(event);
-      if (offered && wanted && alike(calendarEntry(event), offered)) return;
-      await change({ event, wanted }, offered, !offered);
-    },
+    /** The person has just answered. */
+    answered: (event: Invitation, response: RsvpData["response"]) => next(event, response),
     /** The event as it is now, read again after an earlier answer. */
-    async opened(event: Invitation): Promise<void> {
-      const { offered, wanted } = version(event);
-      // Without an earlier offer there is nothing to bring up to date.
-      if (!offered || (wanted && alike(calendarEntry(event), offered))) return;
-      await change({ event, wanted }, offered, false);
-    },
+    opened: (event: Invitation) => next(event),
   };
 }
 const answered = new WeakMap<PodSession, ReturnType<typeof answeredCalendar>>();

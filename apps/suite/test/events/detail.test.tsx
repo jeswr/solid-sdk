@@ -406,7 +406,7 @@ it("gives the calendar the event as it is when the answer is sent, and never the
   const view = await mount(h(GuestInvitation, { url: event.url, session }));
   await vi.waitFor(() => expect(calendar.opened).toHaveBeenCalledWith(first));
   await press(view.host, "Send reply");
-  await vi.waitFor(() => expect(calendar.answered).toHaveBeenCalledWith(now));
+  await vi.waitFor(() => expect(calendar.answered).toHaveBeenCalledWith(now, RSVP_RESPONSE.yes));
   expect(readReceipt(session.webId, event.url)?.response).toBe(RSVP_RESPONSE.yes);
   calendar.opened.mockClear();
   read.invitation.mockResolvedValue({ ...first, organizer: session.webId });
