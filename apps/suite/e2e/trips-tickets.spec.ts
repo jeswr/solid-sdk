@@ -52,6 +52,7 @@ test("adds two tickets, opens the right files by keyboard and removes one after 
   await page.getByRole("menuitem", { name: "Platform code" }).press("Enter");
   const image = dialog(page).getByRole("img", { name: "Ticket: Platform code" });
   await expect(image).toBeVisible();
+  await expect(image).toHaveCSS("background-color", "rgb(255, 255, 255)");
   await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1);
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
   await page.keyboard.press("Escape");
