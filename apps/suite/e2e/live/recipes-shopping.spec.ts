@@ -9,6 +9,7 @@ import {
   newContext,
   type Person,
   pageErrors,
+  podTrouble,
   settled,
   signIn,
 } from "./people";
@@ -92,16 +93,16 @@ test("two devices of one person fill and tick one new list, and both see everyth
     await expect(item(one, "Tea")).toBeChecked();
     await expect(item(one, "Jam")).not.toBeChecked();
     // The phone closed the page in a shop where its pod can't be reached.
-    const pod = `${new URL(person.storage).origin}/**`;
     await settled(two);
-    await phone.route(pod, (route) => route.abort());
+    const pod = new URL(person.storage).origin;
+    await podTrouble(two, ({ url }) => (url.startsWith(`${pod}/`) ? 0 : undefined));
     await openList(two);
     await expect(two.getByText(/You can go on ticking and adding things/)).toBeVisible({
       timeout: 60_000,
     });
     await expect(item(two, "Tea")).toBeChecked();
     await item(two, "Jam").click();
-    await phone.unroute(pod);
+    await podTrouble(two);
     const notice = two.getByRole("status").filter({ hasText: "You can go on ticking" });
     await saved(two, () => notice.getByRole("button", { name: "Try again" }).click());
     await expect(two.getByText(/You can go on ticking and adding things/)).toHaveCount(0, {
