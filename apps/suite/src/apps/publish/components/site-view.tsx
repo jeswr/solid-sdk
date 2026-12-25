@@ -79,7 +79,7 @@ function Freshness({ site, pages }: { site: StoredSite; pages: readonly StoredPa
       <div className="pub-notice" role="status">
         <p>
           Readers can't open this site, because it was made private outside Publish. What you change
-          here stays private too.
+          here stays private too, until you make it public again with every published page.
         </p>
         <Button
           size="sm"

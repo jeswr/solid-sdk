@@ -203,8 +203,7 @@ test("a site made private in Permissions stays private until it is opened again"
 
   await page.goto("/permissions/a/public");
   await button(page, "Make private").click();
-  const sure = page.getByRole("alertdialog").getByRole("button", { name: "Make private" });
-  await sure.click();
+  await button(page, "Remove access").click();
   await expect.poll(() => status(visitor, address), { timeout: 30_000 }).toBe(401);
 
   await page.goto("/publish");

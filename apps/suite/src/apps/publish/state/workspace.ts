@@ -150,6 +150,22 @@ export function createPublishWorkspace(
         );
     }
   }
+  /** Whether readers are shut out of what this site has published. */
+  async function isShut(siteUrl: string): Promise<boolean> {
+    const published = baseline.pages[siteUrl]?.some((page) => page.data.status === "published");
+    return !!published && (await repository.isClosed(site(siteUrl)));
+  }
+  function setShut(siteUrl: string, shut: boolean) {
+    if (shut) closed.add(siteUrl);
+    else closed.delete(siteUrl);
+  }
+  /** Another app may have closed the site, or opened it, since this was last asked. */
+  async function lookAgain(siteUrl: string) {
+    await isShut(siteUrl).then(
+      (shut) => setShut(siteUrl, shut),
+      () => {},
+    );
+  }
   /** Finish what an interrupted update left, and bring sites made by an older Publish up to date. */
   async function catchUp() {
     const check = ++checking;
@@ -163,9 +179,7 @@ export function createPublishWorkspace(
       let current = true;
       let shut = false;
       try {
-        shut =
-          items.some((page) => page.data.status === "published") &&
-          (await repository.isClosed(value));
+        shut = await isShut(url);
         current = shut || (await repository.isCurrent(value, { items, invalid }));
       } catch {
         // The public site can't be read now. It is checked again the next time Publish opens.
@@ -173,8 +187,7 @@ export function createPublishWorkspace(
       }
       if (!active || check !== checking) return;
       if (shut !== closed.has(url)) {
-        if (shut) closed.add(url);
-        else closed.delete(url);
+        setShut(url, shut);
         emit();
       }
       if (!current && baseline.sites.some((entry) => entry.url === url)) void refresh(url);
@@ -212,9 +225,9 @@ export function createPublishWorkspace(
         const current = site(siteUrl);
         if (current.data.publicUrl) {
           baseline = replaceSite(baseline, await repository.refreshPublic(current, reopen));
-          if (reopen) closed.delete(siteUrl);
           // It also finishes an unpublish that stopped, which makes that page a draft.
           await rereadPages(siteUrl).catch(() => {});
+          await lookAgain(siteUrl);
         }
         outdated.delete(siteUrl);
       },
@@ -407,7 +420,6 @@ export function createPublishWorkspace(
                   ? await repository.publish(currentSite, currentPage, data, confirmed)
                   : await repository.unpublish(currentSite, currentPage);
               baseline = replaceSite(baseline, result.site);
-              if (mode === "publish" && confirmed === "reopen") closed.delete(siteUrl);
               store(result.page);
               // In a site that wasn't public, any other page marked as published became a draft.
               if (
@@ -420,6 +432,7 @@ export function createPublishWorkspace(
               // Publishing and unpublishing rebuild the public copy from the saved settings, and
               // finish another page's unpublish if that stopped.
               if (outdated.delete(siteUrl)) await rereadPages(siteUrl).catch(() => {});
+              await lookAgain(siteUrl);
             }
           } catch (error) {
             // Nothing was written, and the author has to decide whether readers may come back.

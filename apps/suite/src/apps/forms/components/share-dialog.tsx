@@ -83,9 +83,11 @@ function sendFillLink({ shape, label }: FormModel) {
 
 /** An email to write in the person's own email app, about the form as it is called now. */
 function emailLink({ label }: FormModel, link: string) {
-  const name = label?.trim() || "A form for you";
-  return emailAppLink({ to: [], cc: [], subject: name, text: `${name}\n\nAnswer here: ${link}\n` })
-    .href;
+  // A link to an email has a limit, and the form's own link is the part that has to fit.
+  const subject = [...(label?.trim() || "A form for you")].slice(0, 80).join("");
+  const text = `Please answer this form: ${link}\n`;
+  const { href, paste } = emailAppLink({ to: [], cc: [], subject, text });
+  return paste.length ? emailAppLink({ to: [], cc: [], subject: "", text }).href : href;
 }
 
 export async function copyFillLink(shape: string) {

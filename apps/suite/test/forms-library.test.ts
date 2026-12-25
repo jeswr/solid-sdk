@@ -420,6 +420,12 @@ describe("keeping forms", () => {
 });
 
 describe("deleting a form", () => {
+  const kinds = [
+    { status: "open", audience: anyone },
+    { status: "closed" },
+    "unknown",
+    undefined,
+  ] as const;
   it("keeps it in the trash with its answers, open to nobody, and brings it back as it was", async () => {
     const { store, access, make, as, visitor } = await setup();
     const form = await make();
@@ -427,25 +433,19 @@ describe("deleting a form", () => {
     const { model } = form;
     await access.open(model.shape, anyone);
     await sendAnswer(model, values(model), { id: "one", route: "visitor", session: visitor });
-    // Who could answer was not known, or known to be nobody: then it comes back closed.
-    for (const was of [
-      undefined,
-      "unknown",
-      { status: "open", audience: anyone },
-      { status: "closed", unopened: true },
-    ] as const) {
-      const known = typeof was === "object" ? { ...form, access: was } : form;
-      const { deleted } = (await trashForm(library, known, new Date("2026-12-24T10:00:00Z"))).stored
-        .model;
+    for (const was of kinds) {
+      await access.open(model.shape, anyone);
+      const moved = await trashForm(library, form, new Date("2026-12-24T10:00:00Z"));
+      const { deleted } = moved.stored.model;
       expect(deleted).toBe("2026-12-24T10:00:00.000Z");
+      expect(moved.was).toEqual({ status: "open", audience: anyone });
       expect((await as()(form.url)).status).toBe(401);
       expect((await store.read(form.url)).model).toEqual({ ...model, deleted });
       const back = await restoreForm(library, await store.read(form.url), was);
       expect(back.stored.model).toEqual(model);
-      expect(back.access).toEqual(typeof was === "object" ? was : { status: "closed" });
       const open = typeof was === "object" && was.status === "open";
+      expect(back.access).toMatchObject({ status: open ? "open" : "closed" });
       expect((await as()(form.url)).status).toBe(open ? 200 : 401);
-      if (open) await access.close(model.shape);
       expect((await store.answers(model)).answers).toHaveLength(1);
     }
   });
@@ -470,26 +470,50 @@ describe("deleting a form", () => {
     const again = await restoreForm({ store, access: { ...access, open, read } }, stored, was);
     expect(again.access).toBe("unknown");
   });
-  it("leaves a form open when it can't be put in the trash", async () => {
+  it("opens a form again when it couldn't be put in the trash, and only then", async () => {
+    // The form was marked as deleted but the reply was lost, and it was opened again all the same.
     const { store, access, make } = await setup();
     const form = await make();
+    const status = async () => (await access.read(form.model.shape)).status;
     await access.open(form.model.shape, anyone);
-    const save = vi.fn().mockRejectedValue(new Error("offline"));
-    const known = { ...form, access: await access.read(form.model.shape) };
-    await expect(trashForm({ store: { ...store, save }, access }, known)).rejects.toThrow(
-      "offline",
-    );
-    expect(await access.read(form.model.shape)).toEqual(known.access);
+    const lost = new Error("offline");
+    const save = vi.fn().mockRejectedValue(lost);
+    await expect(trashForm({ store: { ...store, save }, access }, form)).rejects.toThrow(lost);
+    expect(await status()).toBe("open");
     expect((await store.read(form.url)).model.deleted).toBeUndefined();
-  });
-  it("is over after 30 days, and then the answers go too, once nobody can answer", async () => {
-    const { store, access, make, pod } = await setup();
-    const deleted = "2026-12-01T10:00:00.000Z";
-    expect(hasExpired({ deleted }, new Date("2026-12-31T09:59:59Z"))).toBe(false);
-    expect(hasExpired({ deleted }, new Date("2026-12-31T10:00:00Z"))).toBe(true);
-    expect(hasExpired({})).toBe(false);
-    const form = await make();
+
+    const read = vi.fn().mockRejectedValue(lost);
+    await expect(trashForm({ store: { ...store, save, read }, access }, form)).rejects.toThrow(
+      lost,
+    );
+    expect(await status()).toBe("closed");
+
     await access.open(form.model.shape, anyone);
+    save.mockImplementation(async (...args: Parameters<typeof store.save>) => {
+      await store.save(...args);
+      throw lost;
+    });
+    const moved = await trashForm({ store: { ...store, save }, access }, form);
+    expect(moved.stored.model.deleted).toBeDefined();
+    expect(await status()).toBe("closed");
+  });
+  it("is over after 30 days, by this device's clock and by the storage's", () => {
+    const model = {
+      ...buildForm(`${ROOT}forms/a.ttl#form`, { label: "Old" }, []),
+      deleted: "2026-12-01T10:00:00.000Z",
+    };
+    const modified = new Date(model.deleted);
+    const [before, after] = [new Date("2026-12-31T09:59:59Z"), new Date("2026-12-31T10:00:00Z")];
+    expect(hasExpired({ model, modified }, before)).toBe(false);
+    expect(hasExpired({ model, modified }, after)).toBe(true);
+    expect(hasExpired({ model, modified: new Date("2026-12-20T10:00:00Z") }, after)).toBe(false);
+    expect(hasExpired({ model, modified: null }, after)).toBe(false);
+    const { deleted: _deleted, ...kept } = model;
+    expect(hasExpired({ model: kept, modified }, after)).toBe(false);
+  });
+  it("goes for good with its answers, once nobody can answer, unless it was restored", async () => {
+    const { store, access, make, pod } = await setup();
+    const form = await make();
     const steps: string[] = [];
     const watched = {
       store: {
@@ -507,10 +531,21 @@ describe("deleting a form", () => {
         },
       },
     };
-    await eraseForm(watched, form);
+    const { stored } = await trashForm({ store, access }, form);
+    await restoreForm({ store, access }, stored, { status: "open", audience: anyone });
+    expect((await eraseForm(watched, stored))?.model).toEqual(form.model);
+    expect(steps).toEqual([]);
+    const again = (await trashForm({ store, access }, form)).stored;
+    expect(await eraseForm(watched, again)).toBeUndefined();
     expect(steps).toEqual(["close", "remove"]);
     expect(pod.has(form.url)).toBe(false);
     expect(pod.has(answersFolder(form.model.shape))).toBe(false);
+    // Another tab got there first.
+    expect(await eraseForm(watched, again)).toBeUndefined();
+    const read = vi.fn().mockRejectedValue(new Error("offline"));
+    await expect(eraseForm({ store: { ...store, read }, access }, again)).rejects.toThrow(
+      "offline",
+    );
   });
   it("stops when the form can't be closed, unless it could never have been open", async () => {
     const { store, access, make } = await setup();
@@ -524,14 +559,18 @@ describe("deleting a form", () => {
         },
       },
     });
-    await expect(eraseForm(failing("stuck-open"), form)).rejects.toThrow("couldn't close");
     await expect(trashForm(failing("stuck-open"), form)).rejects.toThrow("couldn't close");
     expect((await store.read(form.url)).model).toEqual(form.model);
-    await eraseForm(failing("unsupported"), form);
+    const { stored } = await trashForm(failing("unsupported"), form);
+    await expect(eraseForm(failing("stuck-open"), stored)).rejects.toThrow("couldn't close");
+    await eraseForm(failing("unsupported"), stored);
+    await expect(store.read(form.url)).rejects.toMatchObject({ code: "not-found" });
     const odd = await make();
-    const elsewhere = { ...odd, model: { ...odd.model, shape: `${ROOT}x` } };
-    await eraseForm(failing("stuck-open"), elsewhere);
-    await expect(store.read(odd.url)).rejects.toMatchObject({ code: "not-found" });
+    const elsewhere = { ...odd, model: { ...odd.model, shape: `${ROOT}x`, deleted: "2026" } };
+    const read = async () => elsewhere;
+    const remove = vi.fn(async () => {});
+    await eraseForm({ ...failing("stuck-open"), store: { ...store, read, remove } }, elsewhere);
+    expect(remove).toHaveBeenCalledWith(elsewhere);
   });
 });
 

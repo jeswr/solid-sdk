@@ -43,8 +43,11 @@ export function TrashView() {
     if (!library) return;
     drop(form.url);
     try {
-      await eraseForm(library, form);
-      toast(`Deleted “${nameOf(form)}” for good`);
+      const kept = await eraseForm(library, form);
+      if (kept) {
+        restore({ ...form, ...kept });
+        toast(`“${nameOf(form)}” was restored somewhere else, so it was kept.`);
+      } else toast(`Deleted “${nameOf(form)}” for good`);
     } catch {
       restore(form);
       toast.error("Couldn't delete all of the form. Try again.");

@@ -227,6 +227,7 @@ describe("Publish optimistic workspace", () => {
       await vi.waitFor(() => expect(workspace.getSnapshot().outdated).toEqual([]));
       expect(vi.mocked(repo.refreshPublic).mock.calls.map(([, reopen]) => reopen)).toEqual([false]);
       expect(closed()).toEqual([site.url]);
+      vi.mocked(repo.isClosed).mockResolvedValue(false);
       expect(await workspace.reopen(site.url)).toBe(true);
       expect(vi.mocked(repo.refreshPublic).mock.lastCall?.[1]).toBe(true);
       expect(closed()).toEqual([]);
@@ -240,9 +241,14 @@ describe("Publish optimistic workspace", () => {
         true,
       );
       expect(closed()).toEqual([]);
-      // Opened again in another app.
+      // Nobody could say this time, so what was known stands.
+      vi.mocked(repo.isClosed).mockRejectedValueOnce(new Error("offline"));
+      expect(await workspace.reopen(site.url)).toBe(true);
+      expect(closed()).toEqual([]);
+      // Closed again while Publish is open: the next change finds out.
       vi.mocked(repo.isCurrent).mockResolvedValue(true);
-      await workspace.load();
+      vi.mocked(repo.isClosed).mockResolvedValue(true);
+      await workspace.settings(site.url, { ...siteData, name: "Two" });
       await vi.waitFor(() => expect(closed()).toEqual([site.url]));
       vi.mocked(repo.isClosed).mockResolvedValue(false);
       await workspace.load();

@@ -54,6 +54,11 @@ const FormsContext = createContext<FormsValue | undefined>(undefined);
 async function readAccess({ access }: FormsLibrary, model: FormModel) {
   try {
     const found = await access.read(model.shape);
+    // Deleted here while another tab or device was opening it.
+    if (model.deleted && found.status !== "closed") {
+      await access.close(model.shape);
+      return { status: "closed" as const };
+    }
     if (found.status !== "open" || !hasClosedEverywhere(model)) return found;
     // When it can't be closed now, it is tried again the next time Forms opens.
     return await access.close(model.shape).then(
@@ -90,7 +95,7 @@ export function FormsProvider({ session, children }: { session: PodSession; chil
       const { forms, skipped } = await opened.store.list();
       if (!live) return;
       const newest = forms
-        .filter(({ model }) => !hasExpired(model))
+        .filter((form) => !hasExpired(form))
         .sort((a, b) => (b.modified?.getTime() ?? 0) - (a.modified?.getTime() ?? 0));
       setState((current) => ({
         status: "ready",
@@ -128,7 +133,7 @@ export function FormsProvider({ session, children }: { session: PodSession; chil
       }
       // One that can't be deleted now is tried again the next time Forms opens.
       for (const form of forms)
-        if (live && hasExpired(form.model)) await eraseForm(opened, form).catch(() => {});
+        if (live && hasExpired(form)) await eraseForm(opened, form).catch(() => {});
     };
     load().catch(() => {
       // A list that is already showing stays; only a first load that fails has nothing to show.

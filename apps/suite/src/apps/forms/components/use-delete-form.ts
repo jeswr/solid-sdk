@@ -1,7 +1,9 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
+import { StorageError } from "@jeswr/storage-client";
 import { toast } from "@jeswr/suite-ui";
-import { type KnownForm, restoreForm, trashForm } from "../lib/data/remove";
+import type { FormAccess } from "../lib/data/access";
+import { restoreForm, trashForm } from "../lib/data/remove";
 import type { StoredForm } from "../lib/data/store";
 import { type FormEntry, useForms } from "./forms-context";
 
@@ -10,19 +12,26 @@ const nameOf = ({ model }: StoredForm) => `â€œ${model.label ?? "Untitled form"}â
 /** Deleting puts a form in the trash with its answers, and can be undone at once or from there. */
 export function useDeleteForm(done: () => void) {
   const { library, drop, restore } = useForms();
-  const bring = async (form: FormEntry, was?: KnownForm["access"]) => {
+  /** `was`: who could answer it before. Undo opens it again to them. */
+  const bring = async (form: FormEntry, was?: FormAccess | "unknown") => {
     if (!library) return;
     drop(form.url);
     try {
       const { stored, access } = await restoreForm(library, form, was);
       restore({ ...form, ...stored, access });
-      const open = typeof access === "object" && access.status === "open";
-      if (was === "unknown" || (typeof was === "object" && was.status === "custom"))
-        toast("The form is back. Check in Share who can answer it.");
-      else if (typeof was === "object" && was.status === "open" && !open)
-        toast.error("The form is back, but it isn't open. Use Share to open it again.");
-      else toast.success(`${nameOf(form)} is back`);
-    } catch {
+      const name = nameOf(form);
+      if (typeof access === "object" && access.status === "open")
+        toast.success(`${name} is back`, { description: "People can answer it again." });
+      else if (typeof was === "object" && was.status === "open")
+        toast.error(`${name} is back, but it isn't open. Use Share to open it again.`);
+      else if (was === "unknown" || (typeof was === "object" && was.status === "custom"))
+        toast(`${name} is back. Check in Share who can answer it.`);
+      else toast.success(`${name} is back`, { description: "Use Share to open it for answers." });
+    } catch (error) {
+      if (error instanceof StorageError && error.code === "not-found") {
+        toast.error(`${nameOf(form)} has been deleted for good.`);
+        return;
+      }
       restore(form);
       toast.error("Couldn't bring the form back. Check your connection and try again.");
     }
@@ -30,18 +39,12 @@ export function useDeleteForm(done: () => void) {
   return {
     /** Out of the trash, closed: who could answer it is chosen again in Share. */
     restore: (form: FormEntry) => bring(form),
-    async remove(listed: FormEntry) {
+    async remove(form: FormEntry) {
       if (!library) return;
-      drop(listed.url);
-      // Deleting closes the form, so who could answer it has to be known first to bring it back.
-      const was =
-        typeof listed.access === "object"
-          ? listed.access
-          : await library.access.read(listed.model.shape).catch(() => "unknown" as const);
-      const form = { ...listed, access: was };
+      drop(form.url);
       try {
-        const { stored, access } = await trashForm(library, form);
-        const gone = { ...form, ...stored, access };
+        const { was, ...moved } = await trashForm(library, form);
+        const gone = { ...form, ...moved.stored, access: moved.access };
         restore(gone);
         done();
         toast(`Deleted ${nameOf(form)}`, {
@@ -49,10 +52,8 @@ export function useDeleteForm(done: () => void) {
           action: { label: "Undo", onClick: () => void bring(gone, was) },
         });
       } catch {
-        restore({
-          ...form,
-          access: await library.access.read(form.model.shape).catch(() => "unknown" as const),
-        });
+        const access = await library.access.read(form.model.shape).catch(() => "unknown" as const);
+        restore({ ...form, access });
         toast.error("Couldn't delete the form. Check your connection and try again.");
       }
     },

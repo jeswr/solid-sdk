@@ -872,7 +872,10 @@ export function publishRepository(
     const root = publicUrl(site);
     // Finish an unpublish that stopped part of the way, unless that page is being published again.
     const left = await leavingPage(site, listing, publishing);
-    if (left) return (await unpublish(site, left)).site;
+    if (left) {
+      const finished = (await unpublish(site, left)).site;
+      return reopen ? rebuild(finished, { publishing, reopen }) : finished;
+    }
     const renderSite: RenderSite = { ...site.data, publicUrl: root };
     const copies = pages.map((page) => publicCopy(site, page));
     const work: { page: PageData; url: string; html: string }[] = [];

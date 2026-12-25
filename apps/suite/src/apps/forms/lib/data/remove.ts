@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+import { StorageError } from "@jeswr/storage-client";
 import { answersFolder } from "../form-url";
 import { type FormAccess, FormAccessError } from "./access";
 import type { FormsLibrary } from "./open-store";
@@ -8,20 +9,28 @@ import { FormChangedError, type StoredForm } from "./store";
 export const TRASH_DAYS = 30;
 const DAY_MS = 86_400_000;
 
-export type KnownForm = StoredForm & { access?: FormAccess | "unknown" };
+type Access = FormAccess | "unknown";
 export interface Moved {
   stored: StoredForm;
-  access: FormAccess | "unknown";
+  access: Access;
 }
 
 /** When a form in the trash is deleted for good. */
 export const erasedAfter = (deleted: string) => new Date(Date.parse(deleted) + TRASH_DAYS * DAY_MS);
-export const hasExpired = ({ deleted }: { deleted?: string }, now = new Date()) =>
-  deleted !== undefined && now >= erasedAfter(deleted);
+/**
+ * Whether a form's time in the trash is over. The storage has to agree that nothing touched it for
+ * as long, so that a device whose clock was wrong when it was deleted takes nothing away early.
+ */
+export function hasExpired(
+  { model: { deleted }, modified }: Pick<StoredForm, "model" | "modified">,
+  now = new Date(),
+): boolean {
+  if (!deleted || !modified) return false;
+  return now >= erasedAfter(deleted) && now >= erasedAfter(modified.toISOString());
+}
 
-/** Nobody may answer a form that is going away. */
-async function close({ access }: FormsLibrary, { model, access: known }: KnownForm) {
-  if (typeof known === "object" && known.status === "closed") return;
+/** Nobody may answer a form that is going away, whatever was last known about it. */
+async function close({ access }: FormsLibrary, { model }: StoredForm) {
   try {
     answersFolder(model.shape);
   } catch {
@@ -34,12 +43,14 @@ async function close({ access }: FormsLibrary, { model, access: known }: KnownFo
   });
 }
 
-const reopen = async ({ access }: FormsLibrary, shape: string, was: KnownForm["access"]) =>
-  typeof was === "object" && was.status === "open"
-    ? access
-        .open(shape, was.audience)
-        .catch(() => access.read(shape).catch(() => "unknown" as const))
-    : undefined;
+const accessTo = ({ access }: FormsLibrary, { model }: StoredForm): Promise<Access> =>
+  access.read(model.shape).catch(() => "unknown" as const);
+
+/** Open a form again to the people who could answer it before. */
+async function reopen(library: FormsLibrary, form: StoredForm, was?: Access) {
+  if (typeof was === "object" && was.status === "open")
+    await library.access.open(form.model.shape, was.audience).catch(() => {});
+}
 
 /** Say in the form's own document that it is in the trash, or no longer is. */
 async function mark({ store }: FormsLibrary, form: StoredForm, deleted?: string) {
@@ -56,19 +67,26 @@ async function mark({ store }: FormsLibrary, form: StoredForm, deleted?: string)
   }
 }
 
-/** Close a form and put it in the trash. Its answers stay where they are. */
+/**
+ * Close a form and put it in the trash. Its answers stay where they are. `was` is who could answer
+ * it until now, to bring it back as it was.
+ */
 export async function trashForm(
   library: FormsLibrary,
-  form: KnownForm,
+  form: StoredForm,
   now = new Date(),
-): Promise<Moved> {
+): Promise<Moved & { was: Access }> {
+  const was = await accessTo(library, form);
   await close(library, form);
+  const gone = (stored: StoredForm) => ({ stored, access: { status: "closed" as const }, was });
   try {
-    const stored = await mark(library, form, now.toISOString());
-    return { stored, access: { status: "closed" } };
+    return gone(await mark(library, form, now.toISOString()));
   } catch (error) {
-    // It is still in the list, so it still takes answers.
-    await reopen(library, form.model.shape, form.access);
+    // The change may have arrived though its reply was lost. Only a form that is certainly not in
+    // the trash takes answers again.
+    const found = await library.store.read(form.url).catch(() => undefined);
+    if (found?.model.deleted) return gone(found);
+    if (found) await reopen(library, found, was);
     throw error;
   }
 }
@@ -77,16 +95,28 @@ export async function trashForm(
 export async function restoreForm(
   library: FormsLibrary,
   form: StoredForm,
-  was?: KnownForm["access"],
+  was?: Access,
 ): Promise<Moved> {
   const stored = await mark(library, form);
-  const closed =
-    typeof was === "object" && was.status === "closed" ? was : { status: "closed" as const };
-  return { stored, access: (await reopen(library, form.model.shape, was)) ?? closed };
+  await reopen(library, stored, was);
+  return { stored, access: await accessTo(library, stored) };
 }
 
-/** Delete a form and every answer to it for good. */
-export async function eraseForm(library: FormsLibrary, form: KnownForm): Promise<void> {
-  await close(library, form);
-  await library.store.remove(form);
+/**
+ * Delete a form and every answer to it for good. One that was taken out of the trash somewhere else
+ * in the meantime is kept, and resolves as it is now.
+ */
+export async function eraseForm(
+  library: FormsLibrary,
+  form: StoredForm,
+): Promise<StoredForm | undefined> {
+  const now = await library.store.read(form.url).catch((error) => {
+    // Its document goes last, so when that is gone there is nothing left.
+    if (error instanceof StorageError && error.code === "not-found") return undefined;
+    throw error;
+  });
+  if (!now?.model.deleted) return now;
+  await close(library, now);
+  await library.store.remove(now);
+  return undefined;
 }

@@ -135,9 +135,12 @@ parts (an empty choice, say) are left out of what is stored and stop a form from
 
 ## Deleting (`lib/data/remove.ts`)
 
-A form is closed before it is deleted, unless it is known to be closed. One with no answers goes at
-once and Undo writes it again at the same address, open to the same people. One with answers asks
-first: when each answer arrived is known only to the storage, so they can't be put back.
+Deleting closes the form and writes `schema:dateDeleted` in its own document. Nothing moves, so its
+answers keep the dates they arrived. Undo opens it again to the same people; Restore in Trash
+(`/forms?view=trash`) leaves it closed. When a write fails, the document is read again before the
+form is opened again: a form in Trash must never take answers. "Delete forever" asks first, and what
+has been in Trash for 30 days is deleted when Forms opens, if the storage also says that nothing
+changed the form for as long. Both read the form again, and keep it if it was restored elsewhere.
 
 ## Demo
 

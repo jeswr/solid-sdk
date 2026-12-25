@@ -17,7 +17,7 @@ import { FormsProvider } from "../src/apps/forms/components/forms-context";
 import { FormsHome } from "../src/apps/forms/components/forms-home";
 import { ShareDialog } from "../src/apps/forms/components/share-dialog";
 import { openForms } from "../src/apps/forms/lib/data/open-store";
-import { trashForm } from "../src/apps/forms/lib/data/remove";
+import { eraseForm, restoreForm, trashForm } from "../src/apps/forms/lib/data/remove";
 import * as storeModule from "../src/apps/forms/lib/data/store";
 import { answersFolder, formParam } from "../src/apps/forms/lib/form-url";
 import { asked, type FormModel, literal } from "../src/apps/forms/lib/questions";
@@ -163,9 +163,78 @@ it("brings a form back from Trash, or deletes it for good after asking", async (
 it("clears out what was deleted over 30 days ago when Forms opens", async () => {
   const { session, form, pod, store, access } = await setup();
   await trashForm({ store, access }, form, new Date(Date.now() - 31 * 86_400_000));
+  at.query = "view=trash";
+  // The storage says that the form changed just now, so the device's clock was wrong.
+  const page = show(session);
+  await screen.findByRole("heading", { name: "Tea" });
+  page.unmount();
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 32 * 86_400_000 });
+  try {
+    show(session);
+    await screen.findByText("Trash is empty");
+    await waitFor(() => expect(pod.has(form.url)).toBe(false));
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("closes a form in Trash that was opened somewhere else", async () => {
+  const { session, form, store, access } = await setup();
+  await trashForm({ store, access }, form);
+  await access.open(form.model.shape, { kind: "anyone" });
   show(session);
-  await screen.findByText("No forms yet");
-  await waitFor(() => expect(pod.has(form.url)).toBe(false));
+  await waitFor(async () => expect((await access.read(form.model.shape)).status).toBe("closed"));
+});
+
+it("closes a form that was opened somewhere else since the list was read", async () => {
+  const { session, form, access } = await setup();
+  show(session);
+  await screen.findByText("Not open yet");
+  await access.open(form.model.shape, { kind: "anyone" });
+  await chooseDelete();
+  await screen.findByText("Deleted “Tea”");
+  expect((await access.read(form.model.shape)).status).toBe("closed");
+});
+
+it("keeps a form that another tab restored, and says when one is gone for good", async () => {
+  const { session, form, pod, store, access } = await setup();
+  const { stored } = await trashForm({ store, access }, form);
+  at.query = "view=trash";
+  const page = show(session);
+  const forever = async () => {
+    fireEvent.click(await screen.findByRole("button", { name: "Delete forever: Tea" }));
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete forever" }));
+  };
+  await screen.findByRole("heading", { name: "Tea" });
+  await restoreForm({ store, access }, stored);
+  await forever();
+  await screen.findByText("“Tea” was restored somewhere else, so it was kept.");
+  await screen.findByText("Trash is empty");
+  expect(pod.has(form.url)).toBe(true);
+  page.unmount();
+
+  const again = (await trashForm({ store, access }, form)).stored;
+  show(session);
+  await screen.findByRole("heading", { name: "Tea" });
+  await eraseForm({ store, access }, again);
+  fireEvent.click(screen.getByRole("button", { name: "Restore Tea" }));
+  await screen.findByText("“Tea” has been deleted for good.");
+  await screen.findByText("Trash is empty");
+});
+
+it("keeps the link in the email, however long the form's title is", async () => {
+  const { session, form, access, store } = await setup();
+  const label = "日本語の題".repeat(40);
+  await store.save(form, { ...form.model, label });
+  await access.open(form.model.shape, { kind: "anyone" });
+  show(session);
+  fireEvent.keyDown(await screen.findByRole("button", { name: `More for ${label}` }), {
+    key: "Enter",
+  });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Share" }));
+  const email = await screen.findByRole("link", { name: "Email" });
+  expect(decodeURIComponent(email.getAttribute("href") as string)).toContain("/forms/f?form=");
 });
 
 it("offers the link in an email", async () => {
@@ -212,7 +281,7 @@ it("finds out who could answer before deleting, and says when it couldn't", asyn
     fireEvent.click(await screen.findByRole("button", { name: "Remove it" }));
     fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
     await screen.findByText(
-      known ? "“Tea” is back" : "The form is back. Check in Share who can answer it.",
+      known ? "“Tea” is back" : "“Tea” is back. Check in Share who can answer it.",
     );
     expect((await read(form.model.shape)).status).toBe(known ? "open" : "closed");
     page.unmount();
@@ -225,10 +294,11 @@ it("keeps a form in the list when it can't be deleted, and in Trash when it can'
   // Everything but writing the form itself works.
   const real = session.fetch;
   let broken = true;
-  session.fetch = async (input, init) =>
+  const fetch: PodSession["fetch"] = async (input, init) =>
     broken && String(input) === form.url && ["PUT", "DELETE"].includes(init?.method ?? "")
       ? new Response(null, { status: 503 })
       : real(input, init);
+  Object.assign(session, { fetch });
   const page = show(session);
   await screen.findByText("Open to anyone");
   await chooseDelete();

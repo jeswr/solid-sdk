@@ -11,6 +11,7 @@ import {
   RetainedFilesError,
   SiteClosedError,
   type StoredPage,
+  type StoredSite,
 } from "../src/index.js";
 import { at, editSourceDirectly, owner, pageData, podFixture, root, siteData } from "./fixtures.js";
 
@@ -199,6 +200,18 @@ describe("pod source, Type Index and public artifacts", () => {
     for (const path of ["index.html", "one/index.html", "three/index.html"])
       expect(await isPublic(path), path).toBe(true);
     expect(one.data.status).toBe("published");
+    // An unpublish that stopped part of the way is finished first, and doesn't stop the reopening.
+    await makePrivate(front);
+    const write: typeof pod.storage.write = async (url, ...rest) => {
+      if (url === back.page.url) throw new Error("offline");
+      return pod.storage.write(url, ...rest);
+    };
+    const failing = publishRepository(pod.wrap({ write }), pod.fetch, owner);
+    await expect(failing.unpublish(back.site, back.page)).rejects.toThrow("didn't finish");
+    const [current] = (await repo.listSites()).items as [StoredSite];
+    const reopened = await repo.refreshPublic(current, true);
+    expect(await repo.isClosed(reopened)).toBe(false);
+    expect(await isPublic("one/index.html")).toBe(true);
   });
   it("lets go of a public address whose files were all deleted in another app", async () => {
     const pod = await podFixture(owner);
