@@ -3,10 +3,11 @@
  * Saving pages, against the local Community Solid Server. What was saved is read back with the
  * library the matching Suite app uses, signed in separately from the extension.
  */
-import { createBookmarkRepository } from '@jeswr/solid-bookmark/pod';
+import { type BookmarkPatch, createBookmarkRepository } from '@jeswr/solid-bookmark/pod';
 import { openRecipeStore } from '@jeswr/solid-recipe';
 import { parseEvent } from '@jeswr/solid-scheduling/events';
 import { createPodClient } from '@jeswr/storage-client';
+import { encodeRef } from '@jeswr/suite-sdk/refs';
 import type { BrowserContext, Page } from '@playwright/test';
 import { expect, test } from '../fixtures';
 import { ownerFetch } from '../setup/owner-fetch';
@@ -98,11 +99,20 @@ async function choose(
   return window;
 }
 
-async function bookmarks() {
+async function bookmarkRepository() {
   const fetch = await ownerFetch(TEST_WEBID, 'test@example.com');
   const { storage } = await createPodClient({ fetch, storage: POD });
-  const { items } = await createBookmarkRepository({ storage, fetch, profile: TEST_WEBID }).list();
-  return items.map(({ data }) => data);
+  return createBookmarkRepository({ storage, fetch, profile: TEST_WEBID });
+}
+async function bookmarks() {
+  return (await (await bookmarkRepository()).list()).items.map(({ data }) => data);
+}
+/** Change a bookmark as the Bookmarks app does. */
+async function changeBookmark(url: string, patch: BookmarkPatch) {
+  const repository = await bookmarkRepository();
+  const record = (await repository.list()).items.find(({ data }) => data.url === url);
+  if (!record) throw new Error('No such bookmark');
+  await repository.update(record, patch);
 }
 
 test('save a page, a link and a selection as bookmarks the Bookmarks app reads', async ({
@@ -157,40 +167,85 @@ test('save a page, a link and a selection as bookmarks the Bookmarks app reads',
   // Someone else signed in to the same server can't read it, and neither can the public.
   expect((await globalThis.fetch(`${POD}bookmarks/`)).status).toBe(401);
 
-  // The same page again: say so, and offer the way to it.
+  // The same page again is an edit of that bookmark, with the person's own tags on offer.
   await popup.reload();
-  await expect(form.getByText(/^You already saved this on /)).toBeVisible(SLOW);
-  await expect(form.getByRole('button', { name: 'Save another copy' })).toBeVisible();
+  const edit = popup.getByRole('form', { name: 'Edit bookmark' });
+  await expect(edit.getByText(/^You already saved this on /)).toBeVisible(SLOW);
+  await expect(edit.getByLabel('Title')).toHaveValue('A very long read');
+  await expect(edit.getByLabel('Tags', { exact: true })).toHaveValue('later, reading');
+  await expect(popup.getByRole('button', { name: 'Save another copy' })).toHaveCount(0);
+  for (const width of [320, 1280])
+    for (const theme of ['light', 'dark'] as const) {
+      await setPermissionViewport(popup, width, theme);
+      await checkPermissionAccessibility(
+        popup,
+        'main',
+        'main, #save, #save-form, .field, .save-actions, .save-tags',
+        `save-edit-${width}-${theme}`,
+      );
+    }
+  await edit.getByLabel('Title').fill('A shorter title');
 
-  // Right-click a selection.
+  // Meanwhile it changes in another app: nothing is replaced until the person has seen it.
+  await changeBookmark(url, { description: 'Changed in Bookmarks' });
+  await edit.getByRole('button', { name: 'Save changes' }).click();
+  await expect(edit.getByRole('alert')).toContainText('changed somewhere else', SLOW);
+  await expect(edit.getByLabel('Description')).toHaveValue('Changed in Bookmarks');
+  await expect(edit.getByLabel('Title')).toHaveValue('A shorter title');
+  await edit.getByRole('button', { name: 'Save changes' }).click();
+  await expect(popup.getByRole('heading', { name: 'Changes saved' })).toBeFocused(SLOW);
+  const mine = async () => (await bookmarks()).filter((bookmark) => bookmark.url === url);
+  expect(await mine()).toEqual([
+    expect.objectContaining({
+      title: 'A shorter title',
+      description: 'Changed in Bookmarks',
+      tags: ['later', 'reading'],
+    }),
+  ]);
+
+  // Right-click a selection: it joins the bookmark's note.
   const selection = await choose(context, page, {
     menuItemId: 'solid-save-selection',
     selectionText: 'Slow is smooth.',
   });
+  await expect(selection.getByRole('heading', { name: 'Edit bookmark' })).toBeVisible(SLOW);
   await expect(selection.getByLabel('Note')).toHaveValue('“Slow is smooth.”');
-  await selection.getByRole('button', { name: 'Save another copy' }).click();
-  await expect(selection.getByRole('heading', { name: 'Saved to your bookmarks' })).toBeVisible(
-    SLOW,
-  );
-  expect(
-    (await bookmarks()).filter((bookmark) => bookmark.url === url).map(({ notes }) => notes),
-  ).toContain('“Slow is smooth.”');
+  await selection.getByRole('button', { name: 'Save changes' }).click();
+  await expect(selection.getByRole('heading', { name: 'Changes saved' })).toBeVisible(SLOW);
+  const [before, ...copies] = await mine();
+  expect(copies).toEqual([]);
+  expect(before.notes).toBe('“Slow is smooth.”');
 
-  // Take it back straight away.
+  // Remove it, and bring back the same bookmark.
+  await selection.getByRole('button', { name: 'Back to the form' }).click();
+  await selection.getByRole('button', { name: 'Remove bookmark' }).click(SLOW);
+  await expect(selection.getByRole('heading', { name: 'Bookmark removed' })).toBeFocused(SLOW);
+  expect(await mine()).toEqual([]);
   await selection.getByRole('button', { name: 'Undo' }).click();
-  await expect(selection.getByRole('heading', { name: 'Removed from your pod' })).toBeFocused(SLOW);
-  expect((await bookmarks()).filter((bookmark) => bookmark.url === url)).toHaveLength(1);
+  await expect(selection.getByRole('heading', { name: 'Bookmark is back' })).toBeFocused(SLOW);
+  expect(await mine()).toEqual([before]);
 
   // Right-click a link: its address is saved without visiting it.
   const link = await choose(context, page, {
     menuItemId: 'solid-save-link',
     linkUrl: `https://news.example/next-${id}`,
   });
+  // A tag used before is one press away, and typing narrows them down.
+  await link.getByLabel('Tags', { exact: true }).fill('new, rea');
+  await link.getByRole('button', { name: 'reading' }).click(SLOW);
+  await expect(link.getByLabel('Tags', { exact: true })).toHaveValue('new, reading, ');
   await link.getByRole('button', { name: 'Save bookmark' }).click();
   await expect(link.getByRole('heading', { name: 'Saved to your bookmarks' })).toBeVisible(SLOW);
   expect(await bookmarks()).toContainEqual(
-    expect.objectContaining({ url: `https://news.example/next-${id}`, title: 'news.example' }),
+    expect.objectContaining({
+      url: `https://news.example/next-${id}`,
+      title: 'news.example',
+      tags: ['new', 'reading'],
+    }),
   );
+  // Taken back straight away.
+  await link.getByRole('button', { name: 'Undo' }).click();
+  await expect(link.getByRole('heading', { name: 'Removed from your pod' })).toBeFocused(SLOW);
   await Promise.all([
     link.waitForEvent('close'),
     link
@@ -246,6 +301,11 @@ test('offer the recipe first, show its text as text, and save what the Recipes a
 
   const again = await choose(context, page, 'shortcut');
   await expect(again.getByText(/^You already saved this/)).toBeVisible(SLOW);
+  await expect(again.getByRole('link', { name: 'Open recipe' })).toHaveAttribute(
+    'href',
+    `https://solid-suite.vercel.app/recipes?recipe=${encodeRef(mine[0].url)}`,
+  );
+  await expect(again.getByRole('button', { name: 'Save another copy' })).toBeVisible();
 });
 
 test('save an event to the calendar the Calendar app shows, making the first one', async ({
@@ -272,9 +332,9 @@ test('save an event to the calendar the Calendar app shows, making the first one
   await expect(form.getByText('this makes one called “My calendar”')).toBeVisible();
   await form.getByRole('button', { name: 'Save event' }).click();
   await expect(panel.getByRole('heading', { name: 'Saved to your calendar' })).toBeVisible(SLOW);
-  await expect(panel.getByRole('link', { name: 'Open calendar' })).toHaveAttribute(
+  await expect(panel.getByRole('link', { name: 'Open event' })).toHaveAttribute(
     'href',
-    'https://solid-suite.vercel.app/calendar/day?d=2027-03-04',
+    /^https:\/\/solid-suite\.vercel\.app\/calendar\/day\?d=2027-03-04&event=[\w-]+$/,
   );
 
   // Discovery as the Calendar app does it, then the event with the app's own reader.

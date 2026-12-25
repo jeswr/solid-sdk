@@ -32,9 +32,10 @@ The extension stores the following locally in your browser:
   cached response is served, and reads are checked with the pod for updates.
 - **Saving pages.** The extension keeps your save settings. Until the browser closes, it also keeps
   the last few pages you opened the save form for from the right-click menu or keyboard
-  shortcut, what it needs to undo recent saves, and the addresses of pages already in your
-  pod so it can tell you when a page is saved. Signing out of or removing an account clears
-  that account's undo details and saved addresses.
+  shortcut, what it needs to undo recent saves and removals (for a removed bookmark, its
+  text), and the addresses and tags of pages already in your pod so it can tell you when a
+  page is saved and suggest your tags. Signing out of or removing an account clears that
+  account's undo details, saved addresses and tags.
 - **Form-fill choices.** If you choose **Remember for this site** when filling a form, the
   extension records the site, the account, the kinds of detail you allowed (contact details
   and/or address), and when you chose them. This is kept separately from site access and
@@ -84,7 +85,7 @@ just as if you had typed them. The extension never submits the form and does not
 values. Forms are never filled without your request, and password, payment and
 one-time-code fields are never filled.
 
-**Open my pod**, and **Open bookmarks**, **Open recipes** or **Open calendar** after a save, go to the Solid suite at
+**Open my pod**, and **Open bookmarks**, **Open recipe** or **Open event** in the save form, go to the Solid suite at
 solid-suite.vercel.app, a separate website. Nothing is sent to it unless you follow one, and it can
 use your account only if you approve it like any other site.
 

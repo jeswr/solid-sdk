@@ -30,7 +30,7 @@ Save
 - Save a recipe with its ingredients and steps, or an event to your calendar, when the page
   describes one.
 - Save a link without opening it, or keep the words you selected as a note.
-- See when a page is already saved, and undo a save straight away.
+- See when a page is already saved, change or remove its bookmark there and then, and undo straight away.
 
 Choose what sites can use
 - Apps made for Solid can ask to use your pod. You see who is asking, for what and until when,

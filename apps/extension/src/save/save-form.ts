@@ -15,31 +15,40 @@ import {
   type SaveCheckResponse,
   type SaveCommitResponse,
   type SaveDraftResponse,
+  type SaveEditResponse,
   type SaveItem,
   type SaveKind,
   type SaveRequest,
   type SaveUndoResponse,
   UNCONFIRMED,
 } from '../shared/save';
+import { BookmarkEdit } from './bookmark-edit';
+import { mountTagSuggestions, type TagSuggestions } from './tag-suggestions';
 
-const KIND: Record<SaveKind, { button: string; choice: string; saved: string; open: string }> = {
+const KIND: Record<
+  SaveKind,
+  { button: string; choice: string; heading: string; saved: string; open: string }
+> = {
   bookmark: {
     button: 'Save bookmark',
     choice: 'Bookmark',
+    heading: 'Save this page',
     saved: 'Saved to your bookmarks',
     open: 'Open bookmarks',
   },
   recipe: {
     button: 'Save recipe',
     choice: 'Recipe',
+    heading: 'Save this recipe',
     saved: 'Saved to your recipes',
-    open: 'Open recipes',
+    open: 'Open recipe',
   },
   event: {
     button: 'Save event',
     choice: 'Event',
+    heading: 'Save this event',
     saved: 'Saved to your calendar',
-    open: 'Open calendar',
+    open: 'Open event',
   },
 };
 const CHECK_DELAY_MS = 300;
@@ -73,7 +82,7 @@ export function sendSave<T extends { error?: string }>(message: SaveRequest): Pr
       resolve(
         chrome.runtime.lastError || !reply
           ? // A save may have been stored before the extension stopped answering.
-            ((message.type === 'SOLID_SAVE_COMMIT'
+            ((['SOLID_SAVE_COMMIT', 'SOLID_SAVE_UPDATE', 'SOLID_SAVE_REMOVE'].includes(message.type)
               ? { error: UNCONFIRMED, unconfirmed: true }
               : { error: 'The extension didn’t answer. Try again.' }) as unknown as T)
           : reply,
@@ -144,6 +153,11 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
     let calendarsAsked = 0;
     /** Whether this page is already in the pod; undefined until a check has settled it. */
     let known: boolean | undefined;
+    let found: SaveCheckResponse['saved'];
+    let suggestions: TagSuggestions | undefined;
+    /** Offered in place once the account has signed out; stays until it is used. */
+    let signIn: HTMLElement | undefined;
+    let myTags: readonly string[] = [];
     let saving = false;
     const tags = (extra: readonly string[] = []) =>
       [...new Set([...extra, ...defaultTags.split(',').map((tag) => tag.trim())])]
@@ -171,6 +185,7 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
       },
     };
 
+    const bookmark = new BookmarkEdit(values.bookmark);
     const title = heading('');
     const accountName = (account: SaveAccount) => `${account.label} (${account.host})`;
     // One account of the person's own needs no choice; one a website added always does.
@@ -181,6 +196,57 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
     const error = h('p', { id: 'save-error', className: 'form-error', role: 'alert' });
     const submit = h('button', { type: 'submit', className: 'primary' });
     const actions = h('div', { className: 'save-actions' }, submit);
+    submit.addEventListener('click', () => {
+      if (submit.type === 'button') void commit();
+    });
+
+    /** The heading and buttons for a new save, an edit, or an item that is already there. */
+    function drawActions(): void {
+      const editing = kind === 'bookmark' && bookmark.saved !== undefined;
+      const opens = found !== undefined && kind !== 'bookmark';
+      title.textContent = editing ? 'Edit bookmark' : KIND[kind].heading;
+      submit.textContent = editing
+        ? 'Save changes'
+        : known
+          ? 'Save another copy'
+          : KIND[kind].button;
+      submit.className = opens ? 'secondary' : 'primary';
+      // Enter in a field never makes a second copy of something the person can open.
+      submit.type = opens ? 'button' : 'submit';
+      if (!found || (!editing && !opens)) {
+        setActions(submit);
+        return;
+      }
+      const open = openLink(kind, found.openUrl, opens ? 'primary' : 'secondary');
+      if (opens) {
+        setActions(open, submit);
+        return;
+      }
+      const removal = h('button', { type: 'button', className: 'secondary' }, 'Remove bookmark');
+      removal.addEventListener('click', () => void remove());
+      setActions(submit, open, removal);
+    }
+    function setActions(...buttons: HTMLElement[]): void {
+      const focused = doc.activeElement;
+      actions.replaceChildren(...(signIn ? [signIn] : []), ...buttons);
+      // Moving a button in the page drops its focus.
+      if (focused !== doc.activeElement && actions.contains(focused))
+        (focused as HTMLElement).focus();
+    }
+    const openLink = (of: SaveKind, href: string, className: string) =>
+      h('a', { className, href, target: '_blank', rel: 'noopener noreferrer' }, KIND[of].open);
+
+    /** Show what the bookmark's fields now hold, without moving anybody's focus. */
+    function showValues(): void {
+      for (const [name, value] of Object.entries(values.bookmark)) {
+        const control = form.querySelector<HTMLInputElement>(`#save-${name}`);
+        if (control && control.value !== value) control.value = value;
+      }
+      suggestions?.offer(myTags, true);
+      const { saved: stored } = bookmark;
+      const details = form.querySelector('details');
+      if (stored?.note && !draft.note && details) details.open = true;
+    }
 
     function field(
       name: string,
@@ -205,17 +271,18 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
         h('label', { for: id }, label),
         control,
         ...(hint ? [h('p', { id: `${id}-hint`, className: 'form-hint' }, hint)] : []),
+        ...(name === 'tags' ? [suggest(control as HTMLInputElement)] : []),
       );
+    }
+    function suggest(input: HTMLInputElement): HTMLElement {
+      suggestions = mountTagSuggestions(input);
+      suggestions.offer(myTags);
+      return suggestions.element;
     }
     const more = (label: string, ...children: Node[]) =>
       h('details', { className: 'save-more' }, h('summary', {}, label), ...children);
 
     function drawFields(): void {
-      title.textContent = {
-        bookmark: 'Save this page',
-        recipe: 'Save this recipe',
-        event: 'Save this event',
-      }[kind];
       error.textContent = '';
       if (kind === 'bookmark') {
         fields.replaceChildren(
@@ -394,8 +461,13 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
       clearTimeout(checkTimer);
       const id = ++checking;
       known = undefined;
+      found = undefined;
       notice.replaceChildren();
-      submit.textContent = KIND[kind].button;
+      if (bookmark.saved) {
+        bookmark.leave();
+        if (kind === 'bookmark') showValues();
+      }
+      drawActions();
       if (profileId) checkTimer = setTimeout(() => void check(id), delay);
     }
     /**
@@ -416,29 +488,233 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
         });
         if (id !== checking || view !== generation || !form.isConnected) return undefined;
       } while (reply.more && ++asked < MAX_CHECKS);
+      myTags = reply.tags ?? [];
+      suggestions?.offer(myTags);
       if (reply.error) {
         notice.replaceChildren(h('p', {}, reply.error));
         return undefined;
       }
       known = reply.saved ? true : reply.checked ? false : undefined;
-      if (!reply.saved) return known;
-      const when = reply.saved.savedAt ? new Date(reply.saved.savedAt) : undefined;
+      found = reply.saved;
+      const stored = checked === 'bookmark' ? found?.bookmark : undefined;
+      const typed = stored !== undefined && !bookmark.saved && bookmark.typed.length > 0;
+      if (stored) {
+        bookmark.fill(stored);
+        showValues();
+      }
+      if (!saving) drawActions();
+      if (!found) return known;
+      const when = found.savedAt ? new Date(found.savedAt) : undefined;
+      const text =
+        when && !Number.isNaN(+when)
+          ? `You already saved this on ${when.toLocaleDateString(undefined, { dateStyle: 'long' })}. `
+          : 'You already saved this. ';
       notice.replaceChildren(
         h(
           'p',
           {},
-          when && !Number.isNaN(+when)
-            ? `You already saved this on ${when.toLocaleDateString(undefined, { dateStyle: 'long' })}. `
-            : 'You already saved this. ',
-          h(
-            'a',
-            { href: reply.saved.openUrl, target: '_blank', rel: 'noopener noreferrer' },
-            KIND[checked].open,
-          ),
+          text,
+          // With no item to edit or open here, this is the way to it.
+          ...(checked === 'bookmark' && !stored
+            ? [
+                h(
+                  'a',
+                  { href: found.openUrl, target: '_blank', rel: 'noopener noreferrer' },
+                  KIND[checked].open,
+                ),
+              ]
+            : []),
         ),
+        ...(typed && bookmark.typed.length ? [loadSaved('What you typed is kept.')] : []),
       );
-      if (!saving) submit.textContent = 'Save another copy';
       return true;
+    }
+
+    function loadSaved(text: string): HTMLElement {
+      const button = h('button', { type: 'button', className: 'secondary' }, 'Load the saved one');
+      button.addEventListener('click', () => {
+        if (!bookmark.saved) return;
+        bookmark.fill(bookmark.saved, true);
+        showValues();
+        error.textContent = '';
+        button.closest('.save-offer')?.remove();
+        title.focus();
+      });
+      return h('div', { className: 'save-offer' }, h('p', {}, text), button);
+    }
+
+    /** Asks again after a change that didn't go as planned. False when nothing is there now. */
+    async function reread(): Promise<boolean | undefined> {
+      clearTimeout(checkTimer);
+      const there = await check(++checking);
+      if (there === false) {
+        bookmark.leave();
+        showValues();
+      }
+      // Without its newest version there is nothing to go on from.
+      return there && !found?.bookmark ? undefined : there;
+    }
+
+    async function change(): Promise<void> {
+      const { saved: stored } = bookmark;
+      if (!stored) return;
+      const changes = bookmark.changes();
+      if (Object.keys(changes).length === 0) {
+        finished('No changes to save', []);
+        return;
+      }
+      const reply = await send(submit, 'Saving…', {
+        type: 'SOLID_SAVE_UPDATE',
+        profileId,
+        bookmark: { url: stored.url, etag: stored.etag },
+        changes,
+      });
+      if (!reply) return;
+      if (reply.ok) {
+        finished('Changes saved', []);
+        return;
+      }
+      let message = reply.error ?? 'We couldn’t save this. Try again.';
+      let kept = false;
+      if (reply.changed || reply.unconfirmed) {
+        const there = await reread();
+        if (view !== generation) return;
+        if (there === false)
+          message = 'This bookmark is no longer in your pod. You can save it again.';
+        else if (there && bookmark.saved) {
+          kept = bookmark.typed.length > 0;
+          if (reply.unconfirmed && !kept) {
+            finished('Changes saved', []);
+            return;
+          }
+          message = reply.changed
+            ? bookmark.changedElsewhere()
+            : 'We couldn’t confirm that your changes were saved. Check them, then save again.';
+        }
+      }
+      stopped(message, reply);
+      if (kept) notice.append(loadSaved('Your changes are still in the form.'));
+    }
+
+    async function remove(): Promise<void> {
+      const { saved: stored } = bookmark;
+      if (!stored || saving) return;
+      const reply = await send(submit, 'Removing…', {
+        type: 'SOLID_SAVE_REMOVE',
+        profileId,
+        bookmark: { url: stored.url, etag: stored.etag },
+      });
+      if (!reply) return;
+      const removed = () =>
+        finished('Bookmark removed', reply.undoId ? [putBack(reply.undoId)] : [], false);
+      if (reply.ok) {
+        removed();
+        return;
+      }
+      let message = reply.error ?? 'We couldn’t remove this. Try again.';
+      if (reply.changed || reply.unconfirmed) {
+        const there = await reread();
+        if (view !== generation) return;
+        if (there === false) {
+          removed();
+          return;
+        }
+        message = reply.changed
+          ? 'This bookmark changed somewhere else, so it wasn’t removed. The newest version is loaded.'
+          : there
+            ? 'This bookmark is still in your pod. Try removing it again.'
+            : 'We couldn’t confirm that the bookmark was removed. Check your pod.';
+      }
+      stopped(message, reply, false);
+    }
+
+    /** Sends a change with the form held still. Undefined once the form shows something else. */
+    async function send(
+      button: HTMLButtonElement,
+      label: string,
+      message: SaveRequest,
+    ): Promise<SaveEditResponse | undefined> {
+      error.textContent = '';
+      clearTimeout(checkTimer);
+      checking++;
+      setSaving(true);
+      button.textContent = label;
+      const reply = await sendSave<SaveEditResponse>(message);
+      return view === generation ? reply : undefined;
+    }
+
+    function stopped(message: string, reply: SaveEditResponse, retry = true): void {
+      setSaving(false);
+      signIn = undefined;
+      drawActions();
+      error.textContent = message;
+      const account = accounts.find(({ id }) => id === profileId);
+      let focus: HTMLElement = submit;
+      if (reply.signedOut && account && retry) {
+        focus = signIn = signInAgain(account);
+        drawActions();
+      }
+      focus.focus();
+    }
+
+    function finished(text: string, extra: Node[], open = true): void {
+      clearTimeout(checkTimer);
+      checking++;
+      const name = heading(text);
+      show(
+        h(
+          'div',
+          { className: 'save-done' },
+          name,
+          h('p', { className: 'form-hint' }, values.bookmark.title || draft.url),
+        ),
+        h(
+          'div',
+          { className: 'save-actions' },
+          ...(open && found ? [openLink('bookmark', found.openUrl, 'primary')] : []),
+          ...extra,
+          backToForm(),
+          ...finishButton(),
+        ),
+        h('p', { className: 'form-error', role: 'alert' }),
+      );
+      name.focus();
+    }
+
+    function putBack(undoId: string): HTMLElement {
+      const undo = h('button', { type: 'button', className: 'secondary' }, 'Undo');
+      undo.addEventListener('click', async () => {
+        if (undo.disabled) return;
+        undo.disabled = true;
+        const reply = await sendSave<SaveUndoResponse>({ type: 'SOLID_SAVE_UNDO', undoId });
+        if (view !== generation || !undo.isConnected) return;
+        if (reply.ok) {
+          finished('Bookmark is back', []);
+          return;
+        }
+        undo.disabled = false;
+        const status = root.querySelector('[role=alert]');
+        if (status) status.textContent = reply.error ?? 'We couldn’t undo this.';
+        undo.focus();
+      });
+      return undo;
+    }
+
+    /** The same form, with the account and everything the person had changed. */
+    function backToForm(): HTMLElement {
+      const again = h('button', { type: 'button', className: 'secondary' }, 'Back to the form');
+      again.addEventListener('click', () => {
+        show(form);
+        setSaving(false);
+        if (kind === 'event') {
+          calendars = undefined;
+          void loadCalendars();
+        }
+        refreshSubmit();
+        scheduleCheck(0);
+        title.focus();
+      });
+      return again;
     }
 
     function item(): SaveItem {
@@ -470,7 +746,7 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
         const reply = await sendSignIn(account.webId, true);
         if (view !== generation || !button.isConnected) return;
         if (reply.ok && profileId === account.id) {
-          button.remove();
+          signIn = undefined;
           await commit();
           return;
         }
@@ -494,9 +770,13 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
         form.querySelector<HTMLElement>(`#${missing[0]}`)?.focus();
         return;
       }
+      if (kind === 'bookmark' && bookmark.saved) {
+        await change();
+        return;
+      }
       const done = kind;
-      actions.replaceChildren(submit);
-      const label = submit.textContent;
+      signIn = undefined;
+      drawActions();
       const before = known;
       // An answer that arrives during the save couldn't tell this copy from an earlier one.
       clearTimeout(checkTimer);
@@ -528,21 +808,18 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
           message = '';
           focus = title;
           notice.replaceChildren(
-            h('p', {}, 'This save reached your pod. ', ...(notice.querySelectorAll('a') ?? [])),
+            h('p', {}, 'This save reached your pod. ', ...notice.querySelectorAll('a')),
           );
         } else if (there === false) message = 'This page isn’t in your pod. You can save it again.';
       }
       setSaving(false);
-      submit.textContent = known
-        ? 'Save another copy'
-        : reply.unconfirmed
-          ? KIND[done].button
-          : label;
+      signIn = undefined;
+      drawActions();
       error.textContent = message;
       const account = accounts.find(({ id }) => id === profileId);
       if (reply.signedOut && account) {
-        focus = signInAgain(account);
-        actions.prepend(focus);
+        focus = signIn = signInAgain(account);
+        drawActions();
       }
       focus.focus();
       if (known === undefined && !reply.unconfirmed) scheduleCheck(0);
@@ -551,7 +828,9 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
     }
     function setSaving(value: boolean): void {
       saving = value;
-      for (const control of form.querySelectorAll<HTMLInputElement>('input, textarea, select'))
+      for (const control of form.querySelectorAll<HTMLInputElement>(
+        'input, textarea, select, button',
+      ))
         control.disabled = value;
       refreshSubmit();
     }
@@ -591,21 +870,8 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
           status.textContent = reply.error ?? 'We couldn’t undo this save.';
           return;
         }
-        const again = h('button', { type: 'button', className: 'secondary' }, 'Back to the form');
-        // The same form, with the account and everything the person had changed.
-        again.addEventListener('click', () => {
-          show(form);
-          setSaving(false);
-          if (kind === 'event') {
-            calendars = undefined;
-            void loadCalendars();
-          }
-          refreshSubmit();
-          scheduleCheck(0);
-          title.focus();
-        });
         const removed = heading('Removed from your pod');
-        show(removed, h('div', { className: 'save-actions' }, again, ...finishButton()));
+        show(removed, h('div', { className: 'save-actions' }, backToForm(), ...finishButton()));
         removed.focus();
       });
       const text = heading(KIND[done].saved);
@@ -625,11 +891,7 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
         h(
           'div',
           { className: 'save-actions' },
-          h(
-            'a',
-            { className: 'primary', href: openUrl, target: '_blank', rel: 'noopener noreferrer' },
-            KIND[done].open,
-          ),
+          openLink(done, openUrl, 'primary'),
           ...(undoId ? [undo] : []),
           ...finishButton(),
         ),
@@ -663,7 +925,7 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
       select.addEventListener('change', () => {
         profileId = select.value;
         error.textContent = '';
-        actions.replaceChildren(submit);
+        signIn = undefined;
         calendars = undefined;
         values.event.calendar = '';
         drawAccount();

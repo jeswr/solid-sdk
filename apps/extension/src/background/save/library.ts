@@ -12,6 +12,7 @@ import { createBookmarkRepository } from '@jeswr/solid-bookmark/pod';
 import { openRecipeStore, parseRecipe, type RecipeData } from '@jeswr/solid-recipe';
 import type { CalendarEvent } from '@jeswr/solid-scheduling/events';
 import { createPodClient, type StorageClient, StorageError } from '@jeswr/storage-client';
+import { encodeRef } from '@jeswr/suite-sdk/refs';
 import { calendarIO } from '../../../../suite/src/apps/calendar/lib/model/io';
 import {
   type CalendarAccount,
@@ -33,7 +34,7 @@ import type { SavePod } from './pod';
 
 export const FIRST_CALENDAR = 'My calendar';
 const MAX_ENTRIES = 2_000;
-const MAX_ENTRY_BYTES = 1_048_576;
+export const MAX_ENTRY_BYTES = 1_048_576;
 const PARALLEL_READS = 6;
 const AUDIENCE_TIMEOUT_MS = 8_000;
 const MAX_FOLDERS = 10;
@@ -46,6 +47,7 @@ export interface SavedResource {
   readonly openUrl: string;
 }
 export interface ExistingSave {
+  readonly url: string;
   readonly openUrl: string;
   readonly savedAt?: string;
 }
@@ -55,8 +57,13 @@ export interface SeenStore {
   get(folder: string): Promise<Record<string, Seen>>;
   set(folder: string, seen: Record<string, Seen>): Promise<void>;
 }
-/** The listing's version of a resource, then the page it was saved from and when. */
-export type Seen = readonly [version: string, page: string | null, savedAt: string | null];
+/** The listing's version of a resource, the page it was saved from and when, and its tags. */
+export type Seen = readonly [
+  version: string,
+  page: string | null,
+  savedAt: string | null,
+  tags?: readonly string[],
+];
 
 /** Durable settings for LWS pods, whose server chooses the bookmark folder's address. */
 export interface CollectionSettings {
@@ -84,7 +91,7 @@ function address(value: unknown): string {
   return url;
 }
 
-async function client(pod: SavePod): Promise<StorageClient> {
+export async function client(pod: SavePod): Promise<StorageClient> {
   return (await createPodClient({ fetch: pod.fetch, storage: pod.storageUrl, signal: pod.signal }))
     .storage;
 }
@@ -181,7 +188,7 @@ async function describe(
   url: string,
   events: ReturnType<typeof calendarIO>,
   signal: AbortSignal,
-): Promise<readonly [string | null, string | null]> {
+): Promise<readonly [string | null, string | null, (readonly string[])?]> {
   if (kind === 'event') {
     const item = await events.loadEvent(url);
     return [item?.data.uid ? pageKey(item.data.uid, eventStart(item.data.start)) : null, null];
@@ -197,7 +204,12 @@ async function describe(
   }
   const { dataset } = await storage.readRdf(url, { maxBytes: MAX_ENTRY_BYTES, signal });
   const bookmark = parseBookmark(url, dataset);
-  return [savableAddress(bookmark?.url), bookmark?.created?.toISOString() ?? null];
+  // Bounded like the tags of a new save, because these are remembered.
+  const tags = (bookmark?.tags ?? [])
+    .slice(0, 30)
+    .map((tag) => line(tag, 60))
+    .filter((tag) => tag && !tag.includes(','));
+  return [savableAddress(bookmark?.url), bookmark?.created?.toISOString() ?? null, tags];
 }
 
 /**
@@ -225,13 +237,10 @@ export async function findSaved(
       : [new URL(kind === 'recipe' ? 'recipes/' : 'bookmarks/', storage.root).href];
   const events = calendarIO(pod.fetch, pod.storageUrl);
   const found = (seen: Record<string, Seen>): ExistingSave | undefined => {
-    const match = Object.values(seen).find(([, page]) => page === wanted);
-    return (
-      match && {
-        openUrl: openUrl(kind, request.start),
-        ...(match[2] ? { savedAt: match[2] } : {}),
-      }
-    );
+    const match = Object.entries(seen).find(([, [, page]]) => page === wanted);
+    if (!match) return undefined;
+    const [url, [, , savedAt]] = match;
+    return { url, openUrl: openUrl(kind, url, request.start), ...(savedAt ? { savedAt } : {}) };
   };
   let complete = true;
   for (const folder of folders) {
@@ -267,8 +276,7 @@ export async function findSaved(
         for (const { url, version } of queue) {
           pod.signal.throwIfAborted();
           try {
-            const [page, savedAt] = await describe(storage, kind, url, events, pod.signal);
-            now[url] = [version, page, savedAt];
+            now[url] = [version, ...(await describe(storage, kind, url, events, pod.signal))];
           } catch (error) {
             if (error instanceof StorageError && error.code === 'rate-limited') throw error;
             // Often a file that isn't a bookmark, recipe or event, but it might be this page.
@@ -289,10 +297,12 @@ export async function findSaved(
   return complete ? null : undefined;
 }
 
-function openUrl(kind: SaveKind, start?: string): string {
-  if (kind === 'recipe') return `${SUITE_URL}/recipes`;
+/** Where the Suite shows one saved item. Bookmarks has a page for the whole list only. */
+function openUrl(kind: SaveKind, url: string, start?: string): string {
+  // The same addresses as the Suite's `appItemPage` and the Calendar's `selectionHref`.
+  if (kind === 'recipe') return `${SUITE_URL}/recipes?recipe=${encodeRef(url)}`;
   if (kind === 'event')
-    return `${SUITE_URL}${start ? calendarHref('day', start.slice(0, 10)) : '/calendar'}`;
+    return `${SUITE_URL}${start ? `${calendarHref('day', start.slice(0, 10))}&event=${encodeRef(url)}` : '/calendar'}`;
   return `${SUITE_URL}/bookmarks`;
 }
 
@@ -378,7 +388,7 @@ async function saveBookmark(
       // Saved, but it cannot be taken back from here.
     }
   }
-  return { kind: 'bookmark', url: saved.url, etag, openUrl: openUrl('bookmark') };
+  return { kind: 'bookmark', url: saved.url, etag, openUrl: openUrl('bookmark', saved.url) };
 }
 
 function checkedRecipe(item: Extract<SaveItem, { kind: 'recipe' }>) {
@@ -426,7 +436,7 @@ async function saveRecipe(
     kind: 'recipe',
     url: saved.url,
     etag: strong(saved.etag),
-    openUrl: openUrl('recipe'),
+    openUrl: openUrl('recipe', saved.url),
   };
 }
 
@@ -499,7 +509,7 @@ async function saveEvent(
     const read = await io.loadEvent(url).catch(() => undefined);
     if (read?.data.uid === data.uid && read?.data.name === data.name) etag = strong(read?.etag);
   }
-  return { kind: 'event', url, etag, openUrl: openUrl('event', item.start) };
+  return { kind: 'event', url, etag, openUrl: openUrl('event', url, item.start) };
 }
 
 export function saveItem(

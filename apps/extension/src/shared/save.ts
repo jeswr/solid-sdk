@@ -109,6 +109,22 @@ export type SaveItem =
       readonly audience?: CalendarAudience;
     };
 
+/** A stored bookmark's file and the version of it that the form showed. */
+export interface BookmarkVersion {
+  readonly url: string;
+  readonly etag: string;
+}
+export interface SavedBookmark extends BookmarkVersion {
+  readonly title: string;
+  readonly description: string;
+  readonly note: string;
+  readonly tags: readonly string[];
+}
+/** Only the fields the person changed, as typed; the rest of the document is left alone. */
+export type BookmarkChanges = Partial<
+  Readonly<Record<'title' | 'description' | 'note' | 'tags', string>>
+>;
+
 /** Accepted only from this extension's own popup, side panel and save window. */
 export type SaveRequest =
   | { readonly type: 'SOLID_SAVE_DRAFT'; readonly tabId: number }
@@ -122,6 +138,7 @@ export type SaveRequest =
     }
   | { readonly type: 'SOLID_SAVE_CALENDARS'; readonly profileId: string }
   | { readonly type: 'SOLID_SAVE_COMMIT'; readonly profileId: string; readonly item: SaveItem }
+<<<<<<< HEAD
   | { readonly type: 'SOLID_SAVE_UNDO'; readonly undoId: string }
   /** `open` also sends what can be sent; `send` and `remove` name one item. */
   | {
@@ -129,6 +146,20 @@ export type SaveRequest =
       readonly action: 'list' | 'open' | 'send' | 'remove';
       readonly id?: string;
     };
+=======
+  | {
+      readonly type: 'SOLID_SAVE_UPDATE';
+      readonly profileId: string;
+      readonly bookmark: BookmarkVersion;
+      readonly changes: BookmarkChanges;
+    }
+  | {
+      readonly type: 'SOLID_SAVE_REMOVE';
+      readonly profileId: string;
+      readonly bookmark: BookmarkVersion;
+    }
+  | { readonly type: 'SOLID_SAVE_UNDO'; readonly undoId: string };
+>>>>>>> ext/edit
 
 export interface SaveDraftResponse {
   readonly ok?: boolean;
@@ -143,7 +174,14 @@ export interface SaveCheckResponse {
   readonly ok?: boolean;
   readonly error?: string;
   /** Present when this page is already in the pod. */
-  readonly saved?: { readonly openUrl: string; readonly savedAt?: string };
+  readonly saved?: {
+    readonly openUrl: string;
+    readonly savedAt?: string;
+    /** The stored bookmark, when it can be changed from the form. */
+    readonly bookmark?: SavedBookmark;
+  };
+  /** Tags on the bookmarks read so far, most used first. */
+  readonly tags?: readonly string[];
   /** Every saved item was looked at, so no `saved` means this page is not there. */
   readonly checked?: boolean;
   /** The library is large and only part of it was read. Asking again goes on from there. */
@@ -176,6 +214,7 @@ export interface SaveCommitResponse {
   /** Present while the save can still be taken back. */
   readonly undoId?: string;
 }
+<<<<<<< HEAD
 /** A save kept on this computer until it can be sent. */
 export interface SaveWaiting {
   readonly id: string;
@@ -192,6 +231,17 @@ export interface SaveWaitingResponse {
   readonly ok?: boolean;
   readonly error?: string;
   readonly waiting?: readonly SaveWaiting[];
+=======
+export interface SaveEditResponse {
+  readonly ok?: boolean;
+  readonly error?: string;
+  readonly unconfirmed?: boolean;
+  readonly signedOut?: boolean;
+  /** The pod holds another version than the form showed, or none, so nothing was changed. */
+  readonly changed?: boolean;
+  /** Present when a removed bookmark can be put back. */
+  readonly undoId?: string;
+>>>>>>> ext/edit
 }
 export interface SaveUndoResponse {
   readonly ok?: boolean;
