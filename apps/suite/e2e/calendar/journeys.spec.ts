@@ -195,7 +195,8 @@ test("settings and hidden calendars are there on another device, and unrelated o
   await section.getByLabel("Second time zone", { exact: true }).selectOption("Asia/Tokyo");
   await expect.poll(() => stored(page, SETTINGS)).toContain("Asia/Tokyo");
   expect(await stored(page, SETTINGS)).toContain("work.ttl");
-  await page.goto("/calendar/agenda?d=2026-11-01");
+  // Outside Calendar, which would note what it last saw in the pod after these had gone.
+  await page.goto("/home");
   await page.evaluate(() => {
     for (const key of Object.keys(localStorage))
       if (key.startsWith("suite:calendar:")) localStorage.removeItem(key);
