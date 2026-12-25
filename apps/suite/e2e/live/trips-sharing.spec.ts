@@ -40,7 +40,8 @@ async function addFlight(page: Page, number: string, to: string, reference: stri
 async function openAgain(page: Page) {
   await page.reload();
   await expect(page.getByRole("heading", { level: 1, name: "Island walk" })).toBeVisible();
-  await expect(page.getByText("This trip is private")).toHaveCount(0);
+  // Exactly: "1 booking on this trip is private." can rightly be there.
+  await expect(page.getByText("This trip is private", { exact: true })).toHaveCount(0);
 }
 
 test("a trip shared to view opens with its bookings for that person until access is removed", async () => {
@@ -77,7 +78,7 @@ test("a trip shared to view opens with its bookings for that person until access
   // Bob is asked once, for the trip and what is on it.
   const theirs = await bob.context.newPage();
   await theirs.goto(link);
-  await expect(theirs.getByText("This trip is private")).toBeVisible();
+  await expect(theirs.getByText("This trip is private", { exact: true })).toBeVisible();
   await press(theirs, "Open with your account");
   await expect(theirs.getByRole("heading", { level: 1, name: "Island walk" })).toBeVisible();
   await expect(
@@ -119,7 +120,7 @@ test("a trip shared to view opens with its bookings for that person until access
   await expect(settings.getByRole("button", { name: /Island walk/ })).toHaveCount(0);
   await settings.close();
   await theirs.reload();
-  await expect(theirs.getByText("This trip is private")).toBeVisible();
+  await expect(theirs.getByText("This trip is private", { exact: true })).toBeVisible();
   await press(theirs, "Open with your account");
   await expect(booking(theirs, "Flight to Funchal")).toBeVisible();
 
