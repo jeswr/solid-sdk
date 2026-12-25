@@ -75,7 +75,7 @@ describe("a booking added to a shared trip", () => {
     expect(titles(kit.sharing().missing)).toEqual(["Marisol"]);
     kit.wire.refuse = undefined;
     vi.spyOn(kit.store, "readers").mockImplementation((id) =>
-      id === kit.id ? { people: [ANNA], link: false } : undefined,
+      id === kit.id ? { people: [ANNA], editors: [], link: false } : undefined,
     );
     kit.state.shareBookings(kit.id, [kit.at("Marisol").id]);
     await kit.settle();

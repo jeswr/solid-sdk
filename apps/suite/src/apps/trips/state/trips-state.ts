@@ -5,6 +5,7 @@ import {
   BookingChangedError,
   both,
   includes,
+  isInline,
   isTrusted,
   NOBODY,
   type Readers,
@@ -17,6 +18,7 @@ import {
   TripsPrivacyError,
   type TripsStore,
   UnconfirmedWriteError,
+  viewing,
   without,
 } from "@jeswr/solid-trips";
 import { StorageError } from "@jeswr/storage-client";
@@ -132,7 +134,7 @@ const written = {
   checklist: true,
   cover: true,
 } satisfies Record<
-  keyof Omit<Trip, "id" | "reservations" | "created" | "modified" | "archived" | "etag">,
+  keyof Omit<Trip, "id" | "reservations" | "inline" | "created" | "modified" | "archived" | "etag">,
   true
 >;
 const sameTrip = (a: Trip, b: Trip) =>
@@ -414,8 +416,14 @@ export function createTripsState(
     ...all,
     ...more.filter((item) => !all.some(({ id }) => id === item.id)),
   ];
-  const onto = (trip: Trip, items: readonly Reservation[]) => ({
+  /** One that is kept inside the trip's own document goes back there with its details. */
+  const inside = (trip: Trip, items: readonly Reservation[]) => {
+    const kept = items.filter((item) => isInline(trip.id, item.id));
+    return kept.length ? { inline: merged(trip.inline ?? [], kept) } : {};
+  };
+  const onto = (trip: Trip, items: readonly Reservation[]): Trip => ({
     ...trip,
+    ...inside(trip, items),
     reservations: [...new Set([...trip.reservations, ...items.map(({ id }) => id)])],
   });
   const showOn = (
@@ -429,6 +437,8 @@ export function createTripsState(
       trip.id === actual(tripId) || trip.id === tripId ? onto(trip, items) : trip,
     ),
   });
+  /** The bookings that the person put on a trip on this page, which nobody else can have named. */
+  const addedHere = new Set<string>();
   /** Save bookings on a trip. `create` get a new document each; `link` have one already. */
   async function saveOn(
     snapshot: TripSnapshot,
@@ -447,6 +457,7 @@ export function createTripsState(
         );
       const saved = await store.saveTrip(onto(trip, [...link, ...added]));
       for (const [at, item] of create.entries()) moved(item.id, added[at]?.id as string);
+      for (const { id } of added) addedHere.add(id);
       return {
         ...snapshot,
         trips: snapshot.trips.map((entry) => (entry.id === saved.id ? saved : entry)),
@@ -577,6 +588,9 @@ export function createTripsState(
           .filter((id) => !id.startsWith("pending:") && !missing.some((item) => item.id === id)),
       });
       moved(trip.id, saved.id);
+      // What is inside the document went with it.
+      for (const { id } of trip.inline ?? [])
+        moved(id, `${documentOf(saved.id)}#${id.split("#")[1]}`);
       // Back already, whatever becomes of its bookings.
       confirmed = { ...confirmed, trips: [...confirmed.trips, saved] };
     }
@@ -614,10 +628,11 @@ export function createTripsState(
       await bringTripBack(create);
       const trip = confirmed.trips.find((entry) => entry.id === actual(tripId));
       if (!trip) throw new NoTripError(link.some((item) => store.owns(item)));
-      return !create.length && link.every(({ id }) => trip.reservations.includes(id))
+      const linked = link.map((item) => ({ ...item, id: actual(item.id) }));
+      return !create.length && linked.every(({ id }) => trip.reservations.includes(id))
         ? // A read since the deletion leaves out those from mail while no trip has them.
-          { ...confirmed, reservations: merged(confirmed.reservations, there ? [] : link) }
-        : saveOn(confirmed, trip, create, link);
+          { ...confirmed, reservations: merged(confirmed.reservations, there ? [] : linked) }
+        : saveOn(confirmed, trip, create, linked);
     }
     return async () => {
       let back: TripSnapshot;
@@ -691,7 +706,11 @@ export function createTripsState(
   const unlisted = (readers: Readers, item: Reservation, trips: readonly Trip[]) =>
     trips
       .filter((trip) => trip.reservations.includes(item.id))
-      .reduce((rest, trip) => without(rest, store.readers(trip.id) ?? NOBODY), readers);
+      .reduce(
+        (rest, trip) => without(rest, viewing(store.readers(trip.id) ?? NOBODY)),
+        // Nobody edits a booking, so an editor of a trip is one more who can view it.
+        viewing(readers),
+      );
   /**
    * Bookings that have left a trip are closed to the people who could open them there, except
    * those who can open another trip that has them.
@@ -1054,7 +1073,8 @@ export function createTripsState(
       return shown ? undoFor(id, bookings, true, deletion) : () => {};
     },
     move(reservationId: string, fromId: string, toId: string) {
-      if (fromId === toId) return;
+      // One inside the trip's own document is copied into Trips first.
+      if (fromId === toId || isInline(actual(fromId), actual(reservationId))) return;
       const selected = view.reservations.find((item) => item.id === reservationId);
       const equivalents = new Set([
         reservationId,
@@ -1127,6 +1147,8 @@ export function createTripsState(
       };
       enqueue(operation);
     },
+    /** Whether the person put this booking on a trip on this page. */
+    added: (id: string) => addedHere.has(actual(id)),
     /** Look again at who can open a trip and what is on it, after the Share dialog. */
     async lookAgain(tripId: string) {
       const trip = view.trips.find((entry) => is(entry, tripId));
@@ -1149,9 +1171,11 @@ export function createTripsState(
         "Couldn't share every booking. Check your connection, then try again, or choose Share to look at who has access.";
       changeAccess(tripId, bookingIds, failure, async (trip, items, access) => {
         await store.look([trip.id, ...items.map(({ id }) => id)]);
-        const now = store.readers(trip.id);
-        if (!shown || !now) throw new Error("Not known who can open the trip");
-        if (!includes(shown, now))
+        const latest = store.readers(trip.id);
+        if (!shown || !latest) throw new Error("Not known who can open the trip");
+        // An editor of the trip only ever views its bookings.
+        const now = viewing(latest);
+        if (!includes(shown, latest))
           throw new SharingError(
             "Nothing was shared, because someone can open this trip who couldn't before. Check who it's shared with, then try again.",
           );

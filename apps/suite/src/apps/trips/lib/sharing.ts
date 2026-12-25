@@ -1,17 +1,27 @@
 // AUTHORED-BY Claude Opus 5.6
 /**
  * Sharing a trip with the people travelling. A trip and each of its bookings are documents of
- * their own, so each has access rules of its own. Other people can only ever view them: Trips
- * trusts what is in them because nobody but their owner can write there.
+ * their own, so each has access rules of its own. Named people may be let to edit the trip's own
+ * document. Everyone else can only ever view it, and nobody but the owner can write to a booking's
+ * document: Trips trusts what is in them for that reason.
+ *
+ * Someone who may edit a trip can change which bookings it names. So once a trip has editors, or
+ * when it gets its first, a booking being named by it is no reason to share that booking. Changing
+ * who can open the trip then reaches only the bookings that someone who can open the trip can open
+ * already, and those that the owner added on this page. Each of the others is named to the owner,
+ * who presses to share it.
  */
 import {
+  both,
   includes,
+  isInline,
   NOBODY,
   type Readers,
   type Reservation,
   type Trip,
   type TripsStore,
   tripBookings,
+  viewing,
   without,
 } from "@jeswr/solid-trips";
 import { DependentSharingAdapter } from "@/shell/share/dependent-adapter";
@@ -26,7 +36,7 @@ const signal = () => new AbortController().signal;
 
 /** What there is to say about who can open a trip and what is on it. */
 export interface TripSharing {
-  /** Who else can open the trip. Undefined when that isn't known, or when they may change it. */
+  /** Who else can open the trip. Undefined when that can't be told for certain. */
   readers: Readers | undefined;
   /** The bookings that are shared with the trip: those Trips keeps. */
   own: Reservation[];
@@ -46,6 +56,8 @@ export function sharingOf(
   store: Pick<TripsStore, "owns" | "readers">,
 ): TripSharing {
   const readers = store.readers(trip.id);
+  /** Everyone who can open the trip, for its bookings: an editor of it only views those. */
+  const viewers = viewing(readers ?? NOBODY);
   const own = reservations.filter(
     (item) => trip.reservations.includes(item.id) && store.owns(item),
   );
@@ -54,7 +66,7 @@ export function sharingOf(
   return {
     readers,
     own,
-    missing: known.filter((item) => !includes(readersOf(item.id), readers ?? NOBODY)),
+    missing: known.filter((item) => !includes(readersOf(item.id), viewers)),
     astray: readers
       ? known.filter((item) => {
           let left = readersOf(item.id);
@@ -65,14 +77,31 @@ export function sharingOf(
       : [],
     unknown: own.filter((item) => !store.readers(item.id)),
     elsewhere: tripBookings(trip, reservations).filter(
-      (item) => !item.id.startsWith("pending:") && !store.owns(item),
+      (item) => !item.id.startsWith("pending:") && !store.owns(item) && !isInline(trip.id, item.id),
     ),
   };
 }
 
+/**
+ * Which bookings a change to who can open the trip shares too, by the rule at the top.
+ * `added` are those that the owner put on it on this page.
+ */
+export function sharedWithTrip(
+  { own, readers }: Pick<TripSharing, "own" | "readers">,
+  store: Pick<TripsStore, "readers">,
+  added: (id: string) => boolean = () => false,
+): Reservation[] {
+  if (readers && !readers.editors.length) return own;
+  return own.filter(
+    ({ id }) =>
+      added(id) ||
+      (!!readers && !includes(NOBODY, both(readers, viewing(store.readers(id) ?? NOBODY)))),
+  );
+}
+
 /** Changes who can view one document, for changes to a trip that have to change that too. */
 export interface TripAccess {
-  /** Let these people view it, besides those who can already. */
+  /** Let these people view it, besides those who can already. Nobody is let to edit it. */
   give(url: string, readers: Readers): Promise<void>;
   /** Take away what these people have, and nobody else's. */
   take(url: string, readers: Readers): Promise<void>;
@@ -106,9 +135,16 @@ export function tripAccess(session: Session, given?: SharingAdapter): TripAccess
   };
 }
 
+/** Whether someone besides the owner who can open `target` can open `dependent` too. */
+const openToReaderOf = (target: SharingState, dependent: SharingState) => {
+  const readers = target.people.filter(({ role }) => role !== "owner");
+  return dependent.general.mode === "restricted"
+    ? readers.some(({ webId }) => dependent.people.some((person) => person.webId === webId))
+    : readers.length > 0 || target.general.mode !== "restricted";
+};
 /**
  * The Share dialog's view of a trip. Everyone the trip is shared with can view the bookings that
- * the dialog lists. Taking someone's access away also covers bookings that have left the trip,
+ * the dialog lists, and a person can be let to edit the trip itself, by the rule at the top. Taking someone's access away also covers bookings that have left the trip,
  * unless another trip that this person can open has them.
  */
 export class TripSharingAdapter extends DependentSharingAdapter {
@@ -120,7 +156,10 @@ export class TripSharingAdapter extends DependentSharingAdapter {
     bookings: readonly Reservation[],
     private readonly store: Pick<TripsStore, "sharedElsewhere">,
     private readonly files: SharingAdapter = new VerifiedWacSharingAdapter(session),
+    /** Whether the owner put this booking on the trip on this page. */
+    added: (id: string) => boolean = () => false,
   ) {
+    const addedHere = new Set(bookings.flatMap(({ id }) => (added(id) ? [documentOf(id)] : [])));
     const folder = new URL("trips/", session.storageUrl).href;
     const kept = new URL("reservations/", folder).href;
     super(
@@ -131,6 +170,10 @@ export class TripSharingAdapter extends DependentSharingAdapter {
         targetAllowed: (url) => childOf(folder, url),
         dependentAllowed: (url) => childOf(kept, url),
         noun: "Booking",
+        mayWiden: (url, { target, next, dependent }) =>
+          ![...target.people, ...next.people].some(({ role }) => role === "editor") ||
+          addedHere.has(url) ||
+          openToReaderOf(target, dependent),
       },
       files,
     );
@@ -147,7 +190,8 @@ export class TripSharingAdapter extends DependentSharingAdapter {
   }
   override async setPerson(...change: Parameters<DependentSharingAdapter["setPerson"]>) {
     const [, webId, role] = change;
-    if (role !== null && role !== "viewer") throw new ShareError("unsupported");
+    if (role !== null && role !== "viewer" && role !== "editor")
+      throw new ShareError("unsupported");
     await super.setPerson(...change);
     if (role === null)
       await this.withdraw(

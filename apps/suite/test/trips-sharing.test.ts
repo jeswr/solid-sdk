@@ -182,13 +182,13 @@ it("gives a file to people and to the link, and takes back only what was named",
   const id = await kit.make("Lisbon", []);
   const access = tripAccess(kit.session);
   const url = documentOf(id);
-  await access.give(url, { people: [ANNA, BEN], link: true });
-  await access.give(url, { people: [ANNA], link: true });
+  await access.give(url, { people: [ANNA, BEN], editors: [], link: true });
+  await access.give(url, { people: [ANNA], editors: [], link: true });
   expect(await kit.who(id)).toEqual([ANNA, BEN, "link"]);
-  await access.take(url, { people: [ANNA], link: false });
+  await access.take(url, { people: [ANNA], editors: [], link: false });
   expect(await kit.who(id)).toEqual([BEN, "link"]);
-  await access.take(url, { people: [], link: true });
-  await access.take(url, { people: [], link: true });
+  await access.take(url, { people: [], editors: [], link: true });
+  await access.take(url, { people: [], editors: [], link: true });
   expect(await kit.who(id)).toEqual([BEN]);
   await access.give(url, NOBODY);
   expect(await kit.who(id)).toEqual([BEN]);
@@ -211,14 +211,14 @@ it("tells which bookings the trip's readers can't open, and which others can", (
   });
   const a = trip("a", ["shared", "private", "open", "both", "lost", "mail"]);
   const b = trip("b", ["both"]);
-  const anna = { people: [ANNA], link: false };
+  const anna = { people: [ANNA], editors: [], link: false };
   const readers = new Map([
     [a.id, anna],
-    [b.id, { people: [BEN], link: false }],
+    [b.id, { people: [BEN], editors: [], link: false }],
     [item("shared").id, anna],
     [item("private").id, NOBODY],
-    [item("open").id, { people: [ANNA], link: true }],
-    [item("both").id, { people: [ANNA, BEN], link: false }],
+    [item("open").id, { people: [ANNA], editors: [], link: true }],
+    [item("both").id, { people: [ANNA, BEN], editors: [], link: false }],
   ]);
   const store = {
     owns: ({ id }: Pick<Reservation, "id">) => id.startsWith(pod),
