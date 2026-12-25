@@ -25,7 +25,8 @@ export function useDriveSearchItems(): void {
       show();
     };
     const onFocus = (event: FocusEvent) => {
-      if (reading || !(event.target instanceof HTMLInputElement) || event.target.type !== "search")
+      const field = event.target;
+      if (reading || !(field instanceof HTMLInputElement) || !("globalSearch" in field.dataset))
         return;
       reading = true;
       // Without them the box still finds files.

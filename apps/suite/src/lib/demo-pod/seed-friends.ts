@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Sonnet 5.5
+import { buildDocument } from "@jeswr/solid-docs/document";
 import { NS } from "@jeswr/suite-vocab";
 import {
   LiteralFrom,
@@ -25,6 +26,9 @@ async function turtle(subject: string, type: string, name: string): Promise<stri
     type,
   );
   OptionalAs.object(node, SCHEMA_NAME, name, LiteralFrom.string);
+  return written(dataset);
+}
+function written(dataset: Store): Promise<string> {
   const writer = new Writer({ format: "text/turtle" });
   writer.addQuads([...dataset]);
   return new Promise<string>((resolve, reject) =>
@@ -51,7 +55,15 @@ export async function seedFriendsPod(now: number): Promise<DemoSeedFile[]> {
   const files: DemoSeedFile[] = [
     file(
       "docs/launch.ttl",
-      await turtle(`${root}docs/launch.ttl#it`, `${NS.POD_DOCS}Document`, "Launch plan"),
+      await written(
+        buildDocument(`${root}docs/launch.ttl`, {
+          title: "Launch plan",
+          body: "What we show on launch day, who does what, and what can wait until the week after.",
+          format: "text/plain",
+          creator: friend,
+          now: new Date(now),
+        }),
+      ),
     ),
   ];
   const tracker = createTracker(

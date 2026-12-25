@@ -37,10 +37,11 @@ test("demo Home card opens Shared with me, filters apps and previews a friend's 
   ).toEqual([]);
   await list.getByRole("link", { name: "Launch plan", exact: true }).focus();
   await page.keyboard.press("Enter");
-  // The document lives in a friend's pod, outside the demo storage: it opens in the preview,
-  // never in the native editor.
-  await expect(page).toHaveURL(/\/drive\/p\//);
-  await expect(page.getByText("Launch plan").first()).toBeVisible();
+  // The document lives in a friend's pod, outside the demo storage: Docs shows it to read only.
+  await expect(page).toHaveURL(/\/docs\/d\//);
+  await expect(page.getByRole("textbox", { name: "Document title" })).toHaveValue("Launch plan");
+  await expect(page.getByText("View only", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("What we show on launch day")).toBeVisible();
 });
 
 test("removing a share persists across the page and Home card", async ({ page }) => {
