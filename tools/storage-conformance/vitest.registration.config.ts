@@ -13,6 +13,7 @@ export default defineConfig({
       "integration/share-revoke.test.ts",
       "integration/owner-only.test.ts",
       "integration/owner-only-acp.test.ts",
+      "integration/owner-only-above.test.ts",
     ],
     fileParallelism: false,
     coverage: { enabled: false },

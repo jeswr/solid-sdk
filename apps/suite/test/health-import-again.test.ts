@@ -8,7 +8,9 @@ import { PodSource } from "../src/apps/ask/lib/items/source";
 import {
   type ImportProgress,
   importHealth,
+  MOST_A_DAY,
   MOST_IN_A_MONTH,
+  MOST_STEPS,
   nothingSaved,
   type SavedMonth,
   saveImported,
@@ -24,11 +26,13 @@ import { createHealthDataStore } from "../src/apps/health/lib/data/store";
 import { undoImport } from "../src/apps/health/lib/data/undo-import";
 import { hasWorkout, importGpx } from "../src/apps/health/lib/data/workouts";
 import {
+  addMeasurement,
   emptyHealthDocument,
   type HealthDocument,
   isDeleted,
   type Measurement,
   type MetricKind,
+  markDeleted,
   parseHealth,
   withoutReadings,
 } from "../src/apps/health/lib/model";
@@ -304,7 +308,7 @@ describe("undoing an import", () => {
     const heart = (id: number): Measurement => ({
       ...steps(60, `h${id}`),
       kind: "heartRate",
-      at: new Date(Date.UTC(2026, 10, 3) + id * 60_000),
+      at: new Date(Date.UTC(2026, 10, 3) + id * 25 * 60_000),
     });
     await save(store, [steps(500, "mine")]);
     const before = new Set((await quads(NOVEMBER)).map(String));
@@ -371,7 +375,7 @@ it("never fills a month beyond what Health can open again", async () => {
   const { store } = setup();
   const full = emptyHealthDocument();
   vi.spyOn(full, "observations", "get").mockReturnValue(
-    Array.from({ length: MOST_IN_A_MONTH - 1 }) as never,
+    Array.from({ length: MOST_IN_A_MONTH - 1 }, () => full.observation(NOVEMBER)) as never,
   );
   const read = vi.fn(async () => ({ document: full, etag: '"1"', url: NOVEMBER }));
   const write = vi.fn();
@@ -388,6 +392,146 @@ it("never fills a month beyond what Health can open again", async () => {
     half("diastolic"),
   ]);
   expect([pair.added.length, pair.tooMany.length]).toEqual([0, 2]);
+});
+describe("a month with more readings than fit", () => {
+  const Rates = MOST_A_DAY.heartRate as number;
+  const rate = (id: number, every = 4): Measurement => ({
+    iri: `${BASE}import#csv-r${id}`,
+    kind: "heartRate",
+    at: new Date(Date.UTC(2026, 10, 1) + id * every * 60_000),
+    value: 60,
+    source: "watch.csv",
+  });
+  /** A store that keeps the month in memory: writing and checking this much each time is slow. */
+  const inMemory = () => {
+    const { store } = setup();
+    const month = { document: emptyHealthDocument() };
+    const read = async () => ({ ...month, etag: '"1"', url: NOVEMBER });
+    const write = vi.fn();
+    return { month, write, store: { ...store, read, write } as unknown as typeof store };
+  };
+  // Heart rate came first in the file and took the whole month, so there were no steps and no
+  // sleep. With a limit for the month it was still so when they came in a later batch.
+  it("still has room for steps and sleep, and keeps heart rates from all of each day", async () => {
+    const { store, month, write } = inMemory();
+    // Four hundred a day, for three days and the morning of the fourth.
+    const rates = Array.from({ length: 1400 }, (_, id) => rate(id, 3.6));
+    const walked = Array.from({ length: MOST_STEPS + 3 }, (_, id) => ({
+      ...steps(10, `s${id}`),
+      at: new Date(Date.UTC(2026, 10, 1) + id * 60_000),
+    }));
+    const night = { ...steps(28_800, "night"), kind: "sleep" as const };
+    const first = await save(store, rates);
+    expect(first.added).toHaveLength(4 * Rates);
+    expect(first.tooMany).toHaveLength(1400 - 4 * Rates);
+    const times = first.added.map(({ at }) => at.getTime());
+    const gaps = times.slice(1).map((time, index) => time - (times[index] as number));
+    // One in five: none is more than that from the next, but for the end of a day.
+    expect(Math.max(...gaps)).toBeLessThanOrEqual(9 * 3.6 * 60_000);
+    const later = await save(store, walked);
+    expect([later.added.length, later.tooMany.length]).toEqual([MOST_STEPS, 3]);
+    expect((await save(store, [night])).added).toHaveLength(1);
+
+    // The same file again adds none of those left out, nor in the place of a deleted one.
+    write.mockClear();
+    const { iri } = first.added[5] as Measurement;
+    month.document = withoutReadings(month.document, [iri]);
+    markDeleted(month.document, iri);
+    const again = await save(store, [...rates, ...walked, night]);
+    expect(again.added).toEqual([]);
+    expect(again.leftOut.map((entry) => entry.iri)).toEqual([iri]);
+    expect(again.tooMany).toHaveLength(first.tooMany.length + 3);
+    expect(write).not.toHaveBeenCalled();
+    // A newer file goes on where that one stopped: the rest of the fourth day is full, the fifth
+    // is new.
+    const newer = Array.from({ length: 400 }, (_, id) => rate(1600 + id, 3.6));
+    expect((await save(store, newer)).added).toHaveLength(Rates);
+  }, 60_000);
+  // A glucose sensor's 288 a day took what steps and heart rate had left, and sleep had none.
+  it("adds up to less than a month, so that sleep and the rest always have some", () => {
+    const daily = Object.values(MOST_A_DAY).reduce((sum, most) => sum + most, 0);
+    expect(MOST_IN_A_MONTH - MOST_STEPS - 31 * daily).toBeGreaterThan(1000);
+  });
+  it("keeps every kind's share when all are over their limits, in one batch and in several", async () => {
+    // Five days: every kind from first to last, with the sensors' readings first.
+    const kind = (name: MetricKind, count: number): Measurement[] =>
+      Array.from({ length: count }, (_, id) => ({
+        ...rate(0),
+        kind: name,
+        iri: `${BASE}import#csv-${name}${id}`,
+        at: new Date(Date.UTC(2026, 10, 1) + Math.floor((id * 5 * 86_400_000) / count)),
+      }));
+    const file = [
+      ...kind("glucose", 1440),
+      ...kind("oxygen", 200),
+      ...kind("heartRate", 1500),
+      ...kind("steps", MOST_STEPS + 50),
+      ...kind("sleep", 150),
+    ];
+    const daily = Object.entries(MOST_A_DAY).map(([name, most]) => [name, 5 * most]);
+    const expected = { ...Object.fromEntries(daily), steps: MOST_STEPS, sleep: 150 };
+    for (const size of [file.length, 3000]) {
+      const { store } = inMemory();
+      const batches = Array.from({ length: Math.ceil(file.length / size) }, (_, index) =>
+        file.slice(index * size, (index + 1) * size),
+      );
+      const counts: Record<string, number> = {};
+      let left = 0;
+      for (const batch of batches) {
+        const result = await save(store, batch);
+        for (const { kind: name } of result.added) counts[name] = (counts[name] ?? 0) + 1;
+        left += result.tooMany.length;
+      }
+      expect(counts).toEqual(expected);
+      const saved = Object.values(counts).reduce((sum, count) => sum + count, 0);
+      expect(saved + left).toBe(file.length);
+      for (const batch of batches) expect((await save(store, batch)).added).toEqual([]);
+    }
+  }, 60_000);
+  it("leaves heart rate what the other kinds don't need", async () => {
+    const { store, month } = inMemory();
+    const { document } = month;
+    // Heart rates of another app in a unit Health can't convert, which it never shows.
+    const theirs = `${NOVEMBER}#theirs`;
+    addMeasurement(document, { ...rate(0), iri: theirs });
+    document.observation(theirs).unitCode = "[car_us]";
+    vi.spyOn(document, "observations", "get").mockImplementation(
+      () =>
+        new Set(
+          Array.from({ length: MOST_IN_A_MONTH - 3 }, () => document.observation(theirs)),
+        ) as never,
+    );
+    const result = await save(store, [rate(1), rate(2), rate(3), rate(4), steps(1), steps(2, "b")]);
+    expect(result.added.map(({ kind }) => kind)).toEqual(["steps", "steps", "heartRate"]);
+    expect(result.tooMany).toHaveLength(3);
+  });
+});
+it("counts by kind what an export had no room for", async () => {
+  const { store } = setup();
+  const document = emptyHealthDocument();
+  vi.spyOn(document, "observations", "get").mockReturnValue(
+    Array.from({ length: MOST_IN_A_MONTH }, () => document.observation(NOVEMBER)) as never,
+  );
+  const read = async () => ({ document, etag: '"1"', url: NOVEMBER });
+  const result = await importHealth(
+    { ...store, read } as never,
+    OWNER,
+    (async function* () {
+      yield EXPORT.replace(
+        "</HealthData>",
+        '<Record type="HKQuantityTypeIdentifierBodyMass" unit="kg" startDate="2026-11-05 08:00:00 +0000" value="70"/></HealthData>',
+      );
+    })(),
+    {
+      preview: false,
+      fingerprint: async (text) => createHash("sha256").update(text).digest("hex"),
+    },
+  );
+  expect(result).toMatchObject({
+    samplesWritten: 0,
+    samplesTooMany: 4,
+    tooManyOf: { weight: 2, systolic: 1, diastolic: 1 },
+  });
 });
 it("knows a workout it has already imported", async () => {
   const { store } = setup();

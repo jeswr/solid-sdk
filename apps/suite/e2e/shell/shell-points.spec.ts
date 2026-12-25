@@ -132,7 +132,12 @@ test.describe("by touch", () => {
   test("a message's Close is beside its text and action, not over them", async ({ page }, info) => {
     await seedDemoSession(page, { story: true });
     await page.goto("/tasks/inbox");
-    await page.getByRole("checkbox").first().click();
+    // A finger lands on the label around the box, which is larger than the box itself.
+    await page
+      .locator("label")
+      .filter({ has: page.getByRole("checkbox") })
+      .first()
+      .click();
     const toast = page.locator("[data-sonner-toast]").first();
     await expect(toast).toBeVisible();
     await page.waitForTimeout(500);

@@ -27,18 +27,18 @@ async function setup() {
 it("deletes a workout with its route, and brings both back from the file", async () => {
   const { pod, store, xml, workout } = await setup();
   const gone = await deleteWorkout(store, workout, pod.fetch);
-  expect(gone).toEqual({ id: "run", xml });
+  expect(gone).toMatchObject({ id: "run", xml });
   expect(await store.loadWorkouts()).toEqual([]);
   // The route says where somebody was, so it must not be left behind.
   expect(pod.has(ROUTE)).toBe(false);
-  await importGpx(store, gone.id, gone.xml as string);
+  await restoreWorkout(store, gone.id, gone.xml as string, gone.index);
   expect(await store.loadWorkouts()).toEqual([workout]);
 });
 
 it("deletes a workout whose route is already gone", async () => {
   const { pod, store, workout } = await setup();
   await pod.fetch(ROUTE, { method: "DELETE" });
-  expect(await deleteWorkout(store, workout, pod.fetch)).toEqual({ id: "run", xml: null });
+  expect(await deleteWorkout(store, workout, pod.fetch)).toMatchObject({ id: "run", xml: null });
   expect(await hasWorkout(store, "run")).toBe(false);
 });
 
@@ -125,9 +125,28 @@ it("hands over the route when it can't be put back, and restores it later", asyn
   expect(error).toBeInstanceOf(RouteRemovedError);
   expect(error).toMatchObject({ id: "run", xml });
   expect(pod.has(ROUTE)).toBe(false);
-  await restoreWorkout(working, "run", xml);
+  await restoreWorkout(working, "run", xml, (error as RouteRemovedError).index);
   expect(await (await pod.fetch(ROUTE)).text()).toBe(xml);
   expect(await working.loadWorkouts()).toEqual([workout]);
+});
+
+// Undo made the entry from the file again, which took back the name and note somebody gave it.
+it("brings a workout back with the name, kind and note it was given", async () => {
+  const { pod, store, xml, workout } = await setup();
+  const { labelImportedWorkout, WORKOUT_KINDS } = await import(
+    "../src/apps/health/lib/data/own-workouts"
+  );
+  const kind = WORKOUT_KINDS.find(({ label }) => label === "Walk");
+  if (!kind) throw new Error("No walk");
+  await labelImportedWorkout(store, workout, { kind, name: "With Sam", note: "Windy" });
+  const [named] = (await store.loadWorkouts()) as [WorkoutSummary];
+  const gone = await deleteWorkout(store, named, pod.fetch);
+  expect(await store.loadWorkouts()).toEqual([]);
+  await restoreWorkout(store, gone.id, gone.xml as string, gone.index);
+  expect(await store.loadWorkouts()).toEqual([
+    { ...workout, name: "With Sam", activity: "Walk", note: "Windy" },
+  ]);
+  expect(await (await pod.fetch(ROUTE)).text()).toBe(xml);
 });
 
 it("says so when a workout without a route can't be deleted", async () => {

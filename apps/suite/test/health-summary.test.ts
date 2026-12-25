@@ -513,7 +513,7 @@ describe("workout figures", () => {
       "unnamed",
       `<gpx><metadata><name>File</name></metadata><trk>${points}</trk></gpx>`,
     );
-    const names = (await listWorkouts(store, pod.fetch)).map(({ name }) => name?.length);
+    const names = (await listWorkouts(store)).map(({ name }) => name?.length);
     expect(names.sort()).toEqual([200, undefined]);
   });
   it("works out pace only from a real distance and time", () => {

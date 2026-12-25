@@ -1,9 +1,9 @@
 // AUTHORED-BY Claude Opus 5.6
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { ChatClient, type Room } from "../src/apps/chat/lib/client";
+import { ChatClient, type Message, type Room } from "../src/apps/chat/lib/client";
 import { ChatProvider, type ChatSession, useMessages } from "../src/apps/chat/state/chat-context";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
-import { click, h, key, mount } from "./drive-ui-dom";
+import { act, click, h, key, mount } from "./drive-ui-dom";
 
 vi.mock("@/lib/refs", async () => import("../src/lib/refs"));
 vi.mock("next/navigation", () => ({
@@ -136,6 +136,70 @@ it("deletes one's own picture from the viewer and goes on to the next", async ()
   );
   expect(await me.files(room.url)).not.toContain(mine);
   await view.unmount();
+});
+
+// Pictures are listed newest first, so one that arrives moves the others along. The viewer went by
+// position: the one on screen changed, and Delete took a picture the reader had not chosen.
+it("stays with the picture on screen, and deletes that one, when another arrives", async () => {
+  const room = await me.createRoom({ name: "Garden", members: [BOB] });
+  const chosen = await me.attach(room.url, made("chosen.png"));
+  await me.send(room.url, chosen);
+  const view = await show(await me.room(room.url));
+  await vi.waitFor(() => expect(button("Open image chosen.png")).toBeDefined());
+  await click(button("Open image chosen.png"));
+  await click(button("Delete chosen.png"));
+  await new Promise((done) => setTimeout(done, 5));
+  const later = await me.attach(room.url, made("later.png"));
+  await act(() => me.send(room.url, later));
+  await vi.waitFor(() =>
+    expect(document.querySelector(".chat-viewer-place")?.textContent).toBe("2 / 2"),
+  );
+  expect(document.querySelector(".chat-viewer h2")?.textContent).toBe("chosen.png");
+  const question = document.querySelector('[role="alertdialog"]') as HTMLElement;
+  expect(question.querySelector("h2")?.textContent).toBe("Delete chosen.png?");
+  await click(
+    [...question.querySelectorAll("button")].find(
+      (node) => node.textContent === "Delete",
+    ) as Element,
+  );
+  await vi.waitFor(async () => expect(await me.files(room.url)).toEqual([later]));
+  await vi.waitFor(() =>
+    expect(document.querySelector(".chat-viewer h2")?.textContent).toBe("later.png"),
+  );
+  await view.unmount();
+});
+
+// Both have the message's time once it is read. They changed places then, under the finger.
+it("keeps the pictures of one message in their places once the message is read", async () => {
+  const room = await me.createRoom({ name: "Garden", members: [BOB] });
+  // The addresses have a random part: the later upload is the one that sorts second.
+  const [beds, shed] = [
+    await me.attach(room.url, made("one.png")),
+    await me.attach(room.url, made("two.png")),
+  ].sort() as [string, string];
+  vi.spyOn(ChatClient.prototype, "roomFiles").mockResolvedValue([
+    { url: beds, modified: "2026-12-01T10:00:00.000Z" },
+    { url: shed, modified: "2026-12-01T10:00:01.000Z" },
+  ]);
+  const order = async (messages: Message[]) => {
+    const failure = () => null;
+    const view = await mount(
+      h(ChatProvider, {
+        session,
+        children: h(SharedMedia, { url: room.url, room, failure, messages }),
+      }),
+    );
+    await vi.waitFor(() => expect(button("Open image one.png")).toBeDefined());
+    const names = [...view.host.querySelectorAll(".chat-shared-pictures button")].map((node) =>
+      node.getAttribute("aria-label"),
+    );
+    await view.unmount();
+    return names;
+  };
+  const before = await order([]);
+  expect(before).toHaveLength(2);
+  const sent = await me.send(room.url, `${beds}\n${shed}`);
+  expect(await order([sent])).toEqual(before);
 });
 
 it("shows more on request, and says so when nothing was shared", async () => {

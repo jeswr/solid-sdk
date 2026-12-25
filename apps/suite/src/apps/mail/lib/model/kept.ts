@@ -27,7 +27,8 @@ const SETTLED_MS = 5_000;
 export interface Listed {
   url: string;
   modified?: Date | undefined;
-  size?: number | undefined;
+  /** As the listing writes it, only to be compared. */
+  size?: string | number | undefined;
 }
 const containerOf = (url: string) => new URL(".", url).href;
 const measure = (quads: readonly Quad[]) =>

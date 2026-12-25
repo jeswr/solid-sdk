@@ -3,7 +3,7 @@
 /** Real titles for the documents in a listing, read a few at a time and kept for the session. */
 import { useEffect, useMemo, useState } from "react";
 import { createConcurrentMapper } from "@/lib/parallel";
-import type { DriveClient, DriveItem } from "../lib/client/client";
+import { type DriveClient, DriveError, type DriveItem } from "../lib/client/client";
 import { isOwnStorage } from "../lib/client/ownership";
 import {
   asDocument,
@@ -12,7 +12,7 @@ import {
   readDocumentText,
 } from "../lib/documents/documents";
 import { asPlaced, findPlaced, shortcutName } from "../lib/documents/shortcuts";
-import { isShortcut } from "../lib/files/paths";
+import { isShortcut, nameOf } from "../lib/files/paths";
 import { useDrive } from "./drive-context";
 
 const caches = new WeakMap<DriveClient, Map<string, DocumentText>>();
@@ -101,6 +101,49 @@ async function loadPlaced(
   settle();
   onProgress();
   return new Set(shortcuts.map(({ url }) => url));
+}
+
+/** A document has a new title, which the listings that show it have yet to read. */
+export function noteTitle(client: DriveClient, document: string, name: string): void {
+  const known = placesFor(client);
+  for (const [url, item] of known)
+    if (item !== "gone" && item.url === document) known.set(url, { ...item, name });
+}
+
+/**
+ * Whether this row is a shortcut that hasn't been looked up yet. It has a readable name until then,
+ * and one that turns out to stand for nothing is listed under its file's whole name.
+ */
+export const isUnplaced = (item: DriveItem, storageUrl: string): boolean =>
+  isShortcut(item.url) &&
+  !item.target &&
+  item.name !== nameOf(item.url) &&
+  isOwnStorage(item.url, storageUrl);
+
+/**
+ * These rows, with each shortcut among them as the document it stands for. Rejects when that can't
+ * be told: a change would then reach the file that puts the document in the folder instead.
+ */
+export async function placedRows<T extends DriveItem>(
+  client: DriveClient,
+  rows: readonly T[],
+): Promise<T[]> {
+  const known = placesFor(client);
+  const unplaced = rows.filter((row) => isUnplaced(row, client.storageUrl));
+  const missing = unplaced.filter(({ url }) => typeof known.get(url) !== "object");
+  if (missing.length > 0)
+    await loadPlaced(
+      client,
+      missing,
+      () => true,
+      () => {},
+    );
+  return rows.map((row) => {
+    if (!unplaced.includes(row)) return row;
+    const document = known.get(row.url);
+    if (typeof document !== "object") throw new DriveError("not-found", 404, row.url);
+    return asPlaced(row, document);
+  });
 }
 
 /**
