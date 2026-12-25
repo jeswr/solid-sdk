@@ -1,4 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
+import { I18nProvider } from "@jeswr/suite-i18n/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, h, mount } from "./drive-ui-dom";
 
@@ -76,6 +78,39 @@ it("starts open on a wide screen, and stays open after Go", async () => {
 });
 
 const card = (host: Element) => host.querySelector('a[data-app="docs"]');
+it.each([
+  ["es", "Tus datos son tuyos en todas las aplicaciones", "Documentos", "Guía paso a paso"],
+  ["fr", "Vos données vous appartiennent dans chaque application", "Documents", "Visite guidée"],
+  ["de", "Deine Daten gehören dir. In jeder App.", "Dokumente", "Rundgang"],
+  ["pt", "Os seus dados são seus em todas as aplicações", "Documentos", "Visita guiada"],
+  ["ar", "بياناتك ملكك في كل التطبيقات", "المستندات", "جولة إرشادية"],
+] as const)("translates the welcome, app cards and guide together in %s", async (locale, title, docs, guideTitle) => {
+  const { host, render } = await mount(h(I18nProvider, { locale, children: h(WelcomePage) }));
+  expect(host.querySelector("h1")?.textContent).toBe(title);
+  expect(card(host)?.querySelector("h3")?.textContent).toBe(docs);
+  expect(card(host)?.querySelector("p")?.textContent).not.toContain("Write and edit");
+  expect(host.querySelector('[href="/permissions"] p')?.textContent).not.toContain("Now part of");
+  expect(host.textContent).not.toContain("Ready to try");
+  await render(
+    h(I18nProvider, {
+      locale,
+      children: h(WalkthroughProvider, null as never, h(WalkthroughPage), h(WalkthroughDock)),
+    }),
+  );
+  expect(host.querySelector("h1")?.textContent).toBe(guideTitle);
+  expect(host.querySelector("#step-docs h2")?.textContent).toContain(docs);
+  expect(host.textContent).not.toContain("I have tried");
+  expect(dock(host).textContent).not.toContain("Open a folder");
+});
+it("names the tab after the current heading on the welcome and walkthrough pages", async () => {
+  const page = (body: ReturnType<typeof h>) =>
+    h(I18nProvider, { locale: "de", children: h("main", { id: "main-content" }, body) });
+  const { render } = await mount(page(h(WelcomePage)));
+  expect(document.title).toBe("Deine Daten gehören dir. In jeder App. · Solid Suite");
+  await render(page(h(WalkthroughProvider, null as never, h(WalkthroughPage))));
+  expect(document.title).toBe("Rundgang · Solid Suite");
+});
+
 it("opens the demo from a welcome card when signed out", async () => {
   const { host } = await mount(h(WelcomePage));
   expect(host.textContent).toContain("try it with example data");
