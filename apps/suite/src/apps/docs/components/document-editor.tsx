@@ -43,6 +43,7 @@ import { editorExtensions } from "../editor/extensions";
 import { focusDocument } from "../editor/focus";
 import { imageTransfer, type RichImageTransfer } from "../editor/image-transfer";
 import { convertImport, uploadImportImage } from "../editor/import-document";
+import { insertPictures, type UndescribedPicture } from "../editor/insert-pictures";
 import { pasteMarkdown } from "../editor/paste-text";
 import type { DocumentPersistence } from "../editor/persistence";
 import { printDocument } from "../editor/print-document";
@@ -79,6 +80,7 @@ import { ImportDialog } from "./import-dialog";
 import { InlineTitle } from "./inline-title";
 import { LinkBubble } from "./link-bubble";
 import { OutlinePane } from "./outline-pane";
+import { PictureDescription } from "./picture-description";
 import { CollabNotice, SaveIndicator } from "./save-indicator";
 import { SlashMenu, type SlashPosition } from "./slash-menu";
 import {
@@ -320,10 +322,9 @@ function HydratedEditor({
   }, [outline]);
   const [zoom, setZoom] = useState(100);
   const [slash, setSlash] = useState<SlashPosition | null>(null);
-  const [image, setImage] = useState<{
-    file: File | null;
-    transfer?: RichImageTransfer;
-  } | null>(null);
+  const [imageDetails, setImageDetails] = useState(false);
+  const [undescribed, setUndescribed] = useState<readonly UndescribedPicture[]>([]);
+  const describedAll = useCallback(() => setUndescribed([]), []);
   const [busy, setBusy] = useState(false);
   const handlers = useRef({
     image: (_file: File, _transfer?: RichImageTransfer): boolean => false,
@@ -541,7 +542,15 @@ function HydratedEditor({
       toast.error(message);
       return false;
     }
-    setImage({ file, ...(transfer ? { transfer } : {}) });
+    if (!editor) return false;
+    setUndescribed([]);
+    void insertPictures(editor, runtime, file, transfer).then((pictures) => {
+      if (pictures) setUndescribed(pictures);
+      else
+        toast.error(
+          "We couldn't add the picture, because this document isn't saved yet. Try again.",
+        );
+    });
     return true;
   };
   handlers.current.transfer = (transfer, position) => {
@@ -636,7 +645,7 @@ function HydratedEditor({
     print,
     comment: comments.add,
     suggest: changeSuggesting,
-    details: () => setImage({ file: null }),
+    details: () => setImageDetails(true),
     saveTemplate: () => setSavingTemplate(true),
     fromTemplate: () => setFromTemplate(true),
     download: (format: DownloadFormat) =>
@@ -1084,16 +1093,23 @@ function HydratedEditor({
             setPinned={setPinned}
           />
         )}
-        {image && editor && (
+        {imageDetails && editor && (
           <ImageUpload
             editor={editor}
             runtime={runtime}
-            file={image.file}
+            file={null}
             figure
-            {...(image.transfer ? { transfer: image.transfer } : {})}
-            close={() => setImage(null)}
+            close={() => setImageDetails(false)}
           />
         )}
+        {!!undescribed.length && editor && !readOnly && !history && (
+          <PictureDescription editor={editor} pictures={undescribed} close={describedAll} />
+        )}
+        <span role="status" className="sr-only">
+          {undescribed.length
+            ? "Picture added. To describe it for people who can't see it, select it and choose Alt text."
+            : ""}
+        </span>
         {pinned && editor && <WordPill editor={editor} open={() => setCount(true)} />}
         <input
           ref={fileRef}

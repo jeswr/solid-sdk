@@ -46,8 +46,8 @@ export function ImageUpload({
   const [alt, setAlt] = useState(
     transfer?.images[0]?.alt ?? (file ? "" : String(editor.getAttributes("image").alt ?? "")),
   );
-  // Docs asks for a description but doesn't hold the picture back for it.
-  const optional = figure && !transfer;
+  // A picture in a document may stay without a description.
+  const optional = captioned;
   const describe = () => (decorative ? "" : alt.trim() || null);
   const [decorative, setDecorative] = useState(false);
   const [state, setState] = useState<"idle" | "uploading" | "error">("idle");
@@ -178,16 +178,10 @@ export function ImageUpload({
             id={`${id}-alt`}
             autoFocus
             required={!decorative && !optional}
-            aria-describedby={optional && initialFile ? `${id}-later` : undefined}
             disabled={decorative || state === "uploading"}
             value={alt}
             onChange={(event) => setAlt(event.target.value)}
           />
-          {optional && initialFile && (
-            <p id={`${id}-later`} className="docs-form-note">
-              To add it later, select the image and choose Alt text.
-            </p>
-          )}
           <label className="docs-checkbox">
             <input
               type="checkbox"
