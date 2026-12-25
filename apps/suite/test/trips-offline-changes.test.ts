@@ -128,6 +128,12 @@ describe("what the person changed", () => {
   });
 });
 
+it("clears notes, and adds an item to the list only once", () => {
+  const now = withTrip({ notes: undefined, checklist: `${porto.checklist}\n- [ ] Socks` });
+  const once = differences(base, now).reduce(apply, base);
+  expect(once).toEqual(now);
+  expect(differences(base, now).reduce(apply, once)).toEqual(now);
+});
 it("leaves a list without the item as it is", () => {
   const gone = withTrip({ checklist: undefined });
   for (const kind of ["tick", "unpack"] as const)

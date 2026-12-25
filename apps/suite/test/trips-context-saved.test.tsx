@@ -328,6 +328,18 @@ it("takes no changes offline with Settings > Offline off", async () => {
   await show({ ready: true, preferences: { offline: false } });
   await setConnection("offline");
   expect(text()).toBe("Porto live read");
+  // Setting it off while saved trips are on screen: a change is refused and told.
+  await act(() => root.unmount());
+  root = createRoot(host);
+  saved();
+  vi.mocked(openTrips).mockRejectedValue(gone);
+  await show();
+  await show({ ready: true, preferences: { offline: false } });
+  expect(text()).toBe("Porto saved read");
+  await press("Rename");
+  expect(text()).toBe("Porto saved read");
+  expect(toasts.error).toHaveBeenCalledOnce();
+  toasts.error.mockClear();
   vi.mocked(openTrips).mockResolvedValue({
     ...opened(),
     store: { ...opened().store, saveTrip: vi.fn().mockRejectedValue(gone) },
