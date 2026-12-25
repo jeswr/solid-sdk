@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
   Button,
@@ -13,14 +14,19 @@ import {
   PreviewPane,
   toast,
 } from "@jeswr/suite-ui";
-import { downloadBlobUrl } from "@jeswr/suite-ui/blob-url";
+import { downloadBlobUrl, rasterBlobUrl } from "@jeswr/suite-ui/blob-url";
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import { createSolidDriveClient, isMissingItem } from "@/apps/drive/lib/client/client";
-import { createFolder, uploadFile } from "@/apps/drive/lib/operations/operations";
+import { useEffect, useRef, useState } from "react";
 import { encodeRef } from "@/lib/refs";
 import { type AttachmentView, mailErrorMessage } from "../lib/client";
+import { attachmentBlob, saveToDrive } from "../state/files";
 import { useMail } from "../state/mail-context";
+
+/** Pictures up to this size show themselves beside their name. */
+const THUMBNAIL_BYTES = 5 * 1024 * 1024;
+const hasThumbnail = ({ contentType, size }: AttachmentView) =>
+  size <= THUMBNAIL_BYTES && /^image\/(png|jpeg|gif|webp|avif)\s*(;|$)/i.test(contentType);
+
 export function MailAttachment({ attachment }: { attachment: AttachmentView }) {
   const { client, session } = useMail();
   const [open, setOpen] = useState(false);
@@ -29,29 +35,54 @@ export function MailAttachment({ attachment }: { attachment: AttachmentView }) {
   const [attempt, setAttempt] = useState(0);
   const [saving, setSaving] = useState(false);
   const [download, setDownload] = useState<string>();
+  const button = useRef<HTMLButtonElement>(null);
+  /** The button came near the screen, so its picture is worth loading. */
+  const [near, setNear] = useState(false);
+  const [thumbnail, setThumbnail] = useState<string>();
+  const pictured = hasThumbnail(attachment);
+  useEffect(() => {
+    if (!pictured || !button.current || typeof IntersectionObserver === "undefined") return;
+    const watcher = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return;
+        watcher.disconnect();
+        setNear(true);
+      },
+      { rootMargin: "200px" },
+    );
+    watcher.observe(button.current);
+    return () => watcher.disconnect();
+  }, [pictured]);
+  useEffect(() => {
+    if (!pictured || !blob || blob.size > THUMBNAIL_BYTES) return;
+    let url: string;
+    try {
+      url = rasterBlobUrl(blob);
+    } catch {
+      // The storage says it is something else: the file icon stays.
+      return;
+    }
+    setThumbnail(url);
+    return () => URL.revokeObjectURL(url);
+  }, [pictured, blob]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: attempt retries attachment I/O
   useEffect(() => {
-    if (!open) return;
+    // The picture beside the name may have brought the file already.
+    if (!(open || near) || blob) return;
     let live = true;
     setError(false);
-    void client
-      .binaryFetch(attachment.url)
-      .then(async (response) => {
-        if (!response.ok) throw new Error("Attachment unavailable");
-        return response.blob();
-      })
-      .then(
-        (value) => {
-          if (live) setBlob(value);
-        },
-        () => {
-          if (live) setError(true);
-        },
-      );
+    attachmentBlob(client, attachment).then(
+      (value) => {
+        if (live) setBlob(value);
+      },
+      () => {
+        if (live) setError(true);
+      },
+    );
     return () => {
       live = false;
     };
-  }, [attachment.url, client, open, attempt]);
+  }, [attachment.url, client, open, near, blob, attempt]);
   useEffect(() => {
     if (!blob) return;
     const url = downloadBlobUrl(blob);
@@ -62,26 +93,8 @@ export function MailAttachment({ attachment }: { attachment: AttachmentView }) {
     if (!blob) return;
     setSaving(true);
     try {
-      const drive = createSolidDriveClient({
-        fetch: session.fetch,
-        storageUrl: session.storageUrl,
-        webId: session.webId,
-      });
-      const driveRoot = new URL("drive/", session.storageUrl).href;
-      try {
-        await drive.stat(driveRoot);
-      } catch (error) {
-        if (!isMissingItem(error)) throw error;
-        await drive.createFolder(driveRoot, { kind: "inherit-verified" });
-      }
-      const folder = new URL("Mail%20attachments/", driveRoot).href;
-      try {
-        await drive.stat(folder);
-      } catch (error) {
-        if (!isMissingItem(error)) throw error;
-        await createFolder(drive, driveRoot, "Mail attachments");
-      }
-      await uploadFile(drive, folder, blob, attachment.name, "keep-both");
+      const { folder, failed } = await saveToDrive(session, [attachment], async () => blob);
+      if (failed[0]) throw failed[0].error;
       toast.success("Attachment saved", {
         action: <Link href={`/drive/f/${encodeRef(folder)}`}>Open in Drive</Link>,
       });
@@ -100,8 +113,28 @@ export function MailAttachment({ attachment }: { attachment: AttachmentView }) {
     );
   return (
     <>
-      <Button variant="outline" className="mail-attachment" onClick={() => setOpen(true)}>
-        <FileTypeIcon contentType={attachment.contentType} name={attachment.name} decorative />
+      <Button
+        ref={button}
+        variant="outline"
+        className="mail-attachment"
+        onClick={() => {
+          // A picture that failed to load gets another try.
+          if (error) setAttempt((n) => n + 1);
+          setOpen(true);
+        }}
+      >
+        {thumbnail ? (
+          // biome-ignore lint/performance/noImgElement: blob URLs bypass the Next image loader
+          <img
+            className="mail-thumbnail"
+            src={thumbnail}
+            alt=""
+            decoding="async"
+            onError={() => setThumbnail(undefined)}
+          />
+        ) : (
+          <FileTypeIcon contentType={attachment.contentType} name={attachment.name} decorative />
+        )}
         <span>{attachment.name}</span>
         <small>{formatBytes(attachment.size)}</small>
       </Button>

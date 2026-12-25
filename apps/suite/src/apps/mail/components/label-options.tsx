@@ -62,6 +62,11 @@ export function LabelOptions({ folder }: { folder: FolderView }) {
       {error}
     </p>
   );
+  const cancel = (
+    <Button type="button" variant="outline" disabled={saving} onClick={() => setOpen(undefined)}>
+      Cancel
+    </Button>
+  );
   return (
     <>
       <DropdownMenu>
@@ -85,9 +90,12 @@ export function LabelOptions({ folder }: { folder: FolderView }) {
               </DialogDescription>
               <div className="mail-form">
                 {problem}
-                <Button variant="destructive" disabled={saving} onClick={() => void remove()}>
-                  {saving ? "Deleting…" : "Delete label"}
-                </Button>
+                <div className="mail-actions">
+                  <Button variant="destructive" disabled={saving} onClick={() => void remove()}>
+                    {saving ? "Deleting…" : "Delete label"}
+                  </Button>
+                  {cancel}
+                </div>
               </div>
             </>
           ) : (
@@ -112,9 +120,12 @@ export function LabelOptions({ folder }: { folder: FolderView }) {
                   aria-describedby={error ? `${nameId}-error` : undefined}
                 />
                 {problem}
-                <Button type="submit" disabled={saving || !name.trim()}>
-                  {saving ? "Saving…" : "Save name"}
-                </Button>
+                <div className="mail-actions">
+                  <Button type="submit" disabled={saving || !name.trim()}>
+                    {saving ? "Saving…" : "Save name"}
+                  </Button>
+                  {cancel}
+                </div>
               </form>
             </>
           )}

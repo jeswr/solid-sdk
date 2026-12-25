@@ -1,0 +1,119 @@
+// AUTHORED-BY Claude Opus 5.6
+import { readFile } from "node:fs/promises";
+import { expect, type Page, test } from "@playwright/test";
+import { unzipSync } from "fflate";
+import { importSampleMailbox, openThread, resetMailDemo } from "./helpers";
+
+test.use({ locale: "en" });
+test.beforeEach(async ({ page }) => {
+  await resetMailDemo(page);
+});
+
+const PNG =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+const base64 = (text: string) => Buffer.from(text).toString("base64");
+const part = (name: string, type: string, body: string) => [
+  "--files",
+  `Content-Type: ${type}; name="${name}"`,
+  `Content-Disposition: attachment; filename="${name}"`,
+  "Content-Transfer-Encoding: base64",
+  "",
+  body,
+];
+/** One message with a picture and two text files, open. */
+async function openMessageWithFiles(page: Page) {
+  await page.goto("/mail/import");
+  await page.getByLabel("Mailbox file", { exact: true }).setInputFiles({
+    name: "mail.mbox",
+    mimeType: "application/mbox",
+    buffer: Buffer.from(
+      [
+        "From x@example.org Tue Mar 10 09:00:00 2026",
+        "Message-ID: <files@example.org>",
+        "From: Noel Hart <noel@example.org>",
+        "To: Mira Vale <mira@example.org>",
+        "Date: Tue, 10 Mar 2026 09:00:00 +0000",
+        "Subject: Three files",
+        "MIME-Version: 1.0",
+        'Content-Type: multipart/mixed; boundary="files"',
+        "",
+        "--files",
+        "Content-Type: text/plain; charset=utf-8",
+        "",
+        "All three are attached.",
+        ...part("river.png", "image/png", PNG),
+        ...part("notes.txt", "text/plain", base64("Notes")),
+        ...part("plan.txt", "text/plain", base64("Plan")),
+        "--files--",
+        "",
+      ].join("\r\n"),
+    ),
+  });
+  await page.getByRole("button", { name: "Import mailbox", exact: true }).click();
+  await page.getByRole("link", { name: "Open Inbox", exact: true }).click();
+  await openThread(page, "Three files");
+}
+
+test("a message's files are saved or downloaded together, and its picture shows itself", async ({
+  page,
+}) => {
+  await openMessageWithFiles(page);
+  const files = page.getByRole("region", { name: "Attachments", exact: true });
+  const picture = files.getByRole("button", { name: /river\.png/ }).locator("img");
+  await expect(picture).toBeVisible();
+  await expect
+    .poll(() => picture.evaluate((image: HTMLImageElement) => image.naturalWidth))
+    .toBeGreaterThan(0);
+
+  const download = page.waitForEvent("download");
+  await files.getByRole("button", { name: "Download all", exact: true }).click();
+  const archive = await download;
+  expect(archive.suggestedFilename()).toBe("Three files.zip");
+  const held = unzipSync(new Uint8Array(await readFile(await archive.path())));
+  expect(Object.keys(held)).toEqual(["river.png", "notes.txt", "plan.txt"]);
+  expect(Buffer.from(held["notes.txt"] as Uint8Array).toString()).toBe("Notes");
+
+  await files.getByRole("button", { name: "Save all to Drive", exact: true }).click();
+  await expect(page.getByText("3 files saved", { exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "Open in Drive", exact: true }).click();
+  await expect(page).toHaveURL(/\/drive\/f\//);
+  for (const name of ["river.png", "notes.txt", "plan.txt"])
+    await expect(page.getByText(name, { exact: true }).first()).toBeVisible();
+});
+
+test("a message downloads as it arrived", async ({ page }) => {
+  await openMessageWithFiles(page);
+  await page.getByRole("button", { name: "More about this message", exact: true }).click();
+  const download = page.waitForEvent("download");
+  await page.getByRole("menuitem", { name: "Download message", exact: true }).click();
+  const message = await download;
+  expect(message.suggestedFilename()).toMatch(/\.eml$/);
+  expect(await readFile(await message.path(), "utf8")).toContain("Subject: Three files");
+});
+
+test("a conversation prints as its messages, without the app around them", async ({ page }) => {
+  await page.addInitScript(() => {
+    window.print = () => document.documentElement.setAttribute("data-printed", "");
+  });
+  await importSampleMailbox(page);
+  await openThread(page, "A bright afternoon by the river");
+  await page.getByRole("button", { name: "More about this message", exact: true }).last().click();
+  await page.getByRole("menuitem", { name: "Print conversation", exact: true }).click();
+  await expect(page.locator("html[data-printed]")).toBeAttached();
+  const messages = page.locator(".mail-message");
+  await expect(page.locator(".mail-message-content")).toHaveCount(await messages.count());
+
+  await page.emulateMedia({ media: "print" });
+  await expect(
+    page.getByRole("heading", { name: "A bright afternoon by the river", exact: true }),
+  ).toBeVisible();
+  await expect(messages.first().locator("time")).toBeVisible();
+  await expect(messages.first().getByText("riverside.png", { exact: true })).toBeVisible();
+  for (const gone of [
+    page.locator(".mail-list-panel"),
+    page.locator(".mail-actions").first(),
+    page.locator(".mail-reply-actions").first(),
+    page.locator(".suite-topbar"),
+  ])
+    await expect(gone).toBeHidden();
+});

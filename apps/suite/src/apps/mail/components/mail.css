@@ -777,3 +777,89 @@
 .mail-compose-form textarea {
   scroll-margin-top: var(--space-6);
 }
+.mail-attachments-all {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: calc(-1 * var(--space-1));
+}
+.mail-attachments-all [aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: default;
+}
+.mail-attachment .mail-thumbnail {
+  width: 48px;
+  height: 48px;
+  flex-shrink: 0;
+  margin-block: var(--space-1);
+  object-fit: cover;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+/* On paper: the open conversation, in dark ink also when the screen is dark. */
+@media print {
+  .mail-thread {
+    --foreground: #000;
+    --foreground-muted: #444;
+    --surface: transparent;
+    --border: #bbb;
+    padding: 0;
+    color: #000;
+  }
+  .mail-page:has(.mail-thread) {
+    padding: 0;
+  }
+  .mail-page:has(.mail-thread) :is(.mail-page-head, .mail-page-title, .mail-search-filters),
+  .mail-page:has(.mail-thread) > :not(.mail-split, .mail-thread),
+  .mail-split[data-reading="true"] .mail-list-panel,
+  .mail-offline-notice,
+  .mail-thread
+    :is(
+      .mail-actions,
+      .mail-chips,
+      .mail-expand,
+      .mail-reply-actions,
+      .mail-attachments-all,
+      .mail-images-note,
+      .mail-action-link,
+      .mail-avatar,
+      .mail-quotes > summary
+    ),
+  .mail-invitation :is(button, [data-slot="button"]),
+  body:has(.mail-thread) :is([data-sonner-toaster], [data-radix-popper-content-wrapper]) {
+    display: none;
+  }
+  .mail-page .mail-split[data-reading="true"] {
+    display: block;
+  }
+  .mail-page .mail-split .mail-reading-panel {
+    position: static;
+    max-height: none;
+    margin: 0;
+    overflow: visible;
+    border: 0;
+  }
+  .mail-message {
+    overflow: visible;
+    border-width: 1px 0 0;
+    border-radius: 0;
+  }
+  .mail-message-header,
+  .mail-message-content {
+    padding-inline: 0;
+  }
+  .mail-message-header {
+    break-after: avoid;
+    break-inside: avoid;
+  }
+  .mail-message-header[aria-expanded="true"] .mail-message-to {
+    display: block;
+  }
+  .mail-attachment {
+    border: 0;
+    padding: 0;
+    color: #000;
+    background: none;
+  }
+}

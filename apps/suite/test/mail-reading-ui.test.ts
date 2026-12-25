@@ -78,6 +78,7 @@ const ready = <T>(data: T) => ({ status: "ready", data, loadedVersion: 0, retry:
 
 import { eventTime, invitedEvent } from "../src/apps/mail/components/invitation";
 import { foldQuotes, placeImages, showLinkHosts } from "../src/apps/mail/components/message-frame";
+import { fitFrameToPaper, printWhenReady } from "../src/apps/mail/components/print";
 import { ThreadList } from "../src/apps/mail/components/thread-list";
 import { ComposeKey } from "../src/apps/mail/components/thread-shortcuts";
 import { FolderPage, ThreadPage } from "../src/apps/mail/components/views";
@@ -758,4 +759,45 @@ it("says how much goes when Trash is emptied", async () => {
   await click(pressable(question(), "Cancel")!);
   expect(mocks.actions.empty).not.toHaveBeenCalled();
   await view.unmount();
+});
+
+it("prints a whole conversation: every message opens before the print dialog does", async () => {
+  messages = [
+    message({ iri: "https://mail.example/mail/imported/messages/1.ttl#it", text: "First words" }),
+    message({ iri: "https://mail.example/mail/imported/messages/2.ttl#it", text: "Last words" }),
+  ];
+  const view = await mount(inShell(h(ThreadPage, { reference: encodeRef(thread("a")) })));
+  const open = () => view.host.querySelectorAll(".mail-message-content").length;
+  expect(open()).toBe(1);
+  const printed: number[] = [];
+  Object.defineProperty(window, "print", { configurable: true, value: () => printed.push(open()) });
+  await key(view.host.querySelector('[aria-label="More about this message"]')!, "Enter");
+  const item = [...document.querySelectorAll('[role="menuitem"]')].find(
+    (node) => node.textContent === "Print conversation",
+  );
+  await click(item!);
+  await act(() => vi.waitFor(() => expect(printed).toEqual([2])));
+  // A conversation that was left meanwhile isn't printed.
+  await view.unmount();
+  await printWhenReady(view.host);
+  expect(printed).toHaveLength(1);
+});
+
+it("gives a formatted message its full height on white paper, and puts it back after", async () => {
+  const frame = document.createElement("iframe");
+  document.body.append(frame);
+  Object.assign(frame.style, { height: "20px", colorScheme: "dark" });
+  const doc = frame.contentDocument!;
+  doc.head.innerHTML = '<meta name="color-scheme" content="dark">';
+  Object.defineProperty(doc.documentElement, "offsetHeight", { value: 30_000 });
+  const scheme = () => doc.querySelector("meta")?.content;
+  const stop = fitFrameToPaper(() => frame);
+  window.dispatchEvent(new Event("beforeprint"));
+  expect([frame.style.height, frame.style.width, scheme()]).toEqual(["30004px", "680px", "light"]);
+  window.dispatchEvent(new Event("afterprint"));
+  expect([frame.style.height, frame.style.width, scheme()]).toEqual(["20px", "", "dark"]);
+  stop();
+  window.dispatchEvent(new Event("beforeprint"));
+  expect(frame.style.height).toBe("20px");
+  frame.remove();
 });
