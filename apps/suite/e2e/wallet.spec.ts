@@ -929,10 +929,17 @@ test("renewal starts at Expires and its buttons have a solid background", async 
   await page.getByRole("button", { name: "Travel insurance", exact: true }).click();
   await page.getByRole("button", { name: "Enter the new one" }).click();
   const form = page.getByRole("dialog", { name: "Renew Travel insurance" });
-  await expect(form.locator(".wallet-form-foot")).not.toHaveCSS(
-    "background-color",
-    "rgba(0, 0, 0, 0)",
-  );
+  // Measure alpha in any colour space, including the theme's wide-gamut colours.
+  const alpha = await form.locator(".wallet-form-foot").evaluate((bar) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 1;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Couldn't check the button bar");
+    context.fillStyle = getComputedStyle(bar).backgroundColor;
+    context.fillRect(0, 0, 1, 1);
+    return context.getImageData(0, 0, 1, 1).data[3];
+  });
+  expect(alpha).toBe(255);
   await expect(form.getByLabel("Expires", { exact: true })).toBeFocused();
   await expect(form.getByLabel("Expires", { exact: true })).toBeInViewport({ ratio: 1 });
   await expect(form.getByLabel("Policy number")).toHaveValue("DEMO-INS-731");
