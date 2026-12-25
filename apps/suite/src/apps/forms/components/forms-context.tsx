@@ -17,7 +17,7 @@ import { type FormsLibrary, openForms } from "../lib/data/open-store";
 import { eraseExpired, hasExpired } from "../lib/data/remove";
 import type { StoredForm } from "../lib/data/store";
 import { formHref } from "../lib/form-url";
-import { type FormModel, hasClosedEverywhere } from "../lib/questions";
+import { hasClosedEverywhere } from "../lib/questions";
 import { countNew } from "../lib/seen";
 
 /** A form in the list. Who can answer and how many have arrive after the form itself. */
