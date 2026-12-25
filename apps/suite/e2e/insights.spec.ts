@@ -465,3 +465,38 @@ test("Insights opens its last daily values offline and honours turning copies of
   ).toHaveCount(0);
   await context.setOffline(false);
 });
+
+test("Overview and Trends count recorded days against the goals saved in Health", async ({
+  page,
+  context,
+}) => {
+  await open(page);
+  await page.goto("/health");
+  await page.getByRole("button", { name: /^(Set goals|Goals)$/ }).click();
+  const sheet = page.getByRole("dialog", { name: "Daily goals", exact: true });
+  await sheet.getByLabel("Steps a day", { exact: true }).fill("30,007");
+  await sheet.getByLabel("Hours of sleep").fill("7");
+  await sheet.getByLabel("Minutes of sleep").fill("15");
+  await sheet.getByRole("button", { name: "Save goals", exact: true }).click();
+  await expect(sheet).toBeHidden();
+  await expect(page.getByText(/to go to 30,007/)).toBeVisible();
+  await page.goto("/insights");
+  const week = page.getByRole("region", { name: "Last seven days" });
+  await expect(week).toContainText("Current goal of 30,007 steps");
+  await expect(week).toContainText(/Met on 0 of [1-7] recorded days/);
+  await expect(week).toContainText("Current goal of 7 h 15 min");
+  await expect(week).toContainText(/Met on [0-7] of [1-7] recorded nights/);
+  await noOverflow(page);
+  await week.getByRole("link", { name: "Steps", exact: true }).press("Enter");
+  const steps = page.getByRole("region", { name: "Steps", exact: true });
+  await expect(steps).toContainText("Current goal of 30,007 steps");
+  await page.getByRole("radio", { name: "30 days" }).check();
+  await expect(steps).toContainText(/Met on 0 of (?:[12]\d|30) recorded days/);
+  await accessible(page);
+  await noOverflow(page);
+  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+  await context.setOffline(true);
+  await page.reload();
+  await expect(steps).toContainText("Current goal of 30,007 steps");
+  await expect(steps).toContainText(/Met on 0 of (?:[12]\d|30) recorded days/);
+});

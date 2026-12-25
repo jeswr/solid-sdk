@@ -4,6 +4,7 @@
 import { fetchRdf } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope, createPodScopedFetch, refuseRedirects } from "@jeswr/guarded-fetch";
 import { DataFactory } from "n3";
+import { createGoalStore, type Goals } from "@/apps/health/lib/data/goals";
 import { loadMeasurements } from "@/apps/health/lib/data/metrics";
 import { createHealthDataStore as createStore } from "@/apps/health/lib/data/store";
 import { loadUnits } from "@/apps/health/lib/data/unit-settings";
@@ -17,6 +18,14 @@ export async function readWeightUnit(session: PodSession, signal?: AbortSignal) 
     (units) => units.weight,
     () => undefined,
   );
+}
+
+/** A goal can be missing or unavailable without taking away the recorded days. */
+export async function readHealthGoals(session: PodSession, signal?: AbortSignal): Promise<Goals> {
+  const store = createHealthDataStore(session.fetch, session.storageUrl, session.webId, signal);
+  return createGoalStore(store)
+    .read()
+    .catch(() => ({}));
 }
 
 export function readHealthMeasurements(

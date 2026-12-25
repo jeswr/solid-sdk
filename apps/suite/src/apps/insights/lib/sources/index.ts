@@ -8,7 +8,11 @@ import type { Units } from "@/apps/health/lib/display-units";
 import { boundedRead } from "@/lib/session/bounded-read";
 import type { PodSession } from "@/lib/session/pod-session";
 import { readCalendarEvents } from "../../sources/adapters/calendar";
-import { readHealthMeasurements, readWeightUnit } from "../../sources/adapters/health";
+import {
+  readHealthGoals,
+  readHealthMeasurements,
+  readWeightUnit,
+} from "../../sources/adapters/health";
 import { readMoods } from "../../sources/adapters/journal";
 import { readMoneyTransactions } from "../../sources/adapters/money";
 import { readMusicHistory } from "../../sources/adapters/music";
@@ -16,6 +20,8 @@ import { readCompletedTasks } from "../../sources/adapters/tasks";
 import { measure } from "../measures";
 
 export interface Measure extends Series {
+  /** The current daily target in the same units as the points (steps or minutes). */
+  goal?: number;
   /** The original readings, comparisons and thresholds stay in kilograms. */
   weightUnit?: Units["weight"];
 }
@@ -56,9 +62,12 @@ export const healthSource: SourceAdapter = {
   label: "Health",
   async read({ session, now, timeZone, signal }) {
     const rows = await readHealthMeasurements(session, bounds(now), signal);
-    const weightUnit = rows.some((row) => row.kind === "weight")
-      ? await readWeightUnit(session, signal)
-      : undefined;
+    const [weightUnit, goals] = await Promise.all([
+      rows.some((row) => row.kind === "weight") ? readWeightUnit(session, signal) : undefined,
+      rows.some((row) => row.kind === "steps" || row.kind === "sleep")
+        ? readHealthGoals(session, signal)
+        : undefined,
+    ]);
     // As in Health: a night belongs to the morning it ends, and a day's total has one source.
     const counted = (kind: "steps" | "sleep") =>
       oneSourceADay(
@@ -69,6 +78,8 @@ export const healthSource: SourceAdapter = {
     const days = new Map([...counted("steps"), ...counted("sleep")]);
     return (["steps", "sleep", "heartRate", "weight"] as const).map((kind) => ({
       ...measure(`health.${kind}`),
+      ...(kind === "steps" && goals?.steps && { goal: goals.steps }),
+      ...(kind === "sleep" && goals?.sleep && { goal: goals.sleep / 60 }),
       ...(kind === "weight" && weightUnit && { weightUnit }),
       points: rows
         .filter((p) => p.kind === kind && ((kind !== "steps" && kind !== "sleep") || days.has(p)))

@@ -123,6 +123,28 @@ it("drops unselected sources even if the choice changed while the pod read was p
   copy.save({ now, sources: [{ ...health, status: "empty", days: 0, series: [] }] });
   expect(copy.read()?.sources[0]?.status).toBe("empty");
 });
+it("keeps valid step and sleep goals, never a goal for another measure", () => {
+  const copy = cache();
+  const [steps, weight] = health.series;
+  if (!steps || !weight) throw new Error("missing fixture");
+  copy.save({
+    now,
+    sources: [
+      {
+        ...health,
+        series: [
+          { ...steps, goal: 8035 },
+          { ...weight, goal: 5000 },
+          { ...steps, id: "health.sleep", goal: 450 },
+        ],
+      },
+    ],
+  });
+  const goals = () => copy.read()?.sources[0]?.series.map((s) => s.goal);
+  expect(goals()).toEqual([8035, undefined, 450]);
+  localStorage.setItem(key, stored().replace("8035", "-1").replace("450", "4000"));
+  expect(goals()).toEqual([undefined, undefined, undefined]);
+});
 
 it.each(["sign-out", "clear", "off"])("clears this account's saved numbers on %s", (what) => {
   const copy = cache();

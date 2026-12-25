@@ -44,7 +44,7 @@ import {
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { formatDay, formatDays } from "@/lib/dates";
+import { dateLocale, formatDay, formatDays } from "@/lib/dates";
 import { AppHeading } from "@/shell/app-frame";
 import { APPS } from "../lib/apps";
 import { drawn, inSentence, type Metric, metric } from "../lib/metrics";
@@ -65,6 +65,7 @@ import {
   weekDays,
   weeksBack,
 } from "../lib/presentation";
+import type { Measure } from "../lib/sources";
 import { useInsights } from "../state/insights-context";
 import { BarChart, chartDay, DayBars, LineChart, ScatterChart, Sparkline } from "./charts";
 import { ChosenDay, GoesWith, NothingYet, OneIsNotEnough, Starters } from "./parts";
@@ -83,6 +84,31 @@ const NOTICE_ICONS = { up: TrendingUp, down: TrendingDown, weekday: CalendarDays
 const iconOf = (id: string) => ICONS[id] ?? (id.startsWith("money.") ? Wallet : ChartLine);
 const anchor = (id: string) => id.replace(/[^a-z0-9]+/giu, "-");
 const trendLink = (id: string) => `/insights/trends#${anchor(id)}`;
+
+/** Health stores today's target. Earlier weeks are compared with that same current goal. */
+function Goal({ s, days }: { s: Measure; days: readonly { value: number | null }[] }) {
+  const goal = s.goal;
+  if (!goal) return null;
+  const recorded = days.filter((p) => p.value !== null);
+  if (!recorded.length) return null;
+  const sleep = s.id === "health.sleep";
+  const unit = sleep ? "night" : "day";
+  const count = recorded.length;
+  const met = recorded.filter((p) => Number(p.value) >= goal).length;
+  const target = sleep ? metric(s).format(goal) : `${goal.toLocaleString(dateLocale())} steps`;
+  return (
+    <div className="ins-goal">
+      <p>Current goal of {target}</p>
+      <p className="ins-muted">
+        Met on {met} of {count} recorded {unit}
+        {count === 1 ? "" : "s"}
+      </p>
+      <span aria-hidden="true">
+        <span style={{ width: `${(met / count) * 100}%` }} />
+      </span>
+    </div>
+  );
+}
 
 export function Overview() {
   const { sources, timeZone, now } = useInsights();
@@ -105,12 +131,11 @@ export function Overview() {
     () =>
       series.flatMap((s) => {
         const told = lastSevenDays(s, now, timeZone, back);
-        const { to } = weekDays(now, timeZone, back);
-        const spark = dailySeries(s.points, timeZone, s.aggregation)
-          .filter((p) => p.day <= to)
-          .slice(-30)
-          .map((p) => p.value as number);
-        return told.value === null ? [] : [{ s, ...told, value: told.value, spark }];
+        const { from, to } = weekDays(now, timeZone, back);
+        const daily = dailySeries(s.points, timeZone, s.aggregation).filter((p) => p.day <= to);
+        const recorded = daily.filter((p) => p.day >= from);
+        const spark = daily.slice(-30).map((p) => p.value as number);
+        return told.value === null ? [] : [{ s, ...told, value: told.value, spark, recorded }];
       }),
     [series, now, timeZone, back],
   );
@@ -181,7 +206,7 @@ export function Overview() {
               </p>
             ) : (
               <ul className="ins-tiles">
-                {recent.map(({ s, value, delta, days, spark }) => {
+                {recent.map(({ s, value, delta, days, spark, recorded }) => {
                   const Icon = iconOf(s.id);
                   const { total, format, daily } = metric(s);
                   return (
@@ -201,6 +226,7 @@ export function Overview() {
                             : "No week before to compare with"
                           : `${changeText(s, delta)}${days < 7 ? `, from ${daysOf(days)}` : ""}`}
                       </p>
+                      <Goal s={s} days={recorded} />
                       {spark.length > 6 && (
                         <Sparkline
                           values={spark}
@@ -601,6 +627,7 @@ export function Trends() {
       return {
         s,
         byDay: new Map(all.map((p) => [p.day, p.value as number])),
+        samples: daily,
         ...typical(
           s,
           daily.map((p) => p.value as number),
@@ -651,7 +678,7 @@ export function Trends() {
       {!series.length ? (
         <NothingYet sources={sources} />
       ) : (
-        trends.map(({ s, byDay, usual, recorded, over, rolling, weekdays, standsOut }) => {
+        trends.map(({ s, byDay, usual, recorded, over, rolling, weekdays, standsOut, samples }) => {
           const told = metric(s);
           const { format, daily, total } = told;
           const draw = drawn(s);
@@ -681,6 +708,7 @@ export function Trends() {
                     : `${total ? "On average" : "Usually"} ${format(usual)}${daily}${daysBehind(told, recorded, over)}${recorded < ENOUGH_TO_DRAW ? ". Too few to draw yet" : ""}`}
                 </p>
               </div>
+              <Goal s={s} days={samples} />
               {recorded >= ENOUGH_TO_DRAW && (
                 <div className="ins-trend-charts" data-wide={same ? "" : undefined}>
                   <div>

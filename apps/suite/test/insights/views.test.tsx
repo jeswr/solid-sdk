@@ -658,6 +658,42 @@ describe("sources and refreshing", () => {
 });
 
 describe("earlier weeks", () => {
+  it("counts only whole recorded days against the current Health goals and preserves an exact target", () => {
+    const [steps, sleep] = series;
+    if (!steps || !sleep) throw new Error("missing fixture");
+    const measured = (values: number[]) =>
+      values.map((value, i) => ({ at: shiftDay("2026-11-11", -i), value }));
+    current.sources = [
+      {
+        id: "health",
+        label: "Health",
+        days: 6,
+        status: "found",
+        series: [
+          {
+            ...steps,
+            goal: 8001,
+            points: measured([100, 8001, 8000, 8100, 4000, 0, 9900, 20, 9450]),
+          },
+          { ...sleep, goal: 450, points: measured([600, 450, 449, 458]) },
+        ],
+      },
+    ];
+    show(<Overview />);
+    expect(screen.getByText("Current goal of 8,001 steps")).toBeTruthy();
+    expect(screen.getByText("Met on 3 of 7 recorded days")).toBeTruthy();
+    expect(screen.getByText("Current goal of 7 h 30 min")).toBeTruthy();
+    expect(screen.getByText("Met on 2 of 3 recorded nights")).toBeTruthy();
+    cleanup();
+    asked = new URLSearchParams("week=1");
+    show(<Overview />);
+    expect(screen.getByText("Met on 1 of 1 recorded day")).toBeTruthy();
+    expect(screen.queryByText(/recorded nights/)).toBeNull();
+    cleanup();
+    asked = new URLSearchParams("period=30");
+    show(<Trends />);
+    expect(screen.getByText("Met on 4 of 8 recorded days")).toBeTruthy();
+  });
   it("names the days behind a short total and gives one mood without a change", () => {
     const old = shiftDay("2026-11-11", -9);
     const moods = {

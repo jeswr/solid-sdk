@@ -1,5 +1,6 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { calendarDay, dailySeries, shiftDay } from "@jeswr/suite-insights";
+import { validGoal } from "@/apps/health/lib/data/goals";
 import { MAX_CACHE_CHARS } from "@/lib/offline/read-cache";
 import type { PodSession } from "@/lib/session/pod-session";
 import { APPS } from "../lib/apps";
@@ -8,7 +9,7 @@ import type { Measure, Source } from "../lib/sources";
 import { insightsCacheKey } from "./offline-cache-key";
 import type { LastRead } from "./store";
 
-type SavedMeasure = Pick<Measure, "id" | "weightUnit"> & { values: [string, number][] };
+type SavedMeasure = Pick<Measure, "id" | "weightUnit" | "goal"> & { values: [string, number][] };
 type SavedSource = Pick<Source, "id" | "status" | "droppedPoints"> & { series: SavedMeasure[] };
 
 function restore(source: SavedSource, start: string, end: string): Source {
@@ -27,7 +28,7 @@ function restore(source: SavedSource, start: string, end: string): Source {
   const series = source.series.map((item): Measure => {
     if (!item.id.startsWith(`${id}.`) || seen.has(item.id)) throw new TypeError("Wrong source");
     seen.add(item.id);
-    const { weightUnit } = item;
+    const { weightUnit, goal } = item;
     let previous = "";
     const points = item.values.map(([at, value]) => {
       if (
@@ -46,6 +47,9 @@ function restore(source: SavedSource, start: string, end: string): Source {
     return {
       ...measure(item.id),
       points,
+      ...(typeof goal === "number" &&
+        ((item.id === "health.steps" && validGoal("steps", goal)) ||
+          (item.id === "health.sleep" && validGoal("sleep", goal * 60))) && { goal }),
       ...(item.id === "health.weight" &&
         (weightUnit === "kg" || weightUnit === "lb" || weightUnit === "st") && { weightUnit }),
     };
@@ -113,8 +117,9 @@ export class InsightsCopy {
         series:
           status !== "found"
             ? []
-            : series.map(({ id, weightUnit, points, aggregation }) => ({
+            : series.map(({ id, weightUnit, points, aggregation, goal }) => ({
                 id,
+                goal,
                 weightUnit,
                 values: dailySeries(points, this.timeZone, aggregation).map(({ day, value }) => [
                   day,
