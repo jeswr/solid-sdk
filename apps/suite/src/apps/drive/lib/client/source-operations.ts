@@ -37,7 +37,7 @@ export async function sourceOperation<T>(
     if (!used.ready || !waits || held.size > 0) throw new DriveOperationInProgressError(used.url);
     await until(used.ready, signal);
   }
-  let finished = () => {};
+  let finished!: () => void;
   const ready = new Promise<void>((resolve) => {
     finished = resolve;
   });

@@ -191,6 +191,7 @@ export async function buildZip(
       }
       let blob: Blob | undefined;
       await whenMade(entry.url, signal);
+      signal?.throwIfAborted();
       try {
         blob = await client.read(entry.url, {
           limit: maxBytes - bytes,

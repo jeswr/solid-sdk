@@ -306,3 +306,81 @@ it("closes what belongs to a presentation whose deletion was interrupted after t
   expect([...(await access.read()).keys()]).toEqual([]);
   expect(await listTrash(client, drive)).toEqual([]);
 });
+
+/** Drive on the same pod, which refuses some requests. */
+const refusingDrive = (
+  { pod }: Pick<Awaited<ReturnType<typeof setup>>, "pod">,
+  refuse: (method: string, url: string) => boolean,
+) =>
+  createSolidDriveClient({
+    storageUrl: DEMO_ROOT,
+    webId: DEMO_WEBID,
+    fetch: async (input, init) =>
+      refuse(init?.method ?? "GET", String(input instanceof Request ? input.url : input))
+        ? new Response(null, { status: 403 })
+        : pod.fetch(input, init),
+  });
+it("names what couldn't be removed with a presentation deleted forever", async () => {
+  const all = await shared();
+  const { opened, repository, client, drive, item, picture, session } = all;
+  await new CommentAccess(session, item.url).write(new Map([[FRIEND, "commenter"]]));
+  const versions = new DeckVersions(session, opened.container);
+  await keepingVersions(opened, versions).save(await opened.read(item.url), item.deck);
+  await repository.remove(await opened.read(item.url));
+  const entries = await listTrash(client, drive);
+  const parts = refusingDrive(
+    all,
+    (method, url) => method === "DELETE" && url.startsWith(opened.container),
+  );
+  const { done, failed } = await deleteForever(parts, drive, entries);
+  expect(done).toHaveLength(1);
+  expect(failed.map(({ url }) => url)).toEqual([picture, commentsFolder(item.url), item.url]);
+});
+it("says so when what lies beside a presentation deleted forever can't be listed", async () => {
+  const all = await shared();
+  const { opened, repository, client, drive, item } = all;
+  await repository.remove(await opened.read(item.url));
+  const entries = await listTrash(client, drive);
+  const { failed } = await deleteForever(
+    refusingDrive(all, (method, url) => method === "GET" && url === opened.container),
+    drive,
+    entries,
+  );
+  expect(failed.map(({ url }) => url)).toEqual([item.url]);
+});
+it("keeps the pictures beside a file that isn't a presentation, and not for one that is gone", async () => {
+  const { repository, opened, client, drive, item, picture, pod } = await shared();
+  const lost = await opened.create(newDeck());
+  await repository.remove(lost);
+  const other = new URL("other.ttl", opened.container);
+  await pod.fetch(other, {
+    method: "PUT",
+    headers: { "content-type": "text/turtle" },
+    body: "<#a> <#b> <#c>.",
+  });
+  await repository.remove(await opened.read(item.url));
+  const [first, second] = await listTrash(client, drive);
+  const [gone, deck] = first?.original === lost.url ? [first, second] : [second, first];
+  await pod.fetch(gone?.url as string, { method: "DELETE" });
+  await deleteForever(client, drive, [deck as NonNullable<typeof deck>]);
+  expect((await pod.fetch(picture)).status).toBe(200);
+});
+it("removes the pictures when Trash has no list any more and the server names no file types", async () => {
+  const { repository, opened, client, drive, item, picture, pod } = await shared();
+  await repository.remove(await opened.read(item.url));
+  const entries = await listTrash(client, drive);
+  const list = client.list.bind(client);
+  const readRdf = client.readRdf.bind(client);
+  let emptied = false;
+  vi.spyOn(client, "list").mockImplementation(async (...args) => {
+    // Another window empties Trash while what lies beside the presentation is looked up.
+    emptied ||= args[0] === opened.container;
+    return (await list(...args)).map(({ contentType: _type, ...file }) => file);
+  });
+  vi.spyOn(client, "readRdf").mockImplementation(async (...args) =>
+    emptied && args[0].includes("rash") ? undefined : readRdf(...args),
+  );
+  expect((await deleteForever(client, drive, entries)).failed).toEqual([]);
+  expect(emptied).toBe(true);
+  expect((await pod.fetch(picture)).status).toBe(404);
+});
