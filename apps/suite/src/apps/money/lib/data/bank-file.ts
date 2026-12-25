@@ -122,6 +122,15 @@ async function matchedBefore(
   return (await Promise.all(sources.map(read))).find((found) => found);
 }
 
+/**
+ * Whether an earlier file settled what amounts without a minus are: it was turned round, or came
+ * in with as many of them.
+ */
+function plusSettled({ options, rows }: { options: CsvOptions; rows: readonly string[][] }) {
+  if (options.flip || options.unmarked || typeof options.columns.amount !== "number") return true;
+  const amounts = cellsOf(rows, options.columns.amount);
+  return amounts.filter((amount) => !hasSigns([amount])).length * 2 >= amounts.length;
+}
 const signsAlone = ({ columns }: CsvOptions) =>
   columns.amount !== undefined && columns.marker === undefined;
 
@@ -188,6 +197,7 @@ export async function readBankFile(
           kind: "columns",
           mapping: { ...mapping, unclear: undefined, options },
           sure: true,
+          bySign: signsAlone(options) && !plusSettled(before),
         };
       if (saved !== undefined)
         return {
@@ -205,7 +215,7 @@ export async function readBankFile(
         kind: "columns",
         mapping,
         sure: true,
-        bySign: !before && signsAlone(mapping.options),
+        bySign: !(before && plusSettled(before)) && signsAlone(mapping.options),
       };
     // One that was started as it is, is also finished, or known as imported, as it is.
     if ((await importStatus(once, text)) !== "new") return { kind: "columns", mapping, sure: true };
@@ -213,14 +223,17 @@ export async function readBankFile(
   try {
     const statement = await readStatement(file, undefined, answers);
     const [lines = ""] = statement.parts.map((part) => part.text.split("\n", 1)[0]);
-    // Money in and out turned round for this account once are turned round again.
-    const before = await matchedBefore(once, account, transactions, lines.split(","));
+    // Money in and out turned round for this account once are turned round again, if the reader goes
+    // by the same thing. A month with one kind of payment can hide what the next one shows.
+    const by = statement.bySign ? "signs" : "words";
+    const last = await matchedBefore(once, account, transactions, lines.split(","));
+    const before = last && (last.options.by ?? by) === by ? last : undefined;
     return {
       kind: "bank",
       statement,
-      options: { ...PART_OPTIONS, ...(before?.options.flip && { flip: true }) },
+      options: { ...PART_OPTIONS, by, ...(before?.options.flip && { flip: true }) },
       ...(!isKnownBankCsv(text) && { unclear: statement.doubt ?? mapping?.doubted }),
-      bySign: !before && statement.bySign === true,
+      bySign: statement.bySign === true && !(before && plusSettled(before)),
     };
   } catch (cause) {
     // Matching columns can't help a file that has nothing in them.

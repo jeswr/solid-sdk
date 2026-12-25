@@ -341,7 +341,7 @@ type Written = Way | "none" | undefined;
 const codeOf = (value: string): Way | undefined =>
   value.length > MAX_LABEL_CHARS ? undefined : INDICATORS[plain(value).replace(".", "")];
 const OUT_WORDS =
-  /\b(?:debit(?:s|ed)?|withdraw(?:als?|n)|dr|(?:paid|money) out|purchases?|sales?)\b/i;
+  /\b(?:debit(?:s|ed)?|withdraw(?:als?|n)|dr|(?:paid|money) out|purchases?|sale)\b/i;
 const IN_WORDS =
   /\b(?:credit(?:s|ed)?|deposit(?:s|ed)?|cr|(?:paid|money) in|payments? received|refund(?:s|ed)?)\b/i;
 /** Which way the words in a cell say that money went, as in "Direct Debit". */
@@ -350,6 +350,8 @@ function wordOf(value: string): Way | undefined {
   const out = OUT_WORDS.test(value);
   return out === IN_WORDS.test(value) ? undefined : out ? "out" : "in";
 }
+/** Names of columns whose letters are directions. Many banks leave the name out. */
+const DIRECTION_NAME = /^$|dir|type|sign|indic|d ?\/ ?c|c ?\/ ?d|s ?\/ ?h|cr|dr|richting|bij/i;
 /** Without a sign an amount counts as money in. */
 const goesAgainst = (way: Way | undefined, written: Written) =>
   way !== undefined && written !== "none" && way !== (written ?? "in");
@@ -364,6 +366,7 @@ interface Directions {
  * amounts say themselves. Where they say nothing, a column with a direction on every row is used.
  */
 function directionsOf(
+  headers: readonly string[],
   rows: readonly (readonly string[])[],
   others: readonly number[],
   written: readonly Written[],
@@ -373,8 +376,12 @@ function directionsOf(
     const cells = rows.map((row) => row[column]?.trim() ?? "");
     const codes = cells.every(codeOf) ? cells.map(codeOf) : undefined;
     const ways = codes ?? cells.map(wordOf);
-    // One word on every row can be a card's kind, and one letter anything.
-    const doubtful = !codes || new Set(ways).size < 2;
+    // One word on every row can be a card's kind, and letters anything, as in "Class".
+    const letters = cells.some((cell) => cell.length < 2);
+    const doubtful =
+      !codes ||
+      new Set(ways).size < 2 ||
+      (letters && !DIRECTION_NAME.test(headers[column] as string));
     return { column, ways, doubtful };
   });
   if (!signed) {
@@ -385,9 +392,12 @@ function directionsOf(
       whole.find(({ column }) => rows.every((row) => (row[column]?.trim().length ?? 0) > 1));
     if (use) return { use };
   }
+  // One word beside signs is the kind of the card, unless it is one that no card is called.
   const against = found.find(
-    ({ ways }) =>
-      (!signed || new Set(ways.filter(Boolean)).size > 1) &&
+    ({ column, ways }) =>
+      (!signed ||
+        new Set(ways.filter(Boolean)).size > 1 ||
+        rows.some((row) => /^(?:purchase|sale)$/i.test(row[column]?.trim() ?? ""))) &&
       ways.some((way, row) => goesAgainst(way, written[row])),
   );
   return against ? { doubt: against.column } : {};
@@ -489,6 +499,7 @@ export function readPlainCsv(text: string, answers: PlainCsvAnswers = {}): Plain
       : indicated
         ? { doubt: mixedUp(rows, columns.indicator as number, written) }
         : directionsOf(
+            layout.headers,
             rows,
             layout.headers.map((_, column) => column).filter((column) => !taken.has(column)),
             written,

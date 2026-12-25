@@ -40,6 +40,8 @@ export interface CsvOptions {
   readonly flip?: boolean;
   /** A person said that no column tells debits from credits, whatever one seems to say. */
   readonly unmarked?: boolean;
+  /** What a bank's reader went by. A flip for the one says nothing about the other. */
+  readonly by?: "signs" | "words";
   /** Takes only the rows with this value in this column, from a file of several accounts. */
   readonly only?: { readonly column: number; readonly value: string };
 }
