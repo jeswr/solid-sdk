@@ -565,6 +565,9 @@ framework-independent, in-memory history. Import `UndoEntry`, `UndoStack`, `Undo
 - `push({ label, scope, undo, redo?, expiresAt? })` returns a unique ID and clears only
   that scope's redo history. `undo(scope)` selects the latest live entry;
   `undoById(id)` selects the exact entry offered by a toast; `redo(scope)` reapplies it.
+- `amend(id, label)` corrects the label of an entry pushed before its change was finished;
+  `amend(id, undefined)` takes back an entry whose change failed. It returns `false` once the
+  entry is no longer pending.
 - All callbacks receive an `AbortSignal`. One callback runs at a time across the stack;
   concurrent requests resolve `{ status: 'busy' }`. Results are `{ status: 'done', id,
   label }` (the entry that ran), `nothing`, `busy`, `expired`, or `{ status: 'failed', error }`. Expiry uses milliseconds since

@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   save: vi.fn(),
   remove: vi.fn(),
   undo: vi.fn(),
+  amend: vi.fn(),
   toastError: vi.fn(),
   toastSuccess: vi.fn(),
   connection: "online",
@@ -60,7 +61,9 @@ vi.mock("next/navigation", async () => {
     useRouter: () => address,
   };
 });
-vi.mock("@/shell/undo/provider", () => ({ useOptionalUndo: () => ({ push: mocks.undo }) }));
+vi.mock("@/shell/undo/provider", () => ({
+  useOptionalUndo: () => ({ push: mocks.undo, amend: mocks.amend }),
+}));
 vi.mock("@/lib/session/pod-session", () => ({
   PodSessionProvider: ({ children }: { children: ReactNode }) => children,
 }));
@@ -83,6 +86,8 @@ beforeEach(() => {
   mocks.save.mockReset();
   mocks.remove.mockReset();
   mocks.undo.mockReset();
+  mocks.undo.mockReturnValue("undo-1");
+  mocks.amend.mockReset();
   address.current = "/media";
   mocks.connection = "online";
   mocks.toastError.mockReset();
@@ -377,13 +382,15 @@ it("can undo a deletion as soon as the item is gone, also when it then fails", a
   removing[0]?.resolve();
   await act(() => undoing);
   expect(mocks.save).toHaveBeenCalledOnce();
+  expect(mocks.amend).not.toHaveBeenCalled();
 
   act(() => address.push(itemHref(item)));
   fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
   await waitFor(() => expect(removing).toHaveLength(2));
   removing[1]?.reject(new Error("Server error"));
   await waitFor(() => expect(mocks.toastError).toHaveBeenCalledOnce());
-  // It is on the shelf still, so there is nothing to put back.
+  // It is on the shelf still, so there is nothing to put back, and "Deleted" is no longer said.
+  expect(mocks.amend).toHaveBeenCalledExactlyOnceWith("undo-1", undefined);
   await act(mocks.undo.mock.lastCall?.[0].undo);
   expect(mocks.save).toHaveBeenCalledOnce();
 });

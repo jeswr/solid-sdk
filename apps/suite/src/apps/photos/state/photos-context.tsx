@@ -688,8 +688,8 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
       // Offered as soon as the photos are gone from the screen, so that Ctrl+Z means this deletion
       // and not the change before it. The undo waits until they were moved.
       const own = photos.filter(({ readOnly }) => !readOnly);
-      if (own.length)
-        offerUndo(deletedMessage(own), async () => {
+      if (own.length) {
+        const correct = offerUndo(deletedMessage(own), async () => {
           await moving;
           // Whatever couldn't be deleted is in the library still.
           if (!urls.length) return true;
@@ -698,6 +698,14 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
             photos.filter(({ ref }) => moved.has(ref)),
           );
         });
+        // What couldn't be deleted is said on its own; this counts only what was.
+        void moving.then(() => {
+          const gone = own.filter(({ ref }) => moved.has(ref));
+          if (gone.length === own.length) return;
+          if (!gone.length) return correct(undefined);
+          correct(`Deleted ${gone.length} of ${own.length} photos`);
+        });
+      }
       return moving.then((ok) => ok && complete);
     },
     [io, run, access, session.webId, restore, counting, offerUndo],

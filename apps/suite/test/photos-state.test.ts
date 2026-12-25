@@ -15,13 +15,14 @@ import { scenes } from "./photos-scenes";
 /** These tests exercise storage, not owner-only policy: every destination passes. */
 const ownerOnly = async () => true;
 
-const messages = vi.hoisted(() => ({ error: vi.fn() }));
+const messages = vi.hoisted(() => ({ error: vi.fn(), dismiss: vi.fn() }));
 vi.mock("@jeswr/suite-ui", () => ({ toast: Object.assign(vi.fn(), messages) }));
 const ROOT = "https://state.demo.pod/";
 const NOW = "2026-11-01T12:00:00Z";
 async function setup(count = 1) {
   vi.mocked(toast).mockClear();
   messages.error.mockReset();
+  messages.dismiss.mockReset();
   const pod = createDemoPod({ root: ROOT });
   let intercept: ((url: string, method: string) => Promise<Response | undefined>) | undefined;
   const omitEtags = new Set<string>();
@@ -135,13 +136,18 @@ it("reports a failure on the second bulk trash photo and offers Undo for every s
   expect(s.state.photos.map((photo) => photo.ref)).toEqual([second.ref]);
   expect(s.state.trash).toHaveLength(2);
   expect(messages.error).toHaveBeenCalledWith("1 photo couldn't be deleted. Please try again.");
-  expect(toast).toHaveBeenCalledWith(
+  // Said when they left the screen, and corrected once one of them turned out to be there still.
+  expect(vi.mocked(toast).mock.calls.map(([message]) => message)).toEqual([
     "Deleted 3 photos",
+    "Deleted 2 of 3 photos",
+  ]);
+  expect(toast).toHaveBeenLastCalledWith(
+    "Deleted 2 of 3 photos",
     expect.objectContaining({ action: expect.objectContaining({ label: "Undo" }) }),
   );
   const options = vi
     .mocked(toast)
-    .mock.calls.find(([message]) => message === "Deleted 3 photos")?.[1];
+    .mock.calls.find(([message]) => message === "Deleted 2 of 3 photos")?.[1];
   const undo = options?.action;
   if (!undo || typeof undo !== "object" || !("onClick" in undo)) throw new Error("Missing Undo");
   await act(async () => {
@@ -151,6 +157,21 @@ it("reports a failure on the second bulk trash photo and offers Undo for every s
   expect(s.state.trash).toHaveLength(0);
   await s.remount();
   expect(s.state.photos).toHaveLength(3);
+});
+it("no longer says that photos were deleted when none could be", async () => {
+  const s = await setup(2);
+  vi.mocked(toast).mockReturnValue("deleted");
+  s.intercept(async (url, method) =>
+    method === "PUT" && url.startsWith(`${s.io.root}.trash/`)
+      ? new Response(null, { status: 500 })
+      : undefined,
+  );
+  await act(async () => {
+    expect(await s.state.moveToTrash([...s.state.photos])).toBe(false);
+  });
+  expect(s.state.photos).toHaveLength(2);
+  expect(messages.dismiss).toHaveBeenCalledExactlyOnceWith("deleted");
+  expect(messages.error).toHaveBeenCalledWith("2 photos couldn't be deleted. Please try again.");
 });
 // Ctrl+Z used to bring back the photo that was deleted before it.
 it("offers to undo a deletion while it is on its way, and puts back only what was moved", async () => {

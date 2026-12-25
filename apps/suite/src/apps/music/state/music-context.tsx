@@ -369,8 +369,12 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
       },
     );
     const unsubscribe = session.subscribe((url) => {
+      const root = musicRoot(session.storageUrl);
       if (
-        url.startsWith(musicRoot(session.storageUrl)) ||
+        url.startsWith(root) ||
+        // A folder above Music: what was read from it may be out of date, also after a page that
+        // opened on saved answers has reached the pod.
+        (url.endsWith("/") && root.startsWith(url)) ||
         url.startsWith(new URL("integrations/spotify/", session.storageUrl).href)
       ) {
         clearTimeout(timer);

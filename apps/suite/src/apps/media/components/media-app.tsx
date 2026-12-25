@@ -305,15 +305,19 @@ function Tracker({ session }: { session: PodSession }) {
       toast.error(plainError(error, `Couldn't save ${record.data.title}. Try again.`)),
     );
   };
+  /** Returns how to take the offer back, when nothing was changed after all. */
   const offerUndo = (label: string, restore: () => Promise<void>) => {
-    if (undo) undo.push({ label, undo: restore });
-    else
-      toast(label, {
-        action: {
-          label: "Undo",
-          onClick: () => void restore().catch(() => toast.error("Couldn't undo this change.")),
-        },
-      });
+    if (undo) {
+      const id = undo.push({ label, undo: restore });
+      return () => undo.amend(id, undefined);
+    }
+    const id = toast(label, {
+      action: {
+        label: "Undo",
+        onClick: () => void restore().catch(() => toast.error("Couldn't undo this change.")),
+      },
+    });
+    return () => void toast.dismiss(id);
   };
   const changeWithUndo: MediaContextValue["changeWithUndo"] = async (record, patch, label) => {
     const before = Object.fromEntries(
@@ -352,7 +356,7 @@ function Tracker({ session }: { session: PodSession }) {
     const removing = store.remove(record);
     // Offered as soon as the item is gone from the shelf, so that Ctrl+Z means this deletion and
     // not the change before it. The undo waits for the pod's answer.
-    offerUndo(`Deleted '${record.data.title}'`, async () => {
+    const takeBack = offerUndo(`Deleted '${record.data.title}'`, async () => {
       const deleted = await removing.catch(() => undefined);
       // It couldn't be deleted, so it is on the shelf still.
       if (!deleted) return;
@@ -362,6 +366,7 @@ function Tracker({ session }: { session: PodSession }) {
     try {
       await removing;
     } catch (error) {
+      takeBack();
       if (draft) void drafts.putBack({ ...draft, focused: false });
       toast.error(plainError(error, `Couldn't delete ${record.data.title}. Try again.`));
     }
