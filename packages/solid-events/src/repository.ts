@@ -74,6 +74,7 @@ import type { Reply } from "./summary.js";
 
 const INVITATION_BYTES = 2 * 1024 * 1024;
 const REPLY_BYTES = 64 * 1024;
+const REPLY_LIST_BYTES = 2 * 1024 * 1024;
 const LIST_CONCURRENCY = 8;
 /** Another tab that keeps a guest list up to date can write it just before it is deleted. */
 const REMOVAL_PASSES = 5;
@@ -352,6 +353,16 @@ export interface ReplyList {
   members: string[];
 }
 
+async function replyMembers(fetch: typeof globalThis.fetch, container: string) {
+  const listed = await readContainerMembers(fetch, container, {
+    scope: container,
+    maxBytes: REPLY_LIST_BYTES,
+  });
+  return (listed ?? []).map(({ url }) => url);
+}
+const replyFile = (url: string) =>
+  !url.endsWith("/") && !url.endsWith(".acl") && !url.endsWith(".acr");
+
 /** Keep per-file failures separate from container access denial.
  * Solid listings have no ordering/offset contract: list once, then page that snapshot.
  * fetch-rdf's exported streaming reader supplies the byte cap (storage boundedText is internal). */
@@ -368,11 +379,7 @@ export async function readReplies(
   let members: readonly string[] | undefined = options.members;
   if (!members) {
     try {
-      const listed = await readContainerMembers(transport, container, {
-        scope: container,
-        maxBytes: 2 * 1024 * 1024,
-      });
-      members = (listed ?? []).map(({ url }) => url);
+      members = await replyMembers(transport, container);
     } catch (error) {
       if (
         (error instanceof RdfFetchError && error.code === "PARSE_LIMIT") ||
@@ -390,9 +397,7 @@ export async function readReplies(
       throw error;
     }
   }
-  const files = members.filter(
-    (url) => !url.endsWith("/") && !url.endsWith(".acl") && !url.endsWith(".acr"),
-  );
+  const files = members.filter(replyFile);
   const page = files.slice(offset, offset + 200);
   const replies: (Reply | undefined)[] = new Array(page.length);
   let invalid = 0;
@@ -1198,7 +1203,7 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
   async function writeGuestList(
     event: Invitation,
     guests: (list: GuestList) => readonly ListedGuest[],
-    ensureCurrent?: () => void,
+    ensureCurrent?: (present?: ReadonlySet<string>) => void,
   ): Promise<GuestList | undefined> {
     const { storage } = await getClient();
     const there = await storedGuestList(storage, event.url);
@@ -1206,9 +1211,16 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
     const list = { ...there.list, guests: [...guests(there.list)] };
     if (sameGuests(list.guests, there.list.guests)) return there.list;
     const body = await serializeGuestList(event.url, list, listFactory());
+    // A different device may have removed a reply before this tab even read the public
+    // list. Its ETag alone can't catch that. Only check when about to publish names.
+    let present: Set<string> | undefined;
+    if (ensureCurrent && list.guests.length) {
+      const container = new URL("rsvps/", event.url).href;
+      present = new Set((await replyMembers(fresh, container)).filter(replyFile));
+    }
     if (hiding.has(event.url)) return undefined;
     // The host may have deleted a reply or started a newer update during serialization.
-    ensureCurrent?.();
+    ensureCurrent?.(present);
     const { created } = await storage.write(guestListUrl(event.url), body, {
       contentType: "text/turtle",
       ifMatch: there.etag,
@@ -1541,11 +1553,12 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
     /** Write who is coming to a list that guests can see. `guests` is given what the list says now,
      * and returns what it should say. Never makes a list: one that was taken away stays away, and one
      * that is being hidden is left to go. `ensureCurrent` can throw to stop an obsolete write
-     * immediately before it goes out, including one that follows a slow earlier write. */
+     * immediately before it goes out, including one that follows a slow earlier write.
+     * For a nonempty list it receives the URLs still in the replies folder. */
     async updateGuestList(
       event: Invitation,
       guests: (list: GuestList) => readonly ListedGuest[],
-      ensureCurrent?: () => void,
+      ensureCurrent?: (present?: ReadonlySet<string>) => void,
     ): Promise<GuestList | undefined> {
       assertWithinPodScope(base, event.url);
       const before = listUpdates.get(event.url);

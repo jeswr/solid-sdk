@@ -420,6 +420,20 @@ it("works from the host's switch to the guest's page on one pod", async () => {
   expect((await real.readGuestList(pod.fetch, listed.url, DataFactory))?.guests).toEqual([
     { name: "Cleo", response: yes },
   ]);
+  // Another tab can delete a reply without the old tab knowing about it. Even if it
+  // refreshes the public document afterwards, its stale snapshot cannot put Cleo back.
+  const other = createEventsRepository({
+    fetch: pod.fetch,
+    storageRoot: Root,
+    owner: `${Root}me`,
+    demo: true,
+    factory: DataFactory,
+  });
+  await other.removeReply(listed, (replies[0] as Reply).url);
+  await bringUpToDate({ repository: other } as never, pod.fetch, listed, loaded());
+  expect((await real.readGuestList(pod.fetch, listed.url, DataFactory))?.guests).toEqual([]);
+  await bringUpToDate({ repository } as never, pod.fetch, listed, loaded({ replies }));
+  expect((await real.readGuestList(pod.fetch, listed.url, DataFactory))?.guests).toEqual([]);
   await repository.hideGuestList(listed);
   expect(await real.readGuestList(pod.fetch, listed.url, DataFactory)).toBeUndefined();
 });

@@ -33,12 +33,12 @@ const OFF: HostedList = { status: "off", earlier: 0 };
 async function everyReply(
   fetch: typeof globalThis.fetch,
   url: string,
-  state: RepliesState,
+  state: Pick<RepliesState, "replies" | "nextOffset" | "members" | "missed" | "listingLimited">,
 ): Promise<Reply[]> {
   // A missing one may be somebody's latest answer, and the one before it would be shown instead.
   // Files that aren't replies don't count, or anyone could stop the list with one.
   const missing = () => new Error("Some replies couldn't be read");
-  if (state.missed) throw missing();
+  if (state.missed || state.listingLimited) throw missing();
   const replies = [...state.replies];
   let offset = state.nextOffset;
   while (offset !== null) {
@@ -63,14 +63,26 @@ export async function bringUpToDate(
   const turn = (turns.get(event.url) ?? 0) + 1;
   turns.set(event.url, turn);
   const overtaken = () => turns.get(event.url) !== turn;
+  let stale = false;
   const update = async (): Promise<HostedList> => {
-    const replies = await everyReply(fetch, event.url, state);
+    const read: typeof fetch = stale
+      ? (input, init) => fetch(input, { ...init, cache: "no-store" })
+      : fetch;
+    const replies = await everyReply(
+      read,
+      event.url,
+      stale ? await readReplies(read, event.url) : state,
+    );
     let earlier = 0;
     let kept: Reply[] = [];
-    const ensureCurrent = () => {
+    const ensureCurrent = (present?: ReadonlySet<string>) => {
       if (overtaken()) throw new Error("A later update has started");
       if (kept.some((reply) => state.deleted?.has(reply.url)))
         throw new Error("A reply was deleted");
+      if (present && kept.some((reply) => !present.has(reply.url))) {
+        stale = true;
+        throw new Error("A reply was deleted elsewhere");
+      }
     };
     const list = await repository.updateGuestList(
       event,

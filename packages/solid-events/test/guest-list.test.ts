@@ -4,6 +4,7 @@
 // pod-access code.
 import { createRequire } from "node:module";
 import { parseRdf } from "@jeswr/fetch-rdf";
+import { readContainerMembers } from "@jeswr/ldp-container";
 import { StorageError } from "@jeswr/storage-client";
 import type { DataFactory } from "@rdfjs/types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -846,6 +847,39 @@ describe("when something fails", () => {
     await updated;
     expect((await hidden).guestListVisible).toBe(false);
     expect(await missing(pod)).toBe(true);
+  });
+  it.each(
+    MODELS,
+  )("checks for replies deleted in another tab before publishing changed names on %s", async (model) => {
+    const pod = await start(model);
+    const shown = await pod.repository.create(link({ guestListVisible: true }), [], "supper");
+    const sent = await appendRsvp(pod.fetch, shown, {
+      event: `${url}#it`,
+      displayName: "Cleo",
+      guestKey: "private",
+      response: yes,
+      additionalGuests: 0,
+      repliedAt: new Date(),
+    });
+    const check = vi.fn((present?: ReadonlySet<string>) => {
+      if (!present?.has(sent.url)) throw new Error("Cleo's reply is gone");
+    });
+    const update = () =>
+      pod.repository.updateGuestList(shown, () => [{ name: "Cleo", response: yes }], check);
+    await update();
+    expect(check).toHaveBeenCalledWith(new Set([sent.url]));
+    await update();
+    expect(check).toHaveBeenCalledTimes(1);
+    await pod.repository.removeReply(shown, sent.url);
+    const clear = vi.fn();
+    await pod.repository.updateGuestList(shown, () => [], clear);
+    expect(clear).toHaveBeenCalledOnce();
+    await expect(update()).rejects.toThrow("Cleo's reply is gone");
+    vi.mocked(readContainerMembers).mockResolvedValueOnce(null);
+    await expect(update()).rejects.toThrow("Cleo's reply is gone");
+    vi.mocked(readContainerMembers).mockRejectedValueOnce(new Error("offline"));
+    await expect(update()).rejects.toThrow("offline");
+    expect((await pod.repository.guestList(shown))?.guests).toEqual([]);
   });
   it("rechecks the caller's snapshot after serializing the list, just before the write", async () => {
     const { pod, event } = await broken();
