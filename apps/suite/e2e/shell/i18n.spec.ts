@@ -8,10 +8,48 @@ import { seedDemoSession } from "../demo-session";
 for (const locale of ["en-GB", "ar"])
   test.describe(`Reading in ${locale}`, () => {
     test.use({ locale });
+    const rtl = locale === "ar";
+
+    test("the first half star and the keys agree with the order of the stars", async ({ page }) => {
+      await seedDemoSession(page);
+      await page.goto("/media");
+      await page.getByRole("button", { name: "Finished Night Ferry" }).click();
+      const rating = page.getByRole("slider", { name: "Rating", exact: true });
+      const box = await rating.boundingBox();
+      if (!box) throw new Error("Missing stars");
+      await rating.click({ position: { x: box.width * (rtl ? 0.95 : 0.05), y: box.height / 2 } });
+      await expect(rating).toHaveAttribute("aria-valuenow", "0.5");
+      const first = rating.locator(":scope > svg").first();
+      await expect(first.locator("svg")).toHaveAttribute("width", "12");
+      const scale = await first.evaluate((node) => {
+        const transform = getComputedStyle(node).transform;
+        return transform === "none" ? 1 : new DOMMatrix(transform).a;
+      });
+      expect(scale).toBe(rtl ? -1 : 1);
+      await rating.press(rtl ? "ArrowLeft" : "ArrowRight");
+      await expect(rating).toHaveAttribute("aria-valuenow", "1");
+      await rating.press(rtl ? "ArrowRight" : "ArrowLeft");
+      await expect(rating).toHaveAttribute("aria-valuenow", "0.5");
+    });
+
+    test("the category tree opens towards the next item", async ({ page }) => {
+      await seedDemoSession(page);
+      await page.goto("/money/categories");
+      const food = page.getByRole("treeitem", { name: /^Food,/ });
+      const groceries = page.getByRole("treeitem", { name: /^Groceries,/ });
+      await food.press(rtl ? "ArrowLeft" : "ArrowRight");
+      await expect(groceries).toBeFocused();
+      await groceries.press(rtl ? "ArrowRight" : "ArrowLeft");
+      await expect(food).toBeFocused();
+      await food.press(rtl ? "ArrowRight" : "ArrowLeft");
+      await expect(food).toHaveAttribute("aria-expanded", "false");
+      await food.press(rtl ? "ArrowLeft" : "ArrowRight");
+      await expect(food).toHaveAttribute("aria-expanded", "true");
+    });
+
     test("the month, its keys and the create button follow the page direction", async ({
       page,
     }) => {
-      const rtl = locale === "ar";
       const width = page.viewportSize()?.width ?? 0;
       await seedDemoSession(page);
       await page.goto("/calendar/month?d=2026-11-10");
