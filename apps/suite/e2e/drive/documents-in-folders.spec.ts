@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 // Documents from Docs, Sheets and Slides, handled in Drive like any other file: in folders, with
 // the everyday actions, and as one thing in Trash.
@@ -44,6 +45,55 @@ async function rename(page: Page, from: string, to: string) {
   await field.fill(to);
   await field.press("Enter");
 }
+
+test("Back during the first save still puts the document in the folder it came from", async ({
+  page,
+}) => {
+  // Hold the pod's reply until the editor has closed. Drive must file the saved
+  // document without sending the person back to the editor.
+  await page.addInitScript(() => {
+    let pod: typeof window.__suiteDemoPod;
+    Object.defineProperty(window, "__suiteDemoPod", {
+      get: () => pod,
+      set(next: NonNullable<typeof pod>) {
+        if (next === pod) return;
+        const send = next.fetch;
+        const asked: typeof fetch = async (input, init) => {
+          const url = input instanceof Request ? input.url : String(input);
+          if (init?.method === "PUT" && url.includes("/docs/") && sessionStorage.hold) {
+            sessionStorage.saving = "1";
+            await new Promise<void>((resolve) =>
+              addEventListener("releaseWrite", () => resolve(), { once: true }),
+            );
+          }
+          const response = await send(input, init);
+          if (init?.method === "PUT" && url.endsWith(".shortcut.ttl") && response.ok)
+            sessionStorage.filed = "1";
+          return response;
+        };
+        pod = Object.assign(next, { fetch: asked });
+      },
+    });
+  });
+  await openFolder(page, "Lisbon");
+  await page.getByRole("button", { name: "New", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Document", exact: true }).click();
+  const body = page.getByRole("textbox", { name: "Document body", exact: true });
+  await expect(body).toBeVisible({ timeout: 60_000 });
+  await page.evaluate(() => sessionStorage.setItem("hold", "1"));
+  await body.fill("The Lisbon diary");
+  await page.waitForFunction(() => sessionStorage.saving === "1");
+  await page.getByRole("link", { name: "Back to documents" }).click();
+  await expect(page).toHaveURL(/\/docs$/);
+  await page.evaluate(() => {
+    sessionStorage.removeItem("hold");
+    dispatchEvent(new Event("releaseWrite"));
+  });
+  await expect.poll(() => page.evaluate(() => sessionStorage.filed)).toBe("1");
+  await expect(page).toHaveURL(/\/docs$/);
+  await openFolder(page, "Lisbon");
+  await expect(row(page, "The Lisbon diary")).toBeVisible();
+});
 
 test("a document is filed in a folder, renamed there, and taken out again", async ({ page }) => {
   await addTo(page, "Harbour Map brief", "Lisbon");
