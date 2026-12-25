@@ -1582,15 +1582,22 @@ button.mon-chip:not(:disabled):hover {
   align-items: center;
   gap: var(--space-2);
 }
+/* Give the name room beside Add and Cancel, including in a narrow sheet. */
+.mon-parts li:has(.mon-new-category) {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.mon-parts .mon-new-category {
+  grid-column: 1 / -1;
+}
 /* Each line's place says what it is; its name is for a screen reader. */
-.mon-parts li label {
+.mon-parts li .mon-field:not(.mon-new-category) label {
   position: absolute;
   width: 1px;
   height: 1px;
   overflow: hidden;
   clip-path: inset(50%);
 }
-.mon-parts li input {
+.mon-parts li > input {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }

@@ -223,6 +223,9 @@ test("a split protects each unfinished category name until added or cancelled", 
   await button(dialog, "Split between categories").click();
   await dialog.getByLabel("Amount of part 1", { exact: true }).fill("20");
   const train = await newCategory(page, "Category of part 1", "Rail pass");
+  // The two action buttons used to leave the name zero pixels to display text.
+  expect(await train.evaluate((input) => input.clientWidth)).toBeGreaterThanOrEqual(120);
+  await expect(train).toBeInViewport({ ratio: 0.99 });
   const taxi = await newCategory(page, "Category of part 2", "Taxi");
   await expect(button(dialog, "Remove part 1")).toBeDisabled();
   await expect(button(dialog, "Don't split")).toBeDisabled();
