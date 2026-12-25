@@ -20,24 +20,30 @@ export function useKeyboardRoom(): void {
       style.removeProperty("--media-room");
       style.removeProperty("--media-room-top");
     };
+    let tallest = 0;
     const update = () => {
+      const room = Math.min(viewport.height, window.innerHeight);
+      tallest = Math.max(tallest, room);
       // Zoomed in, the part in view is smaller too, and the person moves it themselves.
-      const covered = viewport.scale <= 1.01 && window.innerHeight - viewport.height > KEYBOARD_PX;
-      if (!covered) return clear();
-      const opening = dataset.mediaKeyboard === undefined;
-      dataset.mediaKeyboard = "";
-      style.setProperty("--media-room", `${viewport.height}px`);
-      style.setProperty("--media-room-top", `${viewport.offsetTop}px`);
-      // The dialog got shorter around the field that is being typed in.
+      const zoomed = viewport.scale > 1.01;
+      if (!zoomed && window.innerHeight - viewport.height > KEYBOARD_PX) {
+        dataset.mediaKeyboard = "";
+        style.setProperty("--media-room", `${viewport.height}px`);
+        style.setProperty("--media-room-top", `${viewport.offsetTop}px`);
+      } else clear();
+      // The dialog got shorter around the field that is being typed in, whichever way that came.
       const field = document.activeElement;
-      if (opening && field?.closest(".media-dialog")) field.scrollIntoView({ block: "nearest" });
+      if (!zoomed && tallest - room > KEYBOARD_PX && field?.closest(".media-dialog"))
+        field.scrollIntoView({ block: "nearest" });
     };
     update();
     viewport.addEventListener("resize", update);
     viewport.addEventListener("scroll", update);
+    window.addEventListener("resize", update);
     return () => {
       viewport.removeEventListener("resize", update);
       viewport.removeEventListener("scroll", update);
+      window.removeEventListener("resize", update);
       clear();
     };
   }, []);

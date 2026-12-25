@@ -887,6 +887,10 @@ test("a list is made, filled by typing, put in order, noted on, and survives a r
   const list = page.getByRole("list", { name: "For the long flight" });
   await placeOf(list, "Cloud Atlas of Porto", 4, 4);
   await expect(page.getByText("3 of 4 finished")).toBeVisible();
+  // Seen: said from the list itself.
+  await menu(page, "Cloud Atlas of Porto", "Mark as finished");
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText("4 of 4 finished")).toBeVisible(opened);
 
   await list.getByRole("button", { name: "Move Paper Moons, position 1 of 4" }).focus();
   await page.keyboard.press("ArrowDown");

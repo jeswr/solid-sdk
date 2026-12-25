@@ -46,8 +46,17 @@ it("keeps dialogs in the part of the page that the keyboard leaves in view", () 
   expect(dataset.mediaKeyboard).toBe("");
   expect(style.getPropertyValue("--media-room")).toBe("450px");
   expect(style.getPropertyValue("--media-room-top")).toBe("12px");
-  resize({ height: 440 });
   expect(scrolled).toHaveBeenCalledOnce();
+  // Some browsers make the whole page shorter instead.
+  resize({ height: 800, offsetTop: 0 });
+  expect(dataset.mediaKeyboard).toBeUndefined();
+  vi.stubGlobal("innerHeight", 440);
+  Object.assign(viewport, { height: 440 });
+  window.dispatchEvent(new Event("resize"));
+  expect(dataset.mediaKeyboard).toBeUndefined();
+  expect(scrolled).toHaveBeenCalledTimes(2);
+  vi.stubGlobal("innerHeight", 844);
+  resize({ height: 440 });
   resize({ scale: 2 });
   expect(dataset.mediaKeyboard).toBeUndefined();
   resize({ scale: 1 });

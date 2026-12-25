@@ -425,10 +425,11 @@ function Tracker({ session }: { session: PodSession }) {
   /** The same entry as it is now: a change can give one from an import an address of its own. */
   const latest = (record: MediaRecord) =>
     store.getSnapshot().records.find(({ id }) => id === record.id) ?? record;
-  const addedTo = (list: MediaList, record: MediaRecord) => {
+  const addedTo = (list: MediaList, record: MediaRecord, quiet = false) => {
     const { title } = record.data;
     void onLists.add(list, [latest(record)]).then(
       (count) =>
+        quiet ||
         toast.success(
           count
             ? `Added ${title} to '${list.data.title}'`
@@ -769,7 +770,7 @@ function Tracker({ session }: { session: PodSession }) {
           listTitle={dialog.list?.data.title}
           onSaved={(record, how, more) => {
             // What was on the shelf already goes on the list as well.
-            if (dialog.list) addedTo(dialog.list, record);
+            if (dialog.list) addedTo(dialog.list, record, more);
             // A change says so itself, with its Undo, and the open form says the rest.
             else if (how !== "updated" && !more) added(record, how);
           }}

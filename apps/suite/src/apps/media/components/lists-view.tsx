@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import type { MediaList } from "@jeswr/solid-media-log";
+import type { MediaList, MediaRecord } from "@jeswr/solid-media-log";
 import {
   Button,
   DropdownMenuItem,
@@ -40,7 +40,7 @@ import {
   viewList,
 } from "../lib/lists";
 import { progressLabel } from "../lib/progress";
-import { KIND_LABELS, shelfHref, statusLabel } from "../lib/view";
+import { isOpen, KIND_LABELS, shelfHref, statusLabel } from "../lib/view";
 import { useMediaApp } from "../state/media-context";
 import { Arrange } from "./arrange";
 import { MediaCover } from "./cover";
@@ -288,7 +288,7 @@ export function ListPage({
   onEdit: (list: MediaList) => void;
   onRetry: () => void;
 }) {
-  const { records, lists, listActions, offline } = useMediaApp();
+  const { records, lists, listActions, offline, finish } = useMediaApp();
   const router = useRouter();
   const [noting, setNoting] = useState<string>();
   const view = useMemo(
@@ -386,6 +386,11 @@ export function ListPage({
             children: covers ? <ItemPoster item={item} /> : <ItemRow item={item} index={index} />,
             actions: (
               <>
+                {item.record && isOpen(item.record.data) && (
+                  <DropdownMenuItem onSelect={() => finish(item.record as MediaRecord)}>
+                    Mark as finished
+                  </DropdownMenuItem>
+                )}
                 <DropdownMenuItem onSelect={() => setNoting(item.id)}>
                   {item.note ? "Edit note" : "Add a note"}
                 </DropdownMenuItem>

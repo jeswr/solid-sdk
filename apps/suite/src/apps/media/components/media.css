@@ -991,7 +991,7 @@
   border: 0;
   padding: 0;
 }
-.media-sidebar-lists a {
+.media-sidebar .media-sidebar-lists a {
   min-height: 32px;
   padding-inline-start: calc(18px + 2 * var(--space-3));
   font-weight: 400;
@@ -1772,6 +1772,10 @@
   }
   .media-continue > div {
     height: 100%;
+  }
+  /* The season gets a line, so that "of 8" stays with its episode. */
+  .media-continue-place > span:first-child {
+    flex-basis: 100%;
   }
   .media-continue .media-actions {
     flex-wrap: nowrap;
