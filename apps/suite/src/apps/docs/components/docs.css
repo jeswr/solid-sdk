@@ -2075,6 +2075,9 @@
   }
 }
 @media print {
+  .docs-remote-selection {
+    background: none !important;
+  }
   .docs-remote-cursor {
     display: none;
   }

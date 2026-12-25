@@ -164,7 +164,7 @@ it("keeps quiet about collaboration until a live connection drops", () => {
   // How others' changes arrive is a hover away on the save status, for whoever wonders.
   view.rerender(<SaveIndicator state="saved" status="Saved" detail={collabHint("poll")} />);
   expect(screen.getByRole("status").title).toBe(
-    "Saved. Other people's changes appear within a few seconds.",
+    "Saved. Other people's changes appear after they save.",
   );
   expect(new Set((["live", "reconnecting", "updates", "poll"] as const).map(collabHint)).size).toBe(
     3,

@@ -859,7 +859,7 @@ function HydratedEditor({
     [editor, actions, mac, online, zoom, comments.reason, suggesting, controls],
   );
   const collaboration = runtime.collaboration?.mode ?? "poll";
-  const live = useDocumentLive(runtime, editor);
+  const live = useDocumentLive(runtime);
   const connected = !!runtime.stored && online && !readOnly && !runtime.trashed;
   return (
     <div className="docs-editor-shell" data-outline={outline ? "open" : "closed"}>

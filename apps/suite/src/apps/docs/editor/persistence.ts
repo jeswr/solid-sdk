@@ -211,6 +211,7 @@ export class DocumentPersistence {
     return this.version !== this.savedVersion;
   }
   private draftedAt: number | undefined;
+  private dirtySince: number | undefined;
   /** A new document whose title is still being typed: nothing but a pause or the person saves it. */
   private naming = false;
   private invalidVersion: number | undefined;
@@ -1207,11 +1208,16 @@ export class DocumentPersistence {
     if (remote.etag && remote.etag === this.stored?.etag) return;
     this.stored = remote;
     this.title = remote.data.title;
-    if (this.readerLog) return this.readerLog.refresh();
     this.body = remote.data.body;
     const extensions = baseExtensions(this.session.fetch);
     const next = getSchema(extensions).nodeFromJSON(parseDocumentHtml(this.body, extensions));
-    this.showToReader(next, embeddedPageSetup(this.body));
+    this.doc.transact(() =>
+      updateYFragment(this.doc, this.doc.getXmlFragment("prosemirror"), next, {
+        mapping: new Map(),
+        isOMark: new Map(),
+      }),
+    );
+    writePageSetup(this.doc, embeddedPageSetup(this.body));
     this.json = yDocToProsemirrorJSON(this.doc) as JSONContent;
   }
   async resolveAccessConflict(saveCopy: boolean) {
@@ -1607,10 +1613,13 @@ export class DocumentPersistence {
       // Words from a time without a connection go to the pod as soon as it is back.
       this.naming = this.online;
     }
-    const wait =
+    // Continuous typing must also reach people who only see snapshots.
+    this.dirtySince ??= Date.now();
+    const by =
       this.creation === "draft" && this.draftedAt !== undefined
-        ? Math.min(2000, Math.max(0, this.draftedAt + LONGEST_DRAFT_MS - Date.now()))
-        : 2000;
+        ? this.draftedAt + LONGEST_DRAFT_MS
+        : this.dirtySince + 3000;
+    const wait = Math.min(2000, Math.max(0, by - Date.now()));
     this.timer = setTimeout(() => void this.flush(), wait);
   }
   async forceSave() {
@@ -1619,6 +1628,7 @@ export class DocumentPersistence {
     await (this.refused ? this.reconnect() : this.flush());
   }
   async flush(): Promise<void> {
+    this.dirtySince = undefined;
     const held = this.refused && !this.asking;
     this.naming = false;
     if (this.timer && !held) clearTimeout(this.timer);
@@ -2008,24 +2018,6 @@ export class DocumentPersistence {
     this.reconnecting = flight;
     return flight.run;
   }
-  /**
-   * For a reader: where the words come from while others are writing, which is sooner than from
-   * what is saved for readers. Once it is there it stays, so that the page never goes back.
-   */
-  readerLog: { refresh(): Promise<void> } | undefined;
-  /** For a reader: show this document in place of the one on the screen. */
-  showToReader(next: ProseMirrorNode, page: PageSetup): void {
-    if (!this.readOnly || this.accessConflict || this.stopped) return;
-    this.doc.transact(() =>
-      updateYFragment(this.doc, this.doc.getXmlFragment("prosemirror"), next, {
-        mapping: new Map(),
-        isOMark: new Map(),
-      }),
-    );
-    writePageSetup(this.doc, page);
-    this.json = next.toJSON() as JSONContent;
-  }
-  /** Where the changes to the open document are saved. */
   get log(): string | undefined {
     return this.stored && this.creation === "created" ? this.updateContainer() : undefined;
   }

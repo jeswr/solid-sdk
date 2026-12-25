@@ -63,7 +63,7 @@ import {
 
 // Capture before authentication starts. Discovery and display reads never attach credentials.
 const pristineFetch = globalThis.fetch.bind(globalThis);
-export const notificationPath = "/.notifications/";
+export const nativeNotificationPath = "/.notifications/";
 export interface SolidBackendOptions {
   /** Tests inject storage or a mock OP's client here; the default is pod-auth's account manager. */
   createManager?: (options: PodAuthOptions) => AccountManager;
@@ -603,8 +603,7 @@ export class SolidBackend implements SessionBackend {
       ...(this.#native ? { nativeRedirect: true as const } : {}),
       // CSS's standard subscription service is outside the pod folder. Pin its path in
       // application policy; service descriptions cannot grant sibling paths or origins.
-      // Without it the pod can't tell the account of changes, and open items are only looked at.
-      boundary: { storageEndpoints: [notificationPath] },
+      ...(this.#native ? { boundary: { storageEndpoints: [nativeNotificationPath] } } : {}),
       // MOB-P4 S12: on native the refresh token lives in the platform secure store, gated when
       // the device supports user presence and the user turned unlock on. pod-auth moves a token
       // an earlier build left in IndexedDB there on first read. The web keeps IndexedDB.

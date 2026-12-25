@@ -1,0 +1,41 @@
+// AUTHORED-BY GPT-6.3 Astra
+
+# Live editing
+
+Use `liveServices(session, caps, resource)` from `./services` for the storage
+holding the open item. After checking edit access, pass the authorised Yjs
+log URL and the app's Y.Doc to `LiveRoom` from `./room`.
+
+```ts
+const room = new LiveRoom({ doc, container, services, changed: renderStatus });
+room.on("error", report);
+await room.whenSynced;
+room.provider.awareness.setLocalState({ user: { webId, name }, cursor: { anchor, head } });
+```
+
+- Edits to `doc` merge in both directions. Use `prepare(provider, signal)` for
+  checks on the log and `validate(replica, update)` to reject a change before
+  it reaches the app. Keep an account-scoped device copy. Call `flush()` every
+  few seconds while editing and on leaving. Only a completed save confirms
+  durability. Call `leave()` to disconnect while draining writes, then
+  `destroy()` for cleanup. Destroying immediately cancels pending writes.
+- `mode` reports `live`, `reconnecting`, `updates` or `poll`. When `shouldPoll`,
+  watch the log with `watchLive` and call `sync()` on invalidation. Keep a
+  periodic refresh for missed events. Viewers can follow saved snapshots
+  without opening a writer. A notification only asks the app to read again.
+- Listen for awareness `change` events and read `getStates()`. Validate the
+  app's own cursor and selection format. `livePerson` and `presenceNews` in
+  `./presence` handle labels and announcements. Names and positions are
+  untrusted. They grant no access and must never change content.
+- For presence alone use `openPresence(session, container, { services, instance })`
+  and its `awareness`. Call `destroy()` on exit or account change. Without
+  services or an eligible relay only tabs of this account, storage and item
+  instance meet. Keep text and edits out of awareness and browser messages.
+
+The server must protect the log with the item's permissions. Cross-device
+cursors and immediate edits require a storage-advertised `y-protocol-v1`
+service with a same-origin HTTPS ticket endpoint and WSS room. It must bind
+tickets to the exact log, check read access before delivery, enforce edit
+access on every sync message and end access on revocation. Do not configure
+a public echo service. Without a relay, other devices see saved changes via
+notifications or polling. No extra folder or access grant is required.

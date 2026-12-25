@@ -134,8 +134,8 @@ export function useDocumentSharing(
           title={title}
           collabNote={
             live
-              ? "People you share with can edit at the same time."
-              : "People you share with can edit at the same time. Changes appear within a few seconds."
+              ? "Editors can work together. This tab is connected for live editing."
+              : "Editors can work together. Saved changes can take a few seconds to appear."
           }
           session={session}
           disabledReason={disabledReason}

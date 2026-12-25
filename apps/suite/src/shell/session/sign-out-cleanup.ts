@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 import { assertWithinPodScope, isWithinPodScope } from "@jeswr/guarded-fetch";
-import { notificationPath } from "./solid-backend";
+import { nativeNotificationPath } from "./solid-backend";
 import type { SessionBackend, SuiteAccount } from "./types";
 
 type CleanupHandler = (account: SuiteAccount, fetchPod: typeof fetch | undefined) => Promise<void>;
@@ -39,7 +39,7 @@ export function beforeSignOut(
               )
                 throw new Error("Request is outside pod cleanup scope");
               if (request.method === "DELETE") {
-                const notifications = new URL(notificationPath, account.storageUrl).href;
+                const notifications = new URL(nativeNotificationPath, account.storageUrl).href;
                 if (!isWithinPodScope(notifications, request.url, { allowRoot: false }))
                   assertWithinPodScope(account.storageUrl, request.url, { allowRoot: false });
               }

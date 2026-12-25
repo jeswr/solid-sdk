@@ -127,6 +127,25 @@ async function fixture() {
   };
 }
 const runtimes: DocumentPersistence[] = [];
+it("saves an existing document during continuous typing", async () => {
+  const { runtime } = await fixture();
+  runtimes.push(runtime);
+  await runtime.open();
+  runtime.rename("Minutes");
+  await runtime.flush();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  try {
+    const save = vi.spyOn(runtime, "flush");
+    for (let key = 0; key < 8; key++) {
+      runtime.change(`<p>Line ${key}</p>`, json(`Line ${key}`));
+      await vi.advanceTimersByTimeAsync(500);
+    }
+    expect(save).toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 // Every key wrote the whole document out as HTML twice over and read it back to look for people,
 // which was slow to type against in a long report.
 it("works out what to save when it saves, not at every key", async () => {

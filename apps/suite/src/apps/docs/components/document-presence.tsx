@@ -5,9 +5,9 @@ import { PresenceAvatars, presenceColour } from "@jeswr/suite-ui";
 import type { Editor } from "@tiptap/react";
 import { yCursorPlugin, yCursorPluginKey } from "@tiptap/y-tiptap";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Awareness } from "y-protocols/awareness";
+import { type Awareness, livePerson, presenceNews } from "@/lib/live/presence";
 import type { PodSession } from "@/lib/session/pod-session";
-import { liveCursor, livePerson, presenceNews } from "../lib/editor/live-cursor";
+import { liveCursor } from "../lib/editor/live-cursor";
 
 /** How long a name stands beside a cursor that has moved. */
 const NAME_FOR_MS = 2_500;
@@ -44,7 +44,7 @@ function remoteCursors(awareness: Awareness) {
   };
   const moved = () => {
     for (const [id, state] of awareness.getStates()) {
-      const place = JSON.stringify(state?.cursor ?? null);
+      const place = JSON.stringify(liveCursor(state?.cursor) ?? null);
       if (id === awareness.clientID || places.get(id) === place) continue;
       places.set(id, place);
       show(id);
@@ -59,7 +59,10 @@ function remoteCursors(awareness: Awareness) {
   awareness.on("change", moved);
   const plugin = yCursorPlugin(awareness, {
     awarenessStateFilter: (_, id, state) =>
-      id !== awareness.clientID && !!livePerson(state?.user) && !!liveCursor(state?.cursor),
+      id !== awareness.clientID &&
+      !!livePerson(state?.user) &&
+      (state.user.color == null || typeof state.user.color === "string") &&
+      !!liveCursor(state?.cursor),
     cursorBuilder: (user, id) => {
       const element = document.createElement("span");
       const label = document.createElement("span");
@@ -77,6 +80,7 @@ function remoteCursors(awareness: Awareness) {
       return element;
     },
     selectionBuilder: (user) => ({
+      class: "docs-remote-selection",
       style: `background-color:color-mix(in oklch, ${presenceColour(livePerson(user)?.id ?? "")} 25%, transparent)`,
     }),
   });

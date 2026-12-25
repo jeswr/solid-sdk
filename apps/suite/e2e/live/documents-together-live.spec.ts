@@ -68,13 +68,16 @@ async function delays(from: Page, to: Page, letters: number, gap: () => number) 
   return { median: part(0.5), most: part(0.95), worst: part(1) };
 }
 
-test("what one person types stands on the other's screen almost at once", async () => {
+test("each edit reaches the other screen through the available connection", async () => {
   const { page, theirs } = await together("Minutes of the day", "Present.");
   await page.waitForTimeout(8_000);
   // A steady hand, and single letters with pauses between them.
   const typing = await delays(page, theirs, 60, () => 90 + Math.random() * 80);
   await page.waitForTimeout(3_000);
   const single = await delays(theirs, page, 12, () => 900 + Math.random() * 600);
+  expect(typing.median).toBeGreaterThanOrEqual(0);
+  expect(single.median).toBeGreaterThanOrEqual(0);
+  expect(Math.max(typing.worst, single.worst)).toBeLessThan(30_000);
   console.log(`delay in ms, typing ${JSON.stringify(typing)}, single ${JSON.stringify(single)}`);
 });
 
@@ -100,5 +103,7 @@ test("one person alone in a document asks the pod for little", async () => {
   await page.keyboard.type(" Then sun, and a walk by the river.", { delay: 100 });
   await page.waitForTimeout(10_000);
   console.log(`requests: open and wait ${opened}, a sentence ${sent.length - opened}`);
+  expect(sent.filter((request) => request.includes("/live/"))).toEqual([]);
+  expect(sent.some((request) => request.startsWith("PUT "))).toBe(true);
   if (process.env.SHOW) console.log(sent.join("\n"));
 });
