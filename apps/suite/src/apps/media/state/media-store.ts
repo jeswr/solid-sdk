@@ -189,7 +189,8 @@ export class MediaStore {
         ? await repository.save(next, current, { attempt })
         : await repository.save(next, current);
       const record = { ...saved, id };
-      if (this.active) this.baseline.set(id, record);
+      if (!this.active) return record;
+      this.baseline.set(id, record);
       return record;
     });
   }
