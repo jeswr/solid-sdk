@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 // Every app that keeps something of yours (Ask and Agent are in assistant.spec.ts; Home and Insights do not), starting from an empty pod on a real server: create something through the screens,
 // reload, and find it again. The demo pod hides most of what a real server does differently, so
@@ -1271,12 +1272,12 @@ test("Health keeps a diary entry, a goal, a dose and a corrected reading, and In
   await sheet.getByRole("button", { name: "Save goals" }).click();
   await expect(sheet).toBeHidden();
   await page.goto("/health/medications");
-  await button(page, "Add medication").click();
+  await button(page, "Add medicine").click();
   await sheet.getByLabel("Name", { exact: true }).fill("Vitamin C");
   // Due from the first minute of the day, so there is a dose to answer whenever this runs.
-  await sheet.getByLabel("Reminder time", { exact: true }).fill("00:00");
+  await sheet.getByLabel("Dose time", { exact: true }).fill("00:00");
   await sheet.getByRole("button", { name: "Add another time" }).click();
-  await expect(sheet.getByLabel("Reminder time 2", { exact: true })).toHaveValue("12:00");
+  await expect(sheet.getByLabel("Dose time 2", { exact: true })).toHaveValue("12:00");
   await sheet.getByRole("button", { name: "Save record" }).click();
   await expect(sheet).toBeHidden();
   await button(page, /Vitamin C/).click();
