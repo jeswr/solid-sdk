@@ -86,15 +86,23 @@ describe("a booking added to a shared trip", () => {
     const kit = await shared();
     kit.state.addBooking(kit.id, dinner);
     await kit.settle();
-    // Whoever is handed control could let others in.
-    const spy = vi.spyOn(kit.store, "readers").mockReturnValue(undefined);
+    await kit.allow(kit.id, BEN, "editor");
+    const acl = `${documentOf(kit.id)}.acl`;
+    kit.wire.refuse = (method, url) =>
+      method === "GET" && url === acl ? new Response(null, { status: 403 }) : undefined;
+    kit.calls.length = 0;
     await kit.state.lookAgain(kit.id);
     expect(kit.sharing().readers).toBeUndefined();
     kit.state.shareBookings(kit.id, [kit.at("Marisol").id]);
     await kit.settle();
     expect(kit.failure).toHaveBeenLastCalledWith(expect.stringContaining("Couldn't share every"));
-    spy.mockRestore();
+    expect(kit.calls).toContain(`GET ${acl}`);
+    expect(kit.calls.filter((call) => call.startsWith("PUT"))).toEqual([]);
+    kit.wire.refuse = undefined;
+    expect(kit.sharing().readers).toBeUndefined();
     expect(await kit.who(kit.at("Marisol").id)).toEqual([]);
+    await kit.state.lookAgain(kit.id);
+    expect(kit.sharing().readers).toEqual({ people: [ANNA, BEN], editors: [BEN], link: false });
     kit.state.shareBookings("gone", []);
     await kit.settle();
     expect(kit.failure).toHaveBeenCalledTimes(2);
