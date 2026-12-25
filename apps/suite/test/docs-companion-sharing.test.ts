@@ -1225,3 +1225,36 @@ it("retains named commenters when an owner adds and then removes a group of edit
   await env.access(layout.comments, [[BOB, ["Read"]]]);
   await expect(access.change(GROUP, "viewer", new AbortController().signal)).rejects.toThrow();
 });
+
+it("checks a posted comment and reply at their own addresses before offering another attempt", async () => {
+  const env = await setup();
+  let posts = 0;
+  const send: typeof fetch = async (url, init) => {
+    const answer = await env.fetch(url, init);
+    if (init?.method !== "POST" || !answer.ok) return answer;
+    if (++posts === 1) throw new TypeError("Disconnected");
+    return new Response(null, { status: 503 });
+  };
+  const store = new DocumentCommentStore(layout.comments, DOC, send);
+  const root = await store.create("Read this", ALICE, quote, undefined, [BOB, CAROL]);
+  const reply = await store.reply(root, "Updated", BOB);
+  const list = await store.list();
+  expect(list).toEqual([{ root, replies: [reply] }]);
+  expect(posts).toBe(2);
+  expect(root.etag).toBeTruthy();
+  expect(reply.etag).toBeTruthy();
+});
+
+it("accepts only the exact comment confirmed at the new address", async () => {
+  const env = await setup();
+  const send: typeof fetch = async (url, init) => {
+    if (init?.method !== "POST") return env.fetch(url, init);
+    const body = String(init.body).replace("Read this", "Different");
+    const answer = await env.fetch(url, { ...init, body });
+    expect(answer.ok).toBe(true);
+    throw new TypeError("Disconnected");
+  };
+  const store = new DocumentCommentStore(layout.comments, DOC, send);
+  await expect(store.create("Read this", ALICE, quote)).rejects.toThrow("Disconnected");
+  expect((await store.list())[0]?.root.text).toBe("Different");
+});
