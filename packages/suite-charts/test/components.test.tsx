@@ -453,6 +453,35 @@ describe("LineChart and Legend", () => {
 });
 
 describe("BarChart", () => {
+  it("keeps the full category name for a narrow horizontal chart with shortened labels", () => {
+    let resize: ResizeObserverCallback | undefined;
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(callback: ResizeObserverCallback) {
+          resize = callback;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const label = "Average daily steps";
+    const { container } = render(
+      <BarChart
+        title="Steps"
+        orientation="horizontal"
+        unit=""
+        data={[{ id: "steps", label, value: 9511 }]}
+        roundDomain
+      />,
+    );
+    act(() =>
+      resize?.([{ contentRect: { width: 320 } } as ResizeObserverEntry], {} as ResizeObserver),
+    );
+    expect(screen.getByRole("group").getAttribute("width")).toBe("320");
+    expect(chartPoints(container)[0]?.getAttribute("aria-label")).toContain(label);
+    expect(container.querySelector(".sc-point text")?.textContent).toBe(`${label.slice(0, 15)}…`);
+  });
   it("can label both ends of the value axis when all bars exceed the last inner tick", () => {
     const data = [7000, 8000, 9500].map((value, i) => ({ id: String(i), label: "Day", value }));
     const { container, rerender } = render(
