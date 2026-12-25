@@ -1,0 +1,322 @@
+// AUTHORED-BY Claude Opus 5.6
+import { DOMSerializer, type Fragment, type Mark, type Node, type Schema } from "@tiptap/pm/model";
+import {
+  NodeSelection,
+  Plugin,
+  PluginKey,
+  TextSelection,
+  type Transaction,
+} from "@tiptap/pm/state";
+import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
+import { type Editor, Extension, type JSONContent } from "@tiptap/react";
+import { ySyncPluginKey, yUndoPluginKey } from "@tiptap/y-tiptap";
+import type { Doc } from "yjs";
+import {
+  EMPTY_NOTE,
+  embedFootnotes,
+  type FootnoteSign,
+  footnoteHref,
+  footnoteId,
+  footnoteMap,
+  footnoteNumbers,
+  footnoteSigns,
+  jsonWords,
+  type Footnotes as Notes,
+  newFootnoteId,
+  readNote,
+  SIGN,
+  writeNote,
+} from "../lib/editor/footnotes";
+import { suggestionAction } from "../lib/editor/suggestions";
+
+interface State {
+  signs: FootnoteSign[];
+  decorations: DecorationSet;
+}
+export const footnoteKey = new PluginKey<State>("docsFootnotes");
+
+export interface FootnoteStorage {
+  document: Doc | null;
+  /** Notes that came with the last paste, until their signs are in the document. */
+  pasted: Notes;
+  /** Set by the part of the page that shows the notes. */
+  open: ((id: string, how: { type: boolean }) => void) | null;
+}
+export const footnoteStorage = (editor: Editor): FootnoteStorage =>
+  (editor.storage as unknown as Record<string, FootnoteStorage>).docsFootnotes as FootnoteStorage;
+
+/** Keeps the notes of what is about to be pasted until their signs are in the document. */
+export function bringFootnotes(view: EditorView, notes: Notes) {
+  const storage = footnoteKey.get(view.state)?.spec.storage as FootnoteStorage | undefined;
+  if (storage) storage.pasted = notes;
+}
+
+/** The words of a note on one line. */
+export const noteWords = (content: readonly JSONContent[]) =>
+  content.map(jsonWords).filter(Boolean).join(" ");
+
+function describe(doc: Node, document: Doc | null): State {
+  const { signs } = footnoteSigns(doc);
+  if (!signs.length) return { signs, decorations: DecorationSet.empty };
+  const numbers = footnoteNumbers(signs.map(({ id }) => id));
+  const decorations = signs.map(({ id, from }) => {
+    const number = String(numbers.get(id));
+    const words = document ? noteWords(readNote(document, id) ?? []) : "";
+    return Decoration.inline(from, from + 1, {
+      class: "docs-footnote-mark",
+      role: "doc-noteref",
+      "data-number": number,
+      "aria-label": `Footnote ${number}${words ? `: ${words.slice(0, 300)}` : ""}`,
+    });
+  });
+  return { signs, decorations: DecorationSet.create(doc, decorations) };
+}
+
+/** The notes that the signs in a part of the document name. */
+function notesIn(part: Fragment, document: Doc | null): Notes {
+  const notes: Notes = {};
+  part.descendants((node) => {
+    const id = node.isText && node.text?.includes(SIGN) && linkOf(node);
+    if (id) notes[id] = (document && readNote(document, id)) || EMPTY_NOTE;
+  });
+  return notes;
+}
+const linkOf = (node: Node | null | undefined) =>
+  footnoteId(node?.marks.find((mark) => mark.type.name === "link")?.attrs.href);
+
+/** What leaves for the clipboard takes its notes along, numbered as in any web page. */
+class FootnoteSerializer extends DOMSerializer {
+  constructor(
+    schema: Schema,
+    private document: Doc | null,
+  ) {
+    super(DOMSerializer.nodesFromSchema(schema), DOMSerializer.marksFromSchema(schema));
+  }
+  override serializeFragment(
+    ...[part, options, target]: Parameters<DOMSerializer["serializeFragment"]>
+  ) {
+    const result = super.serializeFragment(part, options, target);
+    // Called for each nested block too, which has a target.
+    const notes = target ? {} : notesIn(part, this.document);
+    if (!Object.keys(notes).length) return result;
+    const holder = (options?.document ?? globalThis.document).createElement("template");
+    const page = holder.ownerDocument.createElement("div");
+    page.append(result);
+    holder.innerHTML = embedFootnotes(page.innerHTML, notes);
+    return holder.content;
+  }
+}
+export const footnoteSerializer = (editor: Editor) =>
+  new FootnoteSerializer(editor.schema, footnoteStorage(editor).document);
+
+/** The words of a copied part with `[1]` for each sign and the notes after them. */
+export function copiedText(part: Fragment, separator: string, document: Doc | null): string {
+  const numbers = footnoteNumbers(Object.keys(notesIn(part, document)));
+  let text = "";
+  let first = true;
+  part.descendants((node) => {
+    if (node.isTextblock) {
+      if (!first) text += separator;
+      first = false;
+    }
+    if (!node.isText) text += node.type.spec.leafText?.(node) ?? "";
+    else {
+      const id = linkOf(node);
+      text += id ? node.text?.replace(SIGN, `[${numbers.get(id)}]`) : node.text;
+    }
+  });
+  for (const [id, content] of Object.entries(notesIn(part, document)))
+    text += `${separator}[${numbers.get(id)}] ${noteWords(content)}`;
+  return text;
+}
+
+/**
+ * Keeps signs and notes in step after an edit made here: a copy gets a note of its own, words
+ * beside a sign aren't linked, and formatting that clears links leaves the sign's.
+ */
+function repair(
+  transactions: readonly Transaction[],
+  before: readonly FootnoteSign[],
+  storage: FootnoteStorage,
+  tr: Transaction,
+): Transaction | null {
+  const type = tr.doc.type.schema.marks.link;
+  const { document } = storage;
+  if (!type) return null;
+  const { signs, stray } = footnoteSigns(tr.doc);
+  for (const { from, to } of stray) tr.removeMark(from, to, type);
+  if (!before.length && !signs.length) return tr.docChanged ? tr : null;
+  const at = new Map(signs.map(({ id, from }) => [from, id]));
+  const kept = new Set<number>();
+  const used = new Set<string>();
+  const lost: number[] = [];
+  for (const { id, from } of before) {
+    let place = from;
+    let gone = false;
+    for (const step of transactions) {
+      const result = step.mapping.mapResult(place, 1);
+      gone ||= result.deletedAfter;
+      place = result.pos;
+    }
+    if (gone) continue;
+    if (at.get(place) === id) {
+      kept.add(place);
+      used.add(id);
+    } else if (!at.has(place) && tr.doc.textBetween(place, place + 1) === SIGN) {
+      if (tr.doc.resolve(place).parent.type.allowsMarkType(type)) {
+        tr.addMark(place, place + 1, type.create({ href: footnoteHref(id) }));
+        used.add(id);
+      } else lost.push(place);
+    }
+  }
+  for (const { id, from } of signs) {
+    if (kept.has(from)) continue;
+    const brought = Object.hasOwn(storage.pasted, id) ? storage.pasted[id] : undefined;
+    const known = document && readNote(document, id);
+    const differs = known && brought && JSON.stringify(known) !== JSON.stringify(brought);
+    let name = id;
+    if (used.has(id) || differs) {
+      name = newFootnoteId();
+      tr.addMark(from, from + 1, type.create({ href: footnoteHref(name) }));
+    }
+    used.add(name);
+    if (document && (name !== id || !known))
+      writeNote(document, name, brought ?? known ?? EMPTY_NOTE);
+  }
+  // A code block holds no links, so it can hold no sign.
+  for (const from of lost.sort((a, b) => b - a)) tr.delete(from, from + 1);
+  return tr.docChanged ? tr : null;
+}
+
+export const Footnotes = Extension.create<{ document: Doc | null }, FootnoteStorage>({
+  name: "docsFootnotes",
+  addOptions: () => ({ document: null }),
+  addStorage() {
+    return { document: this.options.document, pasted: {}, open: null };
+  },
+  addProseMirrorPlugins() {
+    const { storage } = this;
+    const { document } = storage;
+    return [
+      new Plugin<State>({
+        key: footnoteKey,
+        storage,
+        state: {
+          init: (_, state) => describe(state.doc, document),
+          apply: (tr, value) =>
+            tr.docChanged || tr.getMeta(footnoteKey) ? describe(tr.doc, document) : value,
+        },
+        view(view) {
+          if (!document) return {};
+          const notes = footnoteMap(document);
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          const changed = () => {
+            clearTimeout(timer);
+            timer = setTimeout(() => view.dispatch(view.state.tr.setMeta(footnoteKey, true)), 200);
+          };
+          notes.observeDeep(changed);
+          // One history for the text and its notes.
+          yUndoPluginKey.getState(view.state)?.undoManager.addToScope(notes);
+          return {
+            destroy() {
+              clearTimeout(timer);
+              notes.unobserveDeep(changed);
+            },
+          };
+        },
+        appendTransaction(transactions, before, state) {
+          const edited =
+            !this.composing &&
+            transactions.some((tr) => tr.docChanged && !tr.getMeta(ySyncPluginKey));
+          const signs = footnoteKey.getState(before)?.signs ?? [];
+          const tr = edited ? repair(transactions, signs, storage, state.tr) : null;
+          tr?.setMeta(suggestionAction, true);
+          const next = tr ?? state.tr;
+          // A link goes on in what is typed at its end; a sign's must not.
+          const { selection, storedMarks } = next;
+          const marks = storedMarks ?? (selection.empty ? selection.$from.marks() : []);
+          if (!marks.some((mark) => footnoteId(mark.attrs.href))) return tr;
+          return next.setStoredMarks(marks.filter((mark: Mark) => !footnoteId(mark.attrs.href)));
+        },
+        props: {
+          decorations: (state) => footnoteKey.getState(state)?.decorations,
+          markViews: {
+            // Any other link is drawn as it always was.
+            link: ((mark: Mark) => {
+              const id = footnoteId(mark.attrs.href);
+              if (!id) return undefined;
+              const dom = globalThis.document.createElement("span");
+              dom.dataset.footnote = id;
+              return { dom };
+            }) as never,
+          },
+          clipboardSerializer: new FootnoteSerializer(this.editor.schema, document),
+          clipboardTextSerializer: (slice) =>
+            Object.keys(notesIn(slice.content, document)).length
+              ? copiedText(slice.content, "\n\n", document)
+              : "",
+          handleClick: (view, _position, event) => {
+            const sign =
+              event.target instanceof Element &&
+              event.target.closest<HTMLElement>("[data-footnote]");
+            if (!sign || event.shiftKey || !storage.open) return false;
+            const touch = globalThis.matchMedia?.("(pointer: coarse)").matches;
+            storage.open(sign.dataset.footnote as string, { type: view.editable && !touch });
+            return true;
+          },
+        },
+      }),
+    ];
+  },
+});
+
+/** The sign beside the caret, or the first one in the selection. */
+export function footnoteAtCaret(editor: Editor): string | undefined {
+  const { from, to } = editor.state.selection;
+  return footnoteKey
+    .getState(editor.state)
+    ?.signs.find((sign) => sign.from >= from - 1 && sign.from <= to)?.id;
+}
+
+/** Adds a sign after the selection, with an empty note, and goes to the note. False where none fits. */
+export function insertFootnote(editor: Editor): boolean {
+  const { state } = editor;
+  const { selection, schema } = state;
+  const { document, open } = footnoteStorage(editor);
+  const link = schema.marks.link;
+  const { $to } = selection;
+  if (
+    !document ||
+    !link ||
+    !editor.isEditable ||
+    selection instanceof NodeSelection ||
+    !$to.parent.isTextblock ||
+    !$to.parent.type.allowsMarkType(link)
+  )
+    return false;
+  const id = newFootnoteId();
+  const history = yUndoPluginKey.getState(state)?.undoManager;
+  // Not part of the history: Undo takes the sign, and Redo finds the note where it was.
+  writeNote(document, id, EMPTY_NOTE);
+  history?.stopCapturing();
+  const comment = $to.marks().filter((mark) => mark.type.name === "comment");
+  const sign = schema.text(SIGN, [link.create({ href: footnoteHref(id) }), ...comment]);
+  const tr = state.tr.insert($to.pos, sign);
+  editor.view.dispatch(tr.setSelection(TextSelection.create(tr.doc, $to.pos + 1)).scrollIntoView());
+  history?.stopCapturing();
+  open?.(id, { type: true });
+  return true;
+}
+
+/** Puts the caret after a note's sign. */
+export function goToSign(editor: Editor, id: string): boolean {
+  const sign = footnoteKey.getState(editor.state)?.signs.find((sign) => sign.id === id);
+  if (!sign) return false;
+  editor
+    .chain()
+    .setTextSelection(sign.from + 1)
+    .focus()
+    .scrollIntoView()
+    .run();
+  return true;
+}

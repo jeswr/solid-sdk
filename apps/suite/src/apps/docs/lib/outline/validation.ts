@@ -2,6 +2,8 @@
 // AUTHORED-BY Codex GPT-6
 
 import { type ChipKind, chipIri, chipKinds } from "@jeswr/suite-sdk/chips";
+import type { JSONContent } from "@tiptap/react";
+import { jsonWords } from "../editor/footnote-signs";
 import { DocumentOutlineError, type NodePath } from "./types";
 
 /**
@@ -152,7 +154,11 @@ function parseDocument(input: unknown): DocumentNode {
     }
     if (!allowed.includes(type)) invalid("Invalid node nesting", path);
     if (
-      Object.keys(value).some((key) => !["type", "attrs", "content", "text", "marks"].includes(key))
+      Object.keys(value).some(
+        (key) =>
+          !["type", "attrs", "content", "text", "marks"].includes(key) &&
+          !(type === "doc" && key === "footnotes"),
+      )
     ) {
       invalid("Unknown node field", path);
     }
@@ -217,7 +223,11 @@ function parseDocument(input: unknown): DocumentNode {
     return {
       type,
       text:
-        type === "text" ? (value.text as string) : type === "chip" ? (attrs?.label as string) : "",
+        type === "text"
+          ? jsonWords(value as JSONContent)
+          : type === "chip"
+            ? (attrs?.label as string)
+            : "",
       level: type === "heading" ? (level as 1 | 2 | 3) : 1,
       content: content.map((child, index) => read(child, [...path, index], allowedChildren)),
     };

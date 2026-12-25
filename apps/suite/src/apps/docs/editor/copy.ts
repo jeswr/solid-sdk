@@ -14,6 +14,12 @@ import { DataFactory, Store } from "n3";
 import { applyUpdate, Doc, encodeStateAsUpdate } from "yjs";
 import type { PodSession } from "@/lib/session/pod-session";
 import { trashIndexFrom } from "../../drive/lib/operations/trash-index";
+import {
+  embedFootnotes,
+  footnotesOf,
+  withFootnotes,
+  writeFootnotes,
+} from "../lib/editor/footnotes";
 import { wordCount } from "../lib/editor/logic";
 import {
   embeddedPageSetup,
@@ -200,7 +206,7 @@ export async function copyDocument(
         continue;
       }
       try {
-        const json = yDocToProsemirrorJSON(snapshot) as JSONContent;
+        const json = withFootnotes(yDocToProsemirrorJSON(snapshot) as JSONContent, snapshot);
         visitHistory(json);
         historical.push({ version, json });
       } finally {
@@ -264,7 +270,10 @@ export async function copyDocument(
     snapshot: (mapping) => {
       const json = merged ?? remap(mapping);
       return {
-        body: embedPageSetup(generateHTML(json, extensions), page),
+        body: embedPageSetup(
+          embedFootnotes(generateHTML(json, extensions), footnotesOf(json)),
+          page,
+        ),
         format: "text/html",
         wordCount: wordCount(json).words,
       };
@@ -307,6 +316,7 @@ export async function copyDocument(
               getSchema(extensions).nodeFromJSON(content),
               intent.getXmlFragment("prosemirror"),
             );
+            writeFootnotes(intent, footnotesOf(content));
             if (instanceId) intent.getMap("document").set("instanceId", instanceId);
             const update = encodeStateAsUpdate(intent);
             // Persist before the append: a lost acknowledgement must not cause
@@ -318,6 +328,7 @@ export async function copyDocument(
           }
         } else if (!fragment.length) {
           const seed = prosemirrorJSONToYDoc(getSchema(extensions), content, "prosemirror");
+          writeFootnotes(seed, footnotesOf(content));
           applyUpdate(doc, encodeStateAsUpdate(seed));
           seed.destroy();
         }
@@ -333,6 +344,7 @@ export async function copyDocument(
           const relocated = relocateAttributes(content, (iri) => mapping.get(iri) || iri);
           const snapshot = prosemirrorJSONToYDoc(getSchema(extensions), relocated);
           try {
+            writeFootnotes(snapshot, footnotesOf(relocated));
             snapshot.getMap("document").set("instanceId", instanceId);
             // Keep the source names so a resumed copy rewrites (412) rather than duplicates.
             await versionStore.write(
@@ -350,7 +362,8 @@ export async function copyDocument(
             snapshot.destroy();
           }
         }
-        if (options.recovery) merged = yDocToProsemirrorJSON(doc) as JSONContent;
+        if (options.recovery)
+          merged = withFootnotes(yDocToProsemirrorJSON(doc) as JSONContent, doc);
       } finally {
         provider.destroy();
         doc.destroy();
