@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3 Astra
 
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { safeIri, serialize } from "@jeswr/rdf-serialize";
@@ -83,6 +84,38 @@ export function readDate(
   if (raw === undefined) return undefined;
   const at = new Date(raw);
   return Number.isFinite(at.getTime()) ? at.toISOString() : undefined;
+}
+/** Count even values that the forgiving display accessors skip. An event with conflicting
+ * identities, times or targets must not mean different things to different readers. */
+export function propertyCount(dataset: DatasetCore, subject: string, predicate: string): number {
+  let count = 0;
+  for (const q of dataset.match(
+    DataFactory.namedNode(subject),
+    null,
+    null,
+    DataFactory.defaultGraph(),
+  ))
+    if (canonicalize(q.predicate.value) === predicate) count++;
+  return count;
+}
+export function singleRef(dataset: DatasetCore, id: string, predicate: string): string | undefined {
+  return propertyCount(dataset, id, predicate) === 1
+    ? readRefs(dataset, id, predicate)[0]
+    : undefined;
+}
+export function singleDate(
+  dataset: DatasetCore,
+  id: string,
+  predicate: string,
+): string | undefined {
+  return propertyCount(dataset, id, predicate) === 1 ? readDate(dataset, id, predicate) : undefined;
+}
+/** All optional author claims must agree with the required one and the folder owner. */
+export function consistentAuthor(dataset: DatasetCore, id: string, owner: string): boolean {
+  return [`${NS.AS}actor`, `${NS.AS}attributedTo`, `${NS.FOAF}maker`].every(
+    (predicate) =>
+      !propertyCount(dataset, id, predicate) || singleRef(dataset, id, predicate) === owner,
+  );
 }
 export async function parseChat(
   body: string,

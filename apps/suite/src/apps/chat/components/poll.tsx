@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 /** A question with answers to choose from: asking one, and voting in it. */
 import {
@@ -18,7 +19,7 @@ import {
 import { Check, ListChecks, Plus, X } from "lucide-react";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { RequiresOnline, useNeedsConnection } from "@/shell/sync/requires-online";
-import type { Message } from "../lib/client";
+import { classifyChatError, type Message } from "../lib/client";
 import {
   ChatModelError,
   checkedPoll,
@@ -31,7 +32,7 @@ import {
   type PollVote,
 } from "../lib/model";
 import { personLabel } from "../lib/text";
-import { useChat, useChatActions } from "../state/chat-context";
+import { useChat, useChatActions, useDraft } from "../state/chat-context";
 import { ChatAvatar } from "./avatar";
 import { useProfile } from "./chat-app";
 import "./chat-poll.css";
@@ -46,22 +47,26 @@ const countOf = (count: number) => `${count} ${count === 1 ? "vote" : "votes"}`;
 function useOwnVote(url: string, message: Message) {
   const { session } = useChat();
   const actions = useChatActions();
-  const votes = message.votes ?? [];
-  const saved = votes.find(({ voter }) => voter === session.webId)?.answers ?? [];
+  const { webId } = session;
+  const closed = message.poll?.closed !== undefined;
   const [pending, setPending] = useState<readonly string[]>();
   const next = useRef<readonly string[]>(undefined);
-  const saving = useRef(false);
-  const doneAt = useRef(0);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: looked at whenever the votes are read again
+  const [saving, setSaving] = useState(false);
   useEffect(() => {
-    if (!pending || saving.current) return;
-    if (same(saved, pending) || Date.now() - doneAt.current > SETTLES_MS) setPending(undefined);
-  }, [message.votes, pending]);
+    if (!pending || saving) return;
+    const saved = message.votes?.find(({ voter }) => voter === webId)?.answers ?? [];
+    if (closed || same(saved, pending)) {
+      setPending(undefined);
+      return;
+    }
+    const timer = setTimeout(() => setPending(undefined), SETTLES_MS);
+    return () => clearTimeout(timer);
+  }, [message.votes, webId, pending, saving, closed]);
   const choose = async (answers: readonly string[]) => {
     setPending(answers);
     next.current = answers;
-    if (saving.current) return;
-    saving.current = true;
+    if (saving) return;
+    setSaving(true);
     try {
       while (next.current) {
         const sending = next.current;
@@ -72,21 +77,24 @@ function useOwnVote(url: string, message: Message) {
       next.current = undefined;
       setPending(undefined);
       toast.error(
-        error instanceof ChatModelError && error.code === "closed"
-          ? "This poll was closed. Your last change wasn't counted."
-          : "Couldn't save your vote. Try again.",
+        classifyChatError(error) === "forbidden"
+          ? "You don't have access"
+          : error instanceof ChatModelError && error.code === "closed"
+            ? "This poll was closed. Your last change wasn't counted."
+            : "Couldn't save your vote. Try again.",
       );
     } finally {
-      saving.current = false;
-      doneAt.current = Date.now();
+      setSaving(false);
     }
   };
-  const own = pending ?? saved;
+  const votes = message.votes ?? [];
+  const saved = votes.find(({ voter }) => voter === webId)?.answers ?? [];
+  const own = closed ? saved : (pending ?? saved);
   const others = votes.filter(({ voter }) => voter !== session.webId);
   const all: PollVote[] = own.length
     ? [...others, { voter: session.webId, answers: own }]
     : [...others];
-  return { own, all, choose };
+  return { own, all, choose, saving };
 }
 /** The poll in place of the message's words. */
 export function PollCard({
@@ -106,10 +114,11 @@ export function PollCard({
   const heading = useId();
   const actions = useChatActions();
   const offline = useNeedsConnection();
-  const { own, all, choose } = useOwnVote(url, message);
+  const { own, all, choose, saving } = useOwnVote(url, message);
   const [showing, setShowing] = useState(false);
   const [closing, setClosing] = useState(false);
-  const closed = poll.closed !== undefined;
+  const [closedHere, setClosedHere] = useState(false);
+  const closed = closedHere || poll.closed !== undefined;
   const pick = (id: string) => {
     if (own.includes(id)) return void choose(own.filter((each) => each !== id));
     void choose(poll.multiple ? [...own, id] : [id]);
@@ -118,13 +127,23 @@ export function PollCard({
     setClosing(true);
     try {
       await actions.closePoll(url, message.id);
-    } catch {
-      toast.error("Couldn't close the poll. Try again.");
+      setClosedHere(true);
+    } catch (error) {
+      toast.error(
+        classifyChatError(error) === "forbidden"
+          ? "You don't have access"
+          : "Couldn't close the poll. Try again.",
+      );
     }
     setClosing(false);
   };
   return (
-    <section className="chat-poll" aria-labelledby={heading}>
+    <section
+      className="chat-poll"
+      data-multiple={poll.multiple ? "" : undefined}
+      aria-labelledby={heading}
+      aria-busy={closing || saving || undefined}
+    >
       <p className="chat-poll-question" id={heading}>
         {poll.question}
       </p>
@@ -142,7 +161,7 @@ export function PollCard({
                 className="chat-poll-answer"
                 aria-pressed={chosen}
                 aria-label={`${text}, ${countOf(count)}${chosen ? ", including yours" : ""}`}
-                disabled={closed || readOnly || offline.disabled}
+                disabled={closed || closing || readOnly || offline.disabled}
                 onClick={() => pick(id)}
               >
                 <span className="chat-poll-mark" aria-hidden="true">
@@ -171,7 +190,12 @@ export function PollCard({
         )}
         {isOwn && !closed && !readOnly && (
           <RequiresOnline>
-            <Button size="sm" variant="link" disabled={closing} onClick={() => void close()}>
+            <Button
+              size="sm"
+              variant="link"
+              disabled={closing || saving}
+              onClick={() => void close()}
+            >
               Close poll
             </Button>
           </RequiresOnline>
@@ -227,60 +251,129 @@ export interface PollAttempt {
   at: Date;
 }
 type Row = { key: number; text: string };
-const emptyRows = (): Row[] => [
-  { key: 0, text: "" },
-  { key: 1, text: "" },
-];
-/** "Create poll" beside Attach, and the dialog it opens. */
+interface PollDraft {
+  question: string;
+  rows: Row[];
+  multiple: boolean;
+  attempt?: { id: string; at: string };
+}
+function pollDraft(stored: string): PollDraft {
+  if (stored) {
+    try {
+      const { question, rows, multiple, attempt } = JSON.parse(stored);
+      if (
+        typeof question === "string" &&
+        typeof multiple === "boolean" &&
+        Array.isArray(rows) &&
+        rows.length >= MIN_POLL_ANSWERS &&
+        rows.length <= MAX_POLL_ANSWERS &&
+        rows.every((row) => Number.isSafeInteger(row.key) && typeof row.text === "string")
+      ) {
+        const retry =
+          typeof attempt?.id === "string" &&
+          typeof attempt.at === "string" &&
+          Number.isFinite(Date.parse(attempt.at));
+        return { question, rows, multiple, ...(retry && { attempt }) };
+      }
+    } catch {
+      // A damaged local draft must not prevent opening the conversation.
+    }
+  }
+  return {
+    question: "",
+    rows: [
+      { key: 0, text: "" },
+      { key: 1, text: "" },
+    ],
+    multiple: false,
+  };
+}
+/** "Create poll" beside Attach, and the dialog it opens. The unsent question belongs to this
+ * account and room, separately from the message draft, even after leaving or reloading. */
 export function PollButton({
+  room,
   onCreate,
   disabled = false,
 }: {
+  room: string;
   /** Resolves once the poll is in the conversation. */
   onCreate: (poll: PollInput, attempt: PollAttempt) => Promise<void>;
   disabled?: boolean;
 }) {
   const id = useId();
   const [open, setOpen] = useState(false);
-  const [question, setQuestion] = useState("");
-  const [rows, setRows] = useState<Row[]>(emptyRows);
-  const [multiple, setMultiple] = useState(false);
-  const [problem, setProblem] = useState("");
+  const key = `${room}#poll`;
+  const { local } = useChat();
+  const [stored, setStored] = useDraft(key);
+  const { question, rows, multiple, attempt } = pollDraft(stored);
+  const [problem, setProblem] = useState<{ text: string; field?: string }>();
   const [sending, setSending] = useState(false);
-  const attempt = useRef<{ of: string; as: PollAttempt }>(undefined);
-  const added = useRef(2);
   const list = useRef<HTMLUListElement>(null);
-  const answers = rows.map(({ text }) => text.replace(/\s+/g, " ").trim()).filter(Boolean);
-  const change = (key: number, text: string) =>
-    setRows((now) => now.map((row) => (row.key === key ? { key, text } : row)));
+  const values = rows.map(({ text }) => text.replace(/\s+/g, " ").trim());
+  const answers = values.filter(Boolean);
+  const field = (name: string) => {
+    const fieldId = `${id}-${name}`;
+    const invalid = problem?.field === fieldId;
+    return {
+      id: fieldId,
+      "aria-invalid": invalid || undefined,
+      "aria-describedby": invalid ? `${id}-problem` : undefined,
+    };
+  };
+  // Focus after the error takes its place so a phone scrolls to the right input.
+  useEffect(() => {
+    if (problem?.field) document.getElementById(problem.field)?.focus();
+  }, [problem]);
+  const change = (patch: Partial<PollDraft>) => {
+    const next = { question, rows, multiple, ...patch };
+    const empty =
+      !next.question &&
+      !next.rows.some((row) => row.text) &&
+      next.rows.length === 2 &&
+      !next.multiple;
+    setStored(empty ? "" : JSON.stringify(next));
+    setProblem(undefined);
+  };
   const add = () => {
-    setRows((now) => [...now, { key: added.current++, text: "" }]);
+    const key = Math.max(...rows.map((row) => row.key)) + 1;
+    change({ rows: [...rows, { key, text: "" }] });
     setTimeout(() => list.current?.querySelector<HTMLInputElement>("li:last-child input")?.focus());
   };
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     // The dialog is inside the message form for React, which would send what is written there.
     event.stopPropagation();
-    if (sending) return;
-    if (!question.trim()) return setProblem("Write a question.");
-    if (answers.length < MIN_POLL_ANSWERS) return setProblem("Give at least two answers.");
-    if (new Set(answers).size < answers.length)
-      return setProblem("Two answers are the same. Change or remove one.");
-    setProblem("");
+    if (sending || disabled) return;
+    if (!question.trim()) return setProblem({ text: "Write a question.", field: `${id}-question` });
+    if (answers.length < MIN_POLL_ANSWERS)
+      return setProblem({
+        text: "Give at least two answers.",
+        field: `${id}-answer-${values.indexOf("")}`,
+      });
+    const duplicate = values.findIndex((value, index) => value && values.indexOf(value) !== index);
+    if (duplicate >= 0)
+      return setProblem({
+        text: "Two answers are the same. Change or remove one.",
+        field: `${id}-answer-${duplicate}`,
+      });
+    setProblem(undefined);
     setSending(true);
     try {
       const poll = checkedPoll({ question, answers, multiple });
-      const of = JSON.stringify(poll);
-      if (attempt.current?.of !== of)
-        attempt.current = { of, as: { id: crypto.randomUUID(), at: new Date() } };
-      await onCreate(poll, attempt.current.as);
-      attempt.current = undefined;
+      const sending = attempt ?? { id: crypto.randomUUID(), at: new Date().toISOString() };
+      const snapshot = JSON.stringify({ question, rows, multiple, attempt: sending });
+      setStored(snapshot);
+      await onCreate(poll, { id: sending.id, at: new Date(sending.at) });
+      // A return to this room during the write may already have started a different question.
+      if (local.draft(key) === snapshot) setStored("");
       setOpen(false);
-      setQuestion("");
-      setRows(emptyRows());
-      setMultiple(false);
-    } catch {
-      setProblem("Couldn't create the poll. It is still here: try again.");
+    } catch (error) {
+      setProblem({
+        text:
+          classifyChatError(error) === "forbidden"
+            ? "You don't have access"
+            : "Couldn't create the poll. Your answers are still here. Try again.",
+      });
     }
     setSending(false);
   };
@@ -298,7 +391,7 @@ export function PollButton({
         </IconButton>
       </RequiresOnline>
       <Dialog open={open} onOpenChange={(now) => !sending && setOpen(now)}>
-        <DialogContent className="chat-dialog">
+        <DialogContent className="chat-dialog chat-poll-dialog">
           <DialogHeader>
             <DialogTitle>Create poll</DialogTitle>
             <DialogDescription>
@@ -306,57 +399,73 @@ export function PollButton({
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={(event) => void submit(event)} noValidate>
-            <div>
-              <Label htmlFor={`${id}-question`}>Question</Label>
-              <Input
-                id={`${id}-question`}
-                value={question}
-                maxLength={MAX_POLL_QUESTION}
-                autoComplete="off"
-                onChange={(event) => setQuestion(event.target.value)}
-              />
+            <div className="chat-poll-fields">
+              <div>
+                <Label htmlFor={`${id}-question`}>Question</Label>
+                <Input
+                  {...field("question")}
+                  value={question}
+                  maxLength={MAX_POLL_QUESTION}
+                  autoComplete="off"
+                  readOnly={sending}
+                  onChange={(event) => change({ question: event.target.value })}
+                />
+              </div>
+              <fieldset className="chat-poll-rows" disabled={sending}>
+                <legend>Answers</legend>
+                <ul ref={list}>
+                  {rows.map(({ key, text }, index) => (
+                    <li key={key}>
+                      <Input
+                        {...field(`answer-${index}`)}
+                        aria-label={`Answer ${index + 1}`}
+                        placeholder={`Answer ${index + 1}`}
+                        value={text}
+                        maxLength={MAX_POLL_ANSWER}
+                        autoComplete="off"
+                        onChange={(event) =>
+                          change({
+                            rows: rows.map((row) =>
+                              row.key === key ? { key, text: event.target.value } : row,
+                            ),
+                          })
+                        }
+                      />
+                      {rows.length > MIN_POLL_ANSWERS && (
+                        <IconButton
+                          label={`Remove answer ${index + 1}`}
+                          variant="ghost"
+                          onClick={() => {
+                            change({ rows: rows.filter((row) => row.key !== key) });
+                            list.current?.querySelector("input")?.focus();
+                          }}
+                        >
+                          <X size={16} aria-hidden="true" />
+                        </IconButton>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+                {rows.length < MAX_POLL_ANSWERS && (
+                  <Button type="button" size="sm" variant="ghost" onClick={add}>
+                    <Plus size={16} aria-hidden="true" /> Add answer
+                  </Button>
+                )}
+              </fieldset>
+              <div className="chat-poll-several">
+                <Label htmlFor={`${id}-several`}>Allow several answers</Label>
+                <Switch
+                  id={`${id}-several`}
+                  checked={multiple}
+                  disabled={sending}
+                  onCheckedChange={(multiple) => change({ multiple })}
+                />
+              </div>
             </div>
-            <fieldset className="chat-poll-rows">
-              <legend>Answers</legend>
-              <ul ref={list}>
-                {rows.map(({ key, text }, index) => (
-                  <li key={key}>
-                    <Input
-                      aria-label={`Answer ${index + 1}`}
-                      value={text}
-                      maxLength={MAX_POLL_ANSWER}
-                      autoComplete="off"
-                      onChange={(event) => change(key, event.target.value)}
-                    />
-                    {rows.length > MIN_POLL_ANSWERS && (
-                      <IconButton
-                        label={`Remove answer ${index + 1}`}
-                        variant="ghost"
-                        onClick={() => {
-                          setRows((now) => now.filter((row) => row.key !== key));
-                          list.current?.querySelector("input")?.focus();
-                        }}
-                      >
-                        <X size={16} aria-hidden="true" />
-                      </IconButton>
-                    )}
-                  </li>
-                ))}
-              </ul>
-              {rows.length < MAX_POLL_ANSWERS && (
-                <Button type="button" size="sm" variant="ghost" onClick={add}>
-                  <Plus size={16} aria-hidden="true" /> Add answer
-                </Button>
-              )}
-            </fieldset>
-            <div className="chat-poll-several">
-              <Label htmlFor={`${id}-several`}>Allow several answers</Label>
-              <Switch id={`${id}-several`} checked={multiple} onCheckedChange={setMultiple} />
-            </div>
-            <p className="chat-poll-problem" role="alert">
-              {problem}
+            <p className="chat-poll-problem" role="alert" id={`${id}-problem`}>
+              {problem?.text}
             </p>
-            <DialogFooter>
+            <DialogFooter data-form-actions="">
               <Button
                 type="button"
                 variant="outline"
@@ -365,7 +474,7 @@ export function PollButton({
               >
                 Cancel
               </Button>
-              <Button type="submit" disabled={sending}>
+              <Button type="submit" disabled={sending || disabled}>
                 {sending ? "Creating…" : "Create"}
               </Button>
             </DialogFooter>

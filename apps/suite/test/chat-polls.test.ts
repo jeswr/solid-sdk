@@ -1,7 +1,16 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ChatClient, type Room } from "../src/apps/chat/lib/client";
-import { type PollInput, pollText } from "../src/apps/chat/lib/model";
+import {
+  castVote,
+  closeOwnPoll,
+  dayUrl,
+  memberContainer,
+  type PollInput,
+  pollText,
+  sendMessage,
+} from "../src/apps/chat/lib/model";
 import type { ChatSession } from "../src/apps/chat/state/chat-context";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { act, click, deferred, h, key, mount } from "./drive-ui-dom";
@@ -136,14 +145,22 @@ it("asks a question from the message field, and says what is missing first", asy
   await click(button("Create poll"));
   await submit();
   expect(alert()).toBe("Write a question.");
+  expect(document.activeElement).toBe(input("Question"));
+  expect(input("Question").getAttribute("aria-invalid")).toBe("true");
   await type("Question", "Lunch?");
   await type("Answer 1", "Pizza");
   await submit();
   expect(alert()).toBe("Give at least two answers.");
+  expect(document.activeElement).toBe(input("Answer 2"));
+  expect(input("Answer 2").getAttribute("aria-describedby")).toBe(
+    dialog().querySelector('[role="alert"]')?.id,
+  );
   await type("Answer 2", " Pizza ");
   await submit();
   expect(alert()).toContain("Two answers are the same");
+  expect(document.activeElement).toBe(input("Answer 2"));
   await type("Answer 2", "Soup");
+  expect(input("Answer 2").hasAttribute("aria-invalid")).toBe(false);
   await click(button(/Add answer$/));
   await settle();
   expect(document.activeElement).toBe(input("Answer 3"));
@@ -254,4 +271,150 @@ it("offers no closing of another person's poll", async () => {
   await settle();
   expect(button(/^Pizza/).disabled).toBe(false);
   expect(button("Close poll")).toBeUndefined();
+});
+
+it("reads the question again after a conflicting vote, and refuses the retry once it is closed", async () => {
+  const { id, poll } = await ask();
+  const [first, second] = poll.answers.map(({ id }) => id) as [string, string];
+  await bob.vote(room.url, id, [first]);
+  let attempts = 0;
+  const compete: typeof fetch = async (target, init) => {
+    if (init?.method === "PATCH") {
+      attempts++;
+      await me.closePoll(room.url, id);
+      return new Response(null, { status: 412 });
+    }
+    return pod.fetch(target, init);
+  };
+  await expect(
+    castVote(compete, room.url, {
+      id: "change",
+      actor: BOB,
+      at: new Date(),
+      message: id,
+      answers: [second],
+    }),
+  ).rejects.toThrow("closed");
+  expect(attempts).toBe(1);
+  expect((await read(me)).votes).toEqual([{ voter: BOB, answers: [first] }]);
+});
+
+it("preserves a competing message and reads all votes again on a conditional close", async () => {
+  const { id, poll } = await ask();
+  const answer = poll.answers[0]?.id as string;
+  const writes: Headers[] = [];
+  const race: typeof fetch = async (target, init) => {
+    if (init?.method === "PUT") {
+      writes.push(new Headers(init.headers));
+      if (writes.length === 1) {
+        await me.send(room.url, "Neither day works for me.");
+        await bob.vote(room.url, id, [answer]);
+      }
+    }
+    return pod.fetch(target, init);
+  };
+  await closeOwnPoll(race, room.url, id, ME, new Date());
+  expect(writes).toHaveLength(2);
+  expect(writes[0]?.get("if-match")).not.toBe(writes[1]?.get("if-match"));
+  const result = (await bob.messages(room.url)).messages;
+  expect(result[0]?.poll?.closed).toBeDefined();
+  expect(result[0]?.votes).toEqual([{ voter: BOB, answers: [answer] }]);
+  expect(result[1]?.content).toBe("Neither day works for me.");
+});
+
+it("never finalises an unreadable vote as a zero, or closes a message that has gone", async () => {
+  const { id, poll } = await ask();
+  const answer = poll.answers[0]?.id as string;
+  await bob.vote(room.url, id, [answer]);
+  const day = dayUrl(await memberContainer(room.url, BOB), new Date());
+  const denied = vi.fn<typeof fetch>(async (target, init) =>
+    String(target) === day ? new Response(null, { status: 403 }) : pod.fetch(target, init),
+  );
+  await expect(closeOwnPoll(denied, room.url, id, ME, new Date())).rejects.toMatchObject({
+    status: 403,
+  });
+  expect(denied.mock.calls.every(([, init]) => !init?.method || init.method === "GET")).toBe(true);
+  expect((await read(bob)).poll.closed).toBeUndefined();
+  await me.remove(room.url, id);
+  await expect(closeOwnPoll(pod.fetch, room.url, id, ME, new Date())).rejects.toThrow(
+    "missing-message",
+  );
+});
+
+it("keeps the original question if a different poll reuses its identifier", async () => {
+  const request = { id: "one", author: ME, at: new Date(), content: pollText(lunch), poll: lunch };
+  await sendMessage(pod.fetch, room.url, request);
+  const watch = vi.fn(pod.fetch);
+  await sendMessage(watch, room.url, request);
+  expect(watch.mock.calls.every(([, init]) => !init?.method || init.method === "GET")).toBe(true);
+  const another = { ...lunch, question: "Dinner?" };
+  await expect(
+    sendMessage(watch, room.url, { ...request, content: pollText(another), poll: another }),
+  ).rejects.toThrow("duplicate");
+  expect((await read(me)).poll.question).toBe("Lunch?");
+});
+
+it("keeps a failed poll separate from an unsent message across reload and clears only on success", async () => {
+  const initial = await mount(app());
+  await settle();
+  const field = document.querySelector("textarea") as HTMLTextAreaElement;
+  await act(() => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value")?.set?.call(
+      field,
+      "Unsent message",
+    );
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await click(button("Create poll"));
+  await type("Question", "Lunch?");
+  await type("Answer 1", "Pizza");
+  await type("Answer 2", "Soup");
+  await click(dialog().querySelector('[role="switch"]') as Element);
+  const send = vi.spyOn(ChatClient.prototype, "send").mockRejectedValueOnce({ status: 403 });
+  await submit();
+  expect(alert()).toBe("You don't have access");
+  const attempted = send.mock.calls[0]?.[2];
+  await initial.unmount();
+  await mount(app());
+  await settle();
+  expect(document.querySelector("textarea")?.value).toBe("Unsent message");
+  await click(button("Create poll"));
+  expect(input("Question").value).toBe("Lunch?");
+  expect(input("Answer 2").value).toBe("Soup");
+  expect(dialog().querySelector('[role="switch"]')?.getAttribute("aria-checked")).toBe("true");
+  await submit();
+  expect(send.mock.calls.at(-1)?.[2]).toEqual(attempted);
+  expect(dialog()).toBeNull();
+  expect(document.querySelector("textarea")?.value).toBe("Unsent message");
+  await click(button("Create poll"));
+  expect(input("Question").value).toBe("");
+});
+
+it("keeps the vote and close controls in step during slow saves and explains a 403", async () => {
+  const { toast } = await import("@jeswr/suite-ui");
+  await ask();
+  await mount(app());
+  await settle();
+  const pending = deferred<void>();
+  vi.spyOn(ChatClient.prototype, "vote").mockReturnValueOnce(pending.promise);
+  await click(button(/^Pizza/));
+  expect(button("Close poll").disabled).toBe(true);
+  await act(() => pending.reject({ status: 403 }));
+  await settle();
+  expect(toast.getHistory().at(-1)).toMatchObject({
+    title: { props: { role: "alert", children: "You don't have access" } },
+  });
+  expect(button(/^Pizza/).getAttribute("aria-pressed")).toBe("false");
+  const closing = deferred<void>();
+  vi.spyOn(ChatClient.prototype, "closePoll").mockReturnValueOnce(closing.promise);
+  await click(button("Close poll"));
+  expect(button(/^Pizza/).disabled).toBe(true);
+  expect(button("Close poll").disabled).toBe(true);
+  await act(() => closing.reject({ status: 403 }));
+  await settle();
+  expect(toast.getHistory().at(-1)).toMatchObject({
+    title: { props: { role: "alert", children: "You don't have access" } },
+  });
+  expect(button(/^Pizza/).disabled).toBe(false);
+  expect(button("Close poll").disabled).toBe(false);
 });

@@ -1,7 +1,8 @@
 /* AUTHORED-BY Claude Opus 5.6 */
+/* AUTHORED-BY GPT-6.3 Astra */
 .chat-poll {
   display: flex;
-  flex: 1;
+  flex: 1 0 100%;
   flex-direction: column;
   gap: var(--space-2);
   width: min(20rem, 100%);
@@ -45,6 +46,14 @@
   height: 1.125rem;
   border: 1.5px solid currentcolor;
   border-radius: 50%;
+}
+.chat-poll[data-multiple] .chat-poll-mark {
+  border-radius: var(--radius-sm);
+}
+.chat-poll-answer[aria-pressed="true"] .chat-poll-mark {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--primary-foreground);
 }
 .chat-poll-count {
   font-variant-numeric: tabular-nums;
@@ -101,6 +110,7 @@
   justify-content: space-between;
 }
 .chat-poll-problem {
+  margin: 0;
   color: var(--destructive);
   font-size: var(--text-sm);
 }
@@ -121,9 +131,50 @@
 .chat-poll-voters li {
   min-height: 44px;
 }
-/* A narrow screen keeps the width for the words once there are any. */
-@media (max-width: 767px) {
-  .chat-compose-row:has(textarea:not(:placeholder-shown)) > .chat-poll-new {
-    display: none;
+/* Keep Create and any problem visible while a long list of answers scrolls. The shell
+   moves a dialog with data-form-actions above the on-screen keyboard. */
+.chat-poll-dialog[data-slot="dialog-content"] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.chat-poll-dialog form,
+.chat-poll-fields {
+  min-height: 0;
+}
+.chat-poll-fields {
+  display: grid;
+  grid-auto-rows: max-content;
+  gap: var(--space-3);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-1);
+  scroll-padding-block: var(--space-2);
+}
+.chat-poll-rows {
+  min-width: 0;
+}
+.chat-poll-dialog [data-slot="dialog-footer"] {
+  flex: none;
+  flex-direction: row;
+  justify-content: flex-end;
+  margin-top: 0;
+  padding-block: 0;
+  background: inherit;
+}
+@media (max-width: 767px), (max-height: 480px) {
+  .chat-poll-foot button {
+    min-height: 44px;
+  }
+  .chat-poll-dialog form input {
+    font-size: max(16px, var(--text-base));
+  }
+  .chat-poll-dialog[data-slot="dialog-content"] {
+    gap: var(--space-2);
+    padding: var(--space-3);
+  }
+  .chat-poll-dialog [data-slot="dialog-header"] {
+    padding-inline-end: var(--space-6);
+    text-align: start;
   }
 }

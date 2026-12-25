@@ -176,15 +176,16 @@ export function MentionField({
     const rest = shown.slice(to);
     const start = `${shown.slice(0, from)}${text}${/^\s/.test(rest) ? "" : " "}`;
     node.focus();
-    change(start + rest, start.length);
+    // The field does not show this yet, whatever it reads: its caret would go to the end.
+    caret.current = change(start + rest, start.length).caret;
   };
   return (
     <div className="chat-mention-field">
       <Textarea
         {...props}
         aria-autocomplete="list"
-        aria-controls={marked && list}
-        aria-activedescendant={marked}
+        aria-controls={naming && marked ? list : undefined}
+        aria-activedescendant={naming ? marked : undefined}
         onKeyDown={(event) => {
           if (naming && !event.nativeEvent.isComposing && suggestions.current?.(event)) {
             event.preventDefault();

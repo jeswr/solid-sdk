@@ -289,9 +289,7 @@ export class VoiceRecorder {
       this.problem("Nothing was recorded. Try again.");
       return;
     }
-    this.recorded(
-      new File(run.chunks, voiceFileName(run.started, ending), { type: fileType() }),
-    );
+    this.recorded(new File(run.chunks, voiceFileName(run.started, ending), { type: fileType() }));
   }
   /** Stop listening, whatever the outcome. */
   private leave() {

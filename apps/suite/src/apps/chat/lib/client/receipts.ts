@@ -148,7 +148,7 @@ export class Receipts {
     return room && folder && { room, folder };
   }
   /** Whether this is the direct conversation with somebody blocked. The list has to be known. */
-  private async withBlocked(room: Room): Promise<boolean> {
+  async withBlocked(room: Room): Promise<boolean> {
     const partner =
       room.claimedPartner ??
       (room.isDirect ? room.members.find((member) => member !== this.source.webId) : undefined);

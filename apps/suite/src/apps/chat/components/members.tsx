@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   AlertDialog,
@@ -14,7 +15,7 @@ import {
 } from "@jeswr/suite-ui";
 import { type ReactNode, useState } from "react";
 import { RequiresOnline } from "@/shell/sync/requires-online";
-import type { Room } from "../lib/client";
+import { classifyChatError, type Room } from "../lib/client";
 import { ChatModelError } from "../lib/model";
 import { attachmentLabel } from "../lib/text";
 import { useChatActions } from "../state/chat-context";
@@ -83,7 +84,12 @@ function ConfirmAction({
                 void run()
                   .then(
                     () => toast.success(done),
-                    (error: unknown) => toast.error(failed(error)),
+                    (error: unknown) =>
+                      toast.error(
+                        classifyChatError(error) === "forbidden"
+                          ? "You don't have access"
+                          : failed(error),
+                      ),
                   )
                   .finally(() => {
                     setBusy(false);

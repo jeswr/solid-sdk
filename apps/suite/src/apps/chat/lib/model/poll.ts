@@ -1,10 +1,20 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 // A poll is an ordinary message whose text carries the question and the answers, so any other chat
 // app shows something sensible. Beside that it is an `as:Question`, with one node without a type for
 // each answer under `as:oneOf` or `as:anyOf`. Votes are kept by the voters (see votes.ts).
 import type { DatasetCore } from "@rdfjs/types";
 import { DataFactory, type Store } from "n3";
-import { ChatNode, NS, RDF_TYPE, readDate, readRefs, readText } from "./rdf";
+import {
+  ChatNode,
+  NS,
+  propertyCount,
+  RDF_TYPE,
+  readRefs,
+  readText,
+  singleDate,
+  singleRef,
+} from "./rdf";
 import { ChatModelError, isoDate, text } from "./validation";
 
 export const MIN_POLL_ANSWERS = 2;
@@ -30,8 +40,16 @@ export interface Poll {
   multiple: boolean;
   /** When its author closed it. */
   closed?: string;
+  /** At close, the accepted Like ids and their exact choices. No voter identities are taken
+   * from here. The Likes must still be present in their authors' own day documents. */
+  result?: Readonly<Record<string, readonly string[]>>;
 }
 const oneLine = (value: string) => value.replace(/\s+/g, " ").trim();
+function answerNumber(id: string, answer: string): number | undefined {
+  const prefix = `${id}-answer-`;
+  const order = answer.startsWith(prefix) ? answer.slice(prefix.length) : "";
+  return /^(?:[1-9]|10)$/.test(order) ? Number(order) : undefined;
+}
 /** The poll as it will be kept, or a refusal: 2 to 10 different answers, each of one line. */
 export function checkedPoll({ question, answers, multiple }: PollInput): PollInput {
   const asked = text(oneLine(question));
@@ -60,6 +78,8 @@ export function addPoll(dataset: Store, id: string, input: PollInput): void {
   const list = node.refs(`${NS.AS}${multiple ? "anyOf" : "oneOf"}`);
   answers.forEach((answer, index) => {
     const own = `${id}-answer-${index + 1}`;
+    if (dataset.match(DataFactory.namedNode(own), null, null).size)
+      throw new ChatModelError("duplicate", own);
     list.add(own);
     new ChatNode(own, dataset, DataFactory).setText(`${NS.AS}name`, answer);
   });
@@ -73,13 +93,19 @@ export function readPoll(dataset: DatasetCore, id: string): Poll | undefined {
   const one = readRefs(dataset, id, `${NS.AS}oneOf`);
   const any = readRefs(dataset, id, `${NS.AS}anyOf`);
   const listed = one.length ? one : any;
-  if ((one.length && any.length) || listed.length > MAX_POLL_ANSWERS) return undefined;
-  const prefix = `${id}-answer-`;
+  if (
+    (one.length && any.length) ||
+    listed.length > MAX_POLL_ANSWERS ||
+    propertyCount(dataset, id, `${NS.AS}oneOf`) !== one.length ||
+    propertyCount(dataset, id, `${NS.AS}anyOf`) !== any.length ||
+    propertyCount(dataset, id, `${NS.AS}name`) !== 1
+  )
+    return undefined;
   const answers = listed.flatMap((answer) => {
-    const order = answer.startsWith(prefix) ? answer.slice(prefix.length) : "";
+    const order = answerNumber(id, answer);
     const words = readText(dataset, answer, `${NS.AS}name`);
-    return /^(?:[1-9]|10)$/.test(order) && words !== undefined
-      ? [{ id: answer, text: words, order: Number(order) }]
+    return order && words !== undefined && propertyCount(dataset, answer, `${NS.AS}name`) === 1
+      ? [{ id: answer, text: words, order }]
       : [];
   });
   answers.sort((a, b) => a.order - b.order);
@@ -88,7 +114,26 @@ export function readPoll(dataset: DatasetCore, id: string): Poll | undefined {
   const multiple = any.length > 0;
   try {
     const checked = checkedPoll({ question, answers: answers.map((each) => each.text), multiple });
-    const closed = readDate(dataset, id, `${NS.AS}closed`);
+    const closed = singleDate(dataset, id, `${NS.AS}closed`);
+    if (!closed && propertyCount(dataset, id, `${NS.AS}closed`)) return undefined;
+    let result: Poll["result"];
+    if (closed && listed.some((answer) => propertyCount(dataset, answer, `${NS.AS}likes`))) {
+      const choices = new Map<string, string[]>();
+      for (const answer of listed) {
+        const likes = singleRef(dataset, answer, `${NS.AS}likes`);
+        if (
+          likes !== `${answer}/likes` ||
+          !readRefs(dataset, likes, RDF_TYPE).includes(`${NS.AS}Collection`)
+        )
+          return undefined;
+        for (const vote of readRefs(dataset, likes, `${NS.AS}items`)) {
+          const given = choices.get(vote) ?? [];
+          given.push(answer);
+          choices.set(vote, given);
+        }
+      }
+      result = Object.fromEntries(choices);
+    }
     return {
       question: checked.question,
       answers: answers.map((each, index) => ({
@@ -97,21 +142,52 @@ export function readPoll(dataset: DatasetCore, id: string): Poll | undefined {
       })),
       multiple,
       ...(closed === undefined ? {} : { closed }),
+      ...(result && { result }),
     };
   } catch {
     return undefined;
   }
 }
-export function markPollClosed(dataset: Store, id: string, at: Date): void {
+export function markPollClosed(
+  dataset: Store,
+  id: string,
+  at: Date,
+  poll: Poll,
+  votes: readonly { id: string; answers: readonly string[] }[],
+): void {
   isoDate(at);
   new ChatNode(id, dataset, DataFactory).setDate(`${NS.AS}closed`, at);
+  // Empty collections matter too. A vote written after an empty close must not count.
+  for (const answer of poll.answers) {
+    const url = `${answer.id}/likes`;
+    if (
+      propertyCount(dataset, answer.id, `${NS.AS}likes`) ||
+      dataset.match(DataFactory.namedNode(url), null, null).size
+    )
+      throw new ChatModelError("duplicate");
+    new ChatNode(answer.id, dataset, DataFactory).setIri(`${NS.AS}likes`, url);
+    const likes = new ChatNode(url, dataset, DataFactory);
+    likes.types.add(`${NS.AS}Collection`);
+    const items = likes.refs(`${NS.AS}items`);
+    for (const vote of votes) if (vote.answers.includes(answer.id)) items.add(vote.id);
+  }
 }
 /** Takes the question and its answers out of a message that is deleted. */
 export function removePoll(dataset: Store, id: string): void {
   new ChatNode(id, dataset, DataFactory).types.delete(QUESTION_TYPE);
   for (const kind of ["oneOf", "anyOf"])
-    for (const answer of readRefs(dataset, id, `${NS.AS}${kind}`))
-      if (answer.startsWith(`${id}-answer-`)) dataset.deleteMatches(DataFactory.namedNode(answer));
+    for (const answer of readRefs(dataset, id, `${NS.AS}${kind}`)) {
+      // A malformed answer list must not make a sibling message or collection deletable.
+      if (!answerNumber(id, answer) || propertyCount(dataset, answer, RDF_TYPE)) continue;
+      const likes = `${answer}/likes`;
+      const node = new ChatNode(answer, dataset, DataFactory);
+      node.setText(`${NS.AS}name`, undefined);
+      if (node.refs(`${NS.AS}likes`).delete(likes)) {
+        const collection = new ChatNode(likes, dataset, DataFactory);
+        collection.types.delete(`${NS.AS}Collection`);
+        collection.refs(`${NS.AS}items`).clear();
+      }
+    }
   for (const predicate of ["name", "oneOf", "anyOf", "closed"])
     dataset.deleteMatches(DataFactory.namedNode(id), DataFactory.namedNode(`${NS.AS}${predicate}`));
 }

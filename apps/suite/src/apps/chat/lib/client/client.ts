@@ -78,6 +78,7 @@ import {
   saveStarred,
   sendMessage,
   sharesReceipts,
+  sharesTyping,
   solidOsDay,
   strongEtag,
   unreact,
@@ -130,6 +131,7 @@ import {
 } from "./remote";
 import { deliverReport, type Report } from "./report";
 import { findSolidOsChats } from "./solidos";
+import { Typing } from "./typing";
 
 export interface Room {
   url: string;
@@ -393,6 +395,8 @@ export class ChatClient {
   readonly preferences: PreferencesStore;
   /** How far each person has read, where the room and their settings let that be known. */
   readonly receipts: Receipts;
+  /** Who is writing just now, where the room and their settings let that be known. */
+  readonly typing: Typing;
   /** What the conversation on screen, and the list of conversations, last read (see `news`). */
   private readonly marks = { room: new DocumentMarks(), list: new DocumentMarks() };
   /** When something was last said in each room, for looking at the busiest first. */
@@ -497,6 +501,18 @@ export class ChatClient {
         new AddressSet((await this.blockedPeople()).people.map((person) => person.webId)),
       newestRead: (url, at) => this.newestRead(url, at),
     });
+    this.typing = new Typing({
+      webId,
+      knownRoom: (url) => this.knownRoom(url),
+      reach: (url, requests) => this.at(url, { requests }),
+      // Nobody else is in a demo pod, and each write there has all of Chat read again.
+      sharing: () => {
+        const settings = this.preferences.snapshot()?.settings;
+        return settings && mode !== "demo" && sharesTyping(settings);
+      },
+      isBlocked: (person) => this.blocked.has(person),
+      withBlocked: (room) => this.receipts.withBlocked(room),
+    });
     if (displayName) this.resolvedNames.set(webId, displayName);
   }
   /** A name `profile` has already read, without a request. */
@@ -542,6 +558,7 @@ export class ChatClient {
   setBlocked(people: ReadonlySet<string>): void {
     this.blocked = new AddressSet(people);
     this.receipts.blockedChanged();
+    this.typing.blockedChanged();
   }
   blockedPeople(): Promise<BlockedList> {
     return loadBlocked(this.fetch, this.storageUrl, this.webId);
@@ -648,18 +665,41 @@ export class ChatClient {
     signal?.throwIfAborted();
     return rooms.filter((room): room is Room => room?.solidOs === true);
   }
+  /** A missing or invalid room cannot keep authorising activity from a previous read. */
+  private forgetRoom(url: string): void {
+    this.ownRooms.delete(url);
+    this.remoteRooms.delete(url);
+    this.typing.forget(url);
+  }
   async room(url: string, { signal }: { signal?: AbortSignal | undefined } = {}): Promise<Room> {
     signal?.throwIfAborted();
     const at = this.at(url);
     const { room, acl } = await loadRoom(abortableFetch(at.fetch, signal), url).catch(
       (error: unknown) => {
         // The pod said no: what was known of the room no longer stands.
-        if (!signal?.aborted && classifyChatError(error) !== "unreachable")
-          this.ownRooms.delete(at.url);
+        if (!signal?.aborted && classifyChatError(error) !== "unreachable") this.forgetRoom(at.url);
         throw error;
       },
     );
-    if (!room) throw new ChatModelError("invalid-input");
+    if (!room) {
+      this.forgetRoom(at.url);
+      throw new ChatModelError("invalid-input");
+    }
+    if (room.memberContainers && !room.memberContainers.some(({ owner }) => owner === this.webId)) {
+      // Even a misconfigured server returning the index to a stranger must not disclose the
+      // roster, start following member profiles or subscribe to their activity.
+      this.forgetRoom(at.url);
+      return {
+        url: at.url,
+        name: "You don't have access",
+        members: [],
+        creator: undefined,
+        created: undefined,
+        memberContainers: [],
+        isDirect: false,
+        ...(at.remote && { remote: true as const }),
+      };
+    }
     if (!at.remote) {
       const own = roomResult(url, room);
       // Anyone may add themselves to a SolidOS chat's list.
@@ -673,6 +713,7 @@ export class ChatClient {
       )
         this.doubtful.add(own.url);
       this.ownRooms.set(at.url, own);
+      this.typing.membersChanged(at.url);
       return own;
     }
     const claimed = remoteResult(roomResult(url, room), this.webId);
@@ -680,6 +721,7 @@ export class ChatClient {
     if (claimed.creator !== undefined) this.hearsay.add(claimed.creator);
     const result = await this.directOf(claimed);
     this.remoteRooms.set(at.url, result);
+    this.typing.membersChanged(at.url);
     return result;
   }
   /**
@@ -881,6 +923,7 @@ export class ChatClient {
     const at = [...new Map(days.map((day) => [dayUrl(room, day), day])).values()];
     if (!known.memberContainers)
       return at.map((day) => (known.solidOs ? solidOsDay(dayUrl(room, day)) : dayUrl(room, day)));
+    if (!known.memberContainers.some(({ owner }) => owner === this.webId)) return [];
     return known.memberContainers
       .filter(({ owner }) => !people || people.includes(owner))
       .flatMap(({ url }) => at.map((day) => dayUrl(url, day)));
@@ -1221,8 +1264,8 @@ export class ChatClient {
   }
   async closePoll(room: string, subject: string): Promise<void> {
     this.own(subject);
-    const { fetch } = this.at(room);
-    const { dataset } = await closeOwnPoll(fetch, room, subject, this.webId, new Date());
+    const { fetch, urgent } = this.at(room, { requests: 2 * (MAX_REMOTE_FOLDERS + 2) });
+    const { dataset } = await closeOwnPoll(fetch, room, subject, this.webId, new Date(), urgent);
     this.remember(readMessages(dataset));
   }
   /** An edited or deleted message may be the one `latestMessage` found. */
@@ -1427,10 +1470,14 @@ export class ChatClient {
       this.webId,
       people,
     );
-    return roomResult(
+    const room = roomResult(
       url,
       (await readRoomLayout(url, document.dataset)) as NonNullable<ReturnType<typeof readRoom>>,
     );
+    this.joinedCache = undefined;
+    this.ownRooms.set(room.url, room);
+    this.typing.membersChanged(room.url);
+    return room;
   }
   /**
    * Recheck who can reach a room this account created against its member list, and fix any ACL
@@ -1619,6 +1666,7 @@ export class ChatClient {
     // Leaving also ends the consent: nothing goes to that pod after it.
     this.remoteRooms.delete(url);
     this.grants.close(url);
+    this.typing.forget(url);
   }
   async unreadCounts(rooms: readonly { url: string }[]): Promise<Record<string, number>> {
     const summaries = await this.roomSummaries(rooms);

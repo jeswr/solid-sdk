@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY GPT-6.3 Astra
 
 import {
   extractMediaType,
@@ -33,7 +34,6 @@ import {
 import { aclLink } from "./links";
 import {
   appendMessage,
-  closePoll,
   editMessage,
   messageResource,
   readMessages,
@@ -73,7 +73,7 @@ import {
   readJoinedRooms,
 } from "./rooms";
 import { ChatModelError, httpIri, segment, strongEtag } from "./validation";
-import { appendVote, type VoteInput } from "./votes";
+import { appendVote, closePoll, readVotes, type VoteInput } from "./votes";
 
 export interface ChatDocument {
   url: string;
@@ -104,9 +104,7 @@ function scoped(fetch: typeof globalThis.fetch, base: string) {
     fetch(input, { ...init, cache: "no-store" });
   return createPodScopedFetch(base, { fetch: refuseRedirects(fresh), maxRedirects: 0 });
 }
-function conditions(
-  condition: WriteCondition | typeof WHATEVER_IS_THERE,
-): Record<string, string> {
+function conditions(condition: WriteCondition | typeof WHATEVER_IS_THERE): Record<string, string> {
   if (condition === WHATEVER_IS_THERE) return {};
   if ("ifMatch" in condition) return { "if-match": strongEtag(condition.ifMatch) };
   if (condition.ifNoneMatch !== "*") throw new ChatModelError("invalid-input");
@@ -222,7 +220,10 @@ export async function loadMemberChat(
 export async function deleteChat(
   fetch: typeof globalThis.fetch,
   base: string,
-  { url, etag }: Pick<ChatDocument, "url" | "etag"> | { url: string; etag: typeof WHATEVER_IS_THERE },
+  {
+    url,
+    etag,
+  }: Pick<ChatDocument, "url" | "etag"> | { url: string; etag: typeof WHATEVER_IS_THERE },
 ): Promise<void> {
   const target = assertWithinPodScope(roomContainer(base), url);
   const response = await scoped(fetch, base)(target, {
@@ -474,6 +475,7 @@ export async function sendMessage(
   appendMessage(new Store(), room, input);
   const layout = await roomLayout(fetch, room);
   const container = ownContainer(room, layout, input.author);
+  if (input.poll && !layout?.memberContainers) throw new ChatModelError("read-only");
   const delta = appendMessage(new Store(), room, input, container);
   const url = dayUrl(container, input.at);
   const { document, condition } = await optionalCondition(fetch, base, url);
@@ -481,6 +483,9 @@ export async function sendMessage(
     layout?.memberContainers === undefined
       ? document.dataset
       : memberDocument(document.dataset, url, input.author).dataset;
+  // A lost response is a success only when the same poll is already there. An unrelated
+  // collision must leave the new question in the editor.
+  if (input.poll && [...delta].every((quad) => current.has(quad))) return document;
   const dataset = appendMessage(current, room, input, container);
   if ("ifNoneMatch" in condition) {
     await ensureDayParents(fetch, base, url);
@@ -517,9 +522,10 @@ export async function loadMessages(
   days: number,
   { reader, map = createConcurrentMapper() }: MemberReadOptions,
 ) {
+  if (!reader) throw new ChatIoError(403, null);
   const page = dayPage(room, before, since, days);
   const [layout] = await map([room], (url) => roomLayout(fetch, url));
-  const containers = layout && readableContainers(layout);
+  const containers = layout && readableContainers(layout, reader);
   const urls: (string | { url: string; owner: string })[] =
     containers === undefined
       ? layout?.solidOs
@@ -551,47 +557,53 @@ export async function loadMessages(
   });
   const solidOs = layout?.solidOs === true;
   const messages = documents.flatMap((doc) => readMessages(doc.dataset, { solidOs }));
+  // A shared appendable day cannot establish who voted. Keep the question in the message text.
+  if (!containers) for (const message of messages) delete message.poll;
   messages.sort(
     (a, b) => (a.published ?? "").localeCompare(b.published ?? "") || a.id.localeCompare(b.id),
   );
-  return { documents, messages, next: page.next, dropped, memberContainers: containers };
+  return {
+    documents,
+    messages,
+    next: containers?.length === 0 ? null : page.next,
+    dropped,
+    memberContainers: containers,
+  };
 }
 
+/** Resolve both days again on a conflict. The target may have closed, been removed, or
+ * changed its access rules while this member's day was being written. */
+async function retryConflict<T>(work: (retry: boolean) => Promise<T>): Promise<T> {
+  try {
+    return await work(false);
+  } catch (error) {
+    if (!(error instanceof ChatIoError && error.status === 412)) throw error;
+    return work(true);
+  }
+}
 async function appendEvent(
   fetch: typeof globalThis.fetch,
   room: string,
-  message: string,
-  change: (dataset: Store) => Store | null,
-  resource: string | undefined,
-  initial: { document: ChatDocument; condition: WriteCondition },
+  input: { message: string; actor: string },
+  change: (dataset: Store, context: ReactionContext | undefined) => Store | null,
+  resolved?: ReactionRead,
 ): Promise<ChatDocument> {
-  const url = resource ?? messageResource(room, message);
   const base = roomContainer(room);
-  for (let attempt = 0; ; attempt++) {
-    try {
-      const { document, condition } =
-        attempt === 0 ? initial : await optionalCondition(fetch, base, url);
-      const delta = change(document.dataset);
-      if (delta === null) {
-        return document;
-      } else {
-        if (resource !== undefined && "ifNoneMatch" in condition) {
-          await ensureDayParents(fetch, base, url);
-          return {
-            url,
-            dataset: delta,
-            etag: await saveChat(fetch, base, url, delta, { ifNoneMatch: "*" }),
-          };
-        }
-        const etag = await insertData(fetch, base, url, delta, {
-          ifMatch: strongEtag(document.etag),
-        });
-        return { url, dataset: new Store([...document.dataset, ...delta]), etag };
-      }
-    } catch (error) {
-      if (!(error instanceof ChatIoError && error.status === 412) || attempt === 1) throw error;
+  return retryConflict(async (retry) => {
+    const { document, condition, context } =
+      !retry && resolved
+        ? resolved
+        : await reactionDocument(fetch, room, input.message, input.actor);
+    const delta = change(document.dataset, context);
+    if (delta === null) return document;
+    const { url } = document;
+    if (context && "ifNoneMatch" in condition) {
+      await ensureDayParents(fetch, base, url);
+      return { url, dataset: delta, etag: await saveChat(fetch, base, url, delta, condition) };
     }
-  }
+    const etag = await insertData(fetch, base, url, delta, { ifMatch: strongEtag(document.etag) });
+    return { url, dataset: new Store([...document.dataset, ...delta]), etag };
+  });
 }
 export interface ReactionRead {
   condition: WriteCondition;
@@ -610,11 +622,12 @@ export async function reactionDocument(
   const containers = layout && readableContainers(layout);
   const member = containers?.find((member) => targetUrl.startsWith(member.url));
   if (containers !== undefined && !member) throw new ChatModelError("missing-message");
+  const own = ownContainer(room, layout, actor);
   const targetState = await optionalCondition(fetch, room, targetUrl);
   const target = targetState.document;
   if (member) target.dataset = memberDocument(target.dataset, target.url, member.owner).dataset;
   if (containers === undefined) return { target, ...targetState, context: undefined };
-  const url = `${ownContainer(room, layout, actor)}${targetUrl.slice((member as { url: string }).url.length)}`;
+  const url = `${own}${targetUrl.slice((member as { url: string }).url.length)}`;
   const { document, condition } =
     url === targetUrl ? targetState : await optionalCondition(fetch, room, url);
   document.dataset = memberDocument(document.dataset, url, actor).dataset;
@@ -635,15 +648,12 @@ export async function react(
   input: ReactionInput,
   resolved?: ReactionRead,
 ) {
-  const state = resolved ?? (await reactionDocument(fetch, room, input.message, input.actor));
-  const { context } = state;
   return appendEvent(
     fetch,
     room,
-    input.message,
-    (dataset) => appendReaction(dataset, room, input, context),
-    context?.document,
-    state,
+    input,
+    (dataset, context) => appendReaction(dataset, room, input, context),
+    resolved,
   );
 }
 export async function unreact(
@@ -652,15 +662,12 @@ export async function unreact(
   input: UndoInput,
   resolved?: ReactionRead,
 ) {
-  const state = resolved ?? (await reactionDocument(fetch, room, input.message, input.actor));
-  const { context } = state;
   return appendEvent(
     fetch,
     room,
-    input.message,
-    (dataset) => appendUndo(dataset, room, input, context),
-    context?.document,
-    state,
+    input,
+    (dataset, context) => appendUndo(dataset, room, input, context),
+    resolved,
   );
 }
 /** Resolves without a write when this is their vote already. */
@@ -669,16 +676,10 @@ export async function castVote(
   room: string,
   input: VoteInput,
 ): Promise<void> {
-  const state = await reactionDocument(fetch, room, input.message, input.actor);
-  const { context } = state;
-  await appendEvent(
-    fetch,
-    room,
-    input.message,
-    (dataset) => appendVote(dataset, room, input, context),
-    context?.document,
-    state,
-  );
+  await appendEvent(fetch, room, input, (dataset, context) => {
+    if (!context) throw new ChatModelError("read-only");
+    return appendVote(dataset, room, input, context);
+  });
 }
 async function mutate(
   fetch: typeof globalThis.fetch,
@@ -723,14 +724,55 @@ export function saveMessageEdit(
     actor,
   );
 }
+/** Freeze only verified votes for this question. Read the author's day first, and write only
+ * there, under its strong ETag. A repeat close does not fan out or write. */
 export function closeOwnPoll(
   fetch: typeof globalThis.fetch,
   room: string,
   subject: string,
   actor: string,
   at: Date,
+  map: ConcurrentMapper = createConcurrentMapper(),
 ) {
-  return mutate(fetch, room, subject, (dataset) => closePoll(dataset, subject, actor, at), actor);
+  return retryConflict(async () => {
+    const url = messageResource(room, subject);
+    const layout = await roomLayout(fetch, room);
+    const containers = layout && readableContainers(layout);
+    if (!containers) throw new ChatModelError("read-only");
+    const own = ownContainer(room, layout, actor);
+    if (!url.startsWith(own)) throw new ChatModelError("not-author");
+    const doc = await loadChat(fetch, room, url);
+    const current = memberDocument(doc.dataset, url, actor).dataset;
+    const poll = readMessages(current).find(({ id }) => id === subject)?.poll;
+    if (!poll) throw new ChatModelError("missing-message");
+    if (poll.closed) return { ...doc, dataset: current };
+    const condition = { ifMatch: strongEtag(doc.etag) };
+    const polls = new Map([[subject, poll]]);
+    const records = await map(containers, async (member) => {
+      if (member.url === own) return readVotes(current, url, polls, containers);
+      const day = `${member.url}${url.slice(own.length)}`;
+      // A missing day is normal. An unreadable one must not silently become a permanent zero.
+      let document: ChatDocument;
+      try {
+        document = await loadChat(fetch, room, day);
+      } catch (error) {
+        if (error instanceof RdfFetchError && (error.status === 404 || error.status === 410))
+          return [];
+        throw error;
+      }
+      return readVotes(
+        memberDocument(document.dataset, day, member.owner).dataset,
+        day,
+        polls,
+        containers,
+      );
+    });
+    const dataset = closePoll(current, subject, actor, at, records.flat());
+    // Verification filters untrusted statements for reading. Closing only adds statements and
+    // must not drop unrelated data from the original day.
+    const updated = new Store([...doc.dataset, ...dataset]);
+    return { url, dataset, etag: await saveChat(fetch, room, url, updated, condition) };
+  });
 }
 export function deleteOwnMessage(
   fetch: typeof globalThis.fetch,

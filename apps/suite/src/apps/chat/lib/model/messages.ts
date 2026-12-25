@@ -13,7 +13,7 @@ import {
 import type { DatasetCore } from "@rdfjs/types";
 import { DataFactory, Store } from "n3";
 import { messageResource, messageSubject, roomIndex } from "./paths";
-import { addPoll, markPollClosed, type Poll, type PollInput, readPoll, removePoll } from "./poll";
+import { addPoll, type Poll, type PollInput, readPoll, removePoll } from "./poll";
 import { ChatNode, NS, RDF_TYPE, readDate, readRefs } from "./rdf";
 import { ChatModelError, httpIri, isoDate, text } from "./validation";
 
@@ -228,10 +228,11 @@ export function appendMessage(
     ...(input.inReplyTo !== undefined ? { inReplyTo: input.inReplyTo } : {}),
   });
   if (input.forwarded) new ChatNode(id, message, DataFactory).types.add(FORWARDED);
-  if (input.poll) addPoll(message, id, input.poll);
-  return new Store([...dataset, ...message]);
+  const result = new Store([...dataset, ...message]);
+  if (input.poll) addPoll(result, id, input.poll);
+  return result;
 }
-function ownMessage(dataset: DatasetCore, subject: string, actor: string, at: Date): Store {
+export function ownMessage(dataset: DatasetCore, subject: string, actor: string, at: Date): Store {
   httpIri(subject);
   httpIri(actor);
   isoDate(at);
@@ -292,14 +293,6 @@ export function tombstoneMessage(
   doc.setDate(`${NS.AS}deleted`, at);
   // Preserve the canonical interop deletion stamp too.
   doc.setDate(`${NS.SCHEMA}dateDeleted`, at);
-  return result;
-}
-/** Ends the voting. A poll closed already keeps the time it was closed. */
-export function closePoll(dataset: DatasetCore, subject: string, actor: string, at: Date): Store {
-  const result = ownMessage(dataset, subject, actor, at);
-  const poll = readPoll(result, subject);
-  if (!poll) throw new ChatModelError("missing-message");
-  if (poll.closed === undefined) markPollClosed(result, subject, at);
   return result;
 }
 export function turnIntoTask(

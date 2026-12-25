@@ -76,6 +76,8 @@ function Position({
   const keys = (event: KeyboardEvent) => {
     // The conversation uses the same keys to go from message to message.
     if (/^(?:Arrow|Page|Home$|End$)/.test(event.key)) event.stopPropagation();
+    // In the message form Enter would send what is written there.
+    if (event.key === "Enter") event.preventDefault();
     const step = (length ?? 0) > 60 ? 5 : 1;
     const by = { ArrowLeft: -step, ArrowDown: -step, ArrowRight: step, ArrowUp: step }[event.key];
     if (by === undefined) return;
@@ -121,9 +123,11 @@ export function VoicePreview({
   useQuietAtTheEnd(audio, src);
   useEffect(() => {
     here.current = true;
-    return () => void (here.current = false);
+    return () => {
+      here.current = false;
+    };
   }, []);
-  useEffect(() => src && (() => URL.revokeObjectURL(src)), [src]);
+  useEffect(() => (src ? () => URL.revokeObjectURL(src) : undefined), [src]);
   const failed = () => {
     setOn(false);
     toast.error("Couldn't play it here. You can still send it.");

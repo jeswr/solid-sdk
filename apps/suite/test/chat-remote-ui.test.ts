@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ChatClient, type Room } from "../src/apps/chat/lib/client";
 import type { ChatSession } from "../src/apps/chat/state/chat-context";
@@ -230,6 +231,10 @@ it("says what is wrong in the room and the list when its pod refuses or does not
   await vi.waitFor(() =>
     expect(host.textContent).toContain("alice.example didn't let your account in"),
   );
+  expect(host.querySelector(".chat-remote-failure")?.textContent).toContain(
+    "You don't have access",
+  );
+  expect(host.textContent).not.toContain("The key is under the pot");
   expect(host.querySelector("nav")?.textContent).toContain("alice.example didn't let you in");
   hosts["https://alice.example"] = async () => {
     throw new TypeError("Failed to fetch");
@@ -239,6 +244,22 @@ it("says what is wrong in the room and the list when its pod refuses or does not
   hosts["https://alice.example"] = real;
   await click(button(host, "Try again"));
   await vi.waitFor(() => expect(host.textContent).toContain("The key is under the pot"));
+});
+
+it("shows a stranger no room contents or people even when the remote pod returns its index", async () => {
+  const privateRoom = await alice.createRoom({ name: "Private space", members: [] });
+  await alice.send(privateRoom.url, "Secret directions");
+  log.length = 0;
+  const { host } = await view({}, privateRoom.url);
+  await vi.waitFor(() => button(host, "Open with your account"));
+  await click(button(host, "Open with your account"));
+  await vi.waitFor(() => expect(host.textContent).toContain("You don't have access"));
+  expect(host.textContent).not.toContain("Private space");
+  expect(host.textContent).not.toContain("Secret directions");
+  expect(host.querySelectorAll(".chat-member, article, .chat-composer")).toHaveLength(0);
+  expect(button(host, "Join room").disabled).toBe(true);
+  expect(asked()).toContain(`${privateRoom.url}index.ttl`);
+  expect(asked().some((url) => url.includes("/members/"))).toBe(false);
 });
 
 it("explains itself where another pod can't be opened at all", async () => {

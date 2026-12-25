@@ -69,11 +69,14 @@ export interface ChatSettings {
   alerts: boolean;
   /** False once read receipts were switched off: one's own are not sent, nor others' shown. */
   receipts?: false;
+  /** False once "Show when I'm typing" was switched off: it is not shown of others either. */
+  typing?: false;
   rooms: readonly RoomSettings[];
 }
 const settingsSchema = z.object({
   alerts: flag,
   receipts: z.literal(false).optional().catch(undefined),
+  typing: z.literal(false).optional().catch(undefined),
   rooms: z.array(z.unknown()).catch([]),
 });
 /** What can be read of the saved settings: an entry this version can't use is left out. */
@@ -83,6 +86,7 @@ export function parseChatSettings(value: unknown): ChatSettings {
   return {
     alerts: saved.data.alerts,
     ...(saved.data.receipts === false && { receipts: false as const }),
+    ...(saved.data.typing === false && { typing: false as const }),
     rooms: saved.data.rooms.flatMap((entry) => {
       const room = roomSettingsSchema.safeParse(entry);
       return room.success ? [room.data] : [];
@@ -96,6 +100,11 @@ export function changeReceipts(
   on: boolean,
 ): ChatSettings {
   return on ? settings : { ...settings, receipts: false };
+}
+/** Others see when one is typing until that is switched off. */
+export const sharesTyping = (settings: ChatSettings): boolean => settings.typing !== false;
+export function changeTyping({ typing: _, ...settings }: ChatSettings, on: boolean): ChatSettings {
+  return on ? settings : { ...settings, typing: false };
 }
 export function roomSettings(settings: ChatSettings | undefined, room: string): RoomSettings {
   return (

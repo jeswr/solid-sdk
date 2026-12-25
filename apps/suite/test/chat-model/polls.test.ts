@@ -278,3 +278,164 @@ it("can't be edited, and leaves nothing of the question when it is deleted", asy
   expect(written).toContain("Not part of it");
   expect(readMessages(gone)[0]).not.toHaveProperty("poll");
 });
+
+// AUTHORED-BY GPT-6.3 Astra
+it("binds a close to the exact choices in the voters' records, regardless of their clocks", async () => {
+  const first = vote(asked({ ...lunch, multiple: true }), "first", [answer(1), answer(3)], {
+    at: later(600),
+  });
+  const before = readVotes(first, day, polls(first));
+  const frozen = await parseChat(
+    await serializeChat(closePoll(first, message, alice, later(1))),
+    day,
+  );
+  const wanted = [{ voter: bob, answers: [answer(1), answer(3)] }];
+  expect(counted(frozen)).toEqual(wanted);
+  foreign(frozen, `${day}#vote-backdated`, [answer(2)], { when: later(-300), actors: [alice] });
+  foreign(frozen, `${day}#undo-backdated`, [`${day}#vote-first`], {
+    type: "Undo",
+    when: later(601),
+  });
+  expect(counted(frozen)).toEqual(wanted);
+  // Even the poll author cannot count a made-up name, or substitute different choices.
+  const likes = node(frozen, `${answer(2)}/likes`).refs(`${NS.AS}items`);
+  likes.add("https://elsewhere.example/day.ttl#vote");
+  expect(counted(frozen)).toEqual(wanted);
+  likes.add(`${day}#vote-first`);
+  expect(counted(frozen)).toEqual([]);
+  likes.delete(`${day}#vote-first`);
+  const objects = node(frozen, `${day}#vote-first`).refs(`${NS.AS}object`);
+  objects.delete(answer(1));
+  objects.add(answer(2));
+  expect(counted(frozen)).toEqual([]);
+  frozen.deleteMatches(DataFactory.namedNode(`${day}#vote-first`));
+  expect(counted(frozen)).toEqual([]);
+  expect(countVotes(before, new Map())).toEqual(new Map());
+  const gone = tombstoneMessage(frozen, message, alice, later(5));
+  expect(await serializeChat(gone)).not.toContain("/likes");
+});
+
+it("pins an empty result and ignores a late vote or withdrawal even with an earlier time", () => {
+  const empty = closePoll(asked(), message, alice, at);
+  foreign(empty, `${day}#too-late`, [answer(1)], { when: later(-1) });
+  expect(counted(empty)).toEqual([]);
+  const closed = closePoll(vote(asked(), "first", [answer(1)]), message, alice, later(10));
+  foreign(closed, `${day}#undo`, [`${day}#vote-first`], { type: "Undo", when: later(1) });
+  foreign(closed, `${day}#second`, [answer(2)], { when: later(2) });
+  expect(counted(closed)).toEqual([{ voter: bob, answers: [answer(1)] }]);
+});
+
+it("honours older closes but never treats an ambiguous close or incomplete result as open", () => {
+  const legacy = vote(asked(), "first", [answer(1)]);
+  node(legacy, message).setDate(`${NS.AS}closed`, later(2));
+  foreign(legacy, `${day}#late`, [answer(2)], { when: later(3) });
+  foreign(legacy, `${day}#undo`, [`${day}#vote-first`], { type: "Undo", when: later(3) });
+  expect(counted(legacy)).toEqual([{ voter: bob, answers: [answer(1)] }]);
+  node(legacy, message).refs(`${NS.AS}closed`).add(alice);
+  expect(readPoll(legacy, message)).toBeUndefined();
+  const closed = closePoll(asked(), message, alice, at);
+  const first = node(closed, answer(1));
+  first.refs(`${NS.AS}likes`).delete(`${answer(1)}/likes`);
+  expect(readPoll(closed, message)).toBeUndefined();
+  first.setIri(`${NS.AS}likes`, `${answer(1)}/likes`);
+  node(closed, `${answer(1)}/likes`).types.delete(`${NS.AS}Collection`);
+  expect(readPoll(closed, message)).toBeUndefined();
+  const occupied = asked();
+  node(occupied, `${answer(1)}/likes`).setText(`${NS.AS}name`, "Keep me");
+  expect(() => closePoll(occupied, message, alice, at)).toThrow("duplicate");
+});
+
+it("rejects conflicting authors, dates, event types, objects and invalid withdrawals", () => {
+  const initial = vote(asked(), "first", [answer(1)]);
+  const target = `${day}#vote-first`;
+  for (const mutate of [
+    (event: ChatNode) => event.setIri(`${NS.AS}actor`, alice),
+    (event: ChatNode) => event.setIri(`${NS.FOAF}maker`, alice),
+    (event: ChatNode) => event.setText(`${NS.AS}content`, "👍"),
+    (event: ChatNode) => event.refs(`${NS.AS}published`).add(bob),
+    (event: ChatNode) => event.types.add(`${NS.AS}Undo`),
+    (event: ChatNode) => event.refs(`${NS.AS}object`).add("urn:unknown"),
+  ]) {
+    const dataset = new Store([...initial]);
+    mutate(node(dataset, target));
+    expect(counted(dataset)).toEqual([]);
+  }
+  foreign(initial, `${day}#no-time`, [target], { type: "Undo", when: null });
+  foreign(initial, `${day}#earlier`, [target], { type: "Undo", when: later(-1) });
+  foreign(initial, `${day}#extra`, [target, `${day}#another`], { type: "Undo" });
+  foreign(initial, `${day}#ambiguous`, [target], { type: "Undo" });
+  node(initial, `${day}#ambiguous`).setIri(`${NS.AS}actor`, alice);
+  expect(counted(initial)).toEqual([{ voter: bob, answers: [answer(1)] }]);
+  expect(() =>
+    appendVote(
+      initial,
+      room,
+      {
+        id: "other",
+        message,
+        actor: bob,
+        at,
+        answers: [answer(2)],
+      },
+      { document: day, containers: [{ url: room, owner: alice }], messages: readMessages(initial) },
+    ),
+  ).toThrow("not-author");
+});
+
+it("refuses ambiguous question text, answer text or answer lists", () => {
+  for (const spoil of [
+    (data: Store) => node(data, message).refs(`${NS.AS}name`).add(bob),
+    (data: Store) => node(data, message).setIri(`${NS.AS}name`, bob),
+    (data: Store) => node(data, answer(1)).refs(`${NS.AS}name`).add(bob),
+    (data: Store) => node(data, message).refs(`${NS.AS}oneOf`).add("urn:unusable"),
+    (data: Store) => node(data, message).setText(`${NS.AS}anyOf`, "Other"),
+  ]) {
+    const data = asked();
+    spoil(data);
+    expect(readPoll(data, message)).toBeUndefined();
+    expect(readMessages(data)[0]?.content).toBe(pollText(lunch));
+  }
+});
+
+it("never takes over a sibling's address for an answer or its results", () => {
+  const existing = appendMessage(new Store(), room, {
+    id: "m1-answer-1",
+    at,
+    author: alice,
+    content: "Separate message",
+  });
+  expect(() =>
+    appendMessage(existing, room, {
+      id: "m1",
+      at,
+      author: alice,
+      content: pollText(lunch),
+      poll: lunch,
+    }),
+  ).toThrow("duplicate");
+  expect(readMessages(existing)).toHaveLength(1);
+  const question = asked();
+  node(question, answer(1)).setIri(`${NS.AS}likes`, bob);
+  expect(() => closePoll(question, message, alice, later(2))).toThrow("duplicate");
+  expect(pollOf(question).closed).toBeUndefined();
+});
+
+it("removes only the poll's own answer data, even with extra links or similar names", async () => {
+  const data = asked();
+  const sibling = `${message}-answer-draft`;
+  const foreign = `${answer(3)}/likes`;
+  const choices = node(data, message).refs(`${NS.AS}oneOf`);
+  choices.add(sibling);
+  choices.add(answer(4));
+  node(data, sibling).setText(`${NS.AS}name`, "Other draft");
+  node(data, answer(4)).types.add(`${NS.AS}Note`);
+  node(data, answer(4)).setText(`${NS.AS}name`, "Other message");
+  node(data, answer(2)).setText(`${NS.DCT}title`, "Keep this title");
+  node(data, foreign).types.add(`${NS.AS}Collection`);
+  node(data, foreign).refs(`${NS.AS}items`).add(bob);
+  const gone = tombstoneMessage(data, message, alice, later(10));
+  const written = await serializeChat(gone);
+  for (const kept of ["Other draft", "Other message", "Keep this title", bob])
+    expect(written).toContain(kept);
+  for (const removed of ["Lunch?", ...lunch.answers]) expect(written).not.toContain(removed);
+});

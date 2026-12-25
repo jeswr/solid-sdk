@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 // That a member is writing something just now, kept in the member's own folder of a room while they
 // do: one ActivityStreams activity in `members/<key>/typing.ttl` with a start and a planned end.
 // It is written again while they go on, and deleted once they stop.
@@ -9,9 +10,9 @@ import { DataFactory, Store } from "n3";
 import { deleteChat, loadChat, saveChat, WHATEVER_IS_THERE } from "./io";
 import { memberContainer } from "./layout";
 import { roomContainer, roomIndex } from "./paths";
-import { ChatNode, NS, RDF_TYPE, readDate, readRefs } from "./rdf";
+import { ChatNode, consistentAuthor, NS, RDF_TYPE, singleDate, singleRef } from "./rdf";
 import type { MemberContainer } from "./rooms";
-import { ChatModelError, httpIri } from "./validation";
+import { ChatModelError, httpIri, isoDate, isStrongEtag } from "./validation";
 
 /** How long one note says that somebody is writing, unless it is written again. */
 export const TYPING_FOR_MS = 14_000;
@@ -30,6 +31,9 @@ export async function buildTyping(
 ): Promise<Store> {
   if (container !== (await memberContainer(room, httpIri(actor))))
     throw new ChatModelError("not-author");
+  isoDate(since);
+  isoDate(now);
+  if (since > now) throw new ChatModelError("invalid-input");
   const dataset = new Store();
   const typing = new ChatNode(`${typingUrl(container)}#it`, dataset, DataFactory);
   typing.types.add(`${NS.AS}Create`);
@@ -46,14 +50,16 @@ export function readTyping(
   dataset: DatasetCore,
 ): number | undefined {
   const id = `${typingUrl(url)}#it`;
-  const actors = readRefs(dataset, id, `${NS.AS}actor`);
-  const end = readDate(dataset, id, `${NS.AS}endTime`);
+  const start = singleDate(dataset, id, `${NS.AS}startTime`);
+  const end = singleDate(dataset, id, `${NS.AS}endTime`);
   if (
-    !readRefs(dataset, id, RDF_TYPE).includes(`${NS.AS}Create`) ||
-    actors.length !== 1 ||
-    actors[0] !== owner ||
-    !readRefs(dataset, id, `${NS.AS}target`).includes(`${roomIndex(room)}#it`) ||
-    end === undefined
+    singleRef(dataset, id, RDF_TYPE) !== `${NS.AS}Create` ||
+    singleRef(dataset, id, `${NS.AS}actor`) !== owner ||
+    !consistentAuthor(dataset, id, owner) ||
+    singleRef(dataset, id, `${NS.AS}target`) !== `${roomIndex(room)}#it` ||
+    start === undefined ||
+    end === undefined ||
+    Date.parse(start) >= Date.parse(end)
   )
     return undefined;
   return Date.parse(end);
@@ -77,7 +83,10 @@ export function nextTyping(
 ): TypingMark {
   if (end === undefined) return { end, until: 0 };
   if (known) return known.end === end ? known : { end, until: now + TYPING_FOR_MS };
-  return { end, until: end > now && end <= now + MAX_AHEAD_MS ? Math.min(end, now + TYPING_FOR_MS) : 0 };
+  return {
+    end,
+    until: end > now && end <= now + MAX_AHEAD_MS ? Math.min(end, now + TYPING_FOR_MS) : 0,
+  };
 }
 /** One member's note. None, or one that can't be used, is undefined; no proper answer rejects. */
 export async function loadTyping(
@@ -85,6 +94,7 @@ export async function loadTyping(
   room: string,
   member: MemberContainer,
 ): Promise<number | undefined> {
+  if (member.url !== (await memberContainer(room, member.owner))) return undefined;
   try {
     const { dataset } = await loadChat(fetch, roomContainer(room), typingUrl(member.url));
     return readTyping(room, member, dataset);
@@ -104,17 +114,21 @@ export async function saveTyping(
   room: string,
   own: MemberContainer,
   since: Date,
-): Promise<void> {
+): Promise<string | null> {
   const dataset = await buildTyping(room, own.url, own.owner, since, new Date());
-  await saveChat(fetch, roomContainer(room), typingUrl(own.url), dataset, WHATEVER_IS_THERE);
+  return saveChat(fetch, roomContainer(room), typingUrl(own.url), dataset, WHATEVER_IS_THERE);
 }
+/** Keep an authenticated deletion alive during pagehide. Where the pod gave us a version, never
+ * take back a newer note written from a second tab. */
 export async function deleteTyping(
   fetch: typeof globalThis.fetch,
   room: string,
   own: MemberContainer,
+  etag: string | null = null,
 ): Promise<void> {
-  await deleteChat(fetch, roomContainer(room), {
+  if (own.url !== (await memberContainer(room, own.owner))) throw new ChatModelError("not-author");
+  await deleteChat((url, init) => fetch(url, { ...init, keepalive: true }), roomContainer(room), {
     url: typingUrl(own.url),
-    etag: WHATEVER_IS_THERE,
+    etag: isStrongEtag(etag) ? etag : WHATEVER_IS_THERE,
   });
 }

@@ -1,14 +1,24 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 // Votes in a poll. Each is an event the voter appends to their own day document, as a reaction is:
 // an `as:Like` of every answer they choose, all in one. The newest one of a person counts, and an
 // `as:Undo` of it takes their vote back. Versions of Chat without polls pass over all of these.
 import type { DatasetCore } from "@rdfjs/types";
 import { DataFactory, Store } from "n3";
 import { documentMember } from "./layout";
-import { readMessages } from "./messages";
+import { ownMessage, readMessages } from "./messages";
 import { messageResource } from "./paths";
-import { MAX_POLL_ANSWERS, type Poll } from "./poll";
-import { ChatNode, NS, RDF_TYPE, readDate, readRefs } from "./rdf";
+import { MAX_POLL_ANSWERS, markPollClosed, type Poll, readPoll } from "./poll";
+import {
+  ChatNode,
+  consistentAuthor,
+  NS,
+  propertyCount,
+  RDF_TYPE,
+  readRefs,
+  singleDate,
+  singleRef,
+} from "./rdf";
 import type { ReactionContext } from "./reactions";
 import type { MemberContainer } from "./rooms";
 import { ChatModelError, httpIri, isoDate, segment } from "./validation";
@@ -47,14 +57,13 @@ export function readVotes(
   polls: ReadonlyMap<string, Poll>,
   containers?: readonly MemberContainer[],
 ): VoteRecord[] {
+  if (!dataset.size || !polls.size) return [];
   const pollOf = new Map(
     [...polls].flatMap(([message, poll]) => poll.answers.map(({ id }) => [id, message] as const)),
   );
-  if (!pollOf.size) return [];
   const owner = containers && documentMember(containers, document)?.owner;
   if (containers && owner === undefined) return [];
   const votes = new Map<string, VoteRecord>();
-  const undos: { vote: string; actor: string }[] = [];
   const typed = (type: string) =>
     [
       ...dataset.match(
@@ -64,20 +73,32 @@ export function readVotes(
         DataFactory.defaultGraph(),
       ),
     ]
-      .map(({ subject }) => subject.value)
-      .filter((id) => id.startsWith(`${document}#`));
+      .filter(
+        ({ subject }) =>
+          subject.termType === "NamedNode" && subject.value.startsWith(`${document}#`),
+      )
+      .map(({ subject }) => subject.value);
   const by = (id: string) => {
-    const [actor, ...others] = readRefs(dataset, id, `${NS.AS}attributedTo`);
-    return others.length || (owner !== undefined && actor !== owner) ? undefined : actor;
+    const actor = singleRef(dataset, id, `${NS.AS}attributedTo`);
+    if (
+      !actor ||
+      (owner !== undefined && actor !== owner) ||
+      !consistentAuthor(dataset, id, actor) ||
+      propertyCount(dataset, id, RDF_TYPE) !== 1 ||
+      propertyCount(dataset, id, `${NS.AS}content`) !== 0
+    )
+      return undefined;
+    return actor;
   };
   for (const id of typed("Like")) {
     const voter = by(id);
-    const published = readDate(dataset, id, `${NS.AS}published`);
+    const published = singleDate(dataset, id, `${NS.AS}published`);
     const answers = readRefs(dataset, id, `${NS.AS}object`);
     const message = pollOf.get(answers[0] ?? "");
     if (voter === undefined || published === undefined || message === undefined) continue;
     const { multiple } = polls.get(message) as Poll;
     if (
+      propertyCount(dataset, id, `${NS.AS}object`) !== answers.length ||
       answers.length > (multiple ? MAX_POLL_ANSWERS : 1) ||
       answers.some((answer) => pollOf.get(answer) !== message) ||
       // The day at the end of both addresses is the same.
@@ -89,26 +110,35 @@ export function readVotes(
   }
   for (const id of typed("Undo")) {
     const actor = by(id);
-    if (actor !== undefined)
-      for (const vote of readRefs(dataset, id, `${NS.AS}object`)) undos.push({ vote, actor });
-  }
-  for (const { vote, actor } of undos) {
-    const known = votes.get(vote);
-    if (known?.voter === actor) known.undone = true;
+    const published = singleDate(dataset, id, `${NS.AS}published`);
+    const known = votes.get(singleRef(dataset, id, `${NS.AS}object`) ?? "");
+    if (!known || known.voter !== actor || !published || Date.parse(published) < known.at) continue;
+    const closed = (polls.get(known.poll) as Poll).closed;
+    if (!closed || Date.parse(published) <= Date.parse(closed)) known.undone = true;
   }
   return [...votes.values()];
 }
 const newer = (a: VoteRecord, b: VoteRecord | undefined) =>
   !b || a.at > b.at || (a.at === b.at && a.id > b.id);
-/** What counts in each poll, by its message: the newest vote of each person while it was open. */
-export function countVotes(
+/** The newest vote of each person while open. A closed poll pins each accepted Like to its
+ * choices. A reference alone never creates a vote, and a later Undo can't withdraw one. */
+function acceptedVotes(
   records: readonly VoteRecord[],
   polls: ReadonlyMap<string, Poll>,
-): Map<string, PollVote[]> {
+): Map<string, VoteRecord[]> {
   const newest = new Map<string, Map<string, VoteRecord>>();
   for (const record of records) {
-    const closed = polls.get(record.poll)?.closed;
-    if (closed !== undefined && record.at > Date.parse(closed)) continue;
+    const poll = polls.get(record.poll);
+    if (!poll) continue;
+    if (poll.result) {
+      const expected = poll.result[record.id];
+      if (
+        !expected ||
+        expected.length !== record.answers.length ||
+        expected.some((id) => !record.answers.includes(id))
+      )
+        continue;
+    } else if (poll.closed && record.at > Date.parse(poll.closed)) continue;
     const people = newest.get(record.poll) ?? new Map<string, VoteRecord>();
     newest.set(record.poll, people);
     if (newer(record, people.get(record.voter))) people.set(record.voter, record);
@@ -117,11 +147,39 @@ export function countVotes(
     [...newest].map(([poll, people]) => [
       poll,
       [...people.values()]
-        .filter(({ undone }) => !undone)
-        .sort((a, b) => a.at - b.at || a.voter.localeCompare(b.voter))
-        .map(({ voter, answers }) => ({ voter, answers })),
+        .filter(({ undone }) => !undone || polls.get(poll)?.result !== undefined)
+        .sort((a, b) => a.at - b.at || a.voter.localeCompare(b.voter)),
     ]),
   );
+}
+export function countVotes(
+  records: readonly VoteRecord[],
+  polls: ReadonlyMap<string, Poll>,
+): Map<string, PollVote[]> {
+  return new Map(
+    [...acceptedVotes(records, polls)].map(([id, votes]) => [
+      id,
+      votes.map(({ voter, answers }) => ({ voter, answers })),
+    ]),
+  );
+}
+/** Ends voting once. For a room with member folders the caller supplies the verified day reads. */
+export function closePoll(
+  dataset: DatasetCore,
+  subject: string,
+  actor: string,
+  at: Date,
+  records?: readonly VoteRecord[],
+): Store {
+  const result = ownMessage(dataset, subject, actor, at);
+  const poll = readPoll(result, subject);
+  if (!poll) throw new ChatModelError("missing-message");
+  if (!poll.closed) {
+    const polls = new Map([[subject, poll]]);
+    const votes = records ?? readVotes(result, documentOf(subject), polls);
+    markPollClosed(result, subject, at, poll, acceptedVotes(votes, polls).get(subject) ?? []);
+  }
+  return result;
 }
 /** The event that makes `answers` this person's vote; null when that is what it is already. */
 export function appendVote(
@@ -134,6 +192,8 @@ export function appendVote(
   const document = context?.document ?? target;
   httpIri(input.actor);
   isoDate(input.at);
+  if (context && documentMember(context.containers, document)?.owner !== input.actor)
+    throw new ChatModelError("not-author");
   const message = (context?.messages ?? readMessages(dataset)).find(
     ({ id }) => id === input.message,
   );

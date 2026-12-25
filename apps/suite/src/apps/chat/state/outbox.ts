@@ -176,7 +176,7 @@ const retryAfter = (error: unknown) =>
   error instanceof StorageError && error.retryAfterMs !== null
     ? Math.min(Math.max(error.retryAfterMs, 0), MAX_RETRY_AFTER_MS)
     : 0;
-const documentOf = (item: Outgoing) => item.id.split("#")[0]!;
+const documentOf = (item: Outgoing) => item.id.split("#", 1)[0] ?? item.id;
 /** The client options that deliver an entry under its own ID and time, in its thread. */
 const sendOptions = (item: Outgoing) => ({
   id: item.localId,

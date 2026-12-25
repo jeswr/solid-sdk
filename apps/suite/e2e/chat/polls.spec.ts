@@ -1,7 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
-import { createRoom, resetChatDemo } from "./helpers";
+import { aboveKeyboard, createRoom, keyboardOverlay, resetChatDemo } from "./helpers";
 
 test.use({ locale: "en", storageState: { cookies: [], origins: [] } });
 test.beforeEach(async ({ page }) => {
@@ -45,20 +46,25 @@ test("a poll is asked, voted in, changed and closed, and is still there after a 
   await page.keyboard.press("Escape");
   await expect(votes).toBeHidden();
 
-  await expect
-    .poll(async () => {
-      await page.reload();
-      await expect(answer(page, "Park")).toBeVisible({ timeout: 15_000 });
-      return answer(page, "Park").getAttribute("aria-pressed");
-    })
-    .toBe("true");
+  // The tick is optimistic. Reload only once both changes have been saved.
+  const close = page.getByRole("button", { name: "Close poll", exact: true });
+  await expect(close).toBeEnabled();
+  await page.reload();
+  await expect(answer(page, "Park")).toBeVisible({ timeout: 15_000 });
+  await expect(answer(page, "Park")).toHaveAttribute("aria-pressed", "true");
+  await expect(answer(page, "Library")).toHaveAccessibleName("Library, 0 votes");
   // The same answer again takes the vote back.
   await answer(page, "Park").click();
   await expect(poll(page, "Where do we meet?")).toContainText("No votes yet");
 
-  await page.getByRole("button", { name: "Close poll", exact: true }).click();
+  await close.click();
   await expect(poll(page, "Where do we meet?")).toContainText("Poll closed");
   await expect(answer(page, "Park")).toBeDisabled();
+  await page.reload();
+  await expect(poll(page, "Where do we meet?")).toContainText("Poll closed");
+  await expect(poll(page, "Where do we meet?")).toContainText("No votes yet");
+  await expect(answer(page, "Park")).toBeDisabled();
+  await expect(close).toHaveCount(0);
 });
 
 test("several answers can be chosen where the poll allows it", async ({ page }) => {
@@ -68,6 +74,14 @@ test("several answers can be chosen where the poll allows it", async ({ page }) 
   await expect(answer(page, "Bread")).toHaveAttribute("aria-pressed", "true");
   await expect(answer(page, "Cheese")).toHaveAttribute("aria-pressed", "true");
   await expect(poll(page, "What do you bring?")).toContainText("1 person voted");
+  await page.getByRole("button", { name: "Close poll", exact: true }).click();
+  await expect(poll(page, "What do you bring?")).toContainText("Poll closed");
+  await page.reload();
+  await expect(poll(page, "What do you bring?")).toContainText("1 person voted");
+  for (const name of ["Bread", "Cheese"]) {
+    await expect(answer(page, name)).toHaveAttribute("aria-pressed", "true");
+    await expect(answer(page, name)).toBeDisabled();
+  }
 });
 
 test("a poll that is not complete says what is missing, and keeps what was written", async ({
@@ -80,6 +94,9 @@ test("a poll that is not complete says what is missing, and keeps what was writt
   await dialog.getByRole("textbox", { name: "Answer 1", exact: true }).fill("Yes");
   await page.keyboard.press("Enter");
   await expect(dialog.getByRole("alert")).toHaveText("Give at least two answers.");
+  const missing = dialog.getByRole("textbox", { name: "Answer 2", exact: true });
+  await expect(missing).toBeFocused();
+  await expect(missing).toHaveAccessibleDescription("Give at least two answers.");
   const { violations } = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
   expect(violations).toEqual([]);
   await page.keyboard.press("Escape");
@@ -87,6 +104,16 @@ test("a poll that is not complete says what is missing, and keeps what was writt
   await expect(words).toHaveValue("");
   await page.getByRole("button", { name: "Create poll", exact: true }).click();
   await expect(dialog.getByRole("textbox", { name: "Question", exact: true })).toHaveValue("Tea?");
+  await page.reload();
+  await page.getByRole("button", { name: "Create poll", exact: true }).click();
+  await expect(dialog.getByRole("textbox", { name: "Question", exact: true })).toHaveValue("Tea?");
+  await expect(dialog.getByRole("textbox", { name: "Answer 1", exact: true })).toHaveValue("Yes");
+  await dialog.getByRole("textbox", { name: "Answer 2", exact: true }).fill("No");
+  await dialog.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(poll(page, "Tea?")).toBeVisible();
+  await page.getByRole("button", { name: "Create poll", exact: true }).click();
+  await expect(dialog.getByRole("textbox", { name: "Question", exact: true })).toHaveValue("");
+  await expect(dialog.getByRole("textbox", { name: "Answer 1", exact: true })).toHaveValue("");
 });
 
 test("a poll has no Edit, can be deleted, and passes the accessibility checks", async ({
@@ -101,10 +128,46 @@ test("a poll has no Edit, can be deleted, and passes the accessibility checks", 
   await article.getByRole("button", { name: "Message actions", exact: true }).click();
   await expect(page.getByRole("menuitem", { name: "Edit", exact: true })).toHaveCount(0);
   await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+  await expect(page.getByRole("alertdialog")).toContainText("This can't be undone.");
   await page
     .getByRole("alertdialog")
     .getByRole("button", { name: /^Delete/ })
     .click();
-  await expect(page.getByText("Message deleted", { exact: true })).toBeVisible();
+  const deleted = page.getByRole("article").getByText("Message deleted", { exact: true });
+  await expect(deleted).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Message deleted" })).toHaveCount(1);
   await expect(poll(page, "Red or blue?")).toHaveCount(0);
+  await page.reload();
+  await expect(deleted).toBeVisible();
+  await expect(poll(page, "Red or blue?")).toHaveCount(0);
+});
+
+test.describe("Phone keyboard", () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+
+  test("the last answer and Create fit above the keyboard without losing a message draft", async ({
+    page,
+  }) => {
+    const message = page.getByRole("textbox", { name: "Message", exact: true });
+    await message.fill("Keep this message");
+    await page.getByRole("button", { name: "Create poll", exact: true }).tap();
+    const dialog = page.getByRole("dialog", { name: "Create poll", exact: true });
+    const question = dialog.getByRole("textbox", { name: "Question", exact: true });
+    const create = dialog.getByRole("button", { name: "Create", exact: true });
+    await question.fill("Which table?");
+    await keyboardOverlay(page);
+    await aboveKeyboard(question);
+    await aboveKeyboard(create);
+    for (let i = 1; i <= 10; i++) {
+      if (i > 2) await dialog.getByRole("button", { name: "Add answer", exact: true }).tap();
+      const field = dialog.getByRole("textbox", { name: `Answer ${i}`, exact: true });
+      await field.fill(`Table ${i}`);
+      await aboveKeyboard(field);
+      await aboveKeyboard(create);
+    }
+    await create.tap();
+    await expect(dialog).toBeHidden();
+    await expect(answer(page, "Table 10")).toBeVisible();
+    await expect(message).toHaveValue("Keep this message");
+  });
 });
