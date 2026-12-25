@@ -1,0 +1,140 @@
+{
+  "@context": "https://w3id.org/jeswr/awp/context/scenario/v1",
+  "x-authored-by": "AUTHORED-BY Claude Opus 5.6",
+  "schema": "agent-profile/0.2",
+  "id": "record-policy",
+  "parties": {
+    "sam": "Sam",
+    "bank": "North Bank"
+  },
+  "claims": [
+    {
+      "kind": "contact.data",
+      "sources": [
+        "urn:fictional:record-policy:sam"
+      ],
+      "methods": [
+        "recorded-by-authority"
+      ],
+      "maxAgeDays": 1
+    },
+    {
+      "kind": "forum.decision",
+      "sources": [
+        "urn:fictional:record-policy:forum"
+      ],
+      "methods": [
+        "recorded-by-authority"
+      ],
+      "maxAgeDays": 90
+    }
+  ],
+  "purposes": [
+    {
+      "id": "urn:purpose:record-policy",
+      "claims": [
+        "contact.data"
+      ]
+    },
+    {
+      "id": "urn:purpose:duties",
+      "claims": [
+        "contact.data"
+      ]
+    },
+    {
+      "id": "urn:purpose:redress",
+      "claims": [
+        "contact.data",
+        "forum.decision"
+      ]
+    }
+  ],
+  "rules": [],
+  "decisionsForPerson": [],
+  "modelReadings": [],
+  "vocabulary": {
+    "terms.purpose": {
+      "type": "identifier"
+    },
+    "terms.duties.*.kind": {
+      "type": "code",
+      "values": [
+        "inform-onward",
+        "notify",
+        "delete"
+      ]
+    },
+    "terms.duties.*.items.*": {
+      "type": "identifier"
+    },
+    "input.items.*": {
+      "type": "identifier"
+    },
+    "terms.fee": {
+      "type": "number"
+    },
+    "input.fee": {
+      "type": "number"
+    },
+    "terms.duties.*.by": {
+      "type": "date"
+    }
+  },
+  "operations": [
+    {
+      "id": "urn:op:record-policy:agreement",
+      "version": "0.1",
+      "label": "Form the data-use agreement",
+      "pattern": "negotiate",
+      "access": "represented",
+      "purposes": [
+        "urn:purpose:record-policy",
+        "urn:purpose:duties"
+      ],
+      "requiresRepresentation": true
+    },
+    {
+      "id": "urn:op:forum-claim",
+      "version": "0.1",
+      "label": "Release an exact record segment to the forum",
+      "pattern": "invoke",
+      "access": "represented",
+      "purposes": [
+        "urn:purpose:redress"
+      ],
+      "requiresRepresentation": true
+    },
+    {
+      "id": "urn:op:forum-answer",
+      "version": "0.1",
+      "label": "Release an exact record segment to the forum",
+      "pattern": "invoke",
+      "access": "represented",
+      "purposes": [
+        "urn:purpose:redress"
+      ],
+      "requiresRepresentation": true
+    }
+  ],
+  "standIns": [
+    {
+      "what": "Sam, North Bank and the ombudsman",
+      "replacedBy": "Independently keyed fictional runtimes exchanging locally gated signed messages, and a separately keyed local forum. No network, real deletion elsewhere or legal decision is claimed."
+    },
+    {
+      "what": "The passing of two months",
+      "replacedBy": "The scenario clock. The agents' records are held in memory in segments of a few entries, so that a segment can be complete and past its period within the run."
+    }
+  ],
+  "forum": {
+    "party": "forum",
+    "responseSeconds": 60,
+    "observers": []
+  },
+  "labels": {
+    "urn:purpose:duties": "Duties",
+    "urn:purpose:record-policy": "Statement fee",
+    "urn:purpose:redress": "Redress"
+  }
+}

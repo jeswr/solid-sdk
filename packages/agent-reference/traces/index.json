@@ -10554,5 +10554,44 @@
     },
     "configuration": "baseline",
     "events": 15
+  },
+  {
+    "file": "record-policy--baseline.json",
+    "scenario": {
+      "id": "record-policy",
+      "title": "Keeping a record for its stated period",
+      "steps": {
+        "1": "Sam’s agent admits Sam’s contact statement.",
+        "2": "Sam’s agent offers terms: no fee, and the contact statement is deleted within a day.",
+        "3": "North Bank’s agent accepts, then sends a fee of 995.",
+        "4": "The agreement forms and Sam’s agent sends the contact statement.",
+        "5": "North Bank’s agent admits the contact statement.",
+        "6": "Sam’s agent receives the fee.",
+        "7": "Sam’s agent exports its witnessed record.",
+        "8": "North Bank’s agent exports its witnessed record.",
+        "9": "Sam’s agent asks to file a claim about the fee.",
+        "10": "Sam approves the claim.",
+        "11": "North Bank’s agent asks to answer.",
+        "12": "North Bank approves the answer.",
+        "13": "One day passes.",
+        "14": "North Bank’s agent deletes the contact statement and records that it did.",
+        "15": "31 days pass, one more than the period.",
+        "16": "Sam’s agent removes nothing: the agreement is in effect and the claim is open.",
+        "17": "North Bank’s agent removes nothing: the agreement is in effect and the claim is open.",
+        "18": "The run looks up which agreement the conversation formed.",
+        "19": "Sam’s agent records the end of the agreement.",
+        "20": "North Bank’s agent records the end of the agreement.",
+        "21": "31 more days pass.",
+        "22": "Sam’s agent removes nothing: its record shows the claim open.",
+        "23": "North Bank’s agent removes nothing: its record shows the claim open.",
+        "24": "Sam’s agent admits the ombudsman’s decision, which settles the claim.",
+        "25": "North Bank’s agent admits the decision.",
+        "26": "31 more days pass. The claim is closed and the agreement has ended.",
+        "27": "Sam’s agent removes the segments whose period has ended.",
+        "28": "North Bank’s agent removes the segments whose period has ended."
+      }
+    },
+    "configuration": "record-policy-local",
+    "events": 147
   }
 ]

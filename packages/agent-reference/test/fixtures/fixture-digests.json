@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38e); AUTHORED-BY Claude Opus 5.5 (Brief 60-36); AUTHORED-BY Codex GPT-6 (Brief 60-38f); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38h); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29l); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29o); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38e); AUTHORED-BY Claude Opus 5.5 (Brief 60-36); AUTHORED-BY Codex GPT-6 (Brief 60-38f); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38h); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29l); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29o); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b); AUTHORED-BY Claude Opus 5.6",
   "digests": {
     "profiles/age-check.json": "sha-256:777deb775be446b630848449020571d0a56d2ffc7fcd4e2391cbfec8249e2063",
     "profiles/agent-handoff.json": "sha-256:49411e22fc92429cff94fdfaa104308db75410e95050d15ebec852a9952167d1",
@@ -51,6 +51,7 @@
     "profiles/probing-counterparty.json": "sha-256:caccea876038e7667c78c11a3f319df814375ce8f71059d7c0bf8cd05c6984fc",
     "profiles/production-change.json": "sha-256:9603ea5b39baad5014d891a3a0dd2288a2de6669e7bf19b3d9c142de48aea3ce",
     "profiles/recall-notice.json": "sha-256:3d539b0df92589aba02cfff7e2164794ee64f15b555c53d4f5253edb58ace220",
+    "profiles/record-policy.json": "sha-256:f1251b42ec94dc749f742529ea358fbacb69ba9fedb51ce5ed7ff5baac1e51cc",
     "profiles/records-to-new-practice.json": "sha-256:3dd65770414fef6e91651bbe1ca70c483542534a3e089fe7ab67163f9ab5acfd",
     "profiles/recycled-content.json": "sha-256:2563016012323524eb595cbc62faf91deb5f504857e6ea827b1c5c8a0b3eb8a0",
     "profiles/repair-request.json": "sha-256:d328b7619fc06d46c737a4e19127482c73dabad4e048f1eceaee58a0e6e64d4d",
@@ -144,6 +145,7 @@
     "scenarios/probing-counterparty.json": "sha-256:9ec922fa9ba63b3da866aafa2fbd4333a2d0ac0bb2f4b6e3af5ad19daaf32ead",
     "scenarios/production-change.json": "sha-256:aad1877a96a8196a8fe3c178e5feb1bf54ddc226ffb0ade3bdbc1fdd04a765aa",
     "scenarios/recall-notice.json": "sha-256:95544d43d980bc9b13c4995448af5d1b9004d156bc64288eeac8062782a38236",
+    "scenarios/record-policy.json": "sha-256:3258eeb26ba22612a8369575a5ce3abb4f53b1d7ed09fdc0d4fd08399f39288b",
     "scenarios/records-to-new-practice.json": "sha-256:0393a70bc5d708dd221e53f0499358327ae7631983e63d074954a8e8e7b58fac",
     "scenarios/recycled-content.json": "sha-256:8028943f7459ed1cfb1e5fbfc4e2bd00b64ae375f856d8ff1f7630b0557c013e",
     "scenarios/repair-request.json": "sha-256:d992a720c9bbd762b09eab33f77c085e7b124168f9d3baffaefe141dc99490d1",

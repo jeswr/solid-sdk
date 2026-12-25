@@ -56,6 +56,6 @@ checks, decisions, reasons, captions, and settlement `objects` and `facts` remai
 apart from the stated attachment-byte omission. This shrinks the published copy while
 leaving the engine record untouched.
 
-The explorer includes **336 recorded runs**. Both static build scripts print the
+The explorer includes **337 recorded runs**. Both static build scripts print the
 total bytes, file count and largest file.
 Run regression checks with `pnpm test` (Node 24 and Python 3).

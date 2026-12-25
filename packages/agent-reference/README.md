@@ -4,6 +4,7 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28) -->
+<!-- AUTHORED-BY Claude Opus 5.6 -->
 
 # @jeswr/agent-reference
 
@@ -516,6 +517,18 @@ incomplete archived segments still fail parsing. A terminated quad with the
 entry's own hash and a damaged terminator is corruption. Use
 `FileLedger.entries({ allowIncompleteTail: false })` to require a complete active
 segment when reading an instance opened for recovery.
+
+By default a `FileLedger` keeps a bounded number of segments and prunes by count. An agent
+opened with `recordPolicy: { period: "P30D" }` keeps its ledger by the record policy of
+accountability profile `local-ledger` 0.2 (AC-4a) instead, and publishes that policy in its
+signed description. The period is in whole days, at least 30; add `timeForClaims` when the
+domain profile gives one. Nothing is then pruned by count. The host calls
+`recordAgreementEnded` when an agreement ends as its terms state, `holdWitnessReceipt` for
+receipts it wants to keep, and `removeExpiredRecord` to remove the oldest whole segments
+whose entries have all ended their period and are not held. `keptPoint(entries)` returns the
+point the rest verifies from. Entries that recovery takes off the chain are set aside in
+`<path>.uncommitted-<seq>-<digest>`, which the host owns. The `record-policy` scenario shows
+all of this. An agent opened without the option behaves as before.
 
 The store ontology and SHACL shapes are published in `vocab/answerable-stores.ttl`
 and `vocab/answerable-stores.shacl.ttl`. The separately pinned

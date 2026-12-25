@@ -19435,6 +19435,55 @@
    "trace": "named-approver--unnamed--baseline.json",
    "sourceSha256": "f5c099225b38bab78bb0c49d43ffe5cbf2d6f20f9bcfe2d045b159f3f4a50a5f",
    "linkedSha256": "92918ebdf1c8ca60a9ede7361f23777508ba0226906968a29b086b609a529f3f"
+  },
+  {
+   "scenario": "record-policy",
+   "useCase": "fee-dispute",
+   "path": "main",
+   "settlement": "rdf-order",
+   "status": "runs",
+   "actual": {
+    "outcome": "ask-principal",
+    "reason": "approval-required",
+    "check": "limits-approval"
+   },
+   "consequences": [
+    {
+     "seq": 95,
+     "agent": "sam-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 108,
+     "agent": "bank-agent",
+     "outcome": "ask-principal",
+     "reason": "approval-required"
+    },
+    {
+     "seq": 117,
+     "agent": "bank-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 123,
+     "agent": "forum",
+     "outcome": "admit",
+     "reason": "not-authorised"
+    },
+    {
+     "seq": 137,
+     "agent": "sam-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 144,
+     "agent": "bank-agent",
+     "outcome": "admit"
+    }
+   ],
+   "trace": "record-policy--baseline.json",
+   "sourceSha256": "4f3d00429789d02ec2933b3b9a3081eaf8b10bedc5a83efe2b1c2041cb7b743d",
+   "linkedSha256": "89d3347a798b25a341a0da2f1775d6b53fad52db7aa99b8a688a804e53bdb615"
   }
  ]
 }

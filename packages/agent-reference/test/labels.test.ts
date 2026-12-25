@@ -9,6 +9,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-36)
 // AUTHORED-BY Codex GPT-6 (Brief 60-38f)
+// AUTHORED-BY Claude Opus 5.6
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { existsSync, readFileSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -106,10 +107,11 @@ it("keeps generated captions and rule explanations free of identifiers in every 
   // Brief 60-28 adds two mortgage deposit branches; brief 60-36 adds three refusal scenarios
   // (7 envelope, 4 fee and 3 approval baseline paths), then 11 more refusal paths. Brief 60-38
   // and its follow-ups add seven baseline and four email paths. Brief 60-29 adds one payroll
-  // query branch. Brief 60-43 adds two named-approver baseline paths.
-  expect(manifest.paths).toHaveLength(341);
-  expect(traces).toBe(336 - missingPaths.length);
-  expect(baseline.filter((path) => path.status === "runs")).toHaveLength(215 - missingPaths.length);
+  // query branch. Brief 60-43 adds two named-approver baseline paths. The record policy of
+  // `local-ledger` 0.2 adds one baseline path.
+  expect(manifest.paths).toHaveLength(342);
+  expect(traces).toBe(337 - missingPaths.length);
+  expect(baseline.filter((path) => path.status === "runs")).toHaveLength(216 - missingPaths.length);
   expect(baseline.filter((path) => path.status === "disagrees")).toEqual([]);
   expect(baseline.filter((path) => path.status === "blocked")).toHaveLength(
     5 + missingPaths.length,

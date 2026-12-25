@@ -1,3 +1,4 @@
+# AUTHORED-BY Claude Opus 5.6
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29l)
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29e)
@@ -2571,5 +2572,38 @@ awps:consentedRuleDigests a rdf:Property;
 awps:maxAnswers a rdf:Property;
     rdfs:label "maximum answers";
     rdfs:comment "Caps releases across every grant that embeds the same subject consent.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range xsd:integer.
+awps:AgreementEndedStep a owl:Class;
+    rdfs:label "agreement ended step";
+    rdfs:comment "A script step in which an agent records that an agreement ended on a condition its terms state.";
+    rdfs:subClassOf awps:ScriptStep.
+awps:RemoveExpiredStep a owl:Class;
+    rdfs:label "remove expired step";
+    rdfs:comment "A script step that asks an agent to remove the segments of its record that its published record policy lets go.";
+    rdfs:subClassOf awps:ScriptStep.
+awps:endingCondition a rdf:Property;
+    rdfs:label "ending condition";
+    rdfs:comment "The condition stated in the agreement's terms that ended it.";
+    rdfs:domain awps:AgreementEndedStep;
+    rdfs:range xsd:string.
+awps:recordPolicy a rdf:Property;
+    rdfs:label "record policy";
+    rdfs:comment "The durations of the record policy an agent of the fixture publishes.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range rdfs:Resource.
+awps:recordPeriod a rdf:Property;
+    rdfs:label "record period";
+    rdfs:comment "How long the agent keeps an entry of its record, in whole days.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range xsd:string.
+awps:timeForClaims a rdf:Property;
+    rdfs:label "time for claims";
+    rdfs:comment "How long after an exchange closes a claim about it may be brought, in whole days.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range xsd:string.
+awps:segmentEntries a rdf:Property;
+    rdfs:label "segment entries";
+    rdfs:comment "How many entries each segment of the agent's record holds in the fixture.";
     rdfs:domain rdfs:Resource;
     rdfs:range xsd:integer.

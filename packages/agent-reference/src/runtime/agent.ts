@@ -56,6 +56,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 5)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38h)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38i)
+// AUTHORED-BY Claude Opus 5.6
 /**
  * The pilot agent runtime: one deterministic engine shared by every scenario.
  *
@@ -234,6 +235,13 @@ import {
 } from "../mechanisms/mandate.js";
 import { type PolicyEngine, solidOdrlEngine } from "../mechanisms/policy-engine.js";
 import { auditReleases } from "../mechanisms/record-audit.js";
+import {
+  buildRecordPolicy,
+  durationWords,
+  openFiledRanges,
+  type RecordPolicy,
+  type RecordPolicyOptions,
+} from "../mechanisms/record-policy.js";
 import {
   originalEnvelopeSchema,
   type ResourceReader,
@@ -475,6 +483,11 @@ export interface AgentRuntimeOptions {
    */
   readonly trackHandOff?: boolean;
   readonly retention?: Partial<RetentionPolicy>;
+  /**
+   * Publish the record policy of `local-ledger` 0.2 in the description and keep the ledger by
+   * it (AC-4a). Leave it out to run version 0.1, which publishes none.
+   */
+  readonly recordPolicy?: RecordPolicyOptions;
   /** Keep the principal's question in the private checkpoint with the held action. */
   readonly retainApprovalPrompts?: boolean;
   /**
@@ -503,6 +516,14 @@ export interface NamedApprovalRequest extends TransmitRequest {
   readonly conversation: Iri;
   readonly party: Iri;
   readonly toActor: Iri;
+}
+
+/** What {@link AgentRuntime.removeExpiredRecord} did. */
+export interface RecordRemovalReport {
+  readonly segments: number;
+  readonly entries: number;
+  /** The last entry removed. Absent when nothing was. */
+  readonly through?: LedgerHead;
 }
 
 export interface OutboundMessage {
@@ -727,6 +748,7 @@ export class AgentRuntime {
   private readonly trust: TrustStore;
   private readonly store: StateStore;
   private readonly ledger: EvidenceLedger;
+  private readonly recordPolicy?: RecordPolicy;
   private readonly clock: () => Date;
   /** The writer may advance the checkpoint only when it opened at the saved head. */
   private ledgerAuditTrusted: boolean;
@@ -889,6 +911,15 @@ export class AgentRuntime {
     this.store = options.store;
     this.ledger = options.ledger;
     this.ledger.deferPruning?.();
+    if (options.recordPolicy) {
+      this.recordPolicy = buildRecordPolicy(options.recordPolicy);
+      if (!this.ledger.keepByPolicy || !this.ledger.prepareRemoval)
+        throw new Error("This ledger can't be kept under a record policy");
+      // A mirrored copy has a period of its own, set by the principal (`pod-mirror` 0.2).
+      if (options.gates?.recordMirror)
+        throw new Error("A record policy for a mirrored record is not supported");
+      this.ledger.keepByPolicy(this.recordPolicy);
+    }
     this.clock = options.now ?? (() => new Date());
     const idSource = options.newId ?? newUrn;
     this.newId = () => this.registerIdentifier(idSource());
@@ -2554,6 +2585,7 @@ export class AgentRuntime {
       operations: [...this.handlers.values()].map((h) => h.description),
       bindings: this.options.bindings ?? [{ id: "direct-local/0.1" }],
       policyModule: this.describedPolicyModule(),
+      ...(this.recordPolicy ? { recordPolicy: this.recordPolicy } : {}),
       conformance: this.options.conformance ?? [],
     });
   }
@@ -3665,6 +3697,7 @@ export class AgentRuntime {
   ) {
     return this.exclusive(async () => {
       const result = await this.inbound.admitStatements(items, opts);
+      this.closeFiledClaims();
       this.persist();
       return result;
     });
@@ -5452,6 +5485,173 @@ export class AgentRuntime {
         messages,
       };
       return { jws: await signCompact(key, "awp-record-segment+jws", segment) };
+    });
+  }
+
+  private requireRecordPolicy(): void {
+    if (!this.recordPolicy) throw new Error("This agent states no record policy");
+  }
+
+  /**
+   * Before a range is filed, record which entries it covers, so that they are held until the
+   * forum closes the claim (AC-4a). `recordEvidenceFor` has already verified the request.
+   */
+  private recordFiledRange(plan: EffectPlan): void {
+    if (!this.recordPolicy) return;
+    const payload = decodeCompactPayload(String(plan.params.request));
+    const request = forumClaimSchema.or(forumAnswerSchema).parse(payload);
+    const segment = recordSegmentSchema.parse(decodeCompactPayload(request.segment));
+    if (!plan.intent.recipient || !segment.terminal)
+      throw new Error("A filed range names its forum and its terminal");
+    this.record({
+      type: "record-range-filed",
+      case: request.type === "ForumClaim" ? request.id : request.case,
+      forum: plan.intent.recipient,
+      conversation: segment.conversation,
+      from: segment.anchor?.seq ?? 0,
+      through: segment.terminal.seq,
+      segment: digestOf(request.segment),
+      at: this.now(),
+    });
+  }
+
+  /**
+   * Release the ranges of each claim whose forum has settled it, by its own admitted decision.
+   * A decision that says the claim is not settled releases nothing.
+   */
+  private closeFiledClaims(): void {
+    if (!this.recordPolicy) return;
+    const decisions = [...this.gateMemory.facts.values()].filter(
+      ({ claimType, statement }) => claimType === "forum.decision" && statement?.settled === true,
+    );
+    if (!decisions.length) return;
+    const open = new Map(
+      openFiledRanges(this.auditEntries()).map((range) => [
+        canonicalJson([range.forum, range.case]),
+        range,
+      ]),
+    );
+    for (const range of open.values()) {
+      const decision = decisions.find(
+        ({ source, statement }) => source === range.forum && statement?.case === range.case,
+      );
+      if (decision)
+        this.record({
+          type: "forum-claim-closed",
+          case: range.case,
+          forum: range.forum,
+          decision: decision.digest,
+          at: this.now(),
+        });
+    }
+  }
+
+  /**
+   * Record that an agreement ended at the time or on the condition its own terms state. The
+   * runtime reads no domain terms, so the host says so. Until it does, an agreement counts as
+   * in effect and every entry that concerns it is held.
+   */
+  recordAgreementEnded(agreement: string, condition: string): Promise<void> {
+    return this.exclusive(async () => {
+      this.requireRecordPolicy();
+      this.ensureRecordWritable();
+      const formed = this.auditEntries().find(
+        ({ record }) => record.type === "agreement" && record.id === agreement,
+      );
+      if (!formed) throw new Error("No such agreement in this agent's record");
+      if (!condition.trim()) throw new Error("Expected the condition that ended the agreement");
+      const at = this.now();
+      const entry = this.record({
+        type: "agreement-ended",
+        agreement,
+        conversation: formed.record.conversation,
+        condition,
+        // The period never starts before the entry that shows the end.
+        endedAt: at,
+        at,
+      });
+      this.options.gates?.sink?.emit({
+        part: "record",
+        kind: "record",
+        ...this.linkedRecord(entry),
+        caption: "The end of the agreement is recorded; the period of its entries starts now.",
+      });
+      this.persist();
+    });
+  }
+
+  /**
+   * Keep a receipt that another party signed for a point of this agent's record. A receipt
+   * that a remaining range relies on is carried into the kept point when entries are removed.
+   */
+  holdWitnessReceipt(receipt: string): Promise<void> {
+    return this.exclusive(async () => {
+      this.requireRecordPolicy();
+      const checked = await verifyStatement(receipt, {
+        trust: this.trust,
+        typ: "awp-record-anchor+jws",
+        role: "actor",
+        schema: anchorReceiptSchema,
+        limits: RECORD_LIMITS,
+        at: this.now(),
+        verifier: this.identity.actor,
+      });
+      const point = checked.payload;
+      const entries = this.auditEntries();
+      const [first] = entries;
+      const onChain = ({ seq, hash }: LedgerHead) =>
+        (seq === 0 && hash === LEDGER_GENESIS.hash) ||
+        entries.some((entry) => entry.seq === seq && entry.hash === hash) ||
+        (first?.seq === seq + 1 && first.prev === hash);
+      if (
+        !point ||
+        !verifiedWitnessReceipt(checked, point) ||
+        point.subject !== this.identity.actor ||
+        point.subjectParty !== this.identity.party ||
+        !onChain(point) ||
+        (point.interval && !onChain(point.interval.from))
+      )
+        throw new Error("Not a witness receipt for a point of this agent's record");
+      this.record({
+        type: "witness-receipt-held",
+        witness: point.actor,
+        party: point.party,
+        seq: point.seq,
+        hash: point.hash,
+        receipt,
+        at: this.now(),
+      });
+      this.persist();
+    });
+  }
+
+  /**
+   * Remove the whole segments at the oldest end whose entries have all ended their period and
+   * are not held. The ledger works that out from its own entries, so a caller can only ask,
+   * never name what goes. The kept point is durable before anything is deleted.
+   */
+  removeExpiredRecord(): Promise<RecordRemovalReport> {
+    return this.exclusive(async () => {
+      this.requireRecordPolicy();
+      this.ensureRecordWritable();
+      this.closeFiledClaims();
+      const removal = this.ledger.prepareRemoval?.(this.now(), this.#implementation.digest);
+      this.persist();
+      removal?.remove();
+      const report = {
+        segments: removal?.segments ?? 0,
+        entries: removal?.entries ?? 0,
+        ...(removal ? { through: removal.through } : {}),
+      };
+      this.options.gates?.sink?.emit({
+        part: "record",
+        kind: "record",
+        ...this.linkedRecord(removal && this.auditEntries().at(-1)),
+        caption: removal
+          ? `${report.entries} entries reached the end of their period and were removed from the oldest end; the rest verifies from entry ${removal.through.seq}.`
+          : "No segment of the record may be removed yet: an entry in the oldest one is held or within its period.",
+      });
+      return report;
     });
   }
 
@@ -11158,6 +11358,7 @@ export class AgentRuntime {
       startedAt: at,
     };
     if (queryGrant) this.recordDatasetQueryGrant(ownerId, queryGrant);
+    if (adapter.releasesRecord) this.recordFiledRange(plan);
     this.state.effects[plan.key] = attempting;
     this.countAction(ownerId);
     this.persist(); // WRITE-AHEAD: the attempt (and everything before it) is durable first
@@ -11426,6 +11627,7 @@ export class AgentRuntime {
           );
         this.markApprovalConsumed(plan.intent, true)?.();
         if (queryGrant) this.recordDatasetQueryGrant(effect.conversation, queryGrant);
+        if (adapter.releasesRecord) this.recordFiledRange(plan);
         this.countAction(effect.conversation);
         const retrying: EffectState = { ...effect, authorities, attempts: effect.attempts + 1 };
         this.state.effects[effect.key] = retrying;
@@ -15226,7 +15428,7 @@ export class AgentRuntime {
     const { statement, digest, jws } = implementation;
     const at = this.now();
     const { kty, crv, x, y } = this.#implementationKey.publicJwk;
-    this.appendSealedRecord(
+    const entry = this.appendSealedRecord(
       {
         type: "implementation-statement",
         id: statement.id,
@@ -15239,6 +15441,14 @@ export class AgentRuntime {
       at,
       digest,
     );
+    if (!this.recordPolicy) return;
+    const { period, timeForClaims } = this.recordPolicy;
+    this.options.gates?.sink?.emit({
+      part: "record",
+      kind: "record",
+      ...this.linkedRecord(entry),
+      caption: `The description now in force publishes the record policy: each entry is kept for at least ${durationWords(period)}, with ${timeForClaims.given ? `${durationWords(timeForClaims.duration)} given` : "no time given"} for claims.`,
+    });
   }
 
   private writeImplementation(): void {

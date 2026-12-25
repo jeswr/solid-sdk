@@ -4982,6 +4982,14 @@
      "configuration": "baseline",
      "scenario": "fee-dispute--branch-1",
      "traceFile": "fee-dispute--branch-1--baseline.json"
+    },
+    {
+     "path": "main",
+     "label": "Both agents keep their records for the stated period",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "record-policy",
+     "traceFile": "record-policy--baseline.json"
     }
    ],
    "runState": "all"

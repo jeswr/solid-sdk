@@ -12,6 +12,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
+// AUTHORED-BY Claude Opus 5.6
 /** The on-disk contract. Runtime validation and published JSON Schemas share this source. */
 import { z } from "zod";
 import { emailAddress } from "../bindings/email.js";
@@ -336,6 +337,15 @@ const party = z.strictObject({
   runs: z.enum(["agent", "issuer-only", "mailbox"]),
   actsFor: slug.optional(),
   maxStepsPerTask: z.number().int().positive().max(DEFAULT_LIMITS.maxStepsPerTask).optional(),
+  // Opts this agent in to the record policy of `local-ledger` 0.2 (AC-4a). Without it the
+  // agent runs version 0.1 and publishes no policy.
+  recordPolicy: z
+    .strictObject({
+      period: z.string(),
+      timeForClaims: z.string().optional(),
+      segmentEntries: z.number().int().positive().optional(),
+    })
+    .optional(),
 });
 const ownEntry = z.strictObject({
   party: iri,
@@ -769,6 +779,18 @@ const step = z.discriminatedUnion("type", [
   z.strictObject({ ...base, type: z.literal("record") }),
   // Brief 32: audit the agent's own record against the mandate in force at each release.
   z.strictObject({ ...base, type: z.literal("record-audit") }),
+  z.strictObject({
+    ...base,
+    // The agreement ended at the time or on the condition its terms state; the agent records it.
+    type: z.literal("agreement-ended"),
+    agreement: json,
+    condition: z.string().min(1),
+  }),
+  z.strictObject({
+    ...base,
+    // Ask the agent to remove the segments of its record that its policy lets go.
+    type: z.literal("remove-expired"),
+  }),
   z.strictObject({
     ...base,
     type: z.literal("advance"),

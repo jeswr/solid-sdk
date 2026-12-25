@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-40); AUTHORED-BY Claude Opus 5.5 (Brief 60-36)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-40); AUTHORED-BY Claude Opus 5.5 (Brief 60-36); AUTHORED-BY Claude Opus 5.6",
   "schema": "agent-conformance/0.1",
   "document": "19-accountability.md",
   "requirements": [
@@ -61,12 +61,22 @@
     },
     {
       "id": "AC-4a",
-      "status": "not-met",
-      "code": [],
-      "tests": [],
-      "traces": [],
+      "status": "partly",
+      "code": [
+        "src/mechanisms/record-policy.ts",
+        "src/store/ledger.ts",
+        "src/runtime/agent.ts",
+        "src/profile/description.ts",
+        "src/model/store/record-policy.ts"
+      ],
+      "tests": [
+        "test/record-policy.test.ts",
+        "test/record-policy-runtime.test.ts",
+        "test/record-policy-scenario.test.ts"
+      ],
+      "traces": ["record-policy--baseline.json"],
       "reasons": [],
-      "note": "Added 15 December 2026. The ledger rotates by segment (src/store/ledger.ts) and src/runtime/retention.ts bounds runtime state, but an agent's description states no record policy: no readers, no period and no rule for what remains after deletion."
+      "note": "An agent that opts in to the record policy of local-ledger 0.2 publishes all four fields in its signed description and refuses a period under 30 days. Its ledger is never pruned by count, keeps entries unchanged when data is deleted, holds those of an agreement in effect or an open claim, and gives up whole segments from the oldest end, leaving a kept point the rest verifies from. Agents that do not opt in run version 0.1 and publish no policy. The policy of pod-mirror 0.2 is not implemented, the readers are published but not enforced as access control, and the host has to record an agreement's end and ask for removal."
     },
     {
       "id": "AC-5",

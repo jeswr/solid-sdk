@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Claude Opus 5.5 (Brief 60-38); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c); AUTHORED-BY Claude Opus 5.5 (Brief 60-36); AUTHORED-BY Codex GPT-6 (Brief 60-38f); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36d); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38h); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43); AUTHORED-BY Claude Fable 5.2 (Brief 60-45); AUTHORED-BY Claude Fable 5.2 (Brief 60-46); AUTHORED-BY Claude Fable 5.2 (Brief 70d)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Claude Opus 5.5 (Brief 60-38); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c); AUTHORED-BY Claude Opus 5.5 (Brief 60-36); AUTHORED-BY Codex GPT-6 (Brief 60-38f); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36d); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38h); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43); AUTHORED-BY Claude Fable 5.2 (Brief 60-45); AUTHORED-BY Claude Fable 5.2 (Brief 60-46); AUTHORED-BY Claude Fable 5.2 (Brief 70d); AUTHORED-BY Claude Opus 5.6",
   "schema": "agent-conformance/0.1",
   "document": "01-core.md",
   "requirements": [
@@ -845,11 +845,11 @@
     {
       "id": "CORE-R-6",
       "status": "document-only",
-      "code": ["src/runtime/retention.ts", "src/mechanisms/record-audit.ts"],
-      "tests": ["test/record-audit.test.ts"],
-      "traces": ["mortgage-main--accountability-pod-mirror.json"],
+      "code": ["src/mechanisms/record-policy.ts", "src/store/ledger.ts"],
+      "tests": ["test/record-policy.test.ts", "test/record-policy-scenario.test.ts"],
+      "traces": ["record-policy--baseline.json"],
       "reasons": [],
-      "note": "The accountability profile specifies who can read a record, how long it is held and what survives source deletion."
+      "note": "The accountability profile specifies who can read a record, how long it is held and what survives source deletion. An agent under local-ledger 0.2 can publish and keep that policy (AC-4a); one under version 0.1 publishes none, and pod-mirror 0.2 is not implemented."
     },
     {
       "id": "CORE-L-1",
