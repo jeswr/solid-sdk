@@ -132,6 +132,52 @@ test.beforeEach(async ({ page }) => {
   await seedDemoSession(page);
   await resetHealthDemo(page);
 });
+
+test("early readings stay hidden until the Health folders pass the privacy check", async ({
+  page,
+}) => {
+  // Let the sample finish first. On the next opening hold only the access rules.
+  await ready(page, "/health", "Summary");
+  const medicine = page.getByRole("button", { name: "Taken Vitamin D", exact: true });
+  await expect(medicine).toBeVisible();
+  await page.addInitScript(() => {
+    const release = new Promise<void>((resolve) =>
+      window.addEventListener("releaseAccessCheck", () => resolve(), { once: true }),
+    );
+    Object.defineProperty(window, "__suiteDemoPod", {
+      configurable: true,
+      set(pod: { fetch: typeof globalThis.fetch }) {
+        const send = pod.fetch;
+        pod.fetch = async (input, init) => {
+          const url = input instanceof Request ? input.url : String(input);
+          if (url.includes("/health/") && url.endsWith(".acl")) {
+            document.documentElement.dataset.checkingAccess = "yes";
+            await release;
+          }
+          const response = await send(input, init);
+          if (response.ok && url.includes("/health/observations/") && url.endsWith(".ttl"))
+            document.documentElement.dataset.readHealth = "yes";
+          return response;
+        };
+        Object.defineProperty(window, "__suiteDemoPod", { configurable: true, value: pod });
+      },
+    });
+  });
+  await page.reload();
+  const root = page.locator("html");
+  await expect(root).toHaveAttribute("data-checking-access", "yes");
+  await expect(root).toHaveAttribute("data-read-health", "yes");
+  await expect(
+    page.getByRole("status", { name: "Preparing private Health storage" }),
+  ).toBeVisible();
+  await expect(medicine).toHaveCount(0);
+  await expect(page.getByText("Steps today", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("Only you can see this", { exact: true })).toHaveCount(0);
+  await page.evaluate(() => window.dispatchEvent(new Event("releaseAccessCheck")));
+  await expect(medicine).toBeVisible();
+  await expect(page.getByText("Steps today", { exact: true }).first()).toBeVisible();
+});
+
 async function capture(page: Page, info: TestInfo, screen: string) {
   const directory = fileURLToPath(
     new URL("../../../../artifacts/screens/health/", import.meta.url),
