@@ -911,15 +911,14 @@ describe("mobile CI triggers (sst-fe8d)", () => {
       ".github/workflows/mobile-real-suite.yml",
     ])
       expect(pr).toContain(path);
-    // Focused: an ordinary suite change waits for main or manual dispatch.
+    // Focused: an ordinary suite change waits for the night or manual dispatch.
     expect(pr).not.toContain("apps/suite/**");
     expect(pr).not.toContain("pnpm-lock.yaml");
   });
 
   test("a csp-hashes change starts the mobile workflow and its native jobs", () => {
     const workflow = read("../../.github/workflows/mobile.yml");
-    for (const event of ["pull_request", "push"])
-      expect(paths(workflow, event)).toContain("apps/suite/scripts/csp-hashes.mjs");
+    expect(paths(workflow, "pull_request")).toContain("apps/suite/scripts/csp-hashes.mjs");
     const scope = workflow.match(/^ {2}scope:\n[\s\S]*?(?=^ {2}android:)/m)?.[0] ?? "";
     const runDiff = scope.slice(scope.lastIndexOf("git diff --quiet"));
     expect(runDiff.slice(0, runDiff.indexOf("; then"))).toContain(
