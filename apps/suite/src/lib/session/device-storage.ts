@@ -16,7 +16,7 @@ import { CONTACTS_CACHE_PREFIX, CONTACTS_OUTBOX_PREFIX } from "@/apps/contacts/s
 import { DOCS_LIST_PREFIX } from "@/apps/docs/lib/list-cache";
 import { DRIVE_LISTINGS_PREFIX } from "@/apps/drive/state/listings-key";
 import { GET_STARTED_PREFIX } from "@/apps/home/state/get-started";
-import { HOME_TODAY_PREFIX } from "@/apps/home/state/today-copy";
+import { HOME_TODAY_PREFIX } from "@/apps/home/state/today-copy-key";
 import {
   CAPTURE_QUEUE_PREFIX,
   CHANGE_QUEUE_PREFIX,

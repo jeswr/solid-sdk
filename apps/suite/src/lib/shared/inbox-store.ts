@@ -13,7 +13,7 @@ import { readSharedInbox, type SharedInboxRead } from "@jeswr/suite-sdk/shared";
 import { onBlockedListChange } from "@/lib/chat-blocked";
 import type { PodSession } from "@/lib/session/pod-session";
 import { createBlockedSenders } from "@/shell/notifications/blocked-senders";
-import { onInboxChange } from "./inbox-setup";
+import { onInboxChange } from "./inbox-change";
 
 /** Container revalidations and remounts reuse a read younger than this. */
 export const INBOX_REFRESH_MS = 60_000;

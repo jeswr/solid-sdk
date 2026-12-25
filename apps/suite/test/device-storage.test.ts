@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { calendarCacheKey } from "../src/apps/calendar/state/offline-cache";
 import { contactsCacheKey } from "../src/apps/contacts/state/offline-cache";
-import { HOME_TODAY_PREFIX, readTodayCopy, saveTodayCopy } from "../src/apps/home/state/today-copy";
+import { readTodayCopy, saveTodayCopy } from "../src/apps/home/state/today-copy";
+import { HOME_TODAY_PREFIX } from "../src/apps/home/state/today-copy-key";
 import { CACHE_PREFIX as TASKS_CACHE_PREFIX } from "../src/apps/tasks/state/offline-cache-key";
 import { walletCacheKey } from "../src/apps/wallet/state/offline-cache-key";
 import {
