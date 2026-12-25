@@ -293,3 +293,31 @@ it("doesn't claim a write if the browser aborts a transaction or can't open the 
   vi.stubGlobal("indexedDB", bad);
   expect(await copy.files.read(first)).toBeUndefined();
 });
+
+it("still saves later photos when the first preview is empty or too big for the remaining space", async () => {
+  const copy = make();
+  const third = `${first}-last`;
+  copy.save(bundle(card(first), card(second, "Back"), card(third, "Third")));
+  const large = picture();
+  Object.defineProperty(large, "size", { value: 65 * 1024 * 1024 });
+  const preview = vi.fn(async (url: string) =>
+    url === first ? picture("") : url === second ? large : pdf,
+  );
+  await copy.files.sync(preview);
+  expect(preview).toHaveBeenCalledTimes(3);
+  expect(await (await copy.files.read(third))?.text()).toBe("%PDF-1.4");
+  expect(await copy.files.read(first)).toBeUndefined();
+  expect(await copy.files.read(second)).toBeUndefined();
+});
+
+it("stops downloading if the card list is cleared while the first preview is loading", async () => {
+  const copy = make();
+  copy.save(bundle(card(first), card(second, "Second")));
+  const preview = vi.fn(async () => {
+    storage.removeItem(key);
+    return picture();
+  });
+  await copy.files.sync(preview);
+  expect(preview).toHaveBeenCalledExactlyOnceWith(first);
+  expect(await copy.files.read(first)).toBeUndefined();
+});

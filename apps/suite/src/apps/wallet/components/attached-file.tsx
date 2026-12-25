@@ -34,6 +34,14 @@ export function useBlobUrl(blob: Blob | undefined): string | undefined {
   }, [blob]);
   return shownUrl?.blob === blob ? shownUrl?.url : undefined;
 }
+function hasFileStorage() {
+  try {
+    return !!globalThis.indexedDB;
+  } catch {
+    // Some private tabs throw even when checking whether IndexedDB exists.
+    return false;
+  }
+}
 export function useAttachment(file: string | undefined) {
   const { state, files } = useWallet();
   const { online } = usePodAccess();
@@ -46,7 +54,7 @@ export function useAttachment(file: string | undefined) {
   }>();
   const current = result?.state === state && result.file === file ? result : undefined;
   const [attempt, setAttempt] = useState(0);
-  const canRead = files && typeof indexedDB !== "undefined";
+  const canRead = files && hasFileStorage();
   // biome-ignore lint/correctness/useExhaustiveDependencies: attempt retries the read. Keep a loaded picture through loss of signal.
   useEffect(() => {
     if (!file || (!online && current?.blob)) return;

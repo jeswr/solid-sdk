@@ -163,7 +163,10 @@ export class WalletFiles {
       --count;
       try {
         const blob = await preview(url);
-        if (!blob || blob.size > room || !(await this.save(url, blob, revision))) break;
+        if (!blob) break;
+        // Skip this card if its file cannot fit. A later, smaller photo may still fit.
+        if (blob.size > room || !valid(blob)) continue;
+        if (!(await this.save(url, blob, revision))) break;
         room -= blob.size;
       } catch {
         // An unreadable attachment needn't prevent another card opening at the counter.

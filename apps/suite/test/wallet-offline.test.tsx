@@ -462,3 +462,34 @@ it("says that an attached file and a credential's check need a connection", asyn
     ),
   );
 });
+
+it("still opens the card when the browser blocks access to IndexedDB itself", async () => {
+  const first = open();
+  await card();
+  await waitFor(() => expect(localStorage.getItem(KEY)).not.toBeNull());
+  first.unmount();
+  const copy = JSON.parse(localStorage.getItem(KEY) as string);
+  const withFile = copy.items.find((item: { credential?: string }) => !item.credential);
+  withFile.file = `${DEMO_ROOT}wallet/files/front`;
+  localStorage.setItem(KEY, JSON.stringify(copy));
+  await connection(false);
+  sent = [];
+  open();
+  const target = await card(withFile.name);
+  vi.stubGlobal("indexedDB", undefined);
+  try {
+    Object.defineProperty(globalThis, "indexedDB", {
+      configurable: true,
+      get() {
+        throw new DOMException("Storage is blocked", "SecurityError");
+      },
+    });
+    fireEvent.click(target);
+    expect((await screen.findByRole("region", { name: "Attached file" })).textContent).toContain(
+      "Opening it needs a connection",
+    );
+    expect(sent).toEqual([]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
