@@ -626,8 +626,7 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
       // result (including fresh playlist ETags) and retry reads on refresh/focus.
       if (!(await reconcile()) && ok) {
         reconciliationPending.current = true;
-        message +=
-          ". It is saved, but the latest from your pod couldn’t be loaded. Music tries again by itself.";
+        message = `${message.replace(/\.$/u, "")}. It is saved, but the latest from your pod couldn’t be loaded. Music tries again by itself.`;
       }
       if (mounted.current) setNotice(message);
       patches.current = patches.current.filter((patch) => patch.id !== id);
