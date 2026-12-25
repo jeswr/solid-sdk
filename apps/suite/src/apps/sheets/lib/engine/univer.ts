@@ -119,6 +119,7 @@ import {
 import { CELL_EDITOR } from "./names";
 import { shownSheet } from "./shown";
 import {
+  compareNumbers,
   type HeadingCell,
   isSortColumn,
   looksLikeHeader,
@@ -502,6 +503,7 @@ export const mountUniver: MountEngine = async (container, options) => {
     announce();
     return pending;
   };
+  injector.get(SheetsSortService).registerCompareFn(compareNumbers);
   const sortListeners = new Set<(request: SortRequest) => void>();
   const positionOf = (sheetId: string): Axes | undefined => {
     const state = options.collaboration && sheetStates(options.collaboration.doc).get(sheetId);

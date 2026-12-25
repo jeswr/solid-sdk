@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it } from "vitest";
 import {
+  compareNumbers,
   isSortColumn,
   looksLikeHeader,
   movedFormula,
@@ -32,6 +33,29 @@ describe("a column to sort by", () => {
     [Number.NaN, false],
   ])("%s", (column, expected) => {
     expect(isSortColumn(column, rows(9, 1))).toBe(expected);
+  });
+});
+
+describe("numbers in order", () => {
+  const rich = { p: { id: "", documentStyle: {}, body: { dataStream: "1 note" } } };
+  it.each([
+    ["numbers saved without a type", { v: 200 }, { v: 1500 }, -1],
+    ["one with a type and one without", { v: 1500 }, { v: "200", t: 2 }, 1],
+    ["equal numbers", { v: 5 }, { v: "5", t: 4 }, 0],
+    ["a number before words", { v: 5 }, { v: "10 apples" }, -1],
+    ["words after a number", { v: "10 apples", t: 1 }, { v: 5 }, 1],
+    ["words with formatting after a number", rich, { v: 5 }, 1],
+    ["a tick after a number", { v: 1, t: 3 }, { v: 5 }, 1],
+    ["words only", { v: "a" }, { v: "b" }, null],
+    ["text kept as typed", { v: "x", t: 4 }, { v: "y", t: 4 }, null],
+    ["an empty cell", { v: 5 }, { v: "" }, null],
+    ["a cleared cell", { v: null }, { v: 5 }, null],
+    ["a cell with formatting only", { s: "a" }, { v: 5 }, null],
+    ["no cell", { v: 5 }, undefined, null],
+    ["nothing at all", null, undefined, null],
+  ])("%s", (_name, a, b, expected) => {
+    expect(compareNumbers("asc", a, b)).toBe(expected);
+    expect(compareNumbers("desc", a, b)).toBe(expected && -expected);
   });
 });
 

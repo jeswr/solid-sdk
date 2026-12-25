@@ -184,7 +184,7 @@ function SortForm({ engine, locked, ascending, onSorted }: SortProps & { onSorte
           onChange={(next) => setFirst({ ...first, ascending: next })}
         />
         {thenBy.map((key, at) => (
-          <fieldset key={`${at}`} className="sht-sort-key">
+          <fieldset key={key.column} className="sht-sort-key">
             <legend>Then by</legend>
             <select
               id={`sht-sort-column-${at + 2}`}
