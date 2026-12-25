@@ -7,7 +7,16 @@ import { Button, formatBytes, Input, Label, Textarea, toast } from "@jeswr/suite
 import { Paperclip, Send } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from "react";
+import {
+  type ClipboardEvent,
+  type DragEvent,
+  type FormEvent,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { decodeRef, encodeRef } from "@/lib/refs";
 import { AppHeading } from "@/shell/app-frame";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
@@ -599,6 +608,37 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
       setBusy(false);
     }
   };
+  const readFiles = () =>
+    Promise.all(
+      files.map(async ({ url, name, contentType }) => {
+        const response = await client.binaryFetch(url);
+        if (!response.ok) throw new MailError("http", response.status);
+        return new File([await response.arrayBuffer()], name, { type: contentType });
+      }),
+    );
+  /** Files dropped on the page or pasted into it. */
+  const [dropping, setDropping] = useState(false);
+  const carriesFiles = (event: DragEvent) => event.dataTransfer.types.includes("Files");
+  const drop = (event: DragEvent) => {
+    if (!carriesFiles(event)) return;
+    event.preventDefault();
+    setDropping(false);
+    const items = [...event.dataTransfer.items].filter((item) => item.kind === "file");
+    const folders = items.filter((item) => item.webkitGetAsEntry?.()?.isDirectory);
+    const chosen = items
+      .filter((item) => !folders.includes(item))
+      .flatMap((item) => item.getAsFile() ?? []);
+    if (folders.length) toast("A folder can't be attached. Attach the files in it.");
+    if (busy && chosen.length) toast("Wait until the last change is saved, then try again.");
+    else void attach(chosen);
+  };
+  const paste = (event: ClipboardEvent) => {
+    const chosen = [...event.clipboardData.files];
+    // Copied from a document, text comes with a picture of itself.
+    if (!chosen.length || event.clipboardData.types.includes("text/plain")) return;
+    event.preventDefault();
+    void attach(chosen);
+  };
   const detach = async (file: DraftAttachment) => {
     if (busy || sending.current || !saved) return;
     setBusy(true);
@@ -692,6 +732,19 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
           className="mail-form mail-compose-form"
           onSubmit={save}
           aria-busy={busy}
+          data-dropping={dropping || undefined}
+          onDragOver={(event) => {
+            if (!carriesFiles(event)) return;
+            event.preventDefault();
+            event.dataTransfer.dropEffect = "copy";
+            setDropping(true);
+          }}
+          onDragLeave={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null))
+              setDropping(false);
+          }}
+          onDrop={drop}
+          onPaste={paste}
           onKeyDown={(event) => {
             if (canSend && (event.ctrlKey || event.metaKey) && event.key === "Enter") {
               event.preventDefault();
@@ -761,6 +814,7 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
             onChange={(event) => change("text")(event.target.value)}
           />
           <section className="mail-compose-files" aria-label="Attachments">
+            {dropping && <p className="mail-drop-note">Drop files to attach them</p>}
             {carry && (
               <p className="mail-muted">
                 {carry.count === 1
@@ -867,6 +921,7 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
             text: fields.text,
           }}
           files={files.map((file) => file.name)}
+          load={readFiles}
           onSent={() => void markSent()}
           onClose={() => setHanding(false)}
         />

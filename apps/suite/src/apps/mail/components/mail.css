@@ -729,6 +729,23 @@
   margin-inline-start: auto;
   align-self: center;
 }
+.mail-compose-form[data-dropping] {
+  outline: 2px dashed var(--primary);
+  outline-offset: var(--space-2);
+}
+.mail-drop-note {
+  margin: 0 0 var(--space-2);
+  color: var(--primary);
+}
+.mail-handoff-files :is(p, ul) {
+  margin: 0 0 var(--space-2);
+}
+.mail-handoff-files ul {
+  max-height: 10rem;
+  padding-inline-start: var(--space-4);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
 .mail-handoff {
   display: flex;
   flex-wrap: wrap;
