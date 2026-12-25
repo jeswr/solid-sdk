@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import type { Transaction } from "@jeswr/solid-money";
@@ -8,7 +9,7 @@ import { titleOf } from "../lib/data/figures";
 import { makePayment, nameTransfer, possibleSides } from "../lib/data/unnamed-transfers";
 import { useMoney } from "../state/money-context";
 import { dateText } from "./format";
-import { amountText, Modal, MoneySelect } from "./money-forms";
+import { amountText, FormActions, Modal, MoneySelect } from "./money-forms";
 
 const ADD = "add";
 
@@ -130,7 +131,7 @@ export function UnnamedTransferDialog({
           )}
           {problem && !gone && <p>{problem}</p>}
         </div>
-        <div className="mon-entry-actions">
+        <FormActions>
           <Button type="submit" disabled={money.saving || unread || !others.length}>
             Save transfer
           </Button>
@@ -145,7 +146,7 @@ export function UnnamedTransferDialog({
           >
             It isn&apos;t a transfer
           </Button>
-        </div>
+        </FormActions>
       </form>
     </Modal>
   );

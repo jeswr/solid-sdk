@@ -63,7 +63,7 @@ import { MonthBars } from "./charts";
 import { CloseAccountDialog } from "./close-account-dialog";
 import { saveCsv } from "./download";
 import { closedText, monthTitle } from "./format";
-import { Amount, amountText, CategorySelect, Modal, MoneySelect } from "./money-forms";
+import { Amount, amountText, CategorySelect, FormActions, Modal, MoneySelect } from "./money-forms";
 import {
   focusMoneyHeading,
   IncompleteNotice,
@@ -425,9 +425,11 @@ export function LedgerScreen({ accountId }: { accountId: string }) {
               required
             />
           </label>
-          <Button type="submit" disabled={money.saving || !name.trim()}>
-            Save name
-          </Button>
+          <FormActions>
+            <Button type="submit" disabled={money.saving || !name.trim()}>
+              Save name
+            </Button>
+          </FormActions>
         </form>
         <div className="mon-account-delete">
           {used > 0 ? (

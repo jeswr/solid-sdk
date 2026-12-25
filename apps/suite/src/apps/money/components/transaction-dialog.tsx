@@ -38,6 +38,7 @@ import {
   amountText,
   CategorySelect,
   date,
+  FormActions,
   FormErrors,
   Modal,
   MoneySelect,
@@ -527,7 +528,7 @@ export function TransactionDialog({
           <p className="mon-hint">This came from a statement, so its account can&apos;t change.</p>
         )}
         {!errors.amount && !errors.description && formErrors}
-        <div className="mon-entry-actions">
+        <FormActions>
           <Button
             type="submit"
             disabled={isSubmitting || (kind === "transfer" && !others.length)}
@@ -563,7 +564,7 @@ export function TransactionDialog({
               Delete
             </Button>
           )}
-        </div>
+        </FormActions>
       </form>
     </Modal>
   );

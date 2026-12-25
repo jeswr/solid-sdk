@@ -11,7 +11,7 @@ import type { Category } from "../lib/model";
 import { setAsideForTarget } from "../state/fund-target";
 import { useIncompleteFigures, useMoney } from "../state/money-context";
 import { dateText, monthTitle } from "./format";
-import { amountText, Modal, typedAmount } from "./money-forms";
+import { amountText, FormActions, Modal, typedAmount } from "./money-forms";
 
 export interface TargetEdit {
   category: Category;
@@ -317,7 +317,20 @@ export function TargetDialog({
           </p>
         )}
         {unavailable ? (
-          <p role="alert">The budget is unavailable. Keep this draft open and try again.</p>
+          <div role="alert">
+            Can't read the budget. Your changes are still here.{" "}
+            <Button
+              type="button"
+              variant="outline"
+              disabled={pending || state.saving}
+              onClick={async () => {
+                await state.refresh();
+                document.getElementById(`${id}-amount`)?.focus();
+              }}
+            >
+              Retry targets
+            </Button>
+          </div>
         ) : changed ? (
           <div role="alert">
             {latest
@@ -333,7 +346,7 @@ export function TargetDialog({
           </p>
         )}
         {message && <p role="alert">{message}</p>}
-        <div className="mon-entry-actions">
+        <FormActions>
           <Button type="submit" disabled={disabled}>
             {pending ? "Saving…" : "Save target"}
           </Button>
@@ -347,7 +360,7 @@ export function TargetDialog({
               Remove target
             </Button>
           )}
-        </div>
+        </FormActions>
       </form>
     </Modal>
   );

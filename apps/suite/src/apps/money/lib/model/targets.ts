@@ -46,7 +46,7 @@ function targetsOf(document: MoneyDocument, url: string) {
     const repeat = node.repeat;
     if (repeat !== undefined && repeat !== "P1M" && repeat !== "P1Y")
       throw new TypeError("Unknown target frequency");
-    const target = {
+    const target: BudgetTarget = {
       ...allocation,
       start,
       ...(end !== ".." && { end }),

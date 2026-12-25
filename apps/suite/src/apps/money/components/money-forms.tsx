@@ -237,6 +237,15 @@ function NewCategory({
     </div>
   );
 }
+/** Keep Save above the keyboard even on a long form. */
+export function FormActions({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="mon-entry-actions" data-form-actions="">
+      {children}
+    </div>
+  );
+}
+
 export function Modal({
   open,
   onOpenChange,
@@ -498,9 +507,11 @@ export function AccountDialog({
         <p className="mon-hint">
           Balances are kept separately for each currency. No exchange rates are applied.
         </p>
-        <Button type="submit" disabled={isSubmitting}>
-          Add account
-        </Button>
+        <FormActions>
+          <Button type="submit" disabled={isSubmitting}>
+            Add account
+          </Button>
+        </FormActions>
       </form>
     </Modal>
   );

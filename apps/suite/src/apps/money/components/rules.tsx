@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 "use client";
@@ -17,7 +18,7 @@ import {
   saveRules,
 } from "../lib/data/rules";
 import { useMoney } from "../state/money-context";
-import { CategorySelect, Modal, MoneySelect } from "./money-forms";
+import { CategorySelect, FormActions, Modal, MoneySelect } from "./money-forms";
 import { focusMoneyHeading } from "./money-states";
 
 const MATCH_LABELS: Record<RuleMatch, string> = {
@@ -341,9 +342,11 @@ export function RulesScreen() {
                 {error.text}
               </p>
             )}
-            <Button type="submit" disabled={money.saving}>
-              Save rule
-            </Button>
+            <FormActions>
+              <Button type="submit" disabled={money.saving}>
+                Save rule
+              </Button>
+            </FormActions>
           </form>
         )}
       </Modal>

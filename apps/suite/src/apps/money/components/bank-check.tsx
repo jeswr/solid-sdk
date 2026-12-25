@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { addAmounts } from "@jeswr/solid-money";
@@ -7,7 +8,7 @@ import { type AccountSummary, correctBalance } from "../lib/data/accounts";
 import { supportedCurrency } from "../lib/data/reports";
 import { parseMoney } from "../lib/reports";
 import { useMoney } from "../state/money-context";
-import { amountText, Modal, typedAmount } from "./money-forms";
+import { amountText, FormActions, Modal, typedAmount } from "./money-forms";
 
 const isZero = (amount: string) => !/[1-9]/.test(amount);
 const negated = (amount: string) =>
@@ -153,14 +154,16 @@ export function BankCheck({ account }: { account: AccountSummary }) {
               )}
             </div>
             {correctable && (
-              <Button
-                type="button"
-                variant="outline"
-                disabled={money.saving}
-                onClick={() => void correct(opening)}
-              >
-                Correct the opening balance
-              </Button>
+              <FormActions>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={money.saving}
+                  onClick={() => void correct(opening)}
+                >
+                  Correct the opening balance
+                </Button>
+              </FormActions>
             )}
           </form>
         ) : (

@@ -16,6 +16,12 @@ const h1 = (page: Page, name: string) =>
   expect(page.getByRole("heading", { level: 1, name, exact: true })).toBeVisible();
 /** Everything has been written, so the page may be left. */
 const saved = (page: Page) => expect(page.locator(".mon-save")).toBeEmpty();
+// The shell removes a dialog's history entry just after it closes. A full navigation
+// can be cancelled by that history move if the test starts it on the same frame.
+async function accountClosed(page: Page) {
+  await saved(page);
+  await page.waitForFunction(() => !history.state?.suiteLayer);
+}
 async function choose(page: Page, label: string, value: string | RegExp) {
   await page.getByRole("combobox", { name: label, exact: true }).filter({ visible: true }).click();
   await page.getByRole("option", { name: value, exact: true }).click();
@@ -77,6 +83,7 @@ test("first use: an account, a statement, its balance, categories, a rule, and t
   await account.getByLabel("Account name", { exact: true }).fill("Main");
   await account.getByRole("button", { name: "Add account", exact: true }).click();
   await expect(account).toBeHidden();
+  await accountClosed(page);
   await page.goto("/money/import");
   await preview(page, [
     "2026-10-01,OAKWOOD LETTINGS,-900.00",
@@ -245,6 +252,7 @@ test("a price rise is pointed out where bills are listed, and leads to the payme
   await account.getByLabel("Account name", { exact: true }).fill("Main");
   await account.getByRole("button", { name: "Add account", exact: true }).click();
   await expect(account).toBeHidden();
+  await accountClosed(page);
   await page.goto("/money/import");
   await preview(page, [
     "2026-08-03,Songbird Music,-9.99",
@@ -270,6 +278,7 @@ test("one lower payment doesn't lower what a bill is expected to cost", async ({
   await account.getByLabel("Account name", { exact: true }).fill("Main");
   await account.getByRole("button", { name: "Add account", exact: true }).click();
   await expect(account).toBeHidden();
+  await accountClosed(page);
   await page.goto("/money/import");
   await preview(page, [
     "2026-08-03,Corner Gym,-20",
@@ -404,6 +413,7 @@ test("a dated target takes only what is ready, survives a reload and carries for
   await account.getByLabel("Account name", { exact: true }).fill("Main");
   await account.getByRole("button", { name: "Add account", exact: true }).click();
   await expect(account).toBeHidden();
+  await accountClosed(page);
   await page.goto("/money/transactions");
   const add = await startAdding(page);
   await add.getByRole("radio", { name: "Received" }).check();

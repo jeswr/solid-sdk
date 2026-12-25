@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -26,6 +27,7 @@ import {
   amountField,
   amountText,
   date,
+  FormActions,
   FormErrors,
   Modal,
   MoneySelect,
@@ -136,10 +138,10 @@ export function TransferDialog({
         {size(transaction)} from {name(transaction.debitAccount)} to{" "}
         {name(transaction.creditAccount)}, {dateText(transferDay(transaction))}.
       </p>
-      <div className="mon-entry-actions">
+      <FormActions>
         <Button onClick={() => onOpenChange(false)}>Done</Button>
         {!unread && !unclear && actions()}
-      </div>
+      </FormActions>
     </Modal>
   );
 }
@@ -294,12 +296,12 @@ function TransferForm({
         </p>
       ))}
       <FormErrors errors={errors} id={errorId} />
-      <div className="mon-entry-actions">
+      <FormActions>
         <Button type="submit" disabled={isSubmitting}>
           Save changes
         </Button>
         {actions(isSubmitting)}
-      </div>
+      </FormActions>
     </form>
   );
 }

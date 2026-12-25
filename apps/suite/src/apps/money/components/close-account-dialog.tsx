@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button, Input } from "@jeswr/suite-ui";
@@ -9,7 +10,7 @@ import {
   lastRecordIn,
 } from "../lib/data/accounts";
 import { useMoney } from "../state/money-context";
-import { amountText, date as dateField, Modal } from "./money-forms";
+import { amountText, date as dateField, FormActions, Modal } from "./money-forms";
 
 /** Asks when an account closed, and points out money that would leave the totals with it. */
 export function CloseAccountDialog({
@@ -91,9 +92,11 @@ export function CloseAccountDialog({
         <p role="alert" id={`${id}-problem`}>
           {problem}
         </p>
-        <Button type="submit" disabled={saving}>
-          Close account
-        </Button>
+        <FormActions>
+          <Button type="submit" disabled={saving}>
+            Close account
+          </Button>
+        </FormActions>
       </form>
     </Modal>
   );

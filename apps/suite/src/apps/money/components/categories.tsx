@@ -18,7 +18,7 @@ import { reparent, saveCategories, usesCategory } from "../lib/data/categories";
 import { storeOf } from "../lib/data/container";
 import { useMoney } from "../state/money-context";
 import { CategoryIcon, categoryLook } from "./category-look";
-import { Modal, MoneySelect } from "./money-forms";
+import { FormActions, Modal, MoneySelect } from "./money-forms";
 import { focusMoneyHeading } from "./money-states";
 import { useNewCategories } from "./new-categories";
 import { useTakeCategory } from "./take-category";
@@ -500,19 +500,21 @@ export function CategoriesScreen() {
               </p>
             )}
             {error && <p role="alert">{error}</p>}
-            <Button
-              type="submit"
-              variant={dialog?.kind === "delete" ? "destructive" : "default"}
-              disabled={money.saving}
-            >
-              {dialog?.kind === "delete"
-                ? replacement === READY
-                  ? "Delete category"
-                  : "Move and delete"
-                : dialog?.kind === "move"
-                  ? "Move category"
-                  : "Create category"}
-            </Button>
+            <FormActions>
+              <Button
+                type="submit"
+                variant={dialog?.kind === "delete" ? "destructive" : "default"}
+                disabled={money.saving}
+              >
+                {dialog?.kind === "delete"
+                  ? replacement === READY
+                    ? "Delete category"
+                    : "Move and delete"
+                  : dialog?.kind === "move"
+                    ? "Move category"
+                    : "Create category"}
+              </Button>
+            </FormActions>
           </form>
         )}
       </Modal>

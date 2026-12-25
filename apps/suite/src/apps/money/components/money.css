@@ -166,8 +166,12 @@
   font-size: var(--text-sm);
 }
 .mon-dialog {
+  --mon-pad: var(--space-6);
   max-height: 90dvh;
+  padding: var(--mon-pad);
   overflow-y: auto;
+  scroll-padding-block: var(--space-3)
+    calc(var(--space-16) + var(--space-3) + env(safe-area-inset-bottom));
 }
 .mon-dialog h2 {
   padding-right: var(--space-6);
@@ -1584,23 +1588,64 @@ button.mon-chip:not(:disabled):hover {
   gap: var(--space-2);
 }
 /* The button stays in reach while the fields scroll under it, on a phone and in a short window. */
-.mon-entry-actions {
+.mon-dialog .mon-entry-actions[data-form-actions] {
   display: flex;
-  flex-wrap: wrap;
   gap: var(--space-2);
   position: sticky;
-  bottom: calc(-1 * var(--space-6));
-  z-index: 1;
-  margin: 0 calc(-1 * var(--space-6)) calc(-1 * var(--space-6));
-  padding: var(--space-3) var(--space-6) calc(var(--space-4) + env(safe-area-inset-bottom));
+  bottom: calc(-1 * var(--mon-pad));
+  z-index: 2;
+  margin: 0 calc(-1 * var(--mon-pad)) calc(-1 * var(--mon-pad));
+  padding: var(--space-3) var(--mon-pad) calc(var(--space-4) + env(safe-area-inset-bottom));
   border-top: 1px solid var(--border);
   background: var(--surface);
 }
-.dark .mon-entry-actions {
+.dark .mon-dialog .mon-entry-actions[data-form-actions] {
   background: var(--surface-3);
 }
+.mon-entry-actions > [data-button] {
+  min-width: 0;
+  min-height: 44px;
+  height: auto;
+  white-space: normal;
+  flex-shrink: 1;
+  line-height: 1.2;
+}
 .mon-entry-actions > :first-child {
-  flex: 1;
+  flex: 1 1 auto;
+}
+/* This sheet is anchored at the bottom, unlike the shell's centred dialogs. */
+@media (max-width: 767px) {
+  html[data-phone-keyboard] .mon-dialog[data-slot="dialog-content"]:has([data-form-actions]) {
+    top: auto;
+    bottom: var(--keyboard-inset, 0px);
+  }
+}
+@media (max-height: 480px), (max-width: 420px) {
+  .mon-dialog .mon-entry-actions[data-form-actions] {
+    gap: var(--space-1);
+    padding-block: var(--space-1) calc(var(--space-1) + env(safe-area-inset-bottom));
+  }
+  .mon-entry-actions > [data-button] {
+    padding-inline: var(--space-2);
+    font-size: var(--text-sm);
+  }
+}
+@media (max-height: 480px) {
+  .mon-dialog {
+    --mon-pad: var(--space-3);
+    max-height: 96dvh;
+    gap: var(--space-2);
+  }
+  .mon-dialog .mon-form {
+    gap: var(--space-3);
+  }
+  .mon-dialog [data-slot="dialog-header"] {
+    min-height: 36px;
+    justify-content: center;
+  }
+  .mon-entry-amount input {
+    height: 44px;
+  }
 }
 
 /* Budget */
@@ -1903,6 +1948,8 @@ button.mon-chip:not(:disabled):hover {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--space-3);
   }
+}
+@media (max-width: 599px), (max-height: 480px) {
   .mon-dialog:has(.mon-entry-kind [value="transfer"]) [data-slot="dialog-description"] {
     position: absolute;
     width: 1px;

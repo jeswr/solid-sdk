@@ -1499,3 +1499,34 @@ it("keeps a new account name on Escape in Rename", async () => {
   await settled();
   expect(state.accounts[0]?.label).toBe("Everyday");
 });
+it("can refresh the saved target from an open draft after an interrupted read", async () => {
+  const f = await open(() => <BudgetScreen />, { paid: [["Pay", "35"]] });
+  press("Set target for Food (GBP)");
+  const amount = () => screen.getByLabelText<HTMLInputElement>("Target amount (GBP)");
+  fireEvent.change(amount(), { target: { value: "12" } });
+  press("Save target");
+  await screen.findByRole("button", { name: "Edit target for Food (GBP)" });
+  press("Edit target for Food (GBP)");
+  const dialog = screen.getByRole("dialog");
+  fireEvent.change(amount(), { target: { value: "17" } });
+  const { fetch } = f.session;
+  const limited: typeof fetch = (input, init) =>
+    String(input).endsWith("budgets/targets.ttl")
+      ? Promise.resolve(new Response(null, { status: 403 }))
+      : fetch(input, init);
+  Object.assign(f.session, { fetch: limited });
+  await act(() => state.refresh());
+  expect(within(dialog).getByRole("button", { name: "Save target" }).hasAttribute("disabled")).toBe(
+    true,
+  );
+  Object.assign(f.session, { fetch });
+  press("Retry targets", dialog);
+  await waitFor(() =>
+    expect(
+      within(dialog).getByRole("button", { name: "Save target" }).hasAttribute("disabled"),
+    ).toBe(false),
+  );
+  expect(amount().value).toBe("17");
+  press("Save target", dialog);
+  await waitFor(() => expect(state.targets?.[0]?.amount.minor).toBe(1700));
+});

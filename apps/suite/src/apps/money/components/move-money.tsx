@@ -19,7 +19,7 @@ import {
 import type { Category } from "../lib/model";
 import { type Snapshot, useMoney } from "../state/money-context";
 import { categoryLook } from "./category-look";
-import { amountText, Modal, MoneySelect, typedAmount } from "./money-forms";
+import { amountText, FormActions, Modal, MoneySelect, typedAmount } from "./money-forms";
 
 /** The money that has come in and isn't set aside for a category. */
 const READY = "ready";
@@ -205,9 +205,11 @@ export function MoveMoney({
           <p id={`${id}-error`} role="alert" className="mon-rules-error">
             {error}
           </p>
-          <Button type="submit" disabled={money.saving}>
-            Move money
-          </Button>
+          <FormActions>
+            <Button type="submit" disabled={money.saving}>
+              Move money
+            </Button>
+          </FormActions>
         </form>
       ) : (
         <p>
