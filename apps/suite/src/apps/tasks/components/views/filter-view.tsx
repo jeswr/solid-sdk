@@ -5,6 +5,7 @@ import { ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
 import { Filter } from "lucide-react";
 import { filterTasks, savedFilters } from "../../lib/views/filter-query";
 import { queryProjects } from "../../lib/views/query-projects";
+import { useMemberNames } from "../../lib/views/use-member-names";
 import { useNow } from "../../state/clock";
 import { useTasks } from "../../state/tasks-context";
 import { useSearchedViews } from "../../state/view-search";
@@ -15,6 +16,7 @@ export function FilterView({ slug }: { slug: string }) {
   const tasks = useTasks();
   const now = useNow();
   const searched = useSearchedViews();
+  const nameOf = useMemberNames([...new Set(searched.map((task) => task.assignee))]);
   const inbox = tasks.projects.find((project) => project.url === tasks.inboxUrl);
   const filter = savedFilters(inbox?.tracker.savedViews ?? []).find(
     (filter) => filter.iri === `${tasks.inboxUrl}#view-${slug}`,
@@ -38,7 +40,7 @@ export function FilterView({ slug }: { slug: string }) {
       </div>
     );
   const projects = queryProjects(tasks.projects);
-  const rows = filterTasks(searched, filter.query, projects, now, tasks.webId);
+  const rows = filterTasks(searched, filter.query, projects, now, tasks.webId, nameOf);
   return (
     <CrossProjectView
       title={filter.name}

@@ -75,6 +75,20 @@
   padding: 0;
   list-style: none;
 }
+.tsk-filter-written summary {
+  width: fit-content;
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+.tsk-filter-written summary:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.tsk-filter-written h3 {
+  margin: var(--space-3) 0 var(--space-1);
+  font-size: var(--text-sm);
+}
 .tsk-filter-written code {
   border-radius: var(--radius-sm);
   padding: 1px 4px;
@@ -96,6 +110,9 @@
   background: var(--surface-3);
 }
 @media (pointer: coarse) {
+  .tsk-filter-written summary {
+    padding-block: var(--space-3);
+  }
   .tsk-filter-written li button {
     min-height: 44px;
   }

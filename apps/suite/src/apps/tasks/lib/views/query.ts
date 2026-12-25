@@ -5,7 +5,7 @@
  */
 import { inputLocale } from "../format/locale";
 import { parseQuickAdd } from "../quickadd";
-import { addDays, localDayKey } from "./days";
+import { addDays, dateFromDayKey, localDayKey } from "./days";
 import { type LabelProject, labelUnion } from "./labels";
 import { matchesText } from "./search";
 import { taskDayKey } from "./today";
@@ -13,11 +13,15 @@ import type { TaskView } from "./types";
 
 export interface QueryProject extends LabelProject {
   sections?: readonly { id: string; name: string }[];
+  /** The URL of the project this one is shown inside. */
+  parent?: string | undefined;
 }
 export interface QueryContext {
   now: Date;
   webId: string;
   projects: readonly QueryProject[];
+  /** A person's name, for "assigned to: Mira". Without it only their WebID matches. */
+  nameOf?: ((webId: string) => string) | undefined;
 }
 /** Decides one task; built once per list so that names are looked up only once. */
 type Test = (task: TaskView) => boolean;
@@ -45,6 +49,8 @@ const fixed = new Map<string, Condition>(
     yesterday: day((key, _, now) => key === localDayKey(addDays(now, -1))),
     overdue: day((key, today) => key !== undefined && key < today),
     "no date": day((key) => key === undefined),
+    // Both undated tasks and those due on a whole day, so "!no time" is what has a time of day.
+    "no time": () => (task) => task.due === undefined || task.allDay !== undefined,
     recurring: () => (task) => task.recurring,
     "no priority": () => (task) => task.priority === 4,
     "no labels": () => (task) => task.labelIds.length === 0,
@@ -70,6 +76,7 @@ const aliases = new Map(
     od: "overdue",
     "no due date": "no date",
     "no due": "no date",
+    "no due time": "no time",
     repeating: "recurring",
     "no label": "no labels",
     "sub-task": "subtask",
@@ -103,7 +110,16 @@ function nameMatcher(pattern: string): (name: string) => boolean {
   };
 }
 
+/** "-30 days", "+2 weeks" and "3 days ago", which nobody types to say when a task is due. */
+const OFFSET = /^(?:([+-]\d{1,4}) (day|week)s?|(\d{1,4}) (day|week)s? ago|(yesterday))$/;
+
 function dayOf(phrase: string, now: Date): string | undefined {
+  const offset = OFFSET.exec(phrase);
+  if (offset) {
+    const [, signed, unit, ago, agoUnit] = offset;
+    const count = signed ? Number(signed) : -Number(ago ?? 1);
+    return localDayKey(addDays(now, count * ((unit ?? agoUnit) === "week" ? 7 : 1)));
+  }
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const { due, title, spans } = parseQuickAdd(phrase, { now, tz, locale: inputLocale() });
   // "tomorrow #Work" is two conditions without the & between them, not a date.
@@ -111,22 +127,58 @@ function dayOf(phrase: string, now: Date): string | undefined {
   return due.kind === "date" ? due.date : localDayKey(new Date(due.dateTime));
 }
 
+const WEEKDAY = /^(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*$/;
+const DAY_AND_MONTH = /^(?:\d{1,2}(?:st|nd|rd|th)? (?:of )?[a-z]+|[a-z]+ \d{1,2}(?:st|nd|rd|th)?)$/;
+/** No task was made in the future, so "friday" and "3 apr" mean the last ones here. */
+function pastDayOf(phrase: string, now: Date): string | undefined {
+  const key = dayOf(phrase, now);
+  if (key === undefined || key <= localDayKey(now)) return key;
+  if (WEEKDAY.test(phrase)) return localDayKey(addDays(dateFromDayKey(key), -7));
+  if (DAY_AND_MONTH.test(phrase)) {
+    const year = Number(key.slice(0, 4)) - 1;
+    return `${year}${key.slice(4)}`;
+  }
+  return key;
+}
+const createdDay = (task: TaskView) => task.created && localDayKey(task.created);
+
 /** A date is read again each time, so "due before: friday" keeps meaning the next Friday. */
-function dated(phrase: string, test: (key: string, wanted: string) => boolean): Condition {
+function dated(
+  phrase: string,
+  test: (key: string, wanted: string) => boolean,
+  keyOf = taskDayKey,
+  read = dayOf,
+): Condition {
   // "3/4", "3-4-2027" and "3.4.2027", but not "2027-4-3" or "9-10am".
   if (/(?<![\d/-])\d{1,2}(?:[/-]\d{1,2}(?![\d]|\s*[ap]\.?m)|\.\d{1,2}\.\d{2,4})/i.test(phrase))
     throw new Error(
       `Write the month in "${phrase}" as a word, such as 3 Apr: people read such dates in two ways.`,
     );
-  if (!dayOf(phrase, new Date())) throw new Error(`"${phrase}" is not a date Tasks can read.`);
+  if (!read(phrase, new Date())) throw new Error(`"${phrase}" is not a date Tasks can read.`);
   return ({ now }) => {
     // Checked above. On a day when it can't be read, no comparison with it holds.
-    const wanted = dayOf(phrase, now) as string;
+    const wanted = read(phrase, now) as string;
     return (task) => {
-      const key = taskDayKey(task);
+      const key = keyOf(task);
       return key !== undefined && test(key, wanted);
     };
   };
+}
+
+const comparisons = {
+  before: (key: string, wanted: string) => key < wanted,
+  after: (key: string, wanted: string) => key > wanted,
+  on: (key: string, wanted: string) => key === wanted,
+};
+
+/** The projects themselves and everything inside them, however deep. */
+function withSubprojects(projects: readonly QueryProject[], roots: Set<string>): Set<string> {
+  const urls = new Set(roots);
+  for (let size = -1; size !== urls.size; ) {
+    size = urls.size;
+    for (const { url, parent } of projects) if (parent && urls.has(parent)) urls.add(url);
+  }
+  return urls;
 }
 
 const JOIN = "Join conditions with & (and) or | (or).";
@@ -141,10 +193,21 @@ function condition(text: string): Condition {
   if (days) return within(Number(days[1]));
   const search = /^search:\s*(.+)$/i.exec(text);
   if (search) return () => (task) => matchesText(task, plain(search[1] as string));
-  const name = text.slice(1).trim();
+  const person = /^assigned to:?\s+(.+)$/i.exec(text);
+  if (person)
+    return ({ nameOf }) => {
+      const matches = nameMatcher(person[1] as string);
+      return ({ assignee }) => {
+        if (assignee === undefined) return false;
+        const name = nameOf?.(assignee).trim() ?? "";
+        return [assignee, name, name.replace(/\s.*$/, "")].some(matches);
+      };
+    };
+  const nested = text.startsWith("##");
+  const name = text.slice(nested ? 2 : 1).trim();
   if (/^[@#/]/.test(text) && !name)
     throw new Error(
-      `Write a ${text[0] === "@" ? "label" : text[0] === "#" ? "project" : "section"} name after ${text[0]}.`,
+      `Write a ${text[0] === "@" ? "label" : text[0] === "#" ? "project" : "section"} name after ${nested ? "##" : text[0]}.`,
     );
   if (text.startsWith("@"))
     return ({ projects }) => {
@@ -161,10 +224,12 @@ function condition(text: string): Condition {
   if (text.startsWith("#"))
     return ({ projects }) => {
       const matches = nameMatcher(name);
-      const urls = new Set(
-        projects.filter((project) => matches(project.title)).map((project) => project.url),
-      );
-      return (task) => urls.has(task.projectUrl);
+      const urls = (test: (title: string) => boolean) =>
+        new Set(projects.filter((project) => test(project.title)).map((project) => project.url));
+      const found = nested ? withSubprojects(projects, urls(matches)) : urls(matches);
+      // A project whose own name starts with "#" was always found by "##name".
+      if (nested) for (const url of urls(nameMatcher(`#${name}`))) found.add(url);
+      return (task) => found.has(task.projectUrl);
     };
   if (text.startsWith("/"))
     return ({ projects }) => {
@@ -179,13 +244,17 @@ function condition(text: string): Condition {
       return (task) => task.sectionId !== undefined && ids.has(task.sectionId);
     };
   const bound = /^(?:due |date )?(before|after):?\s+(.+)$/.exec(term);
-  if (bound)
+  if (bound) return dated(bound[2] as string, comparisons[bound[1] as "before" | "after"]);
+  const created = /^created(?: (before|after|on))?:?\s+(.+)$/.exec(term);
+  if (created)
     return dated(
-      bound[2] as string,
-      bound[1] === "before" ? (key, wanted) => key < wanted : (key, wanted) => key > wanted,
+      created[2] as string,
+      comparisons[(created[1] ?? "on") as keyof typeof comparisons],
+      createdDay,
+      pastDayOf,
     );
   const on = /^(?:(?:due|date):?\s+)?(.+)$/.exec(term)?.[1] as string;
-  if (dayOf(on, new Date())) return dated(on, (key, wanted) => key === wanted);
+  if (dayOf(on, new Date())) return dated(on, comparisons.on);
   if (/\S\s+(?:[@#/]\S|p[1-4]\b)/i.test(text)) throw new Error(JOIN);
   const words = plain(text);
   throw new Error(`Tasks doesn't know "${words}". To look for words, write "search: ${words}".`);

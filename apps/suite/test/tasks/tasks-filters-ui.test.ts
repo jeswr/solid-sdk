@@ -36,6 +36,7 @@ vi.mock("../../src/apps/tasks/state/tasks-context", async () => ({
 import { FilterRoute } from "../../src/apps/tasks/components/native-routes";
 import { TasksSidebar } from "../../src/apps/tasks/components/sidebar";
 import { FilterView } from "../../src/apps/tasks/components/views/filter-view";
+import { parseQuery } from "../../src/apps/tasks/lib/views/query";
 
 beforeEach(async () => {
   vi.clearAllMocks();
@@ -301,6 +302,14 @@ it("turns the choices into text, says what is wrong with it, and saves and reope
   // An example used to replace what was being written.
   await click(button("#Work & no date"));
   expect(field("query").value).toBe("(p1 | search: plants) & #Work & no date");
+  // The full list of words adds to the text in the same way.
+  const list = document.querySelector('[role="dialog"] details');
+  expect(list?.querySelector("summary")?.textContent).toBe("All the words you can use");
+  for (const word of list?.querySelectorAll("button") ?? [])
+    expect(parseQuery(word.textContent ?? "").error).toBeUndefined();
+  await type("query", "p1");
+  await click(button("created before: -30 days"));
+  expect(field("query").value).toBe("p1 & created before: -30 days");
   await type("query", "");
   await click(button("#Work & no date"));
   expect(field("query").value).toBe("#Work & no date");

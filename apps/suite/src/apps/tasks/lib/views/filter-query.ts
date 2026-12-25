@@ -102,11 +102,12 @@ export function filterTasks(
   projects: readonly QueryProject[],
   now: Date,
   webId: string,
+  nameOf?: (webId: string) => string,
 ): TaskView[] {
   if (query.v === 2) {
     const parsed = parseQuery(query.text);
     if (parsed.error !== undefined) return [];
-    const matches = parsed.matches({ now, webId, projects });
+    const matches = parsed.matches({ now, webId, projects, nameOf });
     return tasks.filter((task) => task.state === "open" && matches(task));
   }
   const today = localDayKey(now);

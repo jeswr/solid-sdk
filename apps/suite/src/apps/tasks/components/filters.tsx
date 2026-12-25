@@ -34,6 +34,7 @@ import { projectLabels } from "../lib/views/label-colours";
 import { parseQuery } from "../lib/views/query";
 import { queryProjects } from "../lib/views/query-projects";
 import type { PriorityLevel } from "../lib/views/types";
+import { useMemberNames } from "../lib/views/use-member-names";
 import { useNow } from "../state/clock";
 import { deleteFilter } from "../state/delete-with-undo";
 import { useTasks } from "../state/tasks-context";
@@ -47,6 +48,52 @@ const EXAMPLES = [
   ["#Work & no date", "one project's undated tasks"],
   ["assigned to me & due before: friday", "yours, soon"],
 ] as const;
+
+/** Everything else the text understands, for people to pick from. */
+const WORDS: readonly (readonly [string, readonly (readonly [string, string])[]])[] = [
+  [
+    "Dates",
+    [
+      ["overdue", "due before today"],
+      ["today", "or tomorrow, yesterday"],
+      ["next 7 days", "today and the six days after it"],
+      ["no date", "without a due date"],
+      ["no time", "without a time of day"],
+      ["recurring", "tasks that repeat"],
+      ["date: next Monday", "due on that day"],
+      ["date before: 3 Apr", "due earlier than that day"],
+      ["date after: +2 weeks", "due later than that day"],
+      ["created: today", "added on that day"],
+      ["created before: -30 days", "added over 30 days ago"],
+      ["created after: Monday", "added since then"],
+    ],
+  ],
+  [
+    "Places and labels",
+    [
+      ["#Work", "in that project"],
+      ["##Work", "in that project or a project inside it"],
+      ["/Up next", "in a section with that name"],
+      ["no section", "outside every section"],
+      ["@home", "with that label"],
+      ["@home*", "with a label that starts with home"],
+      ["no labels", "without a label"],
+    ],
+  ],
+  [
+    "People and the rest",
+    [
+      ["assigned to: me", "yours"],
+      ["assigned to: others", "someone else's"],
+      ["assigned to: Mira", "that person's, by first or full name"],
+      ["assigned", "anyone's; unassigned is no one's"],
+      ["p1", "or p2, p3; p4 is no priority"],
+      ["subtask", "tasks inside another task"],
+      ["search: milk", "with these words in them"],
+      ["all", "every open task"],
+    ],
+  ],
+];
 
 /** An example goes after what is already written, never over it. */
 function addExample(text: string, example: string): string {
@@ -69,11 +116,18 @@ function WrittenQuery({
 }) {
   const tasks = useTasks();
   const now = useNow();
+  const nameOf = useMemberNames([...new Set(tasks.views.map((task) => task.assignee))]);
   const error = parseQuery(text).error;
   const count = error
     ? 0
-    : filterTasks(tasks.views, { v: 2, text }, queryProjects(tasks.projects), now, tasks.webId)
-        .length;
+    : filterTasks(
+        tasks.views,
+        { v: 2, text },
+        queryProjects(tasks.projects),
+        now,
+        tasks.webId,
+        nameOf,
+      ).length;
   return (
     <div className="tsk-filter-written">
       <label htmlFor={`${id}-query`}>
@@ -111,6 +165,24 @@ function WrittenQuery({
           </li>
         ))}
       </ul>
+      <details>
+        <summary>All the words you can use</summary>
+        {WORDS.map(([heading, words]) => (
+          <section key={heading} aria-label={heading}>
+            <h3>{heading}</h3>
+            <ul>
+              {words.map(([word, meaning]) => (
+                <li key={word}>
+                  <button type="button" onClick={() => onChange(addExample(text, word))}>
+                    <code>{word}</code>
+                  </button>{" "}
+                  {meaning}
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))}
+      </details>
     </div>
   );
 }
