@@ -203,6 +203,7 @@ export function QuickAdd({
           value={text}
           onChange={(event) => {
             setText(event.target.value);
+            if (!event.target.value) dropReturned();
             setDetails(undefined);
             setError("");
             setSaved(undefined);

@@ -169,6 +169,32 @@ describe("Tasks refresh isolation and project creation retry", () => {
     expect(cache.getSnapshot().tasks[home.url]).toMatchObject({ status: "ready", items: [] });
   });
 
+  // It asked again without end: the overtaken read had left the list marked as on its way.
+  it("stops waiting when the connection drops after a read that a write overtook", async () => {
+    const { cache, store, inbox } = await frameCache();
+    await cache.createTask(inbox, { title: "Water plants" });
+    await cache.loadTasks(inbox, true);
+    let answer!: (tasks: []) => void;
+    const listing = vi
+      .spyOn(store, "listTasks")
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+      )
+      .mockRejectedValue(new ModelError(0, inbox.url));
+    const settled = cache.settleTasks(inbox, true);
+    await cache.createTask(inbox, { title: "Post letter" });
+    answer([]);
+    await settled;
+    expect(listing.mock.calls.length).toBeLessThan(4);
+    expect(cache.getSnapshot().tasks[inbox.url]).toMatchObject({
+      status: "ready",
+      refreshing: false,
+    });
+    expect(cache.getSnapshot().views.map(({ title }) => title)).toContain("Water plants");
+  });
+
   it("does not wait for the tasks of a project that cannot be read", async () => {
     const { cache, store, inbox } = await frameCache();
     vi.spyOn(store, "listTasks").mockRejectedValue(new ModelError(403, inbox.url));
