@@ -115,14 +115,16 @@ import { type MessageSender, resolveRequestingOrigin } from './core/requesting-o
 import { filterResponseHeaders } from './core/response-headers';
 import { SingleFlight } from './core/single-flight';
 import { parseWebIdProfile } from './core/webid';
-import { FormFillWorker, registerFormFillMenu } from './formfill';
+import { FormFillWorker, registerFormFillMenu, syncFormFillMenu } from './formfill';
 import { loadFormFillData } from './formfill-data-loader';
 import { makeFormFillFetch } from './formfill-fetch';
+import { syncFormFillPages } from './formfill-register';
 import { syncOriginFetchInjection } from './global-fetch-register';
 import { profileAuthority } from './profile-authority';
 import { openSavePod } from './save/pod';
 import { SaveWorker } from './save/worker';
 import {
+  forgetRecentAccount,
   loadClientIdMode,
   loadClientIds,
   loadRecentAccounts,
@@ -252,6 +254,8 @@ async function reconcileOriginGrants(): Promise<void> {
   const { profiles } = await store.list();
   const active = new Set(profiles.filter((p) => p.sessionState === 'active').map((p) => p.id));
   await formFill.reconcile(profiles);
+  await syncFormFillPages(active.size > 0);
+  syncFormFillMenu(active.size > 0);
   const gone: OriginGrant[] = [];
   const expired: ClassGrant[] = [];
   const live: ClassGrant[] = [];
@@ -788,6 +792,14 @@ async function handleFetch(
   return handleProfileFetch(message, sender, requestingOrigin, null);
 }
 
+const CACHE_MODES: ReadonlySet<unknown> = new Set<RequestCache>(['no-store', 'reload', 'no-cache']);
+/**
+ * The message comes from a page, so any other value counts as not naming a mode. That includes
+ * `force-cache`: accounts share the browser's cache, so every read asks the pod.
+ */
+const pageCacheMode = (cache: unknown): RequestCache | undefined =>
+  CACHE_MODES.has(cache) ? (cache as RequestCache) : undefined;
+
 async function handleProfileFetch(
   message: FetchRequest,
   sender: MessageSender | undefined,
@@ -878,6 +890,7 @@ async function handleProfileFetch(
           body,
           nonce: n,
           signal,
+          cache: pageCacheMode(message.cache),
           authorize: async (hopUrl, hopMethod) => {
             const latest = await gate(hopUrl, hopMethod);
             if ('deny' in latest) throw new Error(await latest.deny.text());
@@ -1263,7 +1276,8 @@ function commitLogin(
       // The store applies the limit on accounts again, now that the provider has named this one.
       const profile = await store.login(session, keyPair, { webId, name, photoUrl }, byPage);
       if (makeDefault && !byPage) await store.setDefault(profile.id);
-      await rememberAccount({ webId, name, photoUrl });
+      // "Used before" lists the person's own choices, so an account a page added stays out of it.
+      if (!profile.addedByPage) await rememberAccount({ webId, name, photoUrl });
       void refreshProfile(profile.id, webId);
     };
     if (existing) await withProfileLifecycle(existing.id, commit);
@@ -1271,6 +1285,13 @@ function commitLogin(
   });
   loginCommits = run.catch(() => {});
   return run;
+}
+
+/** Accounts used before, without any that only a page has vouched for. */
+async function chosenRecentAccounts() {
+  const { profiles } = await (await getProfiles()).list();
+  const added = new Set(profiles.filter((p) => p.addedByPage).map((p) => p.webId));
+  return (await loadRecentAccounts()).filter(({ webId }) => !added.has(webId));
 }
 
 /** What to sign in to, from the extension's own form or from a request that names an account. */
@@ -1369,6 +1390,8 @@ async function handleProfiles(
           withProfileLifecycle(message.profileId, async () => {
             try {
               await forgetProfileUse(message.profileId);
+              const { profile } = await store.get(message.profileId);
+              if (profile.addedByPage) await forgetRecentAccount(profile.webId);
               await store.remove(message.profileId);
             } finally {
               await syncOriginGrants();
@@ -1477,7 +1500,7 @@ async function handleGetState(
   const profile = ctx ? (await (await getProfiles()).get(ctx.profileId)).profile : null;
 
   if (isExtensionContext(sender)) {
-    const recentAccounts = await loadRecentAccounts();
+    const recentAccounts = await chosenRecentAccounts();
     const failure = signInError;
     signInError = undefined;
     return {
@@ -1765,6 +1788,51 @@ async function handleRequestAccess(
     return { requestId, error: REQUEST_ACCESS_DENY_MESSAGE[reason] };
   }
 
+  const checked = normaliseAccessRequest(message, Date.now());
+  if ('error' in checked) return { requestId, error: checked.error };
+  const asked = await askForAccess(message, requestingOrigin, sender?.tab?.id, revocationVersion);
+  if (asked) return asked;
+  // Nobody is signed in: that comes first, then the same question. One window at a time.
+  if (!(await signInForAccess(requestingOrigin))) return { requestId, error: 'Not authenticated' };
+  return (
+    (await askForAccess(message, requestingOrigin, sender?.tab?.id, revocationVersion)) ?? {
+      requestId,
+      error: 'Not authenticated',
+    }
+  );
+}
+
+/** One such window at a time, whichever sites ask. */
+let signingInForAccess = false;
+
+/** Whether somebody signed in, in the extension's own window, to answer a site's request. */
+async function signInForAccess(origin: string): Promise<boolean> {
+  const active = async () =>
+    (await (await getProfiles()).list()).profiles.some((p) => p.sessionState === 'active');
+  // An account that is signed in but gave no answer is not helped by signing in.
+  if (signingInForAccess || (await active()) || signingInForAccess) return false;
+  signingInForAccess = true;
+  const loginId = crypto.randomUUID();
+  pendingLogins.set(loginId, { origin, webId: null, effect: 'first' });
+  try {
+    const path = `login/sign-in.html?loginId=${loginId}`;
+    return (await openAndAwait(path, loginResolvers, loginId, false)) && (await active());
+  } finally {
+    signingInForAccess = false;
+    pendingLogins.delete(loginId);
+    loginResolvers.delete(loginId);
+  }
+}
+
+/** Finds what the site asked for and shows it; undefined when no account could answer. */
+async function askForAccess(
+  message: RequestAccessRequest,
+  requestingOrigin: string,
+  tabId: number | undefined,
+  revocationVersion: number,
+): Promise<AccessResponse | undefined> {
+  const requestId = message.requestId;
+  // Access is counted from when it is offered, not from before a sign-in.
   const now = Date.now();
   const spec = normaliseAccessRequest(message, now);
   if ('error' in spec) return { requestId, error: spec.error };
@@ -1776,7 +1844,7 @@ async function handleRequestAccess(
   consentDiscovery.set(consentId, {
     origin: requestingOrigin,
     controller: discoveryController,
-    tabId: sender?.tab?.id,
+    tabId,
   });
   try {
     store = await budget.run(() => getProfiles());
@@ -1915,7 +1983,7 @@ async function handleRequestAccess(
   if (revocationVersion !== originRevocationVersion(requestingOrigin))
     return { requestId, error: CONSENT_EXPIRED };
   if (discoveryController.signal.aborted) return { requestId, error: 'Discovery cancelled' };
-  if (!choices.size) return { requestId, error: 'Not authenticated' };
+  if (!choices.size) return undefined;
   pendingConsents.set(consentId, choices);
   let decision: ConsentChoice;
   try {

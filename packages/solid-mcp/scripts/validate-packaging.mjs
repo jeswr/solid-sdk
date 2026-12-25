@@ -180,6 +180,8 @@ export async function validatePackaging(
           option.default ?? (/ROOT|ISSUER|URL/.test(name) ? minimal.SOLID_MCP_POD_ROOT : "fixture");
       }
     }
+    // Without it, nothing can be saved and apps' own folders are not found.
+    assert(config.SOLID_MCP_WEBID, "MCPB must collect SOLID_MCP_WEBID");
     // Personal tools need a client IRI; the stdio CLI validates it before it starts.
     assert(
       config.SOLID_MCP_CLIENT_IRI,

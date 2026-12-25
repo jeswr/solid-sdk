@@ -2,7 +2,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
-import { longDay, storyDates } from "../src/lib/demo-pod/story/facts";
+import { storyDates } from "../src/lib/demo-pod/story/facts";
 import { seedDemoSession } from "./demo-session";
 
 // Ask answers from the story that the demo pod tells, so it needs all of it.
@@ -10,9 +10,11 @@ import { seedDemoSession } from "./demo-session";
 test.use({ storageState: { cookies: [], origins: [] }, locale: "en-GB" });
 test.beforeEach(({ page }) => seedDemoSession(page, { story: true }));
 
-/** The day of the flight, which the story keeps two to three weeks ahead of today. */
-const flightDay = () => storyDates(Date.now()).lisbon.start;
-
+/** The day of the flight in the story, which the demo dates from the day it is opened. */
+const flightDay = (options: Intl.DateTimeFormatOptions, locale = "en-GB") =>
+  new Date(`${storyDates(Date.now()).lisbon.start}T12:00:00Z`)
+    .toLocaleDateString(locale, { timeZone: "UTC", ...options })
+    .replace(locale === "en-GB" ? "," : "", "");
 /** The name of the month that many months ago. */
 const monthName = (ago: number) => {
   const today = new Date();
@@ -21,6 +23,7 @@ const monthName = (ago: number) => {
     { month: "long", timeZone: "UTC" },
   );
 };
+const inFull = { weekday: "long", day: "numeric", month: "long" } as const;
 
 const box = (page: Page) => page.getByRole("textbox", { name: "Your question", exact: true });
 const answer = (page: Page) => page.getByRole("region", { name: "Answer", exact: true });
@@ -55,7 +58,7 @@ test("answers from the pod in a sentence, with sources that open in their apps",
 
   await ask(page, "When do we fly to Lisbon?");
   await expect(answer(page)).toContainText(
-    new RegExp(`You fly .*to Lisbon on ${longDay(flightDay())}.* at 09:30`),
+    new RegExp(`You fly .*to Lisbon on ${flightDay(inFull)}.* at 09:30`),
   );
   await expect(answer(page)).toContainText("EX4Q8R");
   await expect(answer(page)).toContainText("Understood as:");
@@ -208,12 +211,16 @@ test.describe("a reader in the United States", () => {
     await page.goto("/ask");
     await expect(box(page)).toBeVisible({ timeout: 45_000 });
     await ask(page, "When do we fly to Lisbon?");
-    const day = (month: "long" | "short") =>
-      new Date(`${flightDay()}T12:00:00Z`).toLocaleDateString("en-US", { month, day: "numeric" });
     await expect(answer(page)).toContainText(
-      new RegExp(`to Lisbon on Friday, ${day("long")}.* at 9:30\\sAM`),
+      new RegExp(`to Lisbon on ${flightDay(inFull, "en-US")}.* at 9:30\\sAM`),
     );
-    await expect(page.getByText(new RegExp(`${day("short")}, 9:30\\sAM`)).first()).toBeVisible();
+    await expect(
+      page
+        .getByText(
+          new RegExp(`${flightDay({ day: "numeric", month: "short" }, "en-US")}, 9:30\\sAM`),
+        )
+        .first(),
+    ).toBeVisible();
     await expect(page.getByText("09:30")).toHaveCount(0);
   });
 });

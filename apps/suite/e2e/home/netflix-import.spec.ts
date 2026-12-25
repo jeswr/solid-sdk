@@ -25,7 +25,10 @@ test("Netflix imports both CSV rows into Home Media without duplicates after re-
     await page.goto("/connect/netflix");
     await page.getByLabel(/Drop your Netflix file here/).setInputFiles(fixture);
     await expect(
-      page.getByRole("heading", { name: "Added 2 items to Media", exact: true }),
+      page.getByRole("heading", {
+        name: run ? "You already have all of this" : "Added 2 items to Media",
+        exact: true,
+      }),
     ).toBeVisible();
     await page.getByRole("link", { name: "Open Media", exact: true }).click();
     await expect(page).toHaveURL("/media");

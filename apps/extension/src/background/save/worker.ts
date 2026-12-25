@@ -150,6 +150,7 @@ export class SaveWorker {
       return {
         error: saveErrorMessage(error),
         ...(saveErrorCode(error) === 'unconfirmed' ? { unconfirmed: true } : {}),
+        ...(saveErrorCode(error) === 'signed-out' ? { signedOut: true } : {}),
       };
     }
   }
@@ -194,6 +195,7 @@ export class SaveWorker {
         id: profile.id,
         // The name comes from the account's own profile, so it can claim anything.
         label: line(profile.label, 60),
+        webId: profile.webId,
         host: shown(profile),
         ...(profile.addedByPage ? { addedByPage: true } : {}),
       })),

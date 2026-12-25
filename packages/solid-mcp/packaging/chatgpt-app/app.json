@@ -2,7 +2,7 @@
   "$comment": "AUTHORED-BY Codex GPT-6.1-Sol",
   "descriptor_type": "solid-sdk-preparation-only",
   "display_name": "Solid Pod",
-  "description": "Read and add to the calendar, tasks, notes and links in a pod, look up contacts, search and fetch pod data, archive conversations, and read purpose-limited personal context.",
+  "description": "Read, add to and change the calendar, tasks, contacts, notes and links in a pod, search and fetch pod data, archive conversations, and read purpose-limited personal context.",
   "version": "0.2.0",
   "mcp_server": {
     "transport": "streamable-http",
@@ -30,12 +30,20 @@
       "readOnly": true
     },
     {
+      "name": "bookmarks_update",
+      "readOnly": false
+    },
+    {
       "name": "calendar_add",
       "readOnly": false
     },
     {
       "name": "calendar_list",
       "readOnly": true
+    },
+    {
+      "name": "calendar_update",
+      "readOnly": false
     },
     {
       "name": "chat_export",
@@ -54,8 +62,16 @@
       "readOnly": false
     },
     {
+      "name": "contacts_add",
+      "readOnly": false
+    },
+    {
       "name": "contacts_find",
       "readOnly": true
+    },
+    {
+      "name": "contacts_update",
+      "readOnly": false
     },
     {
       "name": "context_read",
@@ -71,6 +87,10 @@
     },
     {
       "name": "health_query",
+      "readOnly": false
+    },
+    {
+      "name": "item_remove",
       "readOnly": false
     },
     {
@@ -96,6 +116,10 @@
     {
       "name": "notes_search",
       "readOnly": true
+    },
+    {
+      "name": "notes_update",
+      "readOnly": false
     },
     {
       "name": "pod_list",

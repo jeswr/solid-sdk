@@ -53,6 +53,10 @@
       <!-- Signed in -->
       <section id="signed-in" hidden>
         <p id="account-notice" class="form-error" role="alert" hidden></p>
+        <div id="site-access" class="site-access" hidden>
+          <p id="site-access-text"></p>
+          <button id="manage-site" type="button" class="link-btn" aria-describedby="site-access-text">Manage</button>
+        </div>
         <section id="save" class="card" aria-label="Save"></section>
         <div class="account-card">
           <jeswr-account-menu id="account-menu"></jeswr-account-menu>
@@ -65,6 +69,7 @@
           <a id="shortcut-profile" class="shortcut" href="#" target="_blank" rel="noopener noreferrer">
             Open my pod
           </a>
+          <button id="open-sites" type="button" class="shortcut" hidden>Sites with access</button>
         </nav>
       </section>
     </main>
