@@ -148,6 +148,18 @@ export function ItemForm({
       close();
     },
   );
+  // A credential and an ordinary card have different forms. Crossing between them unmounts
+  // the current draft, unlike changing from one ordinary card to another.
+  const nextType = useRef<CardType | undefined>(undefined);
+  const switchForm = useDiscardQuestion(unsaved, "Discard this card?", () => {
+    setPasses([]);
+    setType(nextType.current);
+    setPicking(!nextType.current);
+  });
+  function switchDraft(next?: CardType) {
+    nextType.current = next;
+    switchForm.close();
+  }
   // The back button can take the form away while it saves. What is open then isn't ours to close.
   const shown = useRef(true);
   useEffect(() => {
@@ -283,6 +295,7 @@ export function ItemForm({
                   aria-current={option === type || undefined}
                   disabled={readingPass}
                   onClick={() => {
+                    if (option.id === "credential") return switchDraft(option);
                     setType(option);
                     setPicking(false);
                   }}
@@ -303,7 +316,7 @@ export function ItemForm({
             busy={busy}
             run={run}
             save={save}
-            back={() => setPicking(true)}
+            back={() => switchDraft()}
             onUnsaved={setUnsaved}
           />
         ) : null}
@@ -326,6 +339,7 @@ export function ItemForm({
           </div>
         )}
         {discard.question}
+        {switchForm.question}
       </DialogContent>
     </Dialog>
   );
@@ -889,6 +903,27 @@ function CredentialForm({
   const [source, setSource] = useState("");
   useUnsaved(!!(name.trim() || source.trim()), onUnsaved);
   const [error, setError] = useState("");
+  const latest = useRef(0);
+  const [reading, setReading] = useState(false);
+  const [replacement, setReplacement] = useState<string>();
+  async function choose(selected: File) {
+    const request = ++latest.current;
+    setError("");
+    setReading(true);
+    try {
+      if (selected.size > MAX_CREDENTIAL_BYTES)
+        return setError("This file is too large for a credential.");
+      const text = credentialFileText(await selected.arrayBuffer());
+      if (request !== latest.current) return;
+      if (!text.trim()) return setError("This file is empty.");
+      if (source && source !== text) setReplacement(text);
+      else setSource(text);
+    } catch {
+      if (request === latest.current) setError("Couldn't read this file.");
+    } finally {
+      if (request === latest.current) setReading(false);
+    }
+  }
   async function submit() {
     if (!online) throw new Error("You're offline. Reconnect, then save.");
     if (!source.trim()) throw new Error("Choose the credential's file, or paste its text.");
@@ -923,7 +958,7 @@ function CredentialForm({
       onSubmit={(event) => {
         event.preventDefault();
         setError("");
-        run(submit).catch((reason) => setError(message(reason)));
+        if (!reading) run(submit).catch((reason) => setError(message(reason)));
       }}
     >
       <fieldset disabled={busy} className="wallet-form-fields">
@@ -935,18 +970,8 @@ function CredentialForm({
             onChange={(event) => {
               const selected = event.target.files?.[0];
               if (!selected) return;
-              if (selected.size > MAX_CREDENTIAL_BYTES)
-                return setError("This file is too large for a credential.");
-              void selected
-                .arrayBuffer()
-                .then(credentialFileText)
-                .then(
-                  (text) => {
-                    setError("");
-                    setSource(text);
-                  },
-                  () => setError("Couldn't read this file."),
-                );
+              event.target.value = "";
+              void choose(selected);
             }}
           />
         </label>
@@ -959,7 +984,12 @@ function CredentialForm({
             rows={6}
             value={source}
             spellCheck={false}
-            onChange={(event) => setSource(event.target.value)}
+            onChange={(event) => {
+              ++latest.current;
+              setReading(false);
+              setError("");
+              setSource(event.target.value);
+            }}
           />
         </div>
         <div>
@@ -972,15 +1002,35 @@ function CredentialForm({
           />
         </div>
       </fieldset>
+      {reading && <p role="status">Reading the file…</p>}
       {error && <p role="alert">{error}</p>}
       <div className="wallet-row wallet-form-foot">
         <Button variant="outline" onClick={() => !busy && back()} disabled={busy}>
           <ChevronLeft aria-hidden="true" /> Back
         </Button>
-        <Button type="submit" disabled={!online || busy}>
+        <Button type="submit" disabled={!online || busy || reading}>
           {busy ? "Saving…" : "Add to wallet"}
         </Button>
       </div>
+      <AlertDialog
+        open={replacement !== undefined}
+        onOpenChange={(open) => !open && setReplacement(undefined)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Replace the credential text?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Using this file will replace the text you entered. The card name will stay.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep editing</AlertDialogCancel>
+            <AlertDialogAction onClick={() => replacement && setSource(replacement)}>
+              Replace text
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </form>
   );
 }

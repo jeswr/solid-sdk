@@ -1814,3 +1814,78 @@ it("offers EAN only for a matching number, and switches only when asked", async 
     identifier: "2633 0055 5019 5",
   });
 });
+
+const chooseCredential = (contents: Promise<ArrayBuffer>) =>
+  act(async () => {
+    const input = document.querySelector<HTMLInputElement>('.wallet-file input[type="file"]');
+    if (!input) throw new Error("The credential file button did not open.");
+    Object.defineProperty(input, "files", {
+      value: [{ size: 42, arrayBuffer: () => contents }],
+      configurable: true,
+    });
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+const credentialBytes = (value: string) => new TextEncoder().encode(value).buffer;
+const pasteLabel = "Or paste its text";
+it("keeps the latest pasted credential when a slow file arrives", async () => {
+  await act(async () => root.render(<ItemForm type={ofType("credential")} close={vi.fn()} />));
+  const delayed = Promise.withResolvers<ArrayBuffer>();
+  await chooseCredential(delayed.promise);
+  await fill(pasteLabel, "I chose to paste this instead");
+  await act(async () => delayed.resolve(credentialBytes("Too late")));
+  expect(field(pasteLabel).value).toBe("I chose to paste this instead");
+  expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+  expect(button("Add to wallet").disabled).toBe(false);
+});
+it("uses the last credential file selected even if it loads first and waits to save it", async () => {
+  await act(async () => root.render(<ItemForm type={ofType("credential")} close={vi.fn()} />));
+  const delayed = Promise.withResolvers<ArrayBuffer>();
+  await chooseCredential(delayed.promise);
+  expect(button("Add to wallet").disabled).toBe(true);
+  await chooseCredential(Promise.resolve(credentialBytes("The new one")));
+  await act(async () => delayed.resolve(credentialBytes("An earlier file")));
+  expect(field(pasteLabel).value).toBe("The new one");
+  expect(button("Add to wallet").disabled).toBe(false);
+  expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+});
+it("asks before replacing pasted text or leaving an unfinished credential for the picker", async () => {
+  const close = vi.fn();
+  await act(async () => root.render(<ItemForm type={ofType("credential")} close={close} />));
+  await fill(pasteLabel, "My own paste");
+  await fill("Name for this card (optional)", "My course");
+  await chooseCredential(Promise.resolve(credentialBytes("Another one")));
+  await press("Keep editing");
+  expect(field(pasteLabel).value).toBe("My own paste");
+  await chooseCredential(Promise.resolve(credentialBytes("Another one")));
+  await press("Replace text");
+  expect(field(pasteLabel).value).toBe("Another one");
+  await press("Back");
+  await press("Keep editing");
+  expect(field(pasteLabel).value).toBe("Another one");
+  expect(field("Name for this card (optional)").value).toBe("My course");
+  await press("Back");
+  await press("Discard");
+  expect(document.querySelector(".wallet-picker")).not.toBeNull();
+  expect(close).not.toHaveBeenCalled();
+});
+it("keeps an unsaved ordinary card until the switch to a credential is confirmed", async () => {
+  const close = vi.fn();
+  await act(async () => root.render(<ItemForm type={ofType("membership")} close={close} />));
+  await fill("Name for this card", "Football club");
+  await press("Change");
+  const credential = () =>
+    act(async () => {
+      [...document.querySelectorAll<HTMLButtonElement>(".wallet-picker button")]
+        .find((b) => b.textContent?.startsWith("Digital credential"))
+        ?.click();
+    });
+  await credential();
+  await press("Keep editing");
+  expect(field("Name for this card").value).toBe("Football club");
+  await credential();
+  await press("Discard");
+  expect(field(pasteLabel).value).toBe("");
+  await press("Back");
+  expect(document.querySelector(".wallet-picker")).not.toBeNull();
+  expect(close).not.toHaveBeenCalled();
+});

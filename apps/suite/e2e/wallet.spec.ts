@@ -1234,3 +1234,40 @@ test("a valid printed number offers EAN and saves the chosen barcode", async ({ 
   await page.getByRole("button", { name: "Show the code for Green market loyalty card" }).click();
   await expect(page.getByRole("img", { name: /EAN barcode/ })).toBeVisible();
 });
+
+test("keeps a draft when switching to a credential, pasting text and going back", async ({
+  page,
+}) => {
+  await newCard(page).click();
+  const form = page.getByRole("dialog");
+  await form.getByRole("button", { name: /^Membership/ }).click();
+  const name = form.getByLabel("Name for this card", { exact: true });
+  await name.fill("Hill walking club");
+  await form.getByRole("button", { name: "Change", exact: true }).press("Enter");
+  const credential = form.getByRole("button", { name: /^Digital credential/ });
+  await credential.press("Enter");
+  const prompt = page.getByRole("alertdialog");
+  await prompt.getByRole("button", { name: "Keep editing" }).press("Enter");
+  await form.getByRole("button", { name: /^Membership/ }).press("Enter");
+  await expect(name).toHaveValue("Hill walking club");
+  await form.getByRole("button", { name: "Change", exact: true }).press("Enter");
+  await credential.press("Enter");
+  await prompt.getByRole("button", { name: "Discard", exact: true }).press("Enter");
+  const text = form.getByLabel("Or paste its text");
+  await text.fill('{"draft":true}');
+  await form.getByLabel("Choose the credential file").setInputFiles({
+    name: "credential.json",
+    mimeType: "application/json",
+    buffer: Buffer.from('{"replacement":true}'),
+  });
+  await expect(prompt).toHaveAccessibleName("Replace the credential text?");
+  await axe(page);
+  await page.keyboard.press("Escape");
+  await expect(text).toHaveValue('{"draft":true}');
+  await form.getByRole("button", { name: "Back", exact: true }).press("Enter");
+  await prompt.getByRole("button", { name: "Keep editing" }).press("Enter");
+  await expect(text).toHaveValue('{"draft":true}');
+  await form.getByRole("button", { name: "Back", exact: true }).press("Enter");
+  await prompt.getByRole("button", { name: "Discard", exact: true }).press("Enter");
+  await expect(credential).toBeVisible();
+});
