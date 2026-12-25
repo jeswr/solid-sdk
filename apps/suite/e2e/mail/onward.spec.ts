@@ -3,7 +3,7 @@ import { expect, type Page, test } from "@playwright/test";
 import { encodeRef } from "../../src/lib/refs";
 import { importSampleMailbox, resetMailDemo } from "./helpers";
 
-// What a message leads to: an answer in its conversation, the person who wrote it.
+// What a message leads to: an answer in its conversation, a task, an event, the person who wrote it.
 test.use({ locale: "en" });
 test.beforeEach(async ({ page }) => {
   await resetMailDemo(page);
@@ -43,6 +43,26 @@ test("answers without a click into the message, and returns to the conversation"
   await send.click();
   await expect(page).toHaveURL((url) => url.pathname === conversation);
   await expect(page.getByText("I'll bring the trowels.").last()).toBeVisible();
+});
+
+test("fills in a new task or event from a message, with the way back to it", async ({ page }) => {
+  const thread = await openGarden(page);
+  const back = new URL(`/mail/t/${encodeRef(thread)}`, page.url()).href;
+  for (const [item, path] of [
+    ["Add to Tasks", "/tasks/inbox"],
+    ["Create event", "/calendar/e/new"],
+  ] as const) {
+    await page.goto(back);
+    await menu(page);
+    await page.getByRole("menuitem", { name: item, exact: true }).click();
+    await expect(page).toHaveURL((url) => url.pathname === path);
+    const form = path.startsWith("/tasks") ? page.getByRole("dialog") : page.getByRole("main");
+    const title = form.getByRole("textbox", { name: /^(?:Task name|Title)/ }).first();
+    await expect(title).toHaveValue(/aturday at the garden/);
+    await expect(form.getByRole("textbox", { name: /^Description/ })).toHaveValue(
+      `From this email: ${back}`,
+    );
+  }
 });
 
 test("opens a sender who is in Contacts, and offers to add one who isn't", async ({ page }) => {

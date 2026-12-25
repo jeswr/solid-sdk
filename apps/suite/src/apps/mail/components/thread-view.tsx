@@ -101,10 +101,12 @@ function addressees({ to, cc, bcc = [] }: MessageView): string {
 
 function MessageCard({
   message,
+  thread,
   last,
   expandAll,
 }: {
   message: MessageView;
+  thread: string;
   last: boolean;
   expandAll: boolean | undefined;
 }) {
@@ -233,6 +235,8 @@ function MessageCard({
               iri={message.iri}
               others={replyTargets(message)}
               sender={mine ? undefined : sender}
+              subject={message.subject}
+              thread={thread}
               details={
                 <dl className="mail-details">
                   <dt>From</dt>
@@ -541,6 +545,7 @@ export function ThreadView({
                 <MessageCard
                   key={m.iri}
                   message={m}
+                  thread={thread.iri}
                   last={i === thread.messages.length - 1}
                   expandAll={expandAll}
                 />

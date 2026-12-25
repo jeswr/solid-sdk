@@ -14,12 +14,20 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type ReactNode, useState } from "react";
 import { encodeRef } from "@/lib/refs";
+import { CREATE_PARAM } from "@/shell/lib/registry";
 import type { ReplyMode } from "../lib/client";
 import { useContactPage } from "../state/people";
 
 /** Where a reply, reply-all or forward of a message is composed. */
 export function replyHref(iri: string, mode: ReplyMode): string {
   return `/mail/compose?reply=${encodeRef(iri)}&mode=${mode}`;
+}
+
+/** What starts a task or an event from a message: its subject, and the way back to it. */
+export function takenFrom(subject: string, thread: string): { title: string; description: string } {
+  const page = new URL(`/mail/t/${encodeRef(thread)}`, window.location.origin);
+  const title = subject === "(No subject)" ? "" : subject;
+  return { title, description: `From this email: ${page}` };
 }
 
 /**
@@ -31,11 +39,16 @@ export function ReplyActions({
   iri,
   others,
   sender,
+  subject,
+  thread,
   details,
 }: {
   iri: string;
   others: number;
   sender?: { name: string; address?: string } | undefined;
+  subject: string;
+  /** The conversation it is in. */
+  thread: string;
   details: ReactNode;
 }) {
   const router = useRouter();
@@ -44,6 +57,10 @@ export function ReplyActions({
   const known = email?.includes("@") ? email : undefined;
   const [open, setOpen] = useState(false);
   const contact = useContactPage(known, open);
+  const start = (page: string, name: "title" | "name", more = {}) => {
+    const { title, description } = takenFrom(subject, thread);
+    router.push(`${page}?${new URLSearchParams({ ...more, [name]: title, description })}`);
+  };
   return (
     <>
       {shown && details}
@@ -79,6 +96,14 @@ export function ReplyActions({
           <DropdownMenuContent>
             <DropdownMenuItem onSelect={() => setShown(!shown)}>
               {shown ? "Hide details" : "Show details"}
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              onSelect={() => start("/tasks/inbox", "title", { [CREATE_PARAM]: "task" })}
+            >
+              Add to Tasks
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => start("/calendar/e/new", "name")}>
+              Create event
             </DropdownMenuItem>
             {known && (
               <>
