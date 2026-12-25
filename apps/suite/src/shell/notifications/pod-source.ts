@@ -19,7 +19,7 @@ import { eventInvitationHref } from "../../lib/event-invitation";
 import { watchLive } from "../../lib/live-watch";
 import { encodeRef } from "../../lib/refs";
 import { ANNOUNCED_QUERY } from "../../lib/shared/announced";
-import { onInboxChange } from "../../lib/shared/inbox-setup";
+import { onInboxChange } from "../../lib/shared/inbox-change";
 import {
   type NotificationCleaner,
   type NotificationSource,

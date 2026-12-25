@@ -23,11 +23,14 @@ vi.mock("../src/lib/shared/inbox-setup", async (original) => ({
   ...(await original<typeof import("../src/lib/shared/inbox-setup")>()),
   setUpInbox: mocks.setUpInbox,
   inboxState: mocks.inboxState,
+  turnOffInbox: mocks.turnOffInbox,
+}));
+vi.mock("../src/lib/shared/inbox-change", async (original) => ({
+  ...(await original<typeof import("../src/lib/shared/inbox-change")>()),
   onInboxChange: (listener: () => void) => {
     changes.add(listener);
     return () => changes.delete(listener);
   },
-  turnOffInbox: mocks.turnOffInbox,
 }));
 vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<typeof import("@jeswr/suite-ui")>()),

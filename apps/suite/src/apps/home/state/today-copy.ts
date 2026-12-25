@@ -6,8 +6,8 @@
  */
 import { localDayKey } from "@/apps/tasks/lib/views/days";
 import { DAYS_AHEAD, shiftDay, type TodayLists } from "./today";
+import { HOME_TODAY_PREFIX } from "./today-copy-key";
 
-export const HOME_TODAY_PREFIX = "suite.home.today.v1.";
 type Account = { webId: string; storageUrl: string };
 type CopyStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 const keyFor = ({ webId, storageUrl }: Account) =>

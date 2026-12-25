@@ -16,7 +16,7 @@ const live = vi.hoisted(() => ({ watch: vi.fn() }));
 vi.mock("../src/lib/live-watch", () => ({ watchLive: live.watch }));
 
 const inboxListeners = vi.hoisted(() => new Set<() => void>());
-vi.mock("../src/lib/shared/inbox-setup", () => ({
+vi.mock("../src/lib/shared/inbox-change", () => ({
   onInboxChange: (listener: () => void) => {
     inboxListeners.add(listener);
     return () => inboxListeners.delete(listener);

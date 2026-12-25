@@ -14,7 +14,7 @@
 import { CALENDAR_CACHE_PREFIX } from "@/apps/calendar/state/offline-cache";
 import { CONTACTS_CACHE_PREFIX, CONTACTS_OUTBOX_PREFIX } from "@/apps/contacts/state/offline-cache";
 import { GET_STARTED_PREFIX } from "@/apps/home/state/get-started";
-import { HOME_TODAY_PREFIX } from "@/apps/home/state/today-copy";
+import { HOME_TODAY_PREFIX } from "@/apps/home/state/today-copy-key";
 import {
   CAPTURE_QUEUE_PREFIX,
   CHANGE_QUEUE_PREFIX,
