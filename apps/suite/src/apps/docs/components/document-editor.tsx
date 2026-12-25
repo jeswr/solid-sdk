@@ -1260,11 +1260,6 @@ function HydratedEditor({
         {!!undescribed.length && editor && !readOnly && !history && (
           <PictureDescription editor={editor} pictures={undescribed} close={describedAll} />
         )}
-        <span role="status" className="sr-only">
-          {undescribed.length
-            ? "Picture added. To describe it for people who can't see it, select it and choose Alt text."
-            : ""}
-        </span>
         {pageView.pages && editor && !history && <PageCount editor={editor} />}
         {pinned && editor && <WordPill editor={editor} open={() => setCount(true)} />}
         <input

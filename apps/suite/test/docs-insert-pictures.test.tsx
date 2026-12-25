@@ -239,6 +239,45 @@ async function question(count = 1) {
 }
 const asked = () => screen.queryByRole("dialog", { name: "Describe the picture" });
 
+it("offers a direct Tab from writing to the description and returns there after saving", async () => {
+  await question(2);
+  await act(async () => editor.view.focus());
+  const { from } = editor.state.selection;
+  expect(screen.getByRole("status").textContent).toContain("Tab");
+  expect(fireEvent.keyDown(editor.view.dom, { key: "Tab", keyCode: 9 })).toBe(false);
+  const describe = () => screen.getByLabelText(/Describe this picture/);
+  expect(document.activeElement).toBe(describe());
+  fireEvent.change(describe(), { target: { value: "A bright day" } });
+  fireEvent.submit(describe().closest("form") as HTMLFormElement);
+  expect(asked()?.textContent).toContain("Picture 2 of 2");
+  expect(document.activeElement).toBe(describe());
+  fireEvent.change(describe(), { target: { value: "Dark clouds" } });
+  fireEvent.submit(describe().closest("form") as HTMLFormElement);
+  expect(asked()).toBeNull();
+  await vi.waitFor(() => expect(document.activeElement).toBe(editor.view.dom));
+  expect(editor.state.selection.from).toBe(from);
+  expect(
+    editor
+      .getJSON()
+      .content?.filter((node) => node.type === "image")
+      .map((node) => node.attrs?.alt),
+  ).toEqual(["A bright day", "Dark clouds"]);
+});
+
+it("returns from a description on Escape and leaves Shift Tab alone", async () => {
+  await question();
+  await act(async () => editor.view.focus());
+  fireEvent.keyDown(editor.view.dom, { key: "Tab", shiftKey: true });
+  expect(document.activeElement).toBe(editor.view.dom);
+  fireEvent.keyDown(editor.view.dom, { key: "Tab" });
+  const input = screen.getByLabelText(/Describe this picture/);
+  expect(document.activeElement).toBe(input);
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(asked()).toBeNull();
+  await vi.waitFor(() => expect(document.activeElement).toBe(editor.view.dom));
+  expect(altOf()).toBeNull();
+});
+
 it("takes a description without moving the cursor", async () => {
   await question();
   const { from } = editor.state.selection;

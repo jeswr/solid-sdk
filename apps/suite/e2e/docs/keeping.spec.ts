@@ -28,6 +28,15 @@ async function refusable(page: Page) {
         const send = next.fetch;
         const asked: typeof fetch = async (input, init) => {
           const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+          const url = input instanceof Request ? input.url : String(input);
+          if (
+            method === "PUT" &&
+            url.includes("/assets/") &&
+            sessionStorage.getItem("pause-picture")
+          ) {
+            sessionStorage.setItem("picture-address", url);
+            return new Promise<Response>(() => {});
+          }
           return sessionStorage.getItem("refuse") && !["GET", "HEAD"].includes(method)
             ? new Response(null, { status: 403 })
             : send(input, init);
@@ -135,4 +144,77 @@ test("changes a document no longer takes stay on the device, can be kept as a co
     .click();
   await expect(page).not.toHaveURL(original);
   await expect(body).toHaveText("Rota for June and July too");
+});
+
+test("keeps a picture and its keyboard description when the tab closes during upload", async ({
+  page,
+  context,
+}, info) => {
+  await refusable(page);
+  await page.goto("/docs/new");
+  const body = bodyOf(page);
+  await expect(body).toBeFocused({ timeout: 20_000 });
+  await page.keyboard.type("Summer walk");
+  await saved(page);
+  await expect(page).toHaveURL(/\/docs\/d\//);
+  const where = page.url();
+  await page.evaluate(() => sessionStorage.setItem("pause-picture", "1"));
+  const svg =
+    '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="108"><rect width="256" height="108" fill="#bfdff8"/><circle cx="184" cy="46" r="22" fill="#ffdf70"/><path fill="#477e65" d="M0 52Q110 108 256 64V108H0Z"/></svg>';
+  await page
+    .getByLabel("Upload image", { exact: true })
+    .setInputFiles({ name: "walk.svg", mimeType: "image/svg+xml", buffer: Buffer.from(svg) });
+  const card = page.getByRole("dialog", { name: "Describe the picture", exact: true });
+  await expect(card).toBeVisible();
+  await expect(body).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(card.getByLabel(/Describe this picture/)).toBeFocused();
+  await page.keyboard.type("Sun over the green hills");
+  await page.screenshot({
+    path: `e2e/screenshots/docs-picture-description-${info.project.name}.png`,
+  });
+  await page.keyboard.press("Enter");
+  await expect(card).toBeHidden();
+  await expect(body).toBeFocused();
+  await page.keyboard.type("A clear day");
+  await expect(body).toContainText("A clear day");
+  await saved(page);
+  const address = await page.evaluate(() => sessionStorage.getItem("picture-address"));
+  expect(address).toMatch(/\/assets\/.*\.svg$/);
+  const count = () =>
+    page.evaluate(async () => {
+      const entry = (await indexedDB.databases()).find(({ name }) =>
+        name?.startsWith("suite.docs.pictures:"),
+      );
+      if (!entry?.name) return 0;
+      return new Promise<number>((resolve, reject) => {
+        const db = indexedDB.open(entry.name as string);
+        db.onerror = () => reject(db.error);
+        db.onsuccess = () => {
+          const request = db.result.transaction("items").objectStore("items").count();
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+          db.result.close();
+        };
+      });
+    });
+  await expect.poll(count).toBe(1);
+  await page.close();
+  const back = await context.newPage();
+  await seedDemoSession(back, { story: true });
+  await back.goto(where);
+  const reopened = bodyOf(back);
+  await expect(reopened).toContainText("A clear day", { timeout: 20_000 });
+  const picture = reopened.getByRole("img", { name: "Sun over the green hills" });
+  await expect(picture).toHaveAttribute("data-docs-image-state", "loaded");
+  await expect
+    .poll(() =>
+      back.evaluate(
+        async (url) => (await window.__suiteDemoPod?.fetch(url))?.text(),
+        address as string,
+      ),
+    )
+    .toBe(svg);
+  await back.reload();
+  await expect(picture).toHaveAttribute("data-docs-image-state", "loaded");
 });
