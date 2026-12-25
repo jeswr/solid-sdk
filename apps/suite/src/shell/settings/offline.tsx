@@ -82,7 +82,7 @@ export function OfflineSettings() {
       <section aria-labelledby="saved-copies">
         <h2 id="saved-copies">Saved copies</h2>
         <p role="status">{size}</p>
-        <p>This includes saved copies and the apps' other data on this device.</p>
+        <p>The size includes saved copies and the apps' other data.</p>
         <AlertDialog
           open={open}
           onOpenChange={(next) => {
