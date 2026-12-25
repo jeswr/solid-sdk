@@ -1,7 +1,10 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { readFileSync } from "node:fs";
 import AxeBuilder from "@axe-core/playwright";
+import { fetchRdf } from "@jeswr/fetch-rdf";
+import { parseTrip, serializeTrip } from "@jeswr/solid-trips";
 import { expect, type Page, test } from "@playwright/test";
+import { DEMO_ROOT } from "../src/lib/demo-pod/constants";
 import { seedDemoSession } from "./demo-session";
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
@@ -176,3 +179,67 @@ test("a refused change can be retried without leaving the trip", async ({ page, 
   await page.reload();
   await expect(page.getByRole("heading", { name: "Try Lisbon again", level: 1 })).toBeVisible();
 });
+
+/** The fixture stands in for a second device. Only the open page has lost its connection. */
+async function renameOnPod(page: Page, name: string) {
+  const slug = new URL(page.url()).searchParams.get("trip");
+  const url = new URL("trips/" + slug, DEMO_ROOT).href;
+  const { text, tag } = await page.evaluate(async (url) => {
+    const pod = window.__suiteDemoPod;
+    if (!pod) throw new Error("Missing fixture");
+    const current = await pod.fetch(url);
+    const tag = current.headers.get("etag");
+    if (!current.ok || !tag) throw new Error("Missing trip");
+    return { text: await current.text(), tag };
+  }, url);
+  const { dataset } = await fetchRdf(url, {
+    fetch: async () => new Response(text, { headers: { "Content-Type": "text/turtle" } }),
+  });
+  const trip = parseTrip(url + "#it", dataset);
+  if (!trip) throw new Error("The fixture trip could not be read");
+  const body = await serializeTrip({ ...trip, name });
+  expect(
+    await page.evaluate(
+      async ({ url, body, tag }) => {
+        const response = await window.__suiteDemoPod?.fetch(url, {
+          method: "PUT",
+          body,
+          headers: { "Content-Type": "text/turtle", "If-Match": tag },
+        });
+        return response?.ok;
+      },
+      { url, body, tag },
+    ),
+  ).toBe(true);
+}
+
+for (const choice of ["Use mine", "Keep theirs"]) {
+  test(`offers ${choice} when a second device also renamed the trip`, async ({ page, context }) => {
+    await lisbon(page);
+    await disconnect(page);
+    await rename(page, "My Lisbon trip");
+    await expect.poll(() => pending(page)).toBe(1);
+    await renameOnPod(page, "Lisbon together");
+    await context.setOffline(false);
+    const conflict = page
+      .locator("[data-sonner-toast]")
+      .filter({ hasText: /changed somewhere else too/ });
+    await expect(conflict).toBeVisible();
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Lisbon together", exact: true }),
+    ).toBeVisible();
+    expect(await pending(page)).toBe(1);
+    const action = conflict.getByRole("button", { name: choice, exact: true });
+    await expect(action).toBeInViewport();
+    await action.press("Enter");
+    await caughtUp(page);
+    const expected = choice === "Use mine" ? "My Lisbon trip" : "Lisbon together";
+    await expect(
+      page.getByRole("heading", { level: 1, name: expected, exact: true }),
+    ).toBeVisible();
+    await page.reload();
+    await expect(
+      page.getByRole("heading", { level: 1, name: expected, exact: true }),
+    ).toBeVisible();
+  });
+}
