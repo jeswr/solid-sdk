@@ -4468,6 +4468,9 @@ importers:
       '@biomejs/biome':
         specifier: ^2.5.1
         version: 2.5.3
+      '@jeswr/concord-models':
+        specifier: workspace:*
+        version: link:../../tools/concord-models
       '@jeswr/federation-codegen':
         specifier: workspace:*
         version: link:../federation-codegen
@@ -4885,6 +4888,9 @@ importers:
         specifier: workspace:*
         version: link:../storage-client
     devDependencies:
+      '@jeswr/concord-models':
+        specifier: workspace:*
+        version: link:../../tools/concord-models
       '@jeswr/federation-codegen':
         specifier: workspace:*
         version: link:../federation-codegen
@@ -7022,6 +7028,9 @@ importers:
         specifier: 2.0.3
         version: 2.0.3
     devDependencies:
+      '@jeswr/concord-models':
+        specifier: workspace:*
+        version: link:../../tools/concord-models
       '@jeswr/federation-codegen':
         specifier: workspace:*
         version: link:../federation-codegen

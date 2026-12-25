@@ -1,0 +1,123 @@
+# Made by @jeswr/concord-models from https://jeswr.org/ns/profiles/sheets 1.0.0 and concord.json. Do not edit.
+@prefix sh: <http://www.w3.org/ns/shacl#>.
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
+@prefix schema: <http://schema.org/>.
+
+<https://jeswr.org/ns/profiles/sheets/shapes#DataDownloadShape> a sh:NodeShape;
+    sh:targetClass <https://schema.org/DataDownload>;
+    sh:property [
+  sh:name "contentUrl";
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:nodeKind sh:IRI;
+  sh:path <https://schema.org/contentUrl>
+], [
+  sh:name "encodingFormat";
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path <https://schema.org/encodingFormat>;
+  sh:datatype xsd:string;
+  sh:in ("text/csv")
+], [
+  sh:name "name";
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path <https://schema.org/name>;
+  sh:datatype xsd:string
+], [
+  sh:name "position";
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path <https://schema.org/position>;
+  sh:minInclusive 1;
+  sh:datatype xsd:integer
+], [
+  sh:name "subjectOf";
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:nodeKind sh:IRI;
+  sh:path <https://schema.org/subjectOf>
+].
+<https://jeswr.org/ns/profiles/sheets/shapes#DatasetShape> a sh:NodeShape;
+    sh:targetClass <https://schema.org/Dataset>;
+    sh:property [
+  sh:name "distribution";
+  sh:maxCount 1;
+  sh:nodeKind sh:IRI;
+  sh:path <https://schema.org/distribution>
+], [
+  sh:name "name";
+  sh:maxCount 1;
+  sh:path <https://schema.org/name>;
+  sh:datatype xsd:string
+], [
+  sh:name "variableMeasured";
+  sh:nodeKind sh:IRI;
+  sh:path <https://schema.org/variableMeasured>
+].
+<https://jeswr.org/ns/profiles/sheets/shapes#PropertyValueShape> a sh:NodeShape;
+    sh:targetClass <https://schema.org/PropertyValue>;
+    sh:property [
+  sh:name "additionalType";
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path <https://schema.org/additionalType>;
+  sh:nodeKind sh:IRI;
+  sh:in (xsd:dateTime xsd:double xsd:string)
+], [
+  sh:name "encodingFormat";
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path <https://schema.org/encodingFormat>;
+  sh:datatype xsd:string;
+  sh:in ("text" "number" "date-time")
+], [
+  sh:name "name";
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path <https://schema.org/name>;
+  sh:datatype xsd:string
+], [
+  sh:name "position";
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path <https://schema.org/position>;
+  sh:minInclusive 1;
+  sh:datatype xsd:integer
+].
+<https://jeswr.org/ns/profiles/sheets/shapes#SpreadsheetDigitalDocumentShape> a sh:NodeShape;
+    sh:targetClass <https://schema.org/SpreadsheetDigitalDocument>;
+    sh:property [
+  sh:name "created";
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path <http://purl.org/dc/terms/created>;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "creator";
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:nodeKind sh:IRI;
+  sh:path <http://purl.org/dc/terms/creator>
+], [
+  sh:name "modified";
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path <http://purl.org/dc/terms/modified>;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "title";
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path <http://purl.org/dc/terms/title>;
+  sh:datatype xsd:string
+], [
+  sh:name "encoding";
+  sh:maxCount 1;
+  sh:nodeKind sh:IRI;
+  sh:path <https://schema.org/encoding>
+], [
+  sh:name "hasPart";
+  sh:nodeKind sh:IRI;
+  sh:path <https://schema.org/hasPart>
+].

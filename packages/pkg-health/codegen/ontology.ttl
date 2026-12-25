@@ -1,0 +1,206 @@
+# Made by @jeswr/concord-models from https://jeswr.org/ns/profiles/pkg-health 1.0.0, without its rule classes. Do not edit.
+@prefix owl: <http://www.w3.org/2002/07/owl#>.
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
+
+<https://jeswr.org/ns/profiles/pkg-health> a owl:Ontology;
+    owl:versionIRI <https://jeswr.org/ns/profiles/pkg-health/1.0.0>;
+    owl:versionInfo "1.0.0";
+    owl:priorVersion <https://jeswr.org/ns/profiles/pkg-health/0.1.0>;
+    owl:incompatibleWith <https://jeswr.org/ns/profiles/pkg-health/0.1.0>;
+    <http://purl.org/dc/terms/title> "Health records for a personal assistant"@en;
+    <http://purl.org/dc/terms/description> "Health records a person’s assistant can read from their Solid pod: conditions, allergies, medicines, vaccinations, visits and measurements, and where each of them came from. The terms come from the Solid Health vocabulary and its core, FHIR, OWL-Time, the Web Annotation vocabulary, SKOS, schema.org and the assistant’s own import vocabulary. This says which of them a file that follows this profile has, and in what form. The app that uses it reads incomplete and older records too, so there every rule is advice."@en;
+    <http://purl.org/dc/terms/created> "2026-12-24"^^<http://www.w3.org/2001/XMLSchema#date>;
+    <http://purl.org/dc/terms/bibliographicCitation> "Health records for a personal assistant. Version 1.0.0. https://jeswr.org/ns/profiles/pkg-health";
+    <http://purl.org/dc/terms/issued> "2026-12-24"^^<http://www.w3.org/2001/XMLSchema#date>;
+    <http://purl.org/dc/terms/license> <https://creativecommons.org/licenses/by/4.0/>;
+    <http://purl.org/dc/terms/modified> "2026-12-24"^^<http://www.w3.org/2001/XMLSchema#date>;
+    <http://purl.org/dc/terms/type> <http://www.w3.org/ns/dx/prof/Profile>;
+    <http://purl.org/vocab/vann/preferredNamespacePrefix> "pkghealth";
+    <http://purl.org/vocab/vann/preferredNamespaceUri> "https://jeswr.org/ns/profiles/pkg-health#"^^<http://www.w3.org/2001/XMLSchema#anyURI>.
+<http://purl.org/dc/terms/title> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/description> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/created> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/bibliographicCitation> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/issued> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/license> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/modified> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/type> a owl:AnnotationProperty.
+<http://purl.org/vocab/vann/preferredNamespacePrefix> a owl:AnnotationProperty.
+<http://purl.org/vocab/vann/preferredNamespaceUri> a owl:AnnotationProperty.
+<http://hl7.org/fhir/AllergyIntolerance> a owl:Class;
+    rdfs:label "Allergy or intolerance"@en.
+<http://www.w3.org/2006/time#Instant> a owl:Class;
+    rdfs:label "Moment"@en.
+<http://www.w3.org/ns/oa#Annotation> a owl:Class;
+    rdfs:label "Annotation"@en.
+<http://www.w3.org/ns/oa#SpecificResource> a owl:Class;
+    rdfs:label "Specific resource"@en.
+<http://www.w3.org/ns/oa#TextQuoteSelector> a owl:Class;
+    rdfs:label "Quoted text"@en.
+<https://jeswr.org/ns/pkg-health/import#AssistantDateFields> a owl:Class;
+    rdfs:label "Imported dates"@en;
+    <http://www.w3.org/ns/shacl#property> [
+  <http://www.w3.org/ns/shacl#datatype> <http://www.w3.org/2001/XMLSchema#date>;
+  <http://www.w3.org/ns/shacl#path> <https://jeswr.org/ns/sectors/health#effectiveTime>
+], [
+  <http://www.w3.org/ns/shacl#path> <https://jeswr.org/ns/sectors/health#effectiveTime>;
+  <http://www.w3.org/ns/shacl#maxCount> 1
+].
+<http://www.w3.org/ns/shacl#datatype> a owl:AnnotationProperty.
+<http://www.w3.org/ns/shacl#path> a owl:AnnotationProperty.
+<https://jeswr.org/ns/sectors/health#effectiveTime> a owl:AnnotationProperty;
+    rdfs:label "effective time"@en;
+    <http://purl.org/dc/dcam/rangeIncludes> <http://www.w3.org/2001/XMLSchema#date>, <http://www.w3.org/2001/XMLSchema#dateTime>, owl:Thing.
+<http://www.w3.org/ns/shacl#property> a owl:AnnotationProperty.
+<http://www.w3.org/ns/shacl#maxCount> a owl:AnnotationProperty.
+<https://jeswr.org/ns/pkg-health/import#AssistantDateTimeFields> a owl:Class;
+    rdfs:label "Imported dates and times"@en;
+    <http://www.w3.org/ns/shacl#property> [
+  <http://www.w3.org/ns/shacl#datatype> <http://www.w3.org/2001/XMLSchema#dateTime>;
+  <http://www.w3.org/ns/shacl#path> <https://jeswr.org/ns/sectors/health#effectiveTime>
+], [
+  <http://www.w3.org/ns/shacl#path> <https://jeswr.org/ns/sectors/health#effectiveTime>;
+  <http://www.w3.org/ns/shacl#maxCount> 1
+].
+<https://jeswr.org/ns/pkg-health/import#AssistantOwner> a owl:Class;
+    rdfs:label "Owner of an imported note"@en.
+<https://jeswr.org/ns/pkg-health/import#AssistantSourceMetadata> a owl:Class;
+    rdfs:label "Imported source details"@en.
+<https://jeswr.org/ns/pkg-health/import#AssistantTextFields> a owl:Class;
+    rdfs:label "Imported text"@en.
+<https://jeswr.org/ns/pkg-health/import#AssistantTextValue> a owl:Class;
+    rdfs:label "Imported text value"@en.
+<https://schema.org/name> a owl:DatatypeProperty;
+    rdfs:label "name"@en.
+<https://jeswr.org/ns/sectors/health#hasCode> a owl:ObjectProperty;
+    rdfs:label "has code"@en.
+<https://jeswr.org/ns/sectors/health#patient> a owl:ObjectProperty;
+    rdfs:label "patient"@en.
+<http://www.w3.org/ns/shacl#targetClass> a owl:AnnotationProperty.
+<http://www.w3.org/ns/oa#hasTarget> a owl:ObjectProperty;
+    rdfs:label "has target"@en.
+<https://schema.org/validFrom> a owl:DatatypeProperty;
+    rdfs:label "valid from"@en.
+<https://schema.org/validThrough> a owl:DatatypeProperty;
+    rdfs:label "valid through"@en.
+<https://schema.org/additionalProperty> a owl:ObjectProperty;
+    rdfs:label "additional property"@en.
+<https://schema.org/dateCreated> a owl:DatatypeProperty;
+    rdfs:label "date created"@en.
+<https://schema.org/instrument> a owl:DatatypeProperty;
+    rdfs:label "instrument"@en.
+<https://schema.org/description> a owl:DatatypeProperty;
+    rdfs:label "description"@en.
+<https://schema.org/doseSchedule> a owl:DatatypeProperty;
+    rdfs:label "dose schedule"@en.
+<https://jeswr.org/ns/sectors/health#value> a owl:DatatypeProperty;
+    rdfs:label "value"@en.
+<https://jeswr.org/ns/sectors/health#CodeableConcept> a owl:Class;
+    rdfs:label "Coded concept"@en.
+<https://jeswr.org/ns/core#value> a owl:DatatypeProperty;
+    rdfs:label "value (core)"@en.
+<http://www.w3.org/2004/02/skos/core#exactMatch> a owl:ObjectProperty;
+    rdfs:label "exact match"@en.
+<https://jeswr.org/ns/sectors/health#Condition> a owl:Class;
+    rdfs:label "Condition"@en.
+<https://schema.org/DigitalDocument> a owl:Class;
+    rdfs:label "Digital document"@en.
+<https://schema.org/about> a owl:ObjectProperty;
+    rdfs:label "about"@en.
+<https://jeswr.org/ns/sectors/health#Encounter> a owl:Class;
+    rdfs:label "Encounter"@en;
+    <http://www.w3.org/ns/shacl#property> [
+  <http://www.w3.org/ns/shacl#path> <https://jeswr.org/ns/sectors/health#effectiveTime>;
+  <http://www.w3.org/ns/shacl#maxCount> 1
+], [
+  <http://www.w3.org/ns/shacl#path> <https://jeswr.org/ns/sectors/health#effectiveTime>;
+  <http://www.w3.org/ns/shacl#nodeKind> <http://www.w3.org/ns/shacl#BlankNodeOrIRI>
+].
+<https://jeswr.org/ns/sectors/health#recordedBy> a owl:ObjectProperty;
+    rdfs:label "recorded by"@en.
+<https://jeswr.org/ns/sectors/health#HeartRateObservation> a owl:Class;
+    rdfs:label "Heart rate observation"@en;
+    <http://www.w3.org/ns/shacl#property> [
+  <http://www.w3.org/ns/shacl#path> <https://jeswr.org/ns/sectors/health#effectiveTime>;
+  <http://www.w3.org/ns/shacl#maxCount> 1
+], [
+  <http://www.w3.org/ns/shacl#path> <https://jeswr.org/ns/sectors/health#effectiveTime>;
+  <http://www.w3.org/ns/shacl#nodeKind> <http://www.w3.org/ns/shacl#BlankNodeOrIRI>
+];
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/health#VitalSign>.
+<https://jeswr.org/ns/sectors/health#unitCode> a owl:DatatypeProperty;
+    rdfs:label "unit code"@en.
+<https://jeswr.org/ns/sectors/health#hasUnit> a owl:ObjectProperty;
+    rdfs:label "has unit"@en.
+<https://jeswr.org/ns/sectors/health#Immunization> a owl:Class;
+    rdfs:label "Immunization"@en;
+    <http://www.w3.org/ns/shacl#property> [
+  <http://www.w3.org/ns/shacl#path> <https://jeswr.org/ns/sectors/health#effectiveTime>;
+  <http://www.w3.org/ns/shacl#maxCount> 1
+], [
+  <http://www.w3.org/ns/shacl#path> <https://jeswr.org/ns/sectors/health#effectiveTime>;
+  <http://www.w3.org/ns/shacl#nodeKind> <http://www.w3.org/ns/shacl#BlankNodeOrIRI>
+].
+<https://jeswr.org/ns/sectors/health#medication> a owl:ObjectProperty;
+    rdfs:label "medication"@en.
+<http://www.w3.org/2006/time#inXSDDateTime> a owl:DatatypeProperty;
+    rdfs:label "in XSD date-time"@en.
+<https://jeswr.org/ns/sectors/health#MedicationStatement> a owl:Class;
+    rdfs:label "Medication statement"@en.
+<https://jeswr.org/ns/sectors/health#MedicinalProduct> a owl:Class;
+    rdfs:label "Medicinal product"@en.
+<https://jeswr.org/ns/sectors/health#Observation> a owl:Class;
+    rdfs:label "Observation"@en;
+    <http://www.w3.org/ns/shacl#property> [
+  <http://www.w3.org/ns/shacl#path> <https://jeswr.org/ns/sectors/health#effectiveTime>;
+  <http://www.w3.org/ns/shacl#maxCount> 1
+], [
+  <http://www.w3.org/ns/shacl#path> <https://jeswr.org/ns/sectors/health#effectiveTime>;
+  <http://www.w3.org/ns/shacl#nodeKind> <http://www.w3.org/ns/shacl#BlankNodeOrIRI>
+].
+<https://schema.org/PropertyValue> a owl:Class;
+    rdfs:label "Property and value"@en.
+<https://schema.org/propertyID> a owl:DatatypeProperty;
+    rdfs:label "property ID"@en.
+<https://schema.org/value> a owl:DatatypeProperty;
+    rdfs:label "value (schema.org)"@en.
+<https://jeswr.org/ns/sectors/health#SleepObservation> a owl:Class;
+    rdfs:label "Sleep observation"@en;
+    <http://www.w3.org/ns/shacl#property> [
+  <http://www.w3.org/ns/shacl#path> <https://jeswr.org/ns/sectors/health#effectiveTime>;
+  <http://www.w3.org/ns/shacl#maxCount> 1
+], [
+  <http://www.w3.org/ns/shacl#path> <https://jeswr.org/ns/sectors/health#effectiveTime>;
+  <http://www.w3.org/ns/shacl#nodeKind> <http://www.w3.org/ns/shacl#BlankNodeOrIRI>
+];
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/health#Observation>.
+<http://www.w3.org/ns/oa#hasSelector> a owl:ObjectProperty;
+    rdfs:label "has selector"@en.
+<http://www.w3.org/ns/oa#hasSource> a owl:ObjectProperty;
+    rdfs:label "has source"@en.
+<https://jeswr.org/ns/sectors/health#StepCountObservation> a owl:Class;
+    rdfs:label "Step count observation"@en;
+    <http://www.w3.org/ns/shacl#property> [
+  <http://www.w3.org/ns/shacl#path> <https://jeswr.org/ns/sectors/health#effectiveTime>;
+  <http://www.w3.org/ns/shacl#maxCount> 1
+], [
+  <http://www.w3.org/ns/shacl#path> <https://jeswr.org/ns/sectors/health#effectiveTime>;
+  <http://www.w3.org/ns/shacl#nodeKind> <http://www.w3.org/ns/shacl#BlankNodeOrIRI>
+];
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/health#Observation>.
+<http://www.w3.org/ns/oa#exact> a owl:DatatypeProperty;
+    rdfs:label "exact"@en.
+<https://jeswr.org/ns/sectors/health#VitalSign> a owl:Class;
+    rdfs:label "Vital sign"@en;
+    <http://www.w3.org/ns/shacl#property> [
+  <http://www.w3.org/ns/shacl#path> <https://jeswr.org/ns/sectors/health#effectiveTime>;
+  <http://www.w3.org/ns/shacl#maxCount> 1
+], [
+  <http://www.w3.org/ns/shacl#path> <https://jeswr.org/ns/sectors/health#effectiveTime>;
+  <http://www.w3.org/ns/shacl#nodeKind> <http://www.w3.org/ns/shacl#BlankNodeOrIRI>
+];
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/health#Observation>.
+<http://www.w3.org/ns/shacl#nodeKind> a owl:AnnotationProperty.
+<http://purl.org/dc/dcam/rangeIncludes> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/creator> a owl:AnnotationProperty.
+<http://www.w3.org/2004/02/skos/core#definition> a owl:AnnotationProperty.
