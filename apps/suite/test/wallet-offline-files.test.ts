@@ -94,6 +94,18 @@ it("keeps an uploaded attachment only after the pod saves its card, and can read
   expect(repository.preview).toHaveBeenCalledTimes(1);
 });
 
+it("downloads only the missing attachment and reuses the rest of the saved list", async () => {
+  const copy = make();
+  copy.save(bundle(card(first), card(second, "Other")));
+  expect(await copy.files.save(first, picture())).toBe(true);
+  const missing = vi.fn(async () => pdf);
+  await copy.files.sync(missing);
+  expect(missing).toHaveBeenCalledExactlyOnceWith(second);
+  await copy.files.sync(missing);
+  expect(missing).toHaveBeenCalledOnce();
+  expect(await (await copy.files.read(second))?.text()).toBe("%PDF-1.4");
+});
+
 it("prunes a replaced file only when no saved card still uses it", async () => {
   const copy = make();
   copy.save(bundle(card(first), card(first, "Other")));
