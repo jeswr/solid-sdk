@@ -9,7 +9,7 @@ import { SHARED_CONTEXT_PATH } from "./agent-layout.js";
 import { podScopedUrlOrUndefined, requirePodScopedUrl } from "./auth.js";
 import { parseBoundedRdf, serializeBoundedTurtle } from "./bounded-rdf.js";
 import { MAX_CONTENT_BYTES, mediaType } from "./content.js";
-import { verifyContextAcl } from "./context-access.js";
+import { advertisesAcp, requireAcpPrivate, verifyContextAcl } from "./context-access.js";
 import { MemoryNode, status } from "./memory-context.js";
 import {
   connectorHealthArea,
@@ -57,7 +57,8 @@ const documentUrl = (value: string) => {
  */
 export function contextTypeIndex(
   pod: PodPort,
-  protect?: (url: string, inherit: boolean) => Promise<void>,
+  /** Resolves to true where ACP rules were only checked, so that they are checked again after. */
+  protect?: (url: string, inherit: boolean) => Promise<boolean>,
 ) {
   const profileUrl = documentUrl(pod.webId);
   const profileReadUrl =
@@ -272,7 +273,7 @@ export function contextTypeIndex(
         new URL(encodeURIComponent(opts.name), parent).href +
           (opts.kind === "container" ? "/" : ""),
       );
-      await protect(url, opts.kind === "container");
+      const again = await protect(url, opts.kind === "container");
       const bytes =
         body === null
           ? new Uint8Array()
@@ -284,6 +285,8 @@ export function contextTypeIndex(
       const result = await pod.write(url, bytes, opts.contentType ?? "text/turtle", {
         ifNoneMatch: "*",
       });
+      // Nothing gets linked from here if someone else was let in meanwhile.
+      if (again) await protect(url, opts.kind === "container");
       return { url, etag: result.etag ?? null, created: true };
     },
     async head(url) {
@@ -306,9 +309,16 @@ export function contextTypeIndex(
       if (target === pod.root) {
         // Bootstrap must retain the Type Index client's root Write+Control precondition.
         const user = parseWacAllow(metadata?.wacAllow ?? "")?.user ?? [];
+        // Servers with ACP may send no such header. There the rules must give the root to the
+        // owner alone; whether this session may write to it, the server decides.
+        const proven = !!metadata && metadata.wacAllow === undefined && advertisesAcp(metadata);
+        if (proven) await requireAcpPrivate(pod, target);
         return {
           ...observed,
-          allow: { write: user.includes("write"), control: user.includes("control") },
+          allow: {
+            write: proven || user.includes("write"),
+            control: proven || user.includes("control"),
+          },
         } as unknown as Awaited<ReturnType<StorageClient["head"]>>;
       }
       try {

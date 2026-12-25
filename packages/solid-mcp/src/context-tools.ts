@@ -46,7 +46,7 @@ export type SharedContextResult =
       text: string;
       /** How many card-number-like digit runs were replaced with {@link CARD_REDACTION}. */
       redactedCardNumbers: number;
-      /** True only when the effective WAC ACL was proven owner-only for mutations. */
+      /** True only when the WAC ACL or ACP rules in force were proven owner-only for mutations. */
       aclVerified: boolean;
     }
   | { status: "not_found"; url: string; setup: string }
@@ -205,6 +205,7 @@ export async function setupSharedContext(
               return pod.head(url);
             }
           : undefined,
+        audience: async (url, owner) => (await pod.audience?.(url, owner)) ?? "unverifiable",
       };
       const url = sharedContextUrl(port.root);
       const protect = (target: string, inherit: boolean) =>
