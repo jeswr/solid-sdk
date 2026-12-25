@@ -51,21 +51,51 @@ export interface KeptForm {
 /** Starts the key, which names its account. `device-storage.ts` has it removed at sign-out. */
 const PREFIX = "events:form:";
 
-export function keepForm(webId: string, form: KeptForm | undefined): void {
+/** Usually one form. When somebody starts another while a save is still going, the earlier
+ * form stays behind it until its own save succeeds. Keep both in the same account key. */
+function forms(webId: string): KeptForm[] {
   try {
-    if (form) sessionStorage.setItem(PREFIX + webId, JSON.stringify(form));
-    else sessionStorage.removeItem(PREFIX + webId);
+    const { earlier, ...first } = JSON.parse(sessionStorage.getItem(PREFIX + webId) as string);
+    return [first, ...(Array.isArray(earlier) ? earlier : [])].filter(
+      (form) => typeof form?.id === "string" && Array.isArray(form.invitees),
+    );
   } catch {
-    // Storage can be full or blocked; the form is still on screen.
+    return [];
   }
 }
 
-export function keptForm(webId: string): KeptForm | undefined {
+function store(webId: string, [first, ...earlier]: KeptForm[]): boolean {
   try {
-    const { id, template, invitees, send, toEmail, untouched, schedule }: KeptForm = JSON.parse(
-      sessionStorage.getItem(PREFIX + webId) as string,
-    );
-    if (!Array.isArray(invitees)) return undefined;
+    if (first)
+      sessionStorage.setItem(
+        PREFIX + webId,
+        JSON.stringify(earlier.length ? { ...first, earlier } : first),
+      );
+    else sessionStorage.removeItem(PREFIX + webId);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function keepForm(webId: string, form: KeptForm | undefined): boolean {
+  if (!form) return store(webId, []);
+  // The first save may already have failed by the time somebody types in the next form.
+  const earlier = forms(webId).filter((kept) => !kept.untouched && kept.id !== form.id);
+  return store(webId, [form, ...earlier]);
+}
+
+export function forgetForm(webId: string, id: string): void {
+  const kept = forms(webId);
+  const rest = kept.filter((form) => form.id !== id);
+  if (rest.length !== kept.length) store(webId, rest);
+}
+
+export function keptForm(webId: string, available?: (id: string) => boolean): KeptForm | undefined {
+  const form = forms(webId).find(({ id }) => !available || available(id));
+  if (!form) return undefined;
+  try {
+    const { id, template, invitees, send, toEmail, untouched, schedule } = form;
     const { startDate, endDate, rsvpDeadline, skippedDates, ...rest } = template;
     return {
       id,
@@ -83,7 +113,7 @@ export function keptForm(webId: string): KeptForm | undefined {
       ...(untouched === true && { untouched }),
     };
   } catch {
-    // None is kept, it can't be read, or storage is blocked.
+    // Unreadable template.
     return undefined;
   }
 }

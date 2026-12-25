@@ -40,6 +40,46 @@ async function accessible(page: Page) {
 test.describe("hosting a series", () => {
   test.beforeEach(({ page }) => seedDemoSession(page));
 
+  test("a blocked draft warns, and editing a copy keeps both unfinished events through reload", async ({
+    page,
+  }) => {
+    await page.goto("/events");
+    const form = page.getByRole("dialog", { name: "New event" });
+    const name = form.getByLabel("Name", { exact: true });
+    await button(page, "New event").click({ timeout: 60_000 });
+    // Refuse the next attempt to keep this form, as when the tab runs out of storage.
+    await page.evaluate(() => {
+      const keep = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (this === sessionStorage && key.startsWith("events:form:")) {
+          Storage.prototype.setItem = keep;
+          throw new DOMException("Full", "QuotaExceededError");
+        }
+        keep.call(this, key, value);
+      };
+    });
+    await name.fill("Choir");
+    const warning = form.getByRole("alert").filter({ hasText: "Keep this form open" });
+    await expect(warning).toBeVisible();
+    await expect(name).toHaveValue("Choir");
+    await name.fill("Choir practice");
+    await expect(warning).toHaveCount(0);
+    page.on("dialog", (dialog) => void dialog.accept());
+    await page.reload();
+    await page.getByRole("article", { name: "Board games night" }).getByRole("link").click();
+    await button(page, "More actions").click();
+    await page.getByRole("menuitem", { name: "Duplicate", exact: true }).click();
+    const copy = page.getByRole("dialog", { name: "Duplicate event" });
+    await copy.getByLabel("Name", { exact: true }).fill("Thursday games");
+    await page.goto("/events");
+    await button(page, "New event").click();
+    await expect(name).toHaveValue("Thursday games");
+    await button(form, "Cancel").click();
+    await button(page.getByRole("alertdialog", { name: "Discard this event?" }), "Discard").click();
+    await button(page, "New event").click();
+    await expect(name).toHaveValue("Choir practice");
+  });
+
   test("a long address from Mail fits in New event, with the description and actions intact", async ({
     page,
   }) => {

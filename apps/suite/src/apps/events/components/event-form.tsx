@@ -151,8 +151,8 @@ export function EventForm({
   copy?: boolean | undefined;
   /** The details and guests are what the person had written before, and this starts afresh. */
   kept?: ({ onRestart(): void } & KeptChoices) | undefined;
-  /** Told of everything in the form after each change to it, to keep it through a reload. */
-  onEdit?: ((form: Omit<KeptForm, "id">) => void) | undefined;
+  /** Keep each change through a reload. False means the browser couldn't store it. */
+  onEdit?: ((form: Omit<KeptForm, "id">) => boolean) | undefined;
   /** Who is invited now, or to start with; undefined when an event's guest list is not known. */
   invitees?: readonly FormGuest[] | undefined;
   /** The form stays open, with everything in it, until this resolves, and explains a rejection.
@@ -209,6 +209,7 @@ export function EventForm({
   const [error, setError] = useState<Problem>();
   const [pending, setPending] = useState<{ data: EventData; guests: GuestChanges }>();
   const [edits, setEdits] = useState(kept ? 1 : 0);
+  const [temporary, setTemporary] = useState(false);
   const dirty = edits > 0;
   const form = useRef<HTMLFormElement>(null);
   const [saving, setSaving] = useState<"Saving…" | "Publishing…">();
@@ -236,7 +237,7 @@ export function EventForm({
     };
     const starts = when(start);
     const repeats = unfinishedRepeat(repeat, starts ?? lastStart.current, timeZone);
-    onEdit({
+    const stored = onEdit({
       schedule: { start, end, deadline, repeat },
       template: {
         name: text("name"),
@@ -257,6 +258,7 @@ export function EventForm({
       send,
       toEmail,
     });
+    setTemporary(stored === false);
   }, [edits]);
   const busy = useRef(false);
   const open = useRef(false);
@@ -426,6 +428,11 @@ export function EventForm({
             }
           }}
         >
+          {temporary && (
+            <p role="alert" className="ev-notice">
+              This browser couldn't keep a draft. Keep this form open until you save it.
+            </p>
+          )}
           <div className="ev-form" inert={!!saving}>
             <div>
               <Label htmlFor="ev-name">Name</Label>

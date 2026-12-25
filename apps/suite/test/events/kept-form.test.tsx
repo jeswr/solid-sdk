@@ -41,7 +41,12 @@ it("keeps a form for its own account until it is told to forget it", () => {
   expect(keptForm(ME)).toBeUndefined();
 });
 it("starts afresh from something it can't read, and goes on where nothing can be kept", () => {
-  for (const text of ["not json", "null", '{"id":"one","template":{}}']) {
+  for (const text of [
+    "not json",
+    "null",
+    '{"id":"one","template":{}}',
+    '{"id":"one","invitees":[]}',
+  ]) {
     sessionStorage.setItem(`events:form:${ME}`, text);
     expect(keptForm(ME)).toBeUndefined();
   }
@@ -60,6 +65,17 @@ const type = (field: HTMLInputElement, value: string) =>
     field.dispatchEvent(new window.Event("input", { bubbles: true }));
   });
 const input = (name: string) => document.querySelector<HTMLInputElement>(name) as HTMLInputElement;
+
+it("warns when the browser can't keep a new draft and clears the warning after a successful edit", async () => {
+  const onEdit = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
+  await mount(h(EventForm, { session, onClose: vi.fn(), onSave: vi.fn(), onEdit }));
+  const field = input("[name=name]");
+  await type(field, "Choir");
+  expect(field.value).toBe("Choir");
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("Keep this form open");
+  await type(field, "Choir practice");
+  expect(document.body.textContent).not.toContain("Keep this form open");
+});
 
 it("ignores unreadable date controls without losing the rest of a saved form", () => {
   const fields = { day: "2030-01-08", time: "" };

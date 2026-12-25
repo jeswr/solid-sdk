@@ -22,7 +22,7 @@ import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
 import { count } from "../lib/format";
 import { duplicateOf, filterInvitations, filterOf } from "../lib/forms";
 import type { InvitedRow } from "../lib/invitations";
-import { type FormGuest, type KeptForm, keepForm, keptForm } from "../lib/kept-form";
+import { type FormGuest, forgetForm, type KeptForm, keepForm, keptForm } from "../lib/kept-form";
 import {
   type EventsView,
   eventsHref,
@@ -117,12 +117,14 @@ function EventsWorkspace() {
   const submitting = useRef(new Set<string>());
   /** What was being written, unless that is done: the page can be loaded again while it is being
    * published. */
-  const unfinished = () => {
-    const kept = keptForm(session.webId);
-    if (kept && submitting.current.has(kept.id)) return undefined;
-    const made = kept && controller.addressOf(kept.id);
-    return events.some(({ url }) => url === made) ? undefined : kept;
-  };
+  const unfinished = () =>
+    keptForm(session.webId, (id) => {
+      if (submitting.current.has(id)) return false;
+      const made = controller.addressOf(id);
+      const found = events.find(({ url }) => url === made);
+      if (found?.etag) forgetForm(session.webId, id);
+      return !found;
+    });
   const createNew = () => {
     const kept = unfinished();
     if (kept) setCreating({ ...kept, kept: !kept.untouched });
@@ -150,7 +152,7 @@ function EventsWorkspace() {
   }, [loading, router, session]);
   /** The form that is open now is done with. Another may have been started since. */
   const forget = () => {
-    if (creating && keptForm(session.webId)?.id === creating.id) keepForm(session.webId, undefined);
+    if (creating) forgetForm(session.webId, creating.id);
   };
   const [offline, setOffline] = useState(false);
   const [now, setNow] = useState(() => new Date());
@@ -373,9 +375,7 @@ function EventsWorkspace() {
                 }
               : undefined
           }
-          onEdit={(form) => {
-            if (!creating.copy) keepForm(session.webId, { ...form, id: creating.id });
-          }}
+          onEdit={(form) => keepForm(session.webId, { ...form, id: creating.id })}
           onSave={async (data, { added, send }, isOpen) => {
             const { id } = creating;
             let saved: Invitation;
