@@ -3,6 +3,7 @@
 import { readdir } from "node:fs/promises";
 import { expect, it, vi } from "vitest";
 import { ensureSample } from "../src/apps/health/demo/sample";
+import { keepEntry } from "../src/apps/health/lib/browser/pending";
 import { pageHeading } from "../src/apps/health/lib/page-heading";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import type { SessionResult } from "../src/lib/session/types";
@@ -49,6 +50,7 @@ it("shows the page's name and Health's menu before the pod has opened", async ()
     expect(view.host.querySelectorAll("h1")).toHaveLength(1);
     expect(view.host.querySelector('nav[aria-label="Health"]')).not.toBeNull();
     expect(view.host.textContent).not.toContain("The page");
+    expect(view.host.textContent).not.toContain("Only you can see this");
   };
   await eventually(waiting);
   expect(view.host.querySelector('[aria-label="Loading Health"]')).not.toBeNull();
@@ -81,7 +83,33 @@ it("shows the page's name and Health's menu before the pod has opened", async ()
   waiting();
   held.resolve();
   await eventually(() => expect(view.host.textContent).toContain("The page"));
+  await eventually(() => expect(view.host.textContent).toContain("Only you can see this"));
   await view.unmount();
+});
+
+it("does not promise that a local copy is visible only to the account owner", async () => {
+  vi.stubGlobal("sessionStorage", window.sessionStorage);
+  route.path = "/health";
+  const ui = await healthUi("https://opening-local.test/");
+  session.state = { status: "ready", session: ui.session };
+  Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
+  try {
+    await act(async () => window.dispatchEvent(new Event("offline")));
+    keepEntry(ui.session, {
+      id: crypto.randomUUID(),
+      type: "reading",
+      at: new Date().toISOString(),
+      parts: [{ kind: "steps", value: 847 }],
+      note: "A walk",
+    });
+    const view = await mount(h(HealthApp, { children: h("p", null, "The page") }));
+    await eventually(() => expect(view.host.textContent).toContain("Waiting to send"));
+    expect(view.host.textContent).not.toContain("Only you can see this");
+    await view.unmount();
+  } finally {
+    Reflect.deleteProperty(navigator, "onLine");
+    await act(async () => window.dispatchEvent(new Event("online")));
+  }
 });
 
 it("opens the summary's plus button ready for a number with Weight selected", async () => {

@@ -107,7 +107,7 @@ function Links({ links, pathname }: { links: readonly NavLink[]; pathname: strin
     </ul>
   );
 }
-function Sidebar() {
+function Sidebar({ privateOnly }: { privateOnly: boolean }) {
   const pathname = useRoutePathname();
   const inMore = MORE.some(([href]) => href === pathname);
   return (
@@ -133,15 +133,25 @@ function Sidebar() {
           <Links links={MORE} pathname={pathname} />
         </details>
       </nav>
-      <p className="hlt-sidebar-foot">
-        <LockKeyhole size={14} aria-hidden="true" />
-        Only you can see this
-      </p>
+      {privateOnly && (
+        <p className="hlt-sidebar-foot">
+          <LockKeyhole size={14} aria-hidden="true" />
+          Only you can see this
+        </p>
+      )}
     </div>
   );
 }
 /** Health's place in the suite's shell, there from the first moment. */
-function Frame({ onAdd, children }: { onAdd?: (() => void) | undefined; children: ReactNode }) {
+function Frame({
+  onAdd,
+  privateOnly = false,
+  children,
+}: {
+  onAdd?: (() => void) | undefined;
+  privateOnly?: boolean;
+  children: ReactNode;
+}) {
   // Pages with an Add or Log button of their own keep that as their one main action.
   const ownAction =
     /^\/health\/(?:knowledge|diary|medications|conditions|immunisations|workouts|import|export|w\/|m\/)/.test(
@@ -151,7 +161,7 @@ function Frame({ onAdd, children }: { onAdd?: (() => void) | undefined; children
     <AppFrame
       app="health"
       flush
-      sidebar={<Sidebar />}
+      sidebar={<Sidebar privateOnly={privateOnly} />}
       search={{
         placeholder: "Search in Health",
         action: "/health/search",
@@ -207,6 +217,7 @@ function Chrome({ children }: { children: ReactNode }) {
       }
     >
       <Frame
+        privateOnly={boot.status === "ready" && device.checkedEmpty}
         onAdd={
           boot.status === "ready"
             ? () => setMeasurement({ metric: "weight", chosen: true })

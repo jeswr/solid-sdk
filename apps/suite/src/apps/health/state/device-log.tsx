@@ -74,9 +74,7 @@ export function useDeviceLog(
       setList(waiting(session));
     } catch {
       // Some browsers do not allow storage at all. Never replace work we could read earlier.
-      setList((previous) =>
-        previous.entries.length ? { ...previous, unreadable: true } : previous,
-      );
+      setList((previous) => (previous.entries.length ? { ...previous, unreadable: true } : none));
     }
   }, [session]);
   useEffect(() => {
@@ -217,7 +215,20 @@ export function useDeviceLog(
       </AlertDialogContent>
     </AlertDialog>
   );
-  return { ...list, offline, sending, sentDoses, failures, keep, send, discard, dialog };
+  // Before the first successful check, a local copy might still be present.
+  const checkedEmpty = list !== none && !list.unreadable && !list.entries.length;
+  return {
+    ...list,
+    checkedEmpty,
+    offline,
+    sending,
+    sentDoses,
+    failures,
+    keep,
+    send,
+    discard,
+    dialog,
+  };
 }
 type DeviceLog = ReturnType<typeof useDeviceLog>;
 function label(entry: PendingEntry, clock: Date) {
