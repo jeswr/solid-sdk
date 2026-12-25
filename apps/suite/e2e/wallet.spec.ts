@@ -874,7 +874,7 @@ test("adding a ticket again keeps changes made in Calendar", async ({ page }) =>
   await page.locator(".cal-details").getByRole("button", { name: "Edit", exact: true }).click();
   const editor = eventEditor(page);
   await editor.getByLabel("Title", { exact: true }).fill("Meet Sam before the ferry");
-  await editor.getByLabel("Description", { exact: true }).fill("Bring the bikes");
+  await editor.getByRole("textbox", { name: "Description", exact: true }).fill("Bring the bikes");
   await editor.getByRole("button", { name: "Save", exact: true }).click();
   await expect(editor).toBeHidden();
   await calendarSaved(page);
@@ -882,4 +882,49 @@ test("adding a ticket again keeps changes made in Calendar", async ({ page }) =>
   await add();
   await expect(page.locator(".cal-details")).toContainText("Meet Sam before the ferry");
   await expect(page.locator(".cal-details")).toContainText("Bring the bikes");
+});
+
+test.describe("touch", () => {
+  test.use({ hasTouch: true });
+  test("a scrolled picker opens a card at the beginning, with Save clear of the fields", async ({
+    page,
+  }) => {
+    const width = page.viewportSize()?.width ?? 375;
+    await page.setViewportSize({ width, height: 720 });
+    await newCard(page).tap();
+    const picker = page.getByRole("dialog", { name: "What would you like to add?" });
+    const library = picker.getByRole("button", { name: /^Library card/ });
+    await library.evaluate((button) => button.scrollIntoView({ block: "center" }));
+    await expect.poll(() => picker.evaluate((dialog) => dialog.scrollTop)).toBeGreaterThan(0);
+    await library.tap();
+    const form = page.getByRole("dialog", { name: "Add library card" });
+    await expect(form.getByRole("heading", { name: "Add library card" })).toBeInViewport({
+      ratio: 1,
+    });
+    await expect(form.getByLabel("Borrower number")).toBeInViewport({ ratio: 1 });
+    await expect(form).toBeFocused();
+    await page.setViewportSize({ width, height: 400 });
+    const notes = form.getByLabel("Notes", { exact: true });
+    await notes.fill("Keep this in view");
+    await notes.scrollIntoViewIfNeeded();
+    const save = form.getByRole("button", { name: "Add to wallet" });
+    await expect(save).toBeInViewport({ ratio: 1 });
+    const bottom = await notes.evaluate((field) => field.getBoundingClientRect().bottom);
+    expect(bottom).toBeLessThanOrEqual(
+      await save.evaluate((button) => button.getBoundingClientRect().top),
+    );
+    await axe(page);
+  });
+});
+test("renewal starts at Expires and its buttons have a solid background", async ({ page }) => {
+  await page.getByRole("button", { name: "Travel insurance", exact: true }).click();
+  await page.getByRole("button", { name: "Enter the new one" }).click();
+  const form = page.getByRole("dialog", { name: "Renew Travel insurance" });
+  await expect(form.locator(".wallet-form-foot")).not.toHaveCSS(
+    "background-color",
+    "rgba(0, 0, 0, 0)",
+  );
+  await expect(form.getByLabel("Expires", { exact: true })).toBeFocused();
+  await expect(form.getByLabel("Expires", { exact: true })).toBeInViewport({ ratio: 1 });
+  await expect(form.getByLabel("Policy number")).toHaveValue("DEMO-INS-731");
 });

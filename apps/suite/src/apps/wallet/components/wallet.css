@@ -1,5 +1,6 @@
 /* AUTHORED-BY Codex (GPT-6.1 Sol) */
 /* AUTHORED-BY Claude Opus 5.6 */
+/* AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) */
 .wallet-page {
   width: 100%;
   max-width: 1320px;
@@ -768,13 +769,16 @@
   padding: var(--space-4);
 }
 
+.wallet-dialog:has(.wallet-form-foot) {
+  scroll-padding-block-end: 5rem;
+}
 .wallet-form-foot {
   justify-content: flex-end;
   position: sticky;
   bottom: -1.5rem;
   margin: 0 -1.5rem -1.5rem;
   padding: var(--space-3) 1.5rem;
-  background: inherit;
+  background: var(--surface);
   border-top: 1px solid var(--border);
 }
 
@@ -1067,6 +1071,7 @@ body > .wallet-show[data-slot="dialog-content"] {
   padding: var(--space-3) 0;
   background: var(--surface);
 }
+.dark .wallet-form-foot,
 .dark .wallet-arrange-foot {
   background: var(--surface-3);
 }

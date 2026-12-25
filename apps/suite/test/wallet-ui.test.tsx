@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // @vitest-environment jsdom
 import { type WalletRecord, WalletUnsupportedError } from "@jeswr/solid-wallet";
 import { Toaster } from "@jeswr/suite-ui";
@@ -965,6 +966,24 @@ it("carries the keyboard on from Edit when the form closes, and from the new car
   await press("Add to wallet");
   await vi.waitFor(() => expect(focused()).toBe("Gym"));
 });
+it("leaves a scrolled picker at the start of the next step on a phone", async () => {
+  await act(async () => root.render(<ItemForm close={vi.fn()} />));
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+  if (!dialog) throw new Error("The card picker did not open.");
+  dialog.scrollTop = 165;
+  await act(async () =>
+    [...dialog.querySelectorAll<HTMLButtonElement>(".wallet-picker button")]
+      .find((element) => element.textContent?.startsWith("Library card"))
+      ?.click(),
+  );
+  expect(field("Borrower number")).toBeTruthy();
+  expect(dialog.scrollTop).toBe(0);
+  expect(document.activeElement).toBe(dialog);
+  dialog.scrollTop = 329;
+  await press("Change");
+  expect(dialog.scrollTop).toBe(0);
+  expect(document.activeElement).toBe(dialog);
+});
 it("starts in the first box with a mouse and keyboard, and leaves a phone's keys down", async () => {
   await act(async () => root.render(<ItemForm type={ofType("loyalty")} close={vi.fn()} />));
   expect(document.activeElement?.getAttribute("role")).toBe("dialog");
@@ -1018,6 +1037,7 @@ it("puts a new card in the place of the old one, and asks for its date", async (
   await press("Travel cover");
   await press("Enter the new one");
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Renew Travel cover");
+  expect(document.activeElement).toBe(field("Expires"));
   expect(field("Expires").value).toBe("");
   expect(field("Valid from").value).toBe("");
   expect(field("Policy number").value).toBe("FF-731");

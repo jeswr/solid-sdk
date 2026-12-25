@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import {
   credentialFileText,
@@ -22,7 +23,7 @@ import {
   Textarea,
 } from "@jeswr/suite-ui";
 import { Camera, ChevronLeft, FileText, Paperclip, X } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useDiscardQuestion } from "@/components/discard-question";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { useConnectionState } from "@/shell/sync/connection-state";
@@ -57,10 +58,20 @@ const conflicted = (error: unknown) =>
  * up the keys over the Scan button, so there the dialog itself is read out first.
  */
 function startForm(dialog: HTMLElement | null) {
+  if (!dialog) return;
+  // The same scroll container holds the picker and the form. Its old position can hide the
+  // heading and the first field, even with focus on the dialog itself.
+  dialog.scrollTop = 0;
+  const expiry = dialog.querySelector<HTMLElement>(":not([hidden]) > form [data-renew]");
+  if (expiry) {
+    expiry.focus({ preventScroll: true });
+    expiry.scrollIntoView({ block: "center" });
+    return;
+  }
   const box =
     window.matchMedia("(pointer: fine)").matches &&
-    dialog?.querySelector<HTMLElement>("form .wallet-first input");
-  (box || dialog)?.focus();
+    dialog.querySelector<HTMLElement>(":not([hidden]) > form .wallet-first input");
+  (box || dialog).focus({ preventScroll: true });
 }
 
 export function ItemForm({
@@ -151,7 +162,7 @@ export function ItemForm({
   const dialog = useRef<HTMLDivElement>(null);
   const opened = useRef(step);
   // The kind that was pressed has gone, so the keyboard goes on to the form.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (opened.current === step) return;
     opened.current = step;
     startForm(dialog.current);
@@ -549,6 +560,7 @@ function CardForm({
             <Input
               type="date"
               id={`${prefix}-expires`}
+              data-renew={renew || undefined}
               value={expires}
               onChange={(event) => setExpires(event.target.value)}
             />
