@@ -2,8 +2,9 @@
 // Who can read a site is decided by the server, so it is asked here, as a visitor who has never
 // signed in: nothing of a draft, everything of a published page, and nothing again afterwards.
 import type { Browser, Page } from "@playwright/test";
+import { markKnownGap } from "./known-gaps";
 import { POD_ORIGIN } from "./origins";
-import { expect, newContext, settled, test } from "./people";
+import { expect, newContext, podTrouble, settled, test } from "./people";
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 /** The first site is offered as "Create site"; another journey may have made this person one. */
@@ -52,6 +53,8 @@ async function newVisitor(browser: Browser) {
 }
 type Visitor = Awaited<ReturnType<typeof newVisitor>>;
 const status = async (visitor: Visitor, url: string) => (await visitor.get(url)).status;
+
+test.beforeEach(() => markKnownGap(test.info()));
 
 test("a visitor can read a post and its picture only while it is published", async ({
   page,
@@ -223,9 +226,13 @@ test("a site made private in Permissions stays private until it is opened again"
   await expect(page.getByText("Your site is public again.")).toBeVisible();
   expect((await visitor.get(address)).text).toContain("Just for us");
   await visitor.close();
+});
 
-  // A storage that fails takes neither the app's own frame nor the way out of it.
-  await page.route(`${me.person.storage}**`, (route) => route.fulfill({ status: 500 }));
+test("a storage that fails takes neither Publish's own frame nor the way out of it", async ({
+  page,
+  me,
+}) => {
+  await podTrouble(page, ({ url }) => (url.startsWith(me.person.storage) ? 500 : undefined));
   await page.goto("/publish");
   await expect(button(page, "Try again")).toBeVisible({ timeout: 60_000 });
   await expect(page.getByRole("banner")).toBeVisible();

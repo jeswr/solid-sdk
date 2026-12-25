@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 // Two real accounts on the live server, and what one of them does to share something with the other.
 import { type Locator, type Page, test } from "@playwright/test";
-import { expect, pageErrors, type SignedIn, signedIn } from "./people";
+import { describePage, expect, pageErrors, type SignedIn, signedIn } from "./people";
 
 export interface TwoPeople {
   alice: SignedIn;
@@ -34,7 +34,11 @@ export function twoPeople(): TwoPeople {
     for (const result of closed) if (result.status === "rejected") throw result.reason;
   });
   // No page in a journey may throw. Refusals are not failures here: a shared link starts with one.
-  test.afterEach(async () => {
+  // biome-ignore lint/correctness/noEmptyPattern: Playwright takes only this way to ask for the info.
+  test.afterEach(async ({}, info) => {
+    if (info.status !== info.expectedStatus)
+      for (const person of [people.alice, people.bob])
+        for (const page of person?.context.pages() ?? []) await describePage(page);
     await Promise.all(
       [people.alice, people.bob].flatMap((person) =>
         (person?.context.pages() ?? []).map((page) => page.close()),

@@ -2,7 +2,7 @@
 // Two people talking, each with an account and a pod of their own on a real server: messages show
 // for the other within seconds, without a reload, and then as seen for whoever wrote them.
 import type { Page } from "@playwright/test";
-import { expect, type SignedIn, settled, signedIn, test } from "./people";
+import { expect, PHONE, type SignedIn, sendMessage, settled, signedIn, test } from "./people";
 
 /** Longer than a look takes (two seconds), and well under the ten of a quiet conversation. */
 const SOON = 8_000;
@@ -13,7 +13,7 @@ const article = (page: Page, text: string) =>
 async function say(page: Page, text: string) {
   const message = page.getByRole("textbox", { name: "Message", exact: true });
   await message.fill(text);
-  await message.press("Enter");
+  await sendMessage(page, message);
   await expect(article(page, text).getByText(/^(Sent|Seen)$/)).toBeAttached({ timeout: 15_000 });
 }
 
@@ -67,11 +67,14 @@ test("two people talk without reloading, and each sees when the other has read i
 
     // Bob keeps what he reads to himself: his page shows nobody's reading, and Alice's next
     // message stays Sent though it is on his screen.
+    // A phone shows either the conversation or the list, which has the settings.
+    if (PHONE) await theirs.getByRole("link", { name: "Back to conversations" }).click();
     await theirs.getByRole("button", { name: "Chat settings", exact: true }).click();
     const receipts = theirs.getByRole("switch", { name: "Read receipts", exact: true });
     await receipts.click();
     await expect(receipts).not.toBeChecked();
     await theirs.keyboard.press("Escape");
+    if (PHONE) await theirs.goBack();
     await expect(article(theirs, "kettle on?").getByText("Sent", { exact: true })).toBeAttached();
     await say(page, "Alice: milk?");
     await expect(log(theirs)).toContainText("milk?", { timeout: SOON });

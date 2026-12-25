@@ -9,6 +9,7 @@ import {
   newContext,
   pageErrors,
   requestsAs,
+  sendMessage,
   settled,
   signedIn,
   signIn,
@@ -43,7 +44,7 @@ test("a direct chat made earlier opens for the other person once its owner is ba
     await expect(open.or(message).first()).toBeVisible();
     if (await open.isVisible()) await open.click();
     await message.fill("Alice: the kettle is on");
-    await message.press("Enter");
+    await sendMessage(page, message);
     await expect(page.getByRole("log", { name: "Messages" })).toContainText("the kettle is on");
     await settled(page);
     const room = decodeRef(new URL(page.url()).pathname.split("/").at(-1) as string);

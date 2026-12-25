@@ -3,7 +3,7 @@
 // reload, and find it again. The demo pod hides most of what a real server does differently, so
 // these are the tests that say an app works for a person with their own pod.
 
-import type { Page, Route } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import { strToU8, zipSync } from "fflate";
 import { PLAIN_SAMPLES } from "../../../../packages/pod-connectors/test/export-samples";
 import { powerPointFile, zip } from "../../test/slides/pptx-fixtures";
@@ -12,11 +12,14 @@ import {
   expect,
   newContext,
   onWrite,
+  openWith,
   PHONE,
+  podTrouble,
   searchFor,
   sendMessage,
   settled,
   sheetCsv,
+  showCalendars,
   sidebar,
   signIn,
   test,
@@ -362,9 +365,7 @@ test("Slides opens a PowerPoint file from Drive", async ({ page }) => {
   // The row is there before its contents are.
   await expect(page.getByRole("heading", { name: "1 upload complete" })).toBeVisible();
   const file = page.getByRole("row", { name: /Harbour map\.pptx/ }).first();
-  await file.click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Open with", exact: true }).press("ArrowRight");
-  await page.getByRole("menuitem", { name: /^Slides/ }).click();
+  await openWith(file, /^Slides/);
   const name = page.getByLabel("Presentation name", { exact: true });
   await expect(name).toHaveValue("Harbour map");
   await reload(page, "/slides");
@@ -493,6 +494,7 @@ test("Calendar's settings, names and deletions are kept in the pod", async ({ pa
   await expect(section).toContainText("kept in your pod");
 
   await page.goto("/calendar/week?d=2027-01-06");
+  await showCalendars(page);
   await page.getByRole("button", { name: "Create calendar", exact: true }).first().click();
   const create = page.getByRole("dialog", { name: "Create calendar", exact: true });
   await create.getByLabel("Name", { exact: true }).fill("Allotment");
@@ -500,6 +502,7 @@ test("Calendar's settings, names and deletions are kept in the pod", async ({ pa
   const box = (name: string) => page.getByRole("checkbox", { name: `Show ${name} calendar` });
   await expect(box("Allotment")).toBeVisible();
   const choose = async (name: string, item: string) => {
+    await showCalendars(page);
     await page.getByRole("button", { name: `${name} calendar menu`, exact: true }).click();
     await page.getByRole("menuitem", { name: item, exact: true }).click();
   };
@@ -516,12 +519,18 @@ test("Calendar's settings, names and deletions are kept in the pod", async ({ pa
   await expect(ask).toBeHidden();
   await reload(page);
   // The list has loaded: another journey may have left a calendar in this account.
+  // On a phone it is in the sidebar, so there the page's own words say that it has.
   await expect(
     page
       .getByRole("heading", { name: "Your calendar starts here", exact: true })
-      .or(page.getByRole("checkbox", { name: /^Show .* calendar$/ }))
+      .or(
+        PHONE
+          ? page.getByText(/events loaded/)
+          : page.getByRole("checkbox", { name: /^Show .* calendar$/ }),
+      )
       .first(),
-  ).toBeVisible();
+  ).toBeAttached();
+  await showCalendars(page);
   await expect(box("Garden")).toHaveCount(0);
 });
 
@@ -1007,14 +1016,14 @@ test("Wallet opens with its cards and codes where there is no signal", async ({ 
   // The app is started again and the pod doesn't answer. The suite's own address still does: that
   // its pages open without it is for e2e/wallet.spec.ts, where the worker that keeps them runs.
   const { origin } = new URL(me.person.storage);
-  const pod = (url: URL) => url.origin === origin;
+  const here = (url: string) => new URL(url).origin === origin;
   await page.addInitScript(() =>
     Object.defineProperty(Navigator.prototype, "onLine", {
       configurable: true,
       get: () => localStorage.getItem("e2e.no-signal") === null,
     }),
   );
-  await page.route(pod, (route) => route.abort("internetdisconnected"));
+  await podTrouble(page, ({ url }) => (here(url) ? 0 : undefined));
   await page.evaluate(() => localStorage.setItem("e2e.no-signal", "1"));
   await page.reload();
   const saved = page.getByText(/^You're offline\. These are the cards saved on this device/);
@@ -1026,7 +1035,7 @@ test("Wallet opens with its cards and codes where there is no signal", async ({ 
   await page.goBack();
 
   // Back in range it reads the pod by itself.
-  await page.unroute(pod);
+  await podTrouble(page);
   await page.evaluate(() => {
     localStorage.removeItem("e2e.no-signal");
     window.dispatchEvent(new Event("online"));
@@ -1049,19 +1058,16 @@ test("Wallet keeps its cards on the screen when the pod stops answering", async 
 
   // The device thinks it is online: first the pod has only errors, then nothing gets through.
   const { origin } = new URL(me.person.storage);
-  const pod = (url: URL) => url.origin === origin;
+  const here = (url: string) => new URL(url).origin === origin;
   const notice = page.getByText(/^Couldn't reach your pod\. These are the cards saved/);
-  for (const fail of [
-    (route: Route) => route.fulfill({ status: 503 }),
-    (route: Route) => route.abort("connectionfailed"),
-  ]) {
-    await page.route(pod, fail);
+  for (const status of [503, 0]) {
+    await podTrouble(page, ({ url }) => (here(url) ? status : undefined));
     // Coming back to the window reads the cards again.
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await expect(notice).toBeVisible({ timeout: 30_000 });
     await expect(button(page, "Seed library")).toBeVisible();
     await expect(button(page, "New card")).toBeDisabled();
-    await page.unroute(pod);
+    await podTrouble(page);
     await button(page, "Try again").click();
     await expect(notice).toBeHidden({ timeout: 30_000 });
     await expect(page.getByRole(PHONE ? "button" : "link", { name: "New card" })).toBeEnabled();

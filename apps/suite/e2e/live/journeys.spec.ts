@@ -11,14 +11,18 @@ import { POD_ORIGIN, podUrl } from "./origins";
 import {
   createPerson,
   expect,
+  hold,
   logIn,
   newContext,
   type Person,
   PHONE,
   pageErrors,
+  podTrouble,
   type SignedIn,
   sendMessage,
   settled,
+  shareBoard,
+  shareProject,
   sheetCsv,
   sidebar,
   signedIn,
@@ -272,6 +276,8 @@ test.describe("two people", () => {
   });
 
   test("a room in Alice's pod takes messages from both, once Bob agrees to open it", async () => {
+    // Everything two people do in a room, and twelve seconds in which nothing may be asked.
+    test.slow();
     const page = await alice.context.newPage();
     await page.goto("/chat/new");
     const form = page.getByRole("dialog");
@@ -311,11 +317,9 @@ test.describe("two people", () => {
     await reply.fill("Bob: thanks, watering tonight");
     await sendMessage(theirs, reply);
     await expect(theirLog).toContainText("watering tonight");
-    await theirs
-      .getByRole("article")
-      .filter({ hasText: "shed key" })
-      .getByRole("button", { name: "Add reaction" })
-      .click();
+    const first = theirs.getByRole("article").filter({ hasText: "shed key" });
+    if (PHONE) await hold(first.getByText("the shed key is under the pot"));
+    else await first.getByRole("button", { name: "Add reaction" }).click();
     await theirs.getByRole("menuitem", { name: "React with 👍" }).click();
     await expect(theirs.getByRole("button", { name: /1 reaction, including you/ })).toBeVisible();
     // Alice's open page finds the reply by itself.
@@ -374,7 +378,8 @@ test.describe("two people", () => {
     // Taken out of the room, he is turned away by the pod itself, whatever his page asks.
     await page.goto(link);
     await expect(log).toContainText("the shed key is under the pot");
-    await page.getByRole("button", { name: "Toggle details pane" }).click();
+    // On a phone the room's name opens its details.
+    await page.getByRole("button", { name: PHONE ? "Allotment" : "Toggle details pane" }).click();
     await page.getByRole("button", { name: /^Remove Bob/ }).click();
     const sure = page.getByRole("alertdialog");
     await sure.getByRole("button", { name: "Remove", exact: true }).click();
@@ -415,13 +420,7 @@ test.describe("two people", () => {
       await expect(on.getByRole("main").getByText(title).first()).toBeVisible();
     };
     await add(page, "Mend the fence");
-    if (PHONE) {
-      await page
-        .getByRole("main")
-        .getByRole("button", { name: "More options", exact: true })
-        .click();
-      await page.getByRole("menuitem", { name: "Share…", exact: true }).click();
-    } else await page.getByRole("button", { name: "Share", exact: true }).click();
+    await shareProject(page);
     const dialog = page.getByRole("dialog", { name: "Share Plot 12", exact: true });
     await shareWithBob(page, dialog, "Editor");
     const theirs = await openShared(await copiedLink(page, dialog));
@@ -437,7 +436,7 @@ test.describe("two people", () => {
   test("two people draw and talk on one board, and each sees the other without a reload", async () => {
     const page = await alice.context.newPage();
     await page.goto("/whiteboard");
-    await page.getByRole("button", { name: "New board", exact: true }).click();
+    await page.getByRole("button", { name: "New board", exact: true }).first().click();
     await page.getByLabel("Board name", { exact: true }).fill("Plot plan");
     await page.getByRole("button", { name: "Create board", exact: true }).click();
     const canvas = (on: Page) => on.getByRole("application", { name: "Whiteboard canvas" });
@@ -452,8 +451,11 @@ test.describe("two people", () => {
     await expect(page.locator(".wb-save")).toHaveText("Saved");
     // It was once listed twice, when it was made before the list had loaded.
     await expect(page).toHaveURL(/board=https/);
+    // A phone lists the boards in the sidebar.
+    await sidebar(page);
     await expect(page.getByRole("link", { name: "Plot plan", exact: true })).toHaveCount(1);
-    await page.getByRole("button", { name: "Share", exact: true }).click();
+    if (PHONE) await page.keyboard.press("Escape");
+    await shareBoard(page);
     const dialog = page.getByRole("dialog");
     await shareWithBob(page, dialog, "Editor");
     const link = await copiedLink(page, dialog);
@@ -467,6 +469,8 @@ test.describe("two people", () => {
     await expect(theirs.locator(".wb-save")).toHaveText("Saved");
     await page.bringToFront();
     await expect(shape(page, /ellipse at/)).toHaveCount(1);
+    // His part of the board can be outside a phone's screen.
+    if (PHONE) await page.getByRole("button", { name: "Fit drawing", exact: true }).click();
     await shape(page, /^Comment by .*Is this the pond\?/).click();
     const card = page.getByRole("region", { name: "Comment", exact: true });
     await expect(card.getByText(bob.person.name, { exact: true })).toBeVisible();
@@ -478,7 +482,7 @@ test.describe("two people", () => {
     await expect(theirs.getByText("Yes, two metres across")).toBeVisible();
     await expect(shape(theirs, /diamond at/)).toHaveCount(1);
     // Alice's pod stops answering while Bob draws, and he leaves the board: he keeps his drawing.
-    await theirs.route("**/*.excalidraw", (route) => route.abort());
+    await podTrouble(theirs, ({ url }) => (url.endsWith(".excalidraw") ? 0 : undefined));
     await add(theirs, "n");
     await theirs.keyboard.type("Compost here");
     await theirs.keyboard.press("Escape");
@@ -486,7 +490,7 @@ test.describe("two people", () => {
     await theirs.getByRole("button", { name: "All boards", exact: true }).click();
     await expect(theirs.getByRole("heading", { level: 1, name: "Whiteboards" })).toBeVisible();
     await expect(theirs.getByText(/last changes to “Plot plan” aren't saved yet/)).toBeVisible();
-    await theirs.unroute("**/*.excalidraw");
+    await podTrouble(theirs);
     await theirs.goto(link);
     await theirs.getByRole("button", { name: "Open with your account", exact: true }).click();
     await expect(shape(theirs, /sticky note “Compost here”/)).toHaveCount(1);
@@ -509,7 +513,7 @@ test.describe("two people", () => {
   test("someone who may only comment talks on a board, which its owner takes in", async () => {
     const page = await alice.context.newPage();
     await page.goto("/whiteboard");
-    await page.getByRole("button", { name: "New board", exact: true }).click();
+    await page.getByRole("button", { name: "New board", exact: true }).first().click();
     await page.getByLabel("Board name", { exact: true }).fill("Shed plan");
     await page.getByRole("button", { name: "Create board", exact: true }).click();
     const canvas = (on: Page) => on.getByRole("application", { name: "Whiteboard canvas" });
@@ -518,7 +522,7 @@ test.describe("two people", () => {
     await page.keyboard.press("Enter");
     await expect(page.locator(".wb-save")).toHaveText("Saved");
     await expect(page).toHaveURL(/board=https/);
-    await page.getByRole("button", { name: "Share", exact: true }).click();
+    await shareBoard(page);
     const dialog = page.getByRole("dialog");
     await shareWithBob(page, dialog, "Commenter");
     const link = await copiedLink(page, dialog);
@@ -595,7 +599,7 @@ test.describe("two people", () => {
   test("a shared board is found again without its link, and closes when sharing ends", async () => {
     const page = await alice.context.newPage();
     await page.goto("/whiteboard");
-    await page.getByRole("button", { name: "New board", exact: true }).click();
+    await page.getByRole("button", { name: "New board", exact: true }).first().click();
     await page.getByLabel("Board name", { exact: true }).fill("Open day");
     await page.getByRole("button", { name: "Create board", exact: true }).click();
     const canvas = (on: Page) => on.getByRole("application", { name: "Whiteboard canvas" });
@@ -607,7 +611,7 @@ test.describe("two people", () => {
     await draw(page, "r");
     await expect(page.locator(".wb-save")).toHaveText("Saved");
     await expect(page).toHaveURL(/board=http/);
-    await page.getByRole("button", { name: "Share", exact: true }).click();
+    await shareBoard(page);
     const dialog = page.getByRole("dialog");
     await shareWithBob(page, dialog, "Editor");
     const link = await copiedLink(page, dialog);
@@ -625,7 +629,7 @@ test.describe("two people", () => {
 
     // Alice stops sharing: Bob's open copy goes, and the link opens nothing.
     await page.bringToFront();
-    await page.getByRole("button", { name: "Share", exact: true }).click();
+    await shareBoard(page);
     const row = dialog
       .getByRole("region", { name: "People with access" })
       .getByRole("listitem")
@@ -661,6 +665,7 @@ test.describe("two people", () => {
 
     const page = await alice.context.newPage();
     await page.goto("/tasks/inbox");
+    await sidebar(page);
     await page.getByRole("button", { name: "New project", exact: true }).click();
     await page.getByLabel("New project name", { exact: true }).fill("Compost");
     await page.getByLabel("New project name", { exact: true }).press("Enter");
@@ -670,7 +675,7 @@ test.describe("two people", () => {
       .click();
     await expect(page.getByRole("heading", { level: 1, name: "Compost" })).toBeVisible();
     await settled(page);
-    await page.getByRole("button", { name: "Share", exact: true }).click();
+    await shareProject(page);
     const dialog = page.getByRole("dialog", { name: "Share Compost", exact: true });
     const picker = dialog.getByRole("combobox", { name: "Add people", exact: true });
     await picker.fill(cara.webId);

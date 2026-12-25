@@ -2,7 +2,16 @@
 // The first visit of someone who has never used the suite: their first open of each app on a phone,
 // with nothing in the pod yet, and changing their mind on their provider's page.
 import { markKnownGap } from "./known-gaps";
-import { createPerson, expect, newContext, pageErrors, settled, signIn, test } from "./people";
+import {
+  createPerson,
+  expect,
+  newContext,
+  pageErrors,
+  podTrouble,
+  settled,
+  signIn,
+  test,
+} from "./people";
 
 test.beforeEach(() => markKnownGap(test.info()));
 test.afterEach(() => expect(pageErrors.splice(0)).toEqual([]));
@@ -49,14 +58,11 @@ for (const [what, status] of [
     const page = await context.newPage();
     await signIn(page, person);
     await settled(page);
-    await context.route(`${person.storage}**`, (route) =>
-      status === 503 || !["GET", "HEAD", "OPTIONS"].includes(route.request().method())
-        ? route.fulfill({
-            status,
-            headers: { "access-control-allow-origin": new URL(page.url()).origin },
-            body: "",
-          })
-        : route.fallback(),
+    await podTrouble(context, ({ method, url }) =>
+      url.startsWith(person.storage) &&
+      (status === 503 || !["GET", "HEAD", "OPTIONS"].includes(method))
+        ? status
+        : undefined,
     );
     const said = status === 503 ? /Can.t (reach|open|look up) your/ : /Your pod is full/;
     for (const app of ["tasks/inbox", "drive/my"]) {
