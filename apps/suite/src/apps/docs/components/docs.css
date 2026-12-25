@@ -538,6 +538,9 @@
   overflow-y: auto;
   box-shadow: var(--shadow-2);
 }
+.docs-editor-menu[data-slot="dropdown-menu-sub-content"] {
+  min-width: 144px;
+}
 .docs-editor-menu kbd {
   margin-inline-start: auto;
   padding: 0 0 0 24px;

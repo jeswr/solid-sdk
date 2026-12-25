@@ -115,9 +115,10 @@ export async function readMargins(
   const special = new Set<string>();
   for (const [tag, kind] of document.matchAll(/<w:(header|footer)Reference\b[^>]*>/g)) {
     const path = parts.part(/\br:id="([^"]*)"/.exec(tag)?.[1] ?? "");
+    if (!path) continue;
+    if (/w:type="(?:first|even)"/.test(tag)) special.add(path);
     // The last section's, which earlier ones usually share.
-    if (/w:type="(?:first|even)"/.test(tag)) special.add(path as string);
-    else if (path) ordinary.set(kind as string, path);
+    else ordinary.set(kind as string, path);
   }
   const read = async (kind: "header" | "footer", all: string[]) => {
     const margins = new Map<string, Margin>();
