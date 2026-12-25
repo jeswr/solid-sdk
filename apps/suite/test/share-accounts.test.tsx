@@ -26,6 +26,9 @@ import { ShareDialog, type ShareDialogProps } from "../src/shell/share";
 import { MemorySharingAdapter } from "../src/shell/share/memory-adapter";
 import { wacShareCapabilities } from "../src/shell/share/wac-adapter";
 
+// The dialog asks the open Notes which other notes show the same picture; there are none here.
+vi.mock("../src/apps/notes/state/notes-context", () => ({ useNotesContext: () => ({}) }));
+
 const OWNER = "https://pod.example/ash/profile/card#me";
 const SAGE = "https://people.example/sage/card#me";
 const url = "https://pod.example/ash/notes/plan";
@@ -222,7 +225,12 @@ it("names a group that can open a note and lets the owner remove it", async () =
     fetch: pod.fetch,
     webId: DEMO_WEBID,
   } as unknown as PodSession;
-  const stored = { url: note, title: "Reading list", body: "<p>Books</p>" } as StoredNote;
+  const stored = {
+    url: note,
+    title: "Reading list",
+    body: "<p>Books</p>",
+    revisions: [],
+  } as unknown as StoredNote;
   const view = render(<ShareNote note={stored} session={session} onClose={vi.fn()} />);
   await screen.findByText("People with access");
   // Notes can't be shared with a group from here, so without one there is nothing to show.

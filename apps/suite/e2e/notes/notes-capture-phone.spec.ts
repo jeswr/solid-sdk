@@ -116,29 +116,32 @@ test("a photo taken without a connection waits on the device and goes with its n
   await context.setOffline(false);
   await expect(page.locator(".notes-device-chip")).toHaveCount(0);
   await expect(card(page, "Trail sign")).toHaveAttribute("aria-busy", "false");
+  // Nothing of it stays behind on the device. A page that goes away before the picture is deleted
+  // leaves it to a later visit, so this waits for it.
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          new Promise((resolve, reject) => {
+            const wanted = indexedDB.databases();
+            void wanted.then((all) => {
+              const name = all.find((item) => item.name?.startsWith("suite.notes.pictures:"))?.name;
+              if (!name) return resolve(0);
+              const open = indexedDB.open(name);
+              open.onerror = () => reject(open.error);
+              open.onsuccess = () => {
+                const count = open.result.transaction("pictures").objectStore("pictures").count();
+                count.onsuccess = () => resolve(count.result);
+              };
+            });
+          }),
+      ),
+    )
+    .toBe(0);
   await page.reload();
   await drawn(page, ".notes-card .notes-card-cover");
   const dialog = await openNote(page, "Trail sign");
   await expect(dialog.getByRole("img", { name: "Turn left" })).toHaveCount(1);
-  // Nothing of it stays behind on the device.
-  expect(
-    await page.evaluate(
-      () =>
-        new Promise((resolve, reject) => {
-          const wanted = indexedDB.databases();
-          void wanted.then((all) => {
-            const name = all.find((item) => item.name?.startsWith("suite.notes.pictures:"))?.name;
-            if (!name) return resolve(0);
-            const open = indexedDB.open(name);
-            open.onerror = () => reject(open.error);
-            open.onsuccess = () => {
-              const count = open.result.transaction("pictures").objectStore("pictures").count();
-              count.onsuccess = () => resolve(count.result);
-            };
-          });
-        }),
-    ),
-  ).toBe(0);
 });
 
 test("a list offers what was on earlier lists, in a new note and an open one", async ({ page }) => {
