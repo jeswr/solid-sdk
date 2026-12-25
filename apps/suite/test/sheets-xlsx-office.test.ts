@@ -876,14 +876,14 @@ describe("charts", () => {
     expect(xml(spec("area", { stacked: true }))).toContain('<c:grouping val="stacked"/>');
     const both = xml(spec("combo", { stacked: true }));
     expect(both).toMatch(
-      /<c:barChart>.*val="clustered".*!\$B\$2:\$B\$3.*<\/c:barChart><c:lineChart>.*!\$C\$2:\$C\$3.*<\/c:lineChart><c:catAx>/s,
+      /<c:barChart>.*val="clustered".*!\$B\$2:\$B\$3.*<\/c:barChart><c:lineChart>.*!\$C\$2:\$C\$3.*<\/c:lineChart><c:catAx>/,
     );
     const alone = xml(spec("combo", { range: "A1:B3" }));
     expect(alone).toContain("<c:barChart>");
     expect(alone).not.toContain("<c:lineChart>");
     // Excel refuses a file with these in any other order.
     expect(xml(spec("line", { trend: true }))).toMatch(
-      /<\/c:marker><c:trendline>.*<c:trendlineType val="linear"\/>.*<\/c:trendline><c:cat>/s,
+      /<\/c:marker><c:trendline>.*<c:trendlineType val="linear"\/>.*<\/c:trendline><c:cat>/,
     );
   });
 
