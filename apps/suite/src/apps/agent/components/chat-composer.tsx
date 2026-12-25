@@ -51,13 +51,10 @@ export function Composer({
   const id = useId();
   const picker = useRef<HTMLInputElement>(null);
   const over = count - MAX_FILES;
-  // Sent while still speaking, a message waits for the last words.
   const sending = useRef(false);
-  const [complete, setComplete] = useState(false);
   // Only where the browser turns speech into words on this device: the sound goes nowhere else.
   const dictation = useDictation((words) => {
     setText([text.trimEnd(), words].filter(Boolean).join(" ").slice(0, TURN_TEXT_LIMIT));
-    setComplete(sending.current);
     input.current?.focus();
   });
   // Tasks has the same button, and its words for what went wrong.
@@ -95,15 +92,13 @@ export function Composer({
       dictation.toggle();
     } else send();
   };
+  // Sent while still speaking, a message waits for the last words, if any come.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, when the listening ends
   useEffect(() => {
-    if (!dictation.listening) sending.current = false;
-  }, [dictation.listening]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: once, with the last words in the box
-  useEffect(() => {
-    if (!complete) return;
-    setComplete(false);
+    if (dictation.listening || !sending.current) return;
+    sending.current = false;
     send();
-  }, [complete]);
+  }, [dictation.listening]);
   const counted = text.length >= TURN_TEXT_LIMIT - 1000;
   return (
     <form

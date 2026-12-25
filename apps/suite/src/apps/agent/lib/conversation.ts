@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 import { type ConversationTurn, toRdf } from "@jeswr/agent-model";
+import type { ContainerMember } from "@jeswr/ldp-container";
 import { serialize } from "@jeswr/rdf-serialize";
 import { type DraftFile, dropFile, messageWords, storedAt, storeFiles } from "./attachments";
 import { plainText } from "./chips";
@@ -123,13 +124,7 @@ export async function appendOwnerTurn(
  */
 export async function emptyConversation(client: AgentClient, conversation: string): Promise<void> {
   const members = await client.list(conversation);
-  for (const { url } of members.filter(({ container }) => container)) {
-    await mapBounded(
-      (await client.list(url)).map((file) => file.url),
-      client.discard,
-    );
-    await client.discard(url);
-  }
+  await discardFolders(client, members);
   const turns = members
     .filter(({ container }) => !container)
     .map(({ url }) => url)
@@ -139,10 +134,24 @@ export async function emptyConversation(client: AgentClient, conversation: strin
   if (last) await client.discard(last);
   await client.discard(conversation);
 }
-/** Delete a conversation that never got a message, and any files that were meant for one. */
+async function discardFolders(client: AgentClient, members: readonly ContainerMember[]) {
+  for (const { url } of members.filter(({ container }) => container)) {
+    await mapBounded(
+      (await client.list(url)).map((file) => file.url),
+      client.discard,
+    );
+    await client.discard(url);
+  }
+}
+/**
+ * Delete a conversation that never got a message, and any files that were meant for one. A message
+ * is never deleted here: if one arrives meanwhile, the pod refuses to delete what holds it.
+ */
 export async function tidyConversation(client: AgentClient, conversation: string): Promise<void> {
-  if ((await client.list(conversation)).every(({ container }) => container))
-    await emptyConversation(client, conversation);
+  const members = await client.list(conversation);
+  if (!members.every(({ container }) => container)) return;
+  await discardFolders(client, members);
+  await client.discard(conversation);
 }
 /**
  * A file of a message that wasn't sent was taken out of it. It leaves the pod too, unless the
@@ -256,10 +265,11 @@ export interface ConversationSummary {
 }
 /** By then, no device is still sending the first message of a conversation. */
 const ABANDONED_MS = 24 * 60 * 60 * 1000;
-async function isAbandoned(client: AgentClient, conversation: string) {
+async function clearAbandoned(client: AgentClient, conversation: string) {
   const { dataset } = await client.graph(conversation);
   const changed = metadataNode(dataset, conversation).text("http://purl.org/dc/terms/modified");
-  return Date.parse(changed ?? "") < Date.now() - ABANDONED_MS;
+  if (Date.parse(String(changed)) < Date.now() - ABANDONED_MS)
+    await tidyConversation(client, conversation);
 }
 /**
  * Every conversation, most recent first, from its first and last message only. One that was
@@ -277,8 +287,7 @@ export async function readConversationList(
       try {
         const { members } = await listed(client, url);
         // A first message that never arrived can leave its files, where nobody would see them.
-        if (!members.length && (await isAbandoned(client, url).catch(() => false)))
-          await tidyConversation(client, url).catch(() => {});
+        if (!members.length) await clearAbandoned(client, url).catch(() => {});
         const [last, first] = await Promise.all(
           [members[0], members.at(-1)].map((member) => member && readTurn(client, member.url)),
         );

@@ -276,7 +276,9 @@ describe("sending files", () => {
   });
   it("clears away a first message that never arrived, a day later", async () => {
     let modified = new Date().toISOString();
+    let refuse = true;
     const { client, send } = await talk((method, url) => {
+      if (method === "DELETE" && refuse) return new Response(null, { status: 500 });
       if (method === "PUT" && url.endsWith("0.ttl")) return new Response(null, { status: 500 });
       if (method !== "GET" || url !== TALK) return undefined;
       const body = `<> a <http://www.w3.org/ns/ldp#Container>; <http://www.w3.org/ns/ldp#contains> <files/>; <http://purl.org/dc/terms/modified> "${modified}"^^<http://www.w3.org/2001/XMLSchema#dateTime>. <files/> a <http://www.w3.org/ns/ldp#Container>.`;
@@ -287,8 +289,37 @@ describe("sending files", () => {
     await readConversationList(client);
     expect(await left()).toBe(1);
     modified = "2026-01-01T00:00:00Z";
+    // The list is there to read all the same when that fails.
+    expect(loadedRecords(await readConversationList(client))).toEqual([]);
+    expect(await left()).toBe(1);
+    refuse = false;
     await readConversationList(client);
     expect(await left()).toBe(0);
+  });
+  it("sends its files again when they were cleared away before another try", async () => {
+    let fail = true;
+    const { client, send } = await talk((method, url) =>
+      fail && method === "PUT" && url.endsWith("0.ttl")
+        ? new Response(null, { status: 500 })
+        : undefined,
+    );
+    const files = [words("a.txt")];
+    await expect(send("Look", files)).rejects.toThrow("500");
+    await tidyConversation(client, TALK);
+    expect(await client.list(client.paths.conversations)).toEqual([]);
+    fail = false;
+    const turn = await send("Look", files);
+    expect((await client.list(`${TALK}files/`)).map(({ url }) => url)).toEqual(turn.attachments);
+  });
+  it("never deletes a message that arrives while the rest is cleared away", async () => {
+    const { client, send } = await talk();
+    const discard = client.discard;
+    vi.spyOn(client, "discard").mockImplementationOnce(async (url) => {
+      await send("Just now", []);
+      return discard(url);
+    });
+    await expect(tidyConversation(client, TALK)).rejects.toThrow("delete");
+    expect(loadedRecords(await readConversationList(client))[0]?.title).toBe("Just now");
   });
   it("stops at a failure that is not about a file being there already", async () => {
     const { send } = await talk((method, url) =>

@@ -967,7 +967,9 @@ listing that shows a new turn starts an ordinary pass, with every check below.
   newest message's files it couldn't be given. A provider may refuse a request because of a file
   that looks sound. The next attempt then leaves out the files of earlier messages, and the one
   after that the newest message's too, so that the owner hears that they couldn't be opened. Files
-  left out this way aren't sent again until the daemon restarts. A daemon from before this feature ignores a message with files.
+  left out this way aren't sent again until the daemon restarts. When a whole window of attempts
+  fails for another reason, such as running out of time, the last attempt of each later window goes
+  without files. A daemon from before this feature ignores a message with files.
 - **Progress.** While the model works, `agent/progress.ttl` names the owner turn being answered,
   what the agent is doing (`looking`, `remembering`, `proposing` or `writing`) and, with an
   Anthropic model, the reply as far as it is written. It is rewritten at most once a second, only

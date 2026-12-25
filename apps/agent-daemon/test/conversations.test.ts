@@ -672,6 +672,30 @@ describe("pictures and files in a message", () => {
     expect(h.converse).toHaveBeenCalledTimes(3);
     expect(given(h, 2)).toEqual([[2, "good.txt", "text/plain"]]);
   });
+  it("answers without a file that makes every try run out of time", async () => {
+    const h = harness();
+    await h.turn(0, "Sum this up", { attachments: [await file(h, "slow.pdf", "%PDF-1.7")] });
+    h.converse.mockImplementation(async ({ files }) => {
+      if (files?.some(({ content }) => content)) throw new GatewayError();
+      return { reply: "I couldn't open slow.pdf.", proposals: [], calls: [] };
+    });
+    let clock = AT;
+    const w = watcher(h, { now: () => clock });
+    for (let round = 0; round < 2; round++) {
+      for (let pass = 0; pass < MAX_ATTEMPTS; pass++) await w.pass();
+      clock += RECHECK_MS;
+    }
+    expect(h.converse).toHaveBeenCalledTimes(2 * MAX_ATTEMPTS);
+    expect((await h.turns()).at(-1)?.text).toBe("I couldn't open slow.pdf.");
+  });
+  it("keeps older files in view when one between them is gone", async () => {
+    const h = harness();
+    await h.turn(0, "Zero", { attachments: [await file(h, "a.txt", "words")] });
+    await h.turn(1, "One", { attachments: [attachmentUrl(CONVERSATION, "gone.txt", "99999998")] });
+    await h.turn(2, "Two");
+    await h.daemon().once();
+    expect(given(h)).toEqual([[0, "a.txt", "text/plain"]]);
+  });
   it("doubts the files of earlier messages before those of the newest", async () => {
     const h = harness();
     await h.turn(0, "First", { attachments: [await file(h, "damaged.pdf", "%PDF-1.7")] });

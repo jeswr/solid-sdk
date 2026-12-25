@@ -235,6 +235,7 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
   async function filesOf(
     conversation: string,
     turns: readonly ConversationTurn[],
+    withhold: boolean,
   ): Promise<ConversationFile[]> {
     const files: ConversationFile[] = [];
     let left = CONTEXT_FILE_BYTES;
@@ -242,7 +243,7 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
     for (let turn = turns.length - 1; turn >= 0 && !full; turn--) {
       const { id, role, attachments = [] } = turns[turn] as ConversationTurn;
       const newest = turn === turns.length - 1;
-      const refused = refusedFiles.has(id);
+      const refused = withhold || refusedFiles.has(id);
       if (role !== "owner" || (refused && !newest)) continue;
       const mine: ConversationFile[] = [];
       for (const url of attachments) {
@@ -257,7 +258,7 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
           left -= bytes.byteLength;
           mine.push({ name, turn, content: { type, bytes } });
         } else if (newest) mine.push({ name, turn });
-        else if (!bytes) {
+        else if (bytes === null) {
           full = true;
           break;
         }
@@ -401,9 +402,13 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
         // Context is read only for a turn that still needs the model.
         const below = numbered.filter(({ n }) => n <= request.n);
         const context = (await recent(below, CONTEXT_TURNS)).reverse();
+        // A file can also make every try run out of time. After a first window of those, the last
+        // try of each goes without files, so that the owner isn't left without an answer.
+        const failed = budget(key, o.now());
         const files = await filesOf(
           conversation,
           context.map((row) => row.turn),
+          !!failed?.windows && failed.count >= MAX_ATTEMPTS - 1,
         );
         const input: ConversationInput = {
           kind: "owner-conversation",

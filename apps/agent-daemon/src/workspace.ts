@@ -388,14 +388,14 @@ export class PodWorkspace {
   }
   /**
    * The bytes of a file that came with a message of this conversation. Only the conversation's own
-   * folder is read, whatever address the message gives. Undefined when the file is gone, too large
-   * or anywhere else; a pod that can't be reached is an error.
+   * folder is read, whatever address the message gives. Undefined when the file is gone or
+   * anywhere else, and null when it is larger than `limit`; a pod that can't be reached is an error.
    */
   async attachment(
     conversation: string,
     url: string,
     limit = MAX_ATTACHMENT_BYTES,
-  ): Promise<Uint8Array | undefined> {
+  ): Promise<Uint8Array | null | undefined> {
     if (!this.isConversation(conversation)) throw new Error("Invalid conversation");
     if (attachmentName(conversation, url) === undefined) return undefined;
     this.assertScope(url);
@@ -407,7 +407,7 @@ export class PodWorkspace {
         return undefined;
       throw this.failure("Pod read failed", error);
     }
-    return this.body(response, Math.min(limit, MAX_ATTACHMENT_BYTES));
+    return (await this.body(response, Math.min(limit, MAX_ATTACHMENT_BYTES))) ?? null;
   }
   /** Reserve the turn's numbered name; false when another writer took it first (412). */
   async appendTurn(turn: ConversationTurn): Promise<boolean> {

@@ -130,10 +130,15 @@ export async function storeFiles(
   conversation: string,
   files: readonly DraftFile[],
 ): Promise<string[]> {
+  const folder = attachmentFolder(conversation);
+  // A long time can pass before another try, and the folder may have been cleared away meanwhile.
+  if (files.some((file) => stored.has(file))) {
+    const there = new Set((await client.list(folder)).map(({ url }) => url));
+    for (const file of files) if (!there.has(String(stored.get(file)))) stored.delete(file);
+  }
   const known = (file: DraftFile) =>
     [file.sent, stored.get(file)].find((url) => url?.startsWith(conversation));
-  if (files.some((file) => !known(file)))
-    await client.createContainer(attachmentFolder(conversation)).catch(taken);
+  if (files.some((file) => !known(file))) await client.createContainer(folder).catch(taken);
   const urls: string[] = [];
   for (const file of files) {
     let url = known(file);

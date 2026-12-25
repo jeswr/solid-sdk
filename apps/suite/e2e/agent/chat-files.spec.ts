@@ -308,4 +308,10 @@ test("speak a message, on a device that can turn speech into words by itself", a
   await box(page).press("Enter");
   await expect(log(page).getByText("Hello. What is on this week? And next week?")).toBeVisible();
   await expect(box(page)).toHaveValue("");
+  // When nothing more was said, what was typed goes all the same.
+  await page.evaluate(() => Object.assign(window, { last: "" }));
+  await box(page).fill("Only typed");
+  await page.getByRole("button", { name: "Speak your message" }).click();
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  await expect(log(page).getByText("Only typed")).toBeVisible();
 });
