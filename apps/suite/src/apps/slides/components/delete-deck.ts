@@ -1,7 +1,33 @@
 // AUTHORED-BY Claude Opus 5.6
 import { toast } from "@jeswr/suite-ui";
+import type { LeftOpen } from "../lib/data/trash";
 import type { SlidesStore } from "../state/slides-store";
 
+/** Part of a deleted presentation couldn't be made private; the person can try again. */
+export function tellStillOpen(
+  name: string,
+  { pictures, comments }: LeftOpen,
+  retry: () => Promise<LeftOpen | undefined>,
+) {
+  const parts = [
+    ...(pictures ? [pictures === 1 ? "a picture from it" : `${pictures} pictures from it`] : []),
+    ...(comments ? ["its comments"] : []),
+  ];
+  toast.error(
+    `People “${name}” was shared with may still be able to open ${parts.join(" and ")}.`,
+    {
+      duration: Number.POSITIVE_INFINITY,
+      action: {
+        label: "Try again",
+        onClick: () =>
+          void retry().then((left) => {
+            if (left) tellStillOpen(name, left, retry);
+            else toast.success(`Only you can open what belongs to “${name}” now`);
+          }),
+      },
+    },
+  );
+}
 /** Deletes a presentation at once, with an Undo until its file moves to Trash. */
 export function deleteWithUndo(store: SlidesStore, url: string, name: string) {
   store.remove(url);

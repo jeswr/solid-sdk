@@ -1247,9 +1247,15 @@ export function useDriveActions() {
         const said = quiet && !result.done.some(({ renamed }) => renamed);
         if (said) return result;
         if (first && result.done.length === 1) {
-          toast.success(
-            first.renamed ? `Restored as ${nameOf(first.url)}` : `Restored ${first.entry.name}`,
-          );
+          const message = first.renamed
+            ? `Restored as ${nameOf(first.url)}`
+            : `Restored ${first.entry.name}`;
+          // A presentation's pictures were made private with it, so it doesn't come back shared.
+          if (first.entry.original.startsWith(new URL("slides/", session.storageUrl).href))
+            toast.success(message, {
+              description: "Only you can open it. Share it again to let others in.",
+            });
+          else toast.success(message);
         } else if (result.done.length > 1) toast.success(`Restored ${result.done.length} items`);
         return result;
       } catch (error) {

@@ -64,7 +64,7 @@ describe("describing a document", () => {
           title: "Seedlings everywhere",
           types: [`${NS.SCHEMA}SocialMediaPosting`],
           modified: new Date("2026-12-01T10:00:00Z"),
-          body: "Second best · Peas and Dana · An old revision · Marigolds too",
+          body: "Second best · Peas and Dana · Marigolds too",
         },
       ],
     ]);
@@ -88,6 +88,20 @@ describe("describing a document", () => {
     // About something that this document doesn't describe, and a record of another document.
     expect(shelf()).toEqual([]);
     expect(shelf(["_", `${NS.CORE}about`, `${url}#work`])).toEqual([]);
+  });
+  // Each saved version repeats the document, so words that were taken out were still found.
+  it("leaves out what earlier versions said, and takes a document of one word", () => {
+    const [item] = describeDocument(
+      url,
+      facts(
+        [`${url}#it`, `${NS.DCT}title`, "Plan"],
+        [`${url}#it`, `${NS.POD_DOCS}body`, "<p>Marigolds</p>"],
+        [`${url}#rev-3`, `${NS.POD_DOCS}body`, "<p>Marigolds and secrets</p>"],
+        // A renamed note was still found, and shown, by the title it used to have.
+        [`${url}#rev-3`, `${NS.DCT}title`, "Divorce lawyer"],
+      ),
+    ).values();
+    expect(item?.body).toBe("Marigolds");
   });
   it("lists each named item of a document without a main one", () => {
     const items = describeDocument(
@@ -161,21 +175,21 @@ describe("the pod index", () => {
     expect(titles(index, "trip").sort()).toEqual(["Trip", "Trip photo.jpg", "trip"]);
   });
 
-  it("falls back to the file name for a document that names nothing", () => {
+  it("falls back to the file name for a document that names nothing", async () => {
     const index = new PodIndex(root);
     const file = entry("drive/readings.ttl");
     index.list(`${root}drive/`, [file], true);
     expect(titles(index, "readings")).toEqual([]);
-    index.describe(file, facts([`${file.url}#x`, `${NS.SCHEMA}color`, "red"]));
+    await index.describe(file, facts([`${file.url}#x`, `${NS.SCHEMA}color`, "red"]));
     expect(titles(index, "readings")).toEqual(["readings.ttl"]);
   });
 
-  it("replaces what a document said before and drops what left a complete listing", () => {
+  it("replaces what a document said before and drops what left a complete listing", async () => {
     const index = new PodIndex(root);
     const note = entry("notes/a.ttl", { modified: new Date(1000) });
     index.list(`${root}notes/`, [note, entry("notes/b.ttl")], true);
-    index.describe(note, facts([`${note.url}#it`, `${NS.DCT}title`, "Tulips"]));
-    index.describe(note, facts([`${note.url}#it`, `${NS.DCT}title`, "Daffodils"]));
+    await index.describe(note, facts([`${note.url}#it`, `${NS.DCT}title`, "Tulips"]));
+    await index.describe(note, facts([`${note.url}#it`, `${NS.DCT}title`, "Daffodils"]));
     expect(titles(index, "tulips")).toEqual([]);
     expect(index.search("daffodils")[0]?.modified).toEqual(new Date(1000));
     expect(index.isCurrent(note)).toBe(true);
@@ -198,10 +212,10 @@ describe("the pod index", () => {
     expect(titles(index, "work")).toEqual([]);
   });
 
-  it("matches words in the text and shows them", () => {
+  it("matches words in the text and shows them", async () => {
     const index = new PodIndex(root);
     const note = entry("notes/a.ttl");
-    index.describe(
+    await index.describe(
       note,
       facts(
         [`${note.url}#it`, `${NS.DCT}title`, "Garden"],
@@ -213,14 +227,56 @@ describe("the pod index", () => {
     ]);
   });
 
-  it("keeps an unread document's old entry, or its name, and has it read again", () => {
+  // Only the first 5,000 characters were searched, so the end of a report was never found.
+  it("finds words anywhere in a long document, and shows the passage they are in", async () => {
+    const index = new PodIndex(root);
+    const report = entry("docs/report.ttl");
+    const page = "<p>The ferry left the harbour on time again.</p>".repeat(5000);
+    await index.describe(
+      report,
+      facts(
+        [`${report.url}#it`, `${NS.DCT}title`, "Yearly report"],
+        [`${report.url}#it`, `${NS.POD_DOCS}body`, `${page}<p>Seals &amp; <b>por</b>poises.</p>`],
+      ),
+    );
+    expect(index.cut).toBe(false);
+    expect(index.search("porpoi")).toMatchObject([
+      { title: "Yearly report", snippet: "…on time again. Seals & porpoises." },
+    ]);
+  });
+
+  it("says when a text is longer than what is searched", async () => {
+    const index = new PodIndex(root);
+    const file = entry("notes/a.ttl");
+    const said = facts([`${file.url}#it`, `${NS.DCT}title`, "Log"]);
+    await index.describe(file, said, "tide ".repeat(210_000));
+    expect(index.cut).toBe(true);
+    expect(titles(index, "tide")).toEqual(["Log"]);
+  });
+
+  it("changes nothing when the account goes while a long text is read", async () => {
+    const index = new PodIndex(root);
+    const file = entry("notes/a.ttl");
+    const left = new AbortController();
+    const reading = index.describe(
+      file,
+      facts([`${file.url}#it`, `${NS.DCT}title`, "Tulips"]),
+      "bulbs ".repeat(20_000),
+      left.signal,
+    );
+    left.abort();
+    await expect(reading).rejects.toThrow();
+    expect(titles(index, "tulips")).toEqual([]);
+  });
+
+  it("keeps an unread document's old entry, or its name, and has it read again", async () => {
     const index = new PodIndex(root);
     const modified = new Date(1000);
     const file = entry("drive/tulips.ttl", { modified });
     index.unread(file);
     expect(titles(index, "tulips")).toEqual(["tulips.ttl"]);
     expect(index.isCurrent(file)).toBe(false);
-    index.describe(file, facts([`${file.url}#it`, `${NS.DCT}title`, "Tulips"]));
+    await index.describe(file, facts([`${file.url}#it`, `${NS.DCT}title`, "Tulips"]));
     expect(index.isCurrent(file)).toBe(true);
     index.unread(file);
     expect(titles(index, "tulips")).toEqual(["Tulips"]);
@@ -238,14 +294,14 @@ describe("the pod index", () => {
     expect(index.isCurrent(file)).toBe(true);
   });
 
-  it("dates mail by the conversation, never by when its file was written", () => {
+  it("dates mail by the conversation, never by when its file was written", async () => {
     const index = new PodIndex(root);
     const modified = new Date("2026-12-23T09:00:00Z");
     const [undated, dated] = ["a", "b"].map((id) =>
       entry(`mail/me/threads/${id}.ttl`, { modified }),
     ) as [Entry, Entry];
-    index.describe(undated, facts([`${undated.url}#it`, `${NS.DCT}title`, "Harbour map"]));
-    index.describe(
+    await index.describe(undated, facts([`${undated.url}#it`, `${NS.DCT}title`, "Harbour map"]));
+    await index.describe(
       dated,
       facts(
         [`${dated.url}#it`, `${NS.DCT}title`, "Garden plan"],

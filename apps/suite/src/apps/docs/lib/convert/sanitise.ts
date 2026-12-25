@@ -117,10 +117,11 @@ export function sanitiseImport(html: string, skipped: SkippedItem[] = []): strin
   const allowedAttributes: Record<string, string[]> = {
     a: ["href", "title", "data-chip", "data-chip-kind", "data-chip-label"],
     img: ["src", "alt", "width", "height"],
-    th: ["colspan", "rowspan"],
-    td: ["colspan", "rowspan"],
+    th: ["colspan", "rowspan", "colwidth"],
+    td: ["colspan", "rowspan", "colwidth"],
     ol: ["start", "type", "data-list-type"],
     ul: ["data-type"],
+    hr: ["data-kind"],
     li: ["data-type", "data-checked"],
     // The suite's own indent marker; the editor validates its level on parse.
     ...Object.fromEntries(["p", "h1", "h2", "h3"].map((tag) => [tag, ["data-indent"]])),

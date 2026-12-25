@@ -14,8 +14,20 @@ import {
   pptxExportWarning,
   xmlText,
 } from "../../src/apps/slides/lib/pptx";
-import { markdownParagraphs, plainParagraphs, pptxFit } from "../../src/apps/slides/lib/pptx-text";
+import {
+  columnShares,
+  isPptxTable,
+  markdownParts,
+  type PptxTable,
+  partHeights,
+  partsFit,
+  plainParagraphs,
+  pptxFit,
+} from "../../src/apps/slides/lib/pptx-text";
 import "../drive-ui-dom";
+
+// Not among the globals the shared harness sets up.
+Object.assign(globalThis, { DOMParser: (window as Window & typeof globalThis).DOMParser });
 
 const png = (width: number, height: number): PptxImage => ({
   type: "image/png",
@@ -459,6 +471,8 @@ it("warns about skipped images and drawings the export leaves out (review L3)", 
     "1 image couldn't be included. PowerPoint export supports PNG, JPEG and GIF images. 2 slides' drawings aren't included. Linked drawings aren't exported to PowerPoint.",
   );
 });
+const markdownParagraphs = (markdown: string) =>
+  markdownParts(markdown).flatMap((part) => (isPptxTable(part) ? [] : part));
 it("reads slide text as headings, lists with levels, quotes and formatted runs", () => {
   expect(
     markdownParagraphs(
@@ -495,7 +509,7 @@ it("reads slide text as headings, lists with levels, quotes and formatted runs",
       quote: true,
       runs: [{ text: "Said" }, { text: "", lineBreak: true }, { text: "twice" }],
     },
-    { level: 0, scale: 1, runs: [] },
+    { level: 0, scale: 1, rule: true, runs: [] },
     { level: 0, scale: 1, runs: [{ text: "two * three snake_case" }] },
   ]);
   expect(markdownParagraphs(" \n\n")).toEqual([]);
@@ -527,7 +541,12 @@ it("keeps code line by line, and the words of what the editor does not model", (
     },
   ]);
   expect(markdownParagraphs("```\n```")[0]?.runs).toEqual([{ text: "", code: true }]);
-  expect(markdownParagraphs("| a | **b** |\n|---|---|\n| 1 | <i>2</i> |")).toEqual([
+  // A table with HTML in a cell is still one, with the cell's words.
+  const [table, ...others] = markdownParts("| a |\n|---|\n| <i>2</i> |");
+  expect(others).toEqual([]);
+  expect((table as PptxTable).rows[1]?.[0]?.paragraph.runs).toEqual([{ text: "2" }]);
+  // One in a quote has no cells to export.
+  expect(markdownParagraphs("> | a | **b** |\n> |---|---|\n> | 1 | <i>2</i> |")).toEqual([
     { level: 0, scale: 1, runs: [{ text: "| a | b |" }] },
     { level: 0, scale: 1, runs: [{ text: "| 1 | 2 |" }] },
   ]);
@@ -594,4 +613,65 @@ it("sets text smaller when it would run out of its box", () => {
     pptxFit(plainParagraphs("a".repeat(400)), box),
   );
   expect(pptxFit(markdownParagraphs(`\`\`\`\n${"x\n".repeat(30)}\`\`\``), box)).toBeLessThan(0.6);
+});
+
+it("writes a table as one, between the text around it", () => {
+  const body =
+    "Before\n\n| Item | Who | Cost |\n| --- | :-: | --: |\n| [Rope](https://x.example/) | A<br>B | 4 |\n\nAfter\n\n- Last";
+  const file = (theme: Deck["theme"], more = {}) =>
+    open(deckToPptx(deck([slide("a", 0, { title: "Costs", body, ...more })], { theme })));
+  const written = file("light");
+  const xml = written.xml("ppt/slides/slide1.xml");
+  const text = written.text("ppt/slides/slide1.xml");
+  const tags = (name: string) => [...xml.getElementsByTagName(name)];
+  expect(tags("a:tr").map((row) => row.getElementsByTagName("a:tc").length)).toEqual([3, 3]);
+  expect(tags("a:tc").map((cell) => cell.textContent)).toEqual([
+    "Item",
+    "Who",
+    "Cost",
+    "Rope",
+    "AB",
+    "4",
+  ]);
+  expect(text).toMatch(/ algn="ctr".{0,300}<a:t>A<\/a:t>/);
+  expect(text).toMatch(/ algn="r".{0,300}<a:t>4<\/a:t>/);
+  expect(text).toMatch(/ b="1" dirty="0">.{0,120}<a:t>Item<\/a:t>/);
+  expect(text).toContain('<a:hlinkClick r:id="rId3"/>');
+  // A quarter of the text's colour on the slide's own, so the lines stay faint in every theme.
+  expect(text).toContain('<a:srgbClr val="');
+  // Only the first text is the slide's body, and nothing lies on anything else.
+  expect(text.match(/<p:ph type="body"/g)).toHaveLength(1);
+  const places = [...tags("p:sp").slice(-2), ...tags("p:graphicFrame")]
+    .map((part) => {
+      const at = Number(part.getElementsByTagName("a:off")[0]?.getAttribute("y"));
+      return [at, at + Number(part.getElementsByTagName("a:ext")[0]?.getAttribute("cy"))];
+    })
+    .sort(([a = 0], [b = 0]) => a - b) as [number, number][];
+  expect(places).toHaveLength(3);
+  places.slice(1).forEach(([top], at) => {
+    expect(top).toBeGreaterThan((places[at] as [number, number])[1]);
+  });
+  const ids = tags("p:cNvPr").map((name) => name.getAttribute("id"));
+  expect(new Set(ids).size).toBe(ids.length);
+  const line = (xml: string) => /<a:srgbClr val="(\w+)"/.exec(xml)?.[1];
+  expect(line(file("dark").text("ppt/slides/slide1.xml"))).not.toBe(line(text));
+  expect(line(file("light", { layout: "section" }).text("ppt/slides/slide1.xml"))).not.toBe(
+    line(text),
+  );
+});
+it("sets a long table smaller, and gives wide columns more room than narrow ones", () => {
+  const rows = (count: number) =>
+    markdownParts(
+      `| N | Words |\n| - | - |\n${"| 1 | several words in this one |\n".repeat(count)}`,
+    );
+  const box = { w: 800, h: 300 };
+  expect(partsFit(rows(2), box, 24)).toBe(1);
+  const long = partsFit(rows(14), box, 24);
+  expect(long).toBeLessThan(0.8);
+  const total = partHeights(rows(14), box.w, 24 * long).reduce((sum, height) => sum + height, 0);
+  expect(total).toBeLessThanOrEqual(box.h);
+  const [table] = rows(1).filter(isPptxTable);
+  const [narrow = 0, wide = 0] = columnShares(table as PptxTable);
+  expect(wide).toBeGreaterThan(narrow * 2);
+  expect(narrow + wide).toBeCloseTo(1);
 });

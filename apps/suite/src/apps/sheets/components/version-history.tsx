@@ -7,16 +7,21 @@ import {
   DialogDescription,
   DialogTitle,
   Input,
+  toast,
 } from "@jeswr/suite-ui";
 import { useEffect, useId, useRef, useState } from "react";
-import type { Snapshot } from "../lib/contract";
+import { formatDateTime } from "@/lib/dates";
+import { useDisplayNames } from "@/lib/profile/use-display-names";
+import type { SheetEngine, Snapshot } from "../lib/contract";
 import { loadEngine } from "../lib/engine";
 import type { SheetVersion, VersionHistory } from "../lib/versions";
+import { ChartWorkspace } from "./chart-workspace";
 
 /** A separate read-only engine has no change listeners or save connection. */
 export function VersionPreview({ snapshot }: { snapshot: Snapshot }) {
   const host = useRef<HTMLDivElement>(null);
   const [error, setError] = useState(false);
+  const [engine, setEngine] = useState<SheetEngine>();
   useEffect(() => {
     let live = true;
     let dispose: (() => void) | undefined;
@@ -30,8 +35,15 @@ export function VersionPreview({ snapshot }: { snapshot: Snapshot }) {
         dark: document.documentElement.classList.contains("dark"),
         compact: true,
       });
-      if (!live) engine.dispose();
-      else dispose = () => engine.dispose();
+      if (!live) {
+        engine.dispose();
+        return;
+      }
+      setEngine(engine);
+      dispose = () => {
+        setEngine(undefined);
+        engine.dispose();
+      };
     })().catch(() => {
       if (live) setError(true);
     });
@@ -44,6 +56,8 @@ export function VersionPreview({ snapshot }: { snapshot: Snapshot }) {
     <section aria-label="Version preview" className="sht-version-preview">
       {error && <p role="alert">Couldn't preview this version.</p>}
       <div ref={host} className="sht-version-grid" />
+      {/* It draws the charts over the cells, and asking for it lets a finger scroll them. */}
+      {engine && <ChartWorkspace engine={engine} snapshot={snapshot} readOnly open={false} />}
     </section>
   );
 }
@@ -80,6 +94,11 @@ export function SheetVersionHistory({
   const permission = useRef(readOnly);
   permission.current = readOnly;
   const nameId = useId();
+  const nameOf = useDisplayNames(versions.flatMap(({ author }) => author ?? []));
+  const nameField = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (naming) nameField.current?.focus();
+  }, [naming]);
   useEffect(() => {
     let active = true;
     live.current = true;
@@ -150,6 +169,11 @@ export function SheetVersionHistory({
       <DialogContent
         className="sht-history-dialog"
         onInteractOutside={(event) => event.preventDefault()}
+        onOpenAutoFocus={(event) => {
+          if (!nameField.current) return;
+          event.preventDefault();
+          nameField.current.focus();
+        }}
       >
         <DialogTitle>Version history</DialogTitle>
         <DialogDescription>Browse saved versions. Previews are view only.</DialogDescription>
@@ -183,16 +207,17 @@ export function SheetVersionHistory({
                     onClick={() => void choose(version)}
                   >
                     <span>{version.name ?? "Automatic version"}</span>
-                    <time dateTime={version.created}>
-                      {new Date(version.created).toLocaleString()}
-                    </time>
-                    <small>{version.author ?? "Unknown author"}</small>
+                    <time dateTime={version.created}>{formatDateTime(version.created)}</time>
+                    <small>{version.author ? nameOf(version.author) : "Unknown author"}</small>
                   </button>
                 </li>
               ))}
             </ul>
           </div>
           <div>
+            {!selected && !naming && !loading && versions.length > 0 && (
+              <p>Choose a version to see it here.</p>
+            )}
             {preview && <VersionPreview snapshot={preview} />}
             {selected && (
               <div className="sht-version-actions">
@@ -281,6 +306,7 @@ export function SheetVersionHistory({
             )}
             {naming && !readOnly && (
               <form
+                className="sht-version-name"
                 onSubmit={(event) => {
                   event.preventDefault();
                   if (permission.current || !name.trim()) return;
@@ -290,6 +316,11 @@ export function SheetVersionHistory({
                       await prepare();
                       if (permission.current) return;
                       await history.capture(name.trim());
+                      if (namingCurrent && live.current) {
+                        toast.success(`Saved this version as ${name.trim()}.`);
+                        close();
+                        return;
+                      }
                     }
                     const entries = await history.list();
                     if (!live.current) return;
@@ -301,22 +332,25 @@ export function SheetVersionHistory({
               >
                 <label htmlFor={nameId}>Version name</label>
                 <Input
+                  ref={nameField}
                   id={nameId}
                   value={name}
                   maxLength={200}
                   onChange={(event) => setName(event.target.value)}
                 />
-                <Button type="submit" disabled={busy || !name.trim()}>
-                  Save name
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={busy}
-                  onClick={() => setNaming(false)}
-                >
-                  Cancel
-                </Button>
+                <div className="sht-version-actions">
+                  <Button type="submit" disabled={busy || !name.trim()}>
+                    Save name
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => (namingCurrent && !selected ? close() : setNaming(false))}
+                  >
+                    Cancel
+                  </Button>
+                </div>
               </form>
             )}
             {confirm && !readOnly && (

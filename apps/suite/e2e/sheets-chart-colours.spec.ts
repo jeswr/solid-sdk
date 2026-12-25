@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { ChartSvg } from "../src/apps/sheets/components/chart-workspace";
+import { ChartSvg } from "../src/apps/sheets/components/chart-svg";
 import type { ChartSpec } from "../src/apps/sheets/lib/charts/spec";
 
 const suiteTokens = readFileSync(

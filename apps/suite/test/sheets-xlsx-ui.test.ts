@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
   session: null as { fetch: typeof fetch; storageUrl: string; webId: string } | null,
   mount: vi.fn<MountEngine>(),
   push: vi.fn(),
-  toast: { error: vi.fn() },
+  toast: { error: vi.fn(), info: vi.fn() },
 }));
 vi.mock("@/lib/session/pod-session", () => ({
   usePodSessionState: () => ({ status: "ready", session: mocks.session }),
@@ -253,7 +253,11 @@ it.each([
   await vi.waitFor(() => expect(mocks.push).toHaveBeenCalled());
   const book = await create.mock.results[0]?.value;
   if (!book) throw new Error("Missing imported workbook");
-  expect(create).toHaveBeenCalledWith({ title: name.replace(/\.xlsx$/i, ""), data: bytes });
+  expect(create).toHaveBeenCalledWith({
+    title: name.replace(/\.xlsx$/i, ""),
+    data: bytes,
+    leftOut: [],
+  });
   expect(mocks.push).toHaveBeenCalledWith(workbookHref(book.container));
   expect(book.metadata.sheets).toEqual([{ number: 1, name: "Data" }]);
   expect(book.snapshot.sheets).toMatchObject({ sheet1: { cellData: { 0: { 0: { v: 42 } } } } });
@@ -262,7 +266,15 @@ it.each([
 
 it.each([
   ["broken.xlsx", "Couldn't read this Excel file. Choose a valid .xlsx file."],
-  ["macro.xlsm", "Couldn't import this Excel file"],
+  // These two said nothing about what to do; the old formats opened as a sheet of nonsense.
+  [
+    "macro.xlsm",
+    "Sheets can't open Excel files with macros (.xlsm). Save this file as .xlsx, then upload it again.",
+  ],
+  [
+    "budget.xls",
+    "Sheets opens .xlsx and .csv files. Save this file as .xlsx, then upload it again.",
+  ],
   ["offline.xlsx", "Couldn't import this Excel file"],
 ])("shows an Excel failure toast for %s", async (name, message) => {
   if (name === "offline.xlsx")
@@ -274,6 +286,31 @@ it.each([
   await vi.waitFor(() => expect(mocks.toast.error).toHaveBeenCalledWith(message));
   expect(mocks.push).not.toHaveBeenCalled();
   await ui.unmount();
+});
+
+it("lists what an Excel upload left out until the person closes it", async () => {
+  const ui = await mount(h(UploadSpreadsheet));
+  await choose(
+    new File([fixture({ "xl/worksheets/data.xml": cellsXml("") }) as BlobPart], "whole.xlsx"),
+  );
+  await vi.waitFor(() => expect(mocks.push).toHaveBeenCalledOnce());
+  expect(mocks.toast.info).not.toHaveBeenCalled();
+  const locked = cellsXml("").replace("</sheetData>", '</sheetData><sheetProtection sheet="1"/>');
+  await choose(new File([fixture({ "xl/worksheets/data.xml": locked }) as BlobPart], "part.xlsx"));
+  await vi.waitFor(() => expect(mocks.push).toHaveBeenCalledTimes(2));
+  // The import used to say nothing about what it dropped.
+  const [title, options] = mocks.toast.info.mock.calls[0] as [
+    string,
+    { description: ReactNode; duration: number },
+  ];
+  expect(title).toBe("Some of this Excel file was left out");
+  expect(options.duration).toBe(Number.POSITIVE_INFINITY);
+  await ui.unmount();
+  const note = await mount(h("div", {}, options.description));
+  expect([...document.querySelectorAll("li")].map((item) => item.textContent)).toEqual([
+    "Sheet protection: anyone who can edit can change every cell",
+  ]);
+  await note.unmount();
 });
 
 it("keeps CSV import, empty selection and CSV failure behavior", async () => {

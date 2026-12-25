@@ -12,6 +12,7 @@ import { RequestAccess } from "../../../shell/share/request-access";
 import { accessRequestProps } from "../../../shell/share/request-props";
 import { plainFileHref } from "../../drive/lib/files/urls";
 import { useForeignOwner } from "../../drive/state/foreign-owner";
+import { commentsFolder } from "../lib/data/comment-access";
 import { forgetPictures } from "../lib/data/pictures";
 import { mayOpenDeck } from "../lib/deck-link";
 import { rememberSharedDeck } from "../state/shared-decks";
@@ -148,7 +149,12 @@ export function OpenDeck({
           body="If it was shared with you, open it with your account."
           onBack={onBack}
         >
-          <OpenSharedLink grant={grant} addresses={[url]} kind="presentation" onGranted={agreed} />
+          <OpenSharedLink
+            grant={grant}
+            addresses={[url, commentsFolder(url)]}
+            kind="presentation"
+            onGranted={agreed}
+          />
         </Page>
       );
     const code = status(failure);
@@ -235,7 +241,12 @@ export function OpenDeck({
         </Button>
       )}
       {asking && grant && (
-        <OpenSharedLink grant={grant} addresses={[url]} kind="presentation" onGranted={agreed} />
+        <OpenSharedLink
+          grant={grant}
+          addresses={[url, commentsFolder(url)]}
+          kind="presentation"
+          onGranted={agreed}
+        />
       )}
       {hidden.length > 0 && grant && (
         <OpenSharedLink

@@ -17,7 +17,7 @@ let source: PodSearchSource;
 const request = vi.fn<typeof fetch>();
 const signal = () => new AbortController().signal;
 
-async function put(path: string, title: string) {
+async function put(path: string, title: string, text?: string) {
   const url = root + path;
   const body = await new Promise<string>((resolve, reject) => {
     const writer = new Writer();
@@ -26,6 +26,12 @@ async function put(path: string, title: string) {
       DataFactory.namedNode(`${NS.DCT}title`),
       DataFactory.literal(title),
     );
+    if (text)
+      writer.addQuad(
+        DataFactory.namedNode(`${url}#it`),
+        DataFactory.namedNode(`${NS.POD_DOCS}body`),
+        DataFactory.literal(text),
+      );
     writer.end((error, result) => (error ? reject(error) : resolve(result)));
   });
   const response = await pod.fetch(url, {
@@ -202,12 +208,23 @@ it("looks again at a change that could not be read, without waiting for the next
 it("says a document too large to read was not searched", async () => {
   await put("notes/a.ttl", "Tulips");
   await search("tulips");
-  await put("notes/a.ttl", `Tulips ${"x".repeat(300_000)}`);
+  await put("notes/a.ttl", `Tulips ${"x".repeat(9_000_000)}`);
   source.changed(`${root}notes/a.ttl`);
   expect(await search("tulips")).toMatchObject({ titles: ["Tulips"], partial: true });
   later();
   expect(await search("tulips")).toMatchObject({ titles: ["Tulips"], partial: true });
 });
+
+// Documents over 256 KB, which a report and its earlier versions soon are, were not read at all.
+it("reads long documents, and the ones that did not fit at the next look", async () => {
+  const text = `${"filler words ".repeat(560_000)} the end`;
+  for (let index = 0; index < 8; index++) await put(`notes/${index}.ttl`, `Report ${index}`, text);
+  const first = await search("filler");
+  expect(first).toMatchObject({ partial: true });
+  expect(first.titles).toHaveLength(6);
+  later();
+  expect((await search("filler")).titles).toHaveLength(8);
+}, 30_000);
 
 it("answers at once with what it has while the storage is slow", async () => {
   await put("notes/a.ttl", "Tulips");
@@ -269,4 +286,17 @@ it("still finds a spreadsheet by name when its cells can't be read, and says so"
   await pod.fetch(`${root}sheets/lisbon/workbook.json`, { method: "DELETE" });
   source.changed(`${root}sheets/lisbon/workbook.json`);
   expect(await search("lisbon")).toMatchObject({ titles: ["Lisbon costs"], partial: true });
+});
+
+// Later searches skipped the document as already read, and then said that nothing matches.
+it("keeps saying that a very long document was searched in part", async () => {
+  await put("notes/long.ttl", "Log", `${"tide ".repeat(210_000)}zebra`);
+  expect(await search("zebra")).toMatchObject({ titles: [], partial: true });
+  later();
+  expect(await search("zebra")).toMatchObject({ titles: [], partial: true });
+  await put("notes/long.ttl", "Log zebra");
+  source.changed(`${root}notes/long.ttl`);
+  const found = await search("zebra");
+  expect(found.titles).toEqual(["Log zebra"]);
+  expect(found.partial).toBeUndefined();
 });

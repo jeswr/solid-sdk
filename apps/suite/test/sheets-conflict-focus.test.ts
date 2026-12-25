@@ -601,6 +601,8 @@ it("shows View only, disables engine editing and skips autosave for a reader", a
   expect(engine.setReadOnly).toHaveBeenCalledWith(true);
   expect(editor.host.textContent).toContain("View only");
   expect(button(editor.host, "Share").disabled).toBe(true);
+  // This engine has nowhere to draw over its cells, so the panel shows the chart itself.
+  await click(editor.host.querySelector('[aria-label="Show charts"]') as Element);
   await vi.waitFor(async () => {
     await act(() => {});
     expect(editor.host.querySelector("svg title")?.textContent).toBe("Shared chart");

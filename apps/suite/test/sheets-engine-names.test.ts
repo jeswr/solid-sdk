@@ -27,3 +27,16 @@ it("names the buttons Univer draws as bare icons, and those it draws later", asy
   await Promise.resolve();
   expect(names().at(-1)).toBeNull();
 });
+
+// The boxes in a filter's list had no name at all.
+it("names the box of a filter's value after the words beside it", () => {
+  const panel = document.createElement("div");
+  document.body.append(panel);
+  const box = (inside: string, beside: string) =>
+    `<div><label><input type="checkbox">${inside}</label>${beside}</div>`;
+  panel.innerHTML = `<div data-u-comp="sheets-filter-panel">${box("", "<div>South</div><div>(2)</div>")}${box("Select all", "")}${box("", "")}</div>`;
+  nameButtons(document.createElement("div")).dispose();
+  expect(
+    [...panel.querySelectorAll("input")].map((input) => input.getAttribute("aria-label")),
+  ).toEqual(["South", null, null]);
+});

@@ -167,6 +167,8 @@ export function CellComments({
     entry?: CellComment;
   }>();
   const [text, setText] = useState("");
+  /** What was typed in the forms that another one took the place of. */
+  const unsent = useRef(new Map<string, string>());
   const [error, setError] = useState<string>();
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -240,6 +242,7 @@ export function CellComments({
     setThreads([]);
     setComposer(undefined);
     setText("");
+    unsent.current.clear();
     setError(undefined);
     setSent(false);
     setBusy(false);
@@ -275,6 +278,19 @@ export function CellComments({
       (!permissions.append
         ? "You can read these comments, but only people the owner lets comment can add one."
         : undefined));
+  const draftKey = (kind: string, entry?: CellComment) => `${kind} ${entry?.url ?? ""}`;
+  const key = composer && draftKey(composer.kind, composer.entry);
+  const keepDraft = () => {
+    if (!key) return;
+    if (text.trim()) unsent.current.set(key, text);
+    else unsent.current.delete(key);
+  };
+  /** The form is done with, sent or cancelled. */
+  const endDraft = () => {
+    unsent.current.delete(key as string);
+    setComposer(undefined);
+    setText("");
+  };
   const start = (kind: "add" | "reply" | "edit", entry?: CellComment) => {
     if (lifetime.locked || !loaded) return;
     if (
@@ -286,7 +302,12 @@ export function CellComments({
       return;
     setOpen(true);
     setSent(false);
-    setText(kind === "edit" ? (entry as CellComment).text : "");
+    // One form at a time. Coming back to one finds what was typed in it, and Add comment moves
+    // its words to the selected cell.
+    keepDraft();
+    setText(
+      unsent.current.get(draftKey(kind, entry)) ?? (kind === "edit" && entry ? entry.text : ""),
+    );
     setComposer({
       kind,
       ...(entry ? { entry } : {}),
@@ -317,7 +338,8 @@ export function CellComments({
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, []);
-  const run = async (work?: () => Promise<unknown>, markSent = false) => {
+  /** `ends`: whether the open form is done with after this. */
+  const run = async (work?: () => Promise<unknown>, markSent = false, ends = true) => {
     if (lifetime.locked) return;
     lifetime.locked = true;
     setBusy(true);
@@ -325,8 +347,8 @@ export function CellComments({
       if (work) {
         await work();
         if (!isCurrent()) return;
-        setComposer(undefined);
-        setText("");
+        // Resolving or deleting something else leaves a half-written reply alone.
+        if (ends) endDraft();
         setSent(markSent);
       }
       setError(undefined);
@@ -407,7 +429,10 @@ export function CellComments({
               variant="ghost"
               onClick={() => {
                 setOpen(false);
-                if (!busy) setComposer(undefined);
+                if (!busy) {
+                  keepDraft();
+                  setComposer(undefined);
+                }
                 toggle.current?.focus();
               }}
             >
@@ -475,7 +500,7 @@ export function CellComments({
                 variant="ghost"
                 disabled={busy}
                 onClick={() => {
-                  setComposer(undefined);
+                  endDraft();
                   toggle.current?.focus();
                 }}
               >
@@ -524,7 +549,13 @@ export function CellComments({
                         variant="ghost"
                         size="sm"
                         disabled={busy || !loaded}
-                        onClick={() => void run(() => store.delete(comment, webId))}
+                        onClick={() =>
+                          void run(
+                            () => store.delete(comment, webId),
+                            false,
+                            comment.url === composer?.entry?.url,
+                          )
+                        }
                       >
                         Delete
                       </Button>
@@ -563,7 +594,10 @@ export function CellComments({
                         title={reason}
                         onClick={() => start("reply", root)}
                       >
-                        Reply
+                        {unsent.current.has(draftKey("reply", root)) &&
+                        !(composer?.kind === "reply" && composer.entry?.url === root.url)
+                          ? "Continue reply"
+                          : "Reply"}
                       </Button>
                     </CommentHint>
                     <Button
@@ -575,7 +609,9 @@ export function CellComments({
                           ? "Only people who can edit can resolve comments."
                           : undefined
                       }
-                      onClick={() => void run(() => store.resolve(root, !root.resolved))}
+                      onClick={() =>
+                        void run(() => store.resolve(root, !root.resolved), false, false)
+                      }
                     >
                       {root.resolved ? "Reopen" : "Resolve"}
                     </Button>

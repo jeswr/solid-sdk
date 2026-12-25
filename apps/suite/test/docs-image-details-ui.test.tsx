@@ -76,6 +76,33 @@ it("clears a caption left empty", async () => {
   expect(imageAttrs().caption).toBeNull();
 });
 
+// A click in the text closed the question and threw the pasted picture away without a word.
+it("keeps a picture that waits for its description when the page is clicked", async () => {
+  const close = vi.fn();
+  const file = new File(["pixels"], "new.png", { type: "image/png" });
+  render(<ImageUpload editor={editor} runtime={runtime} file={file} figure close={close} />);
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve));
+  });
+  fireEvent.pointerDown(document.body);
+  fireEvent.click(document.body);
+  expect(close).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: "Insert image" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(close).toHaveBeenCalledOnce();
+});
+
+it("closes the details of a picture in the document when the page is clicked", async () => {
+  const close = vi.fn();
+  render(<ImageUpload editor={editor} runtime={runtime} file={null} figure close={close} />);
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve));
+  });
+  fireEvent.pointerDown(document.body);
+  fireEvent.click(document.body);
+  expect(close).toHaveBeenCalledOnce();
+});
+
 it("replaces the image's bytes, keeping its size and alignment", async () => {
   const close = vi.fn();
   render(<ImageUpload editor={editor} runtime={runtime} file={null} figure close={close} />);
@@ -176,4 +203,18 @@ it("captions a newly inserted image and keeps the plain alt-text popover for oth
   expect(screen.getByRole("heading", { name: "Alt text" })).toBeTruthy();
   expect(screen.queryByLabelText("Caption (optional)")).toBeNull();
   expect(screen.getByRole("button", { name: "Save alt text" })).toBeTruthy();
+});
+
+// Each picture had to be described before it could be put in: one more step than writing needs.
+it("inserts a picture without waiting for a description", async () => {
+  editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+  const file = new File(["pixels"], "chart.png", { type: "image/png" });
+  const close = vi.fn();
+  render(<ImageUpload editor={editor} runtime={runtime} file={file} figure close={close} />);
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Insert image" }));
+  });
+  await waitFor(() => expect(close).toHaveBeenCalledOnce());
+  const inserted = editor.getJSON().content?.filter((node) => node.type === "image") ?? [];
+  expect(inserted[1]?.attrs?.alt).toBeNull();
 });

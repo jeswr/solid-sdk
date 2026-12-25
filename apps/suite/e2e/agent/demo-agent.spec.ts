@@ -166,6 +166,22 @@ test("a message waits while sending is switched off, and goes once it is on", as
   });
 });
 
+test("the shopping list and a lunch each get a card to add", async ({ page }) => {
+  // The agent used to answer both of these with what it can't do.
+  await page.goto("/agent/chat?new=1");
+  await say(page, "Add milk to my shopping list");
+  await expect(answer(page)).toContainText("I can't open your shopping list in this demo", {
+    timeout: 15_000,
+  });
+  const task = answer(page).getByRole("article");
+  await expect(task).toContainText("Buy milk");
+  await expect(task.getByRole("button", { name: "Add to Tasks", exact: true })).toBeEnabled();
+  await say(page, "Book lunch with Bob on Tuesday at 1pm");
+  const event = answer(page).getByRole("article");
+  await expect(event).toContainText("Lunch with Bob", { timeout: 15_000 });
+  await expect(event.getByRole("button", { name: "Add to calendar", exact: true })).toBeEnabled();
+});
+
 test("a task and an event asked for are added by the owner, with a button", async ({
   page,
 }, info) => {
