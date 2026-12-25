@@ -1,0 +1,398 @@
+// AUTHORED-BY Claude Opus 5.6
+import { expect, type Page, test } from "@playwright/test";
+import { seedDemoSession } from "../demo-session";
+import { openMoney } from "./open";
+
+test.use({ locale: "en-GB" });
+test.beforeEach(async ({ page }) => {
+  await seedDemoSession(page);
+  await page.clock.setFixedTime(new Date("2026-11-20T12:00:00Z"));
+});
+
+const rows = (page: Page) => page.locator(".mon-tx");
+const main = (page: Page) => page.getByRole("main");
+const h1 = (page: Page, name: string) =>
+  expect(page.getByRole("heading", { level: 1, name, exact: true })).toBeVisible();
+/** Everything has been written, so the page may be left. */
+const saved = (page: Page) => expect(page.locator(".mon-save")).toBeEmpty();
+async function choose(page: Page, label: string, value: string | RegExp) {
+  await page.getByRole("combobox", { name: label, exact: true }).filter({ visible: true }).click();
+  await page.getByRole("option", { name: value, exact: true }).click();
+}
+async function openFilters(page: Page) {
+  const toggle = page.getByRole("button", { name: /^Filters/ });
+  if ((await toggle.isVisible()) && (await toggle.getAttribute("aria-expanded")) === "false")
+    await toggle.click();
+}
+async function startAdding(page: Page) {
+  await page
+    .getByRole("button", { name: "Add transaction", exact: true })
+    .filter({ visible: true })
+    .first()
+    .click();
+  return page.getByRole("dialog", { name: "Add transaction", exact: true });
+}
+async function noSidewaysScroll(page: Page) {
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+}
+/** Money as it is for someone who has just signed up. */
+async function emptyMoney(page: Page) {
+  await openMoney(page, "/money");
+  await expect(main(page).getByRole("link", { name: "Current account" }).first()).toBeVisible();
+  await page.evaluate(async () => {
+    const pod = window.__suiteDemoPod;
+    if (!pod) throw new Error("Missing demo fixture hook");
+    const root = new URL("money/", pod.root).href;
+    for (const [url] of pod.snapshot().resources) {
+      if (!url.startsWith(root) || url === `${root}.sample-complete`) continue;
+      const etag = (await pod.fetch(url)).headers.get("etag") ?? "";
+      const gone = await pod.fetch(url, { method: "DELETE", headers: { "if-match": etag } });
+      if (!gone.ok) throw new Error(`Can't delete fixture: ${url}`);
+    }
+  });
+  await page.reload();
+}
+const statement = (lines: readonly string[]) => ({
+  name: "statement.csv",
+  mimeType: "text/csv",
+  buffer: Buffer.from(`Date,Description,Amount\n${lines.join("\n")}\n`),
+});
+/** From the file to the preview, by the keyboard once it is chosen. */
+async function preview(page: Page, lines: readonly string[]) {
+  await page.getByLabel("Statement file").setInputFiles(statement(lines));
+  const next = page.getByRole("button", { name: "Continue", exact: true });
+  await expect(next).toBeEnabled();
+  await next.press("Enter");
+  // Each step used to leave the keyboard nowhere.
+  await expect(page.getByRole("heading", { name: "Map columns", exact: true })).toBeFocused();
+  await page.getByRole("button", { name: "Preview transactions", exact: true }).press("Enter");
+  await expect(page.getByRole("heading", { name: "Preview", exact: true })).toBeFocused();
+}
+
+test("first use: an account, a statement, its balance, categories, a rule, and the next month", async ({
+  page,
+}) => {
+  await emptyMoney(page);
+  await page.getByRole("button", { name: "Add an account", exact: true }).click();
+  const account = page.getByRole("dialog", { name: "Add account", exact: true });
+  await account.getByLabel("Account name", { exact: true }).fill("Main");
+  await account.getByRole("button", { name: "Add account", exact: true }).click();
+  await expect(account).toBeHidden();
+  await page.goto("/money/import");
+  await preview(page, [
+    "2026-10-01,OAKWOOD LETTINGS,-900.00",
+    "2026-10-03,TESCO STORES 3021,-42.10",
+    "2026-10-13,TESCO STORES 3021,-31.00",
+  ]);
+  await expect(
+    page.getByText("3 transactions will come in without a category", { exact: false }),
+  ).toBeVisible();
+  // On a phone the amount and the category used to be off the side.
+  const amount = page.getByRole("region", { name: /^Statement preview/ }).getByText("-£42.10");
+  await expect(amount).toBeInViewport();
+  await noSidewaysScroll(page);
+  await page.getByRole("button", { name: "Import 3 transactions", exact: true }).press("Enter");
+  await expect(page.getByRole("heading", { name: "Done", exact: true })).toBeFocused();
+  // The account started today with nothing in it, so the bank's figure is asked for here.
+  await page.getByRole("button", { name: "Compare with your bank", exact: true }).click();
+  const check = page.getByRole("dialog", { name: "Compare with your bank", exact: true });
+  await check.getByRole("textbox").fill("512.34");
+  await check.getByRole("button", { name: "Correct the opening balance", exact: true }).click();
+  await expect(check).toBeHidden();
+  await expect(page.getByText("Money now has £512.34 in Main.")).toBeVisible();
+
+  await page.getByRole("link", { name: "Sort 3 without a category", exact: true }).click();
+  await expect(rows(page)).toHaveCount(3);
+  await page
+    .getByRole("button", { name: "Category for TESCO STORES 3021: none", exact: true })
+    .first()
+    .click();
+  const picker = page.getByRole("dialog", { name: "Choose a category", exact: true });
+  await picker.getByRole("button", { name: "Add common categories", exact: true }).click();
+  await expect(picker.getByRole("button", { name: "Groceries", exact: true })).toBeVisible();
+  await picker.getByRole("searchbox", { name: "Find a category", exact: true }).fill("groc");
+  await picker.getByRole("searchbox", { name: "Find a category", exact: true }).press("Enter");
+  await page.getByRole("button", { name: "File 1 more", exact: true }).click();
+  await page.getByRole("button", { name: "Always", exact: true }).click();
+  await expect(rows(page)).toHaveCount(1);
+  // A category that isn't there yet is made where it is needed.
+  await page
+    .getByRole("button", { name: "Category for OAKWOOD LETTINGS: none", exact: true })
+    .click();
+  await picker.getByRole("searchbox", { name: "Find a category", exact: true }).fill("The flat");
+  await picker.getByRole("button", { name: "Add “The flat”", exact: true }).click();
+  await expect(rows(page)).toHaveCount(0);
+  await saved(page);
+
+  await page.goto("/money/import");
+  await preview(page, ["2026-11-04,TESCO STORES 3021,-55.10", "2026-11-13,Kiosk,-2.00"]);
+  await expect(
+    page.getByRole("combobox", { name: "Category for import row 1", exact: true }),
+  ).toHaveText("Groceries");
+  await expect(page.getByText("1 transaction will come in without a category")).toBeVisible();
+});
+
+test("money received is added, and one payment is corrected in every part, deleted and undone", async ({
+  page,
+}) => {
+  await openMoney(page, "/money/transactions");
+  const add = await startAdding(page);
+  await add.getByRole("radio", { name: "Received", exact: true }).check();
+  await add.getByLabel("Amount (GBP)", { exact: true }).fill("20");
+  await add.getByRole("combobox", { name: "Received from", exact: true }).fill("Grandma");
+  await add.getByRole("button", { name: "Add transaction", exact: true }).click();
+  await expect(add).toBeHidden();
+  const row = rows(page).filter({ hasText: "Grandma" });
+  await expect(row).toContainText("+£20.00");
+  await row.locator(".mon-row-open").click();
+  const edit = page.getByRole("dialog", { name: "Edit transaction", exact: true });
+  await edit.getByLabel("Amount (GBP)", { exact: true }).fill("25.50");
+  await edit.getByLabel("Date", { exact: true }).fill("2026-10-30");
+  await edit.getByLabel("Note (optional)", { exact: true }).fill("Birthday");
+  await choose(page, "Account", "Savings");
+  await choose(page, "Category", "Gifts");
+  await edit.getByRole("button", { name: "Save changes", exact: true }).click();
+  await expect(edit).toBeHidden();
+  await saved(page);
+  await page.goto("/money/transactions?q=Birthday");
+  await expect(rows(page)).toHaveCount(1);
+  for (const part of ["Grandma", "+£25.50", "Gifts"]) await expect(row).toContainText(part);
+  await expect(page.getByRole("region", { name: "Fri 30 Oct", exact: true })).toBeVisible();
+  await row.locator(".mon-row-open").click();
+  await expect(edit).toContainText("In Savings.");
+  await edit.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(rows(page)).toHaveCount(0);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(rows(page)).toHaveCount(1);
+});
+
+test("a month is looked up, and the view is still there after a reload and after Back", async ({
+  page,
+}) => {
+  await openMoney(page, "/money/transactions");
+  await expect(rows(page).first()).toBeVisible();
+  await openFilters(page);
+  await choose(page, "Period", "October 2026");
+  await choose(page, "Direction", "Money in");
+  await expect(page).toHaveURL(/period=2026-10&direction=in/);
+  const bar = page.getByRole("status").filter({ hasText: /^[\d,]+ transactions?/ });
+  const before = await bar.innerText();
+  await page.reload();
+  await expect(bar).toHaveText(before);
+  await page.goto("/money/budget");
+  await h1(page, "Budget");
+  await page.goBack();
+  await expect(bar).toHaveText(before);
+});
+
+test("filing one payment after another stays in the list", async ({ page }) => {
+  await openMoney(page, "/money/transactions?category=uncategorised");
+  await expect(rows(page).first()).toBeVisible();
+  const count = await rows(page).count();
+  const guess = page.getByRole("button", { name: /^File .* under / }).first();
+  await guess.press("Enter");
+  await expect(rows(page)).toHaveCount(count - 1);
+  await expect(page.locator("[data-category]:focus")).toHaveCount(1);
+});
+
+test("what food cost last month, whether that is going up, and what is safe to spend", async ({
+  page,
+}) => {
+  await openMoney(page, "/money");
+  await expect(page.getByRole("region", { name: "Safe to spend", exact: true })).toContainText(
+    /£[\d,.]+Until payday, .*About £[\d,]+ a day/,
+  );
+  await page.goto("/money/reports");
+  await page.getByRole("radio", { name: "Last month", exact: true }).check();
+  const food = page
+    .getByRole("region", { name: "Spending by category", exact: true })
+    .getByRole("listitem")
+    .filter({ has: page.getByRole("link", { name: "Food", exact: true }) });
+  await expect(food).toContainText(/£[\d,.]+ (more|less) than the month before/);
+  await food.getByRole("link", { name: "Food", exact: true }).click();
+  await page.getByRole("button", { name: "Month by month", exact: true }).click();
+  await expect(page.getByRole("list", { name: "Money by month", exact: true })).toBeVisible();
+});
+
+test("a category that is over is covered from another, and Undo takes it back", async ({
+  page,
+}) => {
+  await openMoney(page, "/money/budget");
+  const fun = page.getByRole("textbox", { name: "Assigned to Fun (GBP)", exact: true });
+  const cover = page.getByRole("button", { name: "Cover Fun", exact: true });
+  await fun.fill("-900");
+  await fun.press("Enter");
+  await expect(cover).toBeVisible();
+  await saved(page);
+  await cover.click();
+  const dialog = page.getByRole("dialog", { name: "Cover Fun", exact: true });
+  await expect(dialog.getByLabel("Amount (GBP)", { exact: true })).toBeFocused();
+  await dialog.getByLabel("Amount (GBP)", { exact: true }).fill("10");
+  await dialog.getByRole("button", { name: "Move money", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText(/^Moved £10\.00 from .* to Fun$/)).toBeVisible();
+  await expect(fun).toHaveValue("-890.00");
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(fun).toHaveValue("-900.00");
+  await noSidewaysScroll(page);
+});
+
+test("a price rise is pointed out where bills are listed, and leads to the payments", async ({
+  page,
+}) => {
+  await emptyMoney(page);
+  await page.getByRole("button", { name: "Add an account", exact: true }).click();
+  const account = page.getByRole("dialog", { name: "Add account", exact: true });
+  await account.getByLabel("Account name", { exact: true }).fill("Main");
+  await account.getByRole("button", { name: "Add account", exact: true }).click();
+  await expect(account).toBeHidden();
+  await page.goto("/money/import");
+  await preview(page, [
+    "2026-08-03,Songbird Music,-9.99",
+    "2026-09-03,Songbird Music,-9.99",
+    "2026-10-03,Songbird Music,-9.99",
+    "2026-11-03,Songbird Music,-11.99",
+  ]);
+  await page.getByRole("button", { name: "Import 4 transactions", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Done", exact: true })).toBeVisible();
+  await page.goto("/money/recurring");
+  // The total counts the new price, as the change beside the bill does.
+  await expect(page.getByText("Bills in the next 30 days: £11.99 · 1 went up")).toBeVisible();
+  const bill = page.getByRole("region", { name: "Bills", exact: true }).getByRole("listitem");
+  await expect(bill).toContainText("Up £2.00, from £9.99 to £11.99 on Tue 3 Nov");
+  await bill.getByRole("link", { name: "Songbird Music", exact: true }).click();
+  await expect(rows(page)).toHaveCount(4);
+});
+
+test("one lower payment doesn't lower what a bill is expected to cost", async ({ page }) => {
+  await emptyMoney(page);
+  await page.getByRole("button", { name: "Add an account", exact: true }).click();
+  const account = page.getByRole("dialog", { name: "Add account", exact: true });
+  await account.getByLabel("Account name", { exact: true }).fill("Main");
+  await account.getByRole("button", { name: "Add account", exact: true }).click();
+  await expect(account).toBeHidden();
+  await page.goto("/money/import");
+  await preview(page, [
+    "2026-08-03,Corner Gym,-20",
+    "2026-09-03,Corner Gym,-20",
+    "2026-10-03,Corner Gym,-20",
+    "2026-11-03,Corner Gym,-12",
+  ]);
+  await page.getByRole("button", { name: "Import 4 transactions", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Done", exact: true })).toBeVisible();
+  await page.goto("/money/recurring");
+  // The next one used to be shown as £12, which made safe to spend too high.
+  await expect(page.getByText("Bills in the next 30 days: £20.00", { exact: true })).toBeVisible();
+  const bill = page.getByRole("region", { name: "Bills", exact: true }).getByRole("listitem");
+  await expect(bill).toContainText("Down £8.00, from £20.00 to £12.00");
+  await expect(bill).toContainText("Counted as £20.00 until it repeats.");
+});
+
+test("an account made by mistake is renamed, deleted and brought back; one in use says why not", async ({
+  page,
+}) => {
+  await openMoney(page, "/money/accounts");
+  await main(page).getByRole("button", { name: "Add account", exact: true }).click();
+  const add = page.getByRole("dialog", { name: "Add account", exact: true });
+  await add.getByLabel("Account name", { exact: true }).fill("Mistake");
+  await add.getByRole("button", { name: "Add account", exact: true }).click();
+  await expect(add).toBeHidden();
+  await main(page).getByRole("link", { name: "Mistake", exact: true }).first().click();
+  const rename = page.getByRole("button", { name: "Rename account", exact: true });
+  const dialog = page.getByRole("dialog", { name: "Rename account", exact: true });
+  await rename.click();
+  await dialog.getByLabel("Account name", { exact: true }).fill("Old pot");
+  await dialog.getByRole("button", { name: "Save name", exact: true }).click();
+  await h1(page, "Old pot");
+  await expect(dialog).toBeHidden();
+  await rename.click();
+  await dialog.getByRole("button", { name: "Delete account", exact: true }).click();
+  await h1(page, "Accounts");
+  const link = main(page).getByRole("link", { name: "Old pot", exact: true });
+  await expect(link).toHaveCount(0);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(link).toHaveCount(1);
+  await main(page).getByRole("link", { name: "Savings", exact: true }).first().click();
+  await rename.click();
+  await expect(dialog).toContainText(/To delete this account, first move or delete its \d+/);
+});
+
+test("an unused category goes at once with Undo, and one in use is merged into another", async ({
+  page,
+}) => {
+  await openMoney(page, "/money/categories");
+  const item = (name: string) => page.getByRole("treeitem", { name: new RegExp(`^${name},`) });
+  await page.getByRole("button", { name: "Add category", exact: true }).click();
+  const add = page.getByRole("dialog", { name: "Add category", exact: true });
+  await add.getByLabel("Category name", { exact: true }).fill("Walks");
+  await add.getByRole("button", { name: "Create category", exact: true }).click();
+  await expect(add).toBeHidden();
+  await page.getByRole("button", { name: "Delete Walks", exact: true }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(item("Walks")).toHaveCount(0);
+  await expect(page.locator('[role="treeitem"]:focus')).toHaveCount(1);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(item("Walks")).toBeVisible();
+  await saved(page);
+  await page.getByRole("button", { name: "Delete Coffee", exact: true }).click();
+  const merge = page.getByRole("dialog", { name: "Delete Coffee?", exact: true });
+  await choose(page, "Move them to", "Eating out");
+  await expect(merge).toContainText("This can't be undone.");
+  await merge.getByRole("button", { name: "Move and delete", exact: true }).click();
+  await expect(page.getByText("Moved “Coffee” into Eating out")).toBeVisible();
+  await expect(item("Coffee")).toHaveCount(0);
+  await saved(page);
+  await page.goto("/money/budget");
+  // Its budget went along: nothing is left behind under a category that is gone.
+  await expect(
+    page.getByRole("textbox", { name: "Assigned to Eating out (GBP)", exact: true }),
+  ).toHaveValue("190.00");
+  await expect(page.getByText(/^Removed category/)).toHaveCount(0);
+});
+
+test("a category with only a budget asks where that goes, and Income stays while others are under it", async ({
+  page,
+}) => {
+  await openMoney(page, "/money/categories");
+  await page.getByRole("button", { name: "Add category", exact: true }).click();
+  const add = page.getByRole("dialog", { name: "Add category", exact: true });
+  await add.getByLabel("Category name", { exact: true }).fill("Holiday");
+  await add.getByRole("button", { name: "Create category", exact: true }).click();
+  await expect(add).toBeHidden();
+  await saved(page);
+  await page.goto("/money/budget");
+  const amount = page.getByRole("textbox", { name: "Assigned to Holiday (GBP)", exact: true });
+  await amount.fill("200");
+  await amount.press("Enter");
+  await saved(page);
+  await page.goto("/money/categories");
+  await page.getByRole("button", { name: "Delete Holiday", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Delete Holiday?", exact: true });
+  await expect(dialog).toContainText("It has a budget.");
+  await choose(page, "Move them to", "Ready to assign");
+  await dialog.getByRole("button", { name: "Delete category", exact: true }).click();
+  await expect(page.getByText("Deleted “Holiday”")).toBeVisible();
+  await saved(page);
+  await page.goto("/money/budget");
+  await h1(page, "Budget");
+  await expect(page.getByText(/^Removed category/)).toHaveCount(0);
+  await page.goto("/money/categories");
+  await page.getByRole("button", { name: "Delete Income", exact: true }).click();
+  const income = page.getByRole("dialog", { name: "Delete Income?", exact: true });
+  await expect(income).toContainText("under Income. Delete or merge");
+  await expect(income.getByRole("button", { name: "Move and delete", exact: true })).toHaveCount(0);
+});
+
+test("how much of a budget is spent still shows in high contrast mode", async ({ page }) => {
+  await page.emulateMedia({ forcedColors: "active" });
+  await openMoney(page, "/money/budget");
+  const track = page.locator(".mon-progress .mon-bar-track").first();
+  await expect(track).toBeVisible();
+  const colours = await track.evaluate((node) => {
+    const fill = node.firstElementChild;
+    if (!fill) throw new Error("Expected a bar");
+    return [getComputedStyle(node).backgroundColor, getComputedStyle(fill).backgroundColor];
+  });
+  // Both used to be painted in the page's own colour.
+  expect(colours[0]).not.toBe(colours[1]);
+});

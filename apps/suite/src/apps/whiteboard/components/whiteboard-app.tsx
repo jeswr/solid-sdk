@@ -811,7 +811,7 @@ export function WhiteboardApp() {
     <AppSessionGuard>
       <PodSessionProvider>
         <SessionGate />
-        <Toaster position="bottom-center" />
+        <Toaster />
       </PodSessionProvider>
     </AppSessionGuard>
   );

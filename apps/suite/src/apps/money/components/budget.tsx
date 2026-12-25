@@ -4,7 +4,14 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button, EmptyState, ErrorState, IconButton, Input } from "@jeswr/suite-ui";
-import { ChevronLeft, ChevronRight, PiggyBank, Plus, TriangleAlert } from "lucide-react";
+import {
+  ArrowLeftRight,
+  ChevronLeft,
+  ChevronRight,
+  PiggyBank,
+  Plus,
+  TriangleAlert,
+} from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
@@ -21,6 +28,7 @@ import {
   budgetView,
   incomeCategoryIds,
   saveBudgetAssignments,
+  withAssignments,
 } from "../lib/data/budget";
 import { budgetTotals, usualSpending } from "../lib/data/figures";
 import { reportCurrencies, reportRows } from "../lib/data/reports";
@@ -30,6 +38,7 @@ import { CategoryIcon, categoryLook } from "./category-look";
 import { monthTitle } from "./format";
 import { Amount, amountText, typedAmount } from "./money-forms";
 import { focusMoneyHeading, IncompleteNotice, WithheldBalance } from "./money-states";
+import { MoveMoney } from "./move-money";
 
 const validMonth = (value: string) => /^(?!0000)\d{4}-(0[1-9]|1[0-2])$/.test(value);
 function adjacent(month: string, offset: number) {
@@ -115,22 +124,10 @@ function AssignmentInput({
     void state
       .mutate(
         () => saveBudgetAssignments(state.session, month, changes, expected),
-        (snapshot) => {
-          const file = snapshot.budgets.find((file) => file.month === month);
-          const assignments = [
-            ...(file?.assignments ?? []).filter(
-              (row) => row.categoryId !== category.id || row.amount.currency !== currency,
-            ),
-            ...changes,
-          ];
-          return {
-            ...snapshot,
-            budgets: [
-              ...snapshot.budgets.filter((file) => file.month !== month),
-              { month, assignments },
-            ],
-          };
-        },
+        (snapshot) => ({
+          ...snapshot,
+          budgets: withAssignments(snapshot.budgets, month, changes),
+        }),
       )
       .then((success) => {
         if (!success && attempt === editGeneration.current)
@@ -206,6 +203,7 @@ function Envelope({
   month,
   withheld,
   linked,
+  onCover,
 }: {
   category: Category;
   row: EnvelopeRow | undefined;
@@ -213,6 +211,8 @@ function Envelope({
   month: string;
   withheld: boolean;
   linked: boolean;
+  /** Offered while the category is over: money from another can put it right. */
+  onCover?: ((categoryId: string) => void) | undefined;
 }) {
   const { categories } = useMoney();
   const look = categoryLook(category.id, categories);
@@ -271,6 +271,17 @@ function Envelope({
                 : `less ${say(-carried)} overspent before`}
             </span>
           )}
+          {over && onCover && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="mon-cover"
+              aria-label={`Cover ${category.label}`}
+              onClick={() => onCover(category.id)}
+            >
+              Cover it
+            </Button>
+          )}
         </div>
       </div>
     </li>
@@ -282,11 +293,13 @@ function BudgetGroup({
   budget,
   month,
   withheld,
+  onCover,
 }: {
   group: Group;
   budget: CurrencyBudget;
   month: string;
   withheld: boolean;
+  onCover?: ((categoryId: string) => void) | undefined;
 }) {
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
   const rows = group.rows.map((row) => ({
@@ -320,6 +333,7 @@ function BudgetGroup({
               month={month}
               withheld={withheld}
               linked={group.id !== "removed"}
+              onCover={group.id === "removed" ? undefined : onCover}
             />
           ))}
       </ul>
@@ -397,29 +411,15 @@ export function BudgetScreen() {
       return [];
     }
   }, [state.accounts, state.transactions, state.categories, month]);
+  const [moving, setMoving] = useState<{ currency: string; to?: string }>();
+  const movingIn = data?.current.currencies.find((row) => row.currency === moving?.currency);
   /** Fills a month that has no amounts yet. */
   const fill = (rows: readonly Allocation[]) => {
     void state.mutate(
       () => saveBudgetAssignments(state.session, month, rows, assigned, true),
       (snapshot) => ({
         ...snapshot,
-        budgets: [
-          ...snapshot.budgets.filter((file) => file.month !== month),
-          {
-            month,
-            assignments: [
-              ...assigned.filter(
-                (row) =>
-                  !rows.some(
-                    (other) =>
-                      other.categoryId === row.categoryId &&
-                      other.amount.currency === row.amount.currency,
-                  ),
-              ),
-              ...rows,
-            ],
-          },
-        ],
+        budgets: withAssignments(snapshot.budgets, month, rows),
       }),
     );
   };
@@ -543,7 +543,9 @@ export function BudgetScreen() {
             const retained = budget.envelopes.filter(
               (row) =>
                 incomeIds.has(row.categoryId) ||
-                !state.categories.some((category) => category.id === row.categoryId),
+                // One that is gone is listed only while there is still money to see under it.
+                ((row.assigned || row.activity || row.rollover || row.available) &&
+                  !state.categories.some((category) => category.id === row.categoryId)),
             );
             const single = roots.filter((root) => !root.children.length);
             const groups: Group[] = [
@@ -607,7 +609,19 @@ export function BudgetScreen() {
                       </p>
                     )}
                   </div>
-                  {!withheld && !empty && <Progress budget={budget} />}
+                  {!withheld && !empty && (
+                    <div className="mon-budget-plan">
+                      <Progress budget={budget} />
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setMoving({ currency: budget.currency })}
+                      >
+                        <ArrowLeftRight size={16} aria-hidden="true" />
+                        Move money
+                      </Button>
+                    </div>
+                  )}
                 </div>
                 <div className="mon-budget-groups">
                   {groups.map((group) => (
@@ -617,6 +631,9 @@ export function BudgetScreen() {
                       budget={budget}
                       month={month}
                       withheld={withheld}
+                      onCover={
+                        empty ? undefined : (to) => setMoving({ currency: budget.currency, to })
+                      }
                     />
                   ))}
                 </div>
@@ -628,6 +645,15 @@ export function BudgetScreen() {
             month.
           </p>
         </>
+      )}
+      {movingIn && (
+        <MoveMoney
+          budget={movingIn}
+          month={month}
+          to={moving?.to}
+          categories={roots.flatMap(flatten).map((row) => row.category)}
+          onClose={() => setMoving(undefined)}
+        />
       )}
     </>
   );
@@ -682,6 +708,7 @@ export function BudgetSummary({ currency }: { currency: string }) {
               come in.
             </p>
           ) : (
+            started &&
             over > 0 && (
               <p className="mon-hint">
                 {over === 1 ? "1 category is" : `${over} categories are`} over budget.

@@ -296,7 +296,7 @@ jobs:
           restore-keys: ${{ env.TURBO_CACHE_PREFIX }}
       - name: Build dependencies for the selected app
         env:
-          APP: ${{ startsWith(matrix.name, 'relay-') && '@jeswr/app-notification-relay' || '@jeswr/app-suite' }}
+          APP: ${{ startsWith(matrix.name, 'relay-') && '@jeswr/app-notification-relay' || matrix.name == 'migrator-live' && '@jeswr/app-pod-migrator' || '@jeswr/app-suite' }}
         run: pnpm exec turbo run build --filter="${APP}^..." --concurrency=4
       - name: Install the executable used by the throwaway Unix socket fixture
         if: matrix.name == 'relay-redis'
@@ -346,6 +346,8 @@ jobs:
           SECOND_PROJECT: ${{ matrix.second.project }}
           SECOND_SPECS: ${{ matrix.second.specs }}
           SECOND_ACCESS: ${{ matrix.second.access }}
+          # The live journeys on a phone's screen, with touch.
+          SUITE_E2E_PHONE: ${{ matrix.phone }}
         run: |
           args=()
           if [[ -n "$SHARD" ]]; then args+=("--shard=$SHARD"); fi
@@ -403,6 +405,15 @@ jobs:
               "../../artifacts/playwright/$SECOND"; then failed=1; fi
           fi
           exit "$failed"
+      # Never retain login traces.
+      - name: Pod Migrator journeys between stand-ins for PodSpaces and solidcommunity.net
+        if: matrix.name == 'migrator-live'
+        working-directory: apps/pod-migrator
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/results.json
+        run: |
+          pnpm exec playwright install --with-deps chromium
+          pnpm run test:e2e:live --reporter=list,json --trace=off --forbid-only
       - name: Record executed, failed and skipped scenarios
         if: always()
         env:

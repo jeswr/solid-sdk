@@ -8,7 +8,8 @@ import { parseLwsDescription } from "./lws-description.js";
 import { notificationDocumentLoader } from "./notification-context.js";
 import { isWithinRoot } from "./prefix.js";
 import { parseSolidDescription } from "./solid-description.js";
-import type { ResolveOptions, StorageDescription } from "./types.js";
+import { inTurn } from "./turns.js";
+import type { DescriptionCache, ResolveOptions, StorageDescription } from "./types.js";
 import { PIM, SOLID, SSD } from "./vocab.js";
 
 const DEFAULT_TTL_MS = 3_600_000;
@@ -159,6 +160,7 @@ async function fetchDescription(
  * Resolve ADR-002's storage description from any resource, reusing cached root prefixes.
  * Uses only the injected fetch and clock; fresh cache hits make no requests. Expired
  * descriptions refresh directly with a conditional GET, without repeating discovery.
+ * Calls made together for one `url` and cache take turns, so the server is asked once.
  * @throws {CapabilitiesError} For missing links, transport, parsing or origin failures.
  */
 export async function resolveStorageDescription(
@@ -180,6 +182,17 @@ export async function resolveAnnouncing(
 ): Promise<StorageDescription> {
   const resource = httpUrl(url).href;
   const cache = options.cache ?? defaultCache;
+  return inTurn(cache, `description ${resource}`, options.signal, () =>
+    discover(resource, options, cache, onSolidRoot),
+  );
+}
+
+async function discover(
+  resource: string,
+  options: ResolveOptions,
+  cache: DescriptionCache,
+  onSolidRoot?: (root: string, head: Headers | undefined) => void,
+): Promise<StorageDescription> {
   const storageId = await cache.lookupPrefix(resource);
   let cached = storageId === undefined ? undefined : await cache.get(storageId);
   let invalidationId = storageId;

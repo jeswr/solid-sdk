@@ -19,6 +19,7 @@ import {
   medicationOf,
   removeDose,
   scheduledDoses,
+  stopDay,
 } from "../src/apps/health/lib/data/doses";
 import { exportHealth, exportRange, toFhirRecords } from "../src/apps/health/lib/data/export";
 import {
@@ -448,6 +449,73 @@ describe("records that end or are deleted", () => {
     const [current] = (await loadRecords(store, "medications")) as [ClinicalRecord];
     expect(current.endDate).toBe("");
     expect(isCurrent(current, NOW)).toBe(true);
+  });
+  // The reader's own day used to be stored, which dropped today's dose or left tomorrow's.
+  it.each([
+    // Due at 18:00 in London, when it is already the 11th in Auckland.
+    ["Pacific/Auckland", "07:00", "2026-11-11"],
+    // Due at 07:00 in London, when it is still the 9th in Honolulu.
+    ["Pacific/Honolulu", "21:00", "2026-11-09"],
+    ["Europe/London", "08:00", "2026-11-10"],
+  ])("stops a medicine kept in %s after today's dose", async (timeZone, time, expected) => {
+    const { store } = setup();
+    const daily = { ...draft, frequency: "daily" as const, times: [time], timeZone };
+    await saveRecord(store, OWNER, "medications", "pill", daily, { create: true }, NOW);
+    const [record] = (await loadRecords(store, "medications")) as [ClinicalRecord];
+    const day = (ago: number, ending: ClinicalRecord) =>
+      scheduledDoses(ending, [], shift(NOW, -ago), shift(NOW, 1 - ago), NOW).length;
+    expect(stopDay(record, NOW)).toBe(expected);
+    const ended = { ...record, endDate: expected };
+    expect([day(0, ended), day(-1, ended)]).toEqual([1, 0]);
+    // It is over once its own last day is, wherever the reader is.
+    expect(isCurrent(ended, shift(NOW, 0))).toBe(true);
+    expect(isCurrent(ended, shift(NOW, 2))).toBe(false);
+  });
+  it("stops one with nothing due today, or no times Health knows, today", () => {
+    const record = (partial: Partial<ClinicalRecord>) =>
+      ({
+        ...draft,
+        id: "x",
+        iri: "https://x.test/#it",
+        etag: null,
+        kind: "medications",
+        reminders: [],
+        ...partial,
+      }) as ClinicalRecord;
+    const weekly = { frequency: "weekly" as const, date: "2026-11-08" };
+    expect(stopDay(record(weekly), NOW)).toBe("2026-11-10");
+    // Next due on the 11th in London, which is the 10th in Honolulu.
+    expect(
+      stopDay(
+        record({
+          frequency: "weekly",
+          date: "2026-11-03",
+          times: ["21:00"],
+          timeZone: "Pacific/Honolulu",
+        }),
+        NOW,
+      ),
+    ).toBe("2026-11-09");
+    expect(stopDay(record({ frequency: "none", timeZone: "Pacific/Auckland" }), NOW)).toBe(
+      "2026-11-10",
+    );
+  });
+  it("doesn't offer to stop what couldn't be saved with an end date", () => {
+    const record = (partial: Partial<ClinicalRecord>) =>
+      ({
+        ...draft,
+        id: "x",
+        iri: "https://x.test/#it",
+        etag: null,
+        kind: "medications",
+        reminders: [],
+        ...partial,
+      }) as ClinicalRecord;
+    expect(stopDay(record({ date: "" }), NOW)).toBeNull();
+    expect(stopDay(record({ date: "2026-11-12" }), NOW)).toBeNull();
+    const lost = record({ timeZone: "Mars/Olympus", endDate: "2026-11-10" });
+    expect(stopDay(lost, NOW)).toBeNull();
+    expect(isCurrent(lost, NOW)).toBe(true);
   });
   it("deletes a record Health wrote unless it changed since it was opened", async () => {
     const { store } = setup();

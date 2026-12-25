@@ -3,8 +3,8 @@
 import { assertWithinPodScope, normalizePodBase } from "@jeswr/guarded-fetch";
 import { checkOwnerOnlyAuto, checkPresetAccess, type OwnerOnlySweep } from "@jeswr/pod-access";
 import { verifyPrivateDemoAccess } from "@jeswr/pod-access/roles";
-import { createMemoryCache } from "@jeswr/storage-capabilities/cache";
-import { createPodClient, type StorageClient, StorageError } from "@jeswr/storage-client";
+import { type StorageClient, StorageError } from "@jeswr/storage-client";
+import { openPodClient } from "@/lib/session/pod-client";
 import type { PodSession } from "@/lib/session/types";
 
 type AccessSession = Pick<PodSession, "fetch" | "storageUrl" | "webId"> & { mode: string };
@@ -19,11 +19,7 @@ function storageOf(session: AccessSession): Promise<StorageClient> {
   }
   const known = byRoot.get(session.storageUrl);
   if (known) return known;
-  const opening = createPodClient({
-    fetch: session.fetch,
-    storage: session.storageUrl,
-    capabilities: createMemoryCache(),
-  }).then(({ storage }) => storage);
+  const opening = openPodClient(session).then(({ storage }) => storage);
   byRoot.set(session.storageUrl, opening);
   opening.catch(() => byRoot.delete(session.storageUrl));
   return opening;

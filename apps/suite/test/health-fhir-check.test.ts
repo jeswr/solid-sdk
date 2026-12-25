@@ -206,7 +206,7 @@ describe("FHIR structural self-check", () => {
 
   it.each([
     ["status", "preliminary"],
-    ["effectiveDateTime", "2026-10-01"],
+    ["effectiveDateTime", "2026-10"],
     ["code", null],
     ["code.coding", []],
     [

@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { OpenWithAccount } from "@/components/open-with-account";
 import { AppHeading } from "@/shell/app-frame";
 import type { SessionResourceGrant } from "@/shell/session/types";
+import { plainFileHref } from "../../drive/lib/files/urls";
 import { countItems, dateRange } from "../lib/data/collections";
 import type { LibraryPhoto } from "../lib/data/library";
 import {
@@ -139,6 +140,19 @@ function Waiting({
         title={`Couldn't reach ${host}`}
         body="The server may be offline, or may not allow other sites to read from it."
         primaryAction={<Button onClick={shared.retry}>Try again</Button>}
+      />
+    );
+  if (reason === "other")
+    return (
+      <EmptyState
+        icon={<Images size={24} />}
+        title={`This isn't ${kind === "albums" ? "an album" : "a photo"} from Photos`}
+        body="The link leads to something that Photos can't open."
+        primaryAction={
+          <Button asChild>
+            <Link href={plainFileHref(url)}>Open in Drive</Link>
+          </Button>
+        }
       />
     );
   return (

@@ -20,10 +20,11 @@ import {
 } from "@jeswr/suite-ui";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { StartSomethingNew } from "@/components/templates/start-something-new";
 import { SharedCard } from "@/lib/shared/shared-card";
 import { AppHeading } from "@/shell/app-frame";
+import { useOptionalPreferences } from "@/shell/settings/preferences";
 import { OFFLINE_PAGE } from "@/shell/sync/offline-words";
 import { shownCounts } from "../lib/model/app-summaries";
 import { domainItemKey, nameFromUrl } from "../lib/model/discovery";
@@ -41,13 +42,15 @@ import {
   sectionsFor,
   serializeTypes,
 } from "../state/presentation";
-import { mayMissToday } from "../state/today";
+import { mayMissToday, type TodayLists } from "../state/today";
+import { readTodayCopy, removeTodayCopy, saveTodayCopy } from "../state/today-copy";
 import { useDomainItems } from "../state/use-domain-items";
 import { useDomainSearch } from "../state/use-domain-search";
 import { useHomeAccess } from "../state/use-home-access";
 import { AppSummaries } from "./app-summaries";
 import { DomainIcon } from "./domain-icon";
 import { DomainNavigation } from "./domain-navigation";
+import { GetStarted } from "./get-started";
 import { useHomeSession } from "./home-app";
 import { HomeCard, HomeConnectionsContext } from "./home-card";
 import { HomeHeader, HomePod } from "./home-header";
@@ -129,6 +132,27 @@ export function HomePage({
       clearInterval(clock);
     };
   }, []);
+  // Settings > Offline governs the saved lists; nothing is saved while the settings load.
+  const preferences = useOptionalPreferences();
+  const keep = !preferences || (preferences.ready ? preferences.preferences.offline : undefined);
+  const { loadedAt } = data;
+  const saveToday = useCallback(
+    (lists: TodayLists) => {
+      if (keep && loadedAt) saveTodayCopy(session, { ...lists, savedAt: loadedAt });
+    },
+    [keep, loadedAt, session],
+  );
+  useEffect(() => {
+    if (keep === false) removeTodayCopy(session);
+  }, [keep, session]);
+  const retry = () => void data.refresh();
+  // Only once everything was read: a pod that is slow to answer isn't an empty one.
+  const newcomer = landing && online && !mayMissToday(loaded) && loaded.untouched;
+  const nothingRead = !online && !data.items.length && data.status !== "ready";
+  const saved = useMemo(
+    () => (landing && nothingRead ? readTodayCopy(session) : undefined),
+    [landing, nothingRead, session],
+  );
   const filter = (types: string[]) => {
     const query = new URLSearchParams(search.toString());
     const value = serializeTypes(types, entry);
@@ -158,7 +182,6 @@ export function HomePage({
     return () => window.removeEventListener("keydown", key);
   }, [canAdd, adding]);
   const connect = `/connect?domain=${entry.id}`;
-  const retry = () => void data.refresh();
   return (
     <div className="hm-page">
       {data.refreshing ? (
@@ -173,18 +196,25 @@ export function HomePage({
             displayName={session.displayName}
             now={now}
             offline={!online}
-            asOf={data.loadedAt}
+            asOf={data.loadedAt ?? saved?.savedAt}
+            todayOnly={!!saved}
           />
+          {newcomer ? <GetStarted account={session} /> : null}
           <HomeToday
             items={data.items}
             status={data.status}
             partial={mayMissToday(loaded)}
             now={now}
+            copy={saved}
+            save={saveToday}
+            onRetry={online ? retry : undefined}
           />
-          <SharedCard />
+          {/* Nothing here is kept on the device, and the page has said there is no connection. */}
+          {nothingRead ? null : <SharedCard />}
           <StartSomethingNew session={session} />
           <HomePod
             items={data.items}
+            storageUrl={session.storageUrl}
             used={data.used}
             measuring={data.measuring}
             access={access}

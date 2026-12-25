@@ -69,6 +69,26 @@ describe("describing a document", () => {
       ],
     ]);
   });
+  it("names a record by what it is about, unless it has a name of its own", () => {
+    const shelf = (...more: Fact[]) => [
+      ...describeDocument(
+        url,
+        facts(
+          [`${url}#it`, `${NS.CORE}about`, `${url}#work`],
+          [`${url}#it`, "https://jeswr.org/ns/media-log#status", "want"],
+          ...more,
+        ),
+      ).entries(),
+    ];
+    const work: Fact = [`${url}#work`, `${NS.DCT}title`, "Letters from the Moon"];
+    expect(shelf(work).map(([id, { title }]) => [id, title])).toEqual([
+      [`${url}#it`, "Letters from the Moon"],
+    ]);
+    expect(shelf(work, [`${url}#it`, `${NS.DCT}title`, "Mine"])[0]?.[1].title).toBe("Mine");
+    // About something that this document doesn't describe, and a record of another document.
+    expect(shelf()).toEqual([]);
+    expect(shelf(["_", `${NS.CORE}about`, `${url}#work`])).toEqual([]);
+  });
   it("lists each named item of a document without a main one", () => {
     const items = describeDocument(
       url,

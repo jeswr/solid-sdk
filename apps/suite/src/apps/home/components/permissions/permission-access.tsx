@@ -24,13 +24,14 @@ import { Globe, Users } from "lucide-react";
 import Link from "next/link";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { encodeRef } from "@/lib/refs";
 import {
   type AgentRow,
   modeLabel,
   type PermissionLine,
-  roleLabel,
   splitGroupsFolder,
 } from "../../lib/permissions";
+import { isSetUpOnly } from "../../lib/permissions/set-up";
 import {
   accessLeft,
   accountLine,
@@ -41,10 +42,12 @@ import {
   durationLabel,
   featureLabel,
   folderScopeLabel,
+  keptLines,
   leftOverLines,
   leftOverText,
   leftText,
   lineLabels,
+  lineRole,
   type PermissionsView,
   parentNames,
   permissionDate,
@@ -53,6 +56,7 @@ import {
   relativePath,
   resourceScopeLabel,
   revokeCopy,
+  setUpText,
 } from "../../lib/permissions/view";
 import type { PermissionsBinding } from "../../state/permissions";
 import { ChangeDuration } from "./change-duration";
@@ -174,13 +178,17 @@ export function PermissionLines({
   const name = agentName(row);
   const switches = useRef(new Map<string, HTMLButtonElement>());
   const labels = lineLabels(row.lines, storage);
+  const consequence = (line: PermissionLine) =>
+    consequenceText(line, name, storage, binding.caps, keptLines(row, line, binding.removed));
   return (
     <div className="hm-permission-lines">
       {row.lines.map((line, index) => {
         const removed = binding.removed[line.key];
         const label = dataTypeLabel(line, storage);
         const scopeLabel = folderScopeLabel(line, storage);
-        const places = scopeLabel ? "" : placesText([line], storage);
+        const named = scopeLabel ? "" : placesText([line], storage);
+        // "Whole pod" is already the heading.
+        const places = named === `your ${label.toLowerCase()}` ? "" : named;
         const lineLabel = labels[index] as string;
         const purpose = purposeText(line, binding.caps);
         const accessLabel = `${lineLabel} for ${name}`;
@@ -202,7 +210,7 @@ export function PermissionLines({
                   <strong>{label}</strong>
                   {purpose && ` → ${purpose}`} · {durationLabel(line, binding.caps)}
                 </p>
-                <p className="hm-permission-muted">{roleLabel(line.role)}</p>
+                <p className="hm-permission-muted">{lineRole(line)}</p>
                 {(scopeLabel || places) && (
                   <p className="hm-permission-places">{scopeLabel || places}</p>
                 )}
@@ -220,24 +228,36 @@ export function PermissionLines({
                   />
                 )}
               </div>
-              <DisabledHint reason={reason} focusable={!blocked}>
-                <Switch
-                  ref={(node: HTMLButtonElement | null) => {
-                    if (node) switches.current.set(line.key, node);
-                    else switches.current.delete(line.key);
-                  }}
-                  className="hm-permission-switch"
-                  checked={!removed}
-                  disabled={!!blocked}
-                  aria-disabled={reason || removed?.stale ? true : undefined}
-                  aria-label={accessLabel}
-                  onCheckedChange={(checked) => {
-                    if (!reason && !removed?.stale) onChange(line, checked);
-                  }}
-                />
-              </DisabledHint>
+              {line.item?.inChat ? (
+                <Button variant="outline" asChild>
+                  <Link
+                    href={`/chat/r/${encodeRef(line.item.url)}`}
+                    aria-label={`Remove in Chat: ${accessLabel}`}
+                  >
+                    Remove in Chat
+                  </Link>
+                </Button>
+              ) : (
+                <DisabledHint reason={reason} focusable={!blocked}>
+                  <Switch
+                    ref={(node: HTMLButtonElement | null) => {
+                      if (node) switches.current.set(line.key, node);
+                      else switches.current.delete(line.key);
+                    }}
+                    className="hm-permission-switch"
+                    checked={!removed}
+                    disabled={!!blocked}
+                    aria-disabled={reason || removed?.stale ? true : undefined}
+                    aria-label={accessLabel}
+                    onCheckedChange={(checked) => {
+                      if (!reason && !removed?.stale) onChange(line, checked);
+                    }}
+                  />
+                </DisabledHint>
+              )}
             </div>
             {!scopeLabel &&
+              !line.item &&
               line.inherited &&
               parentNames(line).map((parent) => (
                 <p className="hm-permission-muted" key={parent}>
@@ -249,7 +269,7 @@ export function PermissionLines({
             )}
             {removed && (
               <div className="su-consequence" role="status">
-                <p>{consequenceText(line, name, storage, binding.caps)}</p>
+                <p>{consequence(line)}</p>
                 {removed.stale ? (
                   <p className="hm-permission-muted">
                     This access was changed elsewhere, so it can't be restored here
@@ -292,6 +312,7 @@ export function PermissionAccessRow({
   row: whole,
   binding,
   storage,
+  webId = "",
   view,
   technical,
   alwaysExpanded = false,
@@ -299,6 +320,8 @@ export function PermissionAccessRow({
   row: AgentRow;
   binding: PermissionsBinding;
   storage: string;
+  /** The pod's owner, whose public profile is no warning. */
+  webId?: string;
   view: PermissionsView;
   technical: boolean;
   alwaysExpanded?: boolean;
@@ -312,12 +335,21 @@ export function PermissionAccessRow({
   const wrapper = useRef<HTMLDivElement>(null);
   const [slots, setSlots] = useState<{ header: HTMLElement; items: HTMLElement }>();
   useLayoutEffect(() => {
-    const header = wrapper.current?.querySelector<HTMLElement>(".su-permission-header");
+    const row = wrapper.current?.querySelector<HTMLElement>(".su-permission-header");
     const items = wrapper.current?.querySelector<HTMLElement>(".su-permission-items");
-    if (header && items) setSlots({ header, items });
+    if (!row || !items) return;
+    // First in the row, so Tab reaches the name before the buttons that act on it.
+    const header = document.createElement("div");
+    header.className = "hm-permission-name-slot";
+    row.prepend(header);
+    setSlots({ header, items });
+    return () => header.remove();
   }, []);
   const name = agentName(row);
+  const consequence = (line: PermissionLine) =>
+    consequenceText(line, name, storage, binding.caps, keptLines(row, line, binding.removed));
   const pseudo = row.kind === "public" || row.kind === "authenticated";
+  const setUp = isSetUpOnly(row, storage, webId);
   const blocked = !binding.online
     ? "Reconnect to change access"
     : (row.lines.map(removalBlocked).find(Boolean) ?? "");
@@ -344,7 +376,12 @@ export function PermissionAccessRow({
     if (checked) {
       const removed = binding.removed[line.key];
       if (removed?.token && !removed.stale) void binding.undo(removed.token);
-    } else if (line.resources.some((r) => r.inherited || r.scope === "members")) open(line);
+    }
+    // Chat keeps the room's member list, so only Chat can take someone off it.
+    else if (line.item?.inChat) return;
+    // One document or room is what its name says; a folder's access covers more than one thing.
+    else if (!line.item && line.resources.some((r) => r.inherited || r.scope === "members"))
+      open(line);
     else void binding.revoke(line);
   };
   const nameLink = (
@@ -369,6 +406,7 @@ export function PermissionAccessRow({
         className="hm-permission-card"
         data-agent={row.id}
         data-pseudo={pseudo || undefined}
+        data-set-up={setUp || undefined}
         data-line-slot={!!slots || undefined}
         onKeyDown={(event) => {
           if (
@@ -416,8 +454,8 @@ export function PermissionAccessRow({
               feature: featureLabel(line, name, binding.caps),
               duration: durationLabel(line, binding.caps),
               checked: !binding.removed[line.key],
-              sources: [roleLabel(line.role)],
-              consequence: consequenceText(line, name, storage, binding.caps),
+              sources: [lineRole(line)],
+              consequence: consequence(line),
               ...(reason ? { disabled: true as const, reason } : {}),
             }))}
             onItemChange={(key, checked) => {
@@ -429,6 +467,9 @@ export function PermissionAccessRow({
             revokeConfirmation={allCopy}
           />
         </DisabledHint>
+        {setUp && row.lines.length > 0 && (
+          <p className="hm-permission-groups">{setUpText(row, webId)}</p>
+        )}
         {groups.length > 0 && <GroupsFolderNote />}
         {leftOver.length > 0 && binding.cleanUp && (
           <div className="hm-permission-notice">
@@ -489,7 +530,7 @@ export function PermissionAccessRow({
               <AlertDialogDescription>
                 {confirm && confirm !== "all"
                   ? [
-                      `${consequenceText(confirm, name, storage, binding.caps)}.`,
+                      `${consequence(confirm)}.`,
                       leftText(name, accessLeft(row, binding, confirm)),
                       accountLine(row),
                     ]

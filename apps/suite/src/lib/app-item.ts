@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import type { AppSlug } from "@jeswr/suite-ui";
+import { healthHref } from "@/apps/health/lib/address";
 import { deckHref } from "@/apps/slides/lib/deck-link";
 import { bookingHref, tripHref } from "@/apps/trips/lib/address";
 import { boardHref } from "@/apps/whiteboard/lib/address";
@@ -81,6 +82,8 @@ export function appItemPage(iri: string, storageUrl: string): AppItemPage | unde
     }
     case "events":
       return item === "index.ttl" ? page(query("/events", "event", encodeRef(url))) : page();
+    case "health":
+      return page(healthHref(iri, `${storageUrl}health/`));
     case "journal":
       return url.endsWith("/") ? page() : page(query("/journal", "entry", fileName(url)));
     case "mail":
@@ -111,6 +114,8 @@ export function appItemPage(iri: string, storageUrl: string): AppItemPage | unde
     case "trips":
       if (direct) return page(tripHref(url));
       return section === "reservations" && item ? page(bookingHref(url)) : page();
+    case "wallet":
+      return direct ? page(query("/wallet", "card", section)) : page();
     case "whiteboard":
       return direct ? page(boardHref(url)) : page();
     default:

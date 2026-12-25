@@ -6,6 +6,7 @@ import { Button, Input } from "@jeswr/suite-ui";
 import { useEffect, useId, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
+import { isOpen } from "../lib/data/accounts";
 import { restoreRecords } from "../lib/data/ledger";
 import {
   canSeparate,
@@ -189,11 +190,12 @@ function TransferForm({
     };
   }, []);
   const fixed = fixedAccounts(debit, credit);
-  // The accounts it already has stay on offer, also when one can't be read right now.
+  // The accounts it already has stay on offer, also when one is closed or can't be read right now.
+  const inUse = money.accounts.filter(isOpen);
   const accounts = [
-    ...money.accounts,
+    ...inUse,
     ...[debit, credit]
-      .filter((side) => !money.accounts.some((account) => account.id === side.account))
+      .filter((side) => !inUse.some((account) => account.id === side.account))
       .map((side) => ({
         id: side.account,
         currency: side.currency,

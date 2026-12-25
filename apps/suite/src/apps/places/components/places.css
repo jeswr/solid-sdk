@@ -89,7 +89,6 @@
 .pl-nav {
   flex-direction: column;
 }
-.pl-nav a,
 .pl-tabs a {
   display: flex;
   align-items: center;
@@ -146,10 +145,6 @@
   .pl-page {
     padding-bottom: calc(56px + var(--space-6));
   }
-  /* The floating button makes a new visit. */
-  .pl-new {
-    display: none;
-  }
   .pl-new-place > span {
     position: absolute;
     width: 1px;
@@ -186,8 +181,8 @@
   background-size: 64px 64px;
   cursor: grab;
   touch-action: none;
-  user-select: none;
   -webkit-user-select: none;
+  user-select: none;
 }
 .pl-map-frame:active {
   cursor: grabbing;

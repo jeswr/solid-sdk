@@ -8,9 +8,11 @@ import {
   type BrowserContext,
   test as base,
   expect,
+  type Locator,
   type Page,
   type Request,
 } from "@playwright/test";
+import { longestChain, type Sent } from "../longest-chain";
 import { deleteCreated, HOST, hostedPerson, recordCreated } from "./hosted";
 import { LIVE_BROWSER, POD_ORIGIN, podUrl, SUITE_ORIGIN } from "./origins";
 
@@ -27,6 +29,10 @@ export const pageErrors: string[] = [];
 const pending = new WeakMap<Page, Set<Request>>();
 /** What each page last asked of the pod, for a journey that fails where it can't be watched. */
 const history = new WeakMap<Page, string[]>();
+/** How many pod requests each page has begun. */
+const begun = new WeakMap<Page, number>();
+/** What each page has asked the pod since `podRequests` was last called for it. */
+const asked = new WeakMap<Page, Sent[]>();
 /** Whether an address is on a server under test, or a pod on its own hostname there. */
 const onServer = (url: string) =>
   HOST
@@ -42,11 +48,35 @@ const track = (page: Page) => {
     pageErrors.push(`${page.url()} ${error.stack ?? error.message}`);
   });
   const active = new Set<Request>();
-  const asked: string[] = [];
+  const lines: string[] = [];
+  let reads = 0;
   pending.set(page, active);
-  history.set(page, asked);
+  history.set(page, lines);
+  asked.set(page, []);
+  const answered = new WeakMap<Request, Sent>();
+  // Recorded when it is answered: an answer whose body is never read, as after most saves, ends
+  // as a failed request. One that is read to its end ends then.
+  page.on("response", (response) => {
+    const request = response.request();
+    if (!onServer(request.url())) return;
+    const { startTime, responseStart } = request.timing();
+    const sent = {
+      start: startTime,
+      end: startTime + responseStart,
+      request: `${request.method()} ${request.url()}`,
+    };
+    answered.set(request, sent);
+    asked.get(page)?.push(sent);
+  });
+  page.on("requestfinished", (request) => {
+    const sent = answered.get(request);
+    const { responseEnd } = request.timing();
+    if (sent && responseEnd > 0) sent.end = sent.start + responseEnd;
+  });
   page.on("request", (request) => {
-    if (onServer(request.url())) active.add(request);
+    if (!onServer(request.url())) return;
+    active.add(request);
+    begun.set(page, (begun.get(page) ?? 0) + 1);
   });
   for (const event of ["requestfinished", "requestfailed"] as const)
     page.on(event as "requestfinished", async (request) => {
@@ -55,12 +85,20 @@ const track = (page: Page) => {
       const response =
         event === "requestfailed" ? null : await request.response().catch(() => null);
       // Addresses only: a sign-in's secrets are in queries, headers and bodies.
-      asked.push(
+      lines.push(
         `${time} ${request.method()} ${new URL(request.url()).pathname} ${response?.status() ?? "failed"}`,
       );
-      if (asked.length > 80) asked.shift();
+      // Every write stays: a journey that misses something asks first whether it was ever sent.
+      if (/^(GET|HEAD|OPTIONS)$/.test(request.method()) && ++reads > 80)
+        lines.splice(
+          lines.findIndex((line) => / (GET|HEAD|OPTIONS) /.test(line)),
+          1,
+        );
     });
 };
+
+/** The same journeys on a phone's screen, with touch: SUITE_E2E_PHONE=1. */
+export const PHONE = process.env.SUITE_E2E_PHONE === "1";
 
 export async function newContext(browser: Browser, options: { width?: number } = {}) {
   const context = await browser.newContext({
@@ -70,7 +108,8 @@ export async function newContext(browser: Browser, options: { width?: number } =
     // This machine's own certificate is self-signed.
     ignoreHTTPSErrors: (HOST?.suite ?? SUITE_ORIGIN) === SUITE_ORIGIN,
     reducedMotion: "reduce",
-    viewport: { width: options.width ?? 1280, height: 900 },
+    viewport: { width: options.width ?? (PHONE ? 390 : 1280), height: PHONE ? 844 : 900 },
+    ...(PHONE && { hasTouch: true, isMobile: true }),
   });
   // Tests that run side by side share the computer's clipboard, so one could paste another's link.
   await context.addInitScript(() => {
@@ -84,9 +123,20 @@ export async function newContext(browser: Browser, options: { width?: number } =
     };
     clipboard.readText = async () => copied;
   });
-  // `onWrite` stands here, in front of the page's own requests.
+  // `onWrite` stands here, in front of the page's own requests. So does a count of those still
+  // unanswered: Firefox and WebKit don't report every request of a page with a service worker.
   await context.addInitScript(() => {
-    const send = window.fetch;
+    const direct = window.fetch;
+    const counted = window as { unanswered?: number };
+    counted.unanswered = 0;
+    const send: typeof fetch = async (input, init) => {
+      counted.unanswered = (counted.unanswered ?? 0) + 1;
+      try {
+        return await direct(input, init);
+      } finally {
+        counted.unanswered -= 1;
+      }
+    };
     window.fetch = async (input, init) => {
       const { answerWrite } = window as { answerWrite?: (write: object) => Promise<WriteAnswer> };
       const request = input instanceof window.Request ? input : undefined;
@@ -316,17 +366,24 @@ export async function signedIn(browser: Browser, label?: string): Promise<Signed
  */
 export async function settled(page: Page) {
   let quiet = 0;
+  let seen = begun.get(page);
   await expect
     .poll(
       async () => {
         const answered = await page
-          .evaluate(() => new Promise<void>((done) => setTimeout(done)))
+          .evaluate(async () => {
+            await new Promise<void>((done) => setTimeout(done));
+            return !(window as { unanswered?: number }).unanswered;
+          })
           .then(
-            () => true,
+            (idle) => idle,
             // The page was replaced while it was asked: look again.
             () => false,
           );
-        quiet = answered && !pending.get(page)?.size ? quiet + 1 : 0;
+        // One that came and went between two looks counts too.
+        const same = seen === begun.get(page);
+        seen = begun.get(page);
+        quiet = answered && same && !pending.get(page)?.size ? quiet + 1 : 0;
         return quiet;
       },
       { intervals: [100], timeout: 45_000, message: "the page never stopped using the pod" },
@@ -334,10 +391,68 @@ export async function settled(page: Page) {
     .toBeGreaterThan(6);
 }
 
+/** Everything the page asked the pod since the last call, in order, once it has settled. */
+export async function podRequests(page: Page): Promise<Sent[]> {
+  await settled(page);
+  return (asked.get(page)?.splice(0) ?? []).sort((a, b) => a.start - b.start);
+}
+
+/**
+ * Do something that saves, and hold what it asks the pod to a budget. Each request that waits for
+ * the one before adds a journey to the server and back, which this machine hides and a pod in
+ * another country does not: twenty in a row is seconds before anything is saved. What the page
+ * reads after its last write holds up no save, and how much of that lines up is chance: those
+ * reads count only towards the total.
+ */
+export async function withinBudget(
+  page: Page,
+  budget: { chain: number; requests: number },
+  save: () => Promise<unknown>,
+) {
+  await podRequests(page);
+  await save();
+  const sent = await podRequests(page);
+  // Renewing a sign-in is a POST too, and saves nothing.
+  const lastWrite = sent.findLastIndex(
+    ({ request }) => !/^(GET|HEAD|OPTIONS) |\/\.(oidc|account)\//.test(request),
+  );
+  expect(lastWrite, "saves something").toBeGreaterThanOrEqual(0);
+  const chain = longestChain(sent.slice(0, lastWrite + 1));
+  const description = `${chain.length} in sequence, ${sent.length} requests`;
+  test.info().annotations.push({ type: "pod", description });
+  expect
+    .soft(chain.length, `waits for too many requests in turn:\n${chain.join("\n")}`)
+    .toBeLessThanOrEqual(budget.chain);
+  expect.soft(sent.length, "sends too many requests").toBeLessThanOrEqual(budget.requests);
+}
+
+/** What a wide window keeps beside the page: on a phone it opens from the button at the top. */
+export async function sidebar(page: Page) {
+  if (PHONE) await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
+}
+
+/** Types in the search box at the top, which a phone opens from a button. */
+export async function searchFor(page: Page, text: string) {
+  if (PHONE)
+    await page
+      .getByRole("button", { name: /^Search/ })
+      .first()
+      .click();
+  await page.locator("input[data-global-search]").fill(text);
+}
+
+/** Sends what is in a Chat composer. Enter starts a new line on a phone. */
+export async function sendMessage(page: Page, composer: Locator) {
+  if (PHONE) await page.getByRole("button", { name: "Send message", exact: true }).click();
+  else await composer.press("Enter");
+}
+
 /** The open spreadsheet as the CSV a person can download: its cells are drawn on a canvas. */
 export async function sheetCsv(page: Page): Promise<string> {
   await page.locator('canvas[id^="univer-sheet-main-canvas"]').first().waitFor();
-  await page.getByRole("button", { name: "File", exact: true }).click();
+  // A phone has one button for all the menus.
+  if (PHONE) await page.getByRole("button", { name: "Menu", exact: true }).click();
+  await page.getByRole(PHONE ? "menuitem" : "button", { name: "File", exact: true }).click();
   const [download] = await Promise.all([
     page.waitForEvent("download"),
     page.getByRole("menuitem", { name: "Download current sheet as CSV", exact: true }).click(),

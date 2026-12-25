@@ -15,6 +15,8 @@ export interface Metric {
    * total. For the rest, a day without a record is unknown.
    */
   total: boolean;
+  /** What a day with a record had, for something counted: "with spending on 12". */
+  some?: string;
   /**
    * Counted as it happens, so a quiet day right up to yesterday had none. Without this the records
    * may simply stop, as spending does at the last statement brought in.
@@ -23,6 +25,8 @@ export interface Metric {
   format(value: number): string;
   /** A difference, where that needs other words than the value itself. */
   amount?(value: number): string;
+  /** What a chart counts in, where that isn't the stored unit: minutes, drawn as hours. */
+  per?: number;
   /** Short, for a chart's axis. */
   axis(value: number): string;
 }
@@ -69,6 +73,7 @@ const METRICS: Record<string, Metric> = {
     daily: " a night",
     total: false,
     format: duration,
+    per: 60,
     axis: (value) => `${number(value / 60, 1)} h`,
   },
   "health.heartRate": {
@@ -105,6 +110,7 @@ const METRICS: Record<string, Metric> = {
     most: "you play most music",
     daily: " a day",
     total: true,
+    some: "music",
     format: counted("play", "plays"),
     axis: (value) => number(value, 1),
   },
@@ -114,6 +120,7 @@ const METRICS: Record<string, Metric> = {
     most: "you finish most tasks",
     daily: " a day",
     total: true,
+    some: "tasks finished",
     current: true,
     format: counted("task", "tasks"),
     axis: (value) => number(value, 1),
@@ -124,11 +131,15 @@ const METRICS: Record<string, Metric> = {
     most: "your calendar is fullest",
     daily: " a day",
     total: true,
+    some: "events",
     current: true,
     format: counted("event", "events"),
     axis: (value) => number(value, 1),
   },
 };
+/** A label within a sentence: "heart rate", and "spending (GBP)" with its currency as it is. */
+export const inSentence = (label: string) =>
+  label.replace(/^\p{Lu}(?=\p{Ll})/u, (letter) => letter.toLowerCase());
 export function metric(series: Pick<Series, "id" | "label" | "unit">): Metric {
   const known = METRICS[series.id];
   if (known) return known;
@@ -139,6 +150,7 @@ export function metric(series: Pick<Series, "id" | "label" | "unit">): Metric {
       most: "you spend most",
       daily: " a day",
       total: true,
+      some: "spending",
       format: money(series.unit),
       axis: (value) =>
         value.toLocaleString(dateLocale(), {
@@ -147,7 +159,7 @@ export function metric(series: Pick<Series, "id" | "label" | "unit">): Metric {
           maximumFractionDigits: 0,
         }),
     };
-  const name = series.label.toLowerCase();
+  const name = inSentence(series.label);
   return {
     more: `${name} is higher`,
     less: `${name} is lower`,
@@ -156,5 +168,14 @@ export function metric(series: Pick<Series, "id" | "label" | "unit">): Metric {
     total: false,
     format: (value) => `${number(value, 1)} ${series.unit}`,
     axis: (value) => number(value, 1),
+  };
+}
+/** How a chart draws one kind of record: its values, its axis, and a point told in full. */
+export function drawn(series: Pick<Series, "id" | "label" | "unit">) {
+  const { per = 1, axis, format } = metric(series);
+  return {
+    of: (value: number) => value / per,
+    axis: (value: number) => axis(value * per),
+    value: (value: number) => format(value * per),
   };
 }

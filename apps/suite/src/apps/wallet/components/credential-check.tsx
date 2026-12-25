@@ -15,6 +15,7 @@ import { walletVerification } from "../lib/data/client";
 import { longDate } from "../lib/dates";
 import { trustLimit, verdict } from "../lib/verdict";
 import { useWallet } from "../state/wallet-context";
+import { usePodAccess } from "./use-pod-access";
 
 const ICONS = { good: ShieldCheck, bad: ShieldX, unknown: ShieldQuestionMark };
 /** A date claim reads as a date; anything else stays exactly as it was signed. */
@@ -33,6 +34,7 @@ export function CredentialSection({
   onChecked: (state: CredentialCheck["state"]) => void;
 }) {
   const { state, session } = useWallet();
+  const { online } = usePodAccess();
   const [check, setCheck] = useState<CredentialCheck>();
   const [summary, setSummary] = useState<ReturnType<typeof summariseCredential>>();
   const [attempt, setAttempt] = useState(0);
@@ -40,6 +42,8 @@ export function CredentialSection({
   report.current = onChecked;
   // biome-ignore lint/correctness/useExhaustiveDependencies: attempt repeats the check
   useEffect(() => {
+    // An answer that has come in stays when the connection goes.
+    if (!online) return;
     let live = true;
     setCheck(undefined);
     setSummary(undefined);
@@ -63,7 +67,7 @@ export function CredentialSection({
     return () => {
       live = false;
     };
-  }, [item.credential, state, session, attempt]);
+  }, [item.credential, state, session, attempt, online]);
   const result = check && verdict(check.state);
   const Icon = result && ICONS[result.tone];
   const said = summary?.fields.filter(({ name }) => name !== "id" && name !== "type") ?? [];
@@ -81,11 +85,17 @@ export function CredentialSection({
               </p>
             </div>
             {result.tone === "unknown" && (
-              <Button variant="outline" onClick={() => setAttempt((value) => value + 1)}>
+              <Button
+                variant="outline"
+                disabled={!online}
+                onClick={() => setAttempt((value) => value + 1)}
+              >
                 Check again
               </Button>
             )}
           </>
+        ) : !online ? (
+          <p>Not checked. Checking this credential needs a connection.</p>
         ) : (
           <LoadingSkeleton preset="list" label="Checking the signature" />
         )}

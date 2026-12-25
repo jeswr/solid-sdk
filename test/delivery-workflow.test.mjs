@@ -33,6 +33,17 @@ describe("delivery plan", () => {
       expect(plan({}, file)).toEqual([...relay, ...suite]);
   });
 
+  it("runs the Pod Migrator's journeys when it or a package it uses changes", () => {
+    expect(plan({ migrator: true })).toEqual([{ name: "migrator-live" }]);
+    const { steps } = gate.jobs.delivery;
+    const journeys = steps.find(({ run }) => run?.includes("test:e2e:live"));
+    expect(journeys.if).toBe("matrix.name == 'migrator-live'");
+    expect(journeys["working-directory"]).toBe("apps/pod-migrator");
+    expect(steps.find(({ env }) => env?.APP).env.APP).toContain(
+      "matrix.name == 'migrator-live' && '@jeswr/app-pod-migrator'",
+    );
+  });
+
   it("isolates Tasks CSS harness changes even when Turbo marks the Suite affected", () => {
     const harness = [
       "scripts/test-tasks-css.mjs",
@@ -70,6 +81,8 @@ describe("delivery plan", () => {
     // Every live journey runs: unfiltered, against its own production build.
     expect(live).toEqual({ name: "suite-live", config: "playwright.live.config.ts" });
     expect(plan({ full: true })).toContainEqual(live);
+    // On a phone's screen they run nightly: another full set of 15 minutes for each pull request.
+    expect(plan({ full: true })).toContainEqual({ ...live, name: "suite-live-phone", phone: "1" });
     // The other access-control system runs the account set-ups only.
     expect(acp).toEqual({
       name: "suite-live-acp",
@@ -156,12 +169,14 @@ describe("delivery plan", () => {
   it("runs every live journey nightly on each kind of server and in each browser", () => {
     const rows = plan({ full: true }).filter(({ name }) => name.startsWith("suite-live"));
     expect(
-      rows.map(({ css = "7", access = "wac", pods = "suffix", browser = "chromium" }) => [
-        css,
-        access,
-        pods,
-        browser,
-      ]),
+      rows
+        .filter(({ phone }) => !phone)
+        .map(({ css = "7", access = "wac", pods = "suffix", browser = "chromium" }) => [
+          css,
+          access,
+          pods,
+          browser,
+        ]),
     ).toEqual([
       ["7", "wac", "suffix", "chromium"],
       ["7", "acp", "suffix", "chromium"],
@@ -178,6 +193,7 @@ describe("delivery plan", () => {
       ["SUITE_CSS_ACCESS", "access"],
       ["SUITE_CSS_PODS", "pods"],
       ["SUITE_LIVE_BROWSER", "browser"],
+      ["SUITE_E2E_PHONE", "phone"],
     ])
       expect(browser.env[variable]).toBe(`\${{ matrix.${key} }}`);
   });

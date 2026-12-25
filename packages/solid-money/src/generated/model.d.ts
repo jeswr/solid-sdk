@@ -36,11 +36,13 @@ export interface BalanceEntity {
 export interface CategoryData {
   "parent"?: string;
   "label": string;
+  "categoryConcept"?: string[];
 }
 
 export interface CategoryWrapper extends EntityWrapper {
   "parent"?: string;
   "label"?: string;
+  readonly "categoryConcept": Set<string>;
 }
 
 export interface CategoryEntity {
@@ -71,6 +73,7 @@ export interface CardPaymentData {
   "debitAccount"?: string;
   "payee"?: string;
   "description"?: string;
+  "hasPart"?: string[];
 }
 
 export interface CardPaymentWrapper extends EntityWrapper {
@@ -81,6 +84,7 @@ export interface CardPaymentWrapper extends EntityWrapper {
   "debitAccount"?: string;
   "payee"?: string;
   "description"?: string;
+  readonly "hasPart": Set<string>;
 }
 
 export interface CardPaymentEntity {
@@ -101,6 +105,34 @@ export interface CardPaymentEntity {
     body: string,
     contentType?: string | null,
   ): Promise<CardPaymentData | undefined>;
+}
+
+export interface ClosedAccountData {
+  "endDate"?: Date;
+}
+
+export interface ClosedAccountWrapper extends EntityWrapper {
+  "endDate"?: Date;
+}
+
+export interface ClosedAccountEntity {
+  readonly name: "ClosedAccount";
+  readonly typeIri: string;
+  readonly Wrapper: new (
+    term: string | Term,
+    dataset: DatasetCore,
+    factory: DataFactory,
+  ) => ClosedAccountWrapper;
+  subject(resourceUrl: string): string;
+  build(resourceUrl: string, data: ClosedAccountData): Store;
+  parse(resourceUrl: string, dataset: DatasetCore, options?: ParseOptions): ClosedAccountData | undefined;
+  serialize(resourceUrl: string, data: ClosedAccountData): Promise<string>;
+  storeToTurtle(store: Store): Promise<string>;
+  parseDocument(
+    resourceUrl: string,
+    body: string,
+    contentType?: string | null,
+  ): Promise<ClosedAccountData | undefined>;
 }
 
 export interface AccountData {
@@ -132,10 +164,12 @@ export interface AccountEntity {
 }
 
 export interface MonetaryAmountData {
+  "category"?: string;
   "currency": string;
 }
 
 export interface MonetaryAmountWrapper extends EntityWrapper {
+  "category"?: string;
   "currency"?: string;
 }
 
@@ -167,6 +201,7 @@ export interface PaymentData {
   "debitAccount"?: string;
   "payee"?: string;
   "description"?: string;
+  "hasPart"?: string[];
 }
 
 export interface PaymentWrapper extends EntityWrapper {
@@ -177,6 +212,7 @@ export interface PaymentWrapper extends EntityWrapper {
   "debitAccount"?: string;
   "payee"?: string;
   "description"?: string;
+  readonly "hasPart": Set<string>;
 }
 
 export interface PaymentEntity {
@@ -207,6 +243,7 @@ export interface TransactionData {
   "debitAccount"?: string;
   "payee"?: string;
   "description"?: string;
+  "hasPart"?: string[];
 }
 
 export interface TransactionWrapper extends EntityWrapper {
@@ -217,6 +254,7 @@ export interface TransactionWrapper extends EntityWrapper {
   "debitAccount"?: string;
   "payee"?: string;
   "description"?: string;
+  readonly "hasPart": Set<string>;
 }
 
 export interface TransactionEntity {
@@ -288,6 +326,7 @@ export interface GeneratedModel {
   readonly Balance: BalanceEntity;
   readonly Category: CategoryEntity;
   readonly CardPayment: CardPaymentEntity;
+  readonly ClosedAccount: ClosedAccountEntity;
   readonly Account: AccountEntity;
   readonly MonetaryAmount: MonetaryAmountEntity;
   readonly Payment: PaymentEntity;

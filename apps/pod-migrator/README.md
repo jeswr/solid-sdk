@@ -59,9 +59,36 @@ and insecure loopback authentication require both a development build and a loop
 a production bundle on localhost does not enable either. Migration storage roots retain their
 HTTPS-only policy.
 
-The app uses shared app-shell light/dark/system themes. The flow is connect source → connect target → options → plan → run → result. Linked-data IRI rewriting defaults off. Targets must be folders inside the selected target pod; overlapping source and destination trees are refused. Only informational report items have preselected choices. Items of one kind that offer the same options are one question, answered once or item by item; its details give the engine’s explanation and the original Turtle rule of each. The plain wording is in `src/ui/report-words.ts`.
+The app uses shared app-shell light/dark/system themes. The flow is old pod → new pod → options → plan → move → result. The options ask first whether the person is leaving the old pod; see below. Targets must be folders inside the selected target pod; overlapping source and destination trees are refused. Only informational report items have preselected choices. Items of one kind that offer the same options are one question, answered once or item by item; its details give the engine’s explanation and the original Turtle rule of each. “Use all suggestions” answers every open question. Following the suggestions copies every file, except names the new pod can’t hold and items whose permissions can’t be read safely; the last step before the start always says how many files stay behind. The plain wording is in `src/ui/report-words.ts`.
 
-While a migration runs, the browser asks before the tab closes or reloads. If either account signs out or changes, the run stops and its record is kept under “previous run”. Cancel during planning discards the plan. Cancel during execution waits for the in-flight operation and displays the engine’s partial result. Progress and the final report are kept in this tab’s `sessionStorage`, including resource paths and permission decisions, without credentials. A reload labels an unfinished run interrupted and never resumes writes automatically. Download the JSON report to retain it after closing the tab. If browser storage is unavailable, a notice explains that the log cannot survive reload.
+### Leaving the old service
+
+The options ask “Are you leaving this service?”. A pod or WebID under `inrupt.com` preselects “Yes, I’m leaving it”. The app says nothing about any service’s future. That choice:
+
+- turns on link updates (`src/engine/rewrite.ts`). Named nodes and `xsd:anyURI` literals under the old root move to the planned new address, in every RDF type fetch-rdf reads. A file whose links are all relative keeps its exact bytes; a changed Turtle or TriG file keeps its prefixes but loses its comments, which the option says. In JSON-LD only the address strings change: the result must state the same graph as the update asks for, or the file is copied as it was. The old WebID stays as it is unless the next option is on, also when it is inside the old pod. Signed data, JSON-LD that needs a remote context, and files that are not RDF are copied unchanged. The result lists the copied text files that still contain the old address;
+- offers, unticked, to replace the person’s own old WebID with the new one in their data. Files with signatures, OIDC issuers, keys or group members are never changed by it;
+- gives the old WebID no access to the copies (`dropSourceOwner` in `@jeswr/pod-access`). The new account owns everything. With the same WebID on both sides nothing changes;
+- lists people with access whose WebIDs are with the same service, and ends with the new WebID and what to do next.
+
+### When the new pod already has something
+
+A new pod is not empty: solidcommunity.net starts one with `public/`, `inbox/`, `settings/`, `profile/` and a README. No choice opens a file to more people than before. For each clash the plan suggests:
+
+- a folder that is there: copy into it. It keeps its own rules and each file gets its own. If more people can look into it, the plan says that they will see the names.
+- a folder where others could change or add things, such as `inbox/`: the old one goes to a new `inbox-from-old-pod/` next to it. Nothing is asked.
+- a file with other content: keep both, the old one as `README-from-old-pod`.
+- the same file, as after a move that stopped: it is not copied again. With links updated, a copy that leads to `b-from-old-pod.ttl` where the old file leads to `b.ttl` counts as the same, so that running a move again copies nothing twice.
+- such a file that only the new owner can open, although the old one was shared: when this tab’s own record says that the last run stopped before sharing it, it gets the sharing a new copy would get. Otherwise the person may have made it private, so one question covers all of them and suggests keeping them private. Rules that differ from the ones this app writes are never replaced. Those files, folders that are there, and files whose rules have no ETag are listed as still private.
+- an empty file that a stopped run left: fill it. It gets its sharing too, if its rules are still the ones this app wrote.
+- a name that ends in `.acl`, `.acr` or `.meta`: PodSpaces keeps rules at `?ext=acr`, so there it is the person’s own file. Other servers keep these endings for themselves, so `backup.meta` becomes `backup.meta.txt`, and a folder gets `-from-old-pod`.
+
+The rules are in `src/engine/planner.ts` and `src/engine/places.ts`, the reasons in [`docs/DESIGN.md`](docs/DESIGN.md).
+
+The plan shows the size and lets the person leave out folders or files, whose questions then need no answer. A file that is refused for its size (413 or 507) is left out and smaller ones are still tried; a second refusal, or one for a folder or its rules, stops the run with a page on what arrived and what to do. Cloudflare, in front of solidcommunity.net, refuses requests over 100 MB with an answer that a page can’t read, so a lost connection during a larger file counts as such a refusal. When files stayed behind, the result says how many before anything else and is not called finished.
+
+After the copy, `src/auth/account.ts` adds the old type index entries whose places arrived to the new account’s matching index through `@jeswr/pod-type-index` (on by default) and reads them back. It can also add the old name and photo to a new profile that has none (off by default, as a profile is public). Both are offered only when the old account has something to offer. Neither can fail the move.
+
+While a migration runs, the browser asks before the tab closes or reloads. If either account signs out or changes, the run stops and its record is kept under “Report of your last move”. Cancel during planning discards the plan. Stopping a move waits for the in-flight operation, then says how many files arrived, how many were not tried and where it stopped. Progress and the final report are kept in this tab’s `sessionStorage`, including resource paths and permission decisions, without credentials. A reload labels an unfinished run interrupted and never resumes writes automatically. Save the report (JSON) to retain it after closing the tab. If browser storage is unavailable, a notice explains that the log cannot survive reload.
 
 Screenshot tests run against a development-only mocked engine and mocked accounts:
 
@@ -71,13 +98,25 @@ pnpm --filter @jeswr/app-pod-migrator test:e2e
 
 They cover 375, 768, and 1280 pixel widths in light and dark, capture connection/options/review/run/result screens into ignored `e2e/screens/`, and check overflow, decision gating, abort, and report download. `--mode screens` enables these mocks only in the dev server; builds in that mode are refused. They do not establish live PodSpaces or solidcommunity.net compatibility.
 
-A live journey builds the app and moves a pod between two Community Solid Servers over HTTPS,
-signing in to both through their own login pages, then checks the copies and who can open them
-from outside the app:
+The live journeys build the app and move pods between servers over HTTPS, signing in through each
+service’s own login pages, then check from outside the app what arrived and who can open it:
 
 ```sh
-pnpm --filter @jeswr/app-pod-migrator test:e2e:live
+SUITE_E2E_CHROMIUM=/path/to/chromium pnpm --filter @jeswr/app-pod-migrator test:e2e:live
 ```
+
+- `e2e/live/leave-podspaces.spec.ts` is the journey this app is for: leaving Inrupt PodSpaces for
+  solidcommunity.net, under their real names, by following every suggestion. It also covers a new
+  pod that fills up, and names that both pods use.
+- `e2e/live/move.spec.ts` moves a pod between two plain Community Solid Servers.
+
+`podspaces.ts` stands in for PodSpaces: WebIDs outside the pod, one storage origin, and rules that
+Inrupt’s own client wrote (`podspaces-acr/`). `solidcommunity.ts` is a Community Solid Server 7
+with one pod per subdomain, a small quota and the files a new pod there starts with. The browser
+never reaches the real services, so a move between real accounts is still worth trying by hand.
+In CI the journeys run every night and when this app or something it depends on changes
+(`migrator-live` in `scripts/gate-plan.mjs`). `test:css` runs the engine against real Community
+Solid Servers ([`test/css/README.md`](test/css/README.md)); no CI job runs it.
 
 Each shared session provider restores once on mount, including StrictMode replay, and stays
 mounted throughout planning, execution and role swaps. Each side's account-bound fetch

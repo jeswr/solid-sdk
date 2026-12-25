@@ -1,6 +1,9 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 
+// First, so that every component's own styles come after these and win. Next may put a component's
+// styles in one file with others, and that file loads where the first of them is imported.
+import "./globals.css";
 import { INSTALL_PROMPT_BOOT_SCRIPT } from "@jeswr/suite-sdk/pwa-boot";
 import { onest, sourceCode, sourceSerif } from "@jeswr/suite-ui/fonts";
 import { oklchToHex, tokens } from "@jeswr/suite-ui/tokens";
@@ -11,7 +14,6 @@ import { suiteEnv } from "@/shell/lib/env";
 import { FIRST_VISIT_BOOT_SCRIPT } from "@/shell/lib/first-visit-boot";
 import { LOCALE_BOOT_SCRIPT } from "@/shell/lib/locale-boot";
 import { Providers } from "./providers";
-import "./globals.css";
 import "@/shell/phone/phone.css";
 
 const background = tokens.find((token) => token.name === "--background");
