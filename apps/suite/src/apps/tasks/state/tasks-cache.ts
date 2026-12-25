@@ -128,13 +128,18 @@ const replaceProject = (state: TasksSnapshot, project: StoredProject): TasksSnap
   projects: [...state.projects.filter((item) => item.url !== project.url), project],
 });
 /** A project just made has no tasks to wait for, so it can be typed into at once. */
-const newProject = (state: TasksSnapshot, project: StoredProject): TasksSnapshot => ({
-  ...replaceProject(state, project),
-  tasks: {
-    ...state.tasks,
-    [project.url]: state.tasks[project.url] ?? { status: "ready", items: [] },
-  },
-});
+const newProject = (state: TasksSnapshot, project: StoredProject): TasksSnapshot => {
+  const load = state.tasks[project.url];
+  return {
+    ...replaceProject(state, project),
+    tasks: {
+      ...state.tasks,
+      // A list read again meanwhile may have found it, and be reading its empty folder.
+      [project.url]:
+        load && load.status !== "loading" ? load : { items: [], ...load, status: "ready" },
+    },
+  };
+};
 function replaceTask(
   state: TasksSnapshot,
   projectUrl: string,
@@ -2319,7 +2324,13 @@ export class TasksCache {
       attemptSignal?: AbortSignal,
     ): Promise<StoredProject | undefined> =>
       this.mutate(
-        (state) => newProject(state, created ?? optimistic),
+        (state) => {
+          if (created && this.savedAddresses.has(url)) return newProject(state, created);
+          // Its first address stays until the pages showing it can follow to the new one: without
+          // a project there they closed the form being typed in. One list never shows it twice.
+          const projects = state.projects.filter((item) => item.url !== created?.url);
+          return newProject({ ...state, projects }, optimistic);
+        },
         async () => {
           created ??= await this.store.createProject(title, false, operation);
           const current = retry ? await this.store.readProject(created.url) : created;

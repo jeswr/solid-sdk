@@ -317,6 +317,7 @@ describe("findings", () => {
     expect(separateDays(alternate, slow, slow)).toBeLessThan(6);
   });
   it("rarely links unrelated measures, even ones that change slowly", () => {
+    // Seven hundred analyses: seconds of calculation, more on a busy machine.
     let state = 1;
     const noise = () => {
       state = (state * 48271) % 2147483647;
@@ -353,7 +354,7 @@ describe("findings", () => {
         }
         expect(told).toBeLessThanOrEqual(8);
       }
-  });
+  }, 60_000);
   it("bounds how often chance alone gives a coefficient this strong", () => {
     expect(chanceBound(0.99, 3, 1)).toBe(1);
     expect(chanceBound(0, 100, 10)).toBe(1);
