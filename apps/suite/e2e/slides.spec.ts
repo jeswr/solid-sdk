@@ -623,16 +623,20 @@ test("an editor's change is saved to the owner's copy, and never over a newer on
   await saved(page);
   await page.reload();
   await expect(title(page)).toHaveValue("Open day in June");
-  // Bea changes the same title meanwhile.
-  pod.body = pod.body.replace("Open day in June", "Open day in May");
+  // Bea gives the presentation another name meanwhile. Words on a slide are joined, but it has one
+  // name, so the person is asked.
+  const named = pod.body;
+  pod.body = named.replace('"Open day"', '"Summer fair"');
+  expect(pod.body).not.toBe(named);
   pod.version++;
   const writes = pod.writes.length;
-  await title(page).fill("Open day in July");
+  const name = page.getByLabel("Presentation name", { exact: true });
+  await name.fill("Garden day");
   const conflict = page.getByRole("dialog", { name: /was changed somewhere else/ });
   await expect(conflict).toBeVisible();
   expect(pod.writes).toHaveLength(writes);
   await conflict.getByRole("button", { name: "Keep mine as a copy", exact: true }).click();
-  await expect(title(page)).toHaveValue("Open day in July");
+  await expect(name).toHaveValue("Garden day (your copy)");
   await expect(page.getByText(/shared this presentation/)).toHaveCount(0);
 });
 test("two people work on one presentation at once, and each sees what the other did", async ({
