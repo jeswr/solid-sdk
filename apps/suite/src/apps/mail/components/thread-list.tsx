@@ -1,9 +1,19 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { Button, IconButton, toast } from "@jeswr/suite-ui";
-import { MailCheck, MailOpen, Paperclip, RefreshCw, Star } from "lucide-react";
+import {
+  Archive,
+  Inbox,
+  MailCheck,
+  MailOpen,
+  Paperclip,
+  RefreshCw,
+  Star,
+  Trash2,
+} from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
@@ -21,7 +31,18 @@ import type { Place } from "../lib/model";
 import { useFolders, useMail, useMailActions } from "../state/mail-context";
 import { MailEmptyState } from "./async";
 import { ConfirmDelete, ConfirmDeleteForever, FilingButtons, LabelMenu } from "./filing";
-import { leaveList, placeToRestore, readerKey, restored, setComing, showRows } from "./list-place";
+import {
+  leaveList,
+  listAddress,
+  placeToRestore,
+  plainClick,
+  readerKey,
+  restored,
+  setComing,
+  showRows,
+  updateListAddress,
+} from "./list-place";
+import { type RowSwipes, type SwipeWay, watchRowSwipes } from "./swipe-row";
 import { MailKey } from "./thread-shortcuts";
 
 function dateLabel(date: Date) {
@@ -162,6 +183,16 @@ function ListKeys({ away, press }: { away: boolean; press: (key: string) => void
     <MailKey key={key} keys={keys} label={label} run={() => press(key)} />
   ));
 }
+/** What lies behind a row that is pulled aside. */
+function SwipeHint({ way, place, label }: { way: SwipeWay; place: Place; label: string }) {
+  const Icon = place === "trash" ? Trash2 : place === "inbox" ? Inbox : Archive;
+  return (
+    <span className="mail-row-swipe" data-way={way} data-place={place} aria-hidden="true">
+      <Icon size={20} />
+      <span>{label}</span>
+    </span>
+  );
+}
 export function ThreadList({
   rows,
   title,
@@ -207,6 +238,12 @@ export function ThreadList({
     setNote("");
     setWhole(from);
     setSelected(new Set(iris));
+  };
+  /** Filing one row from its own buttons leaves the other ticks alone. */
+  const keepOthers = (going: readonly ThreadRow[]) => {
+    const gone = new Set(going.map((row) => row.iri));
+    const left = [...selected].filter((iri) => !gone.has(iri));
+    select(left, left.length ? whole : undefined);
   };
   const selectWhole = async () => {
     if (!loadAll || gathering) return;
@@ -255,9 +292,7 @@ export function ThreadList({
   const list = useRef<HTMLDivElement>(null);
   const reading = params.get("t");
   const openRow = reading ? rows.find((row) => encodeRef(row.iri) === reading) : undefined;
-  const here = new URLSearchParams(params);
-  here.delete("t");
-  const listHref = pathname + (here.size ? `?${here}` : "");
+  const listHref = listAddress(pathname, params);
   useEffect(
     () =>
       showRows(
@@ -326,7 +361,7 @@ export function ThreadList({
     // In a label's list, archived mail keeps its row; only the toolbar's buttons go.
     if (leavesFolder(place, folder || undefined)) focusWithout(moving)();
     else if (!inRow) refs.current.get(moving[0]?.iri as string)?.focus();
-    select();
+    keepOthers(moving);
     void actions.move(moving, place, folder);
   };
   const askDelete = (what: ThreadRow[] | "all") => {
@@ -334,19 +369,50 @@ export function ThreadList({
     afterDialog.current = () => opener?.focus();
     setDeleting(what);
   };
+  /** Where a row's own Archive goes: mail that is archived or thrown away goes back instead. */
+  const forward: Place = away || folder === "archive" ? "inbox" : "archive";
+  const forwardLabel =
+    forward === "archive" ? "Archive" : folder === "spam" ? "Not spam" : "Move to Inbox";
+  /**
+   * Brings the focus to a row acted on by hand, which not every browser does. Otherwise the list
+   * would go on from the row that had it, and could scroll far away.
+   */
+  const settleOn = (row: ThreadRow) => {
+    const node = refs.current.get(row.iri);
+    if (!node?.contains(document.activeElement)) node?.focus({ preventScroll: true });
+  };
+  const ForwardIcon = forward === "archive" ? Archive : Inbox;
+  /** The conversation being pulled aside, and which way. */
+  const [pulled, setPulled] = useState<{ iri: string; way: SwipeWay }>();
+  const swipes = useRef<RowSwipes>(undefined);
+  useEffect(() => {
+    swipes.current = {
+      allowed: (way) => way === "forward" || !away,
+      show: (node, way) => setPulled(way && { iri: node.dataset.thread as string, way }),
+      act: (node, way) => {
+        const row = rows.find(({ iri }) => iri === node.dataset.thread);
+        if (!row) return;
+        settleOn(row);
+        move([row], way === "forward" ? forward : "trash");
+      },
+    };
+  });
+  useEffect(
+    () =>
+      watchRowSwipes(list.current as HTMLElement, {
+        allowed: (way) => !!swipes.current?.allowed(way),
+        show: (row, way) => swipes.current?.show(row, way),
+        act: (row, way) => swipes.current?.act(row, way),
+      }),
+    [],
+  );
   const href = (row: ThreadRow) =>
-    `/mail/t/${encodeRef(row.iri)}?back=${encodeURIComponent(pathname + (params.toString() ? `?${params}` : ""))}`;
+    `/mail/t/${encodeRef(row.iri)}?back=${encodeURIComponent(listHref)}`;
   const open = (row: ThreadRow, event?: MouseEvent) => {
-    if (
-      event &&
-      (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0)
-    )
-      return;
+    if (event && !plainClick(event)) return;
     if (window.matchMedia("(min-width: 1024px)").matches) {
       event?.preventDefault();
-      const query = new URLSearchParams(params);
-      query.set("t", encodeRef(row.iri));
-      router.push(`${pathname}?${query}`, { scroll: false });
+      updateListAddress(listAddress(pathname, params, row.iri), "push");
     } else {
       leaveList(row.iri);
       if (!event) router.push(href(row));
@@ -538,6 +604,7 @@ export function ThreadList({
         aria-label={`${title} conversations`}
         aria-multiselectable="true"
         className="mail-grid"
+        data-swiping={!!pulled || undefined}
       >
         <tbody>
           {rows.map((row, index) => (
@@ -604,6 +671,50 @@ export function ThreadList({
                   </time>
                 )}
                 {row.hasAttachment && <Paperclip size={16} aria-label="Has attachment" />}
+                <div className="mail-row-quick">
+                  <IconButton
+                    tabIndex={row.iri === active ? 0 : -1}
+                    label={`${forwardLabel}: ${row.subject}`}
+                    variant="ghost"
+                    onClick={() => {
+                      settleOn(row);
+                      move([row], forward);
+                    }}
+                  >
+                    <ForwardIcon size={18} aria-hidden="true" />
+                  </IconButton>
+                  <IconButton
+                    tabIndex={row.iri === active ? 0 : -1}
+                    label={`${away ? "Delete for good" : "Delete"}: ${row.subject}`}
+                    variant="ghost"
+                    onClick={() => {
+                      settleOn(row);
+                      if (away) askDelete([row]);
+                      else move([row], "trash");
+                    }}
+                  >
+                    <Trash2 size={18} aria-hidden="true" />
+                  </IconButton>
+                  <IconButton
+                    tabIndex={row.iri === active ? 0 : -1}
+                    label={`${row.unread ? "Mark read" : "Mark unread"}: ${row.subject}`}
+                    variant="ghost"
+                    onClick={() => mark([row], row.unread)}
+                  >
+                    {row.unread ? (
+                      <MailCheck size={18} aria-hidden="true" />
+                    ) : (
+                      <MailOpen size={18} aria-hidden="true" />
+                    )}
+                  </IconButton>
+                </div>
+                {pulled?.iri === row.iri && (
+                  <SwipeHint
+                    way={pulled.way}
+                    place={pulled.way === "forward" ? forward : "trash"}
+                    label={pulled.way === "forward" ? forwardLabel : "Delete"}
+                  />
+                )}
               </td>
             </tr>
           ))}
@@ -633,7 +744,7 @@ export function ThreadList({
             onClosed={() => afterDialog.current?.()}
             onConfirm={() => {
               afterDialog.current = focusWithout(deleting);
-              select();
+              keepOthers(deleting);
               void actions.deleteForever(deleting, away);
             }}
           />

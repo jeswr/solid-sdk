@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   Badge,
@@ -24,13 +25,24 @@ import { AppHeading } from "@/shell/app-frame";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { type AttachmentView, type MessageView, mailErrorMessage, placesOf } from "../lib/client";
 import { PLACES, type Place } from "../lib/model";
+import { downloadMessage } from "../state/files";
 import { useFolders, useMail, useMailActions, useThread } from "../state/mail-context";
 import { MailAsync } from "./async";
-import { MailAttachment } from "./attachment";
+import { MailAttachments } from "./attachments";
 import { ConfirmDeleteForever, FilingButtons } from "./filing";
-import { comingNext, neighbour, nowReading, setComing, without } from "./list-place";
+import {
+  comingNext,
+  listAddress,
+  neighbour,
+  nowReading,
+  plainClick,
+  setComing,
+  updateListAddress,
+  without,
+} from "./list-place";
 import { MailText } from "./mail-text";
 import { MessageHtml } from "./message-html";
+import { printWhenReady } from "./print";
 import { ReplyActions, replyHref } from "./reply-actions";
 import { ThreadShortcuts } from "./thread-shortcuts";
 
@@ -40,11 +52,6 @@ const Invitation = lazy(() =>
 const isInvitation = ({ contentType, name, size }: AttachmentView) =>
   size <= 1024 * 1024 && (/^text\/calendar\b/i.test(contentType) || /\.ics$/i.test(name));
 
-/**
- * The raw .eml lives in the (access-controlled, cross-origin) pod, where a plain link would
- * carry no credentials and `download` is ignored. Fetch it through the pod-scoped transport
- * (which refuses URLs outside the storage) and save it from a blob URL.
- */
 function OriginalDownload({ url }: { url: string }) {
   const { client } = useMail();
   const [busy, setBusy] = useState(false);
@@ -55,24 +62,7 @@ function OriginalDownload({ url }: { url: string }) {
       disabled={busy}
       onClick={() => {
         setBusy(true);
-        void client
-          .binaryFetch(url)
-          .then(async (response) => {
-            if (!response.ok) throw new Error(`HTTP ${response.status}`);
-            // A fixed message type: the browser never renders sender-controlled content.
-            const href = URL.createObjectURL(
-              new Blob([await response.arrayBuffer()], { type: "message/rfc822" }),
-            );
-            const link = document.createElement("a");
-            link.href = href;
-            link.download = decodeURIComponent(
-              new URL(url).pathname.split("/").pop() || "message.eml",
-            );
-            document.body.append(link);
-            link.click();
-            link.remove();
-            setTimeout(() => URL.revokeObjectURL(href), 1000);
-          })
+        void downloadMessage(client, url)
           .catch((error: unknown) => toast.error(mailErrorMessage(error)))
           .finally(() => setBusy(false));
       }}
@@ -104,11 +94,16 @@ function MessageCard({
   thread,
   last,
   expandAll,
+  printing,
+  onPrint,
 }: {
   message: MessageView;
   thread: string;
   last: boolean;
   expandAll: boolean | undefined;
+  /** Print every message without changing which ones the reader opened. */
+  printing: boolean;
+  onPrint: () => void;
 }) {
   const { session } = useMail();
   const [open, setOpen] = useState(last || !message.read);
@@ -117,7 +112,7 @@ function MessageCard({
   useEffect(() => {
     if (expandAll !== undefined) setOpen(expandAll);
   }, [expandAll]);
-  const visible = open;
+  const visible = printing || open;
   const said = message.quoted.segments
     .filter((s) => s.kind === "body" || s.kind === "signature")
     .map((s) => s.text)
@@ -224,11 +219,7 @@ function MessageCard({
             </Suspense>
           ))}
           {message.attachments.length > 0 && (
-            <section className="mail-attachments" aria-label="Attachments">
-              {message.attachments.map((a) => (
-                <MailAttachment attachment={a} key={a.url} />
-              ))}
-            </section>
+            <MailAttachments attachments={message.attachments} subject={message.subject} />
           )}
           {!message.draft && (
             <ReplyActions
@@ -236,7 +227,10 @@ function MessageCard({
               others={replyTargets(message)}
               sender={mine ? undefined : sender}
               subject={message.subject}
+              text={message.quoted.visibleText}
               thread={thread}
+              original={message.originalUrl}
+              onPrint={onPrint}
               details={
                 <dl className="mail-details">
                   <dt>From</dt>
@@ -296,15 +290,16 @@ function focusBeside(button: HTMLElement): void {
 const DRAFT_LABEL_NOTE = "Applies when the draft is sent";
 export function ThreadView({
   iri,
-  back = "/mail/inbox",
+  back: returnTo = "/mail/inbox",
   folder,
-  headingLevel = 1,
+  beside = false,
 }: {
   iri: string;
   back?: string;
   /** The key of the folder it was opened from, when known. */
   folder?: string | undefined;
-  headingLevel?: 1 | 2;
+  /** Open in the reading pane of the current list. */
+  beside?: boolean;
 }) {
   const state = useThread(iri);
   const folders = useFolders();
@@ -315,12 +310,19 @@ export function ThreadView({
   const [deleting, setDeleting] = useState(false);
   const pathname = usePathname();
   const params = useSearchParams();
-  /** Read beside its list, rather than on a page of its own. */
-  const beside = params.has("t");
+  const back = beside ? listAddress(pathname, params) : returnTo;
   const section = useRef<HTMLElement>(null);
   const opened = useRef<string | undefined>(undefined);
   const markedRead = useRef<string | undefined>(undefined);
   const [expandAll, setExpandAll] = useState<boolean | undefined>(undefined);
+  const [printing, setPrinting] = useState(false);
+  useEffect(() => {
+    if (!printing || !section.current) return;
+    const done = () => setPrinting(false);
+    window.addEventListener("afterprint", done);
+    void printWhenReady(section.current);
+    return () => window.removeEventListener("afterprint", done);
+  }, [printing]);
   const unread = state.data?.messages.filter((m) => !m.read).map((m) => m.iri);
   const markRead = actions.markRead;
   useEffect(() => {
@@ -352,21 +354,21 @@ export function ThreadView({
   }, [iri, state.data, editing]);
   const show = (next: string) => {
     setComing(next);
-    const query = new URLSearchParams(params);
-    if (beside) query.set("t", encodeRef(next));
     // Going back leads to the list, not through everything read on the way.
-    router.replace(
-      beside
-        ? `${pathname}?${query}`
-        : `/mail/t/${encodeRef(next)}?back=${encodeURIComponent(back)}`,
-      { scroll: !beside },
-    );
+    if (beside) updateListAddress(listAddress(pathname, params, next), "replace");
+    else
+      router.replace(`/mail/t/${encodeRef(next)}?back=${encodeURIComponent(back)}`, {
+        scroll: true,
+      });
   };
   const step = (by: 1 | -1) => {
     const next = neighbour(comingNext() ?? iri, by);
     if (next) show(next);
   };
-  const close = () => router.push(back);
+  const close = () => {
+    if (beside) updateListAddress(back, "push");
+    else router.push(back);
+  };
   /** After filing or deleting: the next conversation beside a list, else back to the list. */
   const goOn = () => {
     const next = without(iri);
@@ -422,7 +424,15 @@ export function ThreadView({
           return (
             <>
               <div className="mail-actions">
-                <Link className="mail-back" href={back}>
+                <Link
+                  className="mail-back"
+                  href={back}
+                  onClick={(event) => {
+                    if (!beside || !plainClick(event)) return;
+                    event.preventDefault();
+                    close();
+                  }}
+                >
                   <ArrowLeft size={18} className="suite-rtl-mirror" aria-hidden="true" />
                   Back
                 </Link>
@@ -478,7 +488,7 @@ export function ThreadView({
                   }}
                 />
               )}
-              <AppHeading level={headingLevel} tabIndex={-1}>
+              <AppHeading level={beside ? 2 : 1} tabIndex={-1}>
                 {thread.subject}
               </AppHeading>
               <div className="mail-chips">
@@ -548,6 +558,8 @@ export function ThreadView({
                   thread={thread.iri}
                   last={i === thread.messages.length - 1}
                   expandAll={expandAll}
+                  printing={printing}
+                  onPrint={() => setPrinting(true)}
                 />
               ))}
             </>

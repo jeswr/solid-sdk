@@ -1,8 +1,9 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3 Astra
 import { createRequire } from "node:module";
 import type AxeBuilder from "@axe-core/playwright";
 import type { ComponentProps, ReactNode } from "react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, assert, beforeEach, expect, it, vi } from "vitest";
 import { MAILTO_LIMIT, MailClient } from "../src/apps/mail/lib/client";
 import { documentOf, MailError, type SavedDraft } from "../src/apps/mail/lib/model";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
@@ -111,6 +112,43 @@ async function editing() {
   mocks.params.set("draft", encodeRef(saved.iri));
   return { saved, draft, view: await mount(h(ComposePage)) };
 }
+
+it("keeps Send and Save in the keyboard bar and follows the first line of a message", async ({
+  onTestFinished,
+}) => {
+  const viewport = Object.assign(new window.EventTarget(), { height: 800 });
+  const original = Object.getOwnPropertyDescriptor(window, "visualViewport");
+  onTestFinished(() => {
+    if (original) Object.defineProperty(window, "visualViewport", original);
+    else Reflect.deleteProperty(window, "visualViewport");
+  });
+  Object.defineProperty(window, "visualViewport", { value: viewport, configurable: true });
+  mocks.params.set("to", "noel@example.org");
+  const view = await mount(h(ComposePage));
+  const actions = view.host.querySelector("[data-form-actions]");
+  expect(actions?.contains(button(view.host, "Send"))).toBe(true);
+  expect(actions?.contains(button(view.host, "Save draft"))).toBe(true);
+  const message = control(view.host, "Message");
+  const scroll = vi.fn();
+  message.scrollIntoView = scroll;
+  const resize = (height: number) => {
+    viewport.height = height;
+    viewport.dispatchEvent(new window.Event("resize"));
+  };
+  resize(750);
+  expect(scroll).not.toHaveBeenCalled();
+  resize(400);
+  expect(scroll).toHaveBeenCalledExactlyOnceWith({ block: "start" });
+  await fill(view.host, "Message", "Hello,\nIt is my turn.");
+  resize(800);
+  resize(400);
+  expect(scroll).toHaveBeenCalledOnce();
+  expect(message.value).toBe("Hello,\nIt is my turn.");
+  await click(button(view.host, "Save draft"));
+  expect(mocks.toast).toHaveBeenCalledWith("Draft saved");
+  expect((await client.draft(decodeRef(addressed()))).text).toBe(message.value);
+  await view.unmount();
+});
 
 it.each([
   "demo",
@@ -432,6 +470,64 @@ it("hands a real pod's message to the email app and files it in Sent once it wen
   await view.unmount();
 });
 
+it("attaches dropped and pasted files, and gives them to the email app step", async () => {
+  mocks.session.mode = "solid";
+  const { view } = await editing();
+  const form = view.host.querySelector("form") as HTMLFormElement;
+  const plan = new File(["Beds"], "plan.txt", { type: "text/plain" });
+  const event = (type: string, name: string, value: object) =>
+    Object.assign(new Event(type, { bubbles: true, cancelable: true }), { [name]: value });
+  const item = { kind: "file", getAsFile: () => plan };
+  const dataTransfer = { types: ["Files"], items: [item] };
+  await act(() => form.dispatchEvent(event("dragover", "dataTransfer", dataTransfer)));
+  expect(view.host.textContent).toContain("Drop files to attach them");
+  await act(() => form.dispatchEvent(event("drop", "dataTransfer", dataTransfer)));
+  await vi.waitFor(() => expect(view.host.textContent).toContain("plan.txt"));
+  await vi.waitFor(() => expect(control(view.host, "Message").readOnly).toBe(false));
+  // Words copied from a document come with a picture of them: only the words are pasted.
+  const picture = new File(["x"], "words.png", { type: "image/png" });
+  const paste = (types: string[]) =>
+    act(() =>
+      form.dispatchEvent(event("paste", "clipboardData", { types: types, files: [picture] })),
+    );
+  await paste(["text/plain", "Files"]);
+  expect(view.host.textContent).not.toContain("words.png");
+  await paste(["Files"]);
+  await vi.waitFor(() => expect(view.host.textContent).toContain("words.png"));
+  await vi.waitFor(() => expect(control(view.host, "Message").readOnly).toBe(false));
+  await click(button(view.host, "Send"));
+  const dialog = () => document.querySelector('[role="dialog"]');
+  await vi.waitFor(() =>
+    expect(
+      [...(dialog()?.querySelectorAll("a[download]") ?? [])].map((a) => a.textContent),
+    ).toEqual(["plan.txt", "words.png", "save the whole message as a file"]),
+  );
+  await view.unmount();
+});
+
+it("keeps the draft when the email app step cannot read an attachment and offers another try", async () => {
+  mocks.session.mode = "solid";
+  const saved = await client.saveDraft("personal", fields);
+  await client.attachToDraft(saved, new File(["Plans"], "plan.txt", { type: "text/plain" }));
+  mocks.params.set("draft", encodeRef(saved.iri));
+  const view = await mount(h(ComposePage));
+  await vi.waitFor(() => expect(view.host.textContent).toContain("plan.txt"));
+  vi.spyOn(client, "binaryFetch").mockResolvedValueOnce(new Response(null, { status: 403 }));
+  await click(button(view.host, "Send"));
+  await vi.waitFor(() =>
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+      "You don't have access",
+    ),
+  );
+  expect((await client.draft(saved.iri)).text).toBe(fields.text);
+  await click(dialogButton("Try again"));
+  await vi.waitFor(() =>
+    expect(document.querySelector("a[download]")?.textContent).toBe("plan.txt"),
+  );
+  expect(mocks.router.push).not.toHaveBeenCalled();
+  await view.unmount();
+});
+
 it("waits for the pod's accounts before the first save, and stays in that account", async () => {
   // Saving under the guess made a second, empty-looking mail account.
   const accounts = deferred<string>();
@@ -718,7 +814,9 @@ it("keeps Bcc out of the way until it is asked for, and sends to nobody else but
   await act(() => button(view.host, "Save draft").click());
   await vi.waitFor(() => expect(mocks.router.replace).toHaveBeenCalled());
   const url = new URL(mocks.router.replace.mock.lastCall?.[0] as string, "https://suite.example");
-  const draft = await client.draft(decodeRef(url.searchParams.get("draft")!)!);
+  const draftRef = url.searchParams.get("draft");
+  assert.isNotNull(draftRef);
+  const draft = await client.draft(decodeRef(draftRef));
   expect(draft).toMatchObject({ to: [], cc: [], bcc: ["dee@example.org"] });
   await view.unmount();
 });

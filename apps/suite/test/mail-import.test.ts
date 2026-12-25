@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
-import { describe, expect, it, vi } from "vitest";
+// AUTHORED-BY GPT-6.3 Astra
+import { assert, describe, expect, it, vi } from "vitest";
 import {
   folderIriFromKey,
   isMailFile,
@@ -471,7 +472,8 @@ describe("files", () => {
     const document = documentOf(
       `${mailDocument(client.root(account), "messages", "<same@example.org>")}#it`,
     );
-    const pod = fetch.getMockImplementation()!;
+    const pod = fetch.getMockImplementation();
+    assert.isDefined(pod);
     let refused = false;
     let unreadable = false;
     fetch.mockImplementation(async (input, init) => {
@@ -525,11 +527,13 @@ describe("files", () => {
     const { add, client, shown } = setup();
     await add([file(mbox(headers("plan", [DATE])), "Drafts.mbox")]);
     const [row] = await client.search(account, "in:drafts");
-    const [message] = await client.filed(row!.iri);
+    assert.isDefined(row);
+    const [message] = await client.filed(row.iri);
+    assert.isDefined(message);
     await changeMessages(
       client.store,
       client.root(account),
-      new Map([[message!.iri, { places: ["trash"] }]]),
+      new Map([[message.iri, { places: ["trash"] }]]),
     );
     expect(await shown("drafts")).toEqual({});
     expect(Object.keys(await shown("trash"))).toEqual(["plan"]);

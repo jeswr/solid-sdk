@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { extractMediaType, fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope, createPodScopedFetch } from "@jeswr/guarded-fetch";
 import { containedResources } from "@jeswr/ldp-container";
@@ -14,7 +15,7 @@ import { MailboxDataset } from "./mailbox.js";
 import { serialiseToTurtle } from "./serialise.js";
 import { TypeIndexDataset } from "./typeIndex.js";
 
-export { parseMailbox };
+export { failure as mailHttpError, parseMailbox };
 
 /**
  * Message documents carry whole decoded bodies as literals, which can exceed fetch-rdf's default

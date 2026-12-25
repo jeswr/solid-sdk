@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY GPT-6.3 Astra
 import { expect, type Page, test } from "@playwright/test";
 import { importSampleMailbox, openThread, resetMailDemo } from "./helpers";
 
@@ -24,9 +25,26 @@ test("Reply opens a draft to the sender with the subject prefixed and the origin
   await expect(page).toHaveURL(/\/mail\/compose\?reply=[^&]+&mode=reply$/);
   await expect(page.getByLabel("To", { exact: true })).toHaveValue("lila@example.net");
   await expect(page.getByLabel("Subject", { exact: true })).toHaveValue("Re: Dinner on Friday?");
+  const message = page.getByLabel("Message", { exact: true });
+  await expect(message).toBeFocused();
+  await expect(message).toHaveValue("");
+  const show = page.getByRole("button", { name: "Show quoted text" });
+  await expect(show).toHaveAttribute("aria-expanded", "false");
+  await show.click();
   await expect(page.getByLabel("Message", { exact: true })).toHaveValue(
     /^\n\nOn .*10.* 2026.*, Lila Vale <lila@example\.net> wrote:\n> I am making mushroom pie on Friday\./,
   );
+  await expect(message).toBeFocused();
+  const edited = (await message.inputValue()).replace("mushroom pie", "pie");
+  await message.fill(`I can come.${edited}`);
+  await page.getByRole("button", { name: "Hide quoted text" }).click();
+  await expect(message).toHaveValue("I can come.");
+  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  await expect(page).toHaveURL(/\/mail\/compose\?draft=/);
+  await page.reload();
+  await expect(message).toHaveValue("I can come.");
+  await show.click();
+  await expect(message).toHaveValue(`I can come.${edited}`);
 });
 
 test("a reply sent from the demo pod joins the original conversation as a message from me", async ({
@@ -35,13 +53,20 @@ test("a reply sent from the demo pod joins the original conversation as a messag
   await openThread(page, "Dinner on Friday?");
   await answer(page, "Reply").click();
   const message = page.getByLabel("Message", { exact: true });
-  await expect(message).toHaveValue(/mushroom pie/);
+  await expect(message).toHaveValue("");
+  await expect(page.getByRole("button", { name: "Show quoted text" })).toBeVisible();
   await message.press("ControlOrMeta+Home");
   await message.pressSequentially("Seven works. I will bring Noel.");
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await expect(page).toHaveURL(/\/mail\/t\//);
   await expect(page.getByText("Seven works. I will bring Noel.", { exact: false })).toBeVisible();
   await expect(page.locator(".mail-message-person strong")).toHaveText(["Lila Vale", "me"]);
+  const sent = page.locator(".mail-message").last();
+  await expect(sent.locator(".mail-message-text")).toHaveText("Seven works. I will bring Noel.");
+  await sent.locator(".mail-quotes summary").click();
+  await expect(sent.locator(".mail-quotes blockquote")).toContainText(
+    "> I am making mushroom pie on Friday.",
+  );
   await page.goto("/mail/sent");
   await expect(page.locator("tr[data-thread]")).toHaveCount(1);
   await expect(page.locator("tr[data-thread]")).toContainText("Dinner on Friday?");

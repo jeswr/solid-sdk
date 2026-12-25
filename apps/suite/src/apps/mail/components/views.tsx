@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
 import Link from "next/link";
@@ -83,13 +84,7 @@ function FolderContent({ folderKey }: { folderKey: string }) {
               </div>
               <div className="mail-reading-panel">
                 {selected ? (
-                  <ThreadView
-                    key={selected}
-                    headingLevel={2}
-                    iri={selected}
-                    folder={folderKey}
-                    back={`/mail/${encodeURIComponent(folderKey)}`}
-                  />
+                  <ThreadView key={selected} iri={selected} folder={folderKey} beside />
                 ) : (
                   !empty && <ChooseConversation />
                 )}
@@ -177,12 +172,7 @@ export function SearchPage() {
         </div>
         <div className="mail-reading-panel">
           {selected ? (
-            <ThreadView
-              key={selected}
-              iri={selected}
-              headingLevel={2}
-              back={`/mail/search?q=${encodeURIComponent(query)}`}
-            />
+            <ThreadView key={selected} iri={selected} beside />
           ) : (
             found && <ChooseConversation />
           )}

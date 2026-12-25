@@ -2,17 +2,29 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { Button, formatBytes, Input, Label, Textarea, toast } from "@jeswr/suite-ui";
-import { Paperclip, Send } from "lucide-react";
+import { Ellipsis, Paperclip, Send } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from "react";
+import {
+  type ClipboardEvent,
+  type DragEvent,
+  type FormEvent,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
+import { flushSync } from "react-dom";
 import { decodeRef, encodeRef } from "@/lib/refs";
 import { AppHeading } from "@/shell/app-frame";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { chooseFiles } from "@/shell/pickers/pick";
 import {
+  isForbidden,
   isReplyMode,
   mailErrorMessage,
   oneLine,
@@ -25,6 +37,7 @@ import {
   isDraftAddress,
   MAX_DRAFT_ATTACHMENT_BYTES,
   MailError,
+  mailHttpError,
   type SavedDraft,
 } from "../lib/model";
 import { useMail } from "../state/mail-context";
@@ -61,6 +74,13 @@ function draftRef(ref: string | null): string | null {
   } catch {
     return null;
   }
+}
+/** Only fold a reply's trailing attribution and quoted lines. An inline answer stays in sight. */
+function replyQuote(text: string): string {
+  const at = text.lastIndexOf("\n\n");
+  if (at === -1) return "";
+  const tail = text.slice(at + 2);
+  return /^[^\n]+ wrote:\n> /.test(tail) && !/\n(?!> )/.test(tail) ? text.slice(at) : "";
 }
 interface Fields {
   to: string;
@@ -152,6 +172,8 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
   });
   /** What the pod has, or for a message not saved yet, what the form opened with. */
   const [savedFields, setSavedFields] = useState<Fields>(fields);
+  // Only the editor folds the quote. Every save and every way of sending uses the whole text.
+  const [folded, setFolded] = useState("");
   const [files, setFiles] = useState<DraftAttachment[]>([]);
   const picker = useRef<HTMLInputElement>(null);
   const [loadError, setLoadError] = useState("");
@@ -204,11 +226,21 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
     bcc: useId(),
     subject: useId(),
     text: useId(),
+    quote: useId(),
     files: useId(),
     error: useId(),
   };
   /** Where the writing starts: in the message, or for a new one with whom it is for. */
   const box = useRef<HTMLTextAreaElement>(null);
+  const quote = folded || (answer.current ? replyQuote(fields.text) : "");
+  const toggleQuote = () => {
+    const writing = fields.text.slice(0, -quote.length);
+    const at = folded ? writing.length + 2 : writingEnd(writing);
+    // Focus the start of the revealed text, or return to the reply above the signature.
+    flushSync(() => setFolded(folded ? "" : quote));
+    box.current?.setSelectionRange(at, at);
+    box.current?.focus();
+  };
   const ready = status === "ready";
   // biome-ignore lint/correctness/useExhaustiveDependencies: once, as the form opens
   useEffect(() => {
@@ -255,6 +287,7 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
           ...(prefill.inReplyTo ? { inReplyTo: prefill.inReplyTo } : {}),
         });
         if (prefill.carries) setCarry({ from: answering, count: prefill.carries });
+        setFolded(prefill.inReplyTo ? prefill.text : "");
         const next = {
           to: prefill.to.join(", "),
           cc: prefill.cc.join(", "),
@@ -294,6 +327,7 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
         setSaved({ iri: draft.iri, etag: draft.etag });
         setFiles(draft.attachments);
         answer.current = draft.inReplyTo !== undefined;
+        setFolded(answer.current ? replyQuote(draft.text) : "");
         const next = {
           to: draft.to.join(", "),
           cc: draft.cc.join(", "),
@@ -305,7 +339,13 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
         setSavedFields(next);
         setStatus("ready");
       },
-      () => live && setStatus("missing"),
+      (failure: unknown) => {
+        if (!live) return;
+        if (isForbidden(failure)) {
+          setLoadError(mailErrorMessage(failure));
+          setStatus("failed");
+        } else setStatus("missing");
+      },
     );
     return () => {
       live = false;
@@ -599,6 +639,37 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
       setBusy(false);
     }
   };
+  const readFiles = () =>
+    Promise.all(
+      files.map(async ({ url, name, contentType }) => {
+        const response = await client.binaryFetch(url);
+        if (!response.ok) throw mailHttpError(response.status);
+        return new File([await response.arrayBuffer()], name, { type: contentType });
+      }),
+    );
+  /** Files dropped on the page or pasted into it. */
+  const [dropping, setDropping] = useState(false);
+  const carriesFiles = (event: DragEvent) => event.dataTransfer.types.includes("Files");
+  const drop = (event: DragEvent) => {
+    if (!carriesFiles(event)) return;
+    event.preventDefault();
+    setDropping(false);
+    const items = [...event.dataTransfer.items].filter((item) => item.kind === "file");
+    const folders = items.filter((item) => item.webkitGetAsEntry?.()?.isDirectory);
+    const chosen = items
+      .filter((item) => !folders.includes(item))
+      .flatMap((item) => item.getAsFile() ?? []);
+    if (folders.length) toast("A folder can't be attached. Attach the files in it.");
+    if (busy && chosen.length) toast("Wait until the last change is saved, then try again.");
+    else void attach(chosen);
+  };
+  const paste = (event: ClipboardEvent) => {
+    const chosen = [...event.clipboardData.files];
+    // Copied from a document, text comes with a picture of itself.
+    if (!chosen.length || event.clipboardData.types.includes("text/plain")) return;
+    event.preventDefault();
+    void attach(chosen);
+  };
   const detach = async (file: DraftAttachment) => {
     if (busy || sending.current || !saved) return;
     setBusy(true);
@@ -692,6 +763,19 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
           className="mail-form mail-compose-form"
           onSubmit={save}
           aria-busy={busy}
+          data-dropping={dropping || undefined}
+          onDragOver={(event) => {
+            if (!carriesFiles(event)) return;
+            event.preventDefault();
+            event.dataTransfer.dropEffect = "copy";
+            setDropping(true);
+          }}
+          onDragLeave={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null))
+              setDropping(false);
+          }}
+          onDrop={drop}
+          onPaste={paste}
           onKeyDown={(event) => {
             if (canSend && (event.ctrlKey || event.metaKey) && event.key === "Enter") {
               event.preventDefault();
@@ -757,10 +841,32 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
             id={ids.text}
             readOnly={busy}
             rows={12}
-            value={fields.text}
-            onChange={(event) => change("text")(event.target.value)}
+            aria-describedby={folded ? ids.quote : undefined}
+            value={folded ? fields.text.slice(0, -folded.length) : fields.text}
+            onChange={(event) => change("text")(event.target.value + folded)}
           />
+          {quote && (
+            <div className="mail-compose-quote">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                aria-expanded={!folded}
+                aria-controls={ids.text}
+                onClick={toggleQuote}
+              >
+                <Ellipsis size={16} aria-hidden="true" />
+                {folded ? "Show quoted text" : "Hide quoted text"}
+              </Button>
+              {folded && (
+                <span className="mail-muted" id={ids.quote}>
+                  Quoted text will be sent with your reply.
+                </span>
+              )}
+            </div>
+          )}
           <section className="mail-compose-files" aria-label="Attachments">
+            {dropping && <p className="mail-drop-note">Drop files to attach them</p>}
             {carry && (
               <p className="mail-muted">
                 {carry.count === 1
@@ -819,7 +925,7 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
               {error}
             </p>
           )}
-          <div className="mail-compose-actions">
+          <div className="mail-compose-actions" data-form-actions>
             <Button
               type="button"
               disabled={!sendAvailable}
@@ -867,6 +973,7 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
             text: fields.text,
           }}
           files={files.map((file) => file.name)}
+          load={readFiles}
           onSent={() => void markSent()}
           onClose={() => setHanding(false)}
         />

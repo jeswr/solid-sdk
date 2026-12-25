@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { importSampleMailbox, openThread, resetMailDemo } from "./helpers";
@@ -35,6 +36,52 @@ async function importMessages(page: Page, messages: string[][]) {
 const PNG =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 
+test("opening and stepping through mail keeps the same list through Back and Forward", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await importSampleMailbox(page);
+  const list = page.locator(".mail-list");
+  const first = rows(page).first();
+  const tick = first.getByRole("checkbox");
+  await tick.check();
+  const original = await list.evaluateHandle((node) => node);
+  const before = await page.evaluate(() => window.history.length);
+  const navigation: string[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.pathname !== "/mail/inbox") return;
+    if (request.isNavigationRequest() || (url.searchParams.has("t") && request.headers().rsc))
+      navigation.push(url.pathname);
+  });
+  await first.locator(".mail-row-copy").click();
+  const heading = page.locator(".mail-thread h2");
+  await expect(heading).toHaveText("Saturday at the garden");
+  const opened = page.url();
+  expect(new URL(opened).searchParams.has("t")).toBe(true);
+  await page.keyboard.press("j");
+  await expect(rows(page).nth(1)).toHaveAttribute("aria-current", "true");
+  await expect(heading).toBeVisible();
+  const next = page.url();
+  expect(next).not.toBe(opened);
+  expect(await page.evaluate(() => window.history.length)).toBe(before + 1);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/mail\/inbox$/);
+  await expect(heading).toHaveCount(0);
+  await expect(tick).toBeChecked();
+  await page.goForward();
+  await expect(page).toHaveURL(next);
+  await expect(heading).toBeVisible();
+  await page.locator(".mail-thread .mail-back").click();
+  await expect(page).toHaveURL(/\/mail\/inbox$/);
+  await expect(tick).toBeChecked();
+  expect(await original.evaluate((node) => node === document.querySelector(".mail-list"))).toBe(
+    true,
+  );
+  expect(navigation).toEqual([]);
+  await original.dispose();
+});
+
 test("keys act on the conversation on screen, and Ctrl+Z brings it back", async ({ page }) => {
   await importSampleMailbox(page);
   await expect(rows(page)).toHaveCount(11);
@@ -65,6 +112,34 @@ test("keys act on the conversation on screen, and Ctrl+Z brings it back", async 
   await page.keyboard.press("c");
   await expect(page).toHaveURL(/\/mail\/compose$/);
   await expect(page.getByLabel("To", { exact: true })).toBeFocused();
+});
+
+test("prints light lettering on a coloured background as dark ink and restores it on screen", async ({
+  page,
+}) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await importMessages(page, [
+    [
+      "From: Noel Hart <noel@example.org>",
+      "To: Mira Vale <mira@example.org>",
+      "Subject: Garden open day",
+      "Date: Tue, 10 Mar 2026 09:00:00 +0000",
+      "Message-ID: <print@example.org>",
+      "Content-Type: text/html; charset=utf-8",
+      "",
+      '<p style="background:#134c32"><a style="color:white" href="https://garden.example.org/">Garden times</a></p>',
+    ],
+  ]);
+  await openThread(page, "Garden open day");
+  const frame = page.locator("iframe.mail-html");
+  const link = frame.contentFrame().getByRole("link", { name: "Garden times" });
+  await expect(frame).toHaveCSS("color-scheme", "light");
+  await expect(link).toHaveCSS("color", "rgb(255, 255, 255)");
+  await page.emulateMedia({ media: "print", colorScheme: "dark" });
+  await expect(link).toHaveCSS("color", "rgb(0, 0, 0)");
+  await expect(link).toHaveCSS("text-decoration-line", "underline");
+  await page.emulateMedia({ media: "screen", colorScheme: "dark" });
+  await expect(link).toHaveCSS("color", "rgb(255, 255, 255)");
 });
 
 test("shows tables, its own images, and images from the web only when asked", async ({ page }) => {
