@@ -261,7 +261,10 @@ export function createTripsState(
     };
     for (const listener of listeners) listener();
   };
+  /** A read of the pod that no change asked for. A change waits for it, and it for none. */
+  let refreshing: Promise<void> | undefined;
   async function drain(next: Pending) {
+    await refreshing;
     let error: string | undefined;
     let settled = () => next.onSaved?.();
     let unsaved: Unsaved | undefined;
@@ -1146,6 +1149,20 @@ export function createTripsState(
         },
       };
       enqueue(operation);
+    },
+    /** Take up what others changed, unless a change made here is on its way. */
+    refresh(): Promise<void> {
+      if (pending.length) return Promise.resolve();
+      refreshing ??= reload()
+        // A failed read leaves what is shown.
+        .then(
+          () => publish(view.error),
+          () => {},
+        )
+        .finally(() => {
+          refreshing = undefined;
+        });
+      return refreshing;
     },
     /** Whether the person put this booking on a trip on this page. */
     added: (id: string) => addedHere.has(actual(id)),

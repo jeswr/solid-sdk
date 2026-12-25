@@ -1378,7 +1378,8 @@ function SharingContent({
                 roles={roles.filter(
                   (entry) =>
                     entry !== "manager" &&
-                    (entry !== "commenter" || adapter.supportsGeneralCommenter !== false),
+                    (entry !== "commenter" || adapter.supportsGeneralCommenter !== false) &&
+                    (entry !== "editor" || adapter.supportsGeneralEditor !== false),
                 )}
                 value={state.general.role ?? "viewer"}
                 options={grants.roleOptions(state.general.role ?? "viewer")}

@@ -148,6 +148,7 @@ const openToReaderOf = (target: SharingState, dependent: SharingState) => {
  * unless another trip that this person can open has them.
  */
 export class TripSharingAdapter extends DependentSharingAdapter {
+  readonly supportsGeneralEditor = false;
   /** Bookings off the trip whose access couldn't be confirmed, by the change that left them. */
   private readonly unsettled = new Map<string, number>();
   constructor(
