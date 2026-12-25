@@ -116,7 +116,8 @@ test("a link to something that is gone stays in Drive and leads back", async ({ 
 test("an item shared with me keeps its name after it is opened", async ({ page }) => {
   await page.goto("/shared");
   const item = page.getByRole("main").getByRole("listitem").filter({ hasText: "Launch plan" });
-  await expect(item).toHaveCount(1);
+  // The demo makes everybody's items the first time something asks for them.
+  await expect(item).toHaveCount(1, { timeout: 40_000 });
   const link = item.getByRole("link").first();
   await link.click();
   await expect(page).toHaveURL(/\/(drive|docs)\//);
