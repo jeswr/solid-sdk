@@ -37,11 +37,13 @@ export function WaitingEdits({
             : "You no longer have permission to edit this trip. Copy what you want to keep."
           : conflict
             ? "Someone else changed the same details. Their version is shown."
-            : paused === "missing"
-              ? "A booking was removed. Copy what you want to keep."
-              : offline
-                ? "They’ll be sent when you reconnect with this trip open."
-                : "They haven’t reached the owner’s pod yet."}
+            : paused === "size"
+              ? "This would make the trip too large to open. Copy your changes before discarding them, then try a shorter entry."
+              : paused === "missing"
+                ? "A booking was removed. Copy what you want to keep."
+                : offline
+                  ? "They’ll be sent when you reconnect with this trip open."
+                  : "They haven’t reached the owner’s pod yet."}
       </p>
       {paused && (
         <Textarea

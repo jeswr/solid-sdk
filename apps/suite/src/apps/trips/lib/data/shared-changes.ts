@@ -10,6 +10,7 @@ import {
   readSharedTrip,
   type SharedTrip,
   type Trip,
+  TripSizeError,
 } from "@jeswr/solid-trips";
 import {
   apply,
@@ -117,6 +118,7 @@ export function sharedChanges(
       } catch (cause) {
         signal?.throwIfAborted();
         if (cause instanceof Pause) changes.pause(cause.reason);
+        if (cause instanceof TripSizeError) changes.pause("size");
         if (accessLost(cause)) {
           denied = true;
           revoke();

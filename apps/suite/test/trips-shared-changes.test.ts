@@ -240,3 +240,16 @@ it("drops the editable copy when the writer is refused even if a read still adve
   flags.offline = true;
   await expect(open().open(fetch)).rejects.toThrow("Offline");
 });
+
+it("keeps an oversized offline addition available to copy without repeating the request", async () => {
+  const { flags, state, edits, id, stored, describe } = await fixture();
+  flags.offline = true;
+  state.addBooking(id, { ...train, notes: "旅".repeat(180_000) });
+  flags.offline = false;
+  await state.refresh();
+  expect(edits.changes.read()?.paused).toBe("size");
+  expect(describe()).toContain("Morning train");
+  await state.refresh();
+  expect((await stored()).inline).toBeUndefined();
+  expect(edits.changes.read()?.paused).toBe("size");
+});

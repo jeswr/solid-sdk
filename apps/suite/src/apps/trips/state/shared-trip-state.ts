@@ -17,6 +17,7 @@ import {
   SharedTripChangedError,
   sameDetails,
   type Trip,
+  TripSizeError,
 } from "@jeswr/solid-trips";
 import { unreachable } from "../lib/data/saved";
 import { accessLost, type SharedChanges } from "../lib/data/shared-changes";
@@ -41,6 +42,8 @@ function explain(cause: unknown): string {
     return "This trip isn't there any more, so your change wasn't saved.";
   if (cause instanceof GoneError)
     return "Someone removed this booking, so your change wasn't saved.";
+  if (cause instanceof TripSizeError)
+    return "The trip would be too large to open. Shorten your entry and try again.";
   if (cause instanceof TooLongError)
     return "These notes are too long to change here. Ask the trip's owner to shorten them.";
   if (cause instanceof SharedTripChangedError)

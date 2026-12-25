@@ -12,6 +12,8 @@ import type { TypeIndex } from "@jeswr/pod-type-index";
 import { createPodClient, type StorageClient, StorageError } from "@jeswr/storage-client";
 import { createSolidBackend } from "@jeswr/storage-client/solid";
 import {
+  checkDocumentSize,
+  documentLimits,
   entities,
   isInline,
   parseReservations,
@@ -64,17 +66,11 @@ export const DEFAULT_LOAD_BUDGET = { maxPages: 100, timeoutMs: 60_000 } as const
 const SCAN_CONCURRENCY = 4;
 /** The user's own documents read at once when Trips opens. */
 const LOAD_CONCURRENCY = 8;
-const DOCUMENT_BYTES = 512 * 1024;
 
 function strongEtag(etag: string | null): boolean {
   return etag !== null && /^"[\x21\x23-\x7e\x80-\xff]*"$/.test(etag);
 }
 
-function checkDocumentSize(body: string): string {
-  if (new TextEncoder().encode(body).byteLength > DOCUMENT_BYTES)
-    throw new RangeError("Trips documents cannot exceed 512 KiB");
-  return body;
-}
 /**
  * Trips will not keep private data in a place it cannot prove is owner-only. `shared` means
  * the folder (pre-existing, so never rewritten) is readable by others or its access could not
@@ -352,8 +348,7 @@ export function createTripsStore(ports: StorePorts) {
     });
     const dataset = await parseRdf(response.body ?? "", response.contentType, {
       baseIRI: scoped,
-      maxBytes: DOCUMENT_BYTES,
-      maxQuads: 10000,
+      ...documentLimits,
       signal,
     });
     return { dataset, etag: response.etag };
@@ -617,7 +612,10 @@ export function createTripsStore(ports: StorePorts) {
         created: trip.created ?? new Date().toISOString(),
       };
       const prepared = prepareTrip(saved);
-      const body = checkDocumentSize(await entities.Trip.storeToTurtle(prepared.graph));
+      const body = checkDocumentSize(
+        await entities.Trip.storeToTurtle(prepared.graph),
+        prepared.graph.size,
+      );
       let result: Awaited<ReturnType<StorageClient["write"]>>;
       try {
         result = await storage.write(url, body, { contentType: "text/turtle", ifMatch: etag });
@@ -690,7 +688,10 @@ export function createTripsStore(ports: StorePorts) {
   async function keepList(item: Reservation, tickets: TicketFile[], modified: string) {
     const { kind, id } = item;
     const prepared = prepareReservation(documentOf(id), { kind, modified, tickets });
-    const body = checkDocumentSize(await entities[kind].storeToTurtle(prepared.graph));
+    const body = checkDocumentSize(
+      await entities[kind].storeToTurtle(prepared.graph),
+      prepared.graph.size,
+    );
     const url = await listUrl(id, modified);
     await requirePrivate(base);
     const parent = lists();
@@ -726,7 +727,7 @@ export function createTripsStore(ports: StorePorts) {
   ): Promise<Reservation> {
     const { tickets, ...fields } = input;
     const { graph, reservation } = prepareReservation(url, fields);
-    const body = checkDocumentSize(await entities[input.kind].storeToTurtle(graph));
+    const body = checkDocumentSize(await entities[input.kind].storeToTurtle(graph), graph.size);
     const list =
       tickets?.length && reservation.modified
         ? await keepList(reservation, tickets, reservation.modified)

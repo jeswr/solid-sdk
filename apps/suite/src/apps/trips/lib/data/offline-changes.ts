@@ -26,7 +26,7 @@ export interface OfflineChanges {
   /** When the last change was made, in milliseconds. */
   at: number;
   /** After losing access, or a competing edit, wait for a decision before sending again. */
-  paused?: "access" | "conflict" | "missing";
+  paused?: "access" | "conflict" | "missing" | "size";
   readers?: SeenReaders | undefined;
   /** The versions offered to the pod. Another tab can still edit the waiting trips. */
   creating?: Trip[] | undefined;

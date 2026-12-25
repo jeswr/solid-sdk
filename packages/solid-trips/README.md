@@ -223,7 +223,8 @@ registrations point at messages/ and are never used to guess a trips/ path. It d
 by 30 seconds, 16 sources, 200 documents, eight pages per container, 1 MiB listing pages and
 512 KiB/10,000 quads per RDF document and 200 parsed reservations. Scans retain partial
 results and return `{ notice: { skipped, capped } }` when sources fail or limits are reached.
-Trip and manual booking writes enforce the same 512 KiB document limit before saving.
+Owners and editors get a `TripSizeError` before a write would exceed 512 KiB or 10,000
+statements. This covers trip documents with their inline bookings, separate bookings and ticket lists.
 Own Trips/manual containers skip the scan's 200-document/eight-page caps but have a generous
 `loadBudget` (default 100 pages per container and 60 seconds per load); exceeding it returns
 the partial result with a capped notice. Per-document failures are skipped and counted.

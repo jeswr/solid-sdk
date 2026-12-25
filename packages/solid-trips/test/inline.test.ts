@@ -214,3 +214,21 @@ it("requires fresh write permission and a strong version on every editor save", 
     expect(mine.puts).toHaveLength(0);
   }
 });
+
+it("keeps the last readable trip when an editor's change would exceed the document limit", async () => {
+  const mine = await pod();
+  await expect(
+    changeSharedTrip(mine.fetch, url, (now) => ({ ...now, notes: "旅".repeat(180_000) })),
+  ).rejects.toThrow("512 KiB");
+  expect(mine.puts).toEqual([]);
+  expect((await mine.read())?.notes).toHaveLength(12_000);
+});
+
+it("also applies the read limit to the number of statements an editor can save", async () => {
+  const mine = await pod();
+  const reservations = Array.from({ length: 10_000 }, (_, i) => "https://a.test/" + i);
+  await expect(
+    changeSharedTrip(mine.fetch, url, (now) => ({ ...now, reservations })),
+  ).rejects.toThrow("10,000 statements");
+  expect(mine.puts).toEqual([]);
+});

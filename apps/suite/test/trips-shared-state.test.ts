@@ -321,3 +321,13 @@ it("accepts another person's removal of the same inline booking", async () => {
   expect(failure).not.toHaveBeenCalled();
   expect((await stored()).inline).toBeUndefined();
 });
+
+it("returns an oversized edit to its form and keeps the trip readable", async () => {
+  const { state, id, stored, settled, failure } = await shared();
+  const refused = vi.fn();
+  state.edit(id, { notes: "旅".repeat(180_000) }, undefined, refused);
+  await settled();
+  expect(refused).toHaveBeenCalledWith(expect.stringContaining("too large"));
+  expect(failure).not.toHaveBeenCalled();
+  expect((await stored()).name).toBe("Lisbon");
+});

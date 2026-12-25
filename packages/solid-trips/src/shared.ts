@@ -4,7 +4,15 @@
 import { fetchRdf } from "@jeswr/fetch-rdf";
 import { refuseRedirects } from "@jeswr/guarded-fetch";
 import { wacAllowOf } from "@jeswr/storage-client";
-import { entities, isInline, parseReservations, parseTrip, prepareTrip } from "./model.js";
+import {
+  checkDocumentSize,
+  documentLimits,
+  entities,
+  isInline,
+  parseReservations,
+  parseTrip,
+  prepareTrip,
+} from "./model.js";
 import type { Reservation, Trip } from "./types.js";
 
 /** The file was read and holds no trip that can be shown. */
@@ -47,8 +55,7 @@ async function get(
 ) {
   return fetchRdf(url, {
     fetch: refuseRedirects(fetch),
-    maxBytes: 512 * 1024,
-    maxQuads: 10_000,
+    ...documentLimits,
     ...(signal && { signal }),
     ...(headers && { headers }),
   });
@@ -190,7 +197,7 @@ export async function changeSharedTrip(
     });
     const response = await http(url, {
       method: "PUT",
-      body: await entities.Trip.storeToTurtle(graph),
+      body: checkDocumentSize(await entities.Trip.storeToTurtle(graph), graph.size),
       headers: { "content-type": "text/turtle", "if-match": etag },
       ...(signal && { signal }),
     });

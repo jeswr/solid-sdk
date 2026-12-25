@@ -14,6 +14,17 @@ import {
   type TicketFile,
   type Trip,
 } from "./types.js";
+/** A trip must still fit the reader's limits after a change, including its inline bookings. */
+export const documentLimits = { maxBytes: 512 * 1024, maxQuads: 10_000 };
+export class TripSizeError extends RangeError {}
+export function checkDocumentSize(body: string, statements: number): string {
+  if (statements > documentLimits.maxQuads)
+    throw new TripSizeError("Trips documents cannot exceed 10,000 statements");
+  if (new TextEncoder().encode(body).byteLength > documentLimits.maxBytes)
+    throw new TripSizeError("Trips documents cannot exceed 512 KiB");
+  return body;
+}
+
 export const SCHEMA = "http://schema.org/";
 export { entities } from "./generated/model.js";
 export function parseTrip(id: string, dataset: DatasetCore): Trip | undefined {
