@@ -26,6 +26,7 @@ import {
   useState,
 } from "react";
 import { dateLocale } from "@/lib/dates";
+import { movedOn } from "@/shell/focus-keeper";
 import { layoutAllDayEvents, layoutTimeGrid } from "../lib/layout";
 import { useCalendarState, useCalendars, useEventsInRange } from "../state/calendar-context";
 import { columnAt, dayDistance, PX_PER_MINUTE, pointerMinutes } from "../state/drag";
@@ -1174,8 +1175,7 @@ export function CalendarScreen({
     const frame = requestAnimationFrame(() => {
       const place = returnPlace.current;
       returnPlace.current = undefined;
-      const { activeElement, body } = document;
-      if (activeElement && activeElement !== body && activeElement.id !== "main-content") return;
+      if (movedOn() && document.activeElement?.id !== "main-content") return;
       const target = place && root.current && findReturnPlace(root.current, place);
       // An event just saved is brought into sight below, all of it.
       if (target) target.focus({ preventScroll: Boolean(savedEvent && target.dataset.occurrence) });
