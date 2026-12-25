@@ -148,6 +148,9 @@ test("a message waits while sending is switched off, and goes once it is on", as
   const setup = page.getByRole("dialog").getByRole("button", { name: "Set up this device" });
   await setup.click();
   await expect(send).not.toBeChecked();
+  // The switch turns at once; the choice holds once it is saved.
+  await expect(page.getByText("Saving…")).toHaveCount(0);
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
   await page.goto("/agent/chat?new=1");
   await say(page, "Reply to Dana");
   await answer(page).getByRole("button", { name: "Approve", exact: true }).click();
