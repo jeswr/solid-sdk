@@ -63,7 +63,10 @@ export function readOnce(client: MoneyClient): MoneyClient {
       const asked = answers.get(url) ?? client.fetch(input, init);
       answers.set(url, asked);
       try {
-        return (await asked).clone();
+        const answer = await asked;
+        // One that a server couldn't give this time may come the next.
+        if (answer.status >= 500) answers.delete(url);
+        return answer.clone();
       } catch (cause) {
         answers.delete(url);
         throw cause;

@@ -217,6 +217,7 @@ export function ImportScreen() {
     const unread = reading.current;
     invalidate();
     setAccountId(id);
+    setPartKey(undefined);
     if (unread) void readFile(unread, id);
     else void reread(id, answers);
   };
@@ -264,7 +265,7 @@ export function ImportScreen() {
       if (request === generation.current) setBusy(false);
     }
   };
-  const preview = async (chosen: CsvOptions = options, before?: readonly Row[]) => {
+  const preview = async (chosen: CsvOptions = options, keep = false) => {
     if (!account || !file || (bank && !part)) return;
     if (part?.currency && part.currency !== account.currency) {
       setError(
@@ -272,10 +273,10 @@ export function ImportScreen() {
       );
       return;
     }
-    invalidate(before !== undefined);
+    invalidate(keep);
     const request = generation.current;
     setBusy(true);
-    if (!before) looked.current = readOnce(money.session);
+    if (!keep) looked.current = readOnce(money.session);
     const client = looked.current;
     try {
       const rules = importRules(money.rules, money.categories);
@@ -305,9 +306,10 @@ export function ImportScreen() {
       setRecover(saved !== undefined);
       if (!result.length)
         throw new Error("This statement has no transactions. Choose another file.");
-      setRows(
+      // What was settled while this was worked out counts too.
+      setRows((current) =>
         result.map((row, index) => {
-          const { own, include, category } = before?.[index] ?? {};
+          const { own, include, category } = (keep && current[index]) || {};
           return {
             ...row,
             ...(own && { own }),
@@ -329,7 +331,7 @@ export function ImportScreen() {
       } else {
         const { text: problem, again } = problemOf(failure, "Couldn't parse this statement");
         setError(problem);
-        setRetry(again ? () => () => void preview(chosen, before) : undefined);
+        setRetry(again ? () => () => void preview(chosen, keep) : undefined);
       }
     } finally {
       if (request === generation.current) setBusy(false);
@@ -347,6 +349,14 @@ export function ImportScreen() {
       or money in.
     </p>
   );
+  const signHint = !bank &&
+    mapping?.unclear !== undefined &&
+    options.columns.marker === undefined && (
+      <p className="mon-hint">
+        “{mapping.unclear}” says debit or credit on some rows only, and no amount has a minus. Check
+        which payments are money in and which are money out.
+      </p>
+    );
   const unsorted = rows.filter((row) => row.include && !row.category).length;
   /** What was just imported and still has no category, as the ledger has it now. */
   const imported = new Set(made?.transactions.map((row) => row.id));
@@ -381,7 +391,7 @@ export function ImportScreen() {
     const { flip: _flip, ...rest } = options;
     const next = turned ? { ...rest, flip: true } : rest;
     setOptions(next);
-    void preview(next, rows);
+    void preview(next, true);
   };
   const columnOptions = (optional: boolean) => [
     ...(optional ? [{ value: "none", label: "Not mapped" }] : []),
@@ -391,6 +401,7 @@ export function ImportScreen() {
     })),
   ];
   const mapColumn = (key: keyof CsvOptions["columns"], value: string) => {
+    const { unmarked: _unmarked, ...rest } = options;
     const columns = { ...options.columns };
     if (value === "none") delete columns[key];
     else columns[key] = Number(value);
@@ -403,7 +414,9 @@ export function ImportScreen() {
       delete columns.amount;
       delete columns.marker;
     }
-    changeOptions({ ...options, columns });
+    // Without the column that was found for it, next month's file is read the same way.
+    const unmarked = key === "marker" ? value === "none" : options.unmarked;
+    changeOptions({ ...rest, columns, ...(unmarked && { unmarked }) });
   };
   return (
     <>
@@ -678,6 +691,7 @@ export function ImportScreen() {
               </>
             )}
             {transferHint}
+            {signHint}
             <h3>Sample preview</h3>
             {balanceColumn !== "none" && (
               <p className="mon-hint">
@@ -749,6 +763,7 @@ export function ImportScreen() {
               </p>
             )}
             {!recover && transferHint}
+            {!recover && signHint}
             {bank && bank.skipped > 0 && (
               <p className="mon-hint">
                 {bank.skipped === 1 ? "1 line was" : `${bank.skipped.toLocaleString()} lines were`}{" "}

@@ -222,7 +222,9 @@ function NewCategory({
         <Button
           type="button"
           variant="outline"
-          disabled={busy || !name.trim()}
+          disabled={!name.trim()}
+          // Not disabled while it saves, as that would leave the keyboard nowhere.
+          aria-disabled={busy}
           onClick={() => void add()}
         >
           Add

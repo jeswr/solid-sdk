@@ -44,13 +44,20 @@ export function suggestMapping(text: string) {
   const balanceColumn = find(/^(balance|running balance)$/i);
   const accountColumn = hasHeader ? find(/^(account|account name)$/i) : -1;
   const transferColumn = hasHeader ? find(/^transfer partner$/i) : -1;
-  // Its name can be anything, "Type" for one, which is also what a kind of payment is called.
-  const marker =
-    hasHeader && amount >= 0
-      ? headers.findIndex((_, at) => {
-          const said = rows.slice(1).map((row) => (row[at] as string).trim());
-          return said.length > 0 && said.every(isMarker);
-        })
+  // The column that says debit or credit can have any name, "Type" for one, which is also what a
+  // kind of payment or of card is called. Amounts that have signs of their own don't need it.
+  const cells = (at: number) => rows.slice(1).map((row) => (row[at] as string).trim());
+  const signless = hasHeader && amount >= 0 && !cells(amount).some((value) => /^\(|-/.test(value));
+  const marker = signless
+    ? headers.findIndex((_, at) => rows.length > 1 && cells(at).every(isMarker))
+    : -1;
+  const halfMarked =
+    signless && marker < 0
+      ? headers.findIndex(
+          (_, at) =>
+            at !== description &&
+            cells(at).some((value) => /^(debit|credit|withdrawal|deposit|dr|cr)\b/i.test(value)),
+        )
       : -1;
   const columns = !hasHeader
     ? { date: 0, description: 1, amount: 2 }
@@ -80,6 +87,8 @@ export function suggestMapping(text: string) {
         : [...new Set(rows.slice(1).map((row) => cellText(row[accountColumn] as string)))].filter(
             Boolean,
           ),
+    /** A column that says debit or credit for some amounts only, where none has a sign. */
+    ...(halfMarked >= 0 && { unclear: headers[halfMarked] as string }),
     sample: rows.slice(hasHeader ? 1 : 0, hasHeader ? 4 : 3),
     options: {
       delimiter,

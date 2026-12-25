@@ -35,4 +35,4 @@ Rules use literal `contains`, `equals`, `startsWith` or `endsWith` description m
 
 Synthetic fixtures and unit tests live under `apps/suite/test/`. The app's ordinary Vitest run enforces 100% statements, branches, functions and lines for every source file in this directory, including the barrel. No coverage exclusions or ignore markers are used.
 
-`columns.marker` names a column that says "debit" or "credit" (or `DR`, `CR`, `out`, `in`) beside each amount; the amount takes its sign from it. `flip` turns every amount round, for card statements that count spending as positive. Both are kept in the import's plan, so a resumed import reads the file the same way.
+`columns.marker` names a column that says "debit" or "credit" (or `DR`, `CR`, `out`, `in`) beside each amount; the amount takes its sign from it. `unmarked` records that a person said there is no such column. `flip` turns every amount round, for card statements that count spending as positive. Both are kept in the import's plan, so a resumed import reads the file the same way.

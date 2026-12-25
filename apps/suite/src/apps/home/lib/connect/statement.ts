@@ -24,7 +24,7 @@ import {
   unfinishedImportAccounts,
 } from "@/apps/money/lib/data/accounts";
 import { loadCategories } from "@/apps/money/lib/data/categories";
-import { type MoneyClient, storeOf } from "@/apps/money/lib/data/container";
+import { type MoneyClient, readOnce, storeOf } from "@/apps/money/lib/data/container";
 import {
   commitImport,
   importStatus,
@@ -508,20 +508,15 @@ export async function importStatementParts(
       continue;
     }
     const preview = async () => {
-      const rows = await previewImport(
-        client,
-        id,
-        currency,
-        text,
-        format,
-        CSV_OPTIONS,
-        rules,
-      ).catch((cause) => {
-        if (!(cause instanceof ReportsError)) throw cause;
-        throw refuse("Some amounts in this statement don't match the chosen currency.", cause);
-      });
+      const once = readOnce(client);
+      const rows = await previewImport(once, id, currency, text, format, CSV_OPTIONS, rules).catch(
+        (cause) => {
+          if (!(cause instanceof ReportsError)) throw cause;
+          throw refuse("Some amounts in this statement don't match the chosen currency.", cause);
+        },
+      );
       const stored = await alreadyStored(
-        client,
+        once,
         id,
         currency,
         format,
@@ -530,7 +525,7 @@ export async function importStatementParts(
           reference: part.references?.[index],
           earlierDay: part.earlierDays?.[index],
         })),
-        await otherNames(client, id),
+        await otherNames(once, id),
       );
       return rows.map((row, index) => ({
         ...row,

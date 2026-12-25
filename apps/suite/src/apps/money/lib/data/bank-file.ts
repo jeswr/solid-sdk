@@ -123,9 +123,12 @@ export async function readBankFile(
     // The same names can come with dates written another way, as from another bank.
     // Nor can columns from before the debits and credits beside the amounts were read.
     const { columns }: CsvOptions = mapping.options;
-    const signs = columns.marker === before?.columns.marker;
+    const signs = before?.unmarked || columns.marker === before?.columns.marker;
     if (before && signs && readable(text, before) === "yes")
       return { kind: "columns", mapping: { ...mapping, options: before }, sure: true };
+    // Nothing in the file says for sure which way its money went, so somebody has to look.
+    if (mapping.unclear !== undefined && !isKnownBankCsv(text))
+      return { kind: "columns", mapping, sure: false };
     // A bank's own file can have these names too, with pending payments and lines without a payee.
     if (named && !isKnownBankCsv(text) && readable(text, mapping.options) !== "no")
       return { kind: "columns", mapping, sure: true };
@@ -196,7 +199,8 @@ export function usualPart(
   const named = parts.filter((part) =>
     [part.account, part.suggestedName].some((name) => name?.trim().toLowerCase() === label),
   );
-  const own = (named.length ? named : parts).filter(
+  // One that the file gives another name is another account, even if it is the only one left.
+  const own = (named.length ? named : parts.filter((part) => !part.account)).filter(
     ({ currency }) => !currency || currency === account.currency,
   );
   return own.length === 1 ? own[0] : undefined;

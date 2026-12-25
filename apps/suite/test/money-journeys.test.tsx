@@ -868,6 +868,39 @@ it("keeps what was settled in the preview, and the focus, when money is turned r
   expect(asked).toBe(0);
 });
 
+it("counts what is settled while money is being turned round", async () => {
+  await open(() => <ImportScreen />);
+  await choose(SIMPLE);
+  press("Continue");
+  await shows("2 of 2 transactions selected");
+  fireEvent.click(screen.getByRole("checkbox", { name: /the wrong way round$/ }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Include Kiosk, row 2" }));
+  await waitFor(() =>
+    expect(document.querySelector(".mon-preview-list")?.textContent).toContain("+£40.00"),
+  );
+  expect(document.body.textContent).toContain("1 of 2 transactions selected");
+});
+
+it("says that it can't tell money in from money out, and takes a column away for good", async () => {
+  await open(() => <ImportScreen />);
+  await choose(
+    "Date,Description,Amount,Type\n2026-12-01,Shop,5,Debit\n2026-12-02,Pay,100,Credit\n2026-12-03,Bank,2,Fee\n",
+  );
+  press("Continue");
+  await screen.findByRole("heading", { name: "Map columns" });
+  await shows("“Type” says debit or credit on some rows only");
+  press("Back");
+  await choose("Date,Description,Amount,Card\n2026-12-01,Refund,5,Debit\n");
+  press("Continue");
+  await shows("Read from the columns Date, Description, Amount and Card.");
+  expect(document.querySelector(".mon-preview-list")?.textContent).toContain("-£5.00");
+  press("Change columns");
+  await pick("Column that says debit or credit", "Not mapped");
+  press("Preview transactions");
+  await shows("Read from the columns Date, Description and Amount.");
+  expect(document.querySelector(".mon-preview-list")?.textContent).toContain("+£5.00");
+});
+
 it("tries again after a lost connection, and doesn't keep what was read for another account", async () => {
   const f = await open(() => <ImportScreen />);
   const pod = held(f.session);

@@ -280,6 +280,16 @@ describe("the preview of a bank's file", () => {
     await look();
     expect(asked).toHaveLength(before);
   });
+  it("asks again when a server couldn't answer", async () => {
+    let asked = 0;
+    const once = readOnce({
+      ...client,
+      fetch: async () => new Response(null, { status: asked++ ? 404 : 503 }),
+    });
+    const status = async () => (await once.fetch("https://bank-file.example/a")).status;
+    expect([await status(), await status(), await status()]).toEqual([503, 404, 404]);
+    expect(asked).toBe(2);
+  });
   it("asks again for what failed", async () => {
     let down = true;
     const once = readOnce({
@@ -326,6 +336,14 @@ it("goes by the name that the file gives each account", async () => {
   const { parts } = bank(await read(text)).statement;
   expect(usualPart(parts, { label: "Second", currency: "GBP" })?.account).toBe("Second");
   expect(usualPart(parts, { label: "Other", currency: "GBP" })).toBeUndefined();
+  const [first, second] = parts.map((part, index) => ({
+    ...part,
+    currency: ["GBP", "EUR"][index] as string,
+  }));
+  // The only one in the currency still has another account's name.
+  expect(
+    usualPart([must(first), must(second)], { label: "Other", currency: "GBP" }),
+  ).toBeUndefined();
 });
 
 describe("a column that says debit or credit beside each amount", () => {
@@ -341,6 +359,7 @@ describe("a column that says debit or credit beside each amount", () => {
     ["Dr/Cr", "DR", "CR"],
     ["Direction", "OUT", "IN"],
     ["Flag", "d.", "c."],
+    ["Kind", "Withdrawal", "Deposit"],
   ])("gives the amounts their sign when it is called %s", async (name, out, into) => {
     // They used to come in as money received, one and all.
     expect(
@@ -348,6 +367,39 @@ describe("a column that says debit or credit beside each amount", () => {
         `Date,Description,Amount,${name}\n2026-07-01,Shop,5.00,${out}\n2026-07-02,Pay,100.00,${into}\n`,
       ),
     ).toEqual(["-5", "100"]);
+  });
+  it.each([
+    ["Debit", "Debit"],
+    ["Credit", "Credit"],
+    ["Debit", "Credit"],
+  ])("leaves amounts that have signs of their own, beside %s and %s", async (one, two) => {
+    // The name of the card's kind used to turn income into spending.
+    expect(
+      await amounts(
+        `Date,Description,Amount,Card\n2026-07-01,Shop,-5.00,${one}\n2026-07-02,Pay,100.00,${two}\n`,
+      ),
+    ).toEqual(["-5", "100"]);
+  });
+  it.each([
+    "",
+    "Fee",
+    "DEBIT CARD",
+  ])("is for a person to look at when a row says “%s” instead", async (other) => {
+    const found = columns(
+      await read(
+        `Date,Description,Amount,Type\n2026-07-01,Shop,5.00,Debit\n2026-07-02,Pay,100.00,Credit\n2026-07-03,Bank,2.00,${other}\n`,
+      ),
+    );
+    expect(found.sure).toBe(false);
+    expect(found.mapping.unclear).toBe("Type");
+  });
+  it("stays out of it next month too once a person said so", async () => {
+    const text = (day: string) => `Date,Description,Amount,Card\n${day},Refund,5.00,Debit\n`;
+    await take(text("2026-07-01"), {
+      columns: { date: 0, description: 1, amount: 2 },
+      unmarked: true,
+    });
+    expect(await amounts(text("2026-08-01"))).toEqual(["5"]);
   });
   it("doesn't turn an amount that has its minus already", async () => {
     expect(await amounts("Date,Description,Amount,Type\n2026-07-01,Shop,-5.00,Debit\n")).toEqual([

@@ -38,6 +38,8 @@ export interface CsvOptions {
   readonly currency?: string;
   /** Money in and out are the other way round, as on many card statements. */
   readonly flip?: boolean;
+  /** A person said that no column tells debits from credits, whatever one seems to say. */
+  readonly unmarked?: boolean;
   /** Takes only the rows with this value in this column, from a file of several accounts. */
   readonly only?: { readonly column: number; readonly value: string };
 }
