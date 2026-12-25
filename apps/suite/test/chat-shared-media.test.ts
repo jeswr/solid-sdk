@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { ChatClient, type Room } from "../src/apps/chat/lib/client";
+import { ChatClient, type Message, type Room } from "../src/apps/chat/lib/client";
 import { ChatProvider, type ChatSession, useMessages } from "../src/apps/chat/state/chat-context";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { act, click, h, key, mount } from "./drive-ui-dom";
@@ -167,6 +167,39 @@ it("stays with the picture on screen, and deletes that one, when another arrives
     expect(document.querySelector(".chat-viewer h2")?.textContent).toBe("later.png"),
   );
   await view.unmount();
+});
+
+// Both have the message's time once it is read. They changed places then, under the finger.
+it("keeps the pictures of one message in their places once the message is read", async () => {
+  const room = await me.createRoom({ name: "Garden", members: [BOB] });
+  // The addresses have a random part: the later upload is the one that sorts second.
+  const [beds, shed] = [
+    await me.attach(room.url, made("one.png")),
+    await me.attach(room.url, made("two.png")),
+  ].sort() as [string, string];
+  vi.spyOn(ChatClient.prototype, "roomFiles").mockResolvedValue([
+    { url: beds, modified: "2026-12-01T10:00:00.000Z" },
+    { url: shed, modified: "2026-12-01T10:00:01.000Z" },
+  ]);
+  const order = async (messages: Message[]) => {
+    const failure = () => null;
+    const view = await mount(
+      h(ChatProvider, {
+        session,
+        children: h(SharedMedia, { url: room.url, room, failure, messages }),
+      }),
+    );
+    await vi.waitFor(() => expect(button("Open image one.png")).toBeDefined());
+    const names = [...view.host.querySelectorAll(".chat-shared-pictures button")].map((node) =>
+      node.getAttribute("aria-label"),
+    );
+    await view.unmount();
+    return names;
+  };
+  const before = await order([]);
+  expect(before).toHaveLength(2);
+  const sent = await me.send(room.url, `${beds}\n${shed}`);
+  expect(await order([sent])).toEqual(before);
 });
 
 it("shows more on request, and says so when nothing was shared", async () => {
