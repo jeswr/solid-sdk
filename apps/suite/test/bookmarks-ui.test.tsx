@@ -708,6 +708,48 @@ it("keeps a link until the pod has it, also when the page closing is what failed
   expect(field("Link to save").value).toBe("example.com/cut-off");
 });
 
+it("keeps a failed link for next time when the box can't take it back", async () => {
+  sessionStorage.setItem(
+    unsentKey,
+    JSON.stringify(["a", "b"].map((id) => leftBehind(id, `https://example.com/${id}`))),
+  );
+  vi.useFakeTimers();
+  vi.mocked(store.add).mockResolvedValue(false);
+  await render();
+  await act(async () => vi.advanceTimersByTime(1000));
+  expect(store.add).toHaveBeenCalledTimes(2);
+  expect(field("Link to save").value).toBe("https://example.com/a");
+  const kept = () =>
+    JSON.parse(sessionStorage.getItem(unsentKey) ?? "[]").map(({ id }: { id: string }) => id);
+  expect(kept()).toEqual(["b"]);
+  // Opening another app or account closes the box while the link is still being saved.
+  let answer = (_ok: boolean) => {};
+  vi.mocked(store.add).mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  await render();
+  expect(store.add).toHaveBeenCalledTimes(3);
+  await act(async () => root.unmount());
+  await act(async () => answer(false));
+  await act(async () => vi.advanceTimersByTime(1000));
+  expect(kept()).toEqual(["b"]);
+  root = createRoot(host);
+  vi.mocked(store.add).mockImplementation(async () => true);
+  await render();
+  expect(store.add).toHaveBeenCalledTimes(4);
+  expect(kept()).toEqual([]);
+});
+
+it("does not bring back a link that was deleted while it was still being saved", async () => {
+  sessionStorage.setItem(unsentKey, JSON.stringify([leftBehind("one", "https://example.com/x")]));
+  vi.mocked(store.add).mockImplementationOnce(() => new Promise(() => {}));
+  await render();
+  expect(sessionStorage.getItem(unsentKey)).not.toBeNull();
+  await rowAction("First", "Delete");
+  expect(store.remove).toHaveBeenCalledOnce();
+  expect(sessionStorage.getItem(unsentKey)).toBeNull();
+});
+
 it("finishes saving the links that an earlier page left, once the list is known", async () => {
   const items = [
     leftBehind("saved", "https://example.org/"),

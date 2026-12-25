@@ -9,7 +9,7 @@ import { useConnectionState } from "@/shell/sync/connection-state";
 import { takeHeldLink } from "../lib/held-link";
 import { type BookmarkItem, bookmarkTitle, cleanTags } from "../lib/library";
 import { findSaved, guessTitle, parseQuickAdd, sharedLink } from "../lib/links";
-import { dropUnsent, holdUnsent, unsentKey, unsentLinks } from "../lib/unsent-links";
+import { dropUnsent, holdUnsent, releaseUnsent, unsentKey, unsentLinks } from "../lib/unsent-links";
 import { useBookmarkSnapshot, useBookmarks } from "../state/bookmarks-context";
 
 /** A save that a reload cuts off fails too. By then the page has gone, and keeps the link. */
@@ -39,6 +39,13 @@ export function QuickAdd({
   const pasting = useRef(false);
   const latest = useRef(text);
   latest.current = text;
+  const open = useRef(false);
+  useEffect(() => {
+    open.current = true;
+    return () => {
+      open.current = false;
+    };
+  }, []);
   const send = (item: BookmarkItem, raw: string, given: typeof details) => {
     holdUnsent(unsent, item);
     void store?.add([item]).then((ok) => {
@@ -50,9 +57,11 @@ export function QuickAdd({
         });
         return;
       }
+      // The link goes back in the box unless something else is there, or the box has gone (another
+      // app or account was opened). Then the kept copy is the only one, and stays for next time.
+      if (latest.current || !open.current) return releaseUnsent(item.id);
       setTimeout(() => dropUnsent(unsent, item.id), FAILED_FOR_GOOD_MS);
-      // The link goes back in the box unless something else has been typed since.
-      if (latest.current) return;
+      latest.current = raw;
       setText(raw);
       setDetails(given);
     });

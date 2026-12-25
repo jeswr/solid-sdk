@@ -48,6 +48,10 @@ export function dropUnsent(key: string, id: string): void {
     stored(key).filter((item) => item.id !== id),
   );
 }
+/** This page has given up on it: it is tried again when Bookmarks next opens. */
+export function releaseUnsent(id: string): void {
+  sending.delete(id);
+}
 /** What an earlier page left behind, oldest first. */
 export const unsentLinks = (key: string): BookmarkItem[] =>
   stored(key).filter(({ id }) => !sending.has(id));
