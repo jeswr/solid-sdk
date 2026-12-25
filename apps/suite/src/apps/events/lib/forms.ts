@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 import {
   currentDate,
   dayKey,
@@ -58,16 +59,14 @@ export function invitationForm(
   ) as unknown as EventData;
   const repeats = text("repeats");
   // One that isn't understood here is the host's all the same: it stays as it is.
-  if (existing && setElsewhere(existing) && repeats === existing.repeats) {
-    validateEvent(data);
-    return { ...data, ...repetitionOf(existing) };
-  }
-  if (repeats) {
+  if (existing && setElsewhere(existing) && form.get("repeats") === existing.repeats) {
+    Object.assign(data, repetitionOf(existing));
+  } else if (repeats) {
     Object.assign(data, { repeats, timeZone: text("timeZone") });
     const skippedDates = existing?.skippedDates?.filter((date) => isDateOf(data, date));
     if (skippedDates?.length) data.skippedDates = skippedDates;
   }
-  validateEvent(data);
+  validateEvent(data, existing);
   return data;
 }
 /** What an event says about repeating, and nothing else of it. */

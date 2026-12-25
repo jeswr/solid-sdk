@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 import { dayDate, eventDates, type Invitation, repeatOf } from "@jeswr/solid-events";
 import { expect, it } from "vitest";
 import {
@@ -163,6 +164,15 @@ it("leaves a rule that it doesn't understand exactly as it is", () => {
   expect(kept.repeats).toBe("FREQ=YEARLY");
   expect(kept).not.toHaveProperty("timeZone");
   expect(invitationForm(form(), owner, odd)).not.toHaveProperty("repeats");
+});
+it("keeps the exact stored text of an unknown rule through a form edit only", () => {
+  const repeats = " FREQ=YEARLY ";
+  const edit = form({ repeats, name: "New name" });
+  expect(invitationForm(edit, owner, event({ repeats }))).toMatchObject({
+    name: "New name",
+    repeats,
+  });
+  expect(() => invitationForm(edit, owner)).toThrow("Choose how");
 });
 it("duplicates a repeating event with a rule that fits its new start, and every date in it", () => {
   const now = new Date("2027-01-20T12:00:00Z");
