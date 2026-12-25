@@ -4,6 +4,42 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page } from "@playwright/test";
 
+/** The demo handles its own requests, so a browser route cannot delay or refuse one.
+ * Intercept only this page's local fixture, after its first opening has seeded Health. */
+export async function interceptHealthDemo(
+  page: Page,
+  operation: "hold access" | "refuse a reading",
+) {
+  await page.addInitScript((plan) => {
+    let refused = false;
+    const release = new Promise<void>((resolve) =>
+      window.addEventListener("releaseAccessCheck", () => resolve(), { once: true }),
+    );
+    Object.defineProperty(window, "__suiteDemoPod", {
+      configurable: true,
+      set(pod: { fetch: typeof globalThis.fetch }) {
+        const send = pod.fetch;
+        pod.fetch = async (input, init) => {
+          const url = input instanceof Request ? input.url : String(input);
+          if (plan === "hold access" && url.includes("/health/") && url.endsWith(".acl")) {
+            document.documentElement.dataset.checkingAccess = "yes";
+            await release;
+          }
+          const reading = url.includes("/health/observations/") && url.endsWith(".ttl");
+          if (plan === "refuse a reading" && reading && !refused && init?.method === "PUT") {
+            refused = true;
+            return new Response(null, { status: 403 });
+          }
+          const response = await send(input, init);
+          if (response.ok && reading) document.documentElement.dataset.readHealth = "yes";
+          return response;
+        };
+        Object.defineProperty(window, "__suiteDemoPod", { configurable: true, value: pod });
+      },
+    });
+  }, operation);
+}
+
 export async function resetHealthDemo(page: Page) {
   // Keep Date deterministic while timers continue to run for autosync and UI waits.
   await page.clock.setFixedTime(new Date("2026-11-01T12:00:00Z"));

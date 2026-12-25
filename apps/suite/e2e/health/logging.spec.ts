@@ -2,7 +2,7 @@
 import { expect, type Page, test } from "@playwright/test";
 import { seedDemoSession } from "../demo-session";
 import { historySettled } from "../history";
-import { accessible, ready, resetHealthDemo } from "./helpers";
+import { accessible, interceptHealthDemo, ready, resetHealthDemo } from "./helpers";
 
 test.use({ locale: "en-GB", timezoneId: "Europe/London" });
 test.beforeEach(async ({ page }) => {
@@ -43,6 +43,44 @@ test("a swapped pressure can be corrected before it goes in the record", async (
   const pulse = page.locator(".hlt-entry").filter({ hasText: "Home monitor" });
   await expect(pulse).toContainText("81 bpm");
   await expect(pulse).toContainText("Today, 12:00");
+});
+
+test("a refused save keeps the reading, error and retry in reach above a keyboard", async ({
+  page,
+}) => {
+  await ready(page, "/health", "Summary");
+  await expect(page.getByRole("button", { name: "Taken Vitamin D", exact: true })).toBeVisible();
+  await interceptHealthDemo(page, "refuse a reading");
+  const sheet = await openSheet(page);
+  const value = sheet.getByLabel("Value", { exact: true });
+  const note = sheet.getByLabel("Note (optional)");
+  const save = sheet.getByRole("button", { name: "Save measurement" });
+  await value.fill("73.4");
+  await page.setViewportSize({ width: page.viewportSize()?.width ?? 375, height: 410 });
+  await expect(save).toBeInViewport({ ratio: 1 });
+  await note.fill("The retry keeps this");
+  await expect(save).toBeInViewport({ ratio: 1 });
+  await save.press("Enter");
+  const problem = sheet.getByRole("alert").filter({ hasText: "Couldn't save" });
+  await expect(problem).toBeInViewport({ ratio: 1 });
+  await expect(save).toBeInViewport({ ratio: 1 });
+  // Intersection alone doesn't tell us whether the sticky buttons cover a line.
+  const [notice, actions] = await Promise.all([
+    problem.boundingBox(),
+    sheet.locator(".hlt-form-actions").boundingBox(),
+  ]);
+  if (!notice || !actions) throw new Error("Missing save feedback");
+  expect(notice.y + notice.height).toBeLessThanOrEqual(actions.y + 1);
+  await expect(value).toHaveValue("73.4");
+  await expect(note).toHaveValue("The retry keeps this");
+  await expect(page.getByText("Measurement saved", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  await accessible(page);
+  await save.press("Enter");
+  await expect(sheet).toBeHidden();
+  await historySettled(page);
+  await ready(page, "/health/m/weight", "Weight");
+  await expect(page.getByText("The retry keeps this", { exact: true })).toHaveCount(1);
 });
 
 test("hours and minutes round trip through the sleep form", async ({ page }) => {
