@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 import { type Reply, type ReplyList, RSVP_RESPONSE, readReplies } from "@jeswr/solid-events";
 import { beforeEach, expect, it, vi } from "vitest";
 import { ContactsModel } from "../../src/apps/contacts/lib/model/book";
@@ -83,6 +84,30 @@ it("pages, keeps what is loaded when a page fails, and shows a sent reply at onc
   await act(() => at("p").add(reply("three")));
   await act(() => at("p").add(reply("three")));
   expect(at("p").state.replies).toHaveLength(3);
+});
+it("keeps a confirmed reply when a read that started before the POST finishes later", async () => {
+  const early = deferred<ReplyList>();
+  const previous = reply("previous");
+  const dated = { ...reply("host"), onDate: new Date("2030-03-28") };
+  const removed = reply("removed");
+  const other = reply("another");
+  const stored = { ...other, receivedAt: new Date() };
+  read.mockResolvedValueOnce(page({ replies: [previous] })).mockReturnValueOnce(early.promise);
+  await mount(h(Probe, { fetch: vi.fn(), url: "series" }));
+  await act(() => at("series").reload());
+  await act(() => {
+    at("series").add(dated);
+    at("series").add(removed);
+    at("series").add(other);
+    at("series").remove(removed);
+  });
+  await act(async () => early.resolve(page({ replies: [stored, removed] })));
+  expect(at("series").state.replies).toHaveLength(2);
+  expect(at("series").state.replies).toEqual(expect.arrayContaining([stored, dated]));
+  // A new reading may confirm that those files have since gone.
+  read.mockResolvedValueOnce(page());
+  await act(() => at("series").reload());
+  expect(at("series").state.replies).toEqual([]);
 });
 it("shows a failed reading, reads again, and drops answers that a newer reading overtook", async () => {
   const fetch = vi.fn();

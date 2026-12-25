@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 import { type Reply, type ReplyList, readReplies } from "@jeswr/solid-events";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 
@@ -24,6 +25,11 @@ const EMPTY: RepliesState = {
 };
 /** How many events' replies are listed at once: a list of cards asks for all of theirs. */
 const AT_ONCE = 3;
+
+/** A page may already include a reply added after the read started. Prefer its server metadata. */
+const withPage = (known: Reply[], page: Reply[]) => [
+  ...new Map([...known, ...page].map((reply) => [reply.url, reply])).values(),
+];
 
 /** Whether every reply was read, so that a missing one means the person has not answered. */
 export function allRead(state: RepliesState): boolean {
@@ -80,10 +86,20 @@ class ReplyStore {
   /** Read from the start. Replies already shown stay until the new reading replaces them. */
   async load(url: string): Promise<void> {
     const current = this.begin(url);
+    const before = new Set(this.get(url).replies);
     if (this.get(url).status === "error") this.set(url, { status: "loading" });
     try {
       const result = await this.slot(() => readReplies(this.fetch, url));
-      if (current()) this.set(url, { ...result, status: "ready", more: "idle" });
+      if (!current()) return;
+      // A sent reply can land while the earlier list is in flight. Only carry over those
+      // additions. The next read can still see a deletion made on another device.
+      const sent = this.get(url).replies.filter((reply) => !before.has(reply));
+      this.set(url, {
+        ...result,
+        replies: withPage(sent, result.replies),
+        status: "ready",
+        more: "idle",
+      });
     } catch {
       if (current()) this.set(url, { ...EMPTY, status: "error" });
     }
@@ -100,9 +116,7 @@ class ReplyStore {
       const { replies, invalid, missed } = this.get(url);
       this.set(url, {
         ...result,
-        replies: [
-          ...new Map([...replies, ...result.replies].map((reply) => [reply.url, reply])).values(),
-        ],
+        replies: withPage(replies, result.replies),
         invalid: invalid + result.invalid,
         missed: missed + result.missed,
         more: "idle",
