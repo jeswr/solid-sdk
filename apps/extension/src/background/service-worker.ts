@@ -122,7 +122,7 @@ import { syncFormFillPages } from './formfill-register';
 import { syncOriginFetchInjection } from './global-fetch-register';
 import { profileAuthority } from './profile-authority';
 import { openSavePod } from './save/pod';
-import { SaveWorker } from './save/worker';
+import { isSaveSurface, SaveWorker, typedSave } from './save/worker';
 import {
   forgetRecentAccount,
   loadClientIdMode,
@@ -137,6 +137,7 @@ import {
 } from './session-store';
 import { registerSidePanel } from './side-panel';
 import { signInMessage, signInUrl } from './sign-in-address';
+import { SignInProgress } from './sign-in-progress';
 
 const ALLOW_INSECURE_LOOPBACK = true; // dev CSS over http://localhost; harmless for https issuers.
 const EXPIRY_BUFFER_MS = 30_000;
@@ -604,6 +605,7 @@ async function teardownSession(sender?: MessageSender, stamp?: string): Promise<
     : grant
       ? await store.get(grant.profileId)
       : null;
+  await forgetTyped();
   await revokeThenPublish(async () => {
     if (record)
       await withProfileLifecycle(record.profile.id, async () => {
@@ -1256,9 +1258,6 @@ function handleLoginDecision(
   return { ok: true };
 }
 
-/** Why the last sign-in from the extension's form failed; shown when the form opens again. */
-let signInError: string | undefined;
-
 /**
  * Only storing a finished sign-in is queued. The provider window and the hosts involved can take
  * as long as they like without holding up another sign-in.
@@ -1317,7 +1316,12 @@ async function handleLogin(
   const typed = message.type === 'SOLID_SIGN_IN';
   // A page may ask to sign in, but only the person decides which account is theirs to use.
   const byPage = !isExtensionContext(sender);
-  if (typed) signInError = undefined;
+  const attempt = typed
+    ? await signIns.begin(
+        { address: message.address, ...(isSaveSurface(sender) ? { next: message.next } : {}) },
+        sender,
+      )
+    : undefined;
   try {
     const { profiles } = await (await getProfiles()).list();
     const wanted = typed ? signInUrl(message.address).href : message.webId;
@@ -1328,14 +1332,21 @@ async function handleLogin(
     ) {
       throw new Error('At most 8 profiles.');
     }
-    const signedIn = await initiateLogin(await loginRequest(message, sender));
+    const signedIn = await initiateLogin({
+      ...(await loginRequest(message, sender)),
+      ...(attempt ? { signal: attempt.signal, onWindow: attempt.opened } : {}),
+    });
     await commitLogin(signedIn, { makeDefault, byPage });
+    const { webId } = signedIn.session;
+    await attempt?.succeeded(signedIn.name || new URL(webId).host);
     await updateDefaultIconAndBroadcast();
-    return { ok: true, webId: signedIn.session.webId };
+    void attempt?.carryOn().catch(() => {});
+    return { ok: true, webId };
   } catch (err) {
     if (typed) {
-      signInError = signInMessage(err);
-      return { error: signInError };
+      const error = signInMessage(err);
+      await attempt?.failed(error);
+      return { error };
     }
     return { error: err instanceof Error ? err.message : 'Login failed' };
   }
@@ -1385,6 +1396,7 @@ async function handleProfiles(
         await store.rename(message.profileId, message.label);
         break;
       case 'SOLID_PROFILE_REMOVE':
+        await forgetTyped();
         // Keeps the removing marker/error if cleanup failed, but clears the displayed identity.
         await revokeThenPublish(() =>
           withProfileLifecycle(message.profileId, async () => {
@@ -1501,14 +1513,14 @@ async function handleGetState(
 
   if (isExtensionContext(sender)) {
     const recentAccounts = await chosenRecentAccounts();
-    const failure = signInError;
-    signInError = undefined;
+    const { error: failure, ...signIn } = await signIns.state();
     return {
       webId: ctx?.session.webId ?? null,
       isActive: ctx !== null,
       name: profile?.label ?? null,
       photoUrl: profile?.avatar ?? null,
       recentAccounts,
+      signIn,
       ...(failure ? { signInError: failure } : {}),
     };
   }
@@ -2482,6 +2494,13 @@ chrome.runtime.onMessage.addListener(
             : Promise.resolve({ error: 'Sign-in by provider requires extension context.' }),
         );
         return true;
+      case 'SOLID_SIGN_IN_STEP':
+        respond(
+          isSaveSurface(sender)
+            ? signIns.step(message)
+            : Promise.resolve({ error: 'This needs the extension’s own window.' }),
+        );
+        return true;
       case 'SOLID_SAVE_DRAFT':
       case 'SOLID_SAVE_CHECK':
       case 'SOLID_SAVE_CALENDARS':
@@ -2564,8 +2583,8 @@ const savePods = new Map<string, { jkt: string | undefined; storageUrl: string }
 const saves = new SaveWorker({
   profiles: async () => (await getProfiles()).list(),
   defaults: loadSaveDefaults,
-  withPod: (profileId, task) =>
-    withProfileOperation(profileId, async (signal) => {
+  withPod: async (profileId, task) => {
+    const result = await withProfileOperation(profileId, async (signal) => {
       const ctx = await ensureSession(profileId, signal);
       if (!ctx) return null;
       const session = await buildFetchSession(ctx.session, ctx.keyPair, profileId, signal);
@@ -2587,8 +2606,24 @@ const saves = new SaveWorker({
         savePods.delete(profileId);
         throw error;
       }
-    }),
+    });
+    // A session that just ended cancels this before it is stored as ended, which is the reason.
+    if (result === null) await profileTasks.get(profileId);
+    return result;
+  },
 });
+
+const signIns = new SignInProgress({
+  page: (request) => saves.pageToSave(request),
+  typed: typedSave,
+  openSave: (held) => saves.openDraft(held),
+  changed: () => void broadcastTrustedStateChange(stateChangeVersion).catch(() => {}),
+});
+
+/** What a person typed goes when they sign out, though not when a session ends by itself. */
+async function forgetTyped(): Promise<void> {
+  await Promise.all([signIns.forget(), saves.forgetTyped()]).catch(() => {});
+}
 
 /** First-run onboarding: prompt the user to PIN the toolbar action (extensions can't self-pin). */
 chrome.runtime.onInstalled.addListener((details) => {

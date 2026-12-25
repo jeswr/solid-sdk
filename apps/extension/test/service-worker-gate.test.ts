@@ -1496,9 +1496,9 @@ describe('ProfileStore runtime API and adversarial isolation', () => {
     await loadWorker();
     const { webId } = mine.session;
     await profileMessage('SOLID_SIGN_IN', { address: webId, account: true });
-    expect(initiateLogin).toHaveBeenLastCalledWith({ webId });
+    expect(initiateLogin).toHaveBeenLastCalledWith(expect.objectContaining({ webId }));
     await profileMessage('SOLID_SIGN_IN', { address: webId, account: false });
-    expect(initiateLogin).toHaveBeenLastCalledWith({ address: webId });
+    expect(initiateLogin).toHaveBeenLastCalledWith(expect.objectContaining({ address: webId }));
   });
 
   // One site's grant running out used to abort every operation on the account.

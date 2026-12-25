@@ -27,7 +27,7 @@
   background: var(--surface);
 }
 .card:empty { display: none; }
-:is(#save, #login-form) h2 {
+:is(#save, #login-form, #sign-in-progress) h2 {
   margin: 0;
   font-size: var(--text-lg);
   line-height: var(--lh-lg);
@@ -49,6 +49,23 @@
   line-height: var(--lh-sm);
 }
 .save-address { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.held-text { margin: 0; }
+.said {
+  margin: 0 0 var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--primary-soft);
+  color: var(--primary-soft-foreground);
+  font-size: var(--text-sm);
+  line-height: var(--lh-sm);
+  overflow-wrap: anywhere;
+}
+/* Kept in the page while empty, so a screen reader hears it change. */
+.said:empty { margin: 0; padding: 0; }
+#sign-in-waiting h2:focus { outline: none; }
+.check { display: flex; align-items: flex-start; gap: var(--space-2); margin-top: var(--space-3); font-size: var(--text-sm); line-height: var(--lh-sm); cursor: pointer; overflow-wrap: anywhere; }
+.check input { flex: none; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--primary); }
+.check span { min-width: 0; }
 .save-message { margin: var(--space-2) 0 0; }
 .form-error {
   margin: var(--space-2) 0 0;

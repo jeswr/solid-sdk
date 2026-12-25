@@ -83,6 +83,9 @@ events to the worker. Each seeded pod's `.meta` marks it as a storage
 `sign-in.spec.ts` signs in with only a provider, then runs a provider on this computer that
 signs people in as someone else's account and checks that nothing is stored.
 
+`carry-on.spec.ts` closes the popup when the provider's window opens, as Chrome does, and checks
+what the person finds after signing in, cancelling, or signing in again half way through a save.
+
 `screenshots.spec.ts` is skipped unless `CAPTURE_STORE_SCREENSHOTS=1` is set. With it, the
 spec rewrites the five 1280 by 800 pictures in `docs/store-listing/screenshots/` from the
 two seeded accounts, with generated monogram avatars, then the promotional pictures and the

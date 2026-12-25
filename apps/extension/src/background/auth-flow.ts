@@ -28,6 +28,7 @@ import { createDpopProof, dpopThumbprint, generateDpopKeyPair } from './core/dpo
 import { sameIssuer, verifyIdToken } from './core/id-token';
 import { isLoopbackHost, isSecureUrl } from './core/origin-policy';
 import { parseWebIdProfile, selectIssuer, type WebIdProfile } from './core/webid';
+import { watchProviderWindow } from './provider-window';
 import { loadClientIdMode, type StoredSession } from './session-store';
 import {
   isBareSite,
@@ -213,6 +214,10 @@ export type InitiateLoginOptions = (
   readonly clientId?: string;
   /** Resolve a multi-issuer ambiguity (the user picks). Defaults to the first issuer. */
   readonly chooseIssuer?: (issuers: string[]) => Promise<string>;
+  /** Stops the sign-in and closes the provider's window. */
+  readonly signal?: AbortSignal;
+  /** Runs with the id of the provider's window once it is open. */
+  readonly onWindow?: (windowId: number) => void;
 };
 
 /**
@@ -258,12 +263,13 @@ export async function initiateLogin(options: InitiateLoginOptions): Promise<{
     state: randomB64Url(16),
     nonce: randomB64Url(16),
   };
-  const code = authorizationCode(await openProvider(signIn), {
+  const code = authorizationCode(await openProvider(signIn, options), {
     issuer: config.issuer,
     state: signIn.state,
     sendsIssuer: config.authorization_response_iss_parameter_supported === true,
   });
   const credentials = await redeemCode(code, signIn, account?.webId);
+  if (options.signal?.aborted) throw new Error(CANCELLED);
   // The issuer of a requested account was read from that account's own profile. An account that
   // only the provider named has to be checked before the caller can store a session for it.
   const profile =
@@ -271,8 +277,13 @@ export async function initiateLogin(options: InitiateLoginOptions): Promise<{
   return { ...credentials, name: profile.name, photoUrl: profile.photoUrl };
 }
 
+const CANCELLED = 'Authorization was cancelled.';
+
 /** Show the provider's own sign-in window and resolve with the address it answers at. */
-async function openProvider(signIn: SignIn): Promise<string> {
+async function openProvider(
+  signIn: SignIn,
+  { signal, onWindow }: Pick<InitiateLoginOptions, 'signal' | 'onWindow'>,
+): Promise<string> {
   const authUrl = new URL(signIn.config.authorization_endpoint);
   authUrl.search = new URLSearchParams({
     response_type: 'code',
@@ -286,10 +297,17 @@ async function openProvider(signIn: SignIn): Promise<string> {
     prompt: 'consent',
   }).toString();
 
+  if (signal?.aborted) throw new Error(CANCELLED);
+  const watch = watchProviderWindow(onWindow);
   return new Promise<string>((resolve, reject) => {
-    chrome.identity.launchWebAuthFlow({ url: authUrl.toString(), interactive: true }, (url) => {
+    signal?.addEventListener('abort', () => {
+      watch.close();
+      reject(new Error(CANCELLED));
+    });
+    chrome.identity.launchWebAuthFlow({ url: authUrl.href, interactive: true }, (url) => {
+      watch.stop();
       if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message));
-      else if (!url) reject(new Error('Authorization was cancelled.'));
+      else if (!url) reject(new Error(CANCELLED));
       else resolve(url);
     });
   });

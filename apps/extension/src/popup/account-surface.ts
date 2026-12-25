@@ -10,9 +10,11 @@
  * A generation token guards refresh(), so a slow answer can't paint over a newer one.
  */
 import type { SessionState } from '../shared/messages';
+import type { AfterSignIn } from '../shared/sign-in';
 import { OPEN_POD_URL } from '../shared/suite';
 import { mountProfileSwitcher } from './profile-switcher';
 import { mountSignInForm } from './sign-in-form';
+import { mountSignInView } from './sign-in-view';
 
 /** The DOM handles a hosting page (popup.html / sidepanel.html) provides to this surface. */
 export interface AccountSurfaceElements {
@@ -31,9 +33,20 @@ export interface AccountSurfaceElements {
 export interface AccountSurfaceOptions {
   /** Runs each time the surface shows a signed-in account, and with null when it shows none. */
   readonly onAccount?: (webId: string | null) => void;
+  /** Whether a save here waits for its account to sign in again, so it must stay on show. */
+  readonly saving?: () => boolean;
+  /**
+   * This is the popup, where how a sign-in went is said once. A side panel may be open but out
+   * of sight, so it leaves the message for the popup too.
+   */
+  readonly popup?: boolean;
+  /** Runs when the person signs out here. */
+  readonly onSignOut?: () => void;
+  /** The page a sign-in here can go on to save, named for the person. */
+  readonly page?: () => Promise<{ readonly next: AfterSignIn; readonly label: string } | null>;
 }
 
-type View = 'signed-out' | 'busy' | 'signed-in';
+type View = 'signed-out' | 'busy' | 'signed-in' | 'waiting';
 
 /**
  * `cleanup` detaches every listener this mount added. The popup can ignore it; the long-lived
@@ -41,6 +54,7 @@ type View = 'signed-out' | 'busy' | 'signed-in';
  */
 export interface MountedAccountSurface {
   readonly cleanup: () => void;
+  readonly refresh: () => Promise<void>;
 }
 
 /** Mounting the same document twice returns the first mount instead of a second listener set. */
@@ -77,6 +91,10 @@ export function mountAccountSurface(
 
   shortcutProfile.href = OPEN_POD_URL;
   const form = mountSignInForm(loginForm, () => void refresh());
+  const progress = mountSignInView(hostDoc, (step) =>
+    send<{ error?: string }>({ type: 'SOLID_SIGN_IN_STEP', step }),
+  );
+  signedOut.before(progress.root);
 
   function show(view: View): void {
     signedOut.hidden = view !== 'signed-out';
@@ -107,6 +125,9 @@ export function mountAccountSurface(
       notice.hidden = !state.signInError;
     }
     show('signed-in');
+    // Said once, here; the next surface to open has nothing left to say.
+    if (options.popup && (state.signInError || state.signIn?.signedInAs))
+      void send({ type: 'SOLID_SIGN_IN_STEP', step: 'seen' });
     options.onAccount?.(state.webId);
   }
 
@@ -115,11 +136,26 @@ export function mountAccountSurface(
     const generation = ++refreshGeneration;
     const state = await send<SessionState>({ type: 'SOLID_GET_STATE' });
     if (generation !== refreshGeneration) return; // a newer refresh superseded this one
-    if (state?.isActive && state.webId) renderSignedIn(state);
+    const signIn = state?.signIn ?? {};
+    const active = !!state?.isActive && !!state.webId;
+    progress.show(signIn, active);
+    if (active) renderSignedIn(state);
+    // The form that asked for the sign-in comes back as it was if the sign-in is cancelled.
+    else if (signIn.underway) show('waiting');
+    else if (options.saving?.()) show('signed-in');
     else {
+      progress.forget();
       form.setRecent(state?.recentAccounts ?? []);
-      if (state?.signInError) form.setError(state.signInError);
+      form.setAddress(signIn.address ?? '');
+      const page = signIn.held ? null : await options.page?.().catch(() => null);
+      if (generation !== refreshGeneration) return;
+      if (signIn.held) form.setNext({ save: 'held' });
+      else form.setNext(page?.next ?? null, page?.label);
       show('signed-out');
+      if (state?.signInError) {
+        form.setError(state.signInError);
+        if (options.popup) void send({ type: 'SOLID_SIGN_IN_STEP', step: 'seen' });
+      }
       options.onAccount?.(null);
     }
   }
@@ -129,6 +165,8 @@ export function mountAccountSurface(
 
   // The account-menu emits `sign-out` → tear down in the worker, then re-render.
   const onSignOut = (): void => {
+    options.onSignOut?.();
+    progress.forget();
     void send({ type: 'SOLID_LOGOUT' }).then(() => refresh());
   };
   accountMenu.addEventListener('sign-out', onSignOut);
@@ -165,7 +203,7 @@ export function mountAccountSurface(
     for (const detach of detachers) detach();
     MOUNTED.delete(hostDoc);
   };
-  const mounted: MountedAccountSurface = { cleanup };
+  const mounted: MountedAccountSurface = { cleanup, refresh };
   MOUNTED.set(hostDoc, mounted);
   return mounted;
 }
