@@ -124,7 +124,7 @@ describe("delivery plan", () => {
   it("splits every spec between runners when a pull request changes shared code", () => {
     const shards = (rows) => rows.filter(({ shard }) => shard);
     const wide = plan({ suite: true, browser: { all: true, specs: ["e2e/trips.spec.ts"] } });
-    expect(shards(wide).map(({ shard }) => shard)).toEqual(["1/3", "2/3", "3/3"]);
+    expect(shards(wide).map(({ shard }) => shard)).toEqual(["1/4", "2/4", "3/4", "4/4"]);
     for (const row of shards(wide)) {
       expect(row.specs).toBeUndefined();
       expect(row.project).toBe("1280-light");
