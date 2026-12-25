@@ -9,21 +9,46 @@
 
 // Side-effect import: registers <jeswr-account-menu>, <jeswr-theme-toggle>, etc.
 import '@jeswr/solid-elements';
+import { savableAddress } from '../background/save/address';
 import { mountSaveForm } from '../save/save-form';
+<<<<<<< HEAD
 import { mountWaitingList } from '../save/waiting-list';
+=======
+import { plainText } from '../shared/plain-text';
+>>>>>>> ext/signin
 import type { GrantsResponse } from '../sidepanel/grants-controller';
 import { mountAccountSurface, resolveAccountSurfaceElements } from './account-surface';
 
 const el = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
+<<<<<<< HEAD
 const save = mountSaveForm(el('save'), { onSignedOut: (root) => root.replaceChildren() });
 mountWaitingList(el('waiting'));
+=======
+const save = mountSaveForm(el('save'), {
+  onSignedOut: (root) => root.replaceChildren(),
+  onInterrupted: () => void surface.refresh(),
+});
+>>>>>>> ext/signin
 let shownFor: string | null = null;
-mountAccountSurface(resolveAccountSurfaceElements(), {
+const surface = mountAccountSurface(resolveAccountSurfaceElements(), {
+  popup: true,
+  saving: () => save.interrupted(),
+  onSignOut: () => save.clear(),
+  page: async () => {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (tab?.id === undefined || !savableAddress(tab.url)) return null;
+    return {
+      next: { save: 'page', tabId: tab.id, address: tab.url, title: tab.title },
+      label: `Then save “${plainText(tab.title || new URL(tab.url!).host, 60)}”`,
+    };
+  },
   onAccount: (webId) => {
     // A repaint for the same account must not throw away what the person has typed.
     if (webId === shownFor) return;
     shownFor = webId;
+    // Signed in again to finish a save: the form goes on by itself.
+    if (save.interrupted()) return;
     if (webId) void saveActiveTab();
   },
 });

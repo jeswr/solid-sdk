@@ -7,12 +7,17 @@
 import { KNOWN_PROVIDERS } from '@jeswr/pod-auth/directory';
 import type { ActionResult, SessionState, SignInRequest } from '../shared/messages';
 import { plainText } from '../shared/plain-text';
+import type { AfterSignIn } from '../shared/sign-in';
 
 type RecentAccount = SessionState['recentAccounts'][number];
 
 export interface SignInForm {
   setRecent(accounts: readonly RecentAccount[]): void;
   setError(message: string): void;
+  /** Fill in the address of a sign-in that did not finish, unless something is there. */
+  setAddress(address: string): void;
+  /** Offer to go on with a save afterwards. `label` names the page; null takes the offer away. */
+  setNext(next: AfterSignIn | null, label?: string): void;
 }
 
 function host(address: string): string {
@@ -52,10 +57,19 @@ export function providerButtons(doc: Document, choose: (issuer: string) => void)
   return list;
 }
 
-export function sendSignIn(address: string, account = false): Promise<ActionResult> {
+export function sendSignIn(
+  address: string,
+  account = false,
+  next?: AfterSignIn,
+): Promise<ActionResult> {
   return new Promise((resolve) => {
     chrome.runtime.sendMessage(
-      { type: 'SOLID_SIGN_IN', address, account } satisfies SignInRequest,
+      {
+        type: 'SOLID_SIGN_IN',
+        address,
+        account,
+        ...(next ? { next } : {}),
+      } satisfies SignInRequest,
       (reply?: ActionResult) =>
         resolve(
           chrome.runtime.lastError || !reply
@@ -70,16 +84,23 @@ export function sendSignIn(address: string, account = false): Promise<ActionResu
 export function mountSignInForm(
   root: HTMLElement,
   done: () => void,
-  signIn: (address: string, account: boolean) => Promise<ActionResult> = sendSignIn,
+  signIn: (
+    address: string,
+    account: boolean,
+    next?: AfterSignIn,
+  ) => Promise<ActionResult> = sendSignIn,
 ): SignInForm {
   const doc = root.ownerDocument;
   // Static markup only; everything variable below is set as text.
   root.innerHTML = `
     <h2 id="sign-in-title">Sign in</h2>
-    <p class="form-hint">Save pages, recipes and events to your own pod: a place for your things online
-      that you control and other apps can use.</p>
+    <p class="form-hint">Save pages, recipes and events to your own pod, an online space you
+      control.</p>
+    <p class="form-hint">New here? <a id="sign-in-new" target="_blank" rel="noopener noreferrer"></a></p>
     <p id="sign-in-error" class="form-error" role="alert"></p>
     <p id="sign-in-status" class="form-hint" role="status"></p>
+    <label id="sign-in-next" class="check" hidden>
+      <input type="checkbox" checked /> <span></span></label>
     <div id="sign-in-recent" hidden>
       <h3>Used before</h3>
       <ul class="provider-list" aria-label="Accounts used before"></ul>
@@ -93,13 +114,15 @@ export function mountSignInForm(
           placeholder="solidcommunity.net" aria-describedby="sign-in-error" />
         <button type="submit" class="primary">Sign in</button>
       </div>
-    </form>
-    <p class="form-hint">New here? <a id="sign-in-new" target="_blank" rel="noopener noreferrer"></a></p>`;
+    </form>`;
   const get = <T extends HTMLElement>(id: string) => root.querySelector(`#${id}`) as T;
   const input = get<HTMLInputElement>('sign-in-address');
   const error = get('sign-in-error');
   const status = get('sign-in-status');
   let busy = false;
+  let next: AfterSignIn | null = null;
+  const nextRow = get('sign-in-next');
+  const nextBox = nextRow.querySelector('input')!;
 
   // The form is taller than the popup, so what happened may be out of sight.
   const reveal = (line: HTMLElement) => {
@@ -118,7 +141,11 @@ export function mountSignInForm(
     setError('');
     status.textContent = `Signing in with ${name}. Finish in the window that opens.`;
     reveal(status);
-    const result = await signIn(address, account);
+    const result = await signIn(
+      address,
+      account,
+      next && (nextRow.hidden || nextBox.checked) ? next : undefined,
+    );
     busy = false;
     root.removeAttribute('aria-busy');
     status.textContent = '';
@@ -148,6 +175,17 @@ export function mountSignInForm(
 
   return {
     setError,
+    setAddress(address) {
+      if (!address || input.value) return;
+      input.value = address;
+      // In sight without scrolling, since it is what the person is likely to try again.
+      get('sign-in-providers-title').before(get('sign-in-other'));
+    },
+    setNext(value, label) {
+      next = value;
+      nextRow.hidden = !value || !label;
+      if (label) nextRow.querySelector('span')!.textContent = label;
+    },
     setRecent(accounts) {
       const section = get('sign-in-recent');
       section.hidden = accounts.length === 0;

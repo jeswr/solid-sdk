@@ -216,3 +216,57 @@ describe('mountAccountSurface — listener lifecycle (long-lived side panel)', (
     expect(onMessageListeners).toHaveLength(1);
   });
 });
+
+describe('how a sign-in went', () => {
+  const states = (state: object) => {
+    const steps: unknown[] = [];
+    Object.assign(chrome.runtime, {
+      sendMessage: (message: { type: string; step?: string }, reply: (value: unknown) => void) => {
+        if (message.type === 'SOLID_SIGN_IN_STEP') steps.push(message.step);
+        reply(message.type === 'SOLID_GET_STATE' ? { recentAccounts: [], ...state } : {});
+      },
+    });
+    return steps;
+  };
+  const show = async (options: Parameters<typeof mountAccountSurface>[1]) => {
+    liveMounts.push(mountAccountSurface(resolveAccountSurfaceElements(), options));
+    await new Promise((resolve) => setTimeout(resolve));
+  };
+  const visible = (id: string) => !document.getElementById(id)!.closest('[hidden]');
+
+  it('shows the way to the other window instead of an empty form', async () => {
+    const steps = states({ signIn: { underway: { with: 'pods.example', window: true } } });
+    await show({ popup: true });
+    expect(visible('signed-out')).toBe(false);
+    expect(document.getElementById('sign-in-waiting-title')!.textContent).toBe(
+      'Finish signing in in the other window',
+    );
+    for (const step of ['show', 'cancel'])
+      document.querySelector<HTMLButtonElement>(`[data-step="${step}"]`)!.click();
+    expect(steps).toEqual(['show', 'cancel']);
+  });
+
+  it.each([
+    [true, ['seen']],
+    [false, []],
+  ])('says why it failed and keeps the address (popup %s)', async (popup, expected) => {
+    const steps = states({ signInError: 'Closed.', signIn: { address: 'pods.example' } });
+    await show({ popup });
+    expect(document.getElementById('sign-in-error')!.textContent).toBe('Closed.');
+    expect((document.getElementById('sign-in-address') as HTMLInputElement).value).toBe(
+      'pods.example',
+    );
+    expect(steps).toEqual(expected);
+  });
+
+  it('names the page of a kept form as text, and keeps a waiting save on show', async () => {
+    states({ signIn: { held: '<img src=x>' } });
+    let saving = true;
+    await show({ saving: () => saving });
+    expect(visible('signed-in')).toBe(true);
+    saving = false;
+    await liveMounts[0].refresh();
+    expect(visible('signed-out')).toBe(true);
+    expect(document.getElementById('sign-in-held-text')!.textContent).toContain('“<img src=x>”');
+  });
+});

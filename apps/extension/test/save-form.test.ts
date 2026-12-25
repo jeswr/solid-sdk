@@ -232,6 +232,15 @@ describe('the save form', () => {
       type: 'SOLID_SIGN_IN',
       address: 'https://pod.example/1#me',
       account: true,
+      // The provider's window can close this one, so what was typed goes along.
+      next: {
+        save: 'typed',
+        draft: draft.draft,
+        typed: {
+          kind: 'bookmark',
+          values: expect.objectContaining({ bookmark: expect.objectContaining({ title: 'Mine' }) }),
+        },
+      },
     });
     expect(commits()).toHaveLength(2);
     expect(commits()[1]).toMatchObject({ profileId: '1', item: { title: 'Mine' } });
@@ -459,20 +468,20 @@ describe('the sign-in form', () => {
     const { signIn, done } = mount({ ok: true });
     root.querySelector<HTMLButtonElement>('[data-provider="https://solidcommunity.net/"]')?.click();
     await settle();
-    expect(signIn).toHaveBeenCalledWith('https://solidcommunity.net/', false);
+    expect(signIn).toHaveBeenCalledWith('https://solidcommunity.net/', false, undefined);
     expect(done).toHaveBeenCalledOnce();
     await expectAccessible(document);
   });
   it('takes a typed address, asks for one when empty, and shows why it failed', async () => {
     const { signIn, done } = mount({ error: 'No provider there.' });
-    const input = root.querySelector('input') as HTMLInputElement;
+    const input = root.querySelector('#sign-in-address') as HTMLInputElement;
     await submit();
     expect(signIn).not.toHaveBeenCalled();
     expect(root.querySelector('[role=alert]')?.textContent).toContain('Enter your provider');
     expect(document.activeElement).toBe(input);
     input.value = ' pods.example ';
     await submit();
-    expect(signIn).toHaveBeenCalledWith('pods.example', false);
+    expect(signIn).toHaveBeenCalledWith('pods.example', false, undefined);
     expect(root.querySelector('[role=alert]')?.textContent).toBe('No provider there.');
     expect(input.value).toBe(' pods.example ');
     expect(input.getAttribute('aria-invalid')).toBe('true');
@@ -486,7 +495,7 @@ describe('the sign-in form', () => {
     expect(root.querySelector('img')).toBeNull();
     root.querySelector<HTMLButtonElement>('#sign-in-recent button')?.click();
     await settle();
-    expect(signIn).toHaveBeenCalledWith('https://b.example/#me', true);
+    expect(signIn).toHaveBeenCalledWith('https://b.example/#me', true, undefined);
   });
   // A profile chooses its own name, so two accounts can look the same.
   it('shows the full address where two accounts used before have the same name', () => {

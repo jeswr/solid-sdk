@@ -20,6 +20,7 @@ import type {
   SaveUndoResponse,
   SaveWaitingResponse,
 } from '../../shared/save';
+import type { TypedSave } from '../../shared/sign-in';
 import { refusalMessage, savableAddress } from './address';
 import { line, pageDraft } from './details';
 <<<<<<< HEAD
@@ -76,7 +77,12 @@ const MENUS = {
 } as const;
 
 /** A draft made when the person chose a menu item or pressed the shortcut. */
-type StoredDraft = { readonly draft: PageDraft } | { readonly error: string };
+type StoredDraft = HeldSave | { readonly error: string };
+/** A page on its way to the save form, with what the person had already put in that form. */
+export interface HeldSave {
+  readonly draft: PageDraft;
+  readonly typed?: TypedSave;
+}
 interface Receipt {
   readonly profileId: string;
   readonly url: string;
@@ -238,6 +244,7 @@ export class SaveWorker {
     return {
       ok: true,
       draft: stored.draft,
+      ...(stored.typed ? { typed: stored.typed } : {}),
       defaults,
       accounts: active.map((profile) => ({
         id: profile.id,
@@ -519,6 +526,31 @@ export class SaveWorker {
         : { error: refusalMessage(request.link) };
     } else if (request.tabId === undefined) stored = { error: refusalMessage(undefined) };
     else stored = await this.tabDraft(request.tabId, defaults, request);
+    await this.openDraft(stored);
+  }
+
+  /** The page in a tab, for a save that has to wait for a sign-in. */
+  async pageToSave(request: {
+    tabId: number;
+    address?: string;
+    title?: string;
+  }): Promise<HeldSave | undefined> {
+    if (!Number.isInteger(request.tabId)) return undefined;
+    const stored = await this.tabDraft(request.tabId, await this.deps.defaults(), request);
+    return 'draft' in stored ? stored : undefined;
+  }
+
+  /** Sign-out: a draft that carries what the person typed goes with it. */
+  async forgetTyped(): Promise<void> {
+    if (!chrome.storage.session) return;
+    await this.update<StoredDraft>(DRAFTS, (drafts) =>
+      Object.fromEntries(
+        Object.entries(drafts).filter(([, stored]) => !('typed' in stored && stored.typed)),
+      ),
+    );
+  }
+
+  async openDraft(stored: StoredDraft): Promise<void> {
     const id = crypto.randomUUID();
     await this.update<StoredDraft>(DRAFTS, (drafts) => ({
       ...latest(drafts, MAX_DRAFTS - 1),
@@ -647,6 +679,38 @@ async function collectionSettings(): Promise<CollectionSettings> {
     setItem: (key, value) => {
       values.set(key, value);
       void chrome.storage.local.set({ [COLLECTIONS]: Object.fromEntries(values) }).catch(() => {});
+    },
+  };
+}
+
+const MAX_TYPED = 50_000;
+/** A half-filled form handed back by a save surface. The save checks every field again. */
+export function typedSave({
+  draft,
+  typed,
+}: {
+  draft: unknown;
+  typed: unknown;
+}): HeldSave | undefined {
+  const page = draft as PageDraft | undefined;
+  const { kind, values } = (typed ?? {}) as TypedSave;
+  if (!page || savableAddress(page.url) !== page.url || !KINDS.has(kind) || !values)
+    return undefined;
+  const text = (fields: unknown) =>
+    Object.fromEntries(
+      Object.entries((fields ?? {}) as Record<string, unknown>)
+        .filter((entry): entry is [string, string] => typeof entry[1] === 'string')
+        .map(([name, value]) => [name, value.slice(0, MAX_TYPED)]),
+    );
+  return {
+    draft: page,
+    typed: {
+      kind,
+      values: {
+        bookmark: text(values.bookmark),
+        recipe: text(values.recipe),
+        event: text(values.event),
+      },
     },
   };
 }

@@ -203,6 +203,6 @@ export async function openPopup(context: BrowserContext, page: Page): Promise<Pa
     await chrome.tabs.create({ url: chrome.runtime.getURL('popup/popup.html'), active: false });
   });
   const popup = await opened;
-  await popup.setViewportSize({ width: 340, height: 600 });
+  await popup.setViewportSize({ width: 380, height: 600 });
   return popup;
 }

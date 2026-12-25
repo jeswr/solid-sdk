@@ -22,8 +22,12 @@ import {
   type SaveUndoResponse,
   UNCONFIRMED,
 } from '../shared/save';
+<<<<<<< HEAD
 import { BookmarkEdit } from './bookmark-edit';
 import { mountTagSuggestions, type TagSuggestions } from './tag-suggestions';
+=======
+import type { TypedSave } from '../shared/sign-in';
+>>>>>>> ext/signin
 
 const KIND: Record<
   SaveKind,
@@ -68,9 +72,15 @@ export interface SaveFormOptions {
   readonly onSignedOut: (root: HTMLElement) => void;
   /** A last button once saved, such as closing the window. */
   readonly finish?: { readonly label: string; readonly run: () => void };
+  /** The account turned out to be signed out, and the form offers to sign in and carry on. */
+  readonly onInterrupted?: () => void;
 }
 export interface SaveForm {
   load(source: SaveSource): Promise<void>;
+  /** Whether a save here waits for, or went on after, signing in again. */
+  interrupted(): boolean;
+  /** Empty the form: the person signed out. */
+  clear(): void;
   dispose(): void;
 }
 
@@ -94,6 +104,7 @@ export function sendSave<T extends { error?: string }>(message: SaveRequest): Pr
 export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): SaveForm {
   const doc = root.ownerDocument;
   let generation = 0;
+  let interrupted = false;
   let checkTimer: ReturnType<typeof setTimeout> | undefined;
 
   function h<K extends keyof HTMLElementTagNameMap>(
@@ -119,6 +130,7 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
 
   async function load(source: SaveSource): Promise<void> {
     const current = ++generation;
+    interrupted = false;
     clearTimeout(checkTimer);
     root.setAttribute('aria-busy', 'true');
     show(
@@ -130,7 +142,14 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
     root.removeAttribute('aria-busy');
     if (!reply.draft) say('This page can’t be saved', reply.error ?? 'Try again.');
     else if (!reply.accounts?.length) options.onSignedOut(root);
-    else edit(reply.draft, reply.accounts, reply.profileId ?? '', reply.defaults?.tags ?? '');
+    else
+      edit(
+        reply.draft,
+        reply.accounts,
+        reply.profileId ?? '',
+        reply.defaults?.tags ?? '',
+        reply.typed,
+      );
   }
 
   function edit(
@@ -138,6 +157,7 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
     accounts: readonly SaveAccount[],
     defaultAccount: string,
     defaultTags: string,
+    typed?: TypedSave,
   ): void {
     const view = generation;
     const kinds: SaveKind[] = [
@@ -145,7 +165,7 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
       ...(draft.event ? (['event'] as const) : []),
       'bookmark',
     ];
-    let kind: SaveKind = kinds[0];
+    let kind: SaveKind = typed && kinds.includes(typed.kind) ? typed.kind : kinds[0];
     let profileId = defaultAccount;
     let checking = 0;
     /** The account's calendars, once known. Saving an event waits for them. */
@@ -184,6 +204,8 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
         calendar: '',
       },
     };
+    for (const each of kinds) Object.assign(values[each], typed?.values[each]);
+    const noted = !!draft.note || !!typed?.values.bookmark?.note;
 
     const bookmark = new BookmarkEdit(values.bookmark);
     const title = heading('');
@@ -287,12 +309,12 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
       if (kind === 'bookmark') {
         fields.replaceChildren(
           field('title', 'Title'),
-          ...(draft.note ? [field('note', 'Note', 'area')] : []),
+          ...(noted ? [field('note', 'Note', 'area')] : []),
           field('tags', 'Tags', 'text', 'Separate tags with commas.'),
           more(
-            draft.note ? 'Description' : 'Description and note',
+            noted ? 'Description' : 'Description and note',
             field('description', 'Description', 'area'),
-            ...(draft.note ? [] : [field('note', 'Note', 'area')]),
+            ...(noted ? [] : [field('note', 'Note', 'area')]),
           ),
         );
       } else if (kind === 'recipe' && draft.recipe) {
@@ -743,7 +765,12 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
         if (button.disabled) return;
         button.disabled = true;
         error.textContent = '';
-        const reply = await sendSignIn(account.webId, true);
+        // The provider's window can close this one, so the worker keeps what was typed.
+        const reply = await sendSignIn(account.webId, true, {
+          save: 'typed',
+          draft,
+          typed: { kind, values },
+        });
         if (view !== generation || !button.isConnected) return;
         if (reply.ok && profileId === account.id) {
           signIn = undefined;
@@ -818,8 +845,15 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
       error.textContent = message;
       const account = accounts.find(({ id }) => id === profileId);
       if (reply.signedOut && account) {
+<<<<<<< HEAD
         focus = signIn = signInAgain(account);
         drawActions();
+=======
+        focus = signInAgain(account);
+        actions.prepend(focus);
+        interrupted = true;
+        options.onInterrupted?.();
+>>>>>>> ext/signin
       }
       focus.focus();
       if (known === undefined && !reply.unconfirmed) scheduleCheck(0);
@@ -986,6 +1020,13 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
 
   return {
     load,
+    interrupted: () => interrupted,
+    clear() {
+      generation++;
+      interrupted = false;
+      clearTimeout(checkTimer);
+      root.replaceChildren();
+    },
     dispose() {
       generation++;
       clearTimeout(checkTimer);

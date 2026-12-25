@@ -4,6 +4,8 @@
  * page or in a form, so the worker validates all of it again before writing.
  */
 
+import type { TypedSave } from './sign-in';
+
 export type SaveKind = 'bookmark' | 'recipe' | 'event';
 
 /** The recipe package's `RecipeData` after JSON: plain data, revalidated by the package. */
@@ -165,6 +167,8 @@ export interface SaveDraftResponse {
   readonly ok?: boolean;
   readonly error?: string;
   readonly draft?: PageDraft;
+  /** What the person had typed before a sign-in interrupted them. */
+  readonly typed?: TypedSave;
   readonly defaults?: SaveDefaults;
   readonly accounts?: readonly SaveAccount[];
   /** The account to preselect. Null when the person has to choose one. */

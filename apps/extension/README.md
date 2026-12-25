@@ -54,6 +54,14 @@ read. They are in session storage only and go when the account signs out.
 leads back to the same form with its edits. When the account's session has ended, the form keeps
 what was typed and offers **Sign in and save**.
 
+The toolbar popup closes when the provider's window opens, so the worker follows the sign-in
+(`sign-in-progress.ts`). A sign-in from the popup says which page it will go on to save, and then
+opens the save window for it; the person can untick that. After **Sign in and save** the window has
+what was typed. With nothing to save, the popup opens to say who is signed in. If the sign-in fails
+or is closed, the next popup says why and keeps the address and the half-filled form. While it is
+under way, the popup offers **Show window** and **Cancel**. All of this is in session storage, which
+Chrome keeps in memory only, and signing out clears it.
+
 The form always says who can see the save. A calendar may be shared, so its readers are read from
 the pod (the calendar and its events folder) when the form opens and again at the save, which stops
 if more people can see it than the form said. Only a calendar nobody else can see is chosen for the

@@ -65,7 +65,8 @@ test('the popup shows how a sign-in is going, and why it failed, without scrolli
   const opened = context.waitForEvent('page');
   await popup.getByRole('button', { name: 'Sign in', exact: true }).click();
   const provider = await opened;
-  const status = popup.getByText(/Finish in the window that opens/);
+  await provider.locator('#email').waitFor();
+  const status = popup.getByRole('heading', { name: 'Finish signing in in the other window' });
   await expect(status).toBeInViewport({ ratio: 1 });
   await provider.close();
   await expect(popup.getByRole('alert')).toHaveText('Sign-in was closed before it finished.');

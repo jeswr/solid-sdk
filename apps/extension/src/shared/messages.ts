@@ -14,6 +14,7 @@
 import type { FieldCategory } from '../content/formfill/detect';
 import type { FormFillField, FormFillValue } from './formfill';
 import type { SaveDefaults, SaveRequest } from './save';
+import type { AfterSignIn, SignInState, SignInStepRequest } from './sign-in';
 
 /** A namespacing tag on every page↔content postMessage so we ignore unrelated messages. */
 export const CHANNEL = 'solid-browser-ext' as const;
@@ -99,6 +100,8 @@ export interface SignInRequest {
   readonly address: string;
   /** The address is an account used before: sign in to that one or fail. */
   readonly account?: boolean;
+  /** What to go on with afterwards, when the person was saving a page. */
+  readonly next?: AfterSignIn;
 }
 
 export interface LogoutRequest {
@@ -381,6 +384,7 @@ export type WorkerRequest =
   | FetchRequest
   | LoginRequest
   | SignInRequest
+  | SignInStepRequest
   | SaveRequest
   | GetPendingLoginRequest
   | LoginDecisionMessage
@@ -444,6 +448,8 @@ export interface SessionState {
    * contexts only.
    */
   readonly signInError?: string;
+  /** Extension contexts only. */
+  readonly signIn?: SignInState;
 }
 
 export interface ActionResult {
