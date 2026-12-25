@@ -33,6 +33,12 @@ async function read(send: typeof globalThis.fetch, url: string): Promise<Documen
     type: response.headers.get("content-type") ?? "text/turtle",
   };
 }
+/** Only when the pod says so: without an answer it isn't known. */
+const isDeleted = (account: CalendarAccount, url: string) =>
+  read(transport(account), url).then(
+    (document) => !document,
+    () => false,
+  );
 /** Access rules are seen as every sharing screen sees them, whatever the pod keeps them in. */
 function transport(account: CalendarAccount) {
   return createPodScopedFetch(account.storageUrl, {
@@ -137,17 +143,14 @@ export async function deleteEvent(
   if (keep) await mutations.delete(url, etag, false, false, keep);
   else await mutations.delete(url, etag);
   const withdraw = mutations.withdrawal?.(url);
-  if (copy)
-    return async () => {
-      // The connection went after the event was read: its deletion may still be waiting.
-      if (!withdraw?.()) await putBack(account, url, copy);
-    };
-  return (
-    withdraw &&
-    (async () => {
-      if (!withdraw()) throw new Error("The event is already deleted");
-    })
-  );
+  if (!copy && !withdraw) return undefined;
+  return async () => {
+    // The connection went after the event was read: its deletion may still be waiting. It may
+    // also have been carried out, with only the answer lost.
+    if (withdraw?.() && !(await isDeleted(account, url))) return;
+    if (!copy) throw new Error("The event is already deleted");
+    await putBack(account, url, copy);
+  };
 }
 /** What the message with Undo says. */
 export const deletedText = ({ name, recurrence }: CalendarEvent, mode: SeriesMode) =>

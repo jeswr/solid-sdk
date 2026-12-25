@@ -73,8 +73,11 @@ export function createTrash(
   const { account, trouble } = watched(asker);
   /** Deletions under way on this page, and what became of their copies. */
   const asked = new Map<string, boolean | undefined>();
-  /** The copies made from this page, also for a deletion that was sent later or not at all. */
-  const copies = new Set<string>();
+  /**
+   * The copies made from this page and the event each is of, also for a deletion that was sent
+   * later or not at all.
+   */
+  const copies = new Map<string, string>();
   let swept = Number.NEGATIVE_INFINITY;
   function sweep() {
     if (Date.now() - swept < SWEEP_MS) return;
@@ -99,10 +102,11 @@ export function createTrash(
             undo &&
             (async () => {
               await undo();
-              // The event is back: a copy that stays by mistake is found out when it is restored.
-              if (copies.has(keep))
+              // A copy that stays by mistake is found out when it is restored.
+              const url = copies.get(keep);
+              if (url)
                 await store()
-                  .then(({ dropCopy }) => dropCopy(account, keep))
+                  .then(({ dropUnused }) => dropUnused(account, url, keep))
                   .catch(() => undefined);
             }),
         };
@@ -118,7 +122,7 @@ export function createTrash(
         .then(({ keepCopy }) => keepCopy(account, url, keep))
         .then(
           () => {
-            copies.add(keep);
+            copies.set(keep, url);
             return true;
           },
           async (error: unknown) => {

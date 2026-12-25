@@ -399,6 +399,15 @@ describe("deleting without a connection", () => {
     await on.box.flush();
     await only();
   });
+  it("is put back by Undo when the deletion was carried out and only its answer was lost", async () => {
+    on.net.hook = (_, method) => (method === "DELETE" ? "offline" : undefined);
+    const { undo } = await on.remove();
+    await on.pod.fetch(url, { method: "DELETE" });
+    on.net.hook = undefined;
+    await undo?.();
+    expect(await on.text(url)).toBe(BODY);
+    expect(on.inTrash()).toEqual([]);
+  });
   it("reads back only an address as the place of a copy", () => {
     const write = { kind: "delete", url, etag: '"1"', keep: 3 } as unknown as EventWrite;
     const key = `suite:calendar:outbox:${DEMO_WEBID}`;

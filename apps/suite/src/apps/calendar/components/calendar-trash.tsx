@@ -98,7 +98,7 @@ function ChooseCalendar({
 
 /** `/calendar/trash`: the events deleted from the person's own calendars. */
 export function CalendarTrash() {
-  const { session, calendars, revision, reload } = useCalendarState();
+  const { session, calendars, revision, reload, withdrawal } = useCalendarState();
   const router = useRouter();
   const [state, setState] = useState<State>({ status: "loading" });
   const [asking, setAsking] = useState<{ all: boolean; items: DeletedEvent[] }>();
@@ -111,7 +111,8 @@ export function CalendarTrash() {
   /** Where the keyboard goes on: the button that asked, or the row an event has just left. */
   const next = useRef<HTMLElement | number | undefined>(undefined);
   const latest = useRef(0);
-  const load = useCallback(async () => {
+  const reading = useRef<Promise<void>>(undefined);
+  const read = useCallback(async () => {
     latest.current += 1;
     const turn = latest.current;
     let found: State;
@@ -122,6 +123,10 @@ export function CalendarTrash() {
     }
     if (turn === latest.current) setState(found);
   }, [session]);
+  const load = useCallback(() => {
+    reading.current = read();
+    return reading.current;
+  }, [read]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a revision asks for another reading
   useEffect(() => {
     void load();
@@ -166,7 +171,13 @@ export function CalendarTrash() {
     try {
       await run();
     } finally {
-      await load();
+      // Another reading may have started since, and only the last one is shown.
+      let last = load();
+      await last;
+      while (reading.current && reading.current !== last) {
+        last = reading.current;
+        await last;
+      }
       next.current = index;
       setBusy(false);
     }
@@ -175,12 +186,14 @@ export function CalendarTrash() {
     const { name, start } = item.event;
     setHomeless(undefined);
     void change(items.indexOf(item), async () => {
+      // Its deletion may be waiting for a connection, and would take it away again.
+      withdrawal(item.original)?.();
       await restoreEvent(session, item, calendar);
       reload();
       const audience = await calendarAudience(session, calendar);
       toast(`Restored '${name}' to ${calendar.title}`, {
         ...((!audience || audience.people > 0 || audience.link) && {
-          description: "Everyone who can see that calendar can see it again.",
+          description: "Everyone who can see that calendar can see it.",
         }),
         action: {
           label: "View",

@@ -159,6 +159,29 @@ it("says so when a deletion that had waited is sent and its event isn't kept", a
   await mounted.unmount();
 });
 
+it("keeps an event that is restored while its deletion still waits", async () => {
+  demo.hooks.intercept = (method, at) => {
+    if (method === "DELETE" && at === url) throw new TypeError("Failed to fetch");
+    return undefined;
+  };
+  localStorage.setItem(
+    outboxKey(DEMO_WEBID),
+    JSON.stringify({
+      v: 1,
+      webId: DEMO_WEBID,
+      writes: [{ kind: "delete", url, etag, keep: `${folder}one.ttl` }],
+    }),
+  );
+  const mounted = await mount(h(CalendarApp, { children: h(CalendarTrash) }));
+  await press("Restore Picnic");
+  await until(() => expect(text()).toContain("Restored 'Picnic' to Work"));
+  demo.hooks.intercept = undefined;
+  expect(localStorage.getItem(outboxKey(DEMO_WEBID)) ?? "").not.toContain("picnic");
+  await until(() => expect(text()).toContain("Trash is empty"));
+  expect(demo.pod.has(url)).toBe(true);
+  await mounted.unmount();
+});
+
 /** Puts events in Trash that were in these calendars. */
 async function fill(...originals: string[]) {
   const { keepCopy } = await import("../src/apps/calendar/state/trash-store");
