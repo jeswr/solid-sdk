@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { serialize } from "@jeswr/rdf-serialize";
 import { DataFactory, Store } from "n3";
@@ -28,6 +29,19 @@ const repeat = (change: Partial<Repeat> = {}, slug = "plans"): Repeat => ({
 });
 
 describe("keeping them", () => {
+  it("keeps the selected message digest and refuses conflicting or damaged bindings", async () => {
+    const selected = repeat({ questionDigest: `sha-256:${"a".repeat(64)}` });
+    const store = new Store();
+    putRepeat(store, DOCUMENT, selected);
+    const body = await serialize([...store], { format: "text/turtle" });
+    const read = async (text: string) =>
+      repeatsIn(await parseRdf(text, "text/turtle", { baseIRI: DOCUMENT }), DOCUMENT);
+    expect(await read(body)).toEqual([selected]);
+    expect(await read(body.replace("a".repeat(64), "broken"))).toEqual([]);
+    const other = new Store();
+    putRepeat(other, DOCUMENT, { ...selected, questionDigest: `sha-256:${"b".repeat(64)}` });
+    expect(repeatsIn(new Store([...store, ...other]), DOCUMENT)).toEqual([]);
+  });
   it("reads back what was written, one for each conversation, oldest first", async () => {
     const store = new Store();
     putRepeat(store, DOCUMENT, repeat({ since: "2026-12-02T10:00:00.000Z" }, "later"));
@@ -50,6 +64,10 @@ describe("keeping them", () => {
     expect(validRepeat(repeat())).toBe(true);
     for (const wrong of [
       { days: [] },
+      { days: ["Monday", "Monday"] as const },
+      { questionDigest: "" },
+      { questionDigest: "wrong" },
+      { questionDigest: `sha-256:${"a".repeat(63)}` },
       { time: "24:00" },
       { time: "8:00" },
       { timeZone: "Mars/Base" },
@@ -116,6 +134,31 @@ describe("when one is due", () => {
     const early = repeat({ days: ["Sunday"], time: "01:30" });
     expect(dueTime(early, new Date("2027-03-28T00:59:00Z"))).toBeUndefined();
     expect(dueTime(early, new Date("2027-03-28T01:00:00Z"))).toBe("2027-03-28T01:30");
+  });
+  it("keeps a late question due for three hours across midnight with the same key", () => {
+    const late = repeat({ time: "23:59" });
+    const due = "2026-12-28T23:59";
+    expect(dueTime(late, at("23:58"))).toBeUndefined();
+    expect(dueTime(late, at("23:59"))).toBe(due);
+    expect(dueTime(late, new Date("2026-12-29T00:00:03Z"))).toBe(due);
+    expect(dueTime(late, new Date("2026-12-29T02:58:59Z"))).toBe(due);
+    expect(dueTime(late, new Date("2026-12-29T03:00:00Z"))).toBeUndefined();
+    expect(dueTime(late, new Date("2026-12-30T00:01:00Z"))).toBeUndefined();
+    expect(dueTime({ ...late, since: "2026-12-29T00:00:00Z" }, new Date("2026-12-29T00:01:00Z"))).toBeUndefined();
+    expect(dueTime({ ...late, time: "20:00" }, new Date("2026-12-29T00:01:00Z"))).toBeUndefined();
+  });
+  it("takes yesterday from the chosen clock even at a year boundary", () => {
+    const japan = repeat({ days: ["Thursday"], time: "23:45", timeZone: "Asia/Tokyo" });
+    const nextYear = new Date("2026-12-31T15:30:00Z");
+    expect(dueTime(japan, nextYear)).toBe("2026-12-31T23:45");
+    expect(dueTime({ ...japan, days: ["Friday"] }, nextYear)).toBeUndefined();
+    expect(dueTime({ ...japan, days: WEEKDAYS, time: "00:00" }, nextYear)).toBe("2027-01-01T00:00");
+  });
+  it("keeps one identity in a repeated hour and none from before the choice", () => {
+    const repeatedHour = repeat({ days: ["Sunday"], time: "01:30" });
+    expect(dueTime(repeatedHour, new Date("2027-10-31T00:35:00Z"))).toBe("2027-10-31T01:30");
+    expect(dueTime(repeatedHour, new Date("2027-10-31T01:35:00Z"))).toBe("2027-10-31T01:30");
+    expect(dueTime({ ...repeatedHour, since: "2027-10-31T01:10:00Z" }, new Date("2027-10-31T00:35:00Z"))).toBeUndefined();
   });
   it("makes up for nothing from before it was chosen", () => {
     expect(dueTime(repeat({ since: "2026-12-28T09:00:00Z" }), at("10:00"))).toBeUndefined();

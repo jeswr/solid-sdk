@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 /** The calendar has one day, and somebody has since written that it is another. */
 import { describe, expect, it } from "vitest";
 import type { PodItem } from "../src/index.js";
@@ -86,6 +87,10 @@ describe("an event that somebody has written has changed", () => {
     });
     const { text } = answer(WHEN, [checkUp(), mail(MOVED), newer]);
     check(text, ["27 January", "!20 January"]);
+    const unsure = mail("I think it is going ahead as planned.", {
+      date: "2026-12-22T10:00:00Z",
+    });
+    check(answer(WHEN, [checkUp(), mail(MOVED), unsure]).text, ["Dental wrote", "20 January"]);
     const again = mail("Good news: your check-up is going ahead as planned.", {
       date: "2026-12-22T10:00:00Z",
     });
@@ -115,6 +120,11 @@ describe("a message that changes nothing", () => {
     ["If you need to move your check-up, your new slot is easy to book online."],
     ["We can move your check-up to 20 January. Let us know."],
     ["Your check-up has not been moved."],
+    ["Your check-up is cancelled if you are more than ten minutes late."],
+    ["Your check-up is moved only if you confirm."],
+    ["Your check-up is cancelled unless you pay online."],
+    ["Your check-up has been moved, I think."],
+    ["Your check-up has been cancelled, or so I heard."],
     ["Your check-up on 4 March has been moved to 11 March."],
     ["You had a check-up booked for 2 December. We've had to move it to 9 December."],
     ["Your check-up that was cancelled is on Monday 11 January again."],
@@ -134,6 +144,19 @@ describe("a message that changes nothing", () => {
       "High Street",
       "!wrote",
     ]);
+  });
+  it("does not take a quoted cancellation in a thread for a change", () => {
+    silent(WHEN, [checkUp(), mail("That was a mistake. Your check-up is not cancelled.", {
+      title: "Re: Cancelled: Dentist check-up",
+    })]);
+    silent(WHEN, [checkUp(), mail("The desk opens at 8.\n> Your check-up has been cancelled.")]);
+    silent(WHEN, [checkUp(), mail("Your appointment is not cancelled.", { title: "Cancelled: Dentist check-up" })]);
+    silent(WHEN, [checkUp(), mail("The desk opens at 8.\nOn Wednesday, Chris wrote:\nYour check-up has been cancelled.")]);
+    check(answer(WHEN, [checkUp(), mail("Your check-up has been moved to 25 January.", {
+      title: "Re: Cancelled: Dentist check-up",
+    })]).text, ["25 January", "Dental wrote"]);
+    check(answer(WHEN, [checkUp(), mail("Your check-up is not cancelled. It has been moved to 25 January.")]).text,
+      ["25 January", "Dental wrote"]);
   });
 
   it("is about somebody or something else", () => {

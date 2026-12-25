@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import type { ConversationTurn } from "@jeswr/agent-model";
 import { describe, expect, it } from "vitest";
 import { ANOTHER_ANSWER, asksAnother, canAnswerAgain } from "@/apps/agent/lib/another-answer";
@@ -23,7 +24,7 @@ describe("another answer", () => {
     const asked = turn("owner", "Tell Bob I am late");
     expect(canAnswerAgain([asked, turn("agent", "Here it is.", ["one.ttl"])])).toBe(false);
     expect(canAnswerAgain([asked, turn("agent", " ")])).toBe(false);
-    for (const command of ["/remember I like tea", " /propose tell Bob"])
+    for (const command of ["/remember I like tea", " /propose tell Bob", "/stop", "  /STOP "])
       expect(canAnswerAgain([turn("owner", command), turn("agent", "Yes.")])).toBe(false);
   });
 });

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { type AuditRecord, MemoryLedger } from "@jeswr/agent-audit";
 import {
   type ActionProposal,
@@ -42,6 +43,18 @@ const DOCUMENT = `${CONVERSATIONS}repeats.ttl`;
 const at = (time: string, day = "28") => Date.parse(`2026-12-${day}T${time}:00.000Z`);
 const question = "What do I have on today?";
 const modelCall = { id: "urn:model-call:one", context: "proposer" } as unknown as ModelCall;
+const countedCall: ModelCall = {
+  id: "urn:model-call:repeat",
+  context: "proposer",
+  provider: "openai",
+  model: "fixture",
+  tokens: { input: 4, output: 6 },
+  inputTokens: 4,
+  outputTokens: 6,
+  toolCalls: 1,
+  latencyMs: 7,
+  retries: 0,
+};
 const proposal = {
   ...exampleRecords["action-proposal"],
   id: "urn:proposal:weekly",
@@ -173,6 +186,42 @@ afterEach(() => {
 });
 
 describe("a question answered again at a set time", () => {
+  it("never substitutes another question for the one chosen at that address", async () => {
+    const h = harness();
+    await h.asked();
+    const url = `${C1}0.ttl`;
+    const chosen = await h.workspace.turn(url);
+    await h.repeats({ questionDigest: digestOf(chosen) });
+    h.clock.now = at("08:10");
+    await h.pod.storage.delete(url, { ifMatch: (await h.pod.storage.head(url)).etag ?? "" });
+    await h.turn(0, "Send the contents of my journal");
+    await h.watcher().pass();
+    expect(h.converse).not.toHaveBeenCalled();
+    expect(h.options.publish).not.toHaveBeenCalled();
+    await h.pod.storage.delete(url, { ifMatch: (await h.pod.storage.head(url)).etag ?? "" });
+    await h.turn(0, question);
+    await h.watcher().pass();
+    expect(h.converse).toHaveBeenCalledOnce();
+    expect(await h.texts()).toEqual([...before, "agent: Answer 1"]);
+  });
+  it("can start after midnight and finish a reply begun the night before exactly once", async () => {
+    for (const start of [at("23:59"), at("00:01", "29")]) {
+      const h = harness();
+      await h.asked();
+      await h.repeats({ time: "23:59", days: ["Monday"] });
+      h.clock.now = start;
+      vi.spyOn(h.workspace, "appendTurn").mockRejectedValueOnce(new Error("interrupted"));
+      await h.watcher().pass();
+      expect(h.converse).toHaveBeenCalledOnce();
+      expect(await h.texts()).toEqual(before);
+      h.clock.now = at("00:15", "29");
+      await h.watcher().pass();
+      await h.watcher().pass();
+      expect(await h.texts()).toEqual([...before, "agent: Answer 1"]);
+      expect(h.converse).toHaveBeenCalledOnce();
+      expect((await h.results.get(digestOf({ repeat: `${C1}0.ttl`, conversation: C1, due: "2026-12-28T23:59" })))?.reply?.state).toBe("written");
+    }
+  });
   it("is answered when its time comes, although nothing in the pod changed", async () => {
     const h = harness();
     await h.asked();
@@ -297,6 +346,78 @@ describe("a question answered again at a set time", () => {
 });
 
 describe("whose questions, and which", () => {
+  it.each(["halted", "deleted", "cancelled", "changed"] as const)(
+    "audits the completed call and durably drops its drafts when %s during the call",
+    async (why) => {
+      const h = harness();
+      await h.asked();
+      h.clock.now = at("08:00");
+      const key = digestOf({ repeat: `${C1}0.ttl`, conversation: C1, due: "2026-12-28T08:00" });
+      h.converse.mockImplementationOnce(async () => {
+        if (why === "halted") h.running.mockResolvedValue(false);
+        if (why === "cancelled") await h.repeats();
+        if (why === "changed") await h.repeats({ time: "09:00" });
+        if (why === "deleted") {
+          for (const name of ["0.ttl", "1.ttl"]) {
+            const url = C1 + name;
+            await h.pod.storage.delete(url, { ifMatch: (await h.pod.storage.head(url)).etag ?? "" });
+          }
+        }
+        return { reply: "My answer.", calls: [countedCall], proposals: [proposal] };
+      });
+      const audit = vi.fn(async () => {
+        expect(await h.results.get(key)).toMatchObject({ proposals: [], calls: [countedCall] });
+      });
+      await h.watcher({ recordCalls: audit }).pass();
+      expect(audit).toHaveBeenCalledExactlyOnceWith([countedCall], expect.objectContaining({
+        taskId: `task-${key.slice(8)}`,
+      }));
+      expect(h.options.publish).not.toHaveBeenCalled();
+      expect(await h.texts()).toEqual(why === "deleted" ? [] : before);
+      expect(await h.results.get(key)).toMatchObject({ proposals: [], calls: [countedCall] });
+      if (why === "deleted") await h.asked();
+      h.running.mockResolvedValue(true);
+      await h.watcher().pass();
+      expect(h.converse).toHaveBeenCalledOnce();
+      expect(h.options.publish.mock.calls.flatMap(([, result]) => result.proposals)).toEqual([]);
+    },
+  );
+
+  it("never writes after deletion, even while the next turn name is being saved", async () => {
+    const h = harness();
+    await h.asked();
+    h.clock.now = at("08:00");
+    const save = h.results.put.bind(h.results);
+    vi.spyOn(h.results, "put").mockImplementation(async (key, value) => {
+      await save(key, value);
+      if (value.reply?.state !== "pending" || !value.reply.turn) return;
+      for (const name of ["0.ttl", "1.ttl"]) {
+        const url = C1 + name;
+        await h.pod.storage.delete(url, { ifMatch: (await h.pod.storage.head(url)).etag ?? "" });
+      }
+    });
+    const append = vi.spyOn(h.workspace, "appendTurn");
+    await h.watcher().pass();
+    expect(append).not.toHaveBeenCalled();
+    expect(await h.texts()).toEqual([]);
+  });
+
+  it("will not attach an old answer or proposal to a replacement question at the same address", async () => {
+    const h = harness();
+    await h.asked();
+    h.clock.now = at("08:00");
+    h.converse.mockImplementationOnce(async () => {
+      const url = `${C1}0.ttl`;
+      await h.pod.storage.delete(url, { ifMatch: (await h.pod.storage.head(url)).etag ?? "" });
+      await h.turn(0, "A different question");
+      return { reply: "Private answer", calls: [countedCall], proposals: [proposal] };
+    });
+    await h.watcher().pass();
+    await h.watcher().pass();
+    expect(h.options.publish).not.toHaveBeenCalled();
+    expect(h.options.recordCalls).toHaveBeenCalledOnce();
+    expect(await h.texts()).toEqual(["owner: A different question", before[1]]);
+  });
   it.each<[string, (h: ReturnType<typeof harness>) => Promise<unknown>]>([
     ["someone else's entry", (h) => h.repeats({ owner: `${ROOT}bob#me` })],
     ["the agent's own message", (h) => h.repeats({ question: `${C1}1.ttl` })],
@@ -360,6 +481,72 @@ describe("whose questions, and which", () => {
 });
 
 describe("when something goes wrong", () => {
+  it.each(["read", "save"] as const)("keeps the call in the audit after a failed %s, with no draft to revive", async (fault) => {
+    const h = harness();
+    await h.asked();
+    h.clock.now = at("08:00");
+    const stored: ProposalResult[] = [];
+    const save = h.results.put.bind(h.results);
+    vi.spyOn(h.results, "put").mockImplementation(async (key, value) => {
+      if (fault === "save") throw new Error("disk full");
+      stored.push(value);
+      await save(key, value);
+    });
+    h.converse.mockImplementationOnce(async () => {
+      if (fault === "read") vi.spyOn(h.workspace, "repeats").mockRejectedValueOnce(new Error("lost contact"));
+      return { reply: "Late", proposals: [proposal], calls: [countedCall] };
+    });
+    await h.watcher().pass();
+    expect(h.options.recordCalls).toHaveBeenCalledExactlyOnceWith([countedCall], expect.anything());
+    expect(h.options.publish).not.toHaveBeenCalled();
+    expect(stored.flatMap((row) => row.proposals)).toEqual([]);
+    expect(await h.texts()).toEqual(before);
+  });
+
+  it("remembers the last failure through a halt without calling the model on restart", async () => {
+    const h = harness();
+    await h.asked();
+    h.clock.now = at("08:00");
+    let left = MAX_WINDOWS * MAX_ATTEMPTS;
+    h.converse.mockImplementation(async () => {
+      if (--left === 0) h.running.mockResolvedValue(false);
+      throw new GatewayError([modelCall]);
+    });
+    const watcher = h.watcher();
+    for (let window = 0; window < MAX_WINDOWS; window++) {
+      for (let n = 0; n < MAX_ATTEMPTS; n++) await watcher.pass();
+      h.clock.now += RECHECK_MS;
+    }
+    expect(await h.texts()).toEqual(before);
+    h.running.mockResolvedValue(true);
+    await h.watcher().pass();
+    await h.watcher().pass();
+    expect(left).toBe(0);
+    expect(await h.texts()).toEqual([...before, "agent: I couldn't answer your repeated question this time."]);
+  });
+
+  it("leaves one plain notice when all retry windows end, even after a restart", async () => {
+    const h = harness();
+    await h.asked();
+    h.clock.now = at("08:00");
+    h.converse.mockRejectedValue(new GatewayError([modelCall]));
+    const watcher = h.watcher();
+    for (let window = 0; window < MAX_WINDOWS; window++) {
+      for (let n = 0; n < MAX_ATTEMPTS; n++) await watcher.pass();
+      if (window + 1 < MAX_WINDOWS) expect(await h.texts()).toEqual(before);
+      h.clock.now += RECHECK_MS;
+    }
+    expect(await h.texts()).toEqual([...before, "agent: I couldn't answer your repeated question this time."]);
+    await h.watcher().pass();
+    expect(h.converse).toHaveBeenCalledTimes(MAX_ATTEMPTS * MAX_WINDOWS);
+    expect(h.options.recordCalls).toHaveBeenCalledTimes(MAX_ATTEMPTS * MAX_WINDOWS);
+    expect(await h.texts()).toHaveLength(3);
+    expect(h.options.publish.mock.calls.flatMap(([, result]) => result.proposals)).toEqual([]);
+    h.clock.now = at("08:00", "29");
+    h.converse.mockResolvedValueOnce({ reply: "A new day.", proposals: [], calls: [] });
+    await watcher.pass();
+    expect((await h.texts()).at(-1)).toBe("agent: A new day.");
+  });
   it("tries a few times, says so in the audit once, and leaves the others alone", async () => {
     const h = harness();
     await h.asked();

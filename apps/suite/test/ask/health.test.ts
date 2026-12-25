@@ -22,6 +22,7 @@ import { DEMO_ROOT, DEMO_WEBID } from "../../src/lib/demo-pod/constants";
 import { createDemoPod } from "../../src/lib/demo-pod/pod";
 import type { PodSession } from "../../src/lib/session/pod-session";
 
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 const now = new Date("2026-12-23T12:00:00Z");
 const timeZone = "Europe/London";
 const sessionOver = async (mode: PodSession["mode"] = "demo") => {
@@ -64,6 +65,15 @@ describe("the demo pod", () => {
     const answer = ask(question);
     expect(answer.text).toContain(part);
     expect(answer.unchecked).toBeUndefined();
+  });
+  it("quotes the previous day's step total and makes no judgement about a reading", () => {
+    const lastNight = ask("How many steps did I take last night?");
+    expect(lastNight.text).toContain("Tuesday 22 December");
+    expect(lastNight.text).toContain("only by the day");
+    expect(lastNight.sources[0]?.title).toBe("Steps");
+    const judgement = ask("Is my blood pressure ok?");
+    expect(judgement.unchecked).toEqual(["ok"]);
+    expect(judgement.text).not.toMatch(/^(?:Yes|No)\b/u);
   });
   it("gives each thing its own page in Health, and each thing measured one item", () => {
     for (const { href } of items) expect(href).toMatch(/^\/health\//);

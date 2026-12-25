@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createReader, localVoice, pageReader, spokenPieces } from "@/apps/agent/lib/read-aloud";
 
@@ -64,6 +65,10 @@ it("says sentences one by one, without the marks of a list", () => {
   const long = spokenPieces(`${"word ".repeat(60)}\n${"x".repeat(250)}`);
   expect(long.map((piece) => piece.length)).toEqual([199, 99, 200, 50]);
   expect(long.slice(0, 2).join(" ")).toBe("word ".repeat(60).trim());
+  const together = "a".repeat(199) + "🌿more";
+  const spoken = spokenPieces(together);
+  expect(spoken.join("")).toBe(together);
+  expect(spoken.every((piece) => piece.length <= 200 && piece.isWellFormed())).toBe(true);
 });
 
 describe("reading", () => {
@@ -117,6 +122,30 @@ describe("reading", () => {
     speech.change();
     expect(reader.get().available).toBe(true);
     expect(changed).toHaveBeenCalledOnce();
+  });
+  it("stops when the only local voice disappears while speaking", () => {
+    const { speech, reader, failed } = setup();
+    reader.toggle("a", "One. Two.", failed);
+    speech.voices = [voice("en-GB", false)];
+    speech.change();
+    speech.finish();
+    expect(speech.said).toEqual(["One."]);
+    expect(speech.cancel).toHaveBeenCalledOnce();
+    expect(reader.get()).toEqual({ available: false });
+  });
+  it("rechecks before every sentence and recovers from a device failure", () => {
+    const { speech, reader, failed } = setup();
+    reader.toggle("a", "One. Two.", failed);
+    speech.voices = [];
+    speech.finish();
+    expect(speech.said).toEqual(["One."]);
+    expect(reader.get()).toEqual({ available: false });
+    speech.voices = [voice("en-GB")];
+    speech.change();
+    speech.speak = () => { throw new Error("audio stopped"); };
+    reader.toggle("b", "Three.", failed);
+    expect(reader.get()).toEqual({ available: true });
+    expect(failed).toHaveBeenCalledOnce();
   });
 });
 

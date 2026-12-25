@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import "./drive-ui-dom";
 
 import type { ConversationTurn } from "@jeswr/agent-model";
@@ -142,6 +143,82 @@ describe("bringing a deleted conversation back", () => {
     await restoreConversation(client, kept, [...late.values()]);
     expect(await texts(connect())).toEqual(["Plan the garden", "From my phone"]);
   });
+  it("also keeps a late message's file and stops before deleting when that fails", async () => {
+    const { client, connect, say, through, asked } = await garden();
+    await say("Plan the garden");
+    const kept = (await keepConversation(client, GARDEN)) as KeptConversation;
+    const fresh = await appendOwnerTurn(
+      connect(), "garden", DEMO_WEBID, "From my phone", undefined, [], {}, [note("Peas")],
+    );
+    const url = String(fresh.attachments?.[0]);
+    const late = new Map<string, ConversationTurn>();
+    const look = (urls: readonly string[]) => keepLate(client, kept, late, urls);
+    through((method, file) =>
+      method === "GET" && file === url ? new Response(null, { status: 503 }) : undefined,
+    );
+    await expect(deleteConversation(client, GARDEN, look)).rejects.toThrow();
+    expect(asked.filter((request) => request.startsWith("DELETE"))).toEqual([]);
+    expect(late.size).toBe(0);
+    through(() => undefined);
+    await deleteConversation(client, GARDEN, look);
+    await restoreConversation(client, kept, [...late.values()]);
+    expect(await (await readFile(connect(), url)).text()).toBe("Peas");
+    expect(await texts(connect())).toEqual(["Plan the garden", "From my phone"]);
+  });
+  it("bounds the copy across old and late messages and never deletes an unknown record", async () => {
+    const { client, connect, say, asked } = await garden();
+    await say("Plan the garden", [note()]);
+    const kept = (await keepConversation(client, GARDEN)) as KeptConversation;
+    const late = new Map<string, ConversationTurn>();
+    const look = (urls: readonly string[]) => keepLate(client, kept, late, urls);
+    const turn = await appendOwnerTurn(
+      connect(), "garden", DEMO_WEBID, "More", undefined, [], {}, [{ ...note(), key: "b".repeat(32) }],
+    );
+    vi.spyOn(Blob.prototype, "size", "get").mockReturnValue(KEEP_BYTES / 2 + 1);
+    await expect(look([turn.id])).rejects.toThrow();
+    vi.restoreAllMocks();
+    expect(late.size).toBe(0);
+    expect(kept.files).toHaveLength(1);
+    await expect(keepLate(client, { ...kept, turns: Array(KEEP_TURNS).fill(kept.turns[0]) }, late, [turn.id])).rejects.toThrow();
+    await client.createContainer(`${GARDEN}extra/`);
+    await expect(deleteConversation(client, GARDEN, look)).rejects.toThrow();
+    expect(asked.filter((request) => request.startsWith("DELETE"))).toEqual([]);
+  });
+  it("keeps a replacement message safe when it appeared after the first copy", async () => {
+    const { client, connect, say } = await garden();
+    const first = await say("Plan the garden");
+    const kept = (await keepConversation(client, GARDEN)) as KeptConversation;
+    const other = connect();
+    await other.discard(first.id);
+    await appendOwnerTurn(other, "garden", DEMO_WEBID, "Replacement");
+    const late = new Map<string, ConversationTurn>();
+    await expect(deleteConversation(client, GARDEN, (urls) => keepLate(client, kept, late, urls))).rejects.toThrow();
+    expect(await texts(connect())).toEqual(["Replacement"]);
+  });
+  it("does not treat a replacement message at the same address as a successful restore", async () => {
+    const { client, connect, say } = await garden();
+    await say("Plan the garden");
+    await say("A private follow-up");
+    const kept = (await keepConversation(client, GARDEN)) as KeptConversation;
+    await deleteConversation(client, GARDEN);
+    await newConversation(client, "garden");
+    await say("Different words");
+    await expect(restoreConversation(client, kept)).rejects.toThrow();
+    expect(await texts(connect())).toEqual(["Different words"]);
+  });
+  it("never binds an old message to a different file at its former address", async () => {
+    const { client, connect, say } = await garden();
+    const first = await say("Plan the garden", [note()]);
+    const kept = (await keepConversation(client, GARDEN)) as KeptConversation;
+    await deleteConversation(client, GARDEN);
+    await newConversation(client, "garden");
+    await client.createContainer(`${GARDEN}files/`);
+    const url = String(first.attachments?.[0]);
+    await client.create(url, "Other file", "text/plain");
+    await expect(restoreConversation(client, kept)).rejects.toThrow();
+    expect(await texts(connect())).toEqual([]);
+    expect(await (await readFile(connect(), url)).text()).toBe("Other file");
+  });
   it("brings back an empty one, without a name", async () => {
     const { client } = await garden();
     const kept = (await keepConversation(client, GARDEN)) as KeptConversation;
@@ -173,6 +250,12 @@ describe("what can't be brought back", () => {
     }
     through(() => undefined);
     expect(await keepConversation(connect(), GARDEN)).toBeDefined();
+  });
+  it("cannot promise Undo for a file missing from the listing and the pod", async () => {
+    const { client, connect, say } = await garden();
+    const turn = await say("Plan the garden", [note()]);
+    await client.discard(String(turn.attachments?.[0]));
+    expect(await keepConversation(connect(), GARDEN)).toBeUndefined();
   });
   it("is one that is too large to hold", async () => {
     const { client, say } = await garden();
@@ -226,6 +309,10 @@ describe("what was being written in it", () => {
       text: "Before\n\nAfter",
       pending: [{ key: "p", failed: true }],
     });
+    // Delete failed, then the owner chose Undo too. No second copy or stale saves.
+    bringBackChatWork(session, "garden", work);
+    expect(opened.get().pending).toHaveLength(1);
+    expect(work.dropped).toBe(true);
   });
 });
 

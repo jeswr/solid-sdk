@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { expect, type Page, test } from "@playwright/test";
 import { seedDemoSession } from "../demo-session";
 import { agentScreenshot } from "./helpers";
@@ -81,6 +82,26 @@ test("nothing is read aloud when every voice would send the words away", async (
   await askInNew(page, "What can you do?");
   await expect(page.getByRole("button", { name: "Copy message" }).last()).toBeVisible();
   await expect(page.getByRole("button", { name: "Read aloud" })).toHaveCount(0);
+});
+
+test("Another answer never sends files even when the same words are in the box", async ({ page }) => {
+  await askInNew(page, "What can you do?");
+  const box = page.getByRole("textbox", { name: "Message your agent" });
+  await box.fill("Make that answer shorter.");
+  await page.getByLabel("Choose pictures or files").setInputFiles({
+    name: "private.txt", mimeType: "text/plain", buffer: Buffer.from("Not part of my question"),
+  });
+  const remove = page.getByRole("button", { name: "Remove private.txt" });
+  await expect(remove).toBeVisible();
+  await page.getByRole("button", { name: "Another answer" }).click();
+  await page.getByRole("menuitem", { name: "Shorter" }).click();
+  const log = page.getByRole("log");
+  await expect(log.getByRole("button", { name: "Copy message" })).toHaveCount(4);
+  await expect(log).not.toContainText("private.txt");
+  await expect(box).toHaveValue("Make that answer shorter.");
+  await expect(remove).toBeVisible();
+  expect(await page.evaluate(() => window.__suiteDemoPod?.snapshot().resources
+    .some(([url]) => url.includes("private.txt")))).toBe(false);
 });
 
 test("the newest answer can be asked for again, shorter or in more detail", async ({

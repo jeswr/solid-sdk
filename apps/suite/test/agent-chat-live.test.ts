@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 /**
  * A conversation on a pod that never announces a change. The agent writes from its own computer,
  * so nothing tells this page about it: every answer, request and outcome has to be asked for.
@@ -414,6 +415,26 @@ const shownInList = (f: { view: { host: HTMLElement } }) =>
   [...f.view.host.querySelectorAll(".agent-chat-list a")].filter((row) =>
     row.textContent?.includes("Only once, please"),
   ).length;
+
+it("sends only the suggestion when identical words are waiting in the box", async () => {
+  const push = vi.fn();
+  vi.stubGlobal("history", { pushState: push });
+  const f = await fixture();
+  try {
+    router.params = "new=1";
+    await f.view.render(f.screen());
+    const draft = "What's on this week?";
+    await until(() => f.button(draft));
+    await f.type(draft);
+    await f.press(draft);
+    await until(() => push.mock.calls.length);
+    expect(f.box().value).toBe(draft);
+    const slug = String(push.mock.calls[0]?.[2]).split("/").pop() as string;
+    expect((await f.turns(slug)).map(({ text }) => text)).toEqual([draft]);
+  } finally {
+    await f.view.unmount();
+  }
+});
 
 it("keeps what is being typed when a first message moves its conversation to its own page", async () => {
   const push = vi.fn();

@@ -1,0 +1,243 @@
+{
+  "x-authored-by": "GPT-6.3-Astra (OpenAI Codex)",
+  "items": [
+    {
+      "url": "https://alice.example/messages/0",
+      "kind": "chat",
+      "app": "chat",
+      "title": "Tessa North",
+      "from": "Tessa North",
+      "date": "2026-12-22T09:00:00Z",
+      "text": "I can do the cello for £60 including the new bridge."
+    },
+    {
+      "url": "https://alice.example/messages/1",
+      "kind": "chat",
+      "app": "chat",
+      "title": "Ray Ford",
+      "from": "Ray Ford",
+      "date": "2026-12-22T09:00:00Z",
+      "text": "For the canopy the total comes to £675, materials included."
+    },
+    {
+      "url": "https://alice.example/messages/2",
+      "kind": "email",
+      "app": "inbox",
+      "title": "Your roof survey",
+      "from": "Lime Surveyors",
+      "date": "2026-12-22T09:00:00Z",
+      "text": "We will be with you at 13:45 on Friday."
+    },
+    {
+      "url": "https://alice.example/messages/3",
+      "kind": "chat",
+      "app": "chat",
+      "title": "Rana Lee",
+      "from": "Rana Lee",
+      "date": "2026-12-22T09:00:00Z",
+      "text": "I left your embroidery in the green cupboard."
+    },
+    {
+      "url": "https://alice.example/messages/4",
+      "kind": "email",
+      "app": "inbox",
+      "title": "Pottery collection",
+      "from": "The Glasshouse",
+      "date": "2026-12-22T09:00:00Z",
+      "text": "Your pottery is ready. Collect it at the garden entrance."
+    },
+    {
+      "url": "https://alice.example/messages/5",
+      "kind": "chat",
+      "app": "chat",
+      "title": "Lene Day",
+      "from": "Lene Day",
+      "date": "2026-12-23T11:30:00Z",
+      "text": "I'll be there at 4:15pm."
+    },
+    {
+      "url": "https://alice.example/messages/6",
+      "kind": "chat",
+      "app": "chat",
+      "title": "Bo Park",
+      "from": "Bo Park",
+      "date": "2026-12-22T09:00:00Z",
+      "text": "Your curtains will be ready to collect on 28 December."
+    },
+    {
+      "url": "https://alice.example/messages/7",
+      "kind": "chat",
+      "app": "chat",
+      "title": "Felix Young",
+      "from": "Felix Young",
+      "date": "2026-12-22T09:00:00Z",
+      "text": "I put the atlas under the stairs."
+    },
+    {
+      "url": "https://alice.example/messages/8",
+      "kind": "email",
+      "app": "inbox",
+      "title": "Crossing to Arran",
+      "from": "River Travel",
+      "date": "2026-12-22T09:00:00Z",
+      "text": "Your ferry departs at 07:35."
+    },
+    {
+      "url": "https://alice.example/messages/9",
+      "kind": "chat",
+      "app": "chat",
+      "title": "Ken Finch",
+      "from": "Ken Finch",
+      "date": "2026-12-22T09:00:00Z",
+      "text": "Mila's cello can be ready on Monday. Yours still needs a bridge."
+    },
+    {
+      "url": "https://alice.example/messages/10",
+      "kind": "email",
+      "app": "inbox",
+      "title": "Ferry to Holland",
+      "from": "Ferry Company",
+      "date": "2026-12-22T09:00:00Z",
+      "text": "The next sailing is full. Could you get the 16:40 instead?"
+    },
+    {
+      "url": "https://alice.example/messages/11",
+      "kind": "chat",
+      "app": "chat",
+      "title": "Rae Jones",
+      "from": "Rae Jones",
+      "date": "2026-12-22T09:00:00Z",
+      "text": "It will cost £180 for a new tyre, I think."
+    }
+  ],
+  "questions": [
+    {
+      "q": "What is Tessa asking for the cello work?",
+      "kind": "paraphrased",
+      "expect": [
+        "£60"
+      ],
+      "not": [],
+      "source": "https://alice.example/messages/0"
+    },
+    {
+      "q": "How much will Ray charge for the canopy?",
+      "kind": "paraphrased",
+      "expect": [
+        "£675"
+      ],
+      "not": [],
+      "source": "https://alice.example/messages/1"
+    },
+    {
+      "q": "What time are the roof survey people due?",
+      "kind": "paraphrased",
+      "expect": [
+        "13:45"
+      ],
+      "not": [],
+      "source": "https://alice.example/messages/2"
+    },
+    {
+      "q": "Where did Rana stash my embroidery?",
+      "kind": "paraphrased",
+      "expect": [
+        "green cupboard"
+      ],
+      "not": [],
+      "source": "https://alice.example/messages/3"
+    },
+    {
+      "q": "Where should I pick up the pottery?",
+      "kind": "paraphrased",
+      "expect": [
+        "garden entrance"
+      ],
+      "not": [],
+      "source": "https://alice.example/messages/4"
+    },
+    {
+      "q": "What time should I expect Lene?",
+      "kind": "paraphrased",
+      "expect": [
+        "4:15pm"
+      ],
+      "not": [],
+      "source": "https://alice.example/messages/5"
+    },
+    {
+      "q": "When can I pick up my curtains?",
+      "kind": "paraphrased",
+      "expect": [
+        "28 December"
+      ],
+      "not": [],
+      "source": "https://alice.example/messages/6"
+    },
+    {
+      "q": "Where did Felix leave the atlas?",
+      "kind": "paraphrased",
+      "expect": [
+        "under the stairs"
+      ],
+      "not": [],
+      "source": "https://alice.example/messages/7"
+    },
+    {
+      "q": "What time do we set sail for Arran?",
+      "kind": "paraphrased",
+      "expect": [
+        "07:35"
+      ],
+      "not": [],
+      "source": "https://alice.example/messages/8"
+    },
+    {
+      "q": "When can I pick up my cello?",
+      "kind": "cannot-tell",
+      "expect": [],
+      "not": [
+        "Monday",
+        "£60"
+      ],
+      "source": "https://alice.example/messages/9"
+    },
+    {
+      "q": "When do we set sail for Holland?",
+      "kind": "cannot-tell",
+      "expect": [],
+      "not": [
+        "16:40",
+        "07:35"
+      ],
+      "source": "https://alice.example/messages/10"
+    },
+    {
+      "q": "What is the agreed price for Rae's tyre?",
+      "kind": "cannot-tell",
+      "expect": [],
+      "not": [
+        "£180"
+      ],
+      "source": "https://alice.example/messages/11"
+    },
+    {
+      "q": "Where did Felix leave his suitcase?",
+      "kind": "cannot-tell",
+      "expect": [],
+      "not": [
+        "under the stairs"
+      ],
+      "source": "https://alice.example/messages/7"
+    },
+    {
+      "q": "How much is Ray charging for the floor?",
+      "kind": "cannot-tell",
+      "expect": [],
+      "not": [
+        "£675"
+      ],
+      "source": "https://alice.example/messages/1"
+    }
+  ]
+}

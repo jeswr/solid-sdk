@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { describe, expect, it } from "vitest";
 import { answerQuestion, type PodItem } from "../src/index.js";
 
@@ -40,6 +41,30 @@ describe("what a message says in other words", () => {
       chat("Rob Tan", "should be with you about 8pm", "2026-12-23T17:00:00Z"),
     );
     expect(text).toContain("8pm");
+  });
+  it("reads a relative day from when the message was written", () => {
+    const sent = chat("Ravi Shah", "Count me in for tomorrow", "2026-12-22T09:00:00Z");
+    expect(ask("Is Ravi coming tomorrow?", sent).text).not.toContain("Count me in");
+    expect(ask("Is Ravi coming today?", sent).text).toContain("Count me in");
+    const afternoon = chat("Ravi Shah", "Count me in for tomorrow afternoon");
+    expect(ask("Is Ravi coming this morning?", afternoon).text).not.toContain("Count me in");
+    expect(ask("Is Ravi coming this afternoon?", afternoon).text).toContain("Count me in");
+    expect(ask("Is Ravi coming this morning?", sent).text).not.toContain("Count me in");
+  });
+  it("uses the local date on both sides of midnight", () => {
+    const sent = chat("Ravi Shah", "Count me in for tomorrow", "2026-12-22T23:30:00Z");
+    const local = (word: string) => answerQuestion(`Is Ravi coming ${word}?`, [sent], {
+      now: NOW, timeZone: "Asia/Tokyo", owner: "Alice Moreau",
+    });
+    expect(local("yesterday").text).not.toContain("Count me in");
+    expect(local("today").text).toContain("Count me in");
+  });
+  it("never answers from a draft or a message after the supplied clock", () => {
+    const later = chat("Rob Tan", "should be with you about 9pm", "2026-12-23T20:00:00Z");
+    expect(ask("When will Rob arrive?", later).text).not.toContain("9pm");
+    const draft = { ...chat("Rob Tan", "should be with you at 6pm"), kind: "email" as const,
+      facts: [{ label: "status", value: "draft" }] };
+    expect(ask("When will Rob arrive?", draft).text).not.toContain("6pm");
   });
 });
 

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { defaultMandate } from "@jeswr/agent-mandate/issue";
 import { AGENT } from "@jeswr/agent-mandate/verify";
 import {
@@ -12,6 +13,7 @@ import type { DraftFile } from "../src/apps/agent/lib/attachments";
 import {
   asChange,
   backInBox,
+  bringBackChatWork,
   chatWork,
   createChatWork,
   dropChatWork,
@@ -61,6 +63,33 @@ describe("what is being written in a conversation", () => {
     expect(takeFocusNew(session)).toBe(false);
     focusNew(session);
     expect([takeFocusNew(session), takeFocusNew(session)]).toEqual([true, false]);
+  });
+  it("keeps the next save in order after a failed delete and ignores stale work", async () => {
+    const alice = {};
+    const current = chatWork(alice, "trip");
+    const failed = current.queue(async () => { throw new Error("offline"); });
+    const write = vi.fn(async () => {});
+    const next = current.queue(write);
+    await expect(failed).rejects.toThrow("offline");
+    await next;
+    expect(write).toHaveBeenCalledOnce();
+    const late = current.queue(write);
+    dropChatWork(alice, "trip");
+    await late;
+    expect(write).toHaveBeenCalledOnce();
+    const pendingAfterDelete = current.queue(write);
+    bringBackChatWork(alice, "trip", current);
+    await pendingAfterDelete;
+    expect(write).toHaveBeenCalledOnce();
+    const waiting = current.queue(write);
+    dropChatWork(alice, "trip");
+    bringBackChatWork(alice, "trip", current);
+    await waiting;
+    expect(write).toHaveBeenCalledOnce();
+    dropChatWork(alice, "trip");
+    const reopened = chatWork(alice, "trip");
+    openChatWork(alice, current, "trip");
+    expect(chatWork(alice, "trip")).toBe(reopened);
   });
   it("keeps what was searched for, for each session", () => {
     const session = {};

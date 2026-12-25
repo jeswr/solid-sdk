@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { expect, type Page, test } from "@playwright/test";
 import { seedDemoSession } from "../demo-session";
 
@@ -73,6 +74,65 @@ test("a deleted conversation comes back whole with Undo", async ({ page }) => {
   await expect(log(page).getByRole("button", { name: "Save beds.txt" })).toBeVisible();
   await showList(page);
   await expect(row(page, "Plan the garden")).toBeVisible();
+});
+
+test("a failed deletion immediately brings back unsent words, once even after Undo", async ({
+  page,
+}) => {
+  const slug = await start(page);
+  await box(page).fill("Keep these words");
+  await page.evaluate((slug) => {
+    const pod = window.__suiteDemoPod as unknown as { fetch: typeof fetch };
+    const real = pod.fetch;
+    pod.fetch = async (input, init) =>
+      init?.method === "DELETE" && String(input).includes(`/${slug}/`)
+        ? new Response(null, { status: 503 })
+        : real(input, init);
+  }, slug);
+  await deleteRow(page, "Plan the garden");
+  await expect(page.getByText(/wasn't deleted completely/)).toBeVisible();
+  if (!(await box(page).isVisible())) {
+    await row(page, "Plan the garden").getByRole("link").click();
+  }
+  await expect(box(page)).toHaveValue("Keep these words");
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(box(page)).toHaveValue("Keep these words");
+  await expect(log(page).getByRole("button", { name: "Copy message" })).toHaveCount(2);
+});
+
+test("Delete waits for a message on its way and Undo keeps that message", async ({ page }) => {
+  const slug = await start(page);
+  await page.evaluate((slug) => {
+    const pod = window.__suiteDemoPod as unknown as { fetch: typeof fetch };
+    const real = pod.fetch;
+    pod.fetch = async (input, init) => {
+      if (init?.method === "PUT" && String(input).endsWith(`/${slug}/2.ttl`)) {
+        document.body.dataset.savingMessage = "yes";
+        await new Promise<void>((resolve) =>
+          window.addEventListener("save-message", () => resolve(), { once: true }),
+        );
+        delete document.body.dataset.savingMessage;
+      }
+      if (init?.method === "DELETE" && document.body.dataset.savingMessage)
+        document.body.dataset.deletedTooSoon = "yes";
+      return real(input, init);
+    };
+  }, slug);
+  await box(page).fill("One last thing");
+  await box(page).press("Enter");
+  await expect(page.locator("body")).toHaveAttribute("data-saving-message", "yes");
+  await deleteRow(page, "Plan the garden");
+  await expect(row(page, "Plan the garden")).toHaveCount(0);
+  await page.evaluate(() => window.dispatchEvent(new Event("save-message")));
+  await expect(page.locator("body")).not.toHaveAttribute("data-deleted-too-soon", "yes");
+  await expect(page.getByText("Deleted “Plan the garden”", { exact: true })).toBeVisible();
+  await expect.poll(() => inPod(page, `/conversations/${slug}/`)).toEqual([]);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect.poll(() => inPod(page, `/${slug}/2.ttl`)).toHaveLength(1);
+  if (!(await box(page).isVisible())) {
+    await row(page, "Plan the garden").getByRole("link").click();
+  }
+  await expect(log(page).getByText("One last thing", { exact: true })).toHaveCount(1);
 });
 
 test("deleting asks first when the conversation couldn't be brought back", async ({ page }) => {
