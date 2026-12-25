@@ -20,6 +20,7 @@ import { isShortcutLayerTarget } from "@/shell/lib/shortcuts";
 import { useCalendarState } from "../state/calendar-context";
 import { directionsTo } from "../state/directions";
 import { editorHref, type SeriesMode } from "../state/editing";
+import { invitationHref } from "../state/invitation";
 import { INVITE, inviteHref, inviteNote } from "../state/invite";
 import { entrySource } from "../state/selection";
 import {
@@ -120,7 +121,11 @@ export function EventDetails() {
   const source = shared ? undefined : entrySource(event.uid, session.storageUrl);
   // The event itself, and not only the app it is from.
   const page = hosted && appItemPage(selected.url, session.storageUrl);
-  const invite = inviteHref(event, selected.calendar, session.storageUrl);
+  const invitation = shared
+    ? undefined
+    : invitationHref({ url: selected.url, uid: event.uid }, session.storageUrl);
+  // Someone else's event isn't the person's to invite others to.
+  const invite = invitation ? undefined : inviteHref(event, selected.calendar, session.storageUrl);
   const remove = async (mode: SeriesMode) => {
     setScope(false);
     setAsking(false);
@@ -175,6 +180,11 @@ export function EventDetails() {
       {source && (
         <p>
           <Link href={page?.href ?? source.href}>Open {source.label}</Link>
+        </p>
+      )}
+      {invitation && (
+        <p>
+          <Link href={invitation}>Open the invitation in Events</Link>
         </p>
       )}
       <h3>Reminders</h3>

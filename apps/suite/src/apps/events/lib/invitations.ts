@@ -15,6 +15,7 @@ import {
   type RsvpData,
 } from "@jeswr/solid-events";
 
+import type { CalendarEntry } from "@/apps/calendar/state/add-to-calendar";
 import { period } from "./format";
 
 /** What a host's notice says, word for word. It names neither the event nor its date: an inbox can
@@ -241,6 +242,10 @@ export interface Receipt {
   comment?: string;
   /** The event as it was when they answered. */
   plan?: Plan;
+  /** What the person's calendar last got of the event. */
+  offered?: CalendarEntry;
+  /** The calendar has yet to hear of the answer, or the host called off what they had accepted. */
+  due?: boolean;
 }
 export function readReceipt(webId: string | undefined, url: string): Receipt | undefined {
   try {
@@ -259,6 +264,8 @@ export function readReceipt(webId: string | undefined, url: string): Receipt | u
         ? { additionalGuests: value.additionalGuests }
         : {}),
       ...parsePlan(value.plan),
+      ...parseOffered(value.offered),
+      ...(value.due === true && { due: true }),
     };
   } catch {
     return undefined;
@@ -276,6 +283,22 @@ function parsePlan(value: unknown): Pick<Receipt, "plan"> {
     },
   };
 }
+function parseOffered(value: unknown): Pick<Receipt, "offered"> {
+  const row = value as Record<string, unknown> | null | undefined;
+  const start = dateFrom(row?.start);
+  if (!row || !start || typeof row.source !== "string" || typeof row.name !== "string") return {};
+  const text = (key: string) => (typeof row[key] === "string" ? (row[key] as string) : undefined);
+  return {
+    offered: {
+      source: row.source,
+      name: row.name,
+      start,
+      end: dateFrom(row.end),
+      location: text("location"),
+      description: text("description"),
+    },
+  };
+}
 export function writeReceipt(
   webId: string | undefined,
   url: string,
@@ -283,9 +306,30 @@ export function writeReceipt(
   event: Invitation,
 ): void {
   try {
-    localStorage.setItem(receiptKey(webId, url), JSON.stringify({ ...reply, plan: planOf(event) }));
+    const offered = readReceipt(webId, url)?.offered;
+    localStorage.setItem(
+      receiptKey(webId, url),
+      JSON.stringify({ ...reply, plan: planOf(event), offered, due: true }),
+    );
   } catch {
     /* The reply is already with the host. */
+  }
+}
+/** Note beside the reply what the calendar now has, or that it has nothing. */
+export function writeOffered(
+  webId: string,
+  url: string,
+  offered: CalendarEntry | undefined,
+  removed = false,
+): void {
+  try {
+    const kept = JSON.parse(localStorage.getItem(receiptKey(webId, url)) ?? "null");
+    if (!kept) return;
+    // Taken out after a yes, it was the host who called it off: it returns if the event does.
+    const due = removed && kept.response !== RSVP_RESPONSE.no;
+    localStorage.setItem(receiptKey(webId, url), JSON.stringify({ ...kept, offered, due }));
+  } catch {
+    /* A later change then finds no earlier version, and leaves the entry as it is. */
   }
 }
 
