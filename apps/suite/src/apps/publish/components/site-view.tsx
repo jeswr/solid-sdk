@@ -32,7 +32,7 @@ import { copyOf, working } from "../lib/editor";
 import { previewPages } from "../lib/preview";
 import { usePublish } from "../state/publish-context";
 import { Confirm, type Question, questions } from "./confirm";
-import { deleteDraft } from "./delete-draft";
+import { deletePage, deleteSite } from "./deleting";
 import { goTo, PlaceLink } from "./place";
 import { copyLink, PublicLink } from "./public-link";
 import { PreviewDialog, SiteThumbnail } from "./site-preview";
@@ -58,7 +58,8 @@ export function siteStatus(
   pages: readonly StoredPage[],
   closed: readonly string[],
 ) {
-  if (site.data.publicUrl) return closed.includes(site.url) ? "closed" : "public";
+  if (closed.includes(site.url)) return "closed";
+  if (site.data.publicUrl) return "public";
   return pages.some((page) => page.data.status === "published") ? "unfinished" : "private";
 }
 /** The state of the public copy, and one button to finish it if something went wrong. */
@@ -78,8 +79,11 @@ function Freshness({ site, pages }: { site: StoredSite; pages: readonly StoredPa
     return (
       <div className="pub-notice" role="status">
         <p>
-          Readers can't open this site, because it was made private outside Publish. What you change
-          here stays private too, until you make it public again with every published page.
+          {site.data.publicUrl
+            ? "Readers can't open this site, because it was made private outside Publish. "
+            : "Nobody else can read this site now. "}
+          What you change here stays private too, until you make it public again with every
+          published page.
         </p>
         <Button
           size="sm"
@@ -162,10 +166,6 @@ export function SiteView({ site, pages }: { site: StoredSite; pages: StoredPage[
     await tellUnpublished(workspace.savePage(site.url, page.url, page.data, "unpublish"));
     setLeaving((all) => new Map([...all].filter(([url]) => url !== page.url)));
   }
-  async function remove(page: StoredPage) {
-    if (await workspace.deletePage(site.url, page.url))
-      toast.success(`Deleted “${page.data.title}”`);
-  }
   /** A private draft with the same words and pictures, to start another from. */
   async function duplicate(page: StoredPage) {
     const copy = copyOf(working(page), pages);
@@ -178,9 +178,9 @@ export function SiteView({ site, pages }: { site: StoredSite; pages: StoredPage[
         },
       });
   }
-  async function removeSite() {
+  function removeSite() {
     goTo({}, "replace");
-    if (await workspace.deleteSite(site.url)) toast.success(`Deleted “${site.data.name}”`);
+    void deleteSite(workspace, site);
   }
   const address = (page: StoredPage) => pageUrl({ ...site.data, publicUrl: root }, page.data);
   const row = (page: StoredPage, meta: ReactNode, controls?: ReactNode) => {
@@ -247,11 +247,7 @@ export function SiteView({ site, pages }: { site: StoredSite; pages: StoredPage[
             <DropdownMenuItem
               variant="destructive"
               disabled={offline.disabled}
-              onSelect={() =>
-                published
-                  ? setQuestion(questions.deletePublished(title, () => void remove(page)))
-                  : void deleteDraft(workspace, site.url, page)
-              }
+              onSelect={() => void deletePage(workspace, site.url, page)}
             >
               Delete
             </DropdownMenuItem>
@@ -319,14 +315,7 @@ export function SiteView({ site, pages }: { site: StoredSite; pages: StoredPage[
                 <DropdownMenuItem
                   variant="destructive"
                   disabled={offline.disabled}
-                  onSelect={() =>
-                    setQuestion({
-                      title: `Delete “${site.data.name}”?`,
-                      body: `The site and ${pages.length === 1 ? "its one page" : `all ${pages.length} of its pages`} are deleted, along with their pictures, and its public address stops working. This can't be undone.`,
-                      action: "Delete site",
-                      run: () => void removeSite(),
-                    })
-                  }
+                  onSelect={removeSite}
                 >
                   Delete site
                 </DropdownMenuItem>

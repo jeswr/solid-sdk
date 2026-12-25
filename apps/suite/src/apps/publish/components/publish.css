@@ -266,6 +266,21 @@
 .pub-page-info .pub-status {
   margin-left: 0.6rem;
 }
+.pub-trash h2 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.pub-trash li {
+  flex-wrap: wrap;
+}
+.pub-trash .pub-page-info {
+  flex-basis: 14rem;
+}
+.pub-heading + .pub-muted {
+  margin: -1rem 0 1rem;
+}
 .pub-order {
   display: flex;
 }

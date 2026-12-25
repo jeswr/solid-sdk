@@ -19,6 +19,7 @@ shape that other tools can use. Each question has a stable predicate
 | A form | `forms/<name>.ttl#form` | its owner, and its audience (Read) while it is open |
 | Its answers | `forms/<name>-answers/` | its owner. The audience can add (Append) while it is open, and nothing else |
 | Files that came with an answer | `forms/<name>-answers/<answer>-file-<id>` | its owner, like the answers |
+| Its pictures | `forms/<name>-pictures/` | its owner, and its audience (Read) while it is open |
 | A quiz's right answers | `forms/marks/<name>.ttl` | its owner. They are also in the form itself while people are shown their marks |
 | Copies a person keeps of answers they sent | `forms/responses/` in their own storage | that person |
 
@@ -43,6 +44,8 @@ stays plain SHACL that any tool can use:
 - **Grids**: a `ui:Group` at `<question>-grid` with the heading and the name of each row. In the
   shape every row is a question of its own (`cellsOf`), so any tool can read the answers. All the
   rows count towards the 256 questions a shape may have.
+- **Pictures**: a `schema:ImageObject` at `#picture` (the top of the form) or `<question>-picture`,
+  with its size, its description and the name of its file. Never an address: see "Pictures".
 
 A choice that takes people's own words has "Other" as its last option and a second, optional
 property beside it (`<question>-other`) for the words. Everything here may come from a stranger's
@@ -64,6 +67,23 @@ whenever they are shown, so correcting a right answer corrects everyone's marks.
 grids, dates with a time, links and files are not marked. Questions in sections that somebody was
 never shown don't count for or against them.
 
+## Pictures
+
+A form is written by a stranger, and a picture at an address of their choosing would tell them who
+reads it and when. So a form holds only the name of a file, `PICTURE_NAME` in `lib/form-url.ts` says
+what a name may be, and `pictureUrl` works out the address from the form's own. The page fetches the
+bytes itself, without an account where the form needs none and without following redirects, and
+shows them only if they are a PNG, JPEG, GIF or WebP. Large photos are made smaller, and lose their
+location, before they are sent (`components/prepare-picture.ts`, with Publish's helper).
+
+- A picture is stored before the form names it, with the form's audience on the whole folder, so
+  nobody sees a form without its pictures. It never changes: a replacement has a new name.
+- The save that stops naming a picture deletes it, and isn't done until that has worked, because
+  whoever knows the address could still open it. Undo puts it back from what this tab still has.
+- A copy of a form gets copies of its pictures. Closing and Trash take the audience off the folder,
+  and "Delete forever" removes it.
+- What was left by a page that closed too early is deleted after a day, when Forms opens.
+
 ## Files that people send (`lib/files.ts`)
 
 Each file goes into the answers folder first and the answer that names it last, so an answer never
@@ -84,8 +104,10 @@ rules that can't be shown that way, pods that a folder above opens to everyone, 
 are refused with an explanation. What a server's folders above an ACP pod give to everyone who is
 signed in can't be seen from the pod, so that is not noticed. Opening a form:
 
-1. makes the answers folder, then seals it and the form so that only the owner has access;
-2. gives the audience Append on the folder itself (never on what is inside it), then Read on the form;
+1. makes the answers folder, then seals it, the pictures and the form so that only the owner has
+   access;
+2. gives the audience Append on the folder itself (never on what is inside it), Read on the folder
+   of pictures, then Read on the form;
 3. reads the rules back, then asks the storage as a visitor: the folder must not list, a stand-in
    answer must be accepted and must not be readable;
 4. closes the form again if any of that is not so.
@@ -99,8 +121,8 @@ rules but does not enforce them, so the answer page also checks that the form is
 
 - The answer page stands outside the sign-in guard and the app's navigation. An open form is read
   and answered without credentials even when the person is signed in.
-- A form that is not public asks before using their account, for the form and its answers folder
-  only (`OpenSharedLink`).
+- A form that is not public asks before using their account, for the form, its answers and its
+  pictures only (`OpenSharedLink`).
 - No redirect is followed. A form is capped at 1 MB, an answer at 128 KB.
 - An answer has an id from its first keystroke. It is kept on the device with that id until it is
   sent (`lib/device-draft.ts`, removed at sign-out), so sending it again after a lost reply sends the

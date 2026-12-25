@@ -76,8 +76,8 @@ function fallback(error: boolean, retry: () => void) {
 }
 function repository() {
   return {
-    listSites: vi.fn(async () => ({ items: [], invalid: [] })),
-    listPages: vi.fn(async () => ({ items: [], invalid: [] })),
+    listSites: vi.fn(async () => ({ items: [], invalid: [], trash: [] })),
+    listPages: vi.fn(async () => ({ items: [], invalid: [], trash: [] })),
   } as unknown as PublishRepository;
 }
 let host: HTMLDivElement;

@@ -56,6 +56,10 @@ export function copyOf(page: PageData, others: readonly StoredPage[]): PageData 
 }
 /** What the author is working on: private edits to a published page, or else the page itself. */
 export const working = (page: StoredPage): PageData => page.changes?.data ?? page.data;
+export function nameOf(page: StoredPage): string {
+  const { title, kind } = working(page);
+  return title || UNTITLED[kind];
+}
 
 export function editorDraft(page: PageData): EditorDraft {
   return {

@@ -218,21 +218,77 @@ test("an empty new post leaves nothing behind", async ({ page }) => {
   await expect(page.getByRole("region", { name: "Drafts" }).getByRole("listitem")).toHaveCount(1);
 });
 
-test("a deleted draft goes at once and can be brought back for a moment", async ({ page }) => {
+test("what is deleted goes to Trash, and comes back by Undo or from there", async ({ page }) => {
+  test.slow();
   await open(page, "/publish?site=field-journal");
-  const draft = page.getByRole("link", { name: "A winter window box", exact: true });
-  const remove = async () => {
-    await button(page, "More for A winter window box").click();
+  const entry = (name: string) => page.getByRole("link", { name, exact: true });
+  const remove = async (name: string) => {
+    await button(page, `More for ${name}`).click();
     await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
-    await expect(draft).toHaveCount(0);
+    await expect(entry(name)).toHaveCount(0);
+    await expect(page.getByText(`Deleted “${name}”`)).toBeVisible();
   };
-  await remove();
+  const trash = async () => {
+    if ((page.viewportSize()?.width ?? 0) < 768) await button(page, "Open sidebar").click();
+    await page.getByRole("link", { name: "Trash", exact: true }).click();
+    await expect(site(page, "Trash")).toBeVisible();
+  };
+  const draft = "A winter window box";
+  await remove(draft);
   await button(page, "Undo").click();
-  await expect(draft).toBeVisible();
-  await remove();
-  await expect(button(page, "Undo")).toHaveCount(0, { timeout: 15_000 });
-  await open(page);
-  await expect(draft).toHaveCount(0);
+  await expect(entry(draft)).toBeVisible();
+  // A published post is public again after Undo, and a private draft from Trash.
+  const posts = page.getByRole("region", { name: "Posts" });
+  const post = (await posts.getByRole("listitem").first().getByRole("link").textContent()) ?? "";
+  await remove(post);
+  await button(page, "Undo").click();
+  await expect(posts.getByRole("link", { name: post, exact: true })).toBeVisible();
+  await expect(page.getByText(`“${post}” is back`)).toBeVisible();
+  await remove(post);
+  await trash();
+  await audit(page);
+  await button(page, `Restore ${post}`).click();
+  await expect(page.getByText("Trash is empty")).toBeVisible();
+  await open(page, "/publish?site=field-journal");
+  await expect(
+    page.getByRole("region", { name: "Drafts" }).getByRole("link", { name: post, exact: true }),
+  ).toBeVisible();
+
+  // Its old address says where a deleted page is, and there it can be deleted for good.
+  await entry(draft).click();
+  await expect(title(page)).toHaveValue(draft);
+  const address = page.url();
+  await button(page, "More").click();
+  await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+  await expect(site(page, "The little field journal")).toBeVisible();
+  await expect(page.getByText(`Deleted “${draft}”`)).toBeVisible();
+  await open(page, address);
+  await expect(site(page, "This is in Trash")).toBeVisible();
+  await button(page, "Open Trash").click();
+  await button(page, `Delete forever: ${draft}`).click();
+  await audit(page);
+  await button(page.getByRole("alertdialog"), "Delete forever").click();
+  await expect(page.getByText(`Deleted “${draft}” for good`)).toBeVisible();
+  await expect(site(page, "Trash")).toBeFocused();
+  await open(page, address);
+  await expect(site(page, "This isn't here")).toBeVisible();
+});
+
+test("a deleted site comes back closed, and opens when its author says so", async ({ page }) => {
+  test.slow();
+  await open(page, "/publish?site=field-journal");
+  await button(page, "More for this site").click();
+  await page.getByRole("menuitem", { name: "Delete site", exact: true }).click();
+  await expect(site(page, "Sites")).toBeVisible();
+  await expect(page.getByText("Deleted “The little field journal”")).toBeVisible();
+  await open(page, "/publish?view=trash");
+  await button(page, "Restore The little field journal").click();
+  await button(page, "Open").click();
+  await expect(page.getByText("Nobody else can read this site now.")).toBeVisible();
+  await audit(page);
+  await button(page, "Make it public again").click();
+  await expect(page.getByText("Your site is public again.")).toBeVisible();
+  await expect(page.getByText("Nobody else can read this site now.")).toHaveCount(0);
 });
 
 test("changes the look, adds and orders pages, and deletes them", async ({ page }) => {
@@ -265,12 +321,9 @@ test("changes the look, adds and orders pages, and deletes them", async ({ page 
 
   await button(page, "More for Contact").click();
   await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
-  await button(page.getByRole("alertdialog"), "Delete").click();
   await expect(pages.getByRole("listitem")).toHaveCount(1);
   await button(page, "More for this site").click();
   await page.getByRole("menuitem", { name: "Delete site", exact: true }).click();
-  await audit(page);
-  await button(page.getByRole("alertdialog"), "Delete site").click();
   await expect(site(page, "Sites")).toBeVisible();
   await expect(page.getByText("Deleted “The little field journal”")).toBeVisible();
   await expect(page.getByRole("link", { name: "The little field journal" })).toHaveCount(0);

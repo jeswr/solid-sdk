@@ -311,3 +311,78 @@ test("a quiz keeps its right answers, and the files people send, from everyone b
   });
   await Promise.all([alice.context, bob.context, visitorContext].map((context) => context.close()));
 });
+
+test("a form's pictures are seen by whoever can see the form, and by nobody else", async ({
+  browser,
+}) => {
+  const [alice, bob] = await Promise.all([signedIn(browser, "Alice"), signedIn(browser, "Bob")]);
+  const page = await writeForm(alice);
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mNk+M9Qz0AEYBxVSF+FAAhKDveksOjmAAAAAElFTkSuQmCC",
+    "base64",
+  );
+  const add = async (words: string) => {
+    await page
+      .getByTestId("picture-top of the form")
+      .setInputFiles({ name: "stall.png", mimeType: "image/png", buffer: png });
+    await page.getByLabel("What the picture shows", { exact: true }).fill(words);
+    await expect(page.getByAltText(words)).toBeVisible();
+    await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+    await settled(page);
+  };
+  await add("The swap stall");
+  const { link, form } = await openTo(page, /^Anyone with the link/);
+  const pictures = form.replace(/\.ttl$/, "-pictures/");
+
+  const visitorContext = await newContext(browser);
+  const visitor = await visitorContext.newPage();
+  const theirs = await bob.context.newPage();
+  const asked: string[] = [];
+  visitor.on("request", (request) => {
+    if (request.url().startsWith(pictures)) asked.push(request.url());
+  });
+  await test.step("a visitor sees it, and can't change it or put another there", async () => {
+    await visitor.goto(link);
+    await expect(visitor.getByAltText("The swap stall")).toBeVisible();
+    const [first] = asked as [string];
+    expect(await status(visitor, first)).toBe(200);
+    for (const [url, method] of [
+      [first, "PUT"],
+      [first, "DELETE"],
+      [pictures, "POST"],
+      [pictures, "DELETE"],
+      [`${pictures}.acl`, "GET"],
+    ] as const)
+      expect(await status(visitor, url, method), `${method} ${url}`).toBe(401);
+  });
+  await test.step("a replaced picture is gone, and the new one is seen", async () => {
+    await add("The new stall");
+    expect(await status(visitor, asked[0] as string)).toBe(404);
+    await visitor.reload();
+    await expect(visitor.getByAltText("The new stall")).toBeVisible();
+  });
+  const last = asked.at(-1) as string;
+  await test.step("only the person it is opened to sees it after that", async () => {
+    await button(page, "Share").click();
+    await button(page, "Stop taking answers").click();
+    await expect(page.getByText("Nobody else can see this form.")).toBeVisible();
+    await page.keyboard.press("Escape");
+    for (const url of [last, pictures]) expect(await status(visitor, url), url).toBe(401);
+    await openTo(page, /^Only people I name/, bob.person.webId);
+    expect(await status(visitor, last)).toBe(401);
+    await theirs.goto(link);
+    await button(theirs, "Open with your account").click();
+    await expect(theirs.getByAltText("The new stall")).toBeVisible();
+  });
+  await test.step("a form in Trash shows it to nobody", async () => {
+    await page.goto("/forms");
+    await button(page, `More for ${TITLE}`).click();
+    await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+    await expect(page.getByText(`More for ${TITLE}`)).toBeHidden();
+    await settled(page);
+    await theirs.reload();
+    await expect(theirs.getByAltText("The new stall")).toBeHidden();
+    expect(await status(visitor, last)).toBe(401);
+  });
+  await Promise.all([alice.context, bob.context, visitorContext].map((context) => context.close()));
+});

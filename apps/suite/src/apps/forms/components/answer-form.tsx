@@ -34,6 +34,7 @@ import {
 } from "../lib/questions";
 import { marksText } from "../lib/quiz";
 import { FileAnswer } from "./file-answer";
+import { FormPicture, type LoadPicture } from "./form-picture";
 import { GridAnswer } from "./grid-answer";
 
 /** Past this many choices, a menu is easier to use than a list of buttons. */
@@ -181,6 +182,7 @@ export function AnswerForm({
   submitLabel,
   disabled = false,
   heading: Heading = "h1",
+  picture,
   children,
 }: {
   form: FormModel;
@@ -193,6 +195,7 @@ export function AnswerForm({
   submitLabel: string;
   disabled?: boolean;
   heading?: "h1" | "h2";
+  picture: LoadPicture;
   /** Shown between the last questions and the button. */
   children?: ReactNode;
 }) {
@@ -301,6 +304,7 @@ export function AnswerForm({
             {field.description}
           </p>
         )}
+        {field.picture && <FormPicture picture={field.picture} load={picture} />}
         {field.rows ? (
           <GridAnswer {...about} field={field} inputs={inputs} change={answers} />
         ) : field.files ? (
@@ -376,6 +380,7 @@ export function AnswerForm({
           : {})}
       >
         <header className="fm-answer-head">
+          {place === 0 && form.picture && <FormPicture picture={form.picture} load={picture} />}
           <Heading>{form.label ?? "Untitled form"}</Heading>
           {place === 0 && form.description && <p className="fm-description">{form.description}</p>}
           {required && (

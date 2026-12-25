@@ -7,6 +7,8 @@ export interface PublishPlace {
   page?: string;
   /** A page that is open but has nothing in it yet, so nothing is stored for it. */
   fresh?: PageData["kind"];
+  /** Not a site: what was deleted. */
+  view?: "trash";
 }
 /** The short name of a stored site or page: the part of its address that tells it apart. */
 export const siteKeyOf = (url: string) => new URL("./", url).pathname.split("/").at(-2) as string;
@@ -18,14 +20,14 @@ export const pageUrlFor = (siteUrl: string, id: string) => new URL(`pages/${id}.
 /** Only names Publish itself could have given are followed. */
 export function readPlace(query: { get(name: string): string | null }): PublishPlace {
   const site = query.get("site");
-  if (!site || !isSlug(site)) return {};
+  if (!site || !isSlug(site)) return query.get("view") === "trash" ? { view: "trash" } : {};
   const page = query.get("page");
   if (!page || !isSlug(page)) return { site };
   const fresh = query.get("new");
   return { site, page, ...(fresh === "post" || fresh === "page" ? { fresh } : {}) };
 }
-export function placeHref({ site, page, fresh }: PublishPlace): string {
-  if (!site) return "/publish";
+export function placeHref({ site, page, fresh, view }: PublishPlace): string {
+  if (!site) return view ? `/publish?view=${view}` : "/publish";
   const query = new URLSearchParams({ site });
   if (page) {
     query.set("page", page);

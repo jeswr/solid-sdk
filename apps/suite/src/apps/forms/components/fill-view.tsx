@@ -16,13 +16,14 @@ import {
   isOwnForm,
   type OpenedForm,
   openForm,
+  openPicture,
   sendAnswer,
   sendFiles,
 } from "../lib/data/fill";
 import { openForms } from "../lib/data/open-store";
 import { dropDraft, keepDraft, loadDraft } from "../lib/device-draft";
 import type { ChosenFiles } from "../lib/files";
-import { answersFolder, formDocument, formParam } from "../lib/form-url";
+import { answersFolder, formDocument, formParam, picturesFolder } from "../lib/form-url";
 import { type FormModel, type FormValues, hasClosed } from "../lib/questions";
 import { type Score, score } from "../lib/quiz";
 import { AnswerForm } from "./answer-form";
@@ -148,7 +149,7 @@ function Refused({
               </p>
               <OpenSharedLink
                 grant={grant}
-                addresses={[document, answersFolder(shape)]}
+                addresses={[document, answersFolder(shape), picturesFolder(shape)]}
                 kind="form"
                 onGranted={granted}
               />
@@ -249,6 +250,16 @@ function Answering({
   const [marks, setMarks] = useState<Score>();
   /** Files wait here until they are sent. `arrived` says where each one went. */
   const [chosen] = useState<ChosenFiles>(() => new Map());
+  /** Going back a page shows the pictures again without asking for them again. */
+  const [pictures] = useState(() => new Map<string, Promise<Blob>>());
+  const picture = (name: string) => {
+    const known = pictures.get(name);
+    if (known) return known;
+    const asked = openPicture(model, name, { route, session });
+    pictures.set(name, asked);
+    asked.catch(() => pictures.delete(name));
+    return asked;
+  };
   const [arrived] = useState(() => new Map<string, string>());
   const [copyFailed, setCopyFailed] = useState<{ values: FormValues; form: FormModel }>();
   /** State arrives a render later than a second press; this does not. */
@@ -399,6 +410,7 @@ function Answering({
           form={model}
           inputs={draft.inputs}
           chosen={chosen}
+          picture={picture}
           change={(inputs) => {
             const next = { ...draft, inputs };
             setDraft(next);

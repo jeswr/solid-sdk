@@ -113,11 +113,28 @@ page exactly as it is (to finish an update) and re-ordering keep its changes.
 
 ### Deleting
 
-`deletePage` takes a page off the public site before deleting its source, and `deleteSite`
-removes the public site, then every source, picture and change. Both can be repeated after an
-interruption. `deleteSite` first saves the site without its public URL, so a site whose deletion
-stopped is never brought up to date again by itself. A picture stays while any page or change of
-any site uses it, or when one of those can't be read.
+`trashPage` and `trashSite` take the thing off the public web first and then mark its source with
+`schema:dateDeleted`. `listSites` and `listPages` answer with it under `trash`, apart from `items`,
+so nothing that rebuilds or publishes sees it, and every change to it is refused. Its pictures and
+its newest words stay: a published page goes into the trash with its unpublished changes as its
+words.
+
+- `restorePage` brings a page back as a draft, at another address if its own was taken.
+  `restoreSite` brings a site back closed: its pages still say which of them were published, but
+  nobody else can open any of it until `refreshPublic(site, true)`. `isDown(site)` tells that state
+  from a publish or delete that stopped and may have left something public.
+- `undoTrashPage` and `undoTrashSite` take what the delete answered with and put everything back as
+  it was, public again if it was public. A site its owner had closed stays closed.
+- `expired(record)` tells whether its `TRASH_DAYS` (30) are over by the storage's clock. The app
+  asks when Publish opens, and then deletes it for good.
+- `deletePage` and `deleteSite` delete for good. They also work on what is not in the trash, and
+  take that off the public site first.
+
+A delete that stops leaves nothing public that is said to be gone. A page stops as a published page
+that its front page marks as leaving, so the next opening finishes taking it down and keeps it as a
+private draft. A site first stops counting as public, so nothing puts back what was already removed,
+and deleting it again finishes the job. A picture stays while any page or change of any site uses
+it, in the trash or not, or when one of those can't be read.
 
 ### Keeping the public copy current
 

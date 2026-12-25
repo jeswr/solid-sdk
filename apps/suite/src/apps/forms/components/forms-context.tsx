@@ -92,7 +92,7 @@ export function FormsProvider({ session, children }: { session: PodSession; chil
       const opened = await openForms(session);
       if (!live) return;
       setLibrary(opened);
-      const { forms, skipped } = await opened.store.list();
+      const { forms, skipped, pictured } = await opened.store.list();
       if (!live) return;
       const newest = forms.sort(
         (a, b) => (b.modified?.getTime() ?? 0) - (a.modified?.getTime() ?? 0),
@@ -131,6 +131,11 @@ export function FormsProvider({ session, children }: { session: PodSession; chil
               : entry,
           ),
         }));
+      }
+      for (const form of newest) {
+        if (!live) return;
+        // Tried again the next time Forms opens.
+        if (pictured.has(form.url)) await opened.store.tidyPictures(form).catch(() => {});
       }
       // One that can't be deleted now stays in the trash, and is tried again another time.
       for (const form of newest) {

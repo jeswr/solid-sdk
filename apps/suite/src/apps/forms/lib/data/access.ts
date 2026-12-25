@@ -8,10 +8,10 @@ import {
   readAccessModes,
   setGrants,
 } from "@jeswr/pod-access/roles";
-import { type StorageClient, StorageError } from "@jeswr/storage-client";
+import type { StorageClient } from "@jeswr/storage-client";
 import type { PodSession } from "@/lib/session/pod-session";
-import { answersFolder, formDocument } from "../form-url";
-import { discard } from "./store";
+import { answersFolder, formDocument, picturesFolder } from "../form-url";
+import { discard, exists as isThere, makeFolder } from "./store";
 
 /** Who may read a form and add an answer to it. */
 export type Audience =
@@ -94,12 +94,18 @@ export interface FormAccessControl {
   open(shape: string, audience: Audience): Promise<FormAccess>;
   /** Only the owner can open the form or its answers afterwards, whoever could before. */
   close(shape: string): Promise<void>;
+  /**
+   * Make the form's folder for pictures ready, before one is put there: whoever can see the form
+   * now can see what is in it, and nobody else.
+   */
+  pictures(shape: string): Promise<void>;
 }
 
 /**
  * Opens a form for answers: its audience can read the form's own document, and can add documents
  * to its answers folder. They cannot list that folder, or read, change or remove what is in it:
- * what is inside inherits access for the owner alone. This is written as Web Access Control, where
+ * what is inside inherits access for the owner alone. Its pictures are in a folder of their own,
+ * which the audience can read. This is written as Web Access Control, where
  * adding is a permission of its own (Append). `session` and `storage` show a pod with ACP that way
  * too (`wacView`); every other storage is refused.
  */
@@ -130,9 +136,15 @@ export function createFormAccess(
   const seal = async (url: string) => {
     // An open answers folder gives people Append on itself but nothing inside it, which the role
     // functions refuse to edit as one folder. Take those people out first.
-    const { resource, governedBy } = await readAccessModes(url, { ...roles, ...kindOf(url) });
+    const { resource, members, governedBy } = await readAccessModes(url, {
+      ...roles,
+      ...kindOf(url),
+    });
+    const listed = new Map(
+      [...resource, ...(members ?? [])].map(({ agent }) => [nameOf(agent), agent] as const),
+    );
     if (governedBy === url)
-      for (const { agent } of resource)
+      for (const agent of listed.values())
         if (agent.type === "public") await grants.revoke(url, { public: true });
         else if (agent.type === "authenticated") await grants.revoke(url, { authenticated: true });
         else if (agent.id !== webId) await grants.revoke(url, agent.id);
@@ -143,24 +155,54 @@ export function createFormAccess(
     );
     if (failed[0]) throw failed[0].error;
   };
-  const exists = async (url: string) => {
-    try {
-      await storage.head(url, { revalidate: true });
-      return true;
-    } catch (error) {
-      if (error instanceof StorageError && error.code === "not-found") return false;
-      throw error;
-    }
+  const exists = (url: string) => isThere(storage, url);
+  const places = (shape: string) => ({
+    form: formDocument(shape),
+    folder: answersFolder(shape),
+    pictures: picturesFolder(shape),
+  });
+  const share = async (url: string, audience: Audience, mode: Mode, inherit = false) => {
+    for (const agent of agents(audience))
+      await grants.share(
+        url,
+        {
+          agent:
+            agent.type === "public"
+              ? { public: true }
+              : agent.type === "authenticated"
+                ? { authenticated: true }
+                : (agent as { id: string }).id,
+          modes: [mode],
+        },
+        { inherit },
+      );
   };
-  const places = (shape: string) => ({ form: formDocument(shape), folder: answersFolder(shape) });
 
-  async function read(shape: string): Promise<FormAccess> {
-    const { form, folder } = places(shape);
-    const hasFolder = await exists(folder);
-    const [document, answers] = await Promise.all([
+  /** `behind`: some of the people who can see the form can't see its pictures yet. */
+  async function look(shape: string): Promise<{ access: FormAccess; behind: boolean }> {
+    const { form, folder, pictures } = places(shape);
+    const [hasFolder, hasPictures] = await Promise.all([exists(folder), exists(pictures)]);
+    const [document, answers, shown] = await Promise.all([
       readAccessModes(form, roles),
       hasFolder ? readAccessModes(folder, { ...roles, ...kindOf(folder) }) : undefined,
+      hasPictures ? readAccessModes(pictures, { ...roles, ...kindOf(pictures) }) : undefined,
     ]);
+    const access = accessOf(document, answers);
+    const invited = access.status === "open" ? agents(access.audience).map(nameOf) : [];
+    const seeing = [shown?.resource ?? [], shown?.members ?? []].map((principals) =>
+      onlyWith(principals, webId, "read")?.map(nameOf),
+    );
+    // Fewer people is a step that didn't finish. Anyone else is something that was done elsewhere.
+    if (!seeing.every((names) => names?.every((name) => invited.includes(name))))
+      return { access: { status: "custom" }, behind: false };
+    return {
+      access,
+      behind: hasPictures && seeing.some((names) => names?.length !== invited.length),
+    };
+  }
+  const read = async (shape: string) => (await look(shape)).access;
+  type Modes = Awaited<ReturnType<typeof readAccessModes>>;
+  function accessOf(document: Modes, answers: Modes | undefined): FormAccess {
     const readers = onlyWith(document.resource, webId, "read");
     const senders = onlyWith(answers?.resource ?? [], webId, "append");
     // Nobody but the owner may have any access to what is inside the folder.
@@ -170,7 +212,7 @@ export function createFormAccess(
     if (names(readers) !== names(senders)) return { status: "custom" };
     // Opening a form for the first time makes its answers folder.
     if (!senders.length)
-      return hasFolder ? { status: "closed" } : { status: "closed", unopened: true };
+      return answers ? { status: "closed" } : { status: "closed", unopened: true };
     const audience = audienceOf(senders);
     return audience ? { status: "open", audience } : { status: "custom" };
   }
@@ -180,12 +222,17 @@ export function createFormAccess(
     const { publicFetch } = session;
     // The demo's storage is this browser's own: there is no visitor to ask as.
     if (session.mode === "demo" || !publicFetch) return true;
-    const { form, folder } = places(shape);
+    const { form, folder, pictures } = places(shape);
     const visit = refuseRedirects(publicFetch);
-    const sees = async (url: string) =>
-      (await visit(url, { credentials: "omit", cache: "no-store" })).ok;
+    const sees = async (url: string, method = "GET") =>
+      (await visit(url, { method, credentials: "omit", cache: "no-store" })).ok;
     if ((await sees(form)) !== (audience.kind === "anyone")) return false;
     if (await sees(folder)) return false;
+    if (await exists(pictures))
+      for await (const { url } of storage.listAll(pictures, { revalidate: true })) {
+        if ((await sees(url, "HEAD")) !== (audience.kind === "anyone")) return false;
+        break;
+      }
     // Add a stand-in answer in the way the audience will, and look for it as a visitor.
     const name = `check-${crypto.randomUUID()}.ttl`;
     const sent = await (audience.kind === "anyone" ? visit : fetch)(folder, {
@@ -205,12 +252,17 @@ export function createFormAccess(
   }
 
   async function close(shape: string) {
-    const { form, folder } = places(shape);
-    // Answers stop first. Both are tried even if one fails, so that as little as possible is left.
-    const sealFolder = async () => {
-      if (await exists(folder)) await seal(folder);
+    const { form, folder, pictures } = places(shape);
+    // Answers stop first. All are tried even if one fails, so that as little as possible is left.
+    // Pictures come after the form: whoever adds one meanwhile looks at the form again afterwards.
+    const sealFolder = async (url: string) => {
+      if (await exists(url)) await seal(url);
     };
-    const done = [await settle(sealFolder()), await settle(seal(form))];
+    const done = [
+      await settle(sealFolder(folder)),
+      await settle(seal(form)),
+      await settle(sealFolder(pictures)),
+    ];
     const failure = done.find((result) => result.status === "rejected");
     if (failure) throw failure.reason;
     if ((await read(shape)).status !== "closed") throw new FormAccessError("stuck-open");
@@ -244,45 +296,32 @@ export function createFormAccess(
       }
     },
     async open(shape, audience) {
-      const { form, folder } = places(shape);
+      const { form, folder, pictures } = places(shape);
       if (storage.protocol !== "solid") throw new FormAccessError("unsupported");
       const wanted = agents(audience);
+      let hasPictures = false;
       if (!wanted.length || wanted.length > MAX_PEOPLE) throw new FormAccessError("failed");
       try {
         // This also finds out, before anything is made, whether the storage can do it at all.
         if ((await read(shape)).status === "custom") throw new FormAccessError("custom");
-        if (!(await exists(folder))) {
-          const parent = new URL("..", folder).href;
-          const name = decodeURIComponent(folder.slice(parent.length, -1));
-          await storage.create(parent, null, { kind: "container", name });
-        }
+        await makeFolder(storage, folder);
         // Start from private, so that anyone who is not in the new audience loses access.
         await seal(folder);
         await seal(form);
+        hasPictures = await exists(pictures);
+        if (hasPictures) await seal(pictures);
       } catch (cause) {
         throw refusal(cause, "failed");
       }
       try {
-        // Answers can be added before anyone can see the form, never the other way round.
-        for (const [url, mode] of [
-          [folder, "append"],
-          [form, "read"],
-        ] as const)
-          for (const agent of wanted)
-            await grants.share(
-              url,
-              {
-                agent:
-                  agent.type === "public"
-                    ? { public: true }
-                    : agent.type === "authenticated"
-                      ? { authenticated: true }
-                      : (agent as { id: string }).id,
-                modes: [mode],
-              },
-              { inherit: false },
-            );
-        const now = await read(shape);
+        // Answers can be added, and pictures seen, before anyone can see the form, never the other
+        // way round.
+        await share(folder, audience, "append");
+        if (hasPictures) await share(pictures, audience, "read", true);
+        await share(form, audience, "read");
+        const { access: now, behind } = await look(shape);
+        // The first picture may have been added on another device in the meantime.
+        if (behind) throw new FormAccessError("failed");
         if (
           now.status !== "open" ||
           agents(now.audience).map(nameOf).sort().join() !== wanted.map(nameOf).sort().join() ||
@@ -298,6 +337,26 @@ export function createFormAccess(
         }
         throw refusal(cause, "failed");
       }
+    },
+    async pictures(shape) {
+      const { pictures } = places(shape);
+      try {
+        await makeFolder(storage, pictures);
+        const { access, behind } = await look(shape);
+        if (access.status !== "open" || !behind) return;
+        await seal(pictures);
+        await share(pictures, access.audience, "read", true);
+        const now = await look(shape);
+        if (now.access.status === "open" && !now.behind) return;
+        // Closed, or opened to other people, while this was going on.
+        await seal(pictures);
+      } catch (cause) {
+        const problem = refusal(cause, "failed");
+        // Where no form can be opened, only its author ever sees the picture.
+        if (problem.problem === "unsupported" && !(await mayBeOpen(shape, cause))) return;
+        throw problem;
+      }
+      throw new FormAccessError("failed");
     },
   };
 }
