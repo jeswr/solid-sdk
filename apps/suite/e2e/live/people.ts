@@ -49,6 +49,16 @@ const track = (page: Page) => {
   });
   const active = new Set<Request>();
   const lines: string[] = [];
+  // An error screen says nothing of its cause, but the browser's console does.
+  page.on("console", (message) => {
+    if (message.type() === "error")
+      lines.push(
+        `console: ${message
+          .text()
+          .replace(/[?#][^\s)]*/g, "")
+          .slice(0, 600)}`,
+      );
+  });
   let reads = 0;
   pending.set(page, active);
   history.set(page, lines);
@@ -557,7 +567,7 @@ export const test = base.extend<{ page: Page }, { me: SignedIn }>({
     });
     await use(page);
     if (info.status !== info.expectedStatus)
-      console.log(`The page's last pod requests:\n${history.get(page)?.join("\n")}`);
+      console.log(`The page's last pod requests and errors:\n${history.get(page)?.join("\n")}`);
     await page.close();
     expect.soft(problems.splice(0)).toEqual([]);
   },

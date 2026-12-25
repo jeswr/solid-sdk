@@ -2,6 +2,7 @@
 // Who can read a site is decided by the server, so it is asked here, as a visitor who has never
 // signed in: nothing of a draft, everything of a published page, and nothing again afterwards.
 import type { Browser, Page } from "@playwright/test";
+import { markKnownGap } from "./known-gaps";
 import { POD_ORIGIN } from "./origins";
 import { expect, newContext, settled, test } from "./people";
 
@@ -52,6 +53,8 @@ async function newVisitor(browser: Browser) {
 }
 type Visitor = Awaited<ReturnType<typeof newVisitor>>;
 const status = async (visitor: Visitor, url: string) => (await visitor.get(url)).status;
+
+test.beforeEach(() => markKnownGap(test.info()));
 
 test("a visitor can read a post and its picture only while it is published", async ({
   page,
