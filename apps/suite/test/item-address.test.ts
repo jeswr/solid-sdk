@@ -36,6 +36,7 @@ it.each([
   "events/party/index.ttl",
   "photos/albums/a.ttl",
   "media/film.ttl",
+  "media/lists/winter.ttl",
   "forms/survey.ttl",
   "publish/garden/site.ttl",
   "wallet/library.ttl",

@@ -59,6 +59,7 @@ it.each([
   ["notes/idea.ttl", (url: string) => `/notes/n/${encodeRef(url)}`],
   ["photos/albums/a-1.ttl", (url: string) => `/photos/a/${encodeRef(url)}`],
   ["photos/items/p-1.ttl", (url: string) => `/photos/p/${encodeRef(`${url}#it`)}`],
+  ["music/shared/5d1f0c9a-share-list/", (url: string) => `/music/shared/${encodeRef(url)}`],
   ["forms/f-1.ttl", (url: string) => `/forms/f?form=${encodeURIComponent(`${url}#form`)}`],
 ])("a notice about %s opens its app, whoever's pod it is in", (path, page) => {
   for (const pod of [POD, BOB])

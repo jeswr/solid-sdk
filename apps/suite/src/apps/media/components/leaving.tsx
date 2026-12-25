@@ -24,7 +24,8 @@ export function useLeaving({
   question: ReactNode;
 } {
   const [asked, setAsked] = useState(false);
-  // Something that was saved meanwhile needs no answer.
+  // Something that was saved meanwhile needs no answer, and what is entered next is asked about anew.
+  if (asked && !entered) setAsked(false);
   const asking = asked && entered;
   const leave = () => {
     if (saving) return;

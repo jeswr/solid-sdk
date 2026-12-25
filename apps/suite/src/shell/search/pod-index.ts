@@ -68,6 +68,8 @@ const WORKING_DATA = [
   /^events\/[^/]+\/rsvps\//u,
   /^mail\/[^/]+\/(?:folders|messages)\//u,
   /^money\/(?:budgets|statements|transactions)\//u,
+  // Copies made for the people a playlist is shared with; the playlist itself is found.
+  /^music\/shared\//u,
   /^photos\/(?:originals|thumbs)\//u,
   /^places\/(?:journeys|visits)\//u,
   /^(?:pod-)?sheets\/[^/]+\/(?:collab|sheets|versions)\//u,

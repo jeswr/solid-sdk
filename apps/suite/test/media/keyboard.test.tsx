@@ -91,3 +91,18 @@ it("asks before the name of a new list is thrown away", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Done" }));
   expect(close).toHaveBeenCalledOnce();
 });
+
+// The question came back by itself at the next letter, and took the keyboard.
+it("asks anew about the next list, once the one it asked about is saved", async () => {
+  const context = mediaContext();
+  vi.mocked(context.listActions.create).mockResolvedValue({ data: { title: "Flight" } } as never);
+  render(within(context, <AddToListDialog chosen={[record()]} onClose={vi.fn()} />));
+  const name = () => screen.getByLabelText<HTMLInputElement>("Name of the new list");
+  fireEvent.change(name(), { target: { value: "Flight" } });
+  fireEvent.click(screen.getByRole("button", { name: "Done" }));
+  expect(screen.getByText("Discard what you entered?")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Create" }));
+  await waitFor(() => expect(name().value).toBe(""));
+  fireEvent.change(name(), { target: { value: "R" } });
+  expect(screen.queryByText("Discard what you entered?")).toBeNull();
+});
