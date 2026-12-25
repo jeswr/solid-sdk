@@ -16,7 +16,7 @@ async function openNew(page: Page, query = "") {
   return form;
 }
 /** The whole event is on screen, clear of the hours, the days and the all-day row. */
-async function inSight(page: Page, event: Locator) {
+async function inSight(event: Locator) {
   await expect
     .poll(() =>
       event.evaluate((element) => {
@@ -43,7 +43,7 @@ test("the week scrolls to an event just saved out of sight, with the keyboard on
   await field(form, "Title").fill("Early run");
   await save(form).click();
   await expect(page).toHaveURL(/\/calendar\/week\?d=2026-11-01$/);
-  await inSight(page, chip(page, "Early run"));
+  await inSight(chip(page, "Early run"));
   await expect(chip(page, "Early run")).toBeFocused();
   await expect(page.getByText("Event saved", { exact: true })).toHaveCount(0);
 
@@ -52,7 +52,7 @@ test("the week scrolls to an event just saved out of sight, with the keyboard on
   const edit = eventEditor(page);
   await field(edit, "Start time").fill("22:30");
   await save(edit).click();
-  await inSight(page, chip(page, "Early run"));
+  await inSight(chip(page, "Early run"));
 });
 
 test("an event saved on another day can be viewed from the message", async ({ page }) => {
@@ -66,7 +66,7 @@ test("an event saved on another day can be viewed from the message", async ({ pa
   await message.getByRole("button", { name: "View", exact: true }).click();
   await expect(page).toHaveURL(/\/calendar\/day\?d=2026-11-18$/);
   await expect(chip(page, "Book fair")).toBeFocused();
-  await inSight(page, chip(page, "Book fair"));
+  await inSight(chip(page, "Book fair"));
   await page.goBack();
   await expect(page).toHaveURL(/\/calendar\/day\?d=2026-11-01$/);
 });
@@ -84,7 +84,7 @@ test("quick create shows an event its title puts at another time or day", async 
     await expect(slot).toBeFocused();
   };
   await quick("Swim 2026-11-02 5am");
-  await inSight(page, chip(page, "Swim"));
+  await inSight(chip(page, "Swim"));
   await quick("Dinner 2026-12-20 7pm");
   await page
     .locator("[data-sonner-toast]")
@@ -100,7 +100,7 @@ test("the month on a phone lists the day of an event just saved", async ({ page 
   await field(form, "Title").fill("Book fair");
   await save(form).click();
   await expect(chip(page, "Book fair")).toBeVisible();
-  await inSight(page, chip(page, "Book fair"));
+  await inSight(chip(page, "Book fair"));
 });
 
 test("a title that names a day and time sets them, and says so", async ({ page }) => {

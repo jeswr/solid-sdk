@@ -83,11 +83,11 @@ function bringIntoSight(target: HTMLElement) {
   if (
     (inBand || at.top >= top) &&
     at.left >= left &&
-    at.bottom <= Math.min(area?.bottom ?? innerHeight, innerHeight) &&
-    at.right <= Math.min(area?.right ?? innerWidth, innerWidth)
+    at.bottom <= Math.min(area?.bottom ?? window.innerHeight, window.innerHeight) &&
+    at.right <= Math.min(area?.right ?? window.innerWidth, window.innerWidth)
   )
     return;
-  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   target.scrollIntoView({
     block: inBand ? "nearest" : "center",
     inline: "nearest",
