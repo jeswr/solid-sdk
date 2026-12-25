@@ -20,6 +20,10 @@ export interface SortFormula {
   formula: string;
 }
 
+/** Whether `column` is one that `area` can be sorted by. */
+export const isSortColumn = (column: number, area: SortArea) =>
+  Number.isInteger(column) && column >= area.startColumn && column <= area.endColumn;
+
 /** The most rows of totals looked for under a table. */
 const MOST_TOTALS = 4;
 const ADDS_UP =

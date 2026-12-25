@@ -99,7 +99,8 @@ States. A cell that already shows a date the other way round keeps its own order
 table pasted from Excel is read in the order its own formats show. A short date such as 25/12 gets
 this year; 15/20 stays as typed. DATEVALUE follows the same order.
 
-The Data menu sorts by a column, A–Z or Z–A, with an optional header row. The dialog starts on
+The Data menu sorts by one or more columns, each A–Z or Z–A, with an optional header row. Each
+further column orders the rows that are equal in those before it. The dialog starts on
 the whole table around the selection; "Only these cells" says that the cells beside them stay
 where they are. Rows at the bottom whose formulas add up the rows above stay there. Moved
 formulas follow their row and keep their other references (`lib/engine/sort-plan.ts`); the

@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it } from "vitest";
 import {
+  isSortColumn,
   looksLikeHeader,
   movedFormula,
   type SortFormula,
@@ -19,6 +20,19 @@ const rows = (last: number, startColumn = 0) => ({
   endRow: last - 1,
   startColumn,
   endColumn: 2,
+});
+
+describe("a column to sort by", () => {
+  it.each([
+    [1, true],
+    [2, true],
+    [0, false],
+    [3, false],
+    [1.5, false],
+    [Number.NaN, false],
+  ])("%s", (column, expected) => {
+    expect(isSortColumn(column, rows(9, 1))).toBe(expected);
+  });
 });
 
 describe("rows of totals", () => {

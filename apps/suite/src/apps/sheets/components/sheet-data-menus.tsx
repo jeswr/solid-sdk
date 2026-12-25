@@ -2,23 +2,16 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 
-import {
-  Button,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@jeswr/suite-ui";
-import { type Ref, useEffect, useRef, useState } from "react";
+import { type Ref, useCallback, useEffect, useState } from "react";
 import { useLook } from "../hooks/use-look";
 import { behindWindow, typedElsewhere, useSheetShortcuts } from "../hooks/use-shortcuts";
 import { commandMenus } from "../lib/command-menus";
-import type { SheetEngine, SortChoice, SortScope } from "../lib/contract";
+import type { SheetEngine } from "../lib/contract";
 import { FIND_KEYS, onMac, pressed } from "../lib/shortcuts";
 import { FormatDialog, type FormatDialogName } from "./format-panels";
 import { MenuBar, type MenuEntry, type NamedMenu } from "./menu-bar";
 import { ShortcutsDialog } from "./shortcuts-dialog";
+import { SortDialog } from "./sort-dialog";
 
 export type { MenuEntry } from "./menu-bar";
 
@@ -58,34 +51,15 @@ export function DataMenus({
   fileTrigger?: Ref<HTMLButtonElement>;
 }) {
   const [sorting, setSorting] = useState(false);
-  const [choices, setChoices] = useState<SortChoice[]>([]);
-  const [scope, setScope] = useState<SortScope>("table");
-  const [column, setColumn] = useState(0);
   const [ascending, setAscending] = useState(true);
-  const [header, setHeader] = useState(true);
-  const [error, setError] = useState<string>();
-  const choose = (choice: SortChoice | undefined) => {
-    if (!choice) return;
-    setScope(choice.scope);
-    setHeader(choice.header);
-    setColumn(choice.column);
-  };
-  const openSort = (first = true) => {
-    const found = engine?.sortChoices?.() ?? [];
-    setChoices(found);
-    choose(found[0]);
+  const openSort = useCallback((first = true) => {
     setAscending(first);
-    setError(undefined);
     setSorting(true);
-  };
-  const latest = useRef(openSort);
-  latest.current = openSort;
+  }, []);
   useEffect(
-    () => engine?.onSortRequest?.((request) => latest.current(request.ascending)),
-    [engine],
+    () => engine?.onSortRequest?.((request) => openSort(request.ascending)),
+    [engine, openSort],
   );
-  const choice = choices.find((each) => each.scope === scope);
-  const notes = header ? choice?.withHeader : choice?.withoutHeader;
   useEffect(() => {
     if (!engine) return;
     const mac = onMac();
@@ -170,111 +144,13 @@ export function DataMenus({
         viewOnly={viewOnly}
         comments={comments}
       />
-      <Dialog open={sorting} onOpenChange={setSorting}>
-        <DialogContent
-          // Back to the cells, where Ctrl+Z undoes the sort.
-          onCloseAutoFocus={(event) => {
-            event.preventDefault();
-            engine?.focus?.();
-          }}
-        >
-          <DialogHeader>
-            <DialogTitle>Sort range</DialogTitle>
-            <DialogDescription>
-              {choice ? `Puts the rows of ${choice.range} in order. ` : ""}Comments and charts stay
-              where they are.
-            </DialogDescription>
-          </DialogHeader>
-          <form
-            className="sht-data-options"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (locked) return;
-              const result = engine?.sortRange?.({ scope, column, ascending, header });
-              if (result?.status === "sorted") setSorting(false);
-              else setError(result?.reason ?? "Select a range with data to sort.");
-            }}
-          >
-            {choices.length > 1 && (
-              <fieldset className="sht-sort-scope">
-                <legend>What to sort</legend>
-                {choices.map((each) => (
-                  <label key={each.scope}>
-                    <input
-                      type="radio"
-                      name="sht-sort-scope"
-                      value={each.scope}
-                      checked={each.scope === scope}
-                      onChange={() => choose(each)}
-                    />
-                    {each.scope === "table"
-                      ? "Sort the whole table"
-                      : each.scope === "sheet"
-                        ? "Sort the whole sheet"
-                        : each.narrow
-                          ? "Only these cells"
-                          : "Only the selected rows"}{" "}
-                    ({each.range})
-                  </label>
-                ))}
-              </fieldset>
-            )}
-            {choice?.narrow && (
-              <p className="sht-sort-note">
-                The cells beside these won't move, so the rows will no longer match up.
-              </p>
-            )}
-            <label htmlFor="sht-sort-column">Sort by</label>
-            <select
-              id="sht-sort-column"
-              value={column}
-              onChange={(event) => setColumn(Number(event.target.value))}
-            >
-              {choice?.columns.map(({ index, letter, heading }) => (
-                <option key={index} value={index}>
-                  {header && heading ? `${heading} (column ${letter})` : `Column ${letter}`}
-                </option>
-              ))}
-            </select>
-            <label htmlFor="sht-sort-direction">Order</label>
-            <select
-              id="sht-sort-direction"
-              value={ascending ? "asc" : "desc"}
-              onChange={(event) => setAscending(event.target.value === "asc")}
-            >
-              <option value="asc">A–Z, smallest first</option>
-              <option value="desc">Z–A, largest first</option>
-            </select>
-            <label className="sht-sort-header">
-              <input
-                type="checkbox"
-                checked={header}
-                onChange={(event) => setHeader(event.target.checked)}
-              />
-              Data has a header row
-            </label>
-            {notes && notes.totals > 0 && (
-              <p className="sht-sort-note">
-                {notes.totals === 1
-                  ? "The last row adds up the rows above it, so it stays at the bottom."
-                  : `The last ${notes.totals} rows add up the rows above them, so they stay at the bottom.`}
-              </p>
-            )}
-            {notes && notes.unsettled > 0 && (
-              <p className="sht-sort-note" role="status">
-                {notes.unsettled === 1
-                  ? "1 formula uses a row that will move, so its result may change."
-                  : `${notes.unsettled} formulas use rows that will move, so their results may change.`}{" "}
-                You can undo the sort.
-              </p>
-            )}
-            {error && <p role="alert">{error}</p>}
-            <Button type="submit" disabled={locked}>
-              Sort
-            </Button>
-          </form>
-        </DialogContent>
-      </Dialog>
+      <SortDialog
+        open={sorting}
+        onOpenChange={setSorting}
+        engine={engine}
+        locked={locked}
+        ascending={ascending}
+      />
     </>
   );
 }

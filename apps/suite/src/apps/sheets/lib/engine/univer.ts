@@ -120,6 +120,7 @@ import { CELL_EDITOR } from "./names";
 import { shownSheet } from "./shown";
 import {
   type HeadingCell,
+  isSortColumn,
   looksLikeHeader,
   movedFormula,
   type SortArea,
@@ -1181,10 +1182,10 @@ export const mountUniver: MountEngine = async (container, options) => {
       const sheet = workbook.getActiveSheet();
       const range = sortArea(config.scope);
       if (!range) return { status: "blocked", reason: "Select a range with data to sort." };
+      const { column, ascending, thenBy = [] } = config;
+      const keys = [{ column, ascending }, ...thenBy];
       if (
-        !Number.isInteger(config.column) ||
-        config.column < range.startColumn ||
-        config.column > range.endColumn ||
+        !keys.every((key) => isSortColumn(key.column, range)) ||
         range.endRow < range.startRow + Number(config.header)
       )
         return {
@@ -1222,9 +1223,10 @@ export const mountUniver: MountEngine = async (container, options) => {
       const sorted = commands.syncExecuteCommand(SortRangeCommand.id, {
         ...location,
         hasTitle: false,
-        orderRules: [
-          { colIndex: config.column, type: config.ascending ? SortType.ASC : SortType.DESC },
-        ],
+        orderRules: keys.map((key) => ({
+          colIndex: key.column,
+          type: key.ascending ? SortType.ASC : SortType.DESC,
+        })),
       });
       return sorted
         ? { status: "sorted" }
