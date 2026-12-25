@@ -5,6 +5,7 @@ import {
   functionDate,
   NumberValueObject,
 } from "@univerjs/preset-sheets-core";
+import { type PivotLayouts, pivotFunction } from "../pivot/function";
 import { dayNumber } from "./date-order";
 
 /**
@@ -36,8 +37,9 @@ class DateValue extends EngineDateValue {
   }
 }
 
-/** Functions of ours that take the place of the engine's. */
-export const SHEET_FUNCTIONS: [typeof PictureAddress, string][] = [
+/** Functions of ours that the engine lacks, or that take the place of the engine's. */
+export const sheetFunctions = (layouts: PivotLayouts): [typeof BaseFunction, string][] => [
   [PictureAddress, "IMAGE"],
   [DateValue as unknown as typeof PictureAddress, "DATEVALUE"],
+  [pivotFunction(layouts), "PIVOTBY"],
 ];

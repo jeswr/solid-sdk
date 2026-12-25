@@ -1,10 +1,10 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { type DatasetCore, parseRdf } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope, isContainerUrl } from "@jeswr/guarded-fetch";
-import { ContainerDataset } from "@solid/object";
-import { DataFactory } from "n3";
+import { containedResources } from "./membership.js";
 
 export { buildListingDataset, type ListingMetadata } from "./listing.js";
+export { containedResources } from "./membership.js";
 
 /** A checked, canonical member URL and its trailing-slash container classification. */
 export interface ContainerMember {
@@ -13,20 +13,18 @@ export interface ContainerMember {
 }
 
 /**
- * Read one container dataset through typed RDF accessors, skipping unsafe entries independently.
- * The dataset's first container subject supplies membership; mixed-container datasets are unsupported.
+ * Read what a dataset says `containerUrl` contains, skipping unsafe entries independently.
+ * Statements about any other subject are ignored.
  */
 export function parseContainerMembers(
   dataset: DatasetCore,
   containerUrl: string,
   options: { scope: string; allowRoot?: boolean },
 ): ContainerMember[] {
-  const container = new ContainerDataset(dataset, DataFactory).container;
-  if (!container) return [];
   const base = new URL(containerUrl);
   const seen = new Set<string>();
   const members: ContainerMember[] = [];
-  for (const resource of container.contains) {
+  for (const resource of containedResources(dataset, containerUrl)) {
     try {
       if (resource.termType !== "NamedNode") continue;
       const absolute = new URL(resource.id, containerUrl).href;
@@ -80,13 +78,24 @@ export async function readContainerMembers(
       `[${options.package ?? "ldp-container"}] listing container ${url} failed: ${res.status} ${res.statusText}`,
     );
   }
+  const listed = finalUrl(res, url, options.scope);
   const dataset = await parseRdf(res.body ?? "", res.headers.get("content-type"), {
-    baseIRI: url,
+    baseIRI: listed,
     maxBytes: options.maxBytes ?? 16 * 1024 * 1024,
     ...(options.maxQuads !== undefined && { maxQuads: options.maxQuads }),
     ...(options.signal !== undefined && { signal: options.signal }),
   });
-  return parseContainerMembers(dataset, url, { scope: options.scope });
+  return parseContainerMembers(dataset, listed, { scope: options.scope });
+}
+
+/** Where a redirect ended, if within the scope: the listing names that address as its subject. */
+function finalUrl(response: Response, requested: string, scope: string): string {
+  try {
+    return assertWithinPodScope(scope, response.url, { allowRoot: true });
+  } catch {
+    // Empty for a constructed response; a proxying transport may report its own address.
+    return requested;
+  }
 }
 
 /** Best-effort cleanup must not delay a missing result or the original HTTP error. */

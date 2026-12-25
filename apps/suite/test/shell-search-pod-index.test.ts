@@ -84,6 +84,20 @@ describe("describing a document", () => {
       ],
     ]);
   });
+  // Each saved version repeats the document, so words that were taken out were still found.
+  it("leaves out what earlier versions said, and takes a document of one word", () => {
+    const [item] = describeDocument(
+      url,
+      facts(
+        [`${url}#it`, `${NS.DCT}title`, "Plan"],
+        [`${url}#it`, `${NS.POD_DOCS}body`, "<p>Marigolds</p>"],
+        [`${url}#rev-3`, `${NS.POD_DOCS}body`, "<p>Marigolds and secrets</p>"],
+        // A renamed note was still found, and shown, by the title it used to have.
+        [`${url}#rev-3`, `${NS.DCT}title`, "Divorce lawyer"],
+      ),
+    ).values();
+    expect(item?.body).toBe("Marigolds");
+  });
   it("names a record by what it is about, unless it has a name of its own", () => {
     const shelf = (...more: Fact[]) => [
       ...describeDocument(
@@ -103,20 +117,6 @@ describe("describing a document", () => {
     // About something that this document doesn't describe, and a record of another document.
     expect(shelf()).toEqual([]);
     expect(shelf(["_", `${NS.CORE}about`, `${url}#work`])).toEqual([]);
-  });
-  // Each saved version repeats the document, so words that were taken out were still found.
-  it("leaves out what earlier versions said, and takes a document of one word", () => {
-    const [item] = describeDocument(
-      url,
-      facts(
-        [`${url}#it`, `${NS.DCT}title`, "Plan"],
-        [`${url}#it`, `${NS.POD_DOCS}body`, "<p>Marigolds</p>"],
-        [`${url}#rev-3`, `${NS.POD_DOCS}body`, "<p>Marigolds and secrets</p>"],
-        // A renamed note was still found, and shown, by the title it used to have.
-        [`${url}#rev-3`, `${NS.DCT}title`, "Divorce lawyer"],
-      ),
-    ).values();
-    expect(item?.body).toBe("Marigolds");
   });
   it("lists each named item of a document without a main one", () => {
     const items = describeDocument(

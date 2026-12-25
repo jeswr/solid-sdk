@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import { fetchRdf } from "@jeswr/fetch-rdf";
 import { NamedNodeAs, NamedNodeFrom, SetFrom, TermWrapper } from "@rdfjs/wrapper";
 import { DataFactory } from "n3";
@@ -61,47 +62,69 @@ export interface ChipSearchSource {
     options: { signal: AbortSignal },
   ): Promise<{
     source: "local" | "server";
+    /** The index is still being built, so a later search may find more. */
+    indexing?: boolean;
     results: readonly { id: string; title: string; parent?: string; app?: string; type: string }[];
   }>;
 }
 const documentOf = (iri: string) => iri.split("#")[0] as string;
-/** Adapt a shell search source without creating a second search index. */
+/** How soon to ask again while the index is still being built. */
+const INDEXING_POLL_MS = 500;
+/**
+ * Adapt a shell search source without creating a second search index. A source that is still
+ * building its index is asked again until it is done; `early` hears what was found so far.
+ */
 export function createChipSearch(
   source?: ChipSearchSource | null,
   people?: () => Promise<ChipPerson[]>,
 ) {
-  return async (query: string, signal: AbortSignal): Promise<ChipRef[]> => {
+  return async (
+    query: string,
+    signal: AbortSignal,
+    early?: (refs: ChipRef[]) => void,
+  ): Promise<ChipRef[]> => {
     const contacts = people ? await people() : [];
     // Search finds the same people by their cards; a person is offered once, by their WebID.
     const cards = new Set(contacts.flatMap(({ card }) => (card ? [documentOf(card)] : [])));
-    return chipCandidates(query, {
-      search: async () => {
-        if (!source) return { source: "local", results: [] };
-        const page = await source.search(query.trim(), { signal });
-        return {
-          source: page.source,
-          results: page.results
-            .filter((item) => item.app !== "contacts" || !cards.has(documentOf(item.id)))
-            .map((item) => ({
-              url: item.id,
-              title: item.title,
-              parent: item.parent ?? "",
-              type:
-                (
-                  {
-                    calendar: "event",
-                    notes: "note",
-                    sheets: "sheet",
-                    docs: "doc",
-                    tasks: "task",
-                    contacts: "person",
-                  } as Record<string, string>
-                )[item.app ?? ""] ?? item.type,
-            })),
-        };
-      },
-      contacts: contacts.map(({ card: _card, ...person }) => person),
-      signal,
-    });
+    let indexing: boolean | undefined;
+    const find = () =>
+      chipCandidates(query, {
+        search: async () => {
+          if (!source) return { source: "local", results: [] };
+          const page = await source.search(query.trim(), { signal });
+          indexing = page.indexing;
+          return {
+            source: page.source,
+            results: page.results
+              .filter((item) => item.app !== "contacts" || !cards.has(documentOf(item.id)))
+              .map((item) => ({
+                url: item.id,
+                title: item.title,
+                parent: item.parent ?? "",
+                type:
+                  (
+                    {
+                      calendar: "event",
+                      notes: "note",
+                      sheets: "sheet",
+                      docs: "doc",
+                      tasks: "task",
+                      contacts: "person",
+                    } as Record<string, string>
+                  )[item.app ?? ""] ?? item.type,
+              })),
+          };
+        },
+        contacts: contacts.map(({ card: _card, ...person }) => person),
+        signal,
+      });
+    let refs = await find();
+    while (indexing) {
+      early?.(refs);
+      await new Promise((resolve) => setTimeout(resolve, INDEXING_POLL_MS));
+      signal.throwIfAborted();
+      refs = await find();
+    }
+    return refs;
   };
 }

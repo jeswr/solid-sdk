@@ -85,11 +85,12 @@ afterEach(() => vi.restoreAllMocks());
 it("lists times, names and authors and previews with a separate read-only engine", async () => {
   const f = fixture();
   const ui = await mount(h(SheetVersionHistory, f.props));
-  expect(versionButton().textContent).toContain("Automatic version");
+  // The newest is shown without choosing it first.
+  expect(f.history.load).toHaveBeenCalledWith(f.version.url);
+  expect(versionButton().getAttribute("aria-current")).toBe("true");
+  expect(versionButton().querySelector("strong")?.textContent).toMatch(/\d/);
   expect(versionButton().querySelector("time")?.dateTime).toBe(f.version.created);
-  // Whose version it is was a web address.
-  expect(versionButton().textContent).toContain("pod.example");
-  expect(versionButton().textContent).not.toContain("https://");
+  expect(versionButton().querySelector("small")?.textContent).toBe("pod.example");
   await click(versionButton());
   expect(f.history.load).toHaveBeenCalledWith(f.version.url);
   expect(mocks.mount).toHaveBeenCalledWith(
@@ -341,4 +342,63 @@ it("shows why version history refused a capture that would be shared more widely
     "shared more widely than this spreadsheet",
   );
   expect(f.props.close).not.toHaveBeenCalled();
+});
+
+it("puts versions under the day they were saved, by name or by time", async () => {
+  const f = fixture();
+  const at = (days: number, hour: number) => {
+    const date = new Date();
+    date.setDate(date.getDate() - days);
+    date.setHours(hour, 0, 0, 0);
+    return date.toISOString();
+  };
+  const saved = (url: string, created: string, more: Partial<SheetVersion> = {}) => ({
+    ...f.version,
+    url: `https://pod.example/book/versions/${url}.meta.json`,
+    created,
+    ...more,
+  });
+  const { author: _, ...unsigned } = saved("d", "2020-03-04T10:00:00Z");
+  f.history.list.mockResolvedValue([
+    saved("a", at(0, 0), { name: "Agreed" }),
+    saved("b", at(1, 14)),
+    saved("c", at(1, 9)),
+    unsigned,
+  ]);
+  const now = { ...f.data, sheets: {} } as Snapshot;
+  const ui = await mount(h(SheetVersionHistory, { ...f.props, current: () => now }));
+  expect(document.querySelector(".sht-version-main h3 + p")?.textContent).toMatch(/different now/);
+  const list = document.querySelector('[aria-label="Spreadsheet versions"]') as Element;
+  const days = [...list.querySelectorAll("h3")];
+  expect(days.map((day) => day.textContent)).toEqual([
+    "Today",
+    "Yesterday",
+    expect.stringContaining("2020"),
+  ]);
+  expect(days.map((day) => day.parentElement?.querySelectorAll("button").length)).toEqual([
+    1, 2, 1,
+  ]);
+  expect(list.querySelector("strong")?.textContent).toBe("Agreed");
+  expect(list.textContent).toContain("Unknown author");
+  const heading = () => document.querySelector(".sht-version-main h3")?.textContent;
+  expect(heading()).toBe("Agreed");
+  await click(list.querySelectorAll("button")[1] as HTMLButtonElement);
+  expect(heading()).toMatch(/^Yesterday, /);
+  await ui.unmount();
+});
+
+it("keeps the name being typed when the list of versions arrives", async () => {
+  // Showing the newest version closed the form, and what had been typed was gone.
+  const f = fixture();
+  const listed = deferred<SheetVersion[]>();
+  f.history.list.mockReturnValueOnce(listed.promise);
+  await mount(h(SheetVersionHistory, f.props));
+  await click(button("Name current version"));
+  await fillName("Before the audit");
+  await act(async () => listed.resolve([f.version]));
+  expect(versionButton().getAttribute("aria-current")).toBeNull();
+  expect(document.querySelector("input")?.value).toBe("Before the audit");
+  expect(f.history.load).not.toHaveBeenCalled();
+  await submitName();
+  expect(f.history.capture).toHaveBeenCalled();
 });

@@ -338,3 +338,830 @@ test("the canvas fills the page, with tools in reach on a phone", async ({ page 
   expect(Math.min(tool?.width ?? 0, tool?.height ?? 0)).toBeGreaterThanOrEqual(44);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
+
+test("a flowchart grows from its shapes' edges, one press for each step", async ({ page }) => {
+  await page.goto("/whiteboard");
+  await createBoard(page, "Orders");
+  const canvas = canvasOf(page);
+  await canvas.focus();
+  await page.keyboard.press("r");
+  // Once for the shape, and again to write in it.
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Order comes in");
+  await page.keyboard.press("Escape");
+  for (const words of ["Pack it", "Send it"]) {
+    await page.locator('[data-grow="s"]').click();
+    await page.keyboard.type(words);
+    await page.keyboard.press("Escape");
+  }
+  await expect(shape(page, /rectangle “(Order comes in|Pack it|Send it)”/)).toHaveCount(3);
+  await expect(shape(page, /^\d+\. arrow/)).toHaveCount(2);
+  await canvas.focus();
+  await page.keyboard.press("Control+f");
+  await page.keyboard.type("pack");
+  await expect(page.getByRole("search", { name: "Find on this board" })).toContainText("1 of 1");
+  await page.keyboard.press("Escape");
+});
+
+test("a retro starts from a template and is shown section by section", async ({ page }) => {
+  await page.goto("/whiteboard");
+  await page.getByRole("button", { name: "New board", exact: true }).click();
+  await page.getByRole("radio", { name: "Retro", exact: true }).check({ force: true });
+  await page.getByRole("button", { name: "Create board", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Retro");
+  await expect(shape(page, /sticky note/)).toHaveCount(6);
+  await expect(page.locator(".wb-save")).toHaveText("Saved");
+  // In the bar where there is room, and first in the board menu on a phone.
+  const showing = page.getByRole("button", { name: "Show the board, section by section" });
+  if (await showing.isVisible()) await showing.click();
+  else {
+    await page.getByRole("button", { name: "Board menu" }).click();
+    await page.getByRole("menuitem", { name: "Show the board", exact: true }).click();
+  }
+  const show = page.getByRole("dialog");
+  await expect(show.getByRole("img", { name: "Went well" })).toBeVisible();
+  await page.keyboard.press("ArrowRight");
+  await expect(show.getByRole("img", { name: "Could be better" })).toBeVisible();
+  const results = await new AxeBuilder({ page }).analyze();
+  expect(results.violations).toEqual([]);
+  await page.keyboard.press("Escape");
+  await expect(show).toBeHidden();
+});
+
+test("a new board's first address opens it in a second tab, as one board", async ({
+  page,
+  context,
+}) => {
+  // The second tab used to say the board was not in the pod any more.
+  await page.goto("/whiteboard");
+  await expect(page.getByRole("button", { name: "Import .excalidraw", exact: true })).toBeEnabled();
+  await createBoard(page, "Once only");
+  const other = await context.newPage();
+  await other.goto(page.url());
+  await expect(canvasOf(other)).toBeVisible();
+  await expect(page.locator(".wb-save")).toHaveText("Saved");
+  await expect(other.locator(".wb-save")).toHaveText("Saved");
+  await other.goto("/whiteboard");
+  await expect(other.getByRole("article", { name: "Once only", exact: true })).toHaveCount(1);
+});
+
+test("what two people draw at once on one board all stays", async ({ page, context }) => {
+  await page.goto("/whiteboard");
+  await createBoard(page, "Together");
+  await expect(page.locator(".wb-save")).toHaveText("Saved");
+  const other = await context.newPage();
+  await other.goto(page.url());
+  await expect(canvasOf(other)).toBeVisible();
+  for (const [tab, key] of [
+    [page, "n"],
+    [other, "e"],
+  ] as const) {
+    await tab.bringToFront();
+    await canvasOf(tab).focus();
+    await tab.keyboard.press(key);
+    await tab.keyboard.press("Enter");
+    await tab.keyboard.press("Escape");
+  }
+  for (const tab of [page, other]) {
+    await tab.bringToFront();
+    await expect(tab.locator(".wb-save")).toHaveText("Saved");
+  }
+  await other.reload();
+  await expect(shape(other, /sticky note/)).toHaveCount(1);
+  await expect(shape(other, /ellipse/i)).toHaveCount(1);
+});
+
+test("a file from today's Excalidraw opens whole and goes back as it was", async ({ page }) => {
+  await page.goto("/whiteboard");
+  await expect(page.getByRole("button", { name: "Import .excalidraw", exact: true })).toBeEnabled();
+  const common = { groupIds: [], frameId: "frame", index: "a1", roughness: 1 };
+  const elements = [
+    { ...rectangle(20, 20, 100, 60, { id: "a" }), ...common, groupIds: ["g"] },
+    { ...rectangle(300, 200, 100, 60, { id: "b" }), ...common, groupIds: ["g"] },
+    {
+      ...rectangle(120, 50, 180, 180, { id: "elbow", roundness: null }),
+      ...common,
+      type: "arrow",
+      elbowed: true,
+      points: [
+        [0, 0],
+        [90, 0],
+        [90, 180],
+        [180, 180],
+      ],
+      startBinding: { elementId: "a", fixedPoint: [1, 0.5], focus: 0, gap: 0 },
+      endBinding: { elementId: "b", fixedPoint: [0, 0.5], focus: 0, gap: 0 },
+      startArrowhead: null,
+      endArrowhead: "triangle",
+      fixedSegments: null,
+    },
+    {
+      ...rectangle(30, 120, 60, 20, { id: "ink" }),
+      ...common,
+      type: "freedraw",
+      points: [
+        [0, 0],
+        [30, 20],
+        [60, 0],
+      ],
+      pressures: [0.2, 0.9, 0.4],
+      simulatePressure: false,
+    },
+    {
+      ...rectangle(0, 400, 320, 180, { id: "video" }),
+      type: "embeddable",
+      link: "https://video.example/watch",
+    },
+    { ...rectangle(0, 0, 440, 300, { id: "frame" }), type: "frame", name: "First idea" },
+  ];
+  const file = { ...emptyScene(), elements };
+  const outside: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("video.example")) outside.push(request.url());
+  });
+  await page.getByLabel("Import Excalidraw file").setInputFiles({
+    name: "Today.excalidraw",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(file)),
+  });
+  await page.getByRole("button", { name: "Open Today", exact: true }).click();
+  await expect(shape(page, /section.*First idea/i)).toHaveCount(1);
+  await expect(page.locator(".wb-svg")).toContainText("video.example");
+  const download = page.waitForEvent("download");
+  await exportAs(page, "Excalidraw file");
+  const out = JSON.parse(await readFile(await (await download).path(), "utf8"));
+  expect(out.elements).toEqual(JSON.parse(JSON.stringify(elements)));
+  expect(outside).toEqual([]);
+});
+
+test("a pen draws with a palm on the screen, and two fingers move the board", async ({ page }) => {
+  await page.goto("/whiteboard");
+  await createBoard(page, "Sketch");
+  await canvasOf(page).focus();
+  await page.keyboard.press("p");
+  const send = (
+    type: string,
+    pointerType: string,
+    pointerId: number,
+    [x, y]: readonly [number, number],
+  ) =>
+    canvasOf(page).evaluate(
+      (target, at) => {
+        const box = target.getBoundingClientRect();
+        // A made-up pointer can't be captured.
+        target.setPointerCapture = () => {};
+        target.dispatchEvent(
+          new PointerEvent(at.type, {
+            bubbles: true,
+            cancelable: true,
+            pointerId: at.pointerId,
+            pointerType: at.pointerType,
+            pressure: 0.7,
+            buttons: at.type === "pointerup" ? 0 : 1,
+            clientX: box.right - 200 + at.x,
+            clientY: box.top + 150 + at.y,
+          }),
+        );
+      },
+      { type, pointerType, pointerId, x, y },
+    );
+  // The palm lands first, as it does.
+  await send("pointerdown", "touch", 5, [100, 200]);
+  await send("pointerdown", "pen", 6, [0, 0]);
+  for (let i = 1; i < 8; i++) {
+    await send("pointermove", "pen", 6, [i * 10, i * 5]);
+    await send("pointermove", "touch", 5, [100, 200 + i * 6]);
+  }
+  await send("pointerup", "pen", 6, [70, 35]);
+  await send("pointerup", "touch", 5, [100, 240]);
+  await expect(shape(page, /pen stroke/)).toHaveCount(1);
+  const zoom = page.getByRole("button", { name: /^Reset zoom/ });
+  await expect(zoom).toHaveAccessibleName(/100/);
+  // Now a finger moves the board, and two zoom it.
+  await send("pointerdown", "touch", 7, [0, 0]);
+  await send("pointerdown", "touch", 8, [40, 0]);
+  await send("pointermove", "touch", 8, [80, 0]);
+  await send("pointerup", "touch", 8, [80, 0]);
+  await send("pointerup", "touch", 7, [0, 0]);
+  await expect(zoom).toHaveAccessibleName(/200/);
+  await expect(shape(page, /pen stroke/)).toHaveCount(1);
+});
+
+/** A made-up finger, since a real one can't be captured or timed from here. */
+async function finger(
+  page: Page,
+  type: "pointerdown" | "pointermove" | "pointerup",
+  [clientX, clientY]: [number, number],
+) {
+  // An open menu hides the canvas from its role.
+  await page.locator(".wb-canvas").evaluate(
+    (target, at) => {
+      target.setPointerCapture = () => {};
+      target.dispatchEvent(
+        new PointerEvent(at.type, {
+          bubbles: true,
+          cancelable: true,
+          pointerId: 21,
+          pointerType: "touch",
+          buttons: at.type === "pointerup" ? 0 : 1,
+          clientX: at.clientX,
+          clientY: at.clientY,
+        }),
+      );
+    },
+    { type, clientX, clientY },
+  );
+}
+const pin = (page: Page, name: RegExp) => page.getByRole("button", { name });
+const conversation = (page: Page) => page.getByRole("region", { name: "Comment", exact: true });
+const onScreen = (found: Locator) =>
+  found.evaluate((element) => {
+    const { left, top, right, bottom } = element.getBoundingClientRect();
+    return left >= 0 && top >= 0 && right <= innerWidth && bottom <= innerHeight;
+  });
+const isPhone = (page: Page) => (page.viewportSize()?.width ?? 0) < 768;
+async function showComments(page: Page) {
+  if (isPhone(page)) {
+    await page.getByRole("button", { name: "Board menu" }).click();
+    await page.getByRole("menuitem", { name: /^Comments/ }).click();
+  } else await page.getByRole("button", { name: /^Comments/ }).click();
+}
+/** A new board with one rectangle, chosen, in the middle of the screen. */
+async function boardWithBox(page: Page, name: string) {
+  await page.goto("/whiteboard");
+  await createBoard(page, name);
+  await canvasOf(page).focus();
+  await page.keyboard.press("r");
+  await page.keyboard.press("Enter");
+  await expect(shape(page, /rectangle at/)).toHaveCount(1);
+}
+
+test("a comment on a shape is answered, moves with it, is resolved and found again", async ({
+  page,
+}) => {
+  await boardWithBox(page, "Talked about");
+  await page.keyboard.press("c");
+  await page.keyboard.press("Enter");
+  const words = page.getByRole("textbox", { name: "Write a comment" });
+  await expect(words).toBeFocused();
+  // The keys that choose tools and delete shapes are only letters here.
+  await page.keyboard.type("Is this the right size? nrv");
+  await page.keyboard.press("Backspace");
+  await page.keyboard.press("Control+Enter");
+  const card = conversation(page);
+  await expect(card.getByText("Is this the right size? nr", { exact: true })).toBeVisible();
+  expect(await onScreen(card)).toBe(true);
+  await card.getByRole("textbox", { name: "Reply" }).fill("Twice as wide");
+  await card.getByRole("button", { name: "Reply", exact: true }).click();
+  await expect(card.getByRole("listitem")).toHaveCount(2);
+  await card.getByRole("button", { name: "Edit comment" }).last().click();
+  await card.getByRole("textbox", { name: "Edit your comment" }).fill("Three times as wide");
+  await card.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(card.getByText("Three times as wide")).toBeVisible();
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  // Escape gives the focus back to the pin, which says what is in it.
+  await card.getByRole("textbox", { name: "Reply" }).press("Escape");
+  const mark = pin(page, /^Comment by .*Is this the right size\? nr, 1 reply$/);
+  await expect(mark).toBeFocused();
+  const [x, y] = await middleOf(mark);
+  await shape(page, /1\. rectangle at/).focus();
+  await page.keyboard.press("Enter");
+  await expect(canvasOf(page)).toBeFocused();
+  for (let i = 0; i < 4; i++) await page.keyboard.press("Shift+ArrowDown");
+  const [toX, toY] = await middleOf(mark);
+  expect([Math.round(toX - x), Math.round(toY - y)]).toEqual([0, 40]);
+  // Undo is for the drawing: what was said stays.
+  for (let i = 0; i < 5; i++) await page.keyboard.press("Control+z");
+  await expect(shape(page, /rectangle at/)).toHaveCount(0);
+  await expect(mark).toHaveCount(1);
+  await expect(page.locator(".wb-save")).toHaveText("Saved");
+  await page.reload();
+  await mark.click();
+  await conversation(page).getByRole("button", { name: "Resolve" }).click();
+  await expect(mark).toHaveCount(0);
+  await showComments(page);
+  const list = page.getByRole("region", { name: "Comments on this board" });
+  await expect(list.getByText("Every comment is resolved.", { exact: false })).toBeVisible();
+  await list.getByRole("checkbox", { name: "Show resolved (1)" }).check();
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await list.getByRole("button", { name: /Is this the right size/ }).click();
+  await conversation(page).getByRole("button", { name: "Open again" }).click();
+  await expect(mark).toHaveCount(1);
+  expect(await onScreen(mark)).toBe(true);
+  // Words not sent yet wait for the next comment, wherever that goes.
+  await canvasOf(page).focus();
+  await page.keyboard.press("Escape");
+  await expect(conversation(page)).toHaveCount(0);
+  for (const typed of ["And the", " colour?"]) {
+    await page.keyboard.press("c");
+    await canvasOf(page).click({ position: { x: 60, y: 130 } });
+    await page.keyboard.type(typed);
+    await page.keyboard.press("Escape");
+    await expect(canvasOf(page)).toBeFocused();
+  }
+  await page.keyboard.press("c");
+  await canvasOf(page).click({ position: { x: 90, y: 160 } });
+  await expect(page.getByRole("textbox", { name: "Write a comment" })).toHaveValue(
+    "And the colour?",
+  );
+});
+
+test("a deleted comment comes back with Undo, and files leave comments out", async ({ page }) => {
+  await boardWithBox(page, "Private talk");
+  await page.keyboard.press("c");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Not for the client");
+  await page.keyboard.press("Control+Enter");
+  await conversation(page).getByRole("button", { name: "Delete comment" }).click();
+  await expect(pin(page, /^Comment by/)).toHaveCount(0);
+  await expect(canvasOf(page)).toBeFocused();
+  // The message's own Undo, not the board's.
+  await page
+    .locator("[data-sonner-toast]", { hasText: "Deleted the comment" })
+    .getByRole("button", { name: "Undo", exact: true })
+    .click();
+  await expect(pin(page, /Not for the client/)).toHaveCount(1);
+  const saved = page.waitForEvent("download");
+  await exportAs(page, "Excalidraw file");
+  const file = await readFile(await (await saved).path(), "utf8");
+  expect(file).toContain("rectangle");
+  expect(file).not.toContain("Not for the client");
+  await page.goto("/whiteboard");
+  await boardAction(page, "Private talk", "Duplicate");
+  await page.getByRole("button", { name: "Open Private talk — copy", exact: true }).click();
+  await expect(shape(page, /rectangle at/)).toHaveCount(1);
+  await expect(pin(page, /^Comment by/)).toHaveCount(0);
+});
+
+test("a right click offers what can be done there", async ({ page }) => {
+  await boardWithBox(page, "Right click");
+  const canvas = canvasOf(page);
+  const [x, y] = await middleOf(canvas);
+  await page.keyboard.press("Escape");
+  await page.mouse.click(x, y, { button: "right" });
+  const menu = page.getByRole("menu");
+  await expect(menu.getByRole("menuitem", { name: /^Duplicate/ })).toBeVisible();
+  expect((await new AxeBuilder({ page }).include("[role=menu]").analyze()).violations).toEqual([]);
+  await menu.getByRole("menuitem", { name: /^Edit text/ }).click();
+  // The words go straight into the shape, with nothing to click first.
+  await page.keyboard.type("Dock");
+  await page.keyboard.press("Escape");
+  await expect(shape(page, /rectangle “Dock”/)).toHaveCount(1);
+  await page.mouse.click(x, y, { button: "right" });
+  await page.getByRole("menuitem", { name: /^Copy(?! style)/ }).click();
+  await page.mouse.click(x + 90, y + 160, { button: "right" });
+  await page.getByRole("menuitem", { name: /^Paste here/ }).click();
+  await expect(shape(page, /rectangle “Dock”/)).toHaveCount(2);
+  await page.keyboard.press("Control+z");
+  await expect(shape(page, /rectangle “Dock”/)).toHaveCount(1);
+  await page.mouse.click(x + 90, y + 160, { button: "right" });
+  await page.getByRole("menuitem", { name: /^Add a sticky note/ }).click();
+  await page.keyboard.type("Rope");
+  await page.keyboard.press("Escape");
+  await expect(shape(page, /sticky note “Rope”/)).toHaveCount(1);
+  // The keyboard's own way in, for what is chosen.
+  await canvas.focus();
+  await page.keyboard.press("Shift+F10");
+  await page.getByRole("menuitem", { name: /^Delete/ }).press("Enter");
+  await expect(shape(page, /sticky note/)).toHaveCount(0);
+  await expect(canvas).toBeFocused();
+});
+
+test("a finger resting on a shape opens its menu, and one that moves does not", async ({
+  page,
+}) => {
+  await boardWithBox(page, "Long press");
+  const at = await middleOf(canvasOf(page));
+  await finger(page, "pointerdown", at);
+  await finger(page, "pointermove", [at[0] + 30, at[1] + 30]);
+  // Longer than a press has to rest for.
+  await page.waitForTimeout(700);
+  await finger(page, "pointerup", [at[0] + 30, at[1] + 30]);
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await finger(page, "pointerdown", [at[0] + 30, at[1] + 30]);
+  await expect(page.getByRole("menuitem", { name: /^Duplicate/ })).toBeVisible();
+  await finger(page, "pointerup", [at[0] + 30, at[1] + 30]);
+  await expect(page.getByRole("menuitem", { name: /^Duplicate/ })).toBeVisible();
+  await expect.poll(() => onScreen(page.getByRole("menu"))).toBe(true);
+  await page.getByRole("menuitem", { name: /^Duplicate/ }).click();
+  await expect(shape(page, /rectangle at/)).toHaveCount(2);
+});
+
+test("sticky notes come one after another, and one from each pasted line", async ({ page }) => {
+  await page.goto("/whiteboard");
+  await createBoard(page, "Ideas in a row");
+  await canvasOf(page).focus();
+  await page.keyboard.press("n");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("First");
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("Second");
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("Third");
+  await page.keyboard.press("Escape");
+  for (const words of ["First", "Second", "Third"])
+    await expect(shape(page, new RegExp(`sticky note “${words}”`))).toHaveCount(1);
+  // Side by side, not on top of each other.
+  const places = await shape(page, /sticky note “/).allTextContents();
+  expect(new Set(places.map((words) => words.replace(/.* at /, ""))).size).toBe(3);
+  await canvasOf(page).evaluate((target) => {
+    const data = new DataTransfer();
+    data.setData("text/plain", "- Buy bulbs\n- Dig the bed\n\n- Water it");
+    target.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true }));
+  });
+  await page.getByRole("button", { name: "Make sticky notes", exact: true }).click();
+  for (const words of ["Buy bulbs", "Dig the bed", "Water it"])
+    await expect(shape(page, new RegExp(`sticky note “${words}”`))).toHaveCount(1);
+  await expect(shape(page, /sticky note/)).toHaveCount(6);
+  // One step back is the text as it was pasted.
+  await canvasOf(page).focus();
+  await page.keyboard.press("Control+z");
+  await expect(shape(page, /sticky note/)).toHaveCount(3);
+});
+
+test("a sticker goes where it is put, by pointer or by key", async ({ page }) => {
+  await boardWithBox(page, "Votes");
+  await page.getByRole("button", { name: "Sticker (S)", exact: true }).click();
+  await page.getByRole("button", { name: "Thumbs up", exact: true }).click();
+  const [x, y] = await middleOf(canvasOf(page));
+  await page.mouse.click(x - 40, y + 120);
+  await expect(shape(page, /👍/)).toHaveCount(1);
+  await page.keyboard.press("Enter");
+  await expect(shape(page, /👍/)).toHaveCount(2);
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+});
+
+test("several shapes are chosen without a mouse, and what happened is read out", async ({
+  page,
+}) => {
+  await boardWithBox(page, "By keyboard");
+  const said = page.locator("[role=status]", { hasText: /./ });
+  await expect(said.filter({ hasText: "Added rectangle" })).toHaveCount(1);
+  await page.keyboard.press("o");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("ArrowRight");
+  await expect(said.filter({ hasText: /^Moved to -?\d+, -?\d+$/ })).toHaveCount(1);
+  const [box, circle] = [shape(page, /1\. rectangle/), shape(page, /2\. ellipse/)];
+  await box.focus();
+  await page.keyboard.press("Enter");
+  await circle.focus();
+  await page.keyboard.press("Shift+Enter");
+  await expect(circle).toHaveAttribute("aria-pressed", "true");
+  await expect(box).toHaveAttribute("aria-pressed", "true");
+  await expect(said.filter({ hasText: "2 shapes selected" })).toHaveCount(1);
+  await canvasOf(page).focus();
+  await page.keyboard.press("Delete");
+  await expect(said.filter({ hasText: "Deleted 2 shapes" })).toHaveCount(1);
+  await expect(shape(page, /rectangle|ellipse/)).toHaveCount(0);
+  await expect(canvasOf(page)).toBeFocused();
+  await page.keyboard.press("Control+z");
+  await expect(said.filter({ hasText: "Undone" })).toHaveCount(1);
+  await expect(circle).toHaveCount(1);
+});
+
+test("the map shows the whole board and goes where it is pressed", async ({ page }) => {
+  test.skip(isPhone(page), "A phone has no room for the map.");
+  await boardWithBox(page, "Big board");
+  const before = await middleOf(page.locator(".wb-svg rect").first());
+  await page.getByRole("button", { name: "Map of the board", exact: true }).click();
+  const map = page.getByRole("img", { name: "Map of the board" });
+  await expect(map).toBeVisible();
+  const b = await map.boundingBox();
+  if (!b) throw new Error("No map");
+  await page.mouse.click(b.x + 20, b.y + 20);
+  await expect
+    .poll(async () => (await middleOf(page.locator(".wb-svg rect").first()))[0] - before[0])
+    .toBeGreaterThan(40);
+  // Shift and 2 goes back to what is chosen.
+  await canvasOf(page).focus();
+  await page.keyboard.press("Shift+Digit2");
+  // In the middle of what the style panel leaves clear, on a screen wide enough to have one.
+  const [middle] = await middleOf(canvasOf(page));
+  const x = middle + ((page.viewportSize()?.width ?? 0) > 900 ? 128 : 0);
+  await expect
+    .poll(async () => Math.abs((await middleOf(page.locator(".wb-svg rect").first()))[0] - x))
+    .toBeLessThan(3);
+  await page.reload();
+  await expect(map).toBeVisible();
+});
+
+test("a deleted board comes back as the same board, and goes for good if it is not asked for", async ({
+  page,
+}) => {
+  await boardWithBox(page, "Second thoughts");
+  await expect(page.locator(".wb-save")).toHaveText("Saved");
+  const address = page.url();
+  await page.goto("/whiteboard");
+  await boardAction(page, "Second thoughts", "Delete");
+  const card = page.getByRole("article", { name: "Second thoughts", exact: true });
+  await expect(card).toHaveCount(0);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(card).toBeVisible();
+  // Its address, and so whoever it is shared with, is as it was.
+  await page.goto(address);
+  await expect(shape(page, /rectangle at/)).toHaveCount(1);
+  await page.goto("/whiteboard");
+  await boardAction(page, "Second thoughts", "Delete");
+  await expect(card).toHaveCount(0);
+  // Leaving while Undo is still on offer: the deletion that was announced still happens.
+  await page.reload();
+  await expect(page.getByRole("article").first()).toBeVisible();
+  await expect(card).toHaveCount(0);
+  await page.goto(address);
+  await expect(page.locator(".wb-canvas")).toHaveCount(0);
+  await expect(page.getByRole("article").first()).toBeVisible();
+  const waiting = () =>
+    page.evaluate(() => Object.keys(localStorage).some((k) => k.startsWith("whiteboard.deleting")));
+  await expect.poll(waiting, { timeout: 20_000 }).toBe(false);
+  await page.reload();
+  await expect(page.getByRole("article").first()).toBeVisible();
+  await expect(card).toHaveCount(0);
+});
+
+test("a sticker goes with the note it is on, and is deleted and restored with it", async ({
+  page,
+}) => {
+  await page.goto("/whiteboard");
+  await createBoard(page, "Voted");
+  const canvas = canvasOf(page);
+  await canvas.focus();
+  await page.keyboard.press("n");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Bridge");
+  await page.keyboard.press("Escape");
+  const note = page.locator(".wb-svg rect").first();
+  const thumb = page.locator(".wb-svg text", { hasText: "👍" });
+  const [x, y] = await middleOf(note);
+  await page.getByRole("button", { name: "Sticker (S)", exact: true }).click();
+  await page.getByRole("button", { name: "Thumbs up", exact: true }).click();
+  await page.mouse.click(x + 40, y + 45);
+  await expect(thumb).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  const apart = async () => {
+    const [[a, b], [c, d]] = [await middleOf(note), await middleOf(thumb.first())];
+    return [Math.round(c - a), Math.round(d - b)];
+  };
+  const before = await apart();
+  // By pointer, taken by a corner that the sticker isn't on.
+  await drag(page, [x - 40, y - 40], [x - 10, y + 40]);
+  await expect.poll(async () => Math.round((await middleOf(note))[1] - y)).toBeGreaterThan(50);
+  expect(await apart()).toEqual(before);
+  // By key.
+  await page.keyboard.press("Shift+ArrowUp");
+  expect(await apart()).toEqual(before);
+  await canvas.focus();
+  await page.keyboard.press("Control+d");
+  await expect(thumb).toHaveCount(2);
+  await page.keyboard.press("Control+z");
+  await expect(thumb).toHaveCount(1);
+  await shape(page, /sticky note “Bridge”/).focus();
+  await page.keyboard.press("Enter");
+  await canvas.focus();
+  await page.keyboard.press("Delete");
+  await expect(thumb).toHaveCount(0);
+  await page.keyboard.press("Control+z");
+  await expect(thumb).toHaveCount(1);
+  expect(await apart()).toEqual(before);
+});
+
+test("the finger that opens the menu chooses nothing from it when it lifts", async ({ page }) => {
+  await boardWithBox(page, "Held");
+  const b = await canvasOf(page).boundingBox();
+  if (!b) throw new Error("No canvas");
+  const menu = page.getByRole("menu");
+  // Near the bottom the menu opens upwards, over the finger.
+  for (const part of [0.25, 0.5, 0.75]) {
+    const at: [number, number] = [b.x + b.width / 2, b.y + b.height * part];
+    await finger(page, "pointerdown", at);
+    await expect(menu).toBeVisible();
+    // Whatever is under the finger by now gets the lift.
+    await page.evaluate(([x, y]) => {
+      const under = document.elementFromPoint(x as number, y as number);
+      for (const row of [under, document.querySelector("[role=menuitem]")])
+        row?.dispatchEvent(
+          new PointerEvent("pointerup", { bubbles: true, pointerId: 1, pointerType: "touch" }),
+        );
+    }, at);
+    await expect(menu).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+  }
+  await expect(shape(page, /rectangle at/)).toHaveCount(1);
+});
+
+test("a box of words has the browser's own menu, and a comment being corrected is kept", async ({
+  page,
+}) => {
+  await boardWithBox(page, "Words");
+  const canvas = canvasOf(page);
+  await canvas.focus();
+  await page.keyboard.press("Enter");
+  const words = page.locator(".wb-canvas textarea");
+  await expect(words).toBeFocused();
+  await words.click({ button: "right" });
+  await page.keyboard.press("Shift+F10");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(words).toBeFocused();
+  await page.keyboard.type("Dock");
+  await page.keyboard.press("Escape");
+  await expect(shape(page, /rectangle “Dock”/)).toHaveCount(1);
+  await canvas.focus();
+  await page.keyboard.press("c");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Too wde");
+  await page.keyboard.press("Control+Enter");
+  const talk = conversation(page);
+  await expect(talk.getByText("Too wde")).toBeVisible();
+  await talk.getByRole("button", { name: /^Edit/ }).click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(", I think");
+  // Closed by accident, the correction is still there.
+  await talk.getByRole("button", { name: /^Close/ }).click();
+  await expect(talk).toHaveCount(0);
+  await pin(page, /^Comment by/).click();
+  await expect(talk.getByRole("textbox").first()).toHaveValue("Too wde, I think");
+});
+
+test("a vote is held on the sticky notes, counted when it ends, and puts the best first", async ({
+  page,
+}) => {
+  await page.goto("/whiteboard");
+  await createBoard(page, "Which first");
+  const canvas = canvasOf(page);
+  await canvas.focus();
+  await page.keyboard.press("n");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Fence");
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("Pond");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Shift+Digit1");
+  const menu = async (item: string) => {
+    await page.getByRole("button", { name: "Board menu" }).click();
+    await page.getByRole("menuitem", { name: item }).click();
+  };
+  await menu("Start a vote…");
+  const dialog = page.getByRole("dialog", { name: "Start a vote" });
+  await dialog.getByRole("textbox", { name: "Question" }).fill("What do we build?");
+  await dialog.getByRole("combobox", { name: "Votes for each person" }).selectOption("2");
+  await expect(dialog.getByRole("radio", { name: "All sticky notes (2)" })).toBeChecked();
+  expect((await new AxeBuilder({ page }).include("[role=dialog]").analyze()).violations).toEqual(
+    [],
+  );
+  await dialog.getByRole("button", { name: "Start the vote" }).click();
+  const panel = page.getByRole("region", { name: "Vote", exact: true });
+  await expect(panel.getByText("You have 2 of 2 votes left.")).toBeVisible();
+  const pond = page.getByRole("button", { name: /^Vote for sticky note “Pond”/ });
+  // By pointer, then by key.
+  await pond.click();
+  await pond.press("Enter");
+  await expect(panel.getByText("You have used all your votes.")).toBeVisible();
+  await expect(pond).toHaveAccessibleName("Vote for sticky note “Pond”, 2 votes from you");
+  await page.getByRole("button", { name: /^Vote for sticky note “Fence”/ }).click({ force: true });
+  await expect(pond).toHaveAccessibleName(/2 votes from you/);
+  await page.getByRole("button", { name: "Take back a vote for sticky note “Pond”" }).click();
+  await page.getByRole("button", { name: /^Vote for sticky note “Fence”/ }).click();
+  await page.getByRole("button", { name: "Take back a vote for sticky note “Fence”" }).click();
+  // Its button went with the vote, and left the focus beside it.
+  await expect(page.getByRole("button", { name: /^Vote for sticky note “Fence”/ })).toBeFocused();
+  await pond.click();
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  // Undo is for the drawing: nobody's vote is taken away by it.
+  await canvas.focus();
+  await page.keyboard.press("Control+z");
+  await page.keyboard.press("Control+Shift+z");
+  await expect(pond).toHaveAccessibleName(/2 votes from you/);
+  await expect(page.locator(".wb-save")).toHaveText("Saved");
+  await page.reload();
+  await panel.getByRole("button", { name: "End the vote" }).click();
+  const result = page.getByRole("region", { name: "Vote result" });
+  await expect(result.getByText("2 votes from 1 person.")).toBeVisible();
+  await expect(result.getByRole("listitem")).toHaveText([/Pond.*2 votes/]);
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  const [fence, winner] = [/sticky note “Fence” at/, /sticky note “Pond” at/];
+  const before = await shape(page, fence).textContent();
+  await result.getByRole("button", { name: "Arrange by votes" }).click();
+  const place = (words: string | null) => words?.replace(/.* at /, "");
+  await expect.poll(async () => place(await shape(page, winner).textContent())).toBe(place(before));
+  await result.getByRole("button", { name: "Close the result" }).click();
+  await expect(result).toHaveCount(0);
+  await menu("Result of the last vote");
+  await result.getByRole("button", { name: "Delete the vote" }).click();
+  await expect(result).toHaveCount(0);
+  await page
+    .locator("[data-sonner-toast]", { hasText: "Deleted the vote" })
+    .getByRole("button", { name: "Undo", exact: true })
+    .click();
+  await menu("Result of the last vote");
+  await expect(result.getByText("2 votes from 1 person.")).toBeVisible();
+});
+
+test("shapes behind More shapes hold words, take arrows and grow a diagram", async ({ page }) => {
+  await page.goto("/whiteboard");
+  await createBoard(page, "Shapes");
+  const canvas = canvasOf(page);
+  await page.getByRole("button", { name: "More shapes (G)" }).click();
+  const picker = page.getByRole("dialog", { name: "Shapes" });
+  await expect(picker.getByRole("button")).toHaveCount(12);
+  await expect(picker).toHaveCSS("opacity", "1");
+  expect((await new AxeBuilder({ page }).include(".wb-stickers").analyze()).violations).toEqual([]);
+  await picker.getByRole("button", { name: "Triangle" }).click();
+  await expect(page.getByRole("button", { name: "More shapes (G)" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  // Drawn by dragging from one corner to the other.
+  const box = (await canvas.boundingBox()) as { x: number; y: number; width: number };
+  // Clear of the style panel where there is room for one beside it.
+  const x = box.x + (box.width > 500 ? 300 : 60);
+  await page.mouse.move(x, box.y + 150);
+  await page.mouse.down();
+  await page.mouse.move(x + 60, box.y + 200);
+  await page.mouse.move(x + 120, box.y + 250, { steps: 4 });
+  await page.mouse.up();
+  await expect(shape(page, /\d\. triangle at/)).toHaveCount(1);
+  // Pressed twice in the middle, which is not filled: its words.
+  await page.mouse.dblclick(x + 60, box.y + 215);
+  await page.keyboard.type("Start");
+  await page.keyboard.press("Escape");
+  await expect(shape(page, /\d\. triangle “Start”/)).toHaveCount(1);
+  // The next step beside it is the same shape, joined by an arrow.
+  await page.mouse.click(x + 60, box.y + 247);
+  await page.locator('[data-grow="s"] circle').first().click({ force: true });
+  await page.keyboard.type("Next");
+  await page.keyboard.press("Escape");
+  await expect(shape(page, /\d\. triangle “Next”/)).toHaveCount(1);
+  await expect(shape(page, /\d\. arrow/)).toHaveCount(1);
+  // The key takes the last shape chosen, and Enter puts one down.
+  await canvas.focus();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("g");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".wb-status, [role=status]").getByText("Added triangle")).toHaveCount(
+    1,
+  );
+  await expect(shape(page, /\d\. triangle at/)).toHaveCount(1);
+  await expect(page.locator(".wb-save")).toHaveText("Saved");
+  await page.reload();
+  await expect(shape(page, /\d\. triangle “Start”/)).toHaveCount(1);
+});
+
+test("an earlier version of a board can be looked at, named and restored", async ({ page }) => {
+  await page.goto("/whiteboard");
+  await createBoard(page, "Garden path");
+  const canvas = canvasOf(page);
+  const saved = page.locator(".wb-save");
+  const add = async (words: string) => {
+    await canvas.focus();
+    await page.keyboard.press("n");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type(words);
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await expect(saved).toHaveText("Saved");
+  };
+  const open = async () => {
+    await page.getByRole("button", { name: "Board menu" }).click();
+    await page.getByRole("menuitem", { name: "Version history…" }).click();
+    const history = page.getByRole("dialog", { name: "Version history" });
+    await expect(history.getByText("Loading versions…")).toHaveCount(0);
+    return history;
+  };
+  const history = await open();
+  await expect(history.getByText(/^No earlier versions yet/)).toBeVisible();
+  await history.getByRole("button", { name: "Close version history" }).click();
+  await add("Gravel");
+  // The board as it was before this is what is kept.
+  await add("Bricks");
+  await open();
+  const entries = history.getByRole("list", { name: "Board versions" }).getByRole("listitem");
+  await expect(entries).toHaveCount(2);
+  await expect(history.getByRole("img", { name: "The board now" })).toBeVisible();
+  await expect(history).toHaveCSS("opacity", "1");
+  expect((await new AxeBuilder({ page }).include(".wb-versions").analyze()).violations).toEqual([]);
+  // One with a name.
+  await history.getByRole("textbox", { name: "Name for this version" }).fill("Both ideas");
+  await history.getByRole("button", { name: "Keep", exact: true }).click();
+  await expect(entries).toHaveCount(3);
+  await expect(entries.nth(1)).toHaveText(/^Both ideas .*You$/);
+  await entries.nth(2).getByRole("button").click();
+  await expect(history.getByRole("img", { name: /^The board on / })).toBeVisible();
+  await history.getByRole("button", { name: "Restore this version" }).click();
+  await expect(history).toHaveCount(0);
+  await expect(shape(page, /sticky note “Gravel”/)).toHaveCount(1);
+  await expect(shape(page, /sticky note “Bricks”/)).toHaveCount(0);
+  await page
+    .locator("[data-sonner-toast]", { hasText: "Restored the earlier version" })
+    .getByRole("button", { name: "Undo", exact: true })
+    .click();
+  await expect(shape(page, /sticky note “Bricks”/)).toHaveCount(1);
+  // What was there before restoring is kept too.
+  await expect(saved).toHaveText("Saved");
+  await page.reload();
+  await expect(shape(page, /sticky note “Bricks”/)).toHaveCount(1);
+  await open();
+  await expect(entries).toHaveCount(4);
+});

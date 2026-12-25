@@ -34,12 +34,13 @@ const headless = await vi.hoisted(async () => {
     univer.registerPlugin(validation.UniverDataValidationPlugin);
     univer.registerPlugin(sheetsValidation.UniverSheetsDataValidationPlugin);
     univer.registerPlugin(formatting.UniverSheetsConditionalFormattingPlugin);
+    univer.__getInjector().add(["typed-style", { useValue: { getDefaultStyle: () => ({}) } }]);
     return { univer, univerAPI: FUniver.newAPI(univer) };
   };
   return {
     core,
-    sheets,
     formula,
+    sheets,
     sheetsFormula,
     sheetsValidation,
     formatting,
@@ -65,7 +66,12 @@ vi.mock("@univerjs/presets", () => ({
 }));
 vi.mock("@univerjs/preset-sheets-core", () => ({
   UniverSheetsCorePreset: () => ({}),
+  SetDocInputStyleCommand: {
+    handler: (accessor: { get(token: string): unknown }) => accessor.get("typed-style"),
+  },
   ILayoutService: "layout",
+  IShortcutService: "shortcuts",
+  IEditorService: "editors",
   BaseFunction: headless.formula.BaseFunction,
   FormulaDataModel: headless.formula.FormulaDataModel,
   NumberValueObject: headless.formula.NumberValueObject,

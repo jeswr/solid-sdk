@@ -8,7 +8,8 @@ import {
   saveCategories,
 } from "../src/apps/money/lib/data/categories";
 import { type MoneyClient, provision, storeOf } from "../src/apps/money/lib/data/container";
-import { deleteUnusedCategory, withCategoryBack } from "../src/apps/money/lib/data/merge-category";
+import { deleteUnusedCategory } from "../src/apps/money/lib/data/merge-category";
+import { withCategoryBack } from "../src/apps/money/lib/data/undo-merge";
 import { type Category, V } from "../src/apps/money/lib/model";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 

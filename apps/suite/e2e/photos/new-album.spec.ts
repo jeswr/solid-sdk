@@ -34,16 +34,16 @@ test("photos go in a new album by typing its name, and one message opens it", as
 test("c uploads from the page, and types a letter while an album is being named", async ({
   page,
 }) => {
+  // Listened for from the start: the browser takes a moment before it reports its first one.
+  let choosers = 0;
+  page.on("filechooser", () => {
+    choosers += 1;
+  });
   await page.goto("/photos/albums");
   await expect(page.getByRole("link", { name: /^Ghent trip/ })).toBeVisible({ timeout: 30_000 });
   await page.locator("body").click({ position: { x: 5, y: 5 } });
-  const chooser = page.waitForEvent("filechooser");
   await page.keyboard.press("c");
-  await chooser;
-  let again = false;
-  page.on("filechooser", () => {
-    again = true;
-  });
+  await expect.poll(() => choosers).toBe(1);
   await page.getByRole("button", { name: "New album", exact: true }).click();
   const field = page.getByRole("textbox", { name: "Album name" });
   await expect(field).toBeFocused();
@@ -51,7 +51,7 @@ test("c uploads from the page, and types a letter while an album is being named"
   await expect(field).toHaveValue("cc");
   await page.keyboard.press("Escape");
   await expect(page.getByRole("button", { name: "New album", exact: true })).toBeFocused();
-  expect(again).toBe(false);
+  expect(choosers).toBe(1);
 });
 
 test.describe("on a touch screen", () => {

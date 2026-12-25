@@ -52,7 +52,9 @@ function grid() {
     getActiveRange: () => (state.range ? { getRange: () => state.range } : null),
     scrollToCell,
   });
+  const opened = vi.fn();
   const workbook = {
+    startEditing: opened,
     getId: () => "book",
     getActiveSheet: sheet,
     getSheetBySheetId: (id: string) => (id === "gone" ? null : sheet()),
@@ -104,6 +106,7 @@ function grid() {
     container,
     area,
     canvas,
+    opened,
     view,
     state,
     events,
@@ -168,6 +171,14 @@ describe("the view of the cells", () => {
   });
 
   // The engine's shortcuts hear every key on the page: Delete on a chart emptied the cells too.
+  // Restoring a version replaces the grid: asking the old one where its cells are broke the page.
+  it("has no cells to point at once it is let go", () => {
+    const g = grid();
+    expect(g.view.layout()).toBeDefined();
+    g.view.dispose();
+    expect(g.view.layout()).toBeUndefined();
+  });
+
   it("keeps the engine's shortcuts off while something over the cells has the keyboard", () => {
     const g = grid();
     g.view.layout();
@@ -276,6 +287,49 @@ describe("a finger on the cells", () => {
     expect(g.wheels).toEqual([]);
   });
 
+  // The second tap only chose the cell again, and what was typed next replaced its text.
+  it("opens a cell with two taps, once", async () => {
+    vi.useFakeTimers();
+    try {
+      const g = grid();
+      const tap = (x: number, time: number, init = {}) => {
+        finger(g.canvas, "down", x, 400, time, init);
+        finger(g.canvas, "up", x, 400, time + 40, init);
+        vi.runAllTimers();
+      };
+      const cells = { startRow: 0, endRow: 99, startColumn: 0, endColumn: 99 };
+      g.state.range = null;
+      tap(300, 100);
+      tap(300, 200);
+      // The cell under the second tap isn't the one under the first.
+      g.state.range = { ...cells, startRow: 98 };
+      tap(300, 5000);
+      tap(300, 5100);
+      g.state.range = cells;
+      tap(300, 7000);
+      expect(g.opened).not.toHaveBeenCalled();
+      tap(304, 7200);
+      expect(g.opened).toHaveBeenCalledOnce();
+      // A third tap starts again.
+      tap(304, 7400);
+      // Not on the headings.
+      tap(10, 9000);
+      tap(10, 9200);
+      // Too late, too far away, a mouse, or a finger that moved between.
+      tap(100, 20_000);
+      tap(100, 21_000);
+      tap(200, 21_200);
+      tap(200, 21_300, { pointerType: "mouse" });
+      finger(g.canvas, "down", 200, 400, 21_350);
+      finger(g.canvas, "move", 200, 300, 21_360);
+      finger(g.canvas, "up", 200, 300, 21_370);
+      tap(200, 21_400);
+      expect(g.opened).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("glides on when it leaves the sheet moving, until the next touch", async () => {
     const g = grid();
     finger(g.canvas, "down", 300, 400);
@@ -295,7 +349,7 @@ describe("a finger on the cells", () => {
     const canvas = document.createElement("canvas");
     canvas.id = "univer-sheet-main-canvas_book";
     document.body.append(canvas);
-    const stop = scrollByTouch(document.body, { wheel }, () => false);
+    const stop = scrollByTouch(document.body, { wheel, open: vi.fn() }, () => false);
     finger(canvas, "down", 0, 0);
     finger(canvas, "move", 0, 10, 200);
     finger(canvas, "up", 0, 10, 210);

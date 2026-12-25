@@ -251,9 +251,10 @@ export class IssuesTaskStore extends TaskStore {
   }
   override async listTasks(
     container: string,
-    { strict = false, skipInvalid = false } = {},
+    options: Parameters<TaskStore["listTasks"]>[1] = {},
   ): Promise<StoredTask[]> {
-    if (!this.trackers.has(container)) return super.listTasks(container, { strict, skipInvalid });
+    if (!this.trackers.has(container)) return super.listTasks(container, options);
+    const { strict = false, skipInvalid = false } = options;
     const tasks: StoredTask[] = [];
     const members = (await this.issuesIO.list(container, { strict })).filter((url) =>
       isIssueMember(url, container),

@@ -24,7 +24,7 @@ import { CATALOGUE } from "../lib/data/metrics";
 import type { ReadingChange } from "../lib/data/readings";
 import { type FinishedImport, undoImport } from "../lib/data/undo-import";
 import { momentLabel, readingText } from "../lib/format";
-import type { Measurement } from "../lib/model";
+import type { Measurement, MetricKind } from "../lib/model";
 import { useHealth } from "../state/health-context";
 import { ImportOutcome } from "./import-outcome";
 
@@ -440,6 +440,9 @@ function Outcome({
   children: ReactNode;
 }) {
   const count = (key: keyof SavedMonth) => readingsIn(measuredIn(result[key]));
+  const tooMany: Partial<Record<MetricKind, number>> = {};
+  for (const { kind } of result.tooMany)
+    if (kind !== "diastolic") tooMany[kind] = (tooMany[kind] ?? 0) + 1;
   return (
     <div className="hlt-import-preview">
       <h3>{title}</h3>
@@ -454,11 +457,7 @@ function Outcome({
             or one from another file.
           </p>
         )}
-        <ImportOutcome
-          known={count("known")}
-          leftOut={count("leftOut")}
-          tooMany={count("tooMany")}
-        />
+        <ImportOutcome known={count("known")} leftOut={count("leftOut")} tooMany={tooMany} />
         {count("known") > 0 && count("added") > 0 && (
           <p>
             A row that changed since it was last imported is added as a new reading, beside the old

@@ -116,6 +116,13 @@ it("IconButton pairs its name with a keyboard tooltip and prevents disabled acti
   expect(button.dataset.slot).toBe("button");
   fireEvent.click(button);
   expect(onClick).not.toHaveBeenCalled();
+  // A dialog opened with Enter puts focus on its first button: no tooltip to take the first Escape.
+  fireEvent.keyDown(document.body, { key: "Enter" });
+  fireEvent.focus(button);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  fireEvent.blur(button);
+  fireEvent.keyDown(document.body, { key: "Tab" });
   fireEvent.focus(button);
   await waitFor(() => expect(screen.getByRole("tooltip").textContent).toBe("Add a file"));
   expect(

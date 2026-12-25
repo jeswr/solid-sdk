@@ -145,38 +145,6 @@ describe("Drive conversion through Docs' real create and import path", () => {
     );
   });
 
-  it.each([
-    false,
-    true,
-  ])("imports on a server whose PUT answers have no ETag (fails: %s)", async (fails) => {
-    // Community Solid Server. Every import into Docs used to fail there, and so did its clean-up.
-    const { pod, session, source } = await fixture(
-      "versionless.docx",
-      await readFile("e2e/fixtures/docs-import.docx"),
-    );
-    const before = pod.snapshot();
-    const versionless: typeof fetch = async (input, init) => {
-      if (fails && init?.method === "PUT" && /\/updates\/[^/]+$/.test(String(input)))
-        return new Response(null, { status: 500 });
-      const response = await pod.fetch(input, init);
-      if (init?.method !== "PUT") return response;
-      const headers = new Headers(response.headers);
-      headers.delete("etag");
-      // It answers a replaced file with 205, which may not have a body.
-      const status = new Headers(init.headers).has("if-match") ? 205 : response.status;
-      return new Response(null, { status, headers });
-    };
-    const opened = openWithDocs(source, { ...session, fetch: versionless }, vi.fn());
-    const documents = ({ resources }: typeof before) =>
-      resources.map(([url]) => url).filter((url) => url.startsWith(`${DEMO_ROOT}docs/`));
-    if (!fails) {
-      await opened;
-      expect(documents(pod.snapshot()).some((url) => url.includes("/assets/"))).toBe(true);
-      return;
-    }
-    await expect(opened).rejects.not.toThrow("couldn't be fully removed");
-    expect(documents(pod.snapshot())).toEqual(documents(before));
-  });
   // Community Solid Server answers a save without an ETag. No file could be imported there: the
   // second save was refused before it was sent, and so was tidying up what the first had made.
   describe("on a server that doesn't answer a save with a validator", () => {
@@ -221,6 +189,39 @@ describe("Drive conversion through Docs' real create and import path", () => {
         await validatorOf(url, "longer", async () => new Response(null, { status: 404 })),
       ).toBe(null);
     });
+  });
+
+  it.each([
+    false,
+    true,
+  ])("imports on a server whose PUT answers have no ETag (fails: %s)", async (fails) => {
+    // Community Solid Server. Every import into Docs used to fail there, and so did its clean-up.
+    const { pod, session, source } = await fixture(
+      "versionless.docx",
+      await readFile("e2e/fixtures/docs-import.docx"),
+    );
+    const before = pod.snapshot();
+    const versionless: typeof fetch = async (input, init) => {
+      if (fails && init?.method === "PUT" && /\/updates\/[^/]+$/.test(String(input)))
+        return new Response(null, { status: 500 });
+      const response = await pod.fetch(input, init);
+      if (init?.method !== "PUT") return response;
+      const headers = new Headers(response.headers);
+      headers.delete("etag");
+      // It answers a replaced file with 205, which may not have a body.
+      const status = new Headers(init.headers).has("if-match") ? 205 : response.status;
+      return new Response(null, { status, headers });
+    };
+    const opened = openWithDocs(source, { ...session, fetch: versionless }, vi.fn());
+    const documents = ({ resources }: typeof before) =>
+      resources.map(([url]) => url).filter((url) => url.startsWith(`${DEMO_ROOT}docs/`));
+    if (!fails) {
+      await opened;
+      expect(documents(pod.snapshot()).some((url) => url.includes("/assets/"))).toBe(true);
+      return;
+    }
+    await expect(opened).rejects.not.toThrow("couldn't be fully removed");
+    expect(documents(pod.snapshot())).toEqual(documents(before));
   });
 
   it("reports a cleanup refusal instead of hiding a partial create", async () => {

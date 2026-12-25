@@ -9,13 +9,38 @@ projections on the active pod.
 The demo session uses the same service against the browser's persistent demo pod.
 
 The editor has one header (back, name, save state, comments, charts, Share), one row of menus
-(File, Edit, View, Insert, Format, Data) and Univer's toolbar in its one-row form. Below
-1024 px the menus fold into one Menu button and the toolbar is hidden; every toolbar action is
-also in a menu. `components/sheet-data-menus.tsx` lists the entries and
-`lib/engine/commands.ts` maps each to a Univer command. An entry runs after its menu has
+(File, Edit, View, Insert, Format, Data, Help) and the suite's own toolbar
+(`components/sheet-toolbar.tsx`; Univer's is off). Below 1024 px the menus fold into one Menu
+button. On a computer, tools that don't fit move into "More tools"; on a phone the bar scrolls
+sideways, most used first, and a list there opens on a tap, not as the finger lands. A view-only
+spreadsheet shows only zoom, filter and, on a phone, comment. The menus are one Tab stop: the left
+and right arrows and the mouse move an open one to its neighbour, as in Google Sheets.
+`lib/command-menus.ts` lists the menu entries and `lib/engine/commands.ts` maps each to a Univer
+command. `lib/engine/bar.ts` reads how the selected cells look (`engine.look()`), for the pressed
+states. `lib/shortcuts.ts` is the one list of keys: ours, which `hooks/use-shortcuts.ts` takes
+before Univer does, and Univer's own, for Help → Keyboard shortcuts (Ctrl+/), where viewers see
+only those that they can use. "Mod" there is Command on a Mac and "Ctrl" is Control on both, where
+macOS keeps the Command keys for itself. Our keys do nothing in a text box, on a chart or behind a
+window. Number formats and
+the currency follow the language and region chosen in Settings (`lib/engine/number-formats.ts`).
+
+An entry runs after its menu has
 closed and focus is back in the grid, so the command sees the person's selection. The list of
 charts and comments open in one side panel each, never both; on a phone the panel covers the grid.
-`lib/engine/theme.ts` gives Univer the suite's colours.
+`lib/engine/theme.ts` gives Univer the suite's colours, and `lib/engine/messages.ts` puts its own
+menus in sentence case and British spelling.
+
+Univer's protected ranges and sheets are not offered: everyone who opens a workbook is its owner
+there, so nothing was held back from anyone. Protections in older workbooks are dropped when one
+is opened. Only a number stored as text has a green corner (`lib/engine/text-numbers.ts`); Univer
+marks times and dates typed as text too. Changing only the look of such a cell keeps it text, so
+a phone number made bold keeps its first 0.
+
+The list page starts a spreadsheet from a blank one or one of five templates
+(`components/start-sheet.tsx`), which File > From template lists too. `lib/templates` builds each
+as a whole workbook with its formulas' results, so it is right before the engine has run; dates
+follow the reader's settings. The list keeps what it last showed (`lib/shown-list.ts`) and copies,
+downloads, renames, shares and deletes without opening the workbook.
 
 Charts lie on their sheet, over the cells (`components/chart-layer.tsx`). `engine.view()`
 (`lib/engine/view.ts`) says where the cells are on screen and lends an element between the
@@ -30,24 +55,43 @@ a chart offers Undo; Ctrl+Z on a chart takes back its last move or resize here, 
 from the cells' undo. A drag of a finger scrolls the cells (`lib/engine/touch.ts`), except from
 the selected cells, where it extends the selection.
 
-The toolbar puts number formats and the filter in front and leaves out what the menus say better
-(`lib/engine/toolbar.ts`). It offers no protection of cells: whoever may edit the file may edit all
-of it. Its currency button uses the money of the reader's region, and typing a formula suggests the
-commonest functions first. Tab and Enter take the suggestion at once, also before the engine has
-drawn its list (`lib/engine/complete.ts`). Phones have Undo and Redo in the header row and the totals of the
-selected cells under the sheet, as wide screens do.
+The menus and toolbar are the suite's own (`components/menu-bar.tsx`, `components/sheet-toolbar.tsx`),
+drawn from the engine's state (`lib/engine/bar.ts`). They offer no protection of cells: whoever may
+edit the file may edit all of it. The currency button uses the money of the reader's region.
 
-Data → Summarise makes a sheet of totals from the table around the selected cell
-(`lib/summary/index.ts`): a row for each value of one column, optionally a column for each value of
-another, and the sum, average or number of rows. The totals are SUMIFS, AVERAGEIFS and COUNTIFS
-formulas, so they follow the cells and work in Excel. A value that appears later needs a new
-summary. One undo takes the sheet away.
+Typing a formula suggests the commonest functions first. Tab and Enter take the suggestion at once,
+also before the engine has drawn its list (`lib/engine/complete.ts`).
+
+Phones have Undo and Redo in the header row and the totals of the selected cells under the sheet,
+as wide screens do.
 
 Univer holds what is typed in a cell until Enter or a press on another cell.
 `hooks/use-keep-typing.ts` puts it in the workbook, and starts saving it, as soon as a press or
 focus lands outside the grid, and when the tab is hidden or the editor closes. A reload or
 closed tab asks first while a save is outstanding. Escape still cancels. The header says "Not
 saved yet" while a cell holds such text.
+
+Text typed in a cell carries no colour of its own (`lib/engine/typed-colour.ts`); Univer would
+store its default one. A chosen colour is kept. Cells typed before this keep the colour they have.
+
+### Long sheets
+
+A sheet of 20,000 rows should import in seconds and take an edit without a wait. The rules that
+keep it so:
+
+- An edit does work for the cells it changed. The log bridge compares a whole sheet only after
+  rows, columns or sheets change, or after an update it could not apply.
+- `engine.snapshot()` copies the workbook: call it to save or download, never while drawing or for
+  each edit. `engine.peek()` and the bridge read the live one.
+- Look up rows by ID with `axisIndex`, not `indexOf`. New rows and columns get 14-character IDs
+  (`newAxisIds`); the UUIDs in older logs are IDs like any other.
+- A save lets the page answer keys between its long steps (`lib/pause.ts`), and the document is
+  written to this device's copy only when it has changed.
+- Work that stops the page for a second or more (Upload, both imports) first puts a message on the
+  screen and waits for it to be drawn (`painted()`).
+
+`test/sheets-collaboration-headless.test.ts` and `test/sheets-big-sheet.test.ts` count log
+operations and copies, and `e2e/sheets/big-sheets.spec.ts` walks through 20,000 rows.
 
 Dates typed or pasted as numbers are read in the order of the reader's language and region
 (`lib/engine/date-order.ts`): 12/01/2026 is 12 January in Britain and 1 December in the United
@@ -61,22 +105,35 @@ where they are. Rows at the bottom whose formulas add up the rows above stay the
 formulas follow their row and keep their other references (`lib/engine/sort-plan.ts`); the
 dialog counts formulas elsewhere that read rows which move. Univer's own sort commands open
 the same dialog. A sort is one undo step, and closing the dialog returns focus to the cells.
-The menu also creates/removes a range filter and clears its criteria.
+The menu also creates/removes a range filter and clears its criteria. A filter has no key of its
+own: Ctrl+Shift+L aligns left, as in Google Sheets.
 The column header filter controls offer values and conditions. Filter resources round-trip
 in `workbook.json`; CSV exports and JSON-LD column inference always include every row.
 Sorting changes cell contents, so comment anchors, drafts and chart source addresses stay
 fixed. Filtered rows remain present and never enter the row-deletion pipeline.
 
+File → Print and Ctrl/Cmd+P open a window with the pages as they will print
+(`components/print-workbook.tsx`); its `actions` ref lets a toolbar button open it too. It prints
+this sheet, every visible sheet or the selected cells, on A4, Letter, A3 or Legal, and the choices
+last until the page is closed. Printing is the browser's own, whose "Save as PDF" keeps text as
+text. `engine.shown()` (`lib/engine/shown.ts`) gives each cell as the engine shows it, with number
+formats, conditional formats and validation worked out, and `lib/print/` splits the sheet into
+pages and says what goes where on each, with no DOM. `components/print-page.tsx` draws a page:
+lines and fills as SVG, which prints even with background graphics off, and texts as HTML. The
+preview makes only the pages in view, and a print is made a few pages at a time. The browser's own
+Print menu gets the first 25 pages. Printing never writes. The phone app's web view cannot print,
+so there the window says to use the browser.
+
 Edit → Find and replace opens Univer's search dialog with match case, whole cell,
-values/formulas and current sheet/all sheets options. Ctrl/Cmd+H opens it anywhere in the
-editor; Ctrl/Cmd+F opens it from the grid, leaving browser Find available elsewhere.
+values/formulas and current sheet/all sheets options. Ctrl+H (Control on a Mac too) opens it anywhere
+in the editor except behind a window; Ctrl/Cmd+F opens it from the grid, leaving browser Find available elsewhere.
 View-only users can find and filter locally; sort and replacement commands are blocked.
 Local viewer filters are omitted from snapshots used for copying/downloading and saving,
 and discarded when Write is restored. That transition also clears local undo history.
 The initial comments-loading lock blocks sort and replacement; find and filter remain
 available.
 
-Edit → Insert or edit link and Ctrl/Cmd+K in the grid open the cell link editor.
+Insert → Link and Ctrl/Cmd+K in the grid open the cell link editor.
 The toolbar and a linked cell's popup also offer link editing and removal. Links display
 their label inside the cell and remain clickable in view-only workbooks. Editing and
 removal are blocked while comments load or Write access is unavailable, including native
@@ -174,7 +231,7 @@ Existing local edits remain available to download or copy after write access is 
 Reopening view-only preserves their pending queue and unload warning across repeated navigation.
 Reopening after Write is restored unlocks those edits and resumes saves when online.
 
-At phone widths the compact engine hides the toolbar, leaving the Menu button, a single-line
+At phone widths there is the Menu button, a toolbar that scrolls sideways, a single-line
 formula bar and horizontally scrolling sheet tabs with a fixed add button. The header
 keeps the menu, Comments and Share, and truncates long titles and save messages beside them.
 
@@ -233,10 +290,10 @@ Malformed/foreign targets and empty or over-10,000-character bodies are isolated
 when listing; missing dates, body nodes and selector fields are rejected.
 
 The labelled Comments region contains a thread list with replies, own-comment
-edit/delete actions and resolve/reopen. The toolbar's Comment button and
-Ctrl+Alt+M capture the selected cell; selecting a thread navigates the grid, and
+edit/delete actions and resolve/reopen. The header's Comment button (the toolbar's on a
+phone), Insert → Comment and Ctrl+Alt+M (Option+Command+M on a Mac) capture the selected cell; selecting a thread navigates the grid, and
 selecting its cell highlights the thread. The toolbar counts threads on the active
-sheet. There is no canvas marker or thread-comment preset dependency. Append
+sheet. Somebody who can't comment, or is offline, finds these off, with the reason. There is no canvas marker or thread-comment preset dependency. Append
 permission on the comments container enables adding/replying even when the grid
 is view-only. Edit/delete appear only when the claimed creator matches the signed-in
 WebID and that comment resource advertises user Write in `WAC-Allow`. Resolution
@@ -286,8 +343,37 @@ Anyone with inherited Write can modify or delete resources directly, including
 another creator's comments. Servers enforce resource permissions, not this client
 policy. This implementation does not add signatures.
 
-Comments refresh when the window gains focus or via Refresh comments. Cutting
+Comments refresh when the window gains focus, via Refresh comments, and by themselves: with
+somebody at the screen, the panel asks every five seconds whether the comments folder's listing
+changed, and reads the comments again only if it did. What is being written stays as it is. Cutting
 rectangular cell ranges remains outside the row/column mutation bridge.
+
+## Data tools
+
+`lib/data/adapter.ts` puts these on the engine as `engine.data`; what each works out is in plain
+functions beside it, and `components/data-tools.tsx` holds the menus, dialogs and panels. Each is
+one undo step, takes the same table as sorting does, and reaches other editors through the edit log.
+View-only users get Column stats and Named ranges, which write nothing for them.
+
+- **Checkbox and drop-down** (Insert) are data validation rules. Space ticks the selected boxes.
+  A drop-down starts from the values in the column.
+- **Remove duplicates** ignores capitals, as pivot tables do. It takes out whole rows, or only the table's part when other cells stand
+  beside it, and refuses filtered or merged rows. **Trim whitespace** and **Split text to columns**
+  leave formulas alone; a split asks before it replaces filled cells. A new column of a split becomes
+  numbers by the same rules as an imported one.
+- **Pivot tables** are one `PIVOTBY` formula on a new sheet, with the arguments of Excel's function
+  (`lib/pivot`). There is no other record of them: the panel reads its settings back from the
+  formula, and leaves one that it couldn't have written to the formula bar. Months are the first
+  day of the month, quarters are text and years are numbers. A filter made by unticking keeps "all
+  but these", so values added later count. Filters compare text with FIND, without case; those
+  written with XMATCH until December 2026 are still read, and rewritten at the next change.
+- **Named ranges** are the engine's defined names. Deleting one breaks the formulas that use it; the
+  message's Undo puts both back.
+
+A formula that fills several cells saves only its own cell. `forgetSpillResults` has the engine work
+such formulas out again on opening, without a save, and `withSpills` fills the cells in for
+downloads and charts. The list has no engine, so it asks the person to open such a workbook to
+download it (`lacksFilled`).
 
 ## Collaboration
 
@@ -367,10 +453,18 @@ collaboration that skipped both (sst-bp7e F6).
 Scoped pod notifications, window focus, reconnection and a 30-second poll while visible
 call `sync()`. View-only grids receive and render updates without writing the log or snapshot.
 The existing shared-link credential and origin boundaries still apply.
-The current authenticated session feed forwards focus events; the demo feed also forwards
-resource changes. Dedicated Solid push is not exposed by that session feed, and
-`@jeswr/pod-notifications` is not an installed Suite dependency. Under this slice's no-new-
-dependencies constraint, those pods use focus/reconnection and visible polling.
+Many servers send no notification to a browser, so an open workbook also glances at the log:
+a `HEAD` of `workbook.json` and the log's listing, and a `sync()` only when either names something
+new. It glances every 4 seconds, every 1.5 seconds for two minutes after someone else's edit, and
+not at all once nobody has touched the screen for two minutes (`lib/attention.ts`).
+
+People who have the workbook open are shown in the header, and their cells are outlined on the
+grid with their name (`components/sheet-presence.tsx`, `lib/presence`). A selection is told by the
+lasting ids of its rows and columns, so it moves with inserted rows. What others tell is checked
+before it is shown. It travels through a `y-protocol-v1` relay on the storage's server where there
+is one, as in Docs, and between the windows of one browser. **A server without a relay, such as an
+ordinary Community Solid Server, doesn't carry it between devices.** Nothing about it is stored,
+and a workbook opened by link alone takes no part in it.
 
 Sheet add, rename, delete and reorder are outside collaboration in this slice, as are
 merges, chart creation/editing, data validation, conditional formatting and comment-anchor
@@ -483,6 +577,22 @@ In Drive, a workbook container appears as one Spreadsheet using its metadata tit
 and opens in Sheets. Drive keeps recursive trash/delete, but hides folder rename/move
 because those operations cannot safely preserve the workbook’s title and editor scope.
 
+## Screen readers and the keyboard
+
+Univer draws the cells on a canvas, so the grid says what is selected through one live region.
+`lib/engine/speech.ts` holds the wording, `speaker.ts` reads the selection from the engine and
+speaks once it has been still for 120 ms, and `keyboard.ts` handles the way in and out. The
+region is assertive, so each move replaces the last; a polite one would read out every cell
+passed. Someone else's edits are not spoken.
+
+Tab moves between cells. Escape, when no cell is being edited, hands the next Tab or Shift+Tab to
+the page: forward to the charts and sheet tabs, back to the name box and toolbar. The sheet's
+canvas is the grid's one place in the Tab order, and the engine passes focus on from it to the
+hidden element that takes the typing. The engine also takes focus back from its own buttons;
+`keyboard.ts` stops that when they were reached by keyboard. Ctrl+Alt+Shift+C and
+Ctrl+Alt+Shift+R read the heading of the active cell's column and row. `names.ts` names the
+controls that Univer leaves without a name.
+
 ## Import, export and offline copies
 
 CSV import (the editor's File → Import CSV, the sidebar's Import file and
@@ -492,18 +602,21 @@ file; `.tsv`/`.tab` names and the TSV media type select tab. Files the strict re
 (ragged rows, an ambiguous delimiter, bare CR line endings) fall back to the tolerant reader
 with the delimiter used most in the first record, and are padded to a rectangle. When that
 record has semicolons and every comma sits between two digits (`1,5;2,5`, a headerless export
-with decimal commas), semicolon is the delimiter. A column
-whose values are all canonically written numbers (`String(Number(v)) === v`) or lowercase
-`true`/`false` becomes number or boolean cells; a text header above such a column stays text.
-So does a column of amounts that all have the same decimals (`4.50`, `12.25`), whose zeros stay
-on show. Everything else stays text, including dates, formula-looking fields, leading-zero
-identifiers and a mix such as `1.9` and `1.10`. Imports accept what Excel import accepts: 2,000,000 cells, 100,000 rows, 16,384 columns and
+with decimal commas), semicolon is the delimiter. Where most
+values of a column are numbers they become number cells that look as they are written (`4.50`,
+`1,200`), and other words between them, such as N/A, stay text. A column stays text as a whole
+when it holds a number that would lose something or can't be read for sure: leading zeros, more
+than 15 digits, `1,5`, `£5`, `(5.00)`, or versions such as `1.9` and `1.10`. Dates written year
+first become dates; `05/01/2026` stays text, as the file doesn't say which number is the month.
+Columns of `true`/`false` or `TRUE`/`FALSE` become booleans. A heading above the values and
+formula-looking fields stay text. Imports accept what Excel import accepts: 2,000,000 cells, 100,000 rows, 16,384 columns and
 20 million characters (`DELIMITED_IMPORT_LIMITS`, from the xlsx `LIMITS` through
 `CSV_IMPORT_LIMITS`), and report "This file is too large to import…" beyond that. The csv
 library's own `CSV_LIMITS` (100,000 cells) still bound its other uses.
 Files that aren't UTF-8 are read as UTF-16 or Windows-1252; a few bad bytes in a UTF-8 file cost
 only those characters.
-The canonical per-sheet CSV projections are unchanged. Downloaded CSV files (File → Download
+The canonical per-sheet CSV projections write a day whose format is `yyyy-mm-dd` that way, and other
+dates as day numbers. Downloaded CSV files (File → Download
 as CSV and the all-sheets .zip) prefix text cells that start with `=`, `+`, `-`, `@`, tab or
 CR with `'`, so a spreadsheet application opening the file shows them as text instead of
 running them; number and boolean cells are unchanged. Drive's Open with

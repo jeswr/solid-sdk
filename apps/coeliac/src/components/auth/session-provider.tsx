@@ -14,10 +14,10 @@
  * (`@/lib/session/context`), so views stay testable with SDK memory storage.
  */
 import type { LoginController, SessionChangeDetail } from "@jeswr/solid-elements/react";
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { DiaryStore } from "@/lib/cache/diary-store";
 import { defaultKv } from "@/lib/cache/kv";
-import { flushOutbox } from "@/lib/diary/sync";
+import { flushOutbox, type SyncContext } from "@/lib/diary/sync";
 import { createSessionStorage } from "@/lib/pod/client";
 import { podErrorMessage } from "@/lib/pod/errors";
 import { ensureDiaryReady, resetDiaryReadyMemo } from "@/lib/pod/pod-fs";
@@ -30,12 +30,31 @@ import {
 } from "@/lib/session/context";
 import { runSecureLogout } from "@/lib/session/logout";
 import { warningsFromOutcome } from "@/lib/session/logout-warnings";
+import { serializeWrite } from "@/lib/serialize-write";
 import { LoginArea } from "./login-area";
 import { LogoutPurgeWarning } from "./logout-purge-warning";
 import { LogoutRevokeWarning } from "./logout-revoke-warning";
 import { RestoringSplash } from "./restoring-splash";
 
-export function SessionProvider({ children }: { children: ReactNode }) {
+/**
+ * One pass over the outbox at a time per account, so a pass asked for while another runs
+ * (session start, reconnect, Retry, the page that leaves for the suite) starts after it
+ * and never sends the same record twice.
+ */
+const flushInTurn = (ctx: SyncContext, store: DiaryStore) =>
+  serializeWrite(`outbox:${ctx.webId}`, () => flushOutbox(ctx, store));
+
+/**
+ * `gated` (the default) shows the pages only to someone signed in, and the sign-in form
+ * otherwise. The root page turns it off: it goes on to the suite either way.
+ */
+export function SessionProvider({
+  children,
+  gated = true,
+}: {
+  children: ReactNode;
+  gated?: boolean;
+}) {
   const controllerRef = useRef<LoginController | null>(null);
   const [controller, setController] = useState<LoginController | null>(null);
   const [value, setValue] = useState<SessionValue>(() => ({ ...anonymousSession }));
@@ -50,8 +69,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // session has already gone anonymous. Cleared once a purge finally succeeds.
   const failedPurgeStoreRef = useRef<DiaryStore | null>(null);
   // Keep the ref in sync post-commit (react-hooks v6 forbids ref writes during
-  // render); `reconcile` only reads it from event handlers, so this is safe.
-  useEffect(() => {
+  // render). A layout effect, because a page may call `reconcile` from its own effect in
+  // the commit that signs it in, and a child's effects run before this component's.
+  useLayoutEffect(() => {
     valueRef.current = value;
   }, [value]);
 
@@ -99,7 +119,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         });
       }
       try {
-        await flushOutbox({ storage, webId, storageRoot }, store);
+        await flushInTurn({ storage, webId, storageRoot }, store);
       } catch {
         /* retried on reconnect */
       }
@@ -201,7 +221,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const reconcile = useCallback(async () => {
     const v = valueRef.current;
     if (!v.store || !v.webId || !v.storageRoot || !v.storage) return;
-    await flushOutbox({ storage: v.storage, webId: v.webId, storageRoot: v.storageRoot }, v.store);
+    await flushInTurn({ storage: v.storage, webId: v.webId, storageRoot: v.storageRoot }, v.store);
   }, []);
 
   // Merge the stable callbacks into the context value during render (react-hooks
@@ -285,7 +305,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   return (
     <SessionContext.Provider value={contextValue}>
-      {value.status === "loading" ? (
+      {!gated ? (
+        children
+      ) : value.status === "loading" ? (
         <RestoringSplash />
       ) : value.status === "authed" ? (
         <>

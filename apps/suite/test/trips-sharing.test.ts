@@ -1,0 +1,244 @@
+// AUTHORED-BY Claude Opus 5.6
+// Sharing a trip and its bookings on a pod whose access rules decide who can open what.
+import { NOBODY, type Reservation, type Trip } from "@jeswr/solid-trips";
+import { expect, it, vi } from "vitest";
+import { sharingOf, TripSharingAdapter, tripAccess } from "../src/apps/trips/lib/sharing";
+import { ShareError, type SharingAdapter } from "../src/shell/share/types";
+import { ANNA, BEN, dinner, documentOf, stay, tripsPod } from "./trips-pod";
+
+const signal = () => new AbortController().signal;
+type Kit = Awaited<ReturnType<typeof tripsPod>>;
+/** The Share dialog of a trip, loaded as the dialog loads it. */
+async function dialog(kit: Kit, id: string, files?: SharingAdapter) {
+  const { own } = sharingOf(
+    kit.trip(id),
+    kit.state.getSnapshot().trips,
+    kit.state.getSnapshot().reservations,
+    kit.store,
+  );
+  const adapter = new TripSharingAdapter(
+    kit.session,
+    kit.trip(id),
+    own,
+    kit.store,
+    ...(files ? [files] : []),
+  );
+  const url = documentOf(id);
+  await adapter.load(url, signal());
+  return { adapter, url };
+}
+
+it("shares a trip with a person together with its bookings, for viewing only", async () => {
+  const kit = await tripsPod();
+  const id = await kit.make("Lisbon", [stay, dinner]);
+  const { adapter, url } = await dialog(kit, id);
+  expect(adapter.dependents).toHaveLength(2);
+  await adapter.setPerson(url, ANNA, "viewer");
+  expect(await kit.who(id)).toEqual([ANNA]);
+  for (const item of kit.trip(id).reservations) expect(await kit.who(item)).toEqual([ANNA]);
+  await expect(adapter.setPerson(url, BEN, "editor")).rejects.toBeInstanceOf(ShareError);
+  await expect(adapter.setGeneral(url, { mode: "link", role: "editor" })).rejects.toBeInstanceOf(
+    ShareError,
+  );
+  expect(await kit.who(id)).toEqual([ANNA]);
+  await adapter.setGeneral(url, { mode: "link", role: "viewer" });
+  expect(await kit.who(id)).toEqual([ANNA, "link"]);
+  await adapter.setPerson(url, ANNA, null);
+  await adapter.setGeneral(url, { mode: "restricted" });
+  for (const item of [id, ...kit.trip(id).reservations]) expect(await kit.who(item)).toEqual([]);
+});
+
+it("only covers files where Trips keeps trips and their bookings", async () => {
+  const kit = await tripsPod();
+  const id = await kit.make("Lisbon", [stay]);
+  const outside = { id: `${kit.session.storageUrl}mail/one.ttl#it` } as Reservation;
+  const deeper = { id: `${kit.session.storageUrl}trips/reservations/a/one.ttl#it` } as Reservation;
+  const adapter = new TripSharingAdapter(kit.session, { id }, [outside, deeper], kit.store);
+  expect(adapter.dependents).toEqual([]);
+  const wrong = new TripSharingAdapter(kit.session, outside, [], kit.store);
+  await expect(wrong.load(documentOf(outside.id), signal())).rejects.toBeInstanceOf(ShareError);
+});
+
+it("the owner can still edit a shared trip and its bookings, which stay trusted", async () => {
+  const kit = await tripsPod();
+  const id = await kit.make("Lisbon", [stay]);
+  const { adapter, url } = await dialog(kit, id);
+  await adapter.setPerson(url, ANNA, "viewer");
+  await kit.state.lookAgain(id);
+  kit.state.edit(id, { notes: "Pack light" });
+  const booked = kit.booking("Casa Azul", id) as Reservation;
+  kit.state.editBooking(booked.id, { ...stay, reservationNumber: "HOTEL8" });
+  await kit.settle();
+  expect(kit.failure).not.toHaveBeenCalled();
+  const read = await kit.store.load();
+  expect(read.trips.find((trip) => trip.id === id)?.notes).toBe("Pack light");
+  expect(read.reservations.find((item) => item.id === booked.id)).toMatchObject({
+    reservationNumber: "HOTEL8",
+    origin: "manual",
+  });
+  expect(await kit.who(id)).toEqual([ANNA]);
+  expect(await kit.who(booked.id)).toEqual([ANNA]);
+});
+
+it("removing someone also closes bookings that were taken off the trip, unless another trip they can open has them", async () => {
+  const kit = await tripsPod();
+  const id = await kit.make("Lisbon", [stay]);
+  const york = await kit.make("York", [dinner, { ...stay, title: "Garden House" }]);
+  const left = kit.booking("Marisol", york) as Reservation;
+  const other = kit.booking("Garden House", york) as Reservation;
+  const { adapter, url } = await dialog(kit, id);
+  await adapter.setPerson(url, ANNA, "viewer");
+  // Both were on the Lisbon trip once; Ben and the link got theirs somewhere else.
+  await kit.allow(left.id, ANNA);
+  await kit.allow(other.id, BEN);
+  await adapter.setPerson(url, ANNA, null);
+  expect(await kit.who(left.id)).toEqual([]);
+  expect(await kit.who(other.id)).toEqual([BEN]);
+
+  await adapter.setPerson(url, ANNA, "viewer");
+  await kit.allow(york, ANNA);
+  await kit.allow(left.id, ANNA);
+  await adapter.setPerson(url, ANNA, null);
+  expect(await kit.who(id)).toEqual([]);
+  expect(await kit.who(left.id)).toEqual([ANNA]);
+
+  await adapter.setGeneral(url, { mode: "link", role: "viewer" });
+  await kit.open(left.id);
+  await kit.open(other.id);
+  await adapter.setGeneral(url, { mode: "restricted" });
+  expect(await kit.who(left.id)).toEqual([ANNA]);
+  expect(await kit.who(other.id)).toEqual([BEN]);
+  expect((await adapter.load(url, signal())).updateWarning).toBeUndefined();
+
+  // A trip whose access can't be read is no reason to leave a booking open.
+  await adapter.setPerson(url, ANNA, "viewer");
+  kit.wire.refuse = (_method, at) =>
+    at.startsWith(documentOf(york)) ? new Response(null, { status: 500 }) : undefined;
+  vi.spyOn(kit.store, "sharedElsewhere").mockResolvedValueOnce([
+    { url: documentOf(left.id), trips: [documentOf(york)] },
+  ]);
+  await adapter.setPerson(url, ANNA, null);
+  expect(await kit.who(left.id)).toEqual([]);
+});
+
+it("says when it couldn't confirm that a booking off the trip was closed, until it can", async () => {
+  const kit = await tripsPod();
+  const id = await kit.make("Lisbon", [stay]);
+  const york = await kit.make("York", [dinner]);
+  const left = kit.booking("Marisol", york) as Reservation;
+  const { adapter, url } = await dialog(kit, id);
+  const cycle = async (refuse: Kit["wire"]["refuse"]) => {
+    await adapter.setPerson(url, ANNA, "viewer");
+    await kit.allow(left.id, ANNA);
+    kit.wire.refuse = refuse;
+    await adapter.setPerson(url, ANNA, null);
+    kit.wire.refuse = undefined;
+    return (await adapter.load(url, signal())).updateWarning;
+  };
+  const rules = `${documentOf(left.id)}.acl`;
+  expect(
+    await cycle((method, at) =>
+      method === "PUT" && at === rules ? new Response(null, { status: 500 }) : undefined,
+    ),
+  ).toContain("bookings that have left this trip");
+  expect(await cycle(undefined)).toBeUndefined();
+  vi.spyOn(kit.store, "sharedElsewhere").mockRejectedValueOnce(new Error("offline"));
+  expect(await cycle(undefined)).toContain("Look at trips/reservations in Drive");
+});
+
+it("counts a booking that is still open after a removal as unconfirmed, beside the dialog's own warning", async () => {
+  const state = (people: string[], updateWarning?: string) => ({
+    people: people.map((webId) => ({ webId, role: "viewer" as const })),
+    general: { mode: "restricted" as const },
+    canManage: true,
+    readOnly: false,
+    ...(updateWarning && { updateWarning }),
+  });
+  const root = "https://pod.example/";
+  const url = `${root}trips/a.ttl`;
+  let shared = true;
+  const files = {
+    load: async (at: string) => state(at !== url || shared ? [ANNA] : [], "Check this."),
+    setPerson: async (at: string) => {
+      if (at === url) shared = false;
+    },
+  } as unknown as SharingAdapter;
+  const adapter = new TripSharingAdapter(
+    { storageUrl: root } as never,
+    { id: `${url}#it` },
+    [],
+    { sharedElsewhere: async () => [{ url: `${root}trips/reservations/b.ttl`, trips: [] }] },
+    files,
+  );
+  await adapter.load(url, signal());
+  await adapter.setPerson(url, ANNA, null);
+  expect((await adapter.load(url, signal())).updateWarning).toMatch(
+    /^Check this\. Couldn't confirm that access to bookings/,
+  );
+});
+
+it("gives a file to people and to the link, and takes back only what was named", async () => {
+  const kit = await tripsPod();
+  const id = await kit.make("Lisbon", []);
+  const access = tripAccess(kit.session);
+  const url = documentOf(id);
+  await access.give(url, { people: [ANNA, BEN], link: true });
+  await access.give(url, { people: [ANNA], link: true });
+  expect(await kit.who(id)).toEqual([ANNA, BEN, "link"]);
+  await access.take(url, { people: [ANNA], link: false });
+  expect(await kit.who(id)).toEqual([BEN, "link"]);
+  await access.take(url, { people: [], link: true });
+  await access.take(url, { people: [], link: true });
+  expect(await kit.who(id)).toEqual([BEN]);
+  await access.give(url, NOBODY);
+  expect(await kit.who(id)).toEqual([BEN]);
+});
+
+it("tells which bookings the trip's readers can't open, and which others can", () => {
+  const pod = "https://pod.example/trips/reservations/";
+  const item = (name: string): Reservation => ({
+    id: `${name.startsWith("mail") ? "https://pod.example/mail/" : pod}${name}#it`,
+    kind: "EventReservation",
+    title: name,
+  });
+  const all = ["shared", "private", "open", "both", "lost", "mail"].map(item);
+  const trip = (name: string, on: string[]): Trip => ({
+    id: `https://pod.example/trips/${name}#it`,
+    name,
+    startDate: "2027-01-08",
+    endDate: "2027-01-11",
+    reservations: on.map((title) => item(title).id),
+  });
+  const a = trip("a", ["shared", "private", "open", "both", "lost", "mail"]);
+  const b = trip("b", ["both"]);
+  const anna = { people: [ANNA], link: false };
+  const readers = new Map([
+    [a.id, anna],
+    [b.id, { people: [BEN], link: false }],
+    [item("shared").id, anna],
+    [item("private").id, NOBODY],
+    [item("open").id, { people: [ANNA], link: true }],
+    [item("both").id, { people: [ANNA, BEN], link: false }],
+  ]);
+  const store = {
+    owns: ({ id }: Pick<Reservation, "id">) => id.startsWith(pod),
+    readers: (id: string) => readers.get(id),
+  };
+  const names = (items: Reservation[]) => items.map(({ title }) => title);
+  const found = sharingOf(a, [a, b], all, store);
+  expect(found.readers).toEqual(anna);
+  expect(names(found.own)).toEqual(["shared", "private", "open", "both", "lost"]);
+  expect(names(found.missing)).toEqual(["private"]);
+  expect(names(found.astray)).toEqual(["open"]);
+  expect(names(found.unknown)).toEqual(["lost"]);
+  expect(names(found.elsewhere)).toEqual(["mail"]);
+  // Someone who can't be shown to open the other trip has no reason to open what is on it.
+  readers.delete(b.id);
+  expect(names(sharingOf(a, [a, b], all, store).astray)).toEqual(["open", "both"]);
+  readers.delete(a.id);
+  expect(sharingOf(a, [a, b], all, store)).toMatchObject({
+    readers: undefined,
+    missing: [],
+    astray: [],
+  });
+});

@@ -26,6 +26,7 @@ import placesModel from "./generated/model.js";
 import {
   entities,
   type JourneyData,
+  missingLists,
   PLACE_CLASS,
   type PlaceData,
   type PlacesSnapshot,
@@ -60,7 +61,7 @@ type Patch<T, K extends keyof T> = { [Key in K]?: T[Key] | undefined };
 /** What a person can change about a place. `undefined` clears an optional field. */
 export type PlacePatch = Patch<
   PlaceData,
-  "name" | "category" | "notes" | "saved" | "address" | "latitude" | "longitude"
+  "name" | "category" | "notes" | "saved" | "lists" | "address" | "latitude" | "longitude"
 >;
 export type VisitPatch = Patch<VisitData, "startTime" | "endTime" | "notes" | "confidence">;
 /** What was deleted, with the document as it was, so that `restore` can put it back. */
@@ -73,11 +74,15 @@ export type RestoredRecord = {
 }[RecordKind];
 const DERIVED_NAME = /^[0-9a-f]{64}\.ttl$/;
 const time = (value: Date) => value.getTime();
-/** Whether a stored record is the same imported item as `next`, by the fields its timeline import
- * key is built from. Used only for records a server stored under a name of its own choosing. */
+const SOLID = "http://www.w3.org/ns/solid/terms#";
+const PREFERENCES = "http://www.w3.org/ns/pim/space#preferencesFile";
+/** Whether a stored record is the same imported item as `next`: by the key its import kept, which
+ * outlasts another name or position, and without one on both sides by the fields that key is built
+ * from. Used only for records a server stored under a name of its own choosing. */
 export function sameImportedRecord(kind: RecordKind, stored: AnyRecord, next: AnyRecord): boolean {
   if (kind === "Place") {
     const [a, b] = [stored as PlaceData, next as PlaceData];
+    if (a.importKey && b.importKey) return a.importKey === b.importKey;
     if (a.externalId || b.externalId) return a.externalId === b.externalId;
     return (
       a.latitude.toFixed(5) === b.latitude.toFixed(5) &&
@@ -531,7 +536,30 @@ export function createPlacesRepository(
       }).register(PLACE_CLASS, { container: collection }, { index: "private" });
       return undefined;
     } catch {
+      // Places never makes an index. An account without one has nothing to be told about.
+      if (!(await listsPrivateIndex(indexStorage))) return undefined;
       return "Places is open, but it couldn't be added to your private Type Index, so other apps may not find it.";
+    }
+  }
+  /** Whether the profile, or its preferences, name a private Type Index. Unknown counts as yes. */
+  async function listsPrivateIndex(from: StorageClient): Promise<boolean> {
+    const named = async (url: string, predicate: string) => {
+      const { dataset } = await from.readRdf(url.replace(/#.*$/s, ""));
+      return [...dataset].flatMap(({ subject, predicate: { value }, object }) =>
+        subject.value === owner && value === predicate ? [object.value] : [],
+      );
+    };
+    try {
+      if ((await named(owner, `${SOLID}privateTypeIndex`)).length) return true;
+      for (const preferences of await named(owner, PREFERENCES))
+        if (
+          (await head(preferences)) &&
+          (await named(preferences, `${SOLID}privateTypeIndex`)).length
+        )
+          return true;
+      return false;
+    } catch {
+      return true;
     }
   }
   function ready() {
@@ -696,21 +724,27 @@ export function createPlacesRepository(
     signal?: AbortSignal,
     /** Put a deleted document back under its own name, word for word where it can have it. */
     original?: { url: string; body?: string | undefined },
+    /** Told the address of a record that was there already. It is left as it is. */
+    found: (stored: AnyRecord) => void = () => {},
   ) {
     signal?.throwIfAborted();
     await verifyPrivacy(parent);
     const url = original?.url ?? new URL(`${await importId(id)}.ttl`, parent).href;
     if (await head(url)) {
       const value = await resource(url);
-      if (!entities[kind].parse(url, value.dataset))
-        throw new Error("Import identifier conflicts with existing data");
+      const stored = entities[kind].parse(url, value.dataset);
+      if (!stored) throw new Error("Import identifier conflicts with existing data");
+      found(stored);
       return url;
     }
     // A server that chose its own name for an earlier import leaves nothing at the derived name.
     const renamed = await renamedRecords(parent, kind);
     const earlier =
       !original && renamed.find((record) => sameImportedRecord(kind, record.data, data));
-    if (earlier) return earlier.url;
+    if (earlier) {
+      found(earlier.data);
+      return earlier.url;
+    }
     const serialize = (target: string) =>
       target === original?.url && original.body !== undefined
         ? Promise.resolve(original.body)
@@ -780,9 +814,27 @@ export function createPlacesRepository(
     } catch (error) {
       if (!(error instanceof StorageError && error.code === "conflict")) throw error;
       const existing = await resource(url);
-      if (!entities[kind].parse(url, existing.dataset))
-        throw new Error("Import identifier conflicts with existing data");
+      const stored = entities[kind].parse(url, existing.dataset);
+      if (!stored) throw new Error("Import identifier conflicts with existing data");
+      found(stored);
       return url;
+    }
+  }
+  /** Put a place in the lists that a file names too. Everything else about it stays. */
+  async function addToLists(url: string, names: readonly string[], again = true): Promise<void> {
+    const { dataset, etag } = await resource(url);
+    // The import has just read it as a place.
+    const data = entities.Place.parse(url, dataset) as PlaceData;
+    const lists = data.lists ?? [];
+    try {
+      await savePlace({ url, data, etag }, { lists: [...lists, ...missingLists(lists, names)] });
+    } catch (error) {
+      // Changed elsewhere in that moment: this goes on top of the newer version.
+      const overtaken =
+        error instanceof PlacesChangedError ||
+        (error instanceof StorageError && error.code === "precondition-failed");
+      if (!again || !overtaken) throw error;
+      await addToLists(url, names, false);
     }
   }
   async function importTimeline(
@@ -804,10 +856,20 @@ export function createPlacesRepository(
       signal?.throwIfAborted();
     };
     for (const place of input.places) {
-      placeUrls.set(
+      let missing: string[] = [];
+      const url = await createRecord(
+        collection,
         place.id,
-        await createRecord(collection, place.id, "Place", place.data, signal),
+        "Place",
+        { ...place.data, importKey: place.id },
+        signal,
+        undefined,
+        (stored) => {
+          missing = missingLists((stored as PlaceData).lists ?? [], place.data.lists ?? []);
+        },
       );
+      placeUrls.set(place.id, url);
+      if (missing.length) await addToLists(url, missing);
       await checkpoint();
     }
     for (const visit of input.visits) {

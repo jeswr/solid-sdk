@@ -7,6 +7,9 @@ import { useCapabilities } from "@jeswr/suite-ui/sync";
 import Link from "next/link";
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { OpenSharedLink, sharedLinkGrant } from "@/components/open-shared-link";
+import { mayOpenAddress } from "@/lib/other-pods/address";
+import { isAllowed, nameAgreement } from "@/lib/other-pods/agreements";
+import { rememberOpenedItem } from "@/lib/other-pods/opened-items";
 import { AppFrame } from "@/shell/app-frame";
 import { RequestAccess } from "../../../shell/share/request-access";
 import { accessRequestProps } from "../../../shell/share/request-props";
@@ -14,8 +17,6 @@ import { plainFileHref } from "../../drive/lib/files/urls";
 import { useForeignOwner } from "../../drive/state/foreign-owner";
 import { commentsFolder } from "../lib/data/comment-access";
 import { forgetPictures } from "../lib/data/pictures";
-import { mayOpenDeck } from "../lib/deck-link";
-import { rememberSharedDeck } from "../state/shared-decks";
 import { useSlides } from "../state/slides-context";
 import { DeckEditor } from "./deck-editor";
 import { SharedDeckContext } from "./slide-picture";
@@ -72,10 +73,10 @@ export function OpenDeck({
   const { store, repository, session, decks, refused, sharedKey, device } = useSlides();
   const item = decks.find((entry) => entry.url === url);
   const foreign = !repository.isOwn(url);
-  const allowedAddress = mayOpenDeck(session, url);
+  const allowedAddress = mayOpenAddress(session, url);
   const [attempt, setAttempt] = useState(0);
-  /** Whether the reader agreed to open this address with their account. */
-  const [consented, setConsented] = useState(false);
+  /** Whether it was last read with the reader's account, which they agreed to and which was allowed. */
+  const [known, setKnown] = useState(false);
   const [failure, setFailure] = useState<unknown>();
   const [allowed, setAllowed] = useState(0);
   /** Pictures its owner's pod keeps private: asked for together, by exact address. */
@@ -89,10 +90,12 @@ export function OpenDeck({
     repository.read(url, controller.signal).then(
       (opened) => {
         if (controller.signal.aborted) return;
-        // Without word from the pod, only a reader who agreed to be known there gets to try an
+        const asReader = isAllowed(session, url);
+        setKnown(asReader);
+        // Without word from the pod, only a reader whose account is sent there gets to try an
         // edit. If the pod then refuses to save it, the editor says so and keeps it.
         store.adopt(
-          foreign && opened.canWrite === undefined ? { ...opened, canWrite: consented } : opened,
+          foreign && opened.canWrite === undefined ? { ...opened, canWrite: asReader } : opened,
         );
       },
       (error: unknown) => {
@@ -100,23 +103,24 @@ export function OpenDeck({
       },
     );
     return () => controller.abort();
-  }, [url, attempt, consented, repository, store, foreign, allowedAddress]);
+  }, [url, attempt, session, repository, store, foreign, allowedAddress]);
   const agreed = () => {
     setAsking(false);
-    setConsented(true);
     setAttempt((count) => count + 1);
   };
   const owner = useForeignOwner(session, url, allowedAddress);
   const name = item?.deck.name;
   useEffect(() => {
     if (!foreign || name === undefined) return;
-    rememberSharedDeck(device, sharedKey, {
+    rememberOpenedItem(device, sharedKey, {
       url,
       name,
       ...(owner ? { owner } : {}),
       opened: Date.now(),
     });
-  }, [foreign, name, owner, url, sharedKey, device]);
+    nameAgreement(session, url, name);
+  }, [foreign, name, owner, url, sharedKey, device, session]);
+  const keep = { session, item: { url, kind: "presentation" } };
   const onPrivate = useCallback(
     (address: string) =>
       setHidden((before) => (before.includes(address) ? before : [...before, address])),
@@ -152,7 +156,9 @@ export function OpenDeck({
           <OpenSharedLink
             grant={grant}
             addresses={[url, commentsFolder(url)]}
+            pageOnly={[commentsFolder(url)]}
             kind="presentation"
+            keep={keep}
             onGranted={agreed}
           />
         </Page>
@@ -235,7 +241,7 @@ export function OpenDeck({
           Keep my earlier changes as a copy
         </Button>
       )}
-      {readOnly && grant && !asking && !consented && (
+      {readOnly && grant && !asking && !known && (
         <Button size="sm" variant="outline" onClick={() => setAsking(true)}>
           Can you edit this? Open it with your account
         </Button>
@@ -244,7 +250,9 @@ export function OpenDeck({
         <OpenSharedLink
           grant={grant}
           addresses={[url, commentsFolder(url)]}
+          pageOnly={[commentsFolder(url)]}
           kind="presentation"
+          keep={keep}
           onGranted={agreed}
         />
       )}
@@ -253,6 +261,7 @@ export function OpenDeck({
           grant={grant}
           addresses={hidden}
           kind={hidden.length === 1 ? "picture" : "pictures"}
+          keep={keep}
           onGranted={() => {
             forgetPictures(session);
             setHidden([]);

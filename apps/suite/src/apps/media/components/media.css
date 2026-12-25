@@ -1280,9 +1280,6 @@
   .media-continue > div {
     height: 100%;
   }
-  .media-continue .media-actions {
-    flex-wrap: nowrap;
-  }
   .media-continue button {
     flex: 0 1 auto;
     gap: var(--space-1);

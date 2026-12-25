@@ -121,12 +121,12 @@ describe("Todoist import dialog with the real conditional cache/store", () => {
   it("warns safely about metadata and round-trips it through the project and task models", async () => {
     await pick(
       [
-        "TYPE,CONTENT,DESCRIPTION,AUTHOR,RESPONSIBLE,DURATION,DURATION_UNIT,DATE_LANG",
-        "section,Doing,SECRET section details,,,,,",
-        "task,Names,Body,SECRET Alice,SECRET Bob,45,minute,en",
-        "note,Comment,More,SECRET Carol,,,,",
-        "task,WebIDs,,https://alice.test/#me,https://bob.test/#me,1,day,",
-        "section,Empty,SECRET empty section,,,,,",
+        "TYPE,CONTENT,DESCRIPTION,AUTHOR,RESPONSIBLE,DURATION,DURATION_UNIT,DATE,DATE_LANG",
+        "section,Doing,SECRET section details,,,,,,",
+        "task,Names,Body,SECRET Alice,SECRET Bob,45,minute,jeden Tag,de",
+        "note,Comment,More,SECRET Carol,,,,,",
+        "task,WebIDs,,https://alice.test/#me,https://bob.test/#me,1,day,,",
+        "section,Empty,SECRET empty section,,,,,,",
       ].join("\n"),
     );
     const warnings = query('section[aria-label="Import warnings"]').textContent;
@@ -148,7 +148,7 @@ describe("Todoist import dialog with the real conditional cache/store", () => {
     const tasks = await cache.store.listTasks(project.tracker.stateStore as string);
     const names = tasks.find((item) => item.task.title === "Names")?.task;
     expect(names?.description).toBe(
-      "Body\n\nAuthor: SECRET Alice\n\nResponsible: SECRET Bob\n\nDuration: 45 minutes\n\nDate language: en\n\nComment\n\nMore\n\nNote author: SECRET Carol",
+      "Body\n\nAuthor: SECRET Alice\n\nResponsible: SECRET Bob\n\nDuration: 45 minutes\n\nDate language: de\n\nComment\n\nMore\n\nNote author: SECRET Carol\n\nOriginal date: jeden Tag",
     );
     expect(names?.creator).toBe(webId);
     expect(names?.assignee).toBeUndefined();
@@ -175,7 +175,7 @@ describe("Todoist import dialog with the real conditional cache/store", () => {
       "task,Later,,3,1,every third Friday,",
     ].join("\n");
     await pick(csv);
-    expect(document.body.textContent).toContain("2 sections · 3 tasks · 1 sub-tasks");
+    expect(document.body.textContent).toContain("2 sections · 3 tasks · 1 sub-task");
     expect(query('section[aria-label="Import warnings"]').textContent).toContain(
       "A note without a task was skipped",
     );
@@ -256,9 +256,9 @@ describe("Todoist import dialog with the real conditional cache/store", () => {
     expect(query<HTMLButtonElement>('button:not([disabled])[data-slot="button"]')).toBeTruthy();
     await pick("TYPE,CONTENT\ntask,<img src=x onerror=alert(1)>", "Dropped.csv", true);
     expect(document.querySelector('[role="alert"]')).toBeNull();
-    expect(document.body.textContent).toContain("0 sections · 1 tasks · 0 sub-tasks");
+    expect(document.body.textContent).toContain("0 sections · 1 task · 0 sub-tasks");
     expect(document.querySelector("img")).toBeNull();
-    await click("Import 1 tasks");
+    await click("Import 1 task");
     await finished();
     expect(cache.getSnapshot().views.find((task) => task.projectTitle === "Dropped")?.title).toBe(
       "<img src=x onerror=alert(1)>",
@@ -318,7 +318,7 @@ describe("Todoist import dialog with the real conditional cache/store", () => {
     await retryable();
     expect(cache.getSnapshot().views.map((item) => item.title)).toEqual(["Success"]);
     expect(toast.error).toHaveBeenCalledWith(
-      "Imported 1 tasks into Work. 2 tasks failed.",
+      "Imported 1 task into Work. 2 tasks failed.",
       expect.anything(),
     );
     const project = cache.getSnapshot().projects.find((item) => item.tracker.title === "Work");
@@ -348,15 +348,15 @@ describe("Todoist import dialog with the real conditional cache/store", () => {
         throw new TypeError("Response lost");
       }
     };
-    await click("Import 1 tasks");
+    await click("Import 1 task");
     await finished();
-    expect(toast.success).toHaveBeenCalledWith("Imported 1 tasks into Work", expect.anything());
+    expect(toast.success).toHaveBeenCalledWith("Imported 1 task into Work", expect.anything());
     expect(cache.getSnapshot().views.map((item) => item.title)).toEqual(["Saved"]);
   });
 
   it("resolves a timed date in the browser time zone when the file omits one", async () => {
     await pick("TYPE,CONTENT,DATE\ntask,Local time,2026-07-01T15:30:00");
-    await click("Import 1 tasks");
+    await click("Import 1 task");
     await finished();
     expect(cache.getSnapshot().views[0]?.due).toEqual(new Date(2026, 6, 1, 15, 30));
   });
@@ -370,12 +370,12 @@ describe("Todoist import dialog with the real conditional cache/store", () => {
         if (project.tracker.position !== undefined) throw new Error("Section write failed");
         return update(project, change);
       });
-    await click("Import 1 tasks");
+    await click("Import 1 task");
     await retryable();
     expect(cache.getSnapshot().projects.some((item) => item.tracker.title === "Work")).toBe(true);
     expect(cache.getSnapshot().views).toHaveLength(0);
     expect(toast.error).toHaveBeenCalledWith(
-      "Imported 0 tasks into Work. 1 tasks failed.",
+      "Imported 0 tasks into Work. 1 task failed.",
       expect.anything(),
     );
     const project = cache.getSnapshot().projects.find((item) => item.tracker.title === "Work");
@@ -383,7 +383,7 @@ describe("Todoist import dialog with the real conditional cache/store", () => {
       .mutations()
       .filter((request) => request.headers.get("If-None-Match") === "*");
     updates.mockImplementation(update);
-    await click("Import 1 tasks");
+    await click("Import 1 task");
     await finished();
     expect(
       cache
@@ -416,7 +416,7 @@ describe("Todoist import dialog with the real conditional cache/store", () => {
         return new Response("Position unavailable", { status: 503 });
       }
     };
-    await click("Import 1 tasks");
+    await click("Import 1 task");
     await finished();
     expect(rejected).toBe(1);
     expect(
@@ -424,7 +424,7 @@ describe("Todoist import dialog with the real conditional cache/store", () => {
     ).toEqual(["inbox.ttl", "work.ttl"]);
     expect(cache.getSnapshot().views.map((task) => task.title)).toEqual(["Title"]);
     expect(toast.warning).toHaveBeenCalledWith("Couldn't save the project's position");
-    expect(toast.success).toHaveBeenCalledWith("Imported 1 tasks into Work", expect.anything());
+    expect(toast.success).toHaveBeenCalledWith("Imported 1 task into Work", expect.anything());
   });
 
   it("retains the project and saved sections when a later import step throws", async () => {
@@ -433,10 +433,10 @@ describe("Todoist import dialog with the real conditional cache/store", () => {
     vi.spyOn(cache, "ensureLabels")
       .mockRejectedValueOnce(new Error("Later setup failed"))
       .mockImplementation(ensure);
-    await click("Import 1 tasks");
+    await click("Import 1 task");
     await retryable();
     const project = cache.getSnapshot().projects.find((item) => item.tracker.title === "Work");
-    await click("Import 1 tasks");
+    await click("Import 1 task");
     await finished();
     expect(
       (await cache.store.listProjects())
@@ -515,7 +515,7 @@ describe("Todoist import dialog with the real conditional cache/store", () => {
       await started.promise;
     });
     const count = pod.mutations().length;
-    await click("Import 1 tasks");
+    await click("Import 1 task");
     await click("Cancel");
     await act(async () => {
       blocked.resolve();
@@ -560,7 +560,7 @@ describe("Todoist import dialog with the real conditional cache/store", () => {
         tracker.description = "Existing edit";
       });
     });
-    await click("Import 1 tasks");
+    await click("Import 1 task");
     await act(async () => started.promise);
     const count = pod.mutations().length;
     await click("Cancel");
@@ -721,10 +721,10 @@ describe("Google Tasks through the shared import dialog", () => {
         throw new TypeError("Response lost");
       }
     };
-    await click("Import 1 tasks");
+    await click("Import 1 task");
     await retryable();
     expect(lost).toBe(true);
-    await click("Import 1 tasks");
+    await click("Import 1 task");
     await finished();
     const projects = (await cache.store.listProjects()).filter(
       (project) => project.url !== inbox.url,
@@ -780,7 +780,7 @@ describe("Google Tasks through the shared import dialog", () => {
       '{"kind":"tasks#tasks","items":[{"id":"done","title":"Done","position":"01","status":"completed"}]}',
       "Tasks.json",
     );
-    await click("Import 1 tasks");
+    await click("Import 1 task");
     await finished();
     const project = cache
       .getSnapshot()
@@ -798,8 +798,8 @@ describe("Google Tasks through the shared import dialog", () => {
     await pick(takeout, "Tasks.json", false, "application/json");
     const lists = [...document.querySelectorAll("fieldset")];
     expect(lists).toHaveLength(2);
-    expect(lists[0]?.textContent).toContain("2 tasks · 1 sub-tasks");
-    expect(lists[1]?.textContent).toContain("1 tasks · 0 sub-tasks");
+    expect(lists[0]?.textContent).toContain("2 tasks · 1 sub-task");
+    expect(lists[1]?.textContent).toContain("1 task · 0 sub-tasks");
     const checks = [...document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
     expect(checks.every((input) => input.checked)).toBe(true);
     expect(document.body.textContent).not.toContain("SECRET");
@@ -944,7 +944,7 @@ describe("Google Tasks through the shared import dialog", () => {
     ).toEqual(["Inbox", "Work"]);
     expect(cache.getSnapshot().views).toHaveLength(1);
     expect(toast.info).toHaveBeenCalledWith(
-      "Import cancelled. Imported 1 tasks into 1 projects. Already-created tasks stay.",
+      "Import cancelled. Imported 1 task into 1 project. Already-created tasks stay.",
       expect.anything(),
     );
   });
@@ -960,7 +960,7 @@ describe("Google Tasks through the shared import dialog", () => {
     await retryable();
     expect(cache.getSnapshot().views.map((task) => task.title)).toEqual(["SECRET other task"]);
     expect(toast.error).toHaveBeenCalledWith(
-      "Imported 1 tasks into 2 projects. 2 tasks failed.",
+      "Imported 1 task into 2 projects. 2 tasks failed.",
       expect.anything(),
     );
     expect([...document.querySelectorAll("legend")].map((legend) => legend.textContent)).toEqual([
@@ -1027,7 +1027,7 @@ describe("Google Tasks through the shared import dialog", () => {
       "Last task",
     ]);
     expect(toast.error).toHaveBeenCalledWith(
-      `Imported 2 tasks into 2 projects.${failedTasks ? " 1 tasks failed." : ""} 1 projects failed.`,
+      `Imported 2 tasks into 2 projects.${failedTasks ? " 1 task failed." : ""} 1 project failed.`,
       expect.anything(),
     );
     expect(vi.mocked(toast.error).mock.calls[0]?.[1]?.description).toMatchObject({
@@ -1049,7 +1049,7 @@ describe("Google Tasks through the shared import dialog", () => {
     expect(push).not.toHaveBeenCalled();
 
     pod.intercept = undefined;
-    await click(`Import ${failedTasks} tasks`);
+    await click(`Import ${failedTasks} task${failedTasks === 1 ? "" : "s"}`);
     await finished();
     expect(cache.getSnapshot().projects.map((project) => project.tracker.title)).toEqual([
       "Inbox",
@@ -1063,7 +1063,7 @@ describe("Google Tasks through the shared import dialog", () => {
       expect(tasks.map((task) => task.task.title)).toEqual([`${project.tracker.title} task`]);
     }
     expect(toast.success).toHaveBeenCalledWith(
-      `Imported ${failedTasks} tasks into Failed`,
+      `Imported ${failedTasks} task${failedTasks === 1 ? "" : "s"} into Failed`,
       expect.anything(),
     );
   });

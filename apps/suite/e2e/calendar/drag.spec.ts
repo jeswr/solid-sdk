@@ -177,3 +177,40 @@ test("Escape cancels a drag without saving or opening details", async ({ page })
   await chip.click();
   await expect(page.getByRole("button", { name: "Close event details" })).toBeVisible();
 });
+
+test("a finger that rests on an event moves it, and one that swipes scrolls", async ({ page }) => {
+  await open(page, "day");
+  const chip = page.getByRole("button", { name: /^Project planning,/ });
+  await chip.scrollIntoViewIfNeeded();
+  await expect(chip).toHaveAccessibleName(/11:00–12:00/);
+  const device = await page.context().newCDPSession(page);
+  const touch = (type: "touchStart" | "touchMove" | "touchEnd", y?: number) =>
+    device.send("Input.dispatchTouchEvent", {
+      type,
+      touchPoints: y === undefined ? [] : [{ x: start.x, y }],
+    });
+  const { x, box } = await centre(chip);
+  const start = { x, y: box.y + 12 };
+  const scrolled = () => page.locator(".cal-time-scroll").evaluate((grid) => grid.scrollTop);
+  // A swipe: the grid moves, the event doesn't.
+  const before = await scrolled();
+  await touch("touchStart", start.y);
+  for (let step = 1; step <= 6; step++) await touch("touchMove", start.y + step * 10);
+  await touch("touchEnd");
+  await expect.poll(scrolled).toBeLessThan(before);
+  await expect(chip).toHaveAccessibleName(/11:00–12:00/);
+  // Held first: the event moves and the grid stays.
+  await chip.scrollIntoViewIfNeeded();
+  const held = await centre(chip);
+  const from = held.box.y + 12;
+  const at = await scrolled();
+  await touch("touchStart", from);
+  await expect(page.locator(".cal-drag-ghost")).toBeVisible();
+  for (let step = 1; step <= 8; step++) await touch("touchMove", from + step * 12);
+  await touch("touchEnd");
+  await expect(chip).toHaveAccessibleName(/13:00–14:00/);
+  expect(await scrolled()).toBe(at);
+  await expect(page.getByRole("button", { name: "Close event details" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(chip).toHaveAccessibleName(/11:00–12:00/);
+});

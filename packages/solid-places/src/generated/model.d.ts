@@ -90,6 +90,8 @@ export interface VisitEntity {
 export interface PlaceData {
   "created"?: Date;
   "modified"?: Date;
+  "importKey"?: string;
+  "lists"?: string[];
   "saved": boolean;
   "address"?: string;
   "category": "home" | "work" | "food" | "shop" | "travel" | "outdoors" | "culture" | "health" | "other";
@@ -103,6 +105,8 @@ export interface PlaceData {
 export interface PlaceWrapper extends EntityWrapper {
   "created"?: Date;
   "modified"?: Date;
+  "importKey"?: string;
+  readonly "lists": Set<string>;
   "saved"?: boolean;
   "address"?: string;
   "category"?: "home" | "work" | "food" | "shop" | "travel" | "outdoors" | "culture" | "health" | "other";

@@ -25,7 +25,7 @@ import {
   REPEATED,
 } from "./common.js";
 import { isTransfer, MONEY_WORDS, payments, pick, say, totals, value, written } from "./money.js";
-import { LIMIT, linesOf, rowOf } from "./passage.js";
+import { ended, LIMIT, linesOf, rowOf } from "./passage.js";
 
 const PAYING =
   /\b(?:spen[dt]|spending|pay|pays|paid|costs?|bills?|payments?|purchases?|expenses?|shop|outgoings)\b/u;
@@ -262,18 +262,32 @@ export const regulars: Answerer = (context) => {
   const { full, period } = reading;
   if (
     period ||
-    !/^(?:what|which) .*\b(?:do i (?:have|pay(?: for)?)|am i paying(?: for)?|have i got)\b|^(?:what are|list|show me) (?:all )?my \w+\W*$/u.test(
+    !/^(?:what|which) .*\b(?:do i (?:have|pay(?: for)?)|am i paying(?: for)?|have i got)\b|^(?:what are|list|show me) (?:all )?my (?:monthly |regular )?\w+\W*$/u.test(
       full,
     ) ||
     /\b(?:budget\w*|how much|most|biggest|last|total|average)\b/u.test(full)
   )
     return undefined;
-  const terms = reading.subject.filter((term) => !["pay", "money"].includes(term));
+  const often = /\bmy (?:monthly|regular) /u.test(full);
+  const terms = reading.subject.filter(
+    (term) => !["pay", "money", ...(often ? ["monthly", "regular"] : [])].includes(term),
+  );
   if (!terms.length) return undefined;
   const { matches, category } = pick(context, terms, outgoing(context));
   if (!category || !matches.length) return undefined;
-  const names = grouped(matches);
-  if (names.length > 12) return undefined;
+  // Only what was paid again within some five weeks is known to be monthly.
+  const names = grouped(matches).filter(([, paid]) => {
+    const days = paid.map(dayOf).sort();
+    return (
+      !often ||
+      days.some((day, at) => {
+        const gap = daysBetween(days[at - 1] ?? day, day);
+        return gap > 20 && gap <= 36;
+      })
+    );
+  });
+  if (!names.length || names.length > 12) return undefined;
+  claims.says(/\bmy (?:monthly|regular)\b/gu);
   claims.says(/\b(?:pay(?:ing)?|have|got|list|show)\b/gu);
   claims.terms(terms);
   const { today } = corpus.calendar;
@@ -354,10 +368,24 @@ export const billDay: Answerer = (context) => {
   const at = Number(dayOf(last).slice(8));
   const same =
     before.length >= 2 && before.slice(0, 2).every((entry) => Number(dayOf(entry).slice(8)) === at);
+  // A contract or a letter may say it: "Rent £485 a month, due on the 1st".
+  const agreed = mine
+    ? undefined
+    : [...corpus.entries].sort(contractFirst).flatMap((entry) => {
+        if (!["document", "note"].includes(entry.item.kind)) return [];
+        const line = linesOf(entry).find(
+          (one) =>
+            /\bdue\b|\bpaid on\b|\bpayable\b/iu.test(one) &&
+            !/\b(?:was|were|used to)\b/iu.test(one) &&
+            /\d/u.test(one) &&
+            terms.every((term) => stems(one).includes(term)),
+        );
+        return line ? [ended(`${quote(titleOf(entry.item), 80)} says: ${quote(line, 200)}`)] : [];
+      })[0];
   const asksNext = /\bnext\b|\b(?:do|will|am) i\b/u.test(full);
   const text = mine
     ? `${whether ? "Yes. " : ""}You were ${whether && period ? "" : "last "}paid ${onDay(dayOf(last), today)}: ${written(totals([last]))}, ${quote(titleOf(last.item), 80)}.`
-    : `Your pod doesn't say when ${filedAs} is due. You last paid it ${onDay(dayOf(last), today)}: ${written(totals([last]))}, ${quote(titleOf(last.item), 80)}.`;
+    : `${agreed ? `${agreed} You` : `Your pod doesn't say when ${filedAs} is due. You`} last paid it ${onDay(dayOf(last), today)}: ${written(totals([last]))}, ${quote(titleOf(last.item), 80)}.`;
   return result(
     "fact",
     `${text}${same ? ` The two before that were also on day ${at} of the month.` : ""}${paidMe && asksNext ? " Your pod doesn't say when the next one is." : ""}`,
@@ -365,6 +393,11 @@ export const billDay: Answerer = (context) => {
     mine ? "When you were last paid" : `When ${filedAs} was last paid`,
   );
 };
+
+/** A contract says more than a note, and a new one more than an old one. */
+const contractFirst = (a: Entry, b: Entry) =>
+  Number(b.item.kind === "document") - Number(a.item.kind === "document") ||
+  (b.date?.at ?? 0) - (a.date?.at ?? 0);
 
 const OWING = /\bow(?:e|es|ed|ing)\b/gu;
 /** "What does Maya owe me?" is in a table that has a column for what is left to pay. */
@@ -377,7 +410,9 @@ export const owing: Answerer = ({ corpus, reading, claims }) => {
     ? [own]
     : mentions.map(({ people, said }) => people[0]?.name.split(" ")[0] ?? said);
   const drop = stemmed("owe owes owed owing still money settle");
-  const others = reading.terms.filter((term) => !drop.has(term));
+  const others = reading.terms.filter(
+    (term) => !drop.has(term) && !/^(?:mr|mrs|ms|dr|miss)$/u.test(term),
+  );
   const everybody = !mentions.length && !mine;
   const rows = having(corpus, others, ["sheet"]).flatMap(({ entry }) => {
     let heading = "";

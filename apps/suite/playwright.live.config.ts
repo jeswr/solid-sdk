@@ -16,7 +16,8 @@ import base from "./playwright.config";
 export default defineConfig({
   ...base,
   testDir: "./e2e/live",
-  testIgnore: [],
+  // Writes the access rules only an ACP server reads: it belongs to the runs against one.
+  testIgnore: /^acp/.test(process.env.SUITE_CSS_ACCESS ?? "") ? [] : ["**/chat-access.spec.ts"],
   outputDir: "../../artifacts/playwright/live",
   // Each worker is a different person with their own pod, so files never share data.
   workers: 3,

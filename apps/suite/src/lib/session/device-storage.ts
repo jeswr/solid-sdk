@@ -16,7 +16,7 @@ import { CONTACTS_CACHE_PREFIX, CONTACTS_OUTBOX_PREFIX } from "@/apps/contacts/s
 import { DOCS_LIST_PREFIX } from "@/apps/docs/lib/list-cache";
 import { DRIVE_LISTINGS_PREFIX } from "@/apps/drive/state/listings-key";
 import { GET_STARTED_PREFIX } from "@/apps/home/state/get-started";
-import { HOME_TODAY_PREFIX } from "@/apps/home/state/today-copy";
+import { HOME_TODAY_PREFIX } from "@/apps/home/state/today-copy-key";
 import {
   CAPTURE_QUEUE_PREFIX,
   CHANGE_QUEUE_PREFIX,
@@ -27,7 +27,9 @@ import {
   purgeCacheKey,
   CACHE_PREFIX as TASKS_CACHE_PREFIX,
 } from "@/apps/tasks/state/offline-cache-key";
+import { SAVED_TRIPS_PREFIX } from "@/apps/trips/lib/data/saved";
 import { WALLET_CACHE_PREFIX } from "@/apps/wallet/state/offline-cache-key";
+import { AGREEMENTS_PREFIX, forgetAgreements } from "@/lib/other-pods/agreements";
 import type { SuiteAccount } from "@/shell/session/types";
 
 export type DeviceAccount = Pick<SuiteAccount, "id" | "webId" | "storageUrl" | "kind">;
@@ -42,7 +44,8 @@ export type UnsavedKind =
   | "boards"
   | "presentations"
   | "pages"
-  | "formAnswers";
+  | "formAnswers"
+  | "shopping";
 export type UnsavedCount = Partial<Record<UnsavedKind, number>>;
 
 /** Whether the rest of a key (after the entry's prefix) names this account. */
@@ -141,8 +144,14 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
   { prefix: "solid-suite:chat:v1:room:", owns: byJson, shared: true, atSignOut: "delete" },
   { prefix: "solid-suite:chat:v1:blocked:", owns: byJson, shared: true, atSignOut: "delete" },
   { prefix: "solid-suite:chat:v1:blocked-name:", owns: byJson, shared: true, atSignOut: "delete" },
+  // Rooms whose access was put right; without the note it is checked once more.
+  { prefix: "solid-suite:chat:v1:mended:", owns: byJson, shared: true, atSignOut: "delete" },
+  // The emoji used last, and the skin tone chosen for them.
+  { prefix: "solid-suite:chat:v1:emoji:", owns: byJson, shared: true, atSignOut: "delete" },
   { prefix: "suite.recent.v1.", owns: byId, atSignOut: "delete", copy: true },
   { prefix: "suite.recentSearches.v1.", owns: byId, atSignOut: "delete" },
+  // The addresses of other people's files this person asked to open.
+  { prefix: "suite.access-asked:", owns: byJson, shared: true, atSignOut: "delete" },
   { prefix: "suite.docs.starred.v1.", owns: byId, atSignOut: "delete" },
   { prefix: DOCS_LIST_PREFIX, owns: byJsonAccount, atSignOut: "delete", copy: true },
   { prefix: "suite.mail.account.v1.", owns: byId, atSignOut: "delete" },
@@ -168,6 +177,15 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
     shared: "storage",
     atSignOut: "delete",
     copy: "offline",
+  },
+  // Often a name, a job and a phone number.
+  { prefix: "suite.mail.signature.v1.", owns: byWebId, shared: true, atSignOut: "delete" },
+  {
+    prefix: "suite.mail.cache.v1.",
+    owns: byWebId,
+    shared: true,
+    atSignOut: "delete",
+    copy: true,
   },
   {
     prefix: CALENDAR_CACHE_PREFIX,
@@ -207,6 +225,8 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
     remove: purgeCacheKey,
   },
   { prefix: "suite.notes.labels.", owns: byWebId, shared: true, atSignOut: "delete" },
+  // Where other people's notes opened here are.
+  { prefix: "suite.notes.opened.v1:", owns: byWebId, shared: true, atSignOut: "delete" },
   { prefix: "suite.notes.purged.", owns: byWebId, shared: true, atSignOut: "delete" },
   {
     prefix: "suite.drive.upload-job.",
@@ -233,16 +253,54 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
   // A diary's half-written entries never outlive the session (`journal/lib/drafts.ts`).
   {
     prefix: "journal:draft:1:",
-    owns: (rest, account, value) =>
-      byJson(rest, account, value) && (parsed(rest) as unknown[])[1] === account.storageUrl,
+    // Of any storage: the account may have moved to another one since they were written.
+    owns: byJson,
+    shared: true,
     atSignOut: "delete",
   },
-  // Shopping ticks, cooking progress, timers and choices (`recipes/state/device.ts`).
-  { prefix: "recipes:device:", owns: byWebId, shared: true, atSignOut: "delete" },
-  // Other people's presentations opened here (`slides/state/shared-decks.ts`).
+  // When the newest answer to each form was last seen (`forms/lib/seen.ts`).
+  { prefix: "forms:seen:1:", owns: byWebId, shared: true, atSignOut: "delete" },
+  // Copies of the shopping list and of planned recipes (`recipes/state/device.ts`).
+  { prefix: "recipes:copy:", owns: byWebId, shared: true, atSignOut: "delete", copy: true },
+  // A single recipe's shopping ticks, cooking progress, timers and choices.
+  {
+    prefix: "recipes:device:",
+    owns: byWebId,
+    shared: true,
+    signedOut: (rest) => rest.startsWith("anonymous:"),
+    atSignOut: "delete",
+  },
+  // What this account agreed to open in other people's pods (`lib/other-pods/agreements.ts`). It
+  // goes with its own account, whoever else is signed in, and with the saved copies of its WebID.
+  {
+    prefix: AGREEMENTS_PREFIX,
+    owns: (rest, account, value) =>
+      byJson(rest, account, value) &&
+      (!account.storageUrl || (parsed(rest) as unknown[])[1] === account.storageUrl),
+    atSignOut: "delete",
+    copy: true,
+    // Also ends what this page was allowed because of the list.
+    remove: forgetAgreements,
+  },
+  // Other people's recipes opened here (`lib/other-pods/opened-items.ts`).
+  { prefix: "recipes:opened:", owns: byWebId, shared: true, atSignOut: "delete" },
+  {
+    prefix: SAVED_TRIPS_PREFIX,
+    owns: byWebId,
+    shared: "storage",
+    atSignOut: "delete",
+    copy: true,
+  },
+  // Other people's trips and presentations opened here (`lib/other-pods/opened-items.ts`).
+  { prefix: "trips:shared:", owns: byWebId, shared: true, atSignOut: "delete" },
   { prefix: "solid-slides:shared:", owns: byKindAndWebId, shared: true, atSignOut: "delete" },
+  // Other people's boards opened here (`whiteboard/lib/opened-boards.ts`).
+  { prefix: "whiteboard.opened.v1:", owns: byEncodedWebId, shared: true, atSignOut: "delete" },
   // Text being typed in this tab, in its session storage.
   { prefix: "suite.tasks.draft.v1:", owns: byWebId, shared: true, atSignOut: "delete" },
+  // Links still being saved, there too (`bookmarks/lib/unsent-links.ts`).
+  { prefix: "suite.bookmarks.unsent.v1:", owns: byWebId, shared: "storage", atSignOut: "delete" },
+  { prefix: "events:form:", owns: byWebId, shared: true, atSignOut: "delete" },
   {
     prefix: "events:reply:",
     owns: byWebId,
@@ -290,6 +348,24 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
       const { inputs } = (parsed(value) ?? {}) as { inputs?: object };
       return Object.values(inputs ?? {}).some((input) => input.length > 0) ? [rest] : [];
     },
+  },
+  // Changes to the shopping list that Recipes hasn't saved to the pod yet.
+  {
+    prefix: "recipes:list-changes:",
+    owns: byWebId,
+    shared: true,
+    atSignOut: "unsaved",
+    counts: "shopping",
+    items: (rest, value) => listItems(rest, value),
+  },
+  // A note typed on a recipe, until Recipes has saved it. Removed when it is.
+  {
+    prefix: "recipes:note-drafts:",
+    owns: byWebId,
+    shared: true,
+    atSignOut: "unsaved",
+    counts: "noteDrafts",
+    items: (rest) => [rest],
   },
   // Where other people's spreadsheets are, of which only those with unsent edits stay listed
   // (`forgetOthersWorkbooks`). The edits themselves are a database, which is what is counted.
@@ -378,6 +454,11 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
       ["suite.outbox.v1.", byId, "the demo's sample queue"],
       ["suite:notification-reads:", byId, "notifications already read, so they stay read"],
       ["suite:notification-dismissals:", byId, "notifications cleared, so they stay cleared"],
+      [
+        "suite.requests.hidden.v1:",
+        byWebId,
+        "inbox items hidden from Requests, so they stay hidden",
+      ],
       ["suite.notes.prefs.", byWebId, "Notes view settings"],
       ["suite.notes.reminders.prompted.", byWebId, "whether Notes asked about reminders"],
       ["suite.notes.docs-reservations.", byJson, "unfinished copies to Docs to tidy up later"],
@@ -385,12 +466,19 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
       ["suite.drive.prefs.", byWebId, "Drive view settings"],
       ["suite.tasks.favourites:", byEncodedWebId, "favourite projects"],
       ["suite.tasks.shared:", byEncodedWebId, "projects opened from a link"],
+      [
+        "whiteboard.deleting.v1:",
+        byJsonAccount,
+        "boards deleted but still in the pod, so the next visit finishes it",
+      ],
       ["suite.places.map-images.v1:", byEncodedWebId, "whether the map may load images"],
       ["suite.media.book-lookup.v1:", byEncodedWebId, "whether Media may look up books"],
+      ["suite.places.map-images-declined.v1:", byEncodedWebId, "that map images were turned down"],
       ["suite.shared.hidden:", byEncodedWebId, "shared items hidden from lists"],
       ["suite.shared.inbox-offer:", byEncodedWebId, "that the offer of an inbox was dismissed"],
-      ["solid-suite:contacts:starred:", byWebId, "starred contacts, kept only on this device"],
+      ["solid-suite:contacts:starred:", byWebId, "stars not yet saved to the address book"],
       ["solid-suite:contacts:not-duplicates:", byWebId, "duplicate suggestions turned down"],
+      ["solid-suite:contacts:sort:", byWebId, "whether contacts are sorted by last name"],
       ["solid-suite:contacts:usage:", byWebId, "the order of frequent contacts"],
       ["solid-suite:chat:v1:invitation-dismissals:", byJson, "invitations dismissed"],
       ["solid-suite:chat:v1:access:", byJson, "rooms whose access is still to be checked"],
@@ -404,6 +492,8 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
       ["suite:calendar:default-reminder:", byWebId, "a Calendar setting"],
       ["suite:calendar:second-zone:", byWebId, "a Calendar setting"],
       ["suite:calendar:show-tasks:", byWebId, "a Calendar setting"],
+      ["suite:calendar:default-view:", byWebId, "a Calendar setting"],
+      ["suite:calendar:settings:", byWebId, "which of those settings the pod already has"],
       ["suite:calendar:", byWebId, "Calendar view settings"],
       ["suite.connectors.v2:", byJson, "what was imported, so an import never repeats it"],
       ["suite.app-folder.kept:", byJson, "folders the person chose to keep sharing"],

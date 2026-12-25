@@ -217,7 +217,7 @@ test("previews fifty Apple Health measurements, imports them and opens a GPX wor
   await accessible(page);
   await capture(page, info, "import");
   await page
-    .getByLabel("Choose or drop an XML file")
+    .getByLabel("Choose or drop your Apple Health export")
     .setInputFiles(fileURLToPath(new URL("fixtures/export.xml", import.meta.url)));
   await expect(page.getByRole("status", { name: "Apple Health preview status" })).toHaveText(
     "Apple Health preview complete. 50 measurements ready to import.",
@@ -296,12 +296,12 @@ test("edits private records, shows a due medication, and supports drawer navigat
   }
 });
 
-test("rejects zipped exports and malformed GPX without saving", async ({ page }) => {
+test("rejects a damaged Apple Health ZIP and malformed GPX without saving", async ({ page }) => {
   await ready(page, "/health/import", "Import");
   await page
-    .getByLabel("Choose or drop an XML file")
+    .getByLabel("Choose or drop your Apple Health export")
     .setInputFiles({ name: "export.zip", mimeType: "application/zip", buffer: Buffer.from("zip") });
-  await expect(page.getByText(/Unzip your Apple Health export/)).toBeVisible();
+  await expect(page.getByText(/^Couldn't read this ZIP file/)).toBeVisible();
   await page.getByLabel("Choose or drop GPX files").setInputFiles({
     name: "empty.gpx",
     mimeType: "application/gpx+xml",

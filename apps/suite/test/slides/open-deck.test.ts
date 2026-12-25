@@ -30,9 +30,12 @@ vi.mock("../../src/apps/slides/components/deck-editor", () => ({
 import { plainFileHref } from "../../src/apps/drive/lib/files/urls";
 import { OpenDeck } from "../../src/apps/slides/components/open-deck";
 import { SharedDeckContext } from "../../src/apps/slides/components/slide-picture";
-import { readSharedDecks } from "../../src/apps/slides/state/shared-decks";
 import { SlidesContext } from "../../src/apps/slides/state/slides-context";
 import { SlidesStore } from "../../src/apps/slides/state/slides-store";
+import { readAgreements } from "../../src/lib/other-pods/agreements";
+import { readOpenedItems } from "../../src/lib/other-pods/opened-items";
+import { sharedTransport } from "../../src/lib/other-pods/transport";
+import type { PodSession } from "../../src/lib/session/pod-session";
 
 const url = "https://alice.example/slides/plan.ttl";
 const comments = "https://alice.example/slides/comments/plan/";
@@ -41,6 +44,12 @@ const failed = (status: number) => Object.assign(new Error("no"), { status });
 const read = vi.fn<(url: string) => Promise<StoredDeck>>();
 const grant = vi.fn(async (_address: string) => ({ revoke: vi.fn() }));
 let store: SlidesStore;
+let reader: PodSession;
+/** A pod that serves the deck without saying whether the reader may change it. */
+const readSilently = async () => {
+  await sharedTransport(reader)(url);
+  return { url, etag: '"1"', deck };
+};
 async function open(mode = "solid", url = "https://alice.example/slides/plan.ttl") {
   const repository = {
     container: "https://bob.example/slides/",
@@ -56,6 +65,7 @@ async function open(mode = "solid", url = "https://alice.example/slides/plan.ttl
     publicFetch: vi.fn(),
     grantResource: grant,
   };
+  reader = session as unknown as PodSession;
   const view = await mount(
     h(
       SlidesContext,
@@ -79,7 +89,7 @@ async function open(mode = "solid", url = "https://alice.example/slides/plan.ttl
     await act(async () => {});
   };
   const canWrite = () => view.host.querySelector("section")?.getAttribute("data-can-write");
-  return { view, button, press, canWrite };
+  return { view, button, press, canWrite, session };
 }
 beforeEach(() => localStorage.clear());
 afterEach(async () => {
@@ -100,15 +110,35 @@ it("asks before a private presentation learns who the reader is", async () => {
   expect(grant).not.toHaveBeenCalled();
   await press("Open with your account");
   // Its comments are kept beside it, so one answer covers both.
-  expect(grant.mock.calls).toEqual([[url], [comments]]);
+  expect(grant.mock.calls).toEqual([
+    [url, { exact: true }],
+    [comments, { exact: true }],
+  ]);
   expect(canWrite()).toBe("false");
   expect(view.host.textContent).toContain("Alice Wilder (alice.example) shared this presentation.");
-  expect(readSharedDecks(() => localStorage, "shared")[0]).toMatchObject({
+  expect(readOpenedItems(() => localStorage, "shared")[0]).toMatchObject({
     url,
     name: "Plan",
     owner: "Alice Wilder",
   });
   await view.unmount();
+  // The next page's request is sent with the account, so a pod that says nothing lets them try an
+  // edit. The comments are a folder, which is never kept: their panel asks for it again.
+  read.mockImplementation(readSilently);
+  const next = await open();
+  expect(next.canWrite()).toBe("true");
+  expect(readAgreements(next.session)).toMatchObject([
+    { url, kind: "presentation", name: "Plan", addresses: [url] },
+  ]);
+  await next.view.unmount();
+  // Where the account could not be allowed this time, it is view only and the reader may ask again.
+  grant.mockRejectedValueOnce(new TypeError("offline"));
+  const refused = await open();
+  expect(refused.canWrite()).toBe("false");
+  await refused.press("Can you edit this? Open it with your account");
+  await refused.press("Open with your account");
+  expect(refused.canWrite()).toBe("true");
+  await refused.view.unmount();
 });
 it("leads back to Drive from a file that isn't a presentation", async () => {
   read.mockRejectedValue(new InvalidDeckError(null));
@@ -130,7 +160,10 @@ it("shows a presentation anyone may read as view only, until the reader opens it
   expect(canWrite()).toBe("false");
   await press("Open with your account");
   // Its comments are kept beside it, so one answer covers both.
-  expect(grant.mock.calls).toEqual([[url], [comments]]);
+  expect(grant.mock.calls).toEqual([
+    [url, { exact: true }],
+    [comments, { exact: true }],
+  ]);
   expect(canWrite()).toBe("true");
   expect(view.host.textContent).toContain("Your changes are saved to their copy.");
   expect(button("Can you edit this? Open it with your account")).toBeUndefined();

@@ -8,9 +8,14 @@ import { CREATE_PARAM, withoutCreateParam } from "./lib/registry";
  * Act on a launcher or palette create request (`?create=<action>`, sst-239c). Each handler
  * returns false while the app is not ready yet (no folder open, say), and is retried when the
  * handlers change; once one runs, the request is removed from the address. An action this app
- * has no handler for is removed at once, so it is not retried on every render or reload.
+ * has no handler for is removed at once, so it is not retried on every render or reload. `details`
+ * names what else belongs to the request and goes with it.
  */
-export function useCreateIntent(handlers: Readonly<Record<string, () => boolean>>) {
+const NO_DETAILS: readonly string[] = [];
+export function useCreateIntent(
+  handlers: Readonly<Record<string, () => boolean>>,
+  details: readonly string[] = NO_DETAILS,
+) {
   const params = useSearchParams();
   const pathname = usePathname();
   const router = useRouter();
@@ -25,6 +30,8 @@ export function useCreateIntent(handlers: Readonly<Record<string, () => boolean>
     const handler = Object.hasOwn(handlers, action) ? handlers[action] : undefined;
     if (done.current === search || (handler && !handler())) return;
     done.current = search;
-    router.replace(withoutCreateParam(pathname, search));
-  }, [action, handlers, pathname, router, search]);
+    const rest = new URLSearchParams(search);
+    for (const name of details) rest.delete(name);
+    router.replace(withoutCreateParam(pathname, rest.toString()));
+  }, [action, details, handlers, pathname, router, search]);
 }

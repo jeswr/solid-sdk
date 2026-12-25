@@ -129,6 +129,29 @@ it("keeps recent notes on the device and shows them when the pod can't be reache
   expect(offline.value.notes.map((note) => note.title)).toEqual(["Packing list"]);
 });
 
+// A read that began offline can fail just after the reconnect. Nothing read the lists again, so
+// the old copy stayed and changes made offline went on waiting.
+it("reads the lists again when they failed although the connection is back", async () => {
+  const s = fixture();
+  const ui = await s.mount();
+  await act(async () => {
+    await s.value.create({ title: "Packing list", body: "" }, false, "default");
+  });
+  await ui.unmount();
+  const back = fixture(s.pod);
+  back.setMode("network");
+  await back.mount();
+  expect(back.value.active.fromDevice).toBe(true);
+  // The read that follows at once fails too, and there is one more after it.
+  const first = back.fetchCount();
+  await vi.waitFor(() => expect(back.fetchCount()).toBeGreaterThan(first));
+  await settle();
+  expect(back.value.active.fromDevice).toBe(true);
+  back.setMode("ok");
+  await vi.waitFor(() => expect(back.value.active.data).toHaveLength(1), { timeout: 3000 });
+  await vi.waitFor(() => expect(back.value.offline.fromDevice).toBeUndefined(), { timeout: 3000 });
+});
+
 it("never shows the device copy for an error the pod answered", async () => {
   const s = fixture();
   const ui = await s.mount();

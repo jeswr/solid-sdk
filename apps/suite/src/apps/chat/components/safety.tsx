@@ -430,30 +430,16 @@ export function SafetyDialogs() {
   if (safety.kind === "report") return <ReportDialog key={safety.message.id} question={safety} />;
   return <BlockedPeopleDialog question={safety} />;
 }
-/** At the end of the conversation list, once someone is blocked. */
-export function BlockedPeopleEntry() {
-  const { blocked, askSafety } = useChat();
-  const button = useRef<HTMLButtonElement>(null);
-  if (blocked.unknown)
-    return (
-      <p className="chat-hint" role="status">
-        Couldn't check whom you've blocked, so their messages may show.{" "}
-        <Button variant="ghost" size="sm" onClick={() => blocked.reread.current()}>
-          Try again
-        </Button>
-      </p>
-    );
-  if (!blocked.people.length) return null;
+/** In the conversation list, when it isn't known whose messages to leave out. */
+export function BlockedUnknown() {
+  const { blocked } = useChat();
+  if (!blocked.unknown) return null;
   return (
-    <Button
-      ref={button}
-      variant="ghost"
-      size="sm"
-      className="chat-blocked-entry"
-      onClick={() => askSafety({ kind: "blocked-people", returnTo: () => button.current })}
-    >
-      <BlockIcon size={16} aria-hidden="true" />
-      Blocked people ({blocked.people.length})
-    </Button>
+    <p className="chat-hint" role="status">
+      Couldn't check whom you've blocked, so their messages may show.{" "}
+      <Button variant="ghost" size="sm" onClick={() => blocked.reread.current()}>
+        Try again
+      </Button>
+    </p>
   );
 }

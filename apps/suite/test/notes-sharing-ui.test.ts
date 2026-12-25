@@ -396,7 +396,10 @@ it("opens a private shared note with the account only after the consent click", 
     vi.fn(async () => new Response(null, { status: 401 })),
   );
   const accountFetch = vi.fn(
-    async () => new Response(body, { headers: { "content-type": "text/turtle" } }),
+    async () =>
+      new Response(body, {
+        headers: { "content-type": "text/turtle", "wac-allow": 'user="read",public=""' },
+      }),
   );
   const revoke = vi.fn();
   const grant = vi
@@ -408,7 +411,7 @@ it("opens a private shared note with the account only after the consent click", 
     h(SharedNote, {
       reference: encodeRef(url),
       podRoot: session.storageUrl,
-      account: { id: "alice", fetch: accountFetch, grant },
+      account: { id: "alice", fetch: accountFetch, grant, session },
     }),
   );
   await vi.waitFor(() => expect(document.body.textContent).toContain("This note is private"));
@@ -439,13 +442,29 @@ it("opens a private shared note with the account only after the consent click", 
     h(SharedNote, {
       reference: encodeRef(url),
       podRoot: session.storageUrl,
-      account: { id: "carol", fetch: nextFetch, grant: nextGrant },
+      account: { id: "carol", fetch: nextFetch, grant: nextGrant, session },
     }),
   );
   expect(nextFetch).not.toHaveBeenCalled();
   expect(document.body.textContent).not.toContain("Secret");
   await click(button());
   expect(nextGrant).toHaveBeenCalledExactlyOnceWith(url);
+});
+
+it("offers to change a public note only to someone with an account to ask with", async () => {
+  const url = "https://pod.example/bob/notes/public.ttl";
+  const body = await serializeTurtle(buildNote(url, { title: "Open", body: "<p>Hi</p>" }));
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response(body, { headers: { "content-type": "text/turtle" } })),
+  );
+  const props = { reference: encodeRef(url), podRoot: session.storageUrl };
+  const ui = await mount(h(SharedNote, props));
+  await vi.waitFor(() => expect(document.body.textContent).toContain("Open"));
+  expect(document.querySelector("details")).toBeNull();
+  const account = { id: "alice", fetch: vi.fn(), grant: vi.fn(), session };
+  await ui.render(h(SharedNote, { ...props, account }));
+  expect(document.querySelector("details")?.textContent).toContain("asked to change this note");
 });
 
 it("tells a granted reader without access to ask the owner", async () => {
@@ -461,7 +480,7 @@ it("tells a granted reader without access to ask the owner", async () => {
     h(SharedNote, {
       reference: encodeRef(url),
       podRoot: session.storageUrl,
-      account: { id: "alice", fetch: accountFetch, grant },
+      account: { id: "alice", fetch: accountFetch, grant, session },
     }),
   );
   await vi.waitFor(() => expect(document.querySelectorAll("button")).toHaveLength(1));
@@ -493,7 +512,7 @@ it.each([
     h(SharedNote, {
       reference: encodeRef(url),
       podRoot: session.storageUrl,
-      account: { id: "alice", fetch: accountFetch, grant },
+      account: { id: "alice", fetch: accountFetch, grant, session },
     }),
   );
   await click(button("Open with your account"));
@@ -514,6 +533,7 @@ it("asks again when the shell replaces a signed-in session for the same account 
   );
   const account = {
     id: "alice",
+    session,
     grant: vi.fn(async () => ({ revoke: vi.fn() })),
     fetch: vi.fn(async () => new Response(body, { headers: { "content-type": "text/turtle" } })),
   };

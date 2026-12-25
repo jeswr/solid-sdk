@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+export * from "./about";
 export * from "./blocked";
 export * from "./io";
 export * from "./latest";
@@ -10,4 +11,6 @@ export * from "./preferences";
 export * from "./rdf";
 export * from "./reactions";
 export * from "./rooms";
+export * from "./seen";
+export * from "./starred";
 export * from "./validation";

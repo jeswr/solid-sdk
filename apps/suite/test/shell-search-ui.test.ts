@@ -167,6 +167,33 @@ it("aborts stale queries and ignores late completions even when a source ignores
   await accessible();
 });
 
+it("goes back to where the person was when Escape leaves the header search", async () => {
+  // Escape used to drop focus on the page body, so the next Tab began at the top again.
+  render(
+    h(
+      "div",
+      null,
+      h("button", { type: "button" }, "A task"),
+      h(GlobalSearch, { source, onOpen: vi.fn(), onSeeAll: vi.fn() }),
+    ),
+  );
+  const task = screen.getByRole("button", { name: "A task" });
+  const input = screen.getByRole("combobox");
+  task.focus();
+  input.focus();
+  key("Escape");
+  expect(document.activeElement).toBe(task);
+  // Coming back from one of its own suggestions does not count as somewhere new.
+  input.focus();
+  fireEvent.focus(input, { relatedTarget: input });
+  key("Escape");
+  expect(document.activeElement).toBe(task);
+  input.focus();
+  task.remove();
+  key("Escape");
+  expect(document.activeElement).toBe(document.body);
+});
+
 it("opens the mobile sheet and returns focus to its Search trigger on Escape", async () => {
   vi.stubGlobal(
     "matchMedia",
@@ -183,6 +210,37 @@ it("opens the mobile sheet and returns focus to its Search trigger on Escape", a
   await accessible();
   key("Escape");
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(document.activeElement).toBe(trigger);
+});
+
+it("returns from the mobile sheet to where the person was when a key opened it", async () => {
+  // The search key presses the button without moving there first.
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn(() => ({ matches: true, addEventListener() {}, removeEventListener() {} })),
+  );
+  render(
+    h(
+      "div",
+      null,
+      h("button", { type: "button" }, "A task"),
+      h(GlobalSearch, { source, onOpen: vi.fn(), onSeeAll: vi.fn() }),
+    ),
+  );
+  const task = screen.getByRole("button", { name: "A task" });
+  const trigger = screen.getByRole("button", { name: "Search" });
+  const openAndClose = async () => {
+    fireEvent.click(trigger);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("combobox")));
+    key("Escape");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  };
+  await act(() => task.focus());
+  await openAndClose();
+  expect(document.activeElement).toBe(task);
+  // From nowhere in particular, the button is the place to go on from.
+  await act(() => task.blur());
+  await openAndClose();
   expect(document.activeElement).toBe(trigger);
 });
 
@@ -674,6 +732,42 @@ it("shows matching items in the palette, after its actions and with Recent and C
   expect(app).not.toBe(item);
   fireEvent.click(item);
   expect(push).toHaveBeenCalledWith("/drive/x");
+});
+
+it("lists what an app finds itself at once, without asking the shared search", async () => {
+  const search = vi.fn(source.search);
+  shell.source = { search };
+  const suggest = vi.fn((query: string) =>
+    items.filter(({ title }) => title.toLowerCase().includes(query)),
+  );
+  render(
+    h(AppSearch, {
+      app: "money",
+      search: { placeholder: "Search in Money", action: "/money", scopeLabel: "in Money", suggest },
+    }),
+  );
+  const input = screen.getByRole("combobox", { name: "Search in Money" });
+  await act(() => input.focus());
+  expect(suggest).not.toHaveBeenCalled();
+  fireEvent.input(input, { target: { value: "project " } });
+  // No wait: it is there with the key that was pressed.
+  const own = within(screen.getByRole("group", { name: "Matches in Money" })).getAllByRole(
+    "option",
+  );
+  expect(own).toHaveLength(6);
+  expect(suggest).toHaveBeenLastCalledWith("project");
+  key("ArrowDown");
+  expect(input.getAttribute("aria-activedescendant")).toBe(own[0]?.id);
+  fireEvent.input(input, { target: { value: "nothing like it" } });
+  expect(screen.queryByRole("group", { name: "Matches in Money" })).toBeNull();
+  expect(screen.getByRole("option", { name: /^Search all of Solid Suite/ })).toBeTruthy();
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(search).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "in Money, remove scope" }));
+  fireEvent.input(screen.getByRole("combobox"), { target: { value: "project" } });
+  expect(screen.queryByRole("group", { name: "Matches in Money" })).toBeNull();
+  // The whole suite is the shared search's to look through.
+  await waitFor(() => expect(search).toHaveBeenCalledOnce());
 });
 
 it("lists the app's own matches while typing, and its chip widens the search", async () => {

@@ -54,6 +54,7 @@ export interface FlatConversation {
 export const chatgptFileAdapter: FileImportAdapter = {
   vocabMap,
   metadata,
+  paged: true,
   accept: ".zip,application/zip,.json,application/json",
   streaming: true,
   fileHint:

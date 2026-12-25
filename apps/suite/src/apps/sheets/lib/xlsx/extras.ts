@@ -9,7 +9,7 @@ import type {
   IWorksheetData,
 } from "@univerjs/core";
 import { validLink } from "../../../docs/lib/editor/logic";
-import { children, fromExcelFormula, LIMITS, REL, STRICT_REL, toExcelFormula, xml } from "./common";
+import { children, fromExcelFormula, LIMITS, REL, STRICT_REL, xml } from "./common";
 import type { Table } from "./table-refs";
 
 export const NAMES = "SHEET_DEFINED_NAME_PLUGIN";
@@ -111,7 +111,11 @@ export function readNames(
   return names;
 }
 
-export function namesXml(names: readonly DefinedName[], sheetOrder: readonly string[]): string {
+export function namesXml(
+  names: readonly DefinedName[],
+  sheetOrder: readonly string[],
+  excelFormula: (formula: string) => string,
+): string {
   const seen = new Set<string>();
   const written = names.flatMap(({ name, formulaOrRefString, localSheetId }) => {
     const local =
@@ -129,7 +133,7 @@ export function namesXml(names: readonly DefinedName[], sheetOrder: readonly str
       return [];
     seen.add(key);
     return [
-      `<definedName name="${xml(name)}"${local === undefined ? "" : ` localSheetId="${local}"`}>${xml(toExcelFormula(formulaOrRefString))}</definedName>`,
+      `<definedName name="${xml(name)}"${local === undefined ? "" : ` localSheetId="${local}"`}>${xml(excelFormula(formulaOrRefString))}</definedName>`,
     ];
   });
   return written.length ? `<definedNames>${written.join("")}</definedNames>` : "";

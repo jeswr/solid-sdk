@@ -36,12 +36,13 @@ const headless = await vi.hoisted(async () => {
     univer.registerPlugin(sheetsValidation.UniverSheetsDataValidationPlugin);
     univer.registerPlugin(formatting.UniverSheetsConditionalFormattingPlugin);
     univer.registerPlugin(numberFormats.UniverSheetsNumfmtPlugin);
+    univer.__getInjector().add(["typed-style", { useValue: { getDefaultStyle: () => ({}) } }]);
     return { univer, univerAPI: FUniver.newAPI(univer) };
   };
   return {
     core,
-    sheets,
     formula,
+    sheets,
     sheetsFormula,
     sheetsValidation,
     formatting,
@@ -67,7 +68,12 @@ vi.mock("@univerjs/presets", () => ({
 }));
 vi.mock("@univerjs/preset-sheets-core", () => ({
   UniverSheetsCorePreset: () => ({}),
+  SetDocInputStyleCommand: {
+    handler: (accessor: { get(token: string): unknown }) => accessor.get("typed-style"),
+  },
   ILayoutService: "layout",
+  IShortcutService: "shortcuts",
+  IEditorService: "editors",
   BaseFunction: headless.formula.BaseFunction,
   FormulaDataModel: headless.formula.FormulaDataModel,
   NumberValueObject: headless.formula.NumberValueObject,
@@ -203,6 +209,9 @@ async function mounted(doc: Y.Doc, snapshot = initial(), readOnly = false) {
   };
 }
 
+/** Every copy of the whole workbook asks the engine for its filters and rules as well. */
+const copies = () => vi.spyOn(headless.core.ResourceManagerService.prototype, "getResources");
+
 async function pair(snapshot = initial()) {
   const a = new Y.Doc();
   a.transact(() => seedSheets(a, snapshot));
@@ -228,6 +237,8 @@ async function pair(snapshot = initial()) {
   const dispose = () => {
     left.engine.dispose();
     right.engine.dispose();
+    // The panels ask once more while a restored workbook's engine takes over: the page crashed.
+    expect(left.engine.peek?.().sheets).toBeTruthy();
     a.destroy();
     b.destroy();
   };
@@ -1279,16 +1290,11 @@ it("does not copy the whole workbook for a command that changes nothing in it", 
   const snapshot = initial();
   doc.transact(() => seedSheets(doc, snapshot));
   const h = await mounted(doc, snapshot);
-  const saved = vi.spyOn(
-    headless.current?.univer.__getInjector().get(headless.core.IResourceLoaderService) as {
-      saveUnit: () => unknown;
-    },
-    "saveUnit",
-  );
+  const saved = copies();
+  saved.mockClear();
   try {
     await h.cell(4, 0, { v: "x", t: 1 });
-    expect(saved.mock.calls.length).toBeLessThanOrEqual(1);
-    saved.mockClear();
+    expect(saved).not.toHaveBeenCalled();
     h.commands?.registerCommand({
       id: "test.command.nothing",
       type: headless.core.CommandType.COMMAND,
@@ -1299,5 +1305,260 @@ it("does not copy the whole workbook for a command that changes nothing in it", 
   } finally {
     h.engine.dispose();
     doc.destroy();
+  }
+});
+
+/** A workbook of `rows` numbered rows, with a formula beside every tenth. */
+function long(rows: number): Snapshot {
+  const snapshot = initial();
+  const sheet = (snapshot as unknown as IWorkbookData).sheets
+    .data as IWorkbookData["sheets"][string];
+  sheet.rowCount = rows;
+  sheet.cellData = Object.fromEntries(
+    Array.from({ length: rows }, (_, row) => [
+      row,
+      {
+        0: { v: row, t: 2 },
+        1: { v: `Row ${row}`, t: 1 },
+        ...(row % 10 ? {} : { 2: { f: `=A${row + 1}*2`, v: row * 2, t: 2 } }),
+      },
+    ]),
+  );
+  return snapshot;
+}
+
+/** The cells a person's edit, an undo or a peer's update wrote to the grid. */
+function written(h: Awaited<ReturnType<typeof mounted>>) {
+  let count = 0;
+  h.commands?.onCommandExecuted((command, options) => {
+    if (command.id !== "sheet.mutation.set-range-values" || !options?.fromCollab) return;
+    const { cellValue } = command.params as { cellValue: Record<string, object> };
+    for (const row of Object.values(cellValue)) count += Object.keys(row).length;
+  });
+  return () => count;
+}
+
+it("does work for the cells that changed, not for the whole sheet", async () => {
+  // Every edit, undo and update from somebody else used to copy and compare the whole workbook,
+  // which stopped the page for most of a second in a sheet of 20,000 rows.
+  const p = await pair(long(2000));
+  const saved = copies();
+  const stored = cells(sheetStates(p.right.doc).get("data") as Parameters<typeof cells>[0]);
+  const all = vi.spyOn(stored, "keys");
+  const entries = vi.spyOn(stored, Symbol.iterator);
+  const read = vi.spyOn(stored, "get");
+  const count = written(p.right);
+  try {
+    await p.left.cell(1500, 1, { v: "Changed", t: 1 });
+    await p.left.cell(3, 3, { f: "=A4+A1500" });
+    p.sync();
+    expect(p.right.data()?.cellData?.[1500]?.[1]).toEqual({ v: "Changed", t: 1 });
+    expect(p.right.data()?.cellData?.[3]?.[3]?.f).toBe("=A4+A1500");
+    // Each is cleared, then written.
+    expect(count()).toBe(4);
+    saved.mockClear();
+    await p.right.cell(7, 1, { v: "Mine", t: 1 });
+    await p.right.undo();
+    expect(p.right.data()?.cellData?.[7]?.[1]).toEqual({ v: "Row 7", t: 1 });
+    expect(count()).toBe(6);
+    // The one copy is `data()` above.
+    expect(saved).toHaveBeenCalledTimes(1);
+    expect(all).not.toHaveBeenCalled();
+    expect(entries).not.toHaveBeenCalled();
+    expect(read.mock.calls.length).toBeLessThan(20);
+  } finally {
+    p.dispose();
+  }
+});
+
+it("takes away what somebody else took out of a cell, and a style nobody uses", async () => {
+  const p = await pair(long(20));
+  try {
+    await p.left.cell(4, 1, { v: "Row 4", t: 1, s: { bl: 1 } });
+    p.sync();
+    const bold = () => p.right.data()?.cellData?.[4]?.[1]?.s;
+    expect(bold()).toBeTruthy();
+    const { doc } = p.left;
+    const stored = cells(sheetStates(doc).get("data") as Parameters<typeof cells>[0]);
+    const styles = doc.getMap("styles");
+    const [key, cell] = [...stored].find(([, value]) => value.v === "Row 4") as [string, object];
+    doc.transact(() => {
+      const { s: _style, ...plain } = cell as Record<string, unknown>;
+      stored.set(key, plain as never);
+      for (const id of [...styles.keys()]) styles.delete(id);
+    });
+    p.sync();
+    expect(p.right.data()?.cellData?.[4]?.[1]).toEqual({ v: "Row 4", t: 1 });
+  } finally {
+    p.dispose();
+  }
+});
+
+it("compares a whole sheet again after rows move, and moves only what did", async () => {
+  const p = await pair(long(2000));
+  const count = written(p.right);
+  try {
+    await p.left.structural("row", "insert", 0);
+    p.sync();
+    const words = (side: typeof p.left) =>
+      Object.values(side.data()?.cellData ?? {}).map((row) => [row[1]?.v, row[2]?.f]);
+    expect(words(p.right)).toEqual(words(p.left));
+    expect(p.right.data()?.cellData?.[11]?.[2]?.f).toBe("=A12*2");
+    // Moving the rows leaves only the 200 formulas to rewrite, each cleared first.
+    expect(count()).toBe(400);
+  } finally {
+    p.dispose();
+  }
+});
+
+it("keeps an edit made here while an update for other cells arrives", async () => {
+  const p = await pair(long(50));
+  try {
+    await p.left.cell(1, 1, { v: "Theirs", t: 1 });
+    await p.right.cell(2, 1, { v: "Mine", t: 1 });
+    p.sync();
+    for (const side of [p.left, p.right]) {
+      expect(side.data()?.cellData?.[1]?.[1]?.v).toBe("Theirs");
+      expect(side.data()?.cellData?.[2]?.[1]?.v).toBe("Mine");
+    }
+    await p.right.undo();
+    p.sync();
+    for (const side of [p.left, p.right]) {
+      expect(side.data()?.cellData?.[1]?.[1]?.v).toBe("Theirs");
+      expect(side.data()?.cellData?.[2]?.[1]?.v).toBe("Row 2");
+    }
+  } finally {
+    p.dispose();
+  }
+});
+
+it("reads the order of the rows once for an imported file, however long it is", async () => {
+  // Asking for every cell made the time grow with the square of the rows: 20,000 took 88 seconds.
+  const doc = new Y.Doc();
+  const snapshot = initial();
+  doc.transact(() => seedSheets(doc, snapshot));
+  const h = await mounted(doc, snapshot);
+  const rows = vi.spyOn(sheetStates(doc).get("data")?.get("rowIds") as Y.Array<string>, "toArray");
+  const asked = async (length: number) => {
+    rows.mockClear();
+    const csv = Array.from({ length }, (_, row) => `${row},Row ${row}`).join("\n");
+    expect(h.engine.importCsv(csv, { mode: "replace-active" }).status).toBe("imported");
+    return rows.mock.calls.length;
+  };
+  try {
+    const short = await asked(10);
+    expect(await asked(1000)).toBeLessThanOrEqual(short + 2);
+    expect(h.data()?.cellData?.[999]?.[1]).toEqual({ v: "Row 999", t: 1 });
+    expect(cells(sheetStates(doc).get("data") as Parameters<typeof cells>[0]).size).toBe(2000);
+  } finally {
+    h.engine.dispose();
+    doc.destroy();
+  }
+});
+
+/** Two people in a workbook of two sheets, where Ann can delete the one Bob is typing in. */
+async function deleting() {
+  const snapshot = initial();
+  const book = snapshot as unknown as IWorkbookData;
+  const data = book.sheets.data as IWorkbookData["sheets"][string];
+  data.cellData = { 0: { 0: { v: "o0" } }, 1: { 0: { v: "o1" } }, 2: { 0: { v: "o2" } } };
+  book.sheetOrder.push("other");
+  book.sheets.other = { ...structuredClone(data), id: "other", name: "Other", cellData: {} };
+  const p = await pair(snapshot);
+  const words = (side: typeof p.left) =>
+    Array.from({ length: side.data()?.rowCount ?? 0 }, (_, row) =>
+      String(side.data()?.cellData?.[row]?.[0]?.v ?? ""),
+    );
+  return {
+    ...p,
+    words,
+    remove: () =>
+      p.left.execute("sheet.command.remove-sheet", { unitId: snapshot.id, subUnitId: "data" }),
+    other: (value: string) =>
+      p.left.execute("sheet.command.set-range-values", {
+        unitId: snapshot.id,
+        subUnitId: "other",
+        value: { v: value },
+        range: { startRow: 0, endRow: 0, startColumn: 0, endColumn: 0 },
+      }),
+  };
+}
+
+it("shows what someone else typed in a deleted sheet once its deletion is undone", async () => {
+  // The sheet came back as it was when deleted, and stayed so while the workbook was open.
+  const p = await deleting();
+  try {
+    await p.remove();
+    await p.right.cell(1, 0, { v: "theirs" });
+    p.sync();
+    await p.left.undo();
+    expect(p.words(p.left)).toEqual(["o0", "theirs", "o2", "", "", ""]);
+    // Each undo brings back the copy the deletion took, however often it is done.
+    await p.left.redo();
+    await p.left.undo();
+    expect(p.words(p.left)).toEqual(["o0", "theirs", "o2", "", "", ""]);
+    await p.right.cell(2, 0, { v: "later" });
+    p.sync();
+    expect(p.words(p.left)).toEqual(p.words(p.right));
+    expect(p.words(p.left)).toEqual(["o0", "theirs", "later", "", "", ""]);
+  } finally {
+    p.dispose();
+  }
+});
+
+it("keeps edits in the rows they were typed in after a sheet with moved rows comes back", async () => {
+  // Rows added while the sheet was away were not in the grid, so edits went to other rows.
+  const p = await deleting();
+  try {
+    await p.remove();
+    await p.right.cell(1, 0, { v: "theirs" });
+    await p.right.structural("row", "insert", 0);
+    p.sync();
+    // An edit elsewhere meanwhile must not lose track of the rows the sheet had.
+    await p.other("Elsewhere");
+    await p.left.undo();
+    await p.left.undo();
+    expect(p.words(p.left)).toEqual(["", "o0", "theirs", "o2", "", "", ""]);
+    expect(readCharts(p.left.engine.snapshot()).charts[0]?.range).toBe("A2:B4");
+    await p.left.cell(3, 0, { v: "first" });
+    await p.left.cell(3, 0, { v: "second" });
+    await p.left.cell(0, 0, { v: "third" });
+    await p.right.cell(4, 0, { v: "mine after" });
+    p.sync();
+    const rows = ["third", "o0", "theirs", "second", "mine after", "", ""];
+    expect(p.words(p.left)).toEqual(rows);
+    expect(p.words(p.right)).toEqual(rows);
+    // And again, from the same undo step.
+    for (let time = 0; time < 3; time++) await p.left.undo();
+    await p.left.redo();
+    await p.left.redo();
+    await p.left.redo();
+    p.sync();
+    expect(p.words(p.left)).toEqual(p.words(p.right));
+  } finally {
+    p.dispose();
+  }
+});
+
+it("brings back an added sheet with what others wrote in it when adding it is redone", async () => {
+  const p = await deleting();
+  const sheet = () =>
+    (p.left.engine.snapshot() as unknown as IWorkbookData).sheets.added?.cellData?.[0]?.[0]?.v;
+  try {
+    await p.left.execute("sheet.command.insert-sheet", {
+      unitId: "collaborative",
+      sheet: { id: "added", name: "Added", rowCount: 3, columnCount: 2, cellData: {} },
+    });
+    await p.left.undo();
+    const state = sheetStates(p.left.doc).get("added") as Parameters<typeof cells>[0];
+    const { rowIds, colIds } = state.get("initial") as { rowIds: string[]; colIds: string[] };
+    p.left.doc.transact(
+      () => cells(state).set(`${rowIds[0]}|${colIds[0]}`, { v: "theirs", t: 1 }),
+      "remote",
+    );
+    await p.left.redo();
+    expect(sheet()).toBe("theirs");
+  } finally {
+    p.dispose();
   }
 });

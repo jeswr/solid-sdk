@@ -60,6 +60,18 @@ const NATIVE_ID = AWP + "recordIdentifier";
 const APPROVALS = AWP + "policyApprovals";
 const LIMIT = AWP + "policyLimit";
 const POSITION = SCHEMA + "position";
+/** What `augmentRule` states beside the ODRL terms; `decodeRule` and `decodeConstraint` read it. */
+const NATIVE_TERMS = [
+  FIELDS,
+  RIGHT,
+  DATATYPE,
+  NATIVE_ACTION,
+  RULE_KIND,
+  NATIVE_ID,
+  APPROVALS,
+  LIMIT,
+  POSITION,
+];
 const { namedNode, literal, quad } = DataFactory;
 type NativeAction = OdrlAction | "pay";
 type NativeRule = Omit<OdrlRule, "action" | "duties"> & {
@@ -335,6 +347,7 @@ export function policyFromStore(dataset: Store, id: string): NativePolicy {
   const local = graphContents(dataset, id);
   const projected = policyFromRdf(local, {
     allowedActionIris: local.getObjects(null, ODRL_ACTION, null).map((term) => term.value),
+    handledTerms: NATIVE_TERMS,
   });
   if (!projected || projected.id !== id) throw new TypeError("Expected a store ODRL policy");
   const root = view(id, local);

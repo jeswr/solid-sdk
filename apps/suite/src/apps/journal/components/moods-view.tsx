@@ -2,8 +2,8 @@
 "use client";
 import { type EntryData, MOODS } from "@jeswr/solid-journal";
 import { Button } from "@jeswr/suite-ui";
-import { useState } from "react";
-import { dateLocale } from "@/lib/dates";
+import { useMemo, useState } from "react";
+import { dateLocale, formatDay } from "@/lib/dates";
 import { entryHeading, moodHistory, moodMonths } from "../lib/entries";
 import { moodName } from "./mood";
 
@@ -11,6 +11,7 @@ const RANGES = [
   { days: 30, label: "Month", start: "30 days ago" },
   { days: 91, label: "3 months", start: "3 months ago" },
   { days: 365, label: "Year", start: "A year ago" },
+  { days: 0, label: "All", start: "" },
 ];
 /** Percent from the top of the plot: great first, awful last. */
 const height = (level: number) => ((5 - level) / 4) * 100;
@@ -26,8 +27,16 @@ export function MoodsView({
 }) {
   const [days, setDays] = useState(91);
   const range = RANGES.find((item) => item.days === days) as (typeof RANGES)[number];
-  const { points, averages } = moodHistory(entries, now, days);
-  const months = moodMonths(entries, timeZone);
+  const { points, averages, months, start } = useMemo(() => {
+    const first = Math.min(...entries.map((entry) => entry.created.getTime()));
+    // Everything, from a little before the first entry.
+    const span = days || Math.max(30, Math.ceil((now.getTime() - first) / 86_400_000) + 1);
+    return {
+      ...moodHistory(entries, now, span),
+      months: moodMonths(entries, timeZone),
+      start: formatDay(new Date(now.getTime() - span * 86_400_000)),
+    };
+  }, [entries, now, timeZone, days]);
   if (!months.length)
     return (
       <section className="jn-card" aria-label="Moods">
@@ -98,11 +107,14 @@ export function MoodsView({
             </div>
           </div>
           <div className="jn-axis" aria-hidden="true">
-            <span>{range.start}</span>
+            <span>{range.start || start}</span>
             <span>Today</span>
           </div>
           <figcaption className="jn-muted">
-            Each dot is an entry.{averages.length > 1 ? " The line is the weekly average." : ""}
+            Each dot is an entry.
+            {averages.length > 1
+              ? ` The line is the ${range.days ? "weekly" : "monthly"} average.`
+              : ""}
           </figcaption>
         </figure>
       ) : (

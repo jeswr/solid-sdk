@@ -32,6 +32,8 @@ import {
 import { FileDown, MoreHorizontal, Plus, Presentation, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
+import { withdrawAgreement } from "@/lib/other-pods/agreements";
+import { forgetOpenedItem, type OpenedItem, readOpenedItems } from "@/lib/other-pods/opened-items";
 import { AppHeading } from "@/shell/app-frame";
 import { useAppSearchItems } from "@/shell/search/search-context";
 import { deckHref } from "../lib/deck-link";
@@ -44,7 +46,6 @@ import {
   UNTITLED,
 } from "../lib/templates";
 import { whenChanged } from "../lib/when";
-import { forgetSharedDeck, readSharedDecks, type SharedDeck } from "../state/shared-decks";
 import { useSlides } from "../state/slides-context";
 import { deleteWithUndo } from "./delete-deck";
 import { ImportDialog } from "./import-dialog";
@@ -225,7 +226,7 @@ function SharedList({
   onOpen,
   onForget,
 }: {
-  decks: SharedDeck[];
+  decks: OpenedItem[];
   now: number;
   onOpen: (url: string) => void;
   onForget: (url: string) => void;
@@ -266,8 +267,8 @@ export function DeckLibrary({ onOpen }: { onOpen: (url: string) => void }) {
   const [sort, setSort] = useState<"recent" | "name">("recent");
   const [importing, setImporting] = useState(false);
   const [dialog, setDialog] = useState<{ kind: "rename" | "share"; url: string }>();
-  const [shared, setShared] = useState<SharedDeck[]>([]);
-  useEffect(() => setShared(readSharedDecks(device, sharedKey)), [device, sharedKey]);
+  const [shared, setShared] = useState<OpenedItem[]>([]);
+  useEffect(() => setShared(readOpenedItems(device, sharedKey)), [device, sharedKey]);
   const own = decks.filter((entry) => repository.isOwn(entry.url));
   const shown = [...own].sort((a, b) =>
     sort === "name"
@@ -412,7 +413,10 @@ export function DeckLibrary({ onOpen }: { onOpen: (url: string) => void }) {
               decks={shared}
               now={now}
               onOpen={onOpen}
-              onForget={(url) => setShared(forgetSharedDeck(device, sharedKey, url))}
+              onForget={(url) => {
+                withdrawAgreement(session, url);
+                setShared(forgetOpenedItem(device, sharedKey, url));
+              }}
             />
           </TabsContent>
         </Tabs>

@@ -159,7 +159,7 @@ test("a checkbox is named after the linked item beside it", async ({ page }) => 
 
 test("a linked item in a note shows its card without leaving the note", async ({ page }) => {
   await page.goto("/notes");
-  await page.getByRole("textbox", { name: "Take a note", exact: true }).focus();
+  await page.getByRole("textbox", { name: "Take a note", exact: true }).click();
   await page.getByRole("textbox", { name: "Note text", exact: true }).fill("Linked note");
   await page.getByRole("button", { name: "Close", exact: true }).click();
   await page.getByRole("button", { name: "Linked note", exact: true }).click();
@@ -212,7 +212,8 @@ test("demo Chat composer inserts and sends a resource chip", async ({ page }) =>
   const picker = page.getByRole("combobox", { name: "Mention a person or resource" });
   await picker.fill("Report");
   await page.getByRole("option", { name: /Report\.pdf/ }).click();
-  await expect(message).toHaveValue(/chip:file/);
+  // The field shows the name; the address goes with the message.
+  await expect(message).toHaveValue(/^Look at @Report\.pdf/);
   await page.getByRole("button", { name: "Send message", exact: true }).click();
   const sent = page.locator('.chat-message-text a[data-chip-kind="file"]').last();
   await expect(sent).toHaveText("Report.pdf");

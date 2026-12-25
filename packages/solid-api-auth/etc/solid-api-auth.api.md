@@ -52,6 +52,7 @@ export class DpopApiVerifier {
     constructor(options: DpopApiVerifierOptions);
     authenticate(request: RequestLike): Promise<ApiCredentials>;
     authorizeOwner(request: RequestLike): Promise<ApiCredentials>;
+    readonly publicOrigin: string | undefined;
     readonly trustForwardedHeaders: boolean;
 }
 
@@ -63,6 +64,7 @@ export interface DpopApiVerifierOptions {
     readonly log?: AuthLogger;
     readonly now?: () => number;
     readonly ownerWebId?: string;
+    readonly publicOrigin?: string;
     readonly replayStore?: ReplayStore;
     readonly resolveIssuer?: ResolveIssuer;
     readonly trustedIssuers: readonly string[];
@@ -145,6 +147,7 @@ export interface RequestLike {
 
 // @public
 export interface RequestUrlOptions {
+    readonly publicOrigin?: string | undefined;
     readonly trustForwardedHeaders?: boolean;
 }
 

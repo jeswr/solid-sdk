@@ -14,13 +14,33 @@
  * not throw on the pinned Yjs version and give the same result as the scratch path.
  */
 
-import { applyUpdate, Doc, encodeStateAsUpdate, encodeStateVector } from "yjs";
+import { applyUpdate, Doc, encodeStateAsUpdate, encodeStateVector, mergeUpdates } from "yjs";
 import { CorruptUpdateError } from "./errors.js";
 import { decodeLogBody } from "./header.js";
 
 /** Normalise an unknown throw value to an `Error`. */
 export function toError(cause: unknown): Error {
   return cause instanceof Error ? cause : new Error(String(cause));
+}
+
+/** Whether a document holds nothing at all, not even changes that wait for others. */
+function isEmpty(doc: Doc): boolean {
+  const { clients, pendingDs, pendingStructs } = doc.store;
+  return clients.size === 0 && pendingStructs === null && pendingDs === null;
+}
+
+/**
+ * The same updates as one. A log is listed in no particular order, and Yjs writes everything that
+ * still waits out again for each update that comes before one it needs: seconds, for a long
+ * document with a few dozen updates. Merging puts them in order first.
+ */
+function joined(updates: Uint8Array[]): Uint8Array[] {
+  try {
+    return [mergeUpdates(updates)];
+  } catch {
+    // Merging reads the bytes in its own way. One that only it refuses must not hold up the rest.
+    return updates;
+  }
 }
 
 /** True when `update` decodes and integrates into an empty throwaway document. */
@@ -63,7 +83,8 @@ export interface ApplyResult {
  *    document then receives only the Yjs-generated diff against its state vector, in one
  *    transaction. That diff is well-formed by construction, so the live document is never left
  *    partially mutated by untrusted bytes. If any scratch step throws, the live document is not
- *    touched and the batch is reported as incomplete.
+ *    touched and the batch is reported as incomplete. One update for an empty document needs no
+ *    second scratch: step 1 has just replayed it on one.
  */
 export function applyUntrusted(
   doc: Doc,
@@ -73,6 +94,8 @@ export function applyUntrusted(
   const errors: Error[] = [];
   if (updates.length === 0) return { applied: 0, complete: true, errors };
   const valid: Uint8Array[] = [];
+  // The first load of a log with one member: decoding it on an empty document was the scratch.
+  const alone = updates.length === 1 && isEmpty(doc);
   for (const update of updates) {
     const probe = new Doc();
     try {
@@ -88,10 +111,13 @@ export function applyUntrusted(
   if (valid.length > 0) {
     const scratch = new Doc();
     try {
-      applyUpdate(scratch, encodeStateAsUpdate(doc));
-      const liveVector = encodeStateVector(doc);
-      for (const update of valid) applyUpdate(scratch, update);
-      const diff = encodeStateAsUpdate(scratch, liveVector);
+      const replay = () => {
+        applyUpdate(scratch, encodeStateAsUpdate(doc));
+        const liveVector = encodeStateVector(doc);
+        for (const update of joined(valid)) applyUpdate(scratch, update);
+        return encodeStateAsUpdate(scratch, liveVector);
+      };
+      const diff = alone ? (valid[0] as Uint8Array) : replay();
       doc.transact(() => {
         applyUpdate(doc, diff, origin);
       }, origin);

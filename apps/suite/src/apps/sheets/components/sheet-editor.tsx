@@ -26,7 +26,6 @@ import {
   TooltipTrigger,
   toast,
 } from "@jeswr/suite-ui";
-import { downloadBlobUrl } from "@jeswr/suite-ui/blob-url";
 import { ArrowLeft, BarChart3, Table2, UserPlus } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -37,6 +36,7 @@ import { SaveTemplateDialog } from "@/components/templates/save-template-dialog"
 import { TemplatePicker } from "@/components/templates/template-picker";
 import { usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame } from "@/shell/app-frame";
+import { AskForAccess } from "@/shell/share/ask-for-access";
 import { setDocumentTitle } from "../../../shell/lib/document-title";
 import { useConnectionState } from "../../../shell/sync/connection-state";
 import { useNeedsConnection } from "../../../shell/sync/requires-online";
@@ -54,21 +54,29 @@ import {
   WorkbookNotFoundError,
 } from "../lib/contract";
 import { fileDelimiter, importTitle, readDelimitedText } from "../lib/csv/import";
+import { downloadAsExcel, saveFile } from "../lib/download";
 import { loadEngine } from "../lib/engine";
 import { easeLists } from "../lib/engine/lists";
-import { nameButtons } from "../lib/engine/names";
-import { showCurrency } from "../lib/engine/toolbar";
+import { GRID_CELL, GRID_NOTE, nameButtons } from "../lib/engine/names";
+import { respoken } from "../lib/engine/speech";
 import { rememberWorkbook } from "../lib/opened-shared";
+import { painted } from "../lib/pause";
 import { pendingSaves } from "../lib/pending-saves";
+import { COMMENT_KEYS } from "../lib/shortcuts";
+import { shownList } from "../lib/shown-list";
 import { csvImportFailure } from "../lib/univer-spike/csv";
 import { LIMITS, XlsxImportError } from "../lib/xlsx/common";
 import { useWorkbookService } from "../state/service";
 import { type CommentActions, WorkbookComments } from "./cell-comments";
 import type { ChartActions } from "./chart-workspace";
+import { type DataPanel, useDataTools } from "./data-tools";
 import { tellLeftOut } from "./left-out";
 import { Preparing } from "./preparing";
+import type { PrintActions } from "./print-workbook";
 import { ShareWorkbook } from "./share-workbook";
 import { DataMenus, type MenuEntry } from "./sheet-data-menus";
+import { SheetPresence } from "./sheet-presence";
+import { SheetToolbar } from "./sheet-toolbar";
 import { SheetsSidebar, workbookHref } from "./sheets-sidebar";
 import {
   SheetNotFound,
@@ -77,6 +85,7 @@ import {
   type ViewOnlyReason,
   workbookLoadCategory,
 } from "./sheets-states";
+import { SheetsShortcutHelp } from "./shortcut-help";
 import { trashWithUndo } from "./trash-actions";
 import "@univerjs/preset-sheets-sort/lib/index.css";
 import "@univerjs/preset-sheets-filter/lib/index.css";
@@ -88,6 +97,10 @@ import "@univerjs/preset-sheets-data-validation/lib/index.css";
 
 const ChartWorkspace = lazy(() =>
   import("./chart-workspace").then((module) => ({ default: module.ChartWorkspace })),
+);
+
+const PrintWorkbook = lazy(() =>
+  import("./print-workbook").then((module) => ({ default: module.PrintWorkbook })),
 );
 
 const SheetVersionHistory = lazy(() =>
@@ -186,10 +199,13 @@ function Grid({
   onAccess: (found: LogAccess) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
+  // Written to directly: drawing this component again for every cell would slow the arrow keys.
+  const spoken = useRef<HTMLDivElement>(null);
+  const here = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     if (!host.current) return;
     const { current } = host;
-    const eased = [nameButtons, easeLists, showCurrency].map((ease) => ease(current));
+    const eased = [nameButtons, easeLists].map((ease) => ease(current));
     return () => {
       for (const each of eased) each.dispose();
     };
@@ -332,6 +348,15 @@ function Grid({
         compact: matchMedia("(max-width: 639px)").matches,
         readOnly: viewOnly.current,
         commentsLoading: true,
+        speech: {
+          say: (text) => {
+            if (spoken.current)
+              spoken.current.textContent = respoken(spoken.current.textContent, text);
+          },
+          here: (text) => {
+            if (here.current) here.current.textContent = `${text}.`;
+          },
+        },
         onLinkRefused: () =>
           toast.error("That link can't be used. Enter a web address or an email address."),
       });
@@ -352,7 +377,8 @@ function Grid({
         if (!viewOnly.current && origin !== "elsewhere") onChange(() => active.snapshot());
       });
       if (process.env.NEXT_PUBLIC_DEV_FIXTURES === "1") window.__sheetsEngine = engine;
-      setReady(true);
+      await engine.drawn?.();
+      if (live) setReady(true);
     })().catch(() => {
       void collaboration?.destroy().catch(() => {});
       if (live) setFailed(true);
@@ -389,10 +415,19 @@ function Grid({
       data-undo-scope="native"
       data-editable={ready && !preparing && !(readOnly || locked || held)}
       aria-label="Spreadsheet grid"
-      aria-describedby="sht-grid-note"
     >
-      <p id="sht-grid-note" className="sr-only">
-        This grid is rendered by the spreadsheet engine. Screen reader cell navigation is limited.
+      {/* Assertive, so that each move replaces the last: polite would read out every cell passed. */}
+      <div ref={spoken} className="sr-only" aria-live="assertive" aria-atomic="true" />
+      <p className="sr-only">
+        <span id={GRID_CELL} ref={here} />{" "}
+        <span id={GRID_NOTE}>
+          Use the arrow keys, Tab and Enter to move between cells. The value and address of each
+          cell are read out.{" "}
+          {readOnly || locked || held
+            ? "You can read this spreadsheet but not change it."
+            : "Type to edit a cell."}{" "}
+          To leave the grid, press Escape and then Tab, or Shift and Tab to go back.
+        </span>
       </p>
       {localMirrorUnavailable && <p role="status">Offline edits won't be kept on this device.</p>}
       {skippedUpdates > 0 && (
@@ -417,11 +452,7 @@ function Grid({
               <Button onClick={() => setAttempt((value) => value + 1)}>Retry</Button>
             </div>
           ) : (
-            <div className="sht-skeleton" role="status" aria-label="Loading spreadsheet grid">
-              <span />
-              <span />
-              <span />
-            </div>
+            <p role="status">Opening this spreadsheet…</p>
           )}
         </div>
       )}
@@ -452,15 +483,21 @@ export function SheetEditor({ container }: { container: string }) {
     "import" | "share" | "template" | "fromTemplate" | "history" | "name-version" | "account"
   >();
   // One side panel at a time: the grid keeps most of the window.
-  const [panel, setPanel] = useState<"comments" | "charts">();
+  const [panel, setPanel] = useState<"comments" | "charts" | DataPanel>();
   const [commentTools, setCommentTools] = useState<HTMLElement | null>(null);
   const comments = useRef<CommentActions>(null);
+  /** Why nobody can comment from here now. */
+  const [cannotComment, setCannotComment] = useState<string>();
   const charts = useRef<ChartActions>(null);
+  const printing = useRef<PrintActions>(null);
+  /** For the File menu and the toolbar. */
+  const openPrint = () => printing.current?.open();
   const chartsToggle = useRef<HTMLButtonElement>(null);
   const narrow = useMedia(NARROW);
   const phone = useMedia("(max-width: 639px)");
   const [mode, setMode] = useState<"new-sheet" | "replace-active">("new-sheet");
   const [csvFile, setCsvFile] = useState<File>();
+  const [importing, setImporting] = useState(false);
   const [importError, setImportError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [returnConflictFocus, setReturnConflictFocus] = useState(false);
@@ -487,6 +524,12 @@ export function SheetEditor({ container }: { container: string }) {
     [service, container, state.workbook?.container],
   );
   const viewingHistory = dialog === "history" || dialog === "name-version";
+  const dataTools = useDataTools({
+    engine: chartEngine,
+    locked: state.readOnly || commentsLoading || viewingHistory,
+    panel,
+    onPanel: setPanel,
+  });
   if (state.workbook?.container === container && grid?.container !== container)
     setGrid({ container, revision: 0 });
   useEffect(() => {
@@ -496,7 +539,7 @@ export function SheetEditor({ container }: { container: string }) {
       setReturnConflictFocus(false);
     }
   }, [returnConflictFocus, busy, state.status]);
-  const title = state.metadata?.title ?? "Untitled spreadsheet";
+  const title = state.metadata?.title ?? shownList.title(container) ?? "Untitled spreadsheet";
   const loadedTitle = state.metadata?.title;
   useEffect(() => {
     if (loadedTitle) setDocumentTitle(`${loadedTitle} · Sheets · Solid Suite`);
@@ -618,19 +661,11 @@ export function SheetEditor({ container }: { container: string }) {
   }, [conflicted, service, container]);
   const restoredElsewhere =
     storedId !== undefined && mountedId.current !== undefined && storedId !== mountedId.current;
-  const saveFile = (name: string, parts: BlobPart[], type: string) => {
-    const url = downloadBlobUrl(new Blob(parts, { type }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = name.replace(/[\\/]/g, "-");
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 0);
-  };
   const download = () => {
     if (!engine.current) return;
-    saveFile(
+    void saveFile(
       `${title} - ${engine.current.activeSheet().name}.csv`,
-      [engine.current.exportCsv(undefined, { escapeFormulas: true })],
+      [engine.current.exportCsv(undefined, { download: true })],
       "text/csv;charset=utf-8",
     );
   };
@@ -646,25 +681,21 @@ export function SheetEditor({ container }: { container: string }) {
       const data = csvArchive(
         book.sheetOrder.map((id) => ({
           name: book.sheets[id]?.name ?? "Sheet",
-          csv: current.exportCsv(id, { escapeFormulas: true }),
+          csv: current.exportCsv(id, { download: true }),
         })),
       );
-      saveFile(`${title}.zip`, [new Uint8Array(data)], "application/zip");
+      await saveFile(`${title}.zip`, [new Uint8Array(data)], "application/zip");
     });
   const downloadExcel = () =>
     action(async () => {
       if (!engine.current) return;
-      const { writeXlsx } = await import("../lib/xlsx");
-      const data = writeXlsx(engine.current.forFile?.() ?? engine.current.snapshot());
-      saveFile(
-        `${title}.xlsx`,
-        [new Uint8Array(data)],
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-      );
+      await downloadAsExcel(title, engine.current.exportSnapshot?.() ?? engine.current.snapshot());
     });
   const importExcel = async (file: File) => {
     setBusy(true);
+    const progress = toast.loading(`Importing ${file.name}…`);
     try {
+      await painted();
       if (/\.xlsm$/i.test(file.name))
         throw new XlsxImportError("Macro-enabled Excel files are not supported");
       if (file.size > LIMITS.compressedBytes)
@@ -696,11 +727,15 @@ export function SheetEditor({ container }: { container: string }) {
         error instanceof XlsxImportError ? error.message : "Couldn't import this Excel file",
       );
     } finally {
+      toast.dismiss(progress);
       setBusy(false);
     }
   };
   const importCsv = async (file: File) => {
+    if (importing) return;
+    setImporting(true);
     try {
+      await painted();
       const delimiter = fileDelimiter(file.name, file.type);
       const result = engine.current?.importCsv(await readDelimitedText(file), {
         mode,
@@ -721,6 +756,8 @@ export function SheetEditor({ container }: { container: string }) {
       setDialog(undefined);
     } catch (error) {
       setImportError(csvImportFailure(error) ?? "Couldn't import this CSV. Try again.");
+    } finally {
+      setImporting(false);
     }
   };
   if (state.error instanceof WorkbookNotFoundError && state.error.reason === "missing")
@@ -749,6 +786,10 @@ export function SheetEditor({ container }: { container: string }) {
             state.openWithAccount && (
               <OpenWithAccount url={container} kind="spreadsheet" open={state.openWithAccount} />
             )}
+          {((state.error instanceof WorkbookNotFoundError && state.error.reason === "forbidden") ||
+            (state.error instanceof PrivateWorkbookError && state.error.reason === "denied")) && (
+            <AskForAccess session={templateSession} url={container} />
+          )}
         </SheetsLoadError>
       </AppFrame>
     );
@@ -778,6 +819,7 @@ export function SheetEditor({ container }: { container: string }) {
     { label: "Download as Excel (.xlsx)", run: downloadExcel },
     { label: "Download current sheet as CSV", run: download },
     { label: "Download all sheets as CSV (.zip)", run: downloadAllCsv },
+    { label: "Print…", run: openPrint, keys: "Mod+P", after: true, disabled: !chartEngine },
     null,
     { label: "Version history", run: () => setDialog("history"), disabled: !history },
     {
@@ -812,6 +854,7 @@ export function SheetEditor({ container }: { container: string }) {
       run: () => setPanel(panel === "charts" ? undefined : "charts"),
     },
   ];
+  const commentsOff = commentsLoading ? "Comments are still loading." : cannotComment;
   const insert: MenuEntry[] = [
     {
       label: "Chart",
@@ -825,17 +868,19 @@ export function SheetEditor({ container }: { container: string }) {
     {
       label: "Comment",
       after: true,
-      disabled: commentsLoading || state.offlineCopy !== undefined,
-      keys: "Ctrl+Alt+M",
+      disabled: state.offlineCopy !== undefined || commentsOff !== undefined,
+      reason: commentsOff,
+      keys: COMMENT_KEYS,
       run: () => comments.current?.start(),
     },
     {
       label: "Link",
       disabled: locked,
-      keys: "Ctrl+K",
+      keys: "Mod+K",
       inGrid: true,
       run: () => engine.current?.editLink?.(),
     },
+    ...dataTools.insert,
   ];
   const viewOnly: ViewOnlyReason =
     state.readOnly && (state.isUnsaved() || unsent)
@@ -898,11 +943,13 @@ export function SheetEditor({ container }: { container: string }) {
           <DataMenus
             engine={chartEngine}
             locked={locked || viewingHistory}
+            viewOnly={state.readOnly}
+            comments={state.offlineCopy === undefined && commentsOff === undefined}
             file={file}
             view={view}
             insert={insert}
+            data={dataTools.data}
             compact={narrow}
-            history={phone}
             fileDisabled={!state.workbook || busy}
             fileTrigger={fileTrigger}
           />
@@ -917,6 +964,15 @@ export function SheetEditor({ container }: { container: string }) {
             >
               <BarChart3 aria-hidden="true" />
             </IconButton>
+          )}
+          {/* A link is opened without saying who opened it, so nobody is shown there either. */}
+          {templateSession && state.workbook && (!state.shared || state.workbook.account) && (
+            <SheetPresence
+              session={templateSession}
+              container={container}
+              engine={chartEngine}
+              editing={!state.readOnly}
+            />
           )}
           <TooltipProvider>
             <Tooltip>
@@ -994,6 +1050,7 @@ export function SheetEditor({ container }: { container: string }) {
           }}
         />
         <h1 className="sr-only">{title}</h1>
+        <SheetsShortcutHelp />
         <SheetsAccessNotice
           offline={offline}
           readOnly={state.readOnly}
@@ -1031,6 +1088,25 @@ export function SheetEditor({ container }: { container: string }) {
             </div>
           )}
         </SheetsAccessNotice>
+        {state.workbook && (
+          <SheetToolbar
+            engine={chartEngine}
+            locked={locked || viewingHistory}
+            viewOnly={state.readOnly}
+            phone={phone}
+            print={openPrint}
+            // Wider screens have this button in the header.
+            {...(phone &&
+              state.offlineCopy === undefined && {
+                comment: () => comments.current?.start(),
+                commentOff: commentsOff,
+              })}
+            chart={() => {
+              setPanel("charts");
+              charts.current?.start();
+            }}
+          />
+        )}
         <div className="sht-editor-content">
           {state.workbook && !state.offlineCopy && (
             <WorkbookComments
@@ -1041,6 +1117,7 @@ export function SheetEditor({ container }: { container: string }) {
               toolbar={commentTools}
               open={panel === "comments"}
               onOpenChange={(open) => setPanel(open ? "comments" : undefined)}
+              onBlocked={setCannotComment}
               actions={comments}
             />
           )}
@@ -1067,6 +1144,9 @@ export function SheetEditor({ container }: { container: string }) {
                 onAccess={onAccess}
               />
               <Suspense fallback={null}>
+                <PrintWorkbook engine={chartEngine} title={title} actions={printing} />
+              </Suspense>
+              <Suspense fallback={null}>
                 <ChartWorkspace
                   key={chartRevision}
                   engine={chartEngine}
@@ -1081,6 +1161,7 @@ export function SheetEditor({ container }: { container: string }) {
                   actions={charts}
                 />
               </Suspense>
+              {dataTools.tools}
             </>
           ) : (
             <div className="sht-skeleton" role="status" aria-label="Opening spreadsheet">
@@ -1103,6 +1184,7 @@ export function SheetEditor({ container }: { container: string }) {
               if (pending && pending.status !== "saved") throw new Error("Save changes first");
             }}
             restore={reloadGrid}
+            current={() => engine.current?.snapshot()}
             copy={async (snapshot) => {
               const copy = await service.create({ title: `${title} (copy)`, snapshot });
               router.push(workbookHref(copy.container));
@@ -1174,8 +1256,12 @@ export function SheetEditor({ container }: { container: string }) {
           {commentsLoading && (
             <p role="status">Comments are loading. Try importing again when they finish.</p>
           )}
-          {importError && !commentsLoading && <p role="alert">{importError}</p>}
-          {csvFile && <p>{csvFile.name}</p>}
+          {importError && !commentsLoading && !importing && <p role="alert">{importError}</p>}
+          {csvFile && !importing && <p>{csvFile.name}</p>}
+          {/* Always there, so a screen reader hears the text arrive. */}
+          <p role="status" className="empty:sr-only">
+            {importing && csvFile ? `Importing ${csvFile.name}…` : ""}
+          </p>
           <Button
             disabled={state.readOnly || commentsLoading}
             onClick={() => input.current?.click()}

@@ -67,7 +67,7 @@ Pass `auth.fetch` to [storage-client](../storage-client/SKILL.md),
 [LWS differences](../../skills/lws-vs-solid/SKILL.md) for storage and grant semantics.
 
 Construct one core per application session. `ui.getCode` must return the complete callback URL,
-including `state`, `code` and `iss`, honor cancellation and own popup/redirect cleanup. Choose among
+including `state`, `code` and `iss` (a code without `iss` is refused), honor cancellation and own popup/redirect cleanup. Choose among
 advertised issuers explicitly; omitting the chooser for multiple issuers throws `AmbiguousIssuerError`.
 Same-hint concurrent login is single-flight; different hints reject while login is pending. Log out
 before switching accounts on the same core, or use the account manager below. Pass `login(hint, { expectRemembered })` with the `remembered()` result the
@@ -138,7 +138,7 @@ first; storage failures are harmless. Providers use monograms by default; host-s
   `boundary.storageEndpoints` names exact (or trailing-`/` prefix) paths on each verified storage's
   origin, for server APIs outside the pod folder; they share that storage's grant and stay out of
   `Identity.storages`. Use it only for endpoints of the server that hosts the storage.
-- `preemptive: true` sends credentials first, only to the account's own storage: use it for `WAC-Allow` (CSS pod roots are public).
+- `preemptive: true` sends credentials first, only to the account's own storage: use it for `WAC-Allow` (CSS pod roots are public). `accessAboveStorage(storage, { signal })` alone sends them above a storage: a HEAD for a random name beside a WebID-learned storage (sent again only for a DPoP nonce), for pod-access's `signedInAbove` (README). Never widen it, and never read a 401 as `"closed"`: only a 403 to the token counts, and it assumes the server, not a proxy that refuses every token, decided it. Its deadline must never reach a token refresh: cutting one off after rotation loses the new refresh token.
 - `auth.fetch` and `auth.fetchFor` buffer bodies for replay after a 401; bodies over `maxReplayBodyBytes` (default
   16 MiB) reject with `ReplayBodyTooLargeError` (`maxBytes`) before sending. Streams are cancelled
   once past the limit, never buffered whole. A `Blob`/`File` body is replayed as it is and never
@@ -207,12 +207,12 @@ first; storage failures are harmless. Providers use monograms by default; host-s
   upgrade neither renews the shared session nor becomes `sessionRequest`. Their Solid session context aliases
   the account's primary root (`contextFor`); UMA/LWS contexts stay per grant and stay untrusted.
   Validate grants before network, re-validate synchronously at `consent` after awaits, fence on
-  the boundary generation and account, and clear them in `clear()`. Apps call it only from the
-  consent click; the core refuses calls without browser user activation. Grants are deduplicated
-  by covering root and never reference-counted: `revokeResource` ends a grant for every holder,
-  so apps sharing one grant between views count holders themselves (documented in README and
-  `types.ts`; do not add counting in the core, a revoke must stay fail-closed). Redirect
-  confinement keys on the request's first URL: own storage redirecting into a grant is followed
+  the boundary generation and account, and clear them in `clear()`. Apps call it only from the consent
+  click; the core refuses calls without browser user activation, unless `agreedBefore` says the app kept
+  that consent for an exact resource (never a container). Grants are deduplicated by covering root (by
+  the same root only with `exact` or `agreedBefore`) and never reference-counted: `revokeResource` ends a grant for every holder, so apps sharing one grant
+  between views count holders themselves (documented in README and `types.ts`; no counting in the core,
+  a revoke must stay fail-closed). Redirect confinement keys on the request's first URL: own storage redirecting into a grant is followed
   as normal (R582-4, info).
 - Keep authenticated fetch's manual redirects and per-hop credential checks. Clear automatic roots
   on logout/session supersession, fence pending identity discovery, and reload profile roots on restore.
@@ -292,7 +292,7 @@ presence before cached credentials leave the core; missing pointers count as exp
 durable sessions. Fence asynchronous expiry checks against current identity and lifecycle generations.
 Never await the network under the manager lock; re-read pointers under it before committing. Sign-out
 records its scope as `ended` in the write that drops the pointer, before revocation; `restoreAll()`
-finishes scopes a closed tab left. Disposal closes every owned core's listeners and deadlines at once.
+finishes scopes a closed tab left. On a declined unlock (`UnlockRefusedError`) nothing changes; an unconfirmed revocation (`RevocationPendingError`) is retried by `restoreAll()` and `finishSignOuts()`, but after a declined unlock (`unlockRefused`) only by the next manager. An issuer's final refusal to revoke resolves and is told to `onError`. Disposal closes every owned core's listeners and deadlines at once.
 Expiry supersedes the scope's generation and stays latched until explicit login establishes a session;
 fetch and restore cannot revive cached authority. Check manager lifetime after remembered-list reads
 and before constructing cores, and forward its signal into OIDC `restore({ signal })`.

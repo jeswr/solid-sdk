@@ -215,6 +215,15 @@ function notificationsUsable(): boolean {
   return true;
 }
 
+/** What a reminder can really do here: nothing runs, and nothing is sent, once Tasks is closed. */
+export function reminderPromise(): string {
+  const base =
+    "Reminders appear while Tasks is open. If it's closed, you see them when you next open it, for up to a day.";
+  return typeof Notification !== "undefined" && Notification.permission === "denied"
+    ? `${base} Your browser is blocking notifications from this site, so keep Tasks in view to see them.`
+    : base;
+}
+
 const PROMPTED = "tasks:notification-prompt";
 let prompted = false;
 /** After saving a reminder, offer notifications once per session when they can work. Never
@@ -235,6 +244,7 @@ export function offerNotificationPermission(): void {
     /* Storage can be blocked; the module flag still limits this to once per page. */
   }
   toast("Get a notification when reminders are due?", {
+    description: "They arrive while Tasks is open, even if you're in another tab.",
     duration: 10_000,
     action: {
       label: "Allow notifications",

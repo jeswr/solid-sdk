@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import type { StorageClient } from "@jeswr/storage-client";
 import { createSolidBackend } from "@jeswr/storage-client/solid";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -126,16 +127,16 @@ describe("owner-only destination verifier", () => {
     });
   }
 
+  const writeOwnerOnly = async (fetch: typeof globalThis.fetch, url: string) => {
+    const body = await writeWac(ownerPolicy(ownerWebId, false), url, `${url}.acl`);
+    await fetch(`${url}.acl`, { method: "PUT", body });
+  };
+
   it("reads the public parent policy before refusing to create its child", async () => {
     const { pod, verify, requests } = fixture();
     await seedPublicRead(pod.fetch, parent, true);
     expect(await verify(target)).toBe(false);
-    expect(requests()).toEqual([
-      `HEAD ${container}`,
-      `HEAD ${parent}`,
-      `HEAD ${parent}`,
-      `GET ${parent}.acl`,
-    ]);
+    expect(requests()).toEqual([`HEAD ${container}`, `HEAD ${parent}`, `GET ${parent}.acl`]);
   });
 
   it("creates a folder in a publicly readable pod root whose member defaults are private", async () => {
@@ -173,7 +174,6 @@ describe("owner-only destination verifier", () => {
       `HEAD ${container}`,
       `HEAD ${parent}`,
       `HEAD ${root}`,
-      `HEAD ${root}`,
       `GET ${root}.acl`,
     ]);
   });
@@ -185,7 +185,6 @@ describe("owner-only destination verifier", () => {
       `HEAD ${container}`,
       `HEAD ${parent}`,
       `HEAD ${root}`,
-      `HEAD ${root}`,
       `GET ${root}.acl`,
       `PUT ${parent}`,
       `HEAD ${parent}`,
@@ -193,14 +192,15 @@ describe("owner-only destination verifier", () => {
       `HEAD ${root}`,
       `GET ${root}.acl`,
       `PUT ${container}`,
+      `HEAD ${target}`,
       `HEAD ${container}`,
       `GET ${container}.acl`,
       // Without an access document of its own, every folder above is asked for at once.
       `HEAD ${parent}`,
       `HEAD ${root}`,
       `GET ${parent}.acl`,
+      // The policy that decides is the last thing read before the write.
       `GET ${root}.acl`,
-      `HEAD ${target}`,
     ]);
     for (const [, init] of fetch.mock.calls.filter(([, init]) => init?.method === "PUT")) {
       expect(new Headers(init?.headers).get("if-none-match")).toBe("*");
@@ -260,12 +260,16 @@ describe("owner-only destination verifier", () => {
     expect(await verify(target)).toBe(access === "owner-only");
     const recorded = requests();
     const afterCreate = recorded.slice(recorded.indexOf(`PUT ${container}`) + 1);
-    expect(afterCreate.slice(0, 2)).toEqual([`HEAD ${container}`, `GET ${container}.acl`]);
+    expect(afterCreate.slice(0, 3)).toEqual([
+      `HEAD ${target}`,
+      `HEAD ${container}`,
+      `GET ${container}.acl`,
+    ]);
     expect(afterCreate.slice(-2)).toEqual(
       access === "public"
         ? // The refusal then lists the parent it created: holding the raced container, it stays.
           [`GET ${container}.acl`, `GET ${parent}`]
-        : [`GET ${root}.acl`, `HEAD ${target}`],
+        : [`GET ${parent}.acl`, `GET ${root}.acl`],
     );
     expect(recorded.some((request) => request.startsWith("DELETE "))).toBe(false);
   });
@@ -284,8 +288,12 @@ describe("owner-only destination verifier", () => {
     await pod.fetch(target, { method: "PUT", body: "" });
     await seedPublicRead(pod.fetch, target, false);
     expect(await verify(target)).toBe(false);
-    expect(requests().slice(-3)).toEqual([`HEAD ${target}`, `HEAD ${target}`, `GET ${target}.acl`]);
-    expect(requests()).toContain(`GET ${root}.acl`);
+    expect(requests()).toEqual([`HEAD ${container}`, `HEAD ${target}`, `GET ${target}.acl`]);
+    // Closing that document alone does not make an open folder private.
+    await writeOwnerOnly(pod.fetch, target);
+    expect(await verify(target)).toBe(true);
+    await seedPublicRead(pod.fetch, container, true);
+    expect(await verify(target)).toBe(false);
     expect(requests().every((request) => !request.startsWith("PUT "))).toBe(true);
   });
 
@@ -340,13 +348,14 @@ describe("owner-only destination verifier", () => {
 
   it("propagates cancellation before sending requests and before returning success", async () => {
     const controller = new AbortController();
-    const { storage, requests } = fixture();
-    const head = storage.head;
-    vi.spyOn(storage, "head").mockImplementation(async (url, options) => {
+    const { pod, storage, requests } = fixture();
+    await pod.fetch(container, { method: "PUT" });
+    const read = storage.read;
+    vi.spyOn(storage, "read").mockImplementation(async (url, options) => {
       try {
-        return await head(url, options);
+        return await read(url, options);
       } finally {
-        if (url === target) controller.abort();
+        controller.abort();
       }
     });
     const openStorage = vi.fn(() => storage);
@@ -357,7 +366,7 @@ describe("owner-only destination verifier", () => {
       signal: controller.signal,
     });
     await expect(verify(target)).rejects.toMatchObject({ name: "AbortError" });
-    expect(requests().at(-1)).toBe(`HEAD ${target}`);
+    expect(requests().at(-1)).toBe(`GET ${container}.acl`);
     const count = requests().length;
     await expect(verify(target)).rejects.toMatchObject({ name: "AbortError" });
     expect(requests()).toHaveLength(count);
@@ -939,6 +948,26 @@ describe("owner-only destination checks: clean-up on refusal and detected dialec
     expect(pod.documents.has(parent)).toBe(true);
   });
 
+  it("checks side by side that need the same new folders wait for the one that makes them", async () => {
+    const { storage, requests, deletes } = fixture();
+    const checks = createOwnerOnlyDestinationChecks({
+      podRoot: root,
+      ownerWebId,
+      openStorage: () => storage,
+    });
+    const several = ["one", "two", "three"].map((name) => `${container}${name}.ttl`);
+    expect(await Promise.all(several.map((url) => checks.verifyPrivateDestination(url)))).toEqual([
+      true,
+      true,
+      true,
+    ]);
+    const made = requests().filter((request) => request.startsWith("PUT "));
+    expect(new Set(made)).toEqual(new Set([`PUT ${parent}`, `PUT ${container}`]));
+    // On their own they would ask six times.
+    expect(made.length).toBeLessThan(4);
+    expect(deletes()).toEqual([]);
+  });
+
   it("E3: a container another writer created first (412) is left alone", async () => {
     const raced = fixture(async (url, init) => {
       if (url === `${container}.acl`) return new Response(null, { status: 403 });
@@ -1078,6 +1107,15 @@ describe("owner-only destination checks: clean-up on refusal and detected dialec
         expect(await checks.verifyPrivateDestination(acpTarget)).toBe(expected);
         expect(await checks.confirmPrivateWrite(acpTarget, { etag: '"v1"' })).toBe(expected);
       }
+      const asked = createOwnerOnlyDestinationChecks({
+        podRoot: root,
+        ownerWebId,
+        openStorage: () => storage,
+        acpDialect: "detect",
+        publicFetch,
+        signedInAbove: async (above) => (above === root ? "open" : "closed"),
+      });
+      expect(await asked.verifyPrivateDestination(acpTarget)).toBe(dialect !== "css");
       // Only CSS applies the rules of the folders above the pod.
       if (dialect === "css") expect(publicFetch).toHaveBeenCalled();
       else expect(publicFetch).not.toHaveBeenCalled();
@@ -1177,5 +1215,237 @@ describe("owner-only destination checks: clean-up on refusal and detected dialec
       expect(run.deletes()).toEqual([]);
       expect(run.pod.documents.has(parent)).toBe(true);
     });
+  });
+});
+
+/**
+ * Access that changes while a document is being written, at every point where it can. Each check
+ * reads a policy once, so these say what that one reading has to be worth.
+ */
+describe("owner-only destination checks: access that changes during a write", () => {
+  const root = TEST_POD_ROOT;
+  const folder = `${root}integrations/bank/`;
+  const target = `${folder}june.ttl`;
+  const ownerWebId = TEST_WEBID;
+
+  /** Who may read, in the server's own access language. */
+  const wac = (url: string, open: boolean) => `
+    @prefix acl: <http://www.w3.org/ns/auth/acl#>.
+    <#owner> a acl:Authorization; acl:agent <${ownerWebId}>;
+      acl:accessTo <${url}>; acl:default <${url}>; acl:mode acl:Read, acl:Write, acl:Control.
+    ${open ? `<#all> a acl:Authorization; acl:agentClass <http://xmlns.com/foaf/0.1/Agent>; acl:accessTo <${url}>; acl:default <${url}>; acl:mode acl:Read.` : ""}`;
+  const acp = (url: string, open: boolean) => `
+    @prefix acl: <http://www.w3.org/ns/auth/acl#>.
+    @prefix acp: <http://www.w3.org/ns/solid/acp#>.
+    <> a acp:AccessControlResource; acp:resource <${url}>;
+      acp:accessControl <#c>; acp:memberAccessControl <#c>.
+    <#c> acp:apply <#p>${open ? ", <#o>" : ""}.
+    <#p> acp:allow acl:Read, acl:Write, acl:Control; acp:allOf <#m>.
+    <#m> acp:agent <${ownerWebId}>.
+    ${open ? "<#o> acp:allow acl:Read; acp:allOf <#n>. <#n> acp:agent acp:PublicAgent." : ""}`;
+
+  function pod(
+    model: "wac" | "acp",
+    before: { existing: boolean; opened: string; shareReads?: boolean },
+  ) {
+    const suffix = model === "wac" ? ".acl" : ".acr";
+    const write = model === "wac" ? wac : acp;
+    const documents = new Map<string, string>([
+      [root, ""],
+      [`${root}${suffix}`, write(root, false)],
+      [`${root}integrations/`, ""],
+      [folder, ""],
+      ...(before.existing ? [[target, "old"] as [string, string]] : []),
+    ]);
+    let version = 1;
+    const events: string[] = [];
+    /** Opens access just before this request reaches the server; -1 never does. */
+    let flipAt = -1;
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (events.length === flipAt) {
+        documents.set(`${before.opened}${suffix}`, write(before.opened, true));
+        version++;
+        events.push("OPENED");
+      }
+      events.push(`${method} ${url}`);
+      if (method === "PUT") {
+        documents.set(url, String(init?.body));
+        return new Response(null, { status: 201 });
+      }
+      const body = documents.get(url);
+      if (body === undefined) return new Response(null, { status: 404 });
+      const links = [`<${url}${suffix}>; rel="acl"`];
+      if (url === root) links.push('<http://www.w3.org/ns/pim/space#Storage>; rel="type"');
+      return new Response(method === "HEAD" ? null : body, {
+        headers: {
+          link: links.join(", "),
+          etag: `"${url.endsWith(suffix) ? version : "document"}"`,
+          "content-type": "text/turtle",
+          ...(model === "wac" && { "wac-allow": 'user="read write append control",public=""' }),
+        },
+      });
+    };
+    const backend = createSolidBackend({ root, fetch });
+    const storage: StorageClient = {
+      ...backend,
+      features: {
+        ...backend.features,
+        accessControl: { state: "available", evidence: "fixture", detail: { model } },
+      },
+    };
+    const checks = createOwnerOnlyDestinationChecks({
+      podRoot: root,
+      ownerWebId,
+      openStorage: () => storage,
+      ...(before.shareReads !== undefined && { shareReads: before.shareReads }),
+    });
+    return {
+      events,
+      checks,
+      flip: (at: number) => {
+        flipAt = at;
+      },
+      /** What a connector does for one document. */
+      async store(url = target): Promise<"refused" | "stored" | "exposed"> {
+        if (!(await checks.verifyPrivateDestination(url))) return "refused";
+        await fetch(url, { method: "PUT", body: "new" });
+        return (await checks.confirmPrivateWrite(url, {})) ? "stored" : "exposed";
+      },
+    };
+  }
+
+  const cases = (["wac", "acp"] as const).flatMap((model) =>
+    [false, true].flatMap((existing) =>
+      [
+        ["the pod", root],
+        ["a folder above", `${root}integrations/`],
+        ["the folder", folder],
+        ["the document", target],
+      ].map(([where, opened]) => ({ model, existing, where, opened: opened as string })),
+    ),
+  );
+  it.each(
+    cases,
+  )("$model: never calls it private when $where opens up first (existing: $existing)", async ({
+    model,
+    existing,
+    opened,
+  }) => {
+    const calm = pod(model, { existing, opened });
+    expect(await calm.store()).toBe("stored");
+    const total = calm.events.length;
+    const outcomes = new Set<string>();
+    for (let at = 0; at < total; at++) {
+      const one = pod(model, { existing, opened });
+      one.flip(at);
+      const outcome = await one.store();
+      outcomes.add(outcome);
+      const put = one.events.indexOf(`PUT ${target}`);
+      const opens = one.events.indexOf("OPENED");
+      if (put === -1) expect(outcome).toBe("refused");
+      // Open before the write: the write may already be on its way, but it is always found out.
+      else if (opens < put) expect(outcome).toBe("exposed");
+      else if (outcome === "stored") {
+        // Open afterwards, and not seen: then every policy was read, after the write, closed.
+        const read = one.events.slice(put, opens).filter((event) => event.startsWith("GET "));
+        const own = model === "wac" ? ".acl" : ".acr";
+        const known = one.events.slice(put, opens);
+        expect(read.length).toBeGreaterThan(0);
+        // Only a document that wasn't there has rules of its own that nobody had to read.
+        if (existing || opened !== target) expect(known).toContain(`GET ${opened}${own}`);
+      }
+    }
+    // The loop reached all of them. Rules under the name of a document that isn't there yet are
+    // only looked at beforehand with `checkPresetAccess`.
+    const unseen = !existing && opened === target;
+    expect([...outcomes].sort()).toEqual(["exposed", ...(unseen ? [] : ["refused"]), "stored"]);
+  });
+
+  const several = Array.from({ length: 5 }, (_, at) => `${folder}month-${at}.ttl`);
+
+  it.each(
+    (["wac", "acp"] as const).flatMap((model) =>
+      [root, folder].flatMap((opened) =>
+        [true, false].map((shareReads) => ({ model, opened, shareReads })),
+      ),
+    ),
+  )("$model: documents stored side by side are each as sure as one alone ($opened, shared reads: $shareReads)", async ({
+    model,
+    opened,
+    shareReads,
+  }) => {
+    /** Later ones start while the earlier ones are being checked, written or confirmed. */
+    const storeAll = (one: ReturnType<typeof pod>) =>
+      Promise.all(
+        several.map(async (url, at) => {
+          for (let turn = 0; turn < at * 25; turn++) await Promise.resolve();
+          return one.store(url);
+        }),
+      );
+    const calm = pod(model, { existing: false, opened, shareReads });
+    expect(await storeAll(calm)).toEqual(several.map(() => "stored"));
+    const outcomes = new Set<string>();
+    for (let at = 0; at < calm.events.length; at++) {
+      const one = pod(model, { existing: false, opened, shareReads });
+      one.flip(at);
+      const opens = () => one.events.indexOf("OPENED");
+      for (const [index, outcome] of (await storeAll(one)).entries()) {
+        outcomes.add(outcome);
+        const put = one.events.indexOf(`PUT ${several[index]}`);
+        if (put === -1) expect(outcome).toBe("refused");
+        // However it was shared, what was read before the write opened up is never relied on after.
+        else if (opens() < put) expect(outcome).toBe("exposed");
+        else expect(["stored", "exposed"]).toContain(outcome);
+      }
+    }
+    expect([...outcomes].sort()).toEqual(["exposed", "refused", "stored"]);
+  });
+
+  it("documents stored side by side ask for what they share once, when the host allows it", async () => {
+    const policies = (one: ReturnType<typeof pod>) =>
+      one.events.filter((event) => event === `GET ${root}.acl`).length;
+    const alone = pod("wac", { existing: false, opened: root });
+    for (const url of several) await alone.store(url);
+    expect(policies(alone)).toBe(2 * several.length);
+    const separate = pod("wac", { existing: false, opened: root });
+    await Promise.all(several.map((url) => separate.store(url)));
+    expect(policies(separate)).toBe(2 * several.length);
+    const together = pod("wac", { existing: false, opened: root, shareReads: true });
+    await Promise.all(several.map((url) => together.store(url)));
+    expect(policies(together)).toBeLessThan(several.length);
+  });
+
+  it.each([
+    "wac",
+    "acp",
+  ] as const)("%s: one check never leans on what an earlier one read", async (model) => {
+    const one = pod(model, { existing: true, opened: root });
+    expect(await one.store()).toBe("stored");
+    const policy = `GET ${root}${model === "wac" ? ".acl" : ".acr"}`;
+    const reads = () => one.events.filter((event) => event === policy).length;
+    // Once before the write and once after it, not once for the two.
+    expect(reads()).toBe(2);
+    expect(await one.checks.verifyPrivateDestination(target)).toBe(true);
+    expect(reads()).toBe(3);
+    one.flip(one.events.length);
+    expect(await one.checks.verifyPrivateDestination(target)).toBe(false);
+    expect(reads()).toBe(4);
+  });
+
+  it.each([
+    "wac",
+    "acp",
+  ] as const)("%s: one check asks for nothing twice, but for the version of the document", async (model) => {
+    const one = pod(model, { existing: true, opened: root });
+    await one.checks.verifyPrivateDestination(target);
+    expect(new Set(one.events).size).toBe(one.events.length);
+    one.events.length = 0;
+    await one.checks.confirmPrivateWrite(target, {});
+    const again = one.events.filter((event, index) => one.events.indexOf(event) !== index);
+    // The version is asked for before, during and after the policies are read.
+    expect(again).toEqual([`HEAD ${target}`, `HEAD ${target}`]);
+    expect(one.events.at(-1)).toBe(`HEAD ${target}`);
   });
 });

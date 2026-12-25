@@ -27,7 +27,7 @@ export function SheetsEmpty() {
   return (
     <EmptyState
       title="No spreadsheets yet"
-      body="Start with a blank spreadsheet, then add your data or import a CSV."
+      body="Start with a blank one or a template above, or upload an Excel or CSV file."
       icon={<Table2 size={24} aria-hidden="true" />}
       primaryAction={
         <Button asChild>

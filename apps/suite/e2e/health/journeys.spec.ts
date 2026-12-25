@@ -410,14 +410,14 @@ test("a workout is logged from the summary by keyboard, and Escape keeps what wa
 
 test("what is typed in the search box is suggested, and opens itself", async ({ page }) => {
   await ready(page, "/health/conditions", "Conditions");
-  const box = page.getByRole("searchbox", { name: "Search in Health", exact: true });
+  const box = page.getByRole("combobox", { name: "Search in Health", exact: true });
   const suggest = async (text: string, name: RegExp) => {
     if (!(await box.isVisible()))
       await page.getByRole("button", { name: "Search in Health", exact: true }).click();
     await box.fill(text);
     await page
-      .getByRole("list", { name: "Matches in Health", exact: true })
-      .getByRole("link", { name })
+      .getByRole("group", { name: "Matches in Health", exact: true })
+      .getByRole("option", { name })
       .first()
       .click({ timeout: 30000 });
   };
@@ -426,9 +426,10 @@ test("what is typed in the search box is suggested, and opens itself", async ({ 
   await expect(page.getByRole("dialog", { name: "Hay fever", exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
   await suggest("vitamin d", /^Vitamin D/);
-  await expect(page.getByRole("heading", { level: 1, name: "Medications" })).toBeVisible();
+  // The page's own heading is hidden from assistive technology while the dialog is open.
   await expect(page.getByRole("dialog", { name: "Vitamin D", exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
+  await expect(page.getByRole("heading", { level: 1, name: "Medications" })).toBeVisible();
   await suggest("harbour", /^Harbour loop/);
   await expect(page.getByRole("heading", { level: 1, name: "Harbour loop" })).toBeVisible();
 });

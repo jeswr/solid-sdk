@@ -253,8 +253,11 @@ it("counts a presentation whose pictures can't be listed, and a picture a group 
 });
 it("closes the comments of a deleted presentation, or says that others may still read them", async () => {
   let refusing = false;
+  let busy = false;
   const { opened, session, repository, stillOpen } = await setup(
-    (method, url) => refusing && method === "PUT" && url.includes("/slides/comments/"),
+    (method, url) =>
+      (busy && method === "HEAD") ||
+      (refusing && method === "PUT" && url.includes("/slides/comments/")),
   );
   for (refusing of [false, true]) {
     const item = await opened.create({ ...newDeck(), name: "Talk" });
@@ -271,6 +274,11 @@ it("closes the comments of a deleted presentation, or says that others may still
       );
       refusing = false;
       const retry = stillOpen.mock.calls[0]?.[2] as () => Promise<unknown>;
+      // It may have been restored and shared again: only "gone" says that it is still deleted.
+      busy = true;
+      await expect(retry()).rejects.toThrow("Couldn't look for the presentation");
+      busy = false;
+      expect([...(await access.read()).keys()]).toEqual([FRIEND]);
       expect(await retry()).toBeUndefined();
       expect([...(await access.read()).keys()]).toEqual([]);
     } else expect(stillOpen).not.toHaveBeenCalled();

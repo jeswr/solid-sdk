@@ -4,6 +4,7 @@
 import { AccountAvatar, AccountCard } from "../account/account-card";
 import { useSuiteEnvironment } from "../environment";
 import { useAccounts } from "../session/accounts-provider";
+import { AgreedItems } from "./agreed-items";
 import { useDisplayPreferences } from "./display";
 import { NativeUnlockSetting } from "./native-unlock";
 
@@ -62,6 +63,7 @@ export function AccountSettings() {
         </ul>
         <a href="/signin?add=1&next=%2Fsettings%2Faccount">Add another account</a>
       </section>
+      <AgreedItems key={active.id} account={active} />
       {active.kind !== "extension" && (
         <section aria-labelledby="settings-delete">
           <h2 id="settings-delete">Delete account</h2>

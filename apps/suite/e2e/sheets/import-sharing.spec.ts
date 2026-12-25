@@ -35,6 +35,33 @@ test("imports a CSV into a new sheet, persists it, and opens sharing", async ({ 
   await expect(share).toBeHidden();
 });
 
+// One N/A or 1,200.50 used to make the whole column text, and its sum 0.
+test("adds up an imported column that has a gap and thousands in it", async ({ page }) => {
+  await page.goto("/sheets/new");
+  await waitForEngine(page);
+  await fileMenu(page, "Import CSV");
+  const dialog = page.getByRole("dialog", { name: "Import CSV", exact: true });
+  await dialog.getByLabel("CSV file to import").setInputFiles({
+    name: "amounts.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from('Day,Amount\n2026-01-05,"1,200.50"\n2026-01-06,N/A\n2026-01-07,3.00\n'),
+  });
+  await expect(dialog).toBeHidden();
+  await page.evaluate(() => {
+    const engine = window.__sheetsEngine;
+    const sheetId = engine?.activeSheet().id;
+    if (sheetId) engine?.selectCell?.({ sheetId, cell: "D1", deleted: false });
+    engine?.focus?.();
+  });
+  await page.keyboard.type("=SUM(B2:B4)");
+  await page.keyboard.press("Enter");
+  await expect
+    .poll(() =>
+      page.evaluate(() => window.__sheetsEngine?.exportCsv(undefined, { download: true })),
+    )
+    .toMatch(/^Day,Amount,,1203\.5\r\n2026-01-05,1200\.5,/);
+});
+
 test("opens data validation and conditional formatting from the menus", async ({ page }) => {
   await page.goto("/sheets/new");
   await waitForEngine(page);

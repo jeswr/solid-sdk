@@ -764,7 +764,7 @@ describe("rules", () => {
       ...rest,
     });
     const rules = [
-      check({ type: "checkbox" }),
+      check({ type: "checkbox", formula1: "yes", formula2: "no" }),
       check({ type: "list", formula1: "a", ranges: [] }),
       check({ type: "list", formula1: "a,".repeat(200) }),
       check({ type: "listMultiple", formula1: "a,b", errorStyle: 1 }),

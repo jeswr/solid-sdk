@@ -10,6 +10,7 @@ import type { DatasetCore } from "@rdfjs/types";
 import { DataFactory } from "n3";
 import { inLeftOutApp } from "../../lib/left-out-apps";
 import { type PreparedDocument, SearchIndex } from "../../lib/search";
+import type { BookingWords } from "./bookings";
 import type { PodResult } from "./pod-results";
 
 export const rdfContentType =
@@ -72,6 +73,8 @@ const WORKING_DATA = [
   // Signed JSON-LD whose vocabulary is on the web, which the suite does not load to read it.
   /^wallet\/credentials\//u,
 ];
+/** Bookings kept in Trips. Those in mail say what the sender chose, so they are left as they are. */
+const BOOKING = /^trips\/reservations\/[^/]+$/u;
 /** The two documents of a spreadsheet: its name and dates, and its cells. */
 const WORKBOOK = /^((?:pod-)?sheets\/[^/]+\/)(?:index\.ttl|workbook\.json)$/u;
 /** In these apps' folders people browse real files; in the others the names are the app's own. */
@@ -187,6 +190,8 @@ async function breathe(): Promise<void> {
 }
 
 export class PodIndex {
+  /** Reads a booking, once the code for it has loaded. */
+  readBooking: ((url: string, dataset: DatasetCore) => BookingWords | undefined) | undefined;
   readonly #root: string;
   readonly #text = new SearchIndex();
   readonly #items = new Map<string, IndexedItem>();
@@ -280,6 +285,13 @@ export class PodIndex {
     signal?: AbortSignal,
   ): Promise<void> {
     const items = describeDocument(entry.url, dataset);
+    const booking =
+      BOOKING.test(entry.url.slice(this.#root.length)) && this.readBooking?.(entry.url, dataset);
+    if (booking) {
+      const [iri = `${entry.url}#it`, item] = [...items][0] ?? [];
+      const body = [item?.body, ...booking.words].filter(Boolean).join(" · ").slice(0, MAX_BODY);
+      items.set(iri, { types: [], ...item, title: booking.title, body });
+    }
     if (!items.size) {
       this.name(entry);
       return;

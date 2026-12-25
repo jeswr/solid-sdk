@@ -37,11 +37,14 @@ export interface AirportEntity {
 
 export interface BusReservationData {
   "modified"?: Date;
+  "notes"?: string;
   "title"?: string;
+  "currency"?: string;
   "provider"?: string;
   "booking"?: string;
   "reservationNumber"?: string;
   "status"?: string;
+  "price"?: number;
   "underName"?: string;
   "source"?: string;
   "trust"?: "verified" | "unverified";
@@ -49,11 +52,14 @@ export interface BusReservationData {
 
 export interface BusReservationWrapper extends EntityWrapper {
   "modified"?: Date;
+  "notes"?: string;
   "title"?: string;
+  "currency"?: string;
   "provider"?: string;
   "booking"?: string;
   "reservationNumber"?: string;
   "status"?: string;
+  "price"?: number;
   "underName"?: string;
   "source"?: string;
   "trust"?: "verified" | "unverified";
@@ -177,11 +183,14 @@ export interface EventEntity {
 
 export interface EventReservationData {
   "modified"?: Date;
+  "notes"?: string;
   "title"?: string;
+  "currency"?: string;
   "provider"?: string;
   "booking"?: string;
   "reservationNumber"?: string;
   "status"?: string;
+  "price"?: number;
   "underName"?: string;
   "source"?: string;
   "trust"?: "verified" | "unverified";
@@ -189,11 +198,14 @@ export interface EventReservationData {
 
 export interface EventReservationWrapper extends EntityWrapper {
   "modified"?: Date;
+  "notes"?: string;
   "title"?: string;
+  "currency"?: string;
   "provider"?: string;
   "booking"?: string;
   "reservationNumber"?: string;
   "status"?: string;
+  "price"?: number;
   "underName"?: string;
   "source"?: string;
   "trust"?: "verified" | "unverified";
@@ -257,11 +269,14 @@ export interface FlightEntity {
 
 export interface FlightReservationData {
   "modified"?: Date;
+  "notes"?: string;
   "title"?: string;
+  "currency"?: string;
   "provider"?: string;
   "booking"?: string;
   "reservationNumber"?: string;
   "status"?: string;
+  "price"?: number;
   "underName"?: string;
   "source"?: string;
   "trust"?: "verified" | "unverified";
@@ -269,11 +284,14 @@ export interface FlightReservationData {
 
 export interface FlightReservationWrapper extends EntityWrapper {
   "modified"?: Date;
+  "notes"?: string;
   "title"?: string;
+  "currency"?: string;
   "provider"?: string;
   "booking"?: string;
   "reservationNumber"?: string;
   "status"?: string;
+  "price"?: number;
   "underName"?: string;
   "source"?: string;
   "trust"?: "verified" | "unverified";
@@ -331,13 +349,16 @@ export interface FoodEstablishmentEntity {
 
 export interface FoodEstablishmentReservationData {
   "modified"?: Date;
+  "notes"?: string;
   "end"?: string;
   "title"?: string;
+  "currency"?: string;
   "provider"?: string;
   "booking"?: string;
   "reservationNumber"?: string;
   "status"?: string;
   "start"?: string;
+  "price"?: number;
   "underName"?: string;
   "source"?: string;
   "trust"?: "verified" | "unverified";
@@ -345,13 +366,16 @@ export interface FoodEstablishmentReservationData {
 
 export interface FoodEstablishmentReservationWrapper extends EntityWrapper {
   "modified"?: Date;
+  "notes"?: string;
   "end"?: string;
   "title"?: string;
+  "currency"?: string;
   "provider"?: string;
   "booking"?: string;
   "reservationNumber"?: string;
   "status"?: string;
   "start"?: string;
+  "price"?: number;
   "underName"?: string;
   "source"?: string;
   "trust"?: "verified" | "unverified";
@@ -411,11 +435,14 @@ export interface LodgingReservationData {
   "start"?: string;
   "end"?: string;
   "modified"?: Date;
+  "notes"?: string;
   "title"?: string;
+  "currency"?: string;
   "provider"?: string;
   "booking"?: string;
   "reservationNumber"?: string;
   "status"?: string;
+  "price"?: number;
   "underName"?: string;
   "source"?: string;
   "trust"?: "verified" | "unverified";
@@ -425,11 +452,14 @@ export interface LodgingReservationWrapper extends EntityWrapper {
   "start"?: string;
   "end"?: string;
   "modified"?: Date;
+  "notes"?: string;
   "title"?: string;
+  "currency"?: string;
   "provider"?: string;
   "booking"?: string;
   "reservationNumber"?: string;
   "status"?: string;
+  "price"?: number;
   "underName"?: string;
   "source"?: string;
   "trust"?: "verified" | "unverified";
@@ -543,15 +573,18 @@ export interface PlaceEntity {
 
 export interface RentalCarReservationData {
   "modified"?: Date;
+  "notes"?: string;
   "to"?: string;
   "end"?: string;
   "title"?: string;
   "from"?: string;
   "start"?: string;
+  "currency"?: string;
   "provider"?: string;
   "booking"?: string;
   "reservationNumber"?: string;
   "status"?: string;
+  "price"?: number;
   "underName"?: string;
   "source"?: string;
   "trust"?: "verified" | "unverified";
@@ -559,15 +592,18 @@ export interface RentalCarReservationData {
 
 export interface RentalCarReservationWrapper extends EntityWrapper {
   "modified"?: Date;
+  "notes"?: string;
   "to"?: string;
   "end"?: string;
   "title"?: string;
   "from"?: string;
   "start"?: string;
+  "currency"?: string;
   "provider"?: string;
   "booking"?: string;
   "reservationNumber"?: string;
   "status"?: string;
+  "price"?: number;
   "underName"?: string;
   "source"?: string;
   "trust"?: "verified" | "unverified";
@@ -595,11 +631,14 @@ export interface RentalCarReservationEntity {
 
 export interface TrainReservationData {
   "modified"?: Date;
+  "notes"?: string;
   "title"?: string;
+  "currency"?: string;
   "provider"?: string;
   "booking"?: string;
   "reservationNumber"?: string;
   "status"?: string;
+  "price"?: number;
   "underName"?: string;
   "source"?: string;
   "trust"?: "verified" | "unverified";
@@ -607,11 +646,14 @@ export interface TrainReservationData {
 
 export interface TrainReservationWrapper extends EntityWrapper {
   "modified"?: Date;
+  "notes"?: string;
   "title"?: string;
+  "currency"?: string;
   "provider"?: string;
   "booking"?: string;
   "reservationNumber"?: string;
   "status"?: string;
+  "price"?: number;
   "underName"?: string;
   "source"?: string;
   "trust"?: "verified" | "unverified";
@@ -684,6 +726,7 @@ export interface TripData {
   "reservations"?: string[];
   "destination"?: string;
   "archived"?: boolean;
+  "checklist"?: string;
 }
 
 export interface TripWrapper extends EntityWrapper {
@@ -697,6 +740,7 @@ export interface TripWrapper extends EntityWrapper {
   readonly "reservations": Set<string>;
   "destination"?: string;
   "archived"?: boolean;
+  "checklist"?: string;
 }
 
 export interface TripEntity {

@@ -2,11 +2,11 @@
 /** Loading the pictures and drawings a slide shows, wherever they are stored. */
 import { isWithinPodScope } from "@jeswr/guarded-fetch";
 import { readSlideImage } from "@jeswr/solid-slides";
+import { sharedTransport } from "@/lib/other-pods/transport";
 import { type ConcurrentMapper, createConcurrentMapper } from "@/lib/parallel";
 import type { PodSession } from "@/lib/session/pod-session";
 import { loadSlideDrawing, type SlideDrawing } from "./drawing";
 import { slideImageFetch } from "./image-transport";
-import { sharedTransport } from "./shared-transport";
 
 export type PictureKind = "image" | "drawing";
 /**

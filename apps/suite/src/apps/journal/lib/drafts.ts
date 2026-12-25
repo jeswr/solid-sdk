@@ -6,6 +6,9 @@ import { z } from "zod";
  * Unsaved entries, kept in this browser only. Each draft belongs to one account and one pod,
  * is removed once the pod has the entry, and never outlives the account's session: signing out
  * removes it, as does opening Journal after signing out elsewhere. Photos are not kept.
+ *
+ * An account can move to another storage and stay signed in. Its drafts for the old storage then
+ * stay too: they are never saved anywhere unasked, and go when the person says so or signs out.
  */
 const schema = z.object({
   id: z.string().min(1),
@@ -25,6 +28,12 @@ export type JournalDraft = z.infer<typeof schema>;
 export interface DraftAccount {
   webId: string;
   storageUrl: string;
+}
+/** A draft written for a storage that the account no longer uses. */
+export interface StrandedDraft {
+  key: string;
+  storageUrl: string;
+  draft: JournalDraft;
 }
 type DraftStorage = Pick<Storage, "length" | "key" | "getItem" | "setItem" | "removeItem">;
 
@@ -49,20 +58,23 @@ function draftKeys(storage: DraftStorage, wanted: (webId: unknown, root: unknown
   }
   return keys;
 }
-/** Remove the drafts of every account that `keep` does not list, such as one that signed out. */
-export function purgeDrafts(
-  storage: () => DraftStorage,
-  keep: (account: { webId: unknown; storageUrl: unknown }) => boolean,
-): void {
+/** Remove the drafts of every person that `keep` does not list, such as one who signed out. */
+export function purgeDrafts(storage: () => DraftStorage, keep: (webId: unknown) => boolean): void {
   try {
     const store = storage();
-    for (const key of draftKeys(store, (webId, storageUrl) => !keep({ webId, storageUrl })))
-      store.removeItem(key);
+    for (const key of draftKeys(store, (webId) => !keep(webId))) store.removeItem(key);
   } catch {
     // Blocked storage holds no drafts.
   }
 }
 
+const parsedJson = (text: string | null): unknown => {
+  try {
+    return JSON.parse(text as string);
+  } catch {
+    return undefined;
+  }
+};
 const words = (value: string | undefined) => (value ?? "").trim();
 const sameTags = (a: readonly string[] = [], b: readonly string[] = []) =>
   JSON.stringify([...new Set(a)].sort()) === JSON.stringify([...new Set(b)].sort());
@@ -89,8 +101,10 @@ export function createJournalDrafts(
   account: DraftAccount,
   /** False once the account was switched away or signed out: nothing may be written then. */
   active: () => boolean = () => true,
-  /** False once this browser no longer lists the account, as after signing out in another tab. */
+  /** False once this browser no longer lists the person, as after signing out in another tab. */
   signedIn: () => boolean = () => true,
+  /** Whether this person is signed in to that storage here too, so its drafts are not stranded. */
+  inUse: (storageUrl: string) => boolean = () => false,
 ) {
   const listeners = new Set<() => void>();
   /** Drafts handed to the pod: their entry shows in the timeline, so they are not offered. */
@@ -116,13 +130,44 @@ export function createJournalDrafts(
       return [];
     }
   };
+  const readStranded = (): StrandedDraft[] => {
+    try {
+      const store = storage();
+      return draftKeys(
+        store,
+        (webId, root) =>
+          webId === account.webId &&
+          typeof root === "string" &&
+          root !== account.storageUrl &&
+          !inUse(root),
+      ).flatMap((key) => {
+        const parsed = schema.safeParse(parsedJson(store.getItem(key)));
+        const [, storageUrl] = ownerOf(key) as [string, string];
+        return parsed.success ? [{ key, storageUrl, draft: parsed.data }] : [];
+      });
+    } catch {
+      return [];
+    }
+  };
   let snapshot = read();
+  let stranded = readStranded();
   const changed = () => {
     snapshot = read();
+    stranded = readStranded();
     for (const listener of listeners) listener();
   };
   return {
     getSnapshot: () => snapshot,
+    /** Drafts of this person for a storage the account no longer uses. */
+    getStranded: () => stranded,
+    dropStranded(key: string) {
+      try {
+        storage().removeItem(key);
+      } catch {
+        // Nothing was stored.
+      }
+      changed();
+    },
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => {
@@ -131,11 +176,7 @@ export function createJournalDrafts(
     },
     /** Another tab may have written or finished a draft. */
     refresh() {
-      if (!signedIn())
-        purgeDrafts(
-          storage,
-          ({ webId, storageUrl }) => webId !== account.webId || storageUrl !== account.storageUrl,
-        );
+      if (!signedIn()) purgeDrafts(storage, (webId) => webId !== account.webId);
       changed();
     },
     /** What storage has now, which another tab may have written. */

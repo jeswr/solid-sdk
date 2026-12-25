@@ -1,11 +1,16 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
+import { useState } from "react";
 import { type Room, roomTitle } from "../lib/client";
 import { avatarTone, initials, personLabel } from "../lib/text";
 import { useChat } from "../state/chat-context";
+import { usePersonPhoto } from "../state/people-photos";
 import { useProfile } from "./chat-app";
 
-/** Initials in a colour that stays the same for one address: people are round, rooms square. */
+/**
+ * A person's own picture, or initials in a colour that stays the same for one address: until it is
+ * there, and where there is none. People are round, rooms square.
+ */
 export function ChatAvatar({
   id,
   name,
@@ -17,6 +22,8 @@ export function ChatAvatar({
   room?: boolean;
   small?: boolean;
 }) {
+  const photo = usePersonPhoto(room ? undefined : id);
+  const [broken, setBroken] = useState<string>();
   return (
     <span
       className="chat-avatar"
@@ -25,7 +32,12 @@ export function ChatAvatar({
       data-small={small ? "" : undefined}
       aria-hidden="true"
     >
-      {initials(name)}
+      {photo && photo !== broken ? (
+        // biome-ignore lint/performance/noImgElement: the picture's bytes are a local object URL
+        <img className="chat-avatar-photo" src={photo} alt="" onError={() => setBroken(photo)} />
+      ) : (
+        initials(name)
+      )}
     </span>
   );
 }

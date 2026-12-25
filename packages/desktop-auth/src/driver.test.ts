@@ -144,8 +144,8 @@ describe("createDesktopCodeDriver with pod-auth", () => {
     });
     const auth = createPodAuth(options);
     await expect(auth.login({ issuer: op.issuer })).rejects.toMatchObject({
-      name: "OperationProcessingError",
-      message: expect.stringContaining("iss"),
+      name: "ProviderNotIdentifiedError",
+      reason: "different",
     });
     expect(op.stats.tokens).toBe(0);
     expect((await auth.fetch(`${op.root}private`)).status).toBe(401);

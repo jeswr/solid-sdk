@@ -65,6 +65,7 @@ import {
   type CalendarView,
   type Occurrence,
   PALETTE,
+  preferencesKey,
   rangeKey,
   warmWindow,
 } from "../src/apps/calendar/state/view";
@@ -180,10 +181,10 @@ it("renders week recurrence, filters Work everywhere and persists visibility per
   await settle();
   expect(buttons(mounted.host, "Team stand-up,")).toHaveLength(0);
   expect(mounted.host.querySelectorAll('.cal-month [role="gridcell"]')).toHaveLength(42);
-  // On desktop a cell is named by its date alone, however many bars and chips it holds.
+  // On desktop a cell is named by its date and how much is on it, not by every bar and chip.
   expect(
     mounted.host.querySelector('.cal-month [data-day="2026-11-01"]')?.getAttribute("aria-label"),
-  ).toBe("Sunday, 1 November 2026");
+  ).toBe("Sunday, 1 November 2026, 9 events");
 });
 it("moves month focus, handles date navigation and opens quick-create", async () => {
   mocks.path = "/calendar/month";
@@ -540,6 +541,80 @@ it.each([
       fallback === "overflow" ? more : fallback === "day" ? day : main,
     );
   else expect(context.eventTrigger.current).toBeNull();
+  // Closing again, with nothing open, leaves the person where they have gone since.
+  const elsewhere = document.createElement("button");
+  mounted.host.append(elsewhere);
+  elsewhere.focus();
+  await act(() => context.closeEvent());
+  await settle();
+  expect(document.activeElement).toBe(elsewhere);
+});
+it("keeps events on screen while they are read again, whichever window that takes", async () => {
+  let context!: ReturnType<typeof useCalendarState>;
+  const seen: string[] = [];
+  // Its longer range is loaded first, and its window covers the other's too.
+  function Wide() {
+    useEventsInRange("2026-10-31", "2026-12-02");
+    return null;
+  }
+  function Narrow() {
+    context = useCalendarState();
+    seen.push(useEventsInRange("2026-11-10", "2026-11-12").status);
+    return null;
+  }
+  await mount(h(CalendarProvider, { children: [h(Wide, { key: 1 }), h(Narrow, { key: 2 })] }));
+  await settle();
+  expect(seen.at(-1)).toBe("ready");
+  seen.length = 0;
+  await act(() => context.reload());
+  await settle();
+  expect(new Set(seen)).toEqual(new Set(["ready"]));
+});
+it("hides an event that is being taken away, though it was only just saved", async () => {
+  let context!: ReturnType<typeof useCalendarState>;
+  let events!: ReturnType<typeof useEventsInRange>;
+  function Probe() {
+    context = useCalendarState();
+    events = useEventsInRange("2026-11-01", "2026-11-02");
+    return null;
+  }
+  const names = () => (events.status === "ready" ? events.events.map((e) => e.data.name) : []);
+  const url = `${DEMO_ROOT}calendar/personal/split-off.ttl`;
+  const account = mocks.session as PodSession;
+  const original = account.fetch;
+  const gate = deferred<void>();
+  let saved = false;
+  // The events are not read again until the end.
+  (account as { fetch: typeof fetch }).fetch = async (input, init) => {
+    if (saved) await gate.promise;
+    const response = await original(input, init);
+    if (init?.method === "PUT" && String(input) === url) saved = true;
+    return response;
+  };
+  await mount(h(CalendarProvider, { children: h(Probe) }));
+  await settle();
+  await act(async () => {
+    await context.mutate({
+      kind: "create",
+      url,
+      data: {
+        name: "Split off",
+        start: new Date("2026-11-01T10:00:00.000Z"),
+        end: new Date("2026-11-01T11:00:00.000Z"),
+        inCalendar: `${DEMO_ROOT}calendar/personal.ttl#it`,
+      },
+    });
+  });
+  expect(names()).toContain("Split off");
+  let release = () => {};
+  await act(() => {
+    release = context.preview({ kind: "delete", url, etag: '"1"' });
+  });
+  expect(names()).not.toContain("Split off");
+  await act(() => release());
+  expect(names()).toContain("Split off");
+  gate.resolve();
+  await settle();
 });
 it("renders agenda pagination, navigation shortcuts and input exclusions", async () => {
   mocks.path = "/calendar/agenda";
@@ -572,7 +647,7 @@ async function withoutCalendars() {
     }).fetch,
   };
 }
-async function nameFirstCalendar(name: string) {
+async function nameCalendar(name: string) {
   const dialog = document.querySelector(".cal-create") as HTMLElement;
   await changeField(dialog.querySelector("input") as HTMLInputElement, name);
   await act(() =>
@@ -587,7 +662,7 @@ it("renders first-run explanation with New event and Import .ics actions", async
   const mounted = await mount(screen());
   await settle();
   expect(mounted.host.textContent).toContain("Your calendar starts here");
-  expect(mounted.host.textContent).toContain("first calendar");
+  expect(mounted.host.textContent).not.toContain("choose a name");
   const action = mounted.host.querySelector<HTMLAnchorElement>(".cal-screen a");
   expect(action?.textContent).toBe("New event");
   const query = new URL(action?.href as string).searchParams;
@@ -605,64 +680,280 @@ it("renders first-run explanation with New event and Import .ics actions", async
   expect(choose).toHaveBeenCalledOnce();
   expect(mounted.host.querySelector('[aria-label="Loading events"]')).toBeNull();
 });
-it("creates the first calendar inside the event editor without submitting or losing its draft", async () => {
+async function pressIn(host: HTMLElement, name: string) {
+  await click(
+    [...host.querySelectorAll("button")].find((b) => b.textContent === name) as HTMLElement,
+  );
+}
+async function newFirstEvent() {
   await withoutCalendars();
   mocks.path = "/calendar/e/new";
   mocks.extra = { start: "2026-11-01", end: "2026-11-02", return: "/calendar/week?d=2026-11-01" };
   await mount(h(CalendarApp, { children: h(CalendarEditorRoute, { eventRef: "new" }) }));
   await settle();
-  const editor = document.querySelector(".cal-editor-page") as HTMLElement;
-  await changeField(editor.querySelector('[aria-label="Title"]') as HTMLInputElement, "First plan");
-  await click(
-    [...editor.querySelectorAll("button")].find((b) =>
-      b.textContent?.includes("Create calendar"),
-    ) as HTMLElement,
-  );
-  await nameFirstCalendar("Family");
-  expect((editor.querySelector('[aria-label="Title"]') as HTMLInputElement).value).toBe(
-    "First plan",
-  );
-  expect((editor.querySelector('[aria-label="Calendar"]') as HTMLSelectElement).value).toBe(
-    `${DEMO_ROOT}calendar/family.ttl#it`,
-  );
-  expect(mocks.router.push).not.toHaveBeenCalled();
-  expect(editor.querySelector('[role="alert"]')).toBeNull();
-  await act(() =>
-    editor
+  return document.querySelector(".cal-editor-page") as HTMLElement;
+}
+const chosenCalendar = (host: HTMLElement) => {
+  const select = host.querySelector('[aria-label="Calendar"]') as HTMLSelectElement;
+  return select.selectedOptions[0]?.textContent;
+};
+const submitForm = (host: HTMLElement) =>
+  act(() =>
+    host
       .querySelector("form")
       ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
   );
+it("saves the first event of an empty account in a new My calendar, made once", async () => {
+  const editor = await newFirstEvent();
+  const account = mocks.session as PodSession;
+  const made: string[] = [];
+  const original = account.fetch;
+  (account as { fetch: typeof fetch }).fetch = async (input, init) => {
+    if (init?.method === "PUT" && String(input).endsWith("/calendar/my-calendar.ttl"))
+      made.push(String(input));
+    return original(input, init);
+  };
+  // Shown as chosen before anything is written.
+  expect(chosenCalendar(editor)).toBe("My calendar");
+  expect(
+    [...editor.querySelectorAll("button")].some((b) => b.textContent?.includes("Create calendar")),
+  ).toBe(false);
+  await changeField(editor.querySelector('[aria-label="Title"]') as HTMLInputElement, "First plan");
+  // A double press saves one event in one calendar.
+  await submitForm(editor);
+  await submitForm(editor);
   await settle();
   expect(mocks.router.push).toHaveBeenCalledWith("/calendar/week?d=2026-11-01");
-  const account = mocks.session as PodSession;
-  const events = await calendarIO(account.fetch, account.storageUrl).eventsInRange(
-    `${DEMO_ROOT}calendar/family/`,
+  expect(made).toHaveLength(1);
+  const events = await calendarIO(original, account.storageUrl).eventsInRange(
+    `${DEMO_ROOT}calendar/my-calendar/`,
     new Date("2026-11-01"),
     new Date("2026-11-02"),
   );
   expect(events.map((e) => e.data.name)).toEqual(["First plan"]);
 });
-it("does not ask to discard an untouched editor whose calendar was picked for it (PR 616 F5)", async () => {
-  await withoutCalendars();
-  mocks.path = "/calendar/e/new";
-  mocks.extra = { start: "2026-11-01", end: "2026-11-02", return: "/calendar/week?d=2026-11-01" };
-  await mount(h(CalendarApp, { children: h(CalendarEditorRoute, { eventRef: "new" }) }));
+it("keeps the first event on screen when its calendar can't be made", async () => {
+  const editor = await newFirstEvent();
+  const account = mocks.session as PodSession;
+  const original = account.fetch;
+  let answer: number | undefined = 500;
+  (account as { fetch: typeof fetch }).fetch = async (input, init) =>
+    answer !== undefined && init?.method === "PUT"
+      ? new Response(null, { status: answer })
+      : original(input, init);
+  await changeField(editor.querySelector('[aria-label="Title"]') as HTMLInputElement, "First plan");
+  await submitForm(editor);
   await settle();
-  const editor = document.querySelector(".cal-editor-page") as HTMLElement;
-  await click(
-    [...editor.querySelectorAll("button")].find((b) =>
-      b.textContent?.includes("Create calendar"),
-    ) as HTMLElement,
+  expect(editor.querySelector('[role="alert"]')?.textContent).toContain(
+    "Couldn't make a calendar for your event. Please try again.",
   );
-  await nameFirstCalendar("Family");
-  expect((editor.querySelector('[aria-label="Calendar"]') as HTMLSelectElement).value).toBe(
-    `${DEMO_ROOT}calendar/family.ttl#it`,
+  const online = vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(false);
+  await submitForm(editor);
+  await settle();
+  expect(editor.querySelector('[role="alert"]')?.textContent).toContain(
+    "You're offline. Reconnect to save your first event.",
   );
-  await click(
-    [...editor.querySelectorAll("button")].find((b) => b.textContent === "Cancel") as HTMLElement,
+  online.mockRestore();
+  expect((editor.querySelector('[aria-label="Title"]') as HTMLInputElement).value).toBe(
+    "First plan",
   );
+  answer = undefined;
+  await submitForm(editor);
+  await settle();
+  expect(mocks.router.push).toHaveBeenCalledWith("/calendar/week?d=2026-11-01");
+});
+it("does not ask to discard an untouched editor whose calendar was picked for it (PR 616 F5)", async () => {
+  const editor = await newFirstEvent();
+  await pressIn(editor, "Cancel");
   expect(document.body.textContent).not.toContain("Discard changes?");
   expect(mocks.router.push).toHaveBeenCalledWith("/calendar/week?d=2026-11-01");
+});
+async function calendarContext() {
+  const held = { context: undefined as unknown as ReturnType<typeof useCalendarState> };
+  function Probe() {
+    held.context = useCalendarState();
+    return null;
+  }
+  await mount(h(CalendarProvider, { children: h(Probe) }));
+  return held;
+}
+const titles = ({ calendars }: ReturnType<typeof useCalendarState>) =>
+  calendars.status === "ready" ? calendars.calendars.map(({ title }) => title) : [];
+it("makes a first calendar only once the calendars are known, and only where there is none", async () => {
+  const account = mocks.session as PodSession;
+  const original = account.fetch;
+  const gate = deferred<void>();
+  (account as { fetch: typeof fetch }).fetch = async (input, init) => {
+    await gate.promise;
+    return original(input, init);
+  };
+  const held = await calendarContext();
+  await expect(held.context.createFirst()).rejects.toThrow("Your calendars are still loading");
+  gate.resolve();
+  await settle();
+  const before = titles(held.context);
+  await act(async () => {
+    expect((await held.context.createFirst()).title).toBe(before[0]);
+  });
+  expect(titles(held.context)).toEqual(before);
+});
+it.each([
+  ["before", ["Band"]],
+  ["after", ["Band", "My calendar"]],
+])("lists the first calendar once when the list is read again %s it is written", async (when, seen) => {
+  await withoutCalendars();
+  const account = mocks.session as PodSession;
+  const original = account.fetch;
+  const gate = deferred<void>();
+  (account as { fetch: typeof fetch }).fetch = async (input, init) => {
+    const first = init?.method === "PUT" && String(input).endsWith("/calendar/my-calendar.ttl");
+    if (first && when === "before") await gate.promise;
+    const response = await original(input, init);
+    if (first) await gate.promise;
+    return response;
+  };
+  const held = await calendarContext();
+  await settle();
+  let making: Promise<unknown> = Promise.resolve();
+  await act(async () => {
+    making = held.context.createFirst();
+    await held.context.create("Band", "blue");
+  });
+  await settle();
+  expect(titles(held.context)).toEqual(seen);
+  await act(async () => {
+    gate.resolve();
+    await making;
+  });
+  expect(titles(held.context)).toEqual(["Band", "My calendar"]);
+});
+it("says why the first calendar can't be made where it might not stay private", async () => {
+  await withoutCalendars();
+  const account = mocks.session as PodSession;
+  const original = account.fetch;
+  (account as { fetch: typeof fetch }).fetch = async (input, init) =>
+    init?.method === "HEAD" ? new Response(null, { status: 403 }) : original(input, init);
+  const held = await calendarContext();
+  await settle();
+  await act(async () => {
+    await expect(held.context.createFirst()).rejects.toThrow("would stay private");
+  });
+  expect(titles(held.context)).toEqual([]);
+});
+it("renames and deletes a calendar, and keeps both as they were when the pod refuses", async () => {
+  const account = mocks.session as PodSession;
+  const original = account.fetch;
+  let refuse = true;
+  (account as { fetch: typeof fetch }).fetch = async (input, init) =>
+    refuse && (init?.method === "PUT" || init?.method === "DELETE")
+      ? new Response(null, { status: 500 })
+      : original(input, init);
+  const held = await calendarContext();
+  await settle();
+  const find = (title: string) => {
+    const { calendars } = held.context;
+    const found =
+      calendars.status === "ready" && calendars.calendars.find((one) => one.title === title);
+    if (!found) throw new Error(`No ${title}`);
+    return found;
+  };
+  const colour = PALETTE[2] as string;
+  await act(async () => {
+    await expect(held.context.editCalendar(find("Work"), "Office", colour)).rejects.toThrow(
+      "Couldn't save the calendar.",
+    );
+    await expect(held.context.deleteCalendar(find("Work"))).rejects.toThrow("couldn't be deleted");
+  });
+  await settle();
+  expect(titles(held.context)).toContain("Work");
+  refuse = false;
+  await act(() => held.context.editCalendar(find("Work"), "Office", colour));
+  await settle();
+  expect(find("Office").colour).toBe(colour);
+  const { url } = find("Office");
+  await act(() => held.context.setPrefs((prefs) => ({ ...prefs, hidden: [url] })));
+  await act(() => held.context.deleteCalendar(find("Office")));
+  await settle();
+  expect(titles(held.context)).not.toContain("Office");
+  // A calendar that is gone is not remembered as hidden.
+  expect(held.context.prefs.hidden).toEqual([]);
+  (account as { fetch: typeof fetch }).fetch = async (input, init) =>
+    init?.method === "GET" || !init?.method
+      ? new Response(null, { status: 500 })
+      : original(input, init);
+  await act(async () => {
+    await expect(held.context.deleteCalendar(find("Personal"))).rejects.toThrow(
+      "Couldn't delete the calendar. Check your connection and try again.",
+    );
+  });
+});
+it("does not delete a calendar while a change to one of its events is on its way", async () => {
+  const account = mocks.session as PodSession;
+  const original = account.fetch;
+  const gate = deferred<void>();
+  (account as { fetch: typeof fetch }).fetch = async (input, init) => {
+    if (init?.method === "PUT") await gate.promise;
+    return original(input, init);
+  };
+  const held = await calendarContext();
+  await settle();
+  const { calendars } = held.context;
+  const work =
+    calendars.status === "ready" ? calendars.calendars.find((one) => one.title === "Work") : null;
+  if (!work) throw new Error("No Work");
+  let write: Promise<void> | undefined;
+  await act(() => {
+    write = held.context.mutate({
+      kind: "create",
+      url: `${work.container}new.ttl`,
+      data: { name: "New", start: new Date(NOW), inCalendar: `${work.url}#it` },
+    });
+  });
+  await act(async () => {
+    await expect(held.context.deleteCalendar(work)).rejects.toThrow("still being saved");
+  });
+  await act(async () => {
+    gate.resolve();
+    await write;
+  });
+});
+it("follows what another tab hides", async () => {
+  const held = await calendarContext();
+  await settle();
+  const key = preferencesKey(DEMO_WEBID);
+  const newValue = JSON.stringify({ hidden: [`${DEMO_ROOT}calendar/work.ttl`], view: "month" });
+  const view = held.context.prefs.view;
+  await act(() => {
+    window.dispatchEvent(new window.StorageEvent("storage", { key: "other", newValue: "{}" }));
+    window.dispatchEvent(new window.StorageEvent("storage", { key, newValue }));
+  });
+  expect(held.context.prefs.hidden).toEqual([`${DEMO_ROOT}calendar/work.ttl`]);
+  // Each tab keeps the view it is showing.
+  expect(held.context.prefs.view).toBe(view);
+});
+it("says Calendar isn't kept on this device when it opens offline with nothing saved", async () => {
+  const account = mocks.session as PodSession;
+  const original = account.fetch;
+  let down = true;
+  (account as { fetch: typeof fetch }).fetch = async (input, init) => {
+    if (down) throw new TypeError("Failed to fetch");
+    return original(input, init);
+  };
+  const online = vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(false);
+  const mounted = await mount(screen());
+  await settle();
+  expect(mounted.host.textContent).toContain(
+    "You're offline. This page isn't saved on this device.",
+  );
+  expect(mounted.host.textContent).not.toContain("Check your connection");
+  down = false;
+  online.mockReturnValue(true);
+  await act(() => {
+    window.dispatchEvent(new window.Event("online"));
+  });
+  await settle();
+  expect(buttons(mounted.host, "Team stand-up,")).toHaveLength(3);
+  online.mockRestore();
 });
 it("picks the first visible calendar, never a hidden one, and names why the list is empty (PR 616 F5, F6)", async () => {
   const account = mocks.session as PodSession;
@@ -693,6 +984,9 @@ it("picks the first visible calendar, never a hidden one, and names why the list
   const select = () => mounted.host.querySelector("select") as HTMLSelectElement;
   // Still loading: not "Create a calendar first", and no create button.
   expect(select().options[0]?.textContent).toBe("Loading calendars…");
+  // No calendar, no colour: an empty swatch would look like a checkbox.
+  const swatch = () => mounted.host.querySelector(".cal-swatch");
+  expect(swatch()).toBeNull();
   expect(select().disabled).toBe(true);
   release();
   await settle();
@@ -711,10 +1005,12 @@ it("picks the first visible calendar, never a hidden one, and names why the list
   expect(picked).toEqual([]);
   expect(select().options[0]?.textContent).toBe("Choose a calendar");
   expect(select().value).toBe("");
+  expect(swatch()).toBeNull();
   expect(select().disabled).toBe(false);
   chosen = `${all[0]?.url}#it`;
   await act(() => context.setPrefs((prefs) => ({ ...prefs })));
   expect(select().value).toBe(chosen);
+  expect(swatch()).not.toBeNull();
   expect([...select().options].map((option) => option.textContent)).not.toContain(
     "Choose a calendar",
   );
@@ -726,7 +1022,7 @@ it("picks the first visible calendar, never a hidden one, and names why the list
   expect(select().options[0]?.textContent).toBe("Calendars could not be loaded");
   expect(mounted.host.textContent).not.toContain("Create calendar");
 });
-it("imports into the first calendar created from the import dialog", async () => {
+it("imports into My calendar when the account has no calendar yet", async () => {
   await withoutCalendars();
   await mount(screen());
   await settle();
@@ -741,20 +1037,18 @@ it("imports into the first calendar created from the import dialog", async () =>
   await settle();
   const dialog = document.querySelector(".cal-import-dialog") as HTMLElement;
   expect(dialog.textContent).toContain("1 event");
-  await click(
-    [...dialog.querySelectorAll("button")].find((b) =>
-      b.textContent?.includes("Create calendar"),
-    ) as HTMLElement,
-  );
-  await nameFirstCalendar("Imported");
-  expect((dialog.querySelector('[aria-label="Target calendar"]') as HTMLSelectElement).value).toBe(
-    `${DEMO_ROOT}calendar/imported.ttl#it`,
-  );
-  await click(
-    [...dialog.querySelectorAll("button")].find((b) => b.textContent === "Import") as HTMLElement,
-  );
+  const target = dialog.querySelector('[aria-label="Target calendar"]') as HTMLSelectElement;
+  expect(target.selectedOptions[0]?.textContent).toBe("My calendar");
+  await pressIn(dialog, "Import");
   await settle();
   expect(dialog.querySelector('[role="status"]')?.textContent).toBe("1 event imported");
+  const account = mocks.session as PodSession;
+  const events = await calendarIO(account.fetch, account.storageUrl).eventsInRange(
+    `${DEMO_ROOT}calendar/my-calendar/`,
+    new Date("2026-11-01"),
+    new Date("2026-11-02"),
+  );
+  expect(events.map((e) => e.data.name)).toEqual(["First import"]);
 });
 it("renders Nothing scheduled for the visible agenda range and updates it on pagination", async () => {
   const session = mocks.session as PodSession;
@@ -911,7 +1205,8 @@ it.each([
   await settle();
   const trigger = buttons(mounted.host, "Team stand-up,")[0] as HTMLElement;
   const day = trigger.closest<HTMLElement>("[data-day]");
-  const fallback = day ?? mounted.host.querySelector("#main-content");
+  // The week has no button for the day: its half-hour stands for where the event was.
+  const fallback = day ?? mounted.host.querySelector('[data-slot="2026-10-26:19"]');
   await click(trigger);
   const account = mocks.session as PodSession;
   const io = calendarIO(account.fetch, account.storageUrl);
@@ -1178,16 +1473,13 @@ it("shows the privacy refusal and keeps the calendar name available to retry", a
   };
   const mounted = await mount(screen());
   await click(mounted.host.querySelector('button[aria-label="Create calendar"]') as HTMLElement);
-  await nameFirstCalendar("Private");
-  expect(mounted.host.textContent).toContain(
-    "Your pod could not confirm that this calendar would stay private, so it was not created.",
-  );
+  await nameCalendar("Private");
   // The dialog names the real reason too, not "try another name" (sst-46o4 item 5).
   const alert = document.querySelector('.cal-create [role="alert"]');
   expect(alert?.textContent).toBe(
     "Your pod could not confirm that this calendar would stay private, so it was not created.",
   );
-  expect(document.querySelector<HTMLInputElement>("#cal-name")?.value).toBe("Private");
+  expect(document.querySelector<HTMLInputElement>(".cal-create input")?.value).toBe("Private");
 });
 
 it("retries an incomplete calendar creation through the context", async () => {
@@ -1208,7 +1500,9 @@ it("retries an incomplete calendar creation through the context", async () => {
   await mount(h(CalendarProvider, { children: h(Probe) }));
   await settle();
   await act(async () => {
-    await expect(context.create("Recover Context", PALETTE[0] as string)).rejects.toThrow("500");
+    await expect(context.create("Recover Context", PALETTE[0] as string)).rejects.toThrow(
+      "Couldn't create this calendar. Try another name or retry.",
+    );
   });
   broken = false;
   await act(async () => {
@@ -1603,10 +1897,19 @@ it("creates a weekly series from the full editor and announces invalid end dates
   expect(editor.querySelector('[role="alert"]')?.textContent).toBe(
     "The last day can't be before the first.",
   );
+  const endDate = editor.querySelector('[aria-label="End date"]') as HTMLInputElement;
+  expect(document.activeElement).toBe(endDate);
+  expect(endDate.getAttribute("aria-invalid")).toBe("true");
+  expect(document.getElementById(endDate.getAttribute("aria-describedby") ?? "")?.textContent).toBe(
+    "The last day can't be before the first.",
+  );
   await changeField(
     editor.querySelector('[aria-label="End date"]') as HTMLInputElement,
     "2027-01-04",
   );
+  expect(endDate.hasAttribute("aria-invalid")).toBe(false);
+  expect(endDate.hasAttribute("aria-describedby")).toBe(false);
+  expect(editor.querySelector('[role="alert"]')).toBeNull();
   expect((editor.querySelector('[aria-label="Title"]') as HTMLInputElement).value).toBe(
     "Weekly planning",
   );
@@ -2828,4 +3131,208 @@ it("switches views with the segmented control and shows a second time zone colum
     ),
   ).toBe("96px");
   await mounted.unmount();
+});
+
+/** An account whose only calendar is there, but can't be read until `answer` is taken away. */
+async function unreadableCalendar(status = 503) {
+  await withoutCalendars();
+  const account = mocks.session as PodSession;
+  const url = `${DEMO_ROOT}calendar/family.ttl`;
+  await calendarIO(account.fetch, account.storageUrl).saveCalendar(
+    url,
+    { title: "Family" },
+    { create: true },
+  );
+  const original = account.fetch;
+  const pod = { answer: status as number | undefined, puts: [] as string[] };
+  (account as { fetch: typeof fetch }).fetch = async (input, init) => {
+    if (init?.method === "PUT") pod.puts.push(String(input));
+    return pod.answer !== undefined && String(input) === url
+      ? new Response(pod.answer === 200 ? "not Turtle" : null, {
+          status: pod.answer,
+          headers: { "content-type": "text/turtle" },
+        })
+      : original(input, init);
+  };
+  return pod;
+}
+it("makes no second calendar while the person's own can't be read, and offers to try again", async () => {
+  const pod = await unreadableCalendar();
+  const held = await calendarContext();
+  await settle();
+  await act(async () => {
+    await expect(held.context.createFirst()).rejects.toThrow("Your calendar couldn't be loaded.");
+  });
+  expect(pod.puts).toEqual([]);
+  mocks.path = "/calendar/e/new";
+  mocks.extra = { start: "2026-11-01", end: "2026-11-02", return: "/calendar/week?d=2026-11-01" };
+  await mount(h(CalendarApp, { children: h(CalendarEditorRoute, { eventRef: "new" }) }));
+  await settle();
+  const editor = document.querySelector(".cal-editor-page") as HTMLElement;
+  expect(chosenCalendar(editor)).toBe("Calendars could not be loaded");
+  expect(editor.querySelector('[role="alert"]')?.textContent).toContain(
+    "Your calendar couldn't be loaded.",
+  );
+  await changeField(editor.querySelector('[aria-label="Title"]') as HTMLInputElement, "Plan");
+  await submitForm(editor);
+  await settle();
+  expect(pod.puts).toEqual([]);
+  pod.answer = undefined;
+  await pressIn(editor, "Retry");
+  await settle();
+  expect(chosenCalendar(editor)).toBe("Family");
+  expect(editor.querySelector('[role="alert"]')?.textContent ?? "").not.toContain(
+    "couldn't be loaded",
+  );
+  await submitForm(editor);
+  await settle();
+  expect(pod.puts).toHaveLength(1);
+  expect(pod.puts[0]).toMatch(/calendar\/family\/[^/]+\.ttl$/);
+});
+it("offers a first calendar when the one that is listed was deleted", async () => {
+  const pod = await unreadableCalendar(404);
+  const held = await calendarContext();
+  await settle();
+  await act(async () => {
+    expect((await held.context.createFirst()).title).toBe("My calendar");
+  });
+  expect(pod.puts).toContain(`${DEMO_ROOT}calendar/my-calendar.ttl`);
+});
+it.each([
+  403, 200,
+])("makes a first calendar at an address of its own beside one that can never be read (%s)", async (status) => {
+  const pod = await unreadableCalendar(status);
+  const held = await calendarContext();
+  await settle();
+  await act(async () => {
+    expect((await held.context.createFirst()).title).toBe("My calendar");
+  });
+  expect(pod.puts.some((url) => /calendar\/my-calendar-[^/]+\.ttl$/.test(url))).toBe(true);
+});
+it("doesn't open quick create or an import into a new calendar while one can't be read", async () => {
+  const pod = await unreadableCalendar();
+  mocks.path = "/calendar/month";
+  const mounted = await mount(screen("month"));
+  await settle();
+  const cell = mounted.host.querySelector('.cal-month [data-day="2026-11-02"]') as HTMLElement;
+  await act(() => cell.focus());
+  await key(cell, "Enter");
+  await settle();
+  expect(document.querySelector(".cal-quick")).toBeNull();
+  const input = document.querySelector('[aria-label="Import ICS file"]') as HTMLInputElement;
+  const text =
+    "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:first\nSUMMARY:First import\nDTSTART;VALUE=DATE:20261101\nEND:VEVENT\nEND:VCALENDAR";
+  Object.defineProperty(input, "files", {
+    value: [{ name: "first.ics", size: text.length, text: async () => text }],
+    configurable: true,
+  });
+  await act(() => input.dispatchEvent(new Event("change", { bubbles: true })));
+  await settle();
+  const dialog = document.querySelector(".cal-import-dialog") as HTMLElement;
+  expect(dialog.textContent).toContain("Your calendar couldn't be loaded.");
+  await pressIn(dialog, "Import");
+  await settle();
+  expect(dialog.textContent).toContain("Choose a calendar.");
+  expect(pod.puts).toEqual([]);
+});
+it("says so before saving when the time in a quick title can't be used", async () => {
+  mocks.path = "/calendar/month";
+  const mounted = await mount(screen("month"));
+  await settle();
+  const cell = mounted.host.querySelector('.cal-month [data-day="2026-11-02"]') as HTMLElement;
+  await act(() => cell.focus());
+  await key(cell, "Enter");
+  await settle();
+  const popover = document.querySelector(".cal-quick") as HTMLElement;
+  const account = mocks.session as PodSession;
+  const names = async () =>
+    (
+      await calendarIO(account.fetch, account.storageUrl).eventsInRange(
+        `${DEMO_ROOT}calendar/personal/`,
+        new Date("2026-11-02"),
+        new Date("2026-11-03"),
+      )
+    ).map(({ data }) => data.name);
+  const title = popover.querySelector('[aria-label="Title"]') as HTMLInputElement;
+  const alert = () => popover.querySelector('[role="alert"]')?.textContent;
+  for (const phrase of ["Lunch 3-2pm friday", "Lunch 13pm"]) {
+    await changeField(title, phrase);
+    expect(alert()).toBeUndefined();
+    await submitForm(popover);
+    await settle();
+    expect(alert()).toContain("The time in the title couldn't be read.");
+    expect(await names()).not.toContain(phrase);
+  }
+  // Asked again, it is what the person wants the event to be called.
+  await submitForm(popover);
+  await settle();
+  expect(document.querySelector(".cal-quick")).toBeNull();
+  expect(await names()).toContain("Lunch 13pm");
+});
+it("keeps a change to an event made offline, and takes it back before it is sent", async () => {
+  const account = mocks.session as PodSession;
+  const url = `${DEMO_ROOT}calendar/work/moved.ttl`;
+  const io = calendarIO(account.fetch, account.storageUrl);
+  const data = {
+    name: "Plan",
+    start: new Date("2026-11-01T10:00Z"),
+    end: new Date("2026-11-01T11:00Z"),
+  };
+  const etag = (await io.saveEvent(url, data, { create: true })) as string;
+  const held = await calendarContext();
+  await settle();
+  const online = vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(false);
+  onTestFinished(() => online.mockRestore());
+  const moved = { ...data, start: new Date("2026-11-01T09:00Z") };
+  await act(async () => {
+    await held.context.mutate({ kind: "update", url, data: moved, etag });
+  });
+  expect(held.context.syncStatus).toBe("Saved on this device, will sync");
+  await act(async () => {
+    expect(await held.context.written(url, moved)?.takeBack(data)).toBe(true);
+  });
+  online.mockRestore();
+  await act(() => {
+    window.dispatchEvent(new Event("online"));
+  });
+  await settle();
+  expect((await io.loadEvent(url))?.data.start).toEqual(data.start);
+  expect((await io.loadEvent(url))?.etag).toBe(etag);
+});
+it.each([
+  ["sends both", false, "Second"],
+  ["keeps what somebody else wrote in between", true, "Elsewhere"],
+])("%s of two offline changes to one event on a pod that names no version", async (_, raced, name) => {
+  const account = mocks.session as PodSession;
+  const original = account.fetch;
+  const url = `${DEMO_ROOT}calendar/work/twice.ttl`;
+  const io = calendarIO(original, account.storageUrl);
+  const data = { name: "Plan", start: new Date("2026-11-01T10:00Z") };
+  const etag = (await io.saveEvent(url, data, { create: true })) as string;
+  let race = raced;
+  (account as { fetch: typeof fetch }).fetch = async (input, init) => {
+    const response = await original(input, init);
+    if (init?.method !== "PUT") return response;
+    if (race && String(input) === url) {
+      race = false;
+      const latest = (await io.loadEvent(url))?.etag as string;
+      await io.saveEvent(url, { ...data, name: "Elsewhere" }, { etag: latest });
+    }
+    return new Response(null, { status: response.status });
+  };
+  const held = await calendarContext();
+  await settle();
+  const online = vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(false);
+  onTestFinished(() => online.mockRestore());
+  await act(async () => {
+    for (const next of ["First", "Second"])
+      await held.context.mutate({ kind: "update", url, data: { ...data, name: next }, etag });
+  });
+  online.mockRestore();
+  await act(() => {
+    window.dispatchEvent(new Event("online"));
+  });
+  await settle();
+  await settle();
+  expect((await io.loadEvent(url))?.data.name).toBe(name);
 });

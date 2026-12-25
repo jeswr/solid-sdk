@@ -52,6 +52,14 @@ const CATEGORIES: Record<string, PlaceData["category"]> = {
   aeroway: "travel",
   office: "work",
 };
+/** "1, High Street, Town" as "1 High Street, Town". */
+const joinNumber = (address: string) => address.replace(/^(\d+[a-z]?), /i, "$1 ");
+/** The service starts every address with the name of the place, which is said already. */
+const withoutName = (address: string, name: string) =>
+  name && address.startsWith(`${name}, `) ? address.slice(name.length + 2) : address;
+/** What to call a result: a plain address has no name, so its first line stands in for one. */
+export const matchTitle = ({ name, address }: Pick<AddressMatch, "name" | "address">) =>
+  name || (address.split(", ")[0] as string).slice(0, 256);
 const own = (key: unknown) =>
   typeof key === "string" && Object.hasOwn(CATEGORIES, key) ? CATEGORIES[key] : undefined;
 
@@ -74,11 +82,12 @@ function match(value: unknown): AddressMatch | undefined {
     !(Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180)
   )
     return undefined;
+  const called = typeof name === "string" ? name.trim() : "";
   return {
     latitude,
     longitude,
-    name: typeof name === "string" ? name.slice(0, 256) : "",
-    address: address.slice(0, 1000),
+    name: called.slice(0, 256),
+    address: joinNumber(withoutName(address, called)).slice(0, 1000),
     category: own(type) ?? own(category) ?? "other",
   };
 }

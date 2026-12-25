@@ -107,7 +107,13 @@ test("a presentation shared to view opens and presents for that person", async (
   // It can be found again without the link.
   await theirs.getByRole("button", { name: "All presentations", exact: true }).click();
   await theirs.getByRole("tab", { name: "Shared with you", exact: true }).click();
-  await expect(theirs.getByRole("button", { name: "Open day", exact: true })).toBeVisible();
+  await theirs.getByRole("button", { name: "Open day", exact: true }).click();
+  // A new page opens it, and its picture, without asking again.
+  await theirs.reload();
+  await expect(theirs.getByText(/You can view and present it\./)).toBeVisible();
+  await theirs.getByRole("navigation", { name: "Slides" }).getByRole("button").nth(1).click();
+  await expect(theirs.getByRole("img", { name: "The plot" })).toBeVisible();
+  await expect(theirs.getByRole("button", { name: "Open with your account" })).toHaveCount(0);
   await theirs.close();
   await page.close();
 });
@@ -178,7 +184,11 @@ test("someone who may comment can talk about a slide, and change nothing", async
   // Once access is taken away the conversation closes to Bob too.
   await comments(page).getByRole("button", { name: "Close comments" }).click();
   const again = await openShare(page);
-  const row = again.getByRole("listitem").filter({ hasText: bob.person.name });
+  // Not the message that says access was removed, which names them too.
+  const row = again
+    .getByRole("region", { name: "People with access" })
+    .getByRole("listitem")
+    .filter({ hasText: bob.person.name });
   await row.getByRole("combobox").click();
   await page.getByRole("option", { name: "Remove access", exact: true }).click();
   await expect(row).toHaveCount(0);
@@ -299,8 +309,8 @@ test("a private file in a slides folder that isn't a presentation still opens in
   await theirs.goto(`/drive/p/${encodeRef(deck)}`);
   await theirs.getByRole("button", { name: "Open with your account", exact: true }).click();
   await expect(theirs.getByText("This isn't a presentation")).toBeVisible();
+  // It is the same address, so Drive doesn't ask a second time.
   await theirs.getByRole("link", { name: "Open in Drive", exact: true }).click();
-  await theirs.getByRole("button", { name: "Open with your account", exact: true }).click();
   await expect(theirs.getByText("Seeds to buy")).toBeVisible();
   await expect(theirs).toHaveURL(/\/drive\/p\//);
   await theirs.close();

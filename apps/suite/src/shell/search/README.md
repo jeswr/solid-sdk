@@ -15,7 +15,8 @@ limit. `SuiteShell` passes no scope for Home and the other apps without items of
 `AppSearch` is an app's own search box, for every app whose frame has a `search`: a combobox that
 lists the app's matches as someone types, with the same scope chip and "Search all of Solid Suite
 for …". Enter without choosing a row still runs the app's own search (`onSubmit` or `action`). An
-app sets `suggest: false` only when search doesn't know its items.
+app sets `suggest: false` only when search doesn't know its items, and a function when it finds
+them itself in what it has loaded (Money).
 Apps with a results page of their own keep the search there
 (`searchPageHref`); Tasks' is `/tasks/search`. Every results page takes its results from
 `useSearch`. Exported source/result types live in `../lib/search-results.ts` (also

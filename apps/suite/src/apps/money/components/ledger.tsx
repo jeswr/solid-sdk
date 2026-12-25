@@ -117,9 +117,30 @@ function useListed(count: number) {
   return listed.current;
 }
 
+/**
+ * The filters that are in the address, for a view that writes its own there. A link here with
+ * other filters starts the view again, by its `view`; the view's own changes don't.
+ */
+function useFiltersInAddress() {
+  const params = useSearchParams();
+  const address = params.toString();
+  const seen = useRef<{ address: string; own?: string; view: number }>({ address, view: 0 });
+  if (seen.current.address !== address) {
+    const { own, view } = seen.current;
+    seen.current = { address, view: address === own ? view : view + 1 };
+  }
+  return {
+    params,
+    view: seen.current.view,
+    onAddress: (own: string) => {
+      seen.current.own = own;
+    },
+  };
+}
+
 /** Every transaction, across accounts; the address can carry the filters. */
 export function TransactionsScreen() {
-  const params = useSearchParams();
+  const { params, view, onAddress } = useFiltersInAddress();
   const add = useAddTransaction();
   // The sheet belongs to the app, so it stays open when the request leaves the address.
   useCreateIntent({
@@ -128,22 +149,7 @@ export function TransactionsScreen() {
       return true;
     },
   });
-  // A link here with other filters starts the view again; the view's own changes don't.
-  const address = params.toString();
-  const seen = useRef({ address, own: "", view: 0 });
-  if (seen.current.address !== address) {
-    const { own, view } = seen.current;
-    seen.current = { address, own, view: address === own ? view : view + 1 };
-  }
-  return (
-    <Transactions
-      key={seen.current.view}
-      params={params}
-      onAddress={(own) => {
-        seen.current.own = own;
-      }}
-    />
-  );
+  return <Transactions key={view} params={params} onAddress={onAddress} />;
 }
 /** The filters that an address can carry, so that Back, a reload and a bookmark keep the view. */
 const FILTER_PARAMS = ["period", "from", "to", "category", "account", "direction", "q"];
@@ -197,6 +203,7 @@ export function LedgerScreen({ accountId }: { accountId: string }) {
   const money = useMoney();
   const incomplete = useIncompleteFigures();
   const add = useAddTransaction();
+  const { params, view, onAddress } = useFiltersInAddress();
   const account = money.accounts.find((a) => a.id === accountId);
   const listed = useListed(money.transactions.filter((row) => row.account === accountId).length);
   const router = useRouter();
@@ -363,7 +370,12 @@ export function LedgerScreen({ accountId }: { accountId: string }) {
         )}
       </header>
       {listed ? (
-        <LedgerView key={accountId} account={account} />
+        <LedgerView
+          key={`${accountId} ${view}`}
+          account={account}
+          params={params}
+          onAddress={onAddress}
+        />
       ) : (
         <section className="mon-panel">
           <EmptyState
@@ -477,25 +489,25 @@ function LedgerView({
   onAddress,
 }: {
   account?: AccountSummary;
-  params?: URLSearchParams | undefined;
+  params: URLSearchParams;
   /** Told of an address before it is shown, so that it isn't taken for a new view. */
-  onAddress?: (own: string) => void;
+  onAddress: (own: string) => void;
 }) {
   const money = useMoney();
   const categoriseRows = useCategorise();
   const today = money.today;
-  const [period, setPeriod] = useState(params?.get("period") ?? "all");
+  const [period, setPeriod] = useState(params.get("period") ?? "all");
   const [custom, setCustom] = useState({
-    start: params?.get("from") ?? shiftDays(today, -89),
-    end: params?.get("to") ?? today,
+    start: params.get("from") ?? shiftDays(today, -89),
+    end: params.get("to") ?? today,
   });
-  const [category, setCategory] = useState(params?.get("category") ?? undefined);
-  const [owner, setOwner] = useState(params?.get("account") ?? "all");
+  const [category, setCategory] = useState(params.get("category") ?? undefined);
+  const [owner, setOwner] = useState((!account && params.get("account")) || "all");
   const [sign, setSign] = useState(() => {
-    const direction = params?.get("direction");
+    const direction = params.get("direction");
     return direction === "in" || direction === "out" ? direction : "all";
   });
-  const [query, setQuery] = useState(params?.get("q")?.trim() ?? "");
+  const [query, setQuery] = useState(params.get("q")?.trim() ?? "");
   const [limit, setLimit] = useState(PAGE);
   const [showFilters, setShowFilters] = useState(false);
   const [choosing, setChoosing] = useState(false);
@@ -506,8 +518,8 @@ function LedgerView({
   const selection = useSelection();
   const { start, end } = periodDates(period, today, custom);
   // A request to add something is still in the address; it is taken out before this is written.
-  const waiting = params?.has("create") ?? true;
-  const address = params?.toString() ?? "";
+  const waiting = params.has("create");
+  const address = params.toString();
   useEffect(() => {
     if (waiting) return;
     const next = new URLSearchParams(address);
@@ -526,7 +538,7 @@ function LedgerView({
     }
     const own = next.toString();
     if (own === new URLSearchParams(address).toString()) return;
-    onAddress?.(own);
+    onAddress(own);
     window.history.replaceState(null, "", own ? `?${own}` : window.location.pathname);
   }, [waiting, address, period, custom, category, owner, sign, query, onAddress]);
   const filters: LedgerFilters = {

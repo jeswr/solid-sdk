@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { createRequire } from "node:module";
 import { act, useState } from "react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { deferred, h } from "./drive-ui-dom";
 
 const requireUi = createRequire(
@@ -430,4 +430,67 @@ it("B1: UndoShortcuts renders nothing without an UndoProvider", () => {
   expect(() =>
     render(h(ShortcutsProvider, { platform: "Linux", children: h(UndoShortcuts) })),
   ).not.toThrow();
+});
+
+describe("messages that offer Undo without filing it", () => {
+  const message = (label: string, index: number, onUndo: () => void, attributes = "") => {
+    const item = document.createElement("li");
+    item.innerHTML = `<div data-title>${label}</div><button data-button>Undo</button>`;
+    item.dataset.sonnerToast = "";
+    item.dataset.index = String(index);
+    if (attributes) item.setAttribute(attributes, "true");
+    item.querySelector("button")?.addEventListener("click", onUndo);
+    document.body.append(item);
+    return item;
+  };
+  afterEach(() => {
+    for (const item of document.querySelectorAll("[data-sonner-toast]")) item.remove();
+  });
+  it("Ctrl+Z presses the newest one and says so", async () => {
+    render(tree());
+    const [older, newest, leaving] = [vi.fn(), vi.fn(), vi.fn()];
+    message("Deleted 'a'", 2, older);
+    message("Deleted 'b'", 1, newest);
+    message("Deleted 'c'", 0, leaving, "data-removed");
+    const event = await keyboard(document.body, { key: "z", ctrlKey: true });
+    expect(event.defaultPrevented).toBe(true);
+    expect(newest).toHaveBeenCalledOnce();
+    expect(older).not.toHaveBeenCalled();
+    expect(leaving).not.toHaveBeenCalled();
+    expect(state.notify).toHaveBeenCalledWith("Undoing: Deleted 'b'", { duration: 3_000 });
+  });
+  it("passes over a message that is older than the last change here, or only for its button", async () => {
+    render(tree());
+    const [older, access] = [vi.fn(), vi.fn()];
+    message("Couldn't change access", 0, access).classList.add("suite-undo-button-only");
+    await keyboard(document.body, { key: "z", ctrlKey: true });
+    expect(access).not.toHaveBeenCalled();
+    const item = message("Deleted 'a'", 1, older);
+    const undone = vi.fn();
+    act(() => {
+      actions.push({ label: "Moved", undo: undone, redo: vi.fn() });
+    });
+    expect(item.dataset.undoOlder).toBe("");
+    await keyboard(document.body, { key: "z", ctrlKey: true });
+    expect(undone).toHaveBeenCalledOnce();
+    expect(older).not.toHaveBeenCalled();
+    // With that undone, the message is the last change left.
+    await keyboard(document.body, { key: "z", ctrlKey: true });
+    expect(older).toHaveBeenCalledOnce();
+  });
+  it("leaves the key to a text field", async () => {
+    render(tree());
+    const undo = vi.fn();
+    message("Deleted 'a'", 0, undo);
+    await keyboard(screen.getByLabelText("draft"), { key: "z", ctrlKey: true });
+    expect(undo).not.toHaveBeenCalled();
+  });
+  it("lets the shell's own history speak for itself", async () => {
+    render(tree());
+    const undo = vi.fn();
+    message("Archived", 0, undo).classList.add("suite-undo-history");
+    await keyboard(document.body, { key: "z", ctrlKey: true });
+    expect(undo).toHaveBeenCalledOnce();
+    expect(state.notify).not.toHaveBeenCalled();
+  });
 });

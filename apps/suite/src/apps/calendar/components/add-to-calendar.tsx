@@ -17,6 +17,7 @@ import {
   resultMessage,
   usualCalendar,
 } from "../state/add-to-calendar";
+import { mayStillLoad } from "../state/first-calendar";
 import { CalendarPrivacyError, createCalendar, discoverCalendars } from "../state/repository";
 import { type CalendarInfo, PALETTE } from "../state/view";
 import "./add-to-calendar.css";
@@ -88,10 +89,7 @@ export function AddToCalendar({
       show({ step: "working", label: "Finding your calendars…" });
       const { calendars, warnings } = await discoverCalendars(session);
       const [only] = calendars;
-      // One that is listed but was deleted is no reason to hold up a new one.
-      const unread = warnings.some(
-        ({ error }) => (error as { status?: number } | null)?.status !== 404,
-      );
+      const unread = warnings.some(({ error }) => mayStillLoad(error));
       if (!only && unread) throw new Error("Calendars could not be read");
       if (!only) show({ step: "none" });
       else if (calendars.length === 1) void add(calendars, only);

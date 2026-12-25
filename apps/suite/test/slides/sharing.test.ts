@@ -4,7 +4,8 @@
 
 import { newDeck, newSlide } from "@jeswr/solid-slides";
 import { expect, it, vi } from "vitest";
-import { deckFromSearch, deckHref, mayOpenDeck } from "../../src/apps/slides/lib/deck-link";
+import { deckFromSearch, deckHref } from "../../src/apps/slides/lib/deck-link";
+import { mayOpenAddress } from "../../src/lib/other-pods/address";
 
 const loads = vi.hoisted(() => [] as string[]);
 vi.mock("../../src/shell/share/verified-wac-adapter", () => ({
@@ -172,16 +173,16 @@ it("opens a link to what the slides show, and not to former pictures", async () 
 });
 it("follows links to public addresses, the reader's own server and the demo only", () => {
   const solid = { mode: "solid", storageUrl: "http://localhost:3000/bob/" } as const;
-  expect(mayOpenDeck(solid, "https://alice.example/slides/a.ttl")).toBe(true);
-  expect(mayOpenDeck(solid, "http://localhost:3000/alice/slides/a.ttl")).toBe(true);
+  expect(mayOpenAddress(solid, "https://alice.example/slides/a.ttl")).toBe(true);
+  expect(mayOpenAddress(solid, "http://localhost:3000/alice/slides/a.ttl")).toBe(true);
   for (const url of [
     "http://alice.example/a.ttl",
     "http://192.168.0.1/a.ttl",
     "https://10.0.0.2/a.ttl",
     "https://localhost/a.ttl",
   ])
-    expect(mayOpenDeck(solid, url)).toBe(false);
-  expect(mayOpenDeck({ ...solid, mode: "demo" }, "http://bea.demo.pod/a.ttl")).toBe(true);
+    expect(mayOpenAddress(solid, url)).toBe(false);
+  expect(mayOpenAddress({ ...solid, mode: "demo" }, "http://bea.demo.pod/a.ttl")).toBe(true);
 });
 it("lists each pod image a deck shows once, leaving out images held elsewhere", () => {
   const image = (id: string, url?: string) => ({ ...newSlide(id), ...(url ? { image: url } : {}) });

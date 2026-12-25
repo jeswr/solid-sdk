@@ -27,8 +27,10 @@ with full history (bead sst-ild.4; design of record `decisions/0003-domain-model
 `@jeswr/solid-listening` was imported with full history as codegen Phase M (bead sst-ild.7.3).
 `@jeswr/solid-scheduling` was imported with full history as codegen Phase S (bead sst-ild.7.5); its task and calendar build/parse run on a generated core.
 The browser extension (`apps/extension`, `@jeswr/app-extension`) was imported with full history
-from `jeswr/solid-suite-extension`. Mirror publishing has NOT run yet. Do not import further packages outside the phased
-package plan or explicit maintainer direction.
+from `jeswr/solid-suite-extension`. Mirror publishing first ran on
+2026-07-15 (`guarded-fetch`, `rdf-serialize` and `solid-vc`). A mirror was published from here only
+if its history has a commit with a `Mirror-Of:` trailer, so check that before relying on one. Do
+not import further packages outside the phased package plan or explicit maintainer direction.
 
 ## The model in four rules
 
@@ -117,6 +119,12 @@ changes), and a drift test that runs `pnpm run codegen --out <tmp>` and compares
 generated file byte-for-byte. Fixture tests are in `test/check-codegen.test.mjs`.
 
 <!-- AUTHORED-BY Codex GPT-6 -->
+`pnpm run check:publish` builds the packages, packs each one that is not private and runs
+`publint --strict` and `attw` on the tarball (`scripts/check-publish.mjs`; about a minute after the
+build). It is not part of the gate: run it after changing a package's `exports`, `files` or build
+output, and before mirror publishing. Exceptions live in the script with a reason, and one that is
+no longer needed fails the run. Fixture tests are in `test/check-publish.test.mjs`.
+
 **Code-quality gates.** `pnpm run check:rdf-discipline` and `pnpm run check:app-duplication`
 run in `lint:root`. They ratchet hand-built RDF in app source and normalized logic copied
 across apps or between apps and libraries, using committed `scripts/*-baseline.json` files.
@@ -179,6 +187,14 @@ Packages carrying `"securityCritical": true` in their `package.json` (auth, toke
 verifiers, SSRF surfaces) keep the suite's stricter discipline: exhaustive tests, adversarial
 review, never auto-merged — the drive/verify-merge security exclusion maps to their
 `packages/<name>/**` path globs.
+
+Every package manifest states the flag, as `true` or `false`: `true` for packages that handle
+sign-in, tokens, trust, guarding or bridging, `false` otherwise. `pnpm run check:security-critical`
+(also part of `lint:root`) runs `scripts/check-security-critical.mjs`, which fails when the flag is
+missing or not a boolean, when it is `false` although a word of the package's name (`auth`, `dpop`,
+`token`, `trust`, `guard`, `bridge` and similar) says otherwise, or when a package-level `suite.json`
+disagrees. The flag sets the review rules; it does not claim test coverage. Fixture tests are in
+`test/check-security-critical.test.mjs`.
 
 ## Supply chain
 

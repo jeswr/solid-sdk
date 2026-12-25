@@ -20,8 +20,14 @@ vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<Record<string, unknown>>()),
   toast: mocks.toast,
 }));
+const session = { webId: "https://mail.example/me", storageUrl: "https://mail.example/" };
 vi.mock("../src/apps/mail/state/mail-context", () => ({
-  useMail: () => ({ client, account: "personal", invalidate: mocks.invalidate }),
+  useMail: () => ({
+    client,
+    account: "personal",
+    session,
+    invalidate: mocks.invalidate,
+  }),
 }));
 
 import { MailSettings } from "../src/apps/mail/components/settings";
@@ -133,7 +139,7 @@ describe("MailSettings", () => {
     await recordOwnerAddresses(client.store, client.root(account), ["sam@example.net"]);
     const view = await mount(h(MailSettings));
     await settle();
-    expect(view.host.querySelector("h1, h2")?.textContent).toBe("Your addresses");
+    expect(view.host.querySelector("h1, h2")?.textContent).toBe("Mail settings");
     expect(listed(view.host)).toEqual(["sam@example.net"]);
     const input = view.host.querySelector("input") as HTMLInputElement;
     // An empty field does nothing.
@@ -160,6 +166,35 @@ describe("MailSettings", () => {
     await settle();
     expect(view.host.textContent).toContain("No addresses yet.");
     await view.unmount();
+  });
+  it("keeps a signature as it is typed, and says when the browser can't", async () => {
+    const box = (host: HTMLElement) => host.querySelector("textarea") as HTMLTextAreaElement;
+    const write = (host: HTMLElement, value: string) =>
+      act(() => {
+        const { set } = Object.getOwnPropertyDescriptor(
+          window.HTMLTextAreaElement.prototype,
+          "value",
+        )!;
+        set?.call(box(host), value);
+        box(host).dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    const view = await mount(h(MailSettings));
+    await settle();
+    await write(view.host, "Sam Owner");
+    expect(view.host.textContent).toContain("Saved");
+    const full = vi
+      .spyOn(Object.getPrototypeOf(localStorage) as Storage, "setItem")
+      .mockImplementation(() => {
+        throw new DOMException("Full", "QuotaExceededError");
+      });
+    await write(view.host, "Sam Owner, plot 12");
+    expect(view.host.textContent).toContain("doesn't let Mail keep a signature");
+    full.mockRestore();
+    await view.unmount();
+    const again = await mount(h(MailSettings));
+    await settle();
+    expect(box(again.host).value).toBe("Sam Owner");
+    await again.unmount();
   });
   it("disables adding at the limit", async () => {
     await editOwnerAddresses(client.store, client.root(account), {
