@@ -130,7 +130,7 @@ function CalendarImportDialog({
     setBusy(true);
     try {
       const parsed = parseVTodo(await file.text());
-      await cache.loadTasks(project, true);
+      await cache.settleTasks(project, true);
       const load = cache.getSnapshot().tasks[project.url];
       if (load?.status !== "ready" || load.refreshing || load.warningCount) throw new Error();
       const nextPreview = previewCalendar(parsed, load.items);

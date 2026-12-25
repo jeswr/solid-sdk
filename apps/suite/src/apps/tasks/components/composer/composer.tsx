@@ -480,7 +480,7 @@ export function Composer({
           onRetry,
         );
         if (!target) return undefined;
-        await cache.loadTasks(target, cache.getSnapshot().tasks[target.url]?.status === "error");
+        await cache.settleTasks(target, cache.getSnapshot().tasks[target.url]?.status === "error");
         if (cache.getSnapshot().tasks[target.url]?.status !== "ready")
           throw new Error("Couldn't load the project's tasks. Try again.");
         create = cache.prepareTaskCreate(

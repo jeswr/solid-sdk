@@ -653,6 +653,26 @@ export class TasksCache {
     for (const project of this.baseline.projects)
       if (this.failedReads.has(project.url)) void this.loadTasks(project, true);
   }
+  /**
+   * {@link loadTasks}, until the answer counts. A read that a write overtook is dropped and done
+   * again, so after a single wait the list may still be on its way.
+   */
+  async settleTasks(project: StoredProject, force = false): Promise<void> {
+    const { url } = project;
+    await this.loadTasks(project, force);
+    const waiting = () => {
+      const load = this.baseline.tasks[url];
+      return (
+        (load?.status === "loading" || load?.refreshing) &&
+        !this.projectFailures.has(url) &&
+        this.baseline.projects.some((item) => item.url === url)
+      );
+    };
+    while (waiting()) {
+      if (this.pending.length) await this.tail;
+      await this.loadTasks(project, !this.reads.has(url));
+    }
+  }
   private async readTasks(project: StoredProject, strict = false, background = false) {
     const epoch = this.epoch;
     const generation = this.taskReadGenerations.get(project.url);
