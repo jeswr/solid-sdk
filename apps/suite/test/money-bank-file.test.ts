@@ -413,6 +413,8 @@ describe("a column that says debit or credit beside each amount", () => {
       ),
     ).toEqual(["-5", "-6"]);
   });
+  const CARD = "Date,Description,Amount,Card\n";
+  const TYPE = "Date,Description,Amount,Type\n";
   const look = async (text: string) => {
     const { mapping, sure } = columns(await read(text));
     const rows = await previewImport(client, account, "GBP", text, "csv", mapping.options);
@@ -515,6 +517,26 @@ describe("a column that says debit or credit beside each amount", () => {
     expect(await look(text("07"))).toMatchObject({ sure: false, amounts: ["-5", "100"] });
     await take(text("07"), options);
     expect(await look(text("08"))).toMatchObject({ sure: true, amounts: ["-5", "100"] });
+  });
+  it("asks about a card that counts spending as positive when its first file is a payment", async () => {
+    const paid = `${TYPE}2026-07-02,Paid,-100.00,Credit\n`;
+    const found = columns(await read(paid));
+    expect(found).toMatchObject({ sure: false, mapping: { unclear: "Type" } });
+    await take(paid, found.mapping.options);
+    // Purchases used to come in as money received from then on.
+    expect(
+      await look(`${TYPE}2026-08-01,Shop,5.00,Debit\n2026-08-02,Paid,-101.00,Credit\n`),
+    ).toMatchObject({ sure: false, amounts: ["-5", "101"] });
+  });
+  it("is to be looked at when one word was beside signs before and isn't now", async () => {
+    const options = { columns: { date: 0, description: 1, amount: 2, marker: 3 } };
+    await take(`${CARD}2026-07-01,Shop,-6.00,Debit\n`, options);
+    expect((await look(`${CARD}2026-08-01,Pay,101.00,Debit\n`)).sure).toBe(false);
+    await take(`${CARD}2026-09-01,Shop,-6.00,Debit\n2026-09-02,Pay,9.00,Credit\n`, options);
+    expect(await look(`${CARD}2026-10-01,Pay,101.00,Credit\n`)).toMatchObject({
+      sure: true,
+      amounts: ["101"],
+    });
   });
   it("is to be looked at when it tells some apart, though the amounts had signs before", async () => {
     await take(`${Type}2026-07-01,Shop,5.00,Debit\n2026-07-02,Back,-3.00,Debit\n`, {

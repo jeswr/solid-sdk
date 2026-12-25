@@ -26,6 +26,7 @@ import {
 import { type MoneyClient, readOnce } from "./container";
 import {
   cellsOf,
+  hasBothWords,
   hasSigns,
   importStatus,
   otherNames,
@@ -151,9 +152,19 @@ export async function readBankFile(
         const signs = (all: readonly string[][]) =>
           signsBeside(cellsOf(all, at(beside)), cellsOf(all, amount));
         const now = signs(mapping.rows);
+        const then = signs(rows);
+        const same =
+          now === then && now !== "mixed" && (now !== "against" || options.flip === true);
+        // One word on every row can be the card's kind, which signs settled before and don't now.
+        const known = tells || then === "none" || hasBothWords(cellsOf(rows, at(beside)));
         settled =
-          (now !== "none" && now !== "mixed" && now === signs(rows)) ||
-          (saved !== undefined && (now === "none" || (now === "with" && !options.flip)));
+          saved === undefined
+            ? same && now !== "none"
+            : now === "none"
+              ? known
+              : now === "against"
+                ? then === "against"
+                : now === "with" && (same || !options.flip);
       } else
         settled =
           unclear === undefined ||

@@ -51,6 +51,8 @@ export function signsBeside(says: readonly string[], amounts: readonly string[])
   if (same.every(Boolean)) return "with";
   return same.some(Boolean) ? "mixed" : "against";
 }
+export const hasBothWords = (says: readonly string[]) =>
+  new Set(says.map(saysOut).filter((out) => out !== undefined)).size > 1;
 /** A column's cells, without its name. */
 export const cellsOf = (rows: readonly string[][], at: number) =>
   rows.slice(1).map((row) => (row[at] as string).trim());
@@ -93,6 +95,9 @@ function directions(
     const against = all.filter(({ signs }) => signs !== "with");
     const unclear = against.find(({ ways }) => ways > 1);
     if (unclear) return { unclear: unclear.at, twoWay: true };
+    // Spending counted as positive, or only the kind of the card.
+    const every = marked.find(({ signs }) => signs === "against");
+    if (every) return { unclear: every.at };
     return against[0] ? { doubted: against[0].at } : {};
   }
   const [only] = marked;
