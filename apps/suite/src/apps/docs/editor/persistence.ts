@@ -201,6 +201,8 @@ export class DocumentPersistence {
     return this.version !== this.savedVersion;
   }
   private draftedAt: number | undefined;
+  /** A new document whose title is still being typed: nothing but a pause or the person saves it. */
+  private naming = false;
   private invalidVersion: number | undefined;
   private tail: Promise<void> | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -266,7 +268,7 @@ export class DocumentPersistence {
           .then(() => {
             if (this.stopped) return;
             this.notify();
-            return this.flush();
+            return this.naming ? undefined : this.flush();
           })
           .catch((error: unknown) => {
             if (this.stopped) return;
@@ -1582,7 +1584,10 @@ export class DocumentPersistence {
     if (this.stopped) return;
     // A new document's file is named after its title once, so it waits for a pause in the typing.
     // Until then the words are a draft on this device; someone who never pauses still gets a file.
-    if (this.creation === "draft") this.draftedAt ??= Date.now();
+    if (this.creation === "draft") {
+      this.draftedAt ??= Date.now();
+      this.naming = true;
+    }
     const wait =
       this.creation === "draft" && this.draftedAt !== undefined
         ? Math.min(2000, Math.max(0, this.draftedAt + LONGEST_DRAFT_MS - Date.now()))
@@ -1596,6 +1601,7 @@ export class DocumentPersistence {
   }
   async flush(): Promise<void> {
     const held = this.refused && !this.asking;
+    this.naming = false;
     if (this.timer && !held) clearTimeout(this.timer);
     if (this.readOnly) return;
     try {
@@ -1663,7 +1669,8 @@ export class DocumentPersistence {
     try {
       await this.mirrorRestart;
       await this.refreshLocalState();
-      if (this.creation === "draft" && this.version === this.savedVersion) return;
+      // Typing that began while this was being prepared waits for its own pause.
+      if (this.creation === "draft" && (this.naming || this.version === this.savedVersion)) return;
       if (this.creation === "created") await this.reconcileProvider(this.stopped);
       if (this.readOnly) return;
       await this.recoverRetiredMirrors();
@@ -2034,7 +2041,7 @@ export class DocumentPersistence {
       }
       this.assertActive();
       if (this.provider && this.version !== this.savedVersion) this.needsFullState = true;
-      await this.flush();
+      if (!this.naming) await this.flush();
       await this.confirmSynced();
     } catch (error: unknown) {
       if (this.stopped) return;

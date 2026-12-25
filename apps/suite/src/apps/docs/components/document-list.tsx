@@ -71,11 +71,13 @@ function SharedWith({
   const cell = useRef<HTMLSpanElement>(null);
   const [seen, setSeen] = useState(false);
   useEffect(() => {
-    if (typeof IntersectionObserver === "undefined" || !cell.current) return setSeen(true);
+    // The row, because a label with nothing to say takes no room on a phone and is never seen.
+    const row = cell.current?.closest("tr, li");
+    if (typeof IntersectionObserver === "undefined" || !row) return setSeen(true);
     const observer = new IntersectionObserver((entries) => {
       if (entries.some((entry) => entry.isIntersecting)) setSeen(true);
     });
-    observer.observe(cell.current);
+    observer.observe(row);
     return () => observer.disconnect();
   }, []);
   const label = useSharedLabel(session, url, seen && settled);

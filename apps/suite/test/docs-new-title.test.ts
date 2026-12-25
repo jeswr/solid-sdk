@@ -159,3 +159,18 @@ it("makes a file for someone who writes without a pause, within a quarter of a m
   await vi.advanceTimersByTimeAsync(1_000);
   expect(flush).toHaveBeenCalled();
 });
+
+it("leaves the file unnamed when the connection is checked, or a save was under way, as the title is typed", async () => {
+  const writer = (await client())();
+  await writer.open();
+  const early = writer.flush();
+  writer.stageTitle("Boat");
+  append(writer, "Boat");
+  await early;
+  await writer.reconnect();
+  expect(writer.stored).toBeUndefined();
+  writer.stageTitle("Boat club");
+  // Leaving the page or asking for it saves at once.
+  await writer.flush();
+  expect(writer.stored?.url).toMatch(/\/boat-club[^/]*\.ttl$/);
+});
