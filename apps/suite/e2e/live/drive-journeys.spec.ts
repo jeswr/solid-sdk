@@ -157,7 +157,8 @@ for (const { name, copy, mimeType } of [
     await same(copy);
     await row(page, copy).focus();
     await page.keyboard.press("Delete");
-    await expect(said(page, `Deleted '${copy}'`)).toBeVisible({ timeout: 30_000 });
+    // A deletion checks every byte of the copy it keeps: 13 s alone, longer beside other people.
+    await expect(said(page, `Deleted '${copy}'`)).toBeVisible({ timeout: 60_000 });
     await expect(row(page, copy)).toHaveCount(0);
     await settled(page);
 
