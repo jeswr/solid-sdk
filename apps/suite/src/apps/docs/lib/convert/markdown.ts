@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3 Astra
 import { chipIri } from "@jeswr/suite-sdk/chips/core";
 // AUTHORED-BY Codex
 import { MarkdownManager } from "@tiptap/markdown";
@@ -21,7 +22,7 @@ import { normaliseDestination, normaliseImageDestination } from "../editor/desti
 import { normaliseHtmlLists } from "../editor/html-lists";
 import { parseHtmlDocument } from "../editor/parse-html";
 import { normaliseHtmlTableSpans } from "../editor/table-spans";
-import { MAX_IMPORT_BYTES } from "./docx-import";
+import { MAX_IMPORT_BYTES } from "./import-file";
 import { normaliseImport } from "./schema";
 import { reportSkipped, type SkippedItem } from "./skipped";
 

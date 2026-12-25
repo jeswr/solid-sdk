@@ -1,10 +1,10 @@
 // AUTHORED-BY Codex
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 import { downloadBlobUrl } from "@jeswr/suite-ui/blob-url";
 import { generateHTML, type JSONContent } from "@tiptap/react";
-import { Packer } from "docx";
 import type { PodSession } from "@/lib/session/pod-session";
-import { type ExportImage, toDocx } from "../lib/convert/docx-export";
+import type { ExportImage } from "../lib/convert/docx-export";
 import { exportMarkdown } from "../lib/convert/markdown";
 import { htmlDocument } from "../lib/convert/schema";
 import { normaliseImageDestination } from "../lib/editor/destination";
@@ -59,6 +59,13 @@ export async function downloadDocument(
     return readExportImage(session, src, resource);
   };
   const name = `${title || "Untitled document"}.${format}`;
+  const wordFile = async () => {
+    const [{ Packer }, { toDocx }] = await Promise.all([
+      import("docx"),
+      import("../lib/convert/docx-export"),
+    ]);
+    return Packer.toBlob(await toDocx(json, readImage, page));
+  };
   const blob =
     format === "md"
       ? new Blob([exportMarkdown(contentsAsList(json))], { type: "text/markdown;charset=utf-8" })
@@ -77,7 +84,7 @@ export async function downloadDocument(
               type: "text/html;charset=utf-8",
             },
           )
-        : await Packer.toBlob(await toDocx(json, readImage, page));
+        : await wordFile();
   const url = downloadBlobUrl(blob);
   const link = document.createElement("a");
   link.href = url;

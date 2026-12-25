@@ -7,6 +7,45 @@ import { expect, it, vi } from "vitest";
 const src = join(import.meta.dirname, "../src");
 const pushModules = vi.hoisted(() => new Set<string>());
 const registry = vi.hoisted(() => vi.fn(() => []));
+const docsParts = vi.hoisted(() => new Set<string>());
+vi.mock("../src/apps/docs/components/document-editor", async (original) => {
+  docsParts.add("editor");
+  return original();
+});
+vi.mock("../src/apps/docs/editor/copy", async (original) => {
+  docsParts.add("copy");
+  return original();
+});
+vi.mock("../src/apps/docs/editor/import-document", async (original) => {
+  docsParts.add("import");
+  return original();
+});
+vi.mock("../src/apps/docs/editor/export-document", async (original) => {
+  docsParts.add("export");
+  return original();
+});
+vi.mock("../src/apps/docs/lib/convert/docx-import", async (original) => {
+  docsParts.add("Word");
+  return original();
+});
+vi.mock("docx", async (original) => {
+  docsParts.add("Word writer");
+  return original();
+});
+
+import "../src/apps/docs/components/docs-workspace";
+
+it("opens the document list without the editor and edits without file converters", async () => {
+  expect([...docsParts]).toEqual([]);
+  await import("../src/apps/docs/components/document-editor");
+  expect([...docsParts].sort()).toEqual(["copy", "editor"]);
+  await Promise.all([
+    import("../src/apps/docs/editor/import-document"),
+    import("../src/apps/docs/editor/export-document"),
+  ]);
+  // Importing plain text and downloading HTML have no use for Word's archive readers.
+  expect([...docsParts].sort()).toEqual(["copy", "editor", "export", "import"]);
+});
 vi.mock("@jeswr/pod-connectors", () => ({
   allCatalogEntries: registry,
   adapterContainerUrl: vi.fn(),
