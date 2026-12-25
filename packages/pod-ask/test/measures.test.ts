@@ -128,6 +128,7 @@ describe("words that are not a unit, or not about the owner", () => {
     "What is the height of my foot?",
     "How much is my sugar?",
     "Did I get my sugar?",
+    "Did I get my sugars?",
     "What should my temperature be?",
     "What should my blood sugar be?",
     "What should my weight be?",
@@ -150,6 +151,15 @@ describe("words that are not a unit, or not about the owner", () => {
     ],
     items,
   );
+  // The "this" of a week was taken for a thing that is pointed at.
+  holds(
+    [
+      ["weight this month", "70 kg"],
+      ["average weight this month", "71 kg"],
+      ["How are my sugars?", "6.1 mmol/L"],
+    ],
+    items,
+  );
   it("gives no reading of the morning for last night", () => {
     const readings = [
       measured(
@@ -157,6 +167,7 @@ describe("words that are not a unit, or not about the owner", () => {
         "°C",
         ["2026-12-22T08:00:00Z", 37],
         ["2026-12-22T22:00:00Z", 38.5],
+        ["2026-12-23T07:30:00Z", 36.9],
       ),
     ];
     expect(answer("What was my temperature last night?", readings).text).toContain("38.5 °C");

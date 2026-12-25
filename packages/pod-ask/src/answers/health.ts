@@ -773,7 +773,7 @@ const METRICS: readonly (readonly [title: string, pattern: RegExp])[] = [
   ["steps", /\b(?:steps?)\b/gu],
   [
     "blood glucose",
-    /\b(?:(?:blood sugars?|blood glucose|glucose)(?: levels?)?|my sugars|sugar levels?)\b/gu,
+    /\b(?:(?:blood sugars?|blood glucose|glucose)(?: levels?)?|(?:how|what|is|are|were|was) (?:are |were )?my sugars|sugar levels?)\b/gu,
   ],
   // Without "my" or "body", it is the weather's, an oven's or a freezer's.
   ["body temperature", /(?:(?<=\bmy (?:[a-z]+ ){0,2})(?:body )?|\bbody )temperature\b/gu],
@@ -921,7 +921,9 @@ export const readings: Answerer = (context) => {
   // "How tall is it?", "How heavy are they?" and "What is the height?" are not about the owner.
   if (
     !OWN.test(full) &&
-    (/\b(?:it|this|that|these|those|they|them|you|your|we|us|our|heavy|tall)\b/u.test(full) ||
+    (/\b(?:it|(?:this|that|these|those)(?! (?:past |last )?(?:mornings?|afternoons?|evenings?|days?|weeks?|weekends?|months?|quarters?|years?|spring|summer|autumn|winter)\b)|they|them|you|your|we|us|our|heavy|tall)\b/u.test(
+      full,
+    ) ||
       (title === "height" && !/^(?:(?:current|latest) )?height\W*$/u.test(full)))
   )
     return undefined;
@@ -981,7 +983,7 @@ export const readings: Answerer = (context) => {
   const yesterday = addDays(today, -1);
   const inside = overnight
     ? values.filter(({ day, time = "" }) =>
-        day === today ? time !== "" && time < "08:00" : day === yesterday && time >= "18:00",
+        day === today ? time !== "" && time < "05:00" : day === yesterday && time >= "18:00",
       )
     : period
       ? values.filter(({ day, at, time }) =>
