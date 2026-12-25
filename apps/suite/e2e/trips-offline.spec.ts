@@ -1,10 +1,7 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { readFileSync } from "node:fs";
 import AxeBuilder from "@axe-core/playwright";
-import { fetchRdf } from "@jeswr/fetch-rdf";
-import { parseTrip, serializeTrip } from "@jeswr/solid-trips";
 import { expect, type Page, test } from "@playwright/test";
-import { DEMO_ROOT } from "../src/lib/demo-pod/constants";
 import { seedDemoSession } from "./demo-session";
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
@@ -180,47 +177,39 @@ test("a refused change can be retried without leaving the trip", async ({ page, 
   await expect(page.getByRole("heading", { name: "Try Lisbon again", level: 1 })).toBeVisible();
 });
 
-/** The fixture stands in for a second device. Only the open page has lost its connection. */
-async function renameOnPod(page: Page, name: string) {
-  const slug = new URL(page.url()).searchParams.get("trip");
-  const url = new URL("trips/" + slug, DEMO_ROOT).href;
-  const { text, tag } = await page.evaluate(async (url) => {
-    const pod = window.__suiteDemoPod;
-    if (!pod) throw new Error("Missing fixture");
-    const current = await pod.fetch(url);
-    const tag = current.headers.get("etag");
-    if (!current.ok || !tag) throw new Error("Missing trip");
-    return { text: await current.text(), tag };
-  }, url);
-  const { dataset } = await fetchRdf(url, {
-    fetch: async () => new Response(text, { headers: { "Content-Type": "text/turtle" } }),
-  });
-  const trip = parseTrip(url + "#it", dataset);
-  if (!trip) throw new Error("The fixture trip could not be read");
-  const body = await serializeTrip({ ...trip, name });
-  expect(
-    await page.evaluate(
-      async ({ url, body, tag }) => {
-        const response = await window.__suiteDemoPod?.fetch(url, {
-          method: "PUT",
-          body,
-          headers: { "Content-Type": "text/turtle", "If-Match": tag },
-        });
-        return response?.ok;
-      },
-      { url, body, tag },
-    ),
-  ).toBe(true);
+/** Disconnect this tab alone. A second tab can still make a change on the pod. */
+async function disconnectTab(page: Page) {
+  const client = await page.context().newCDPSession(page);
+  await client.send("Network.enable");
+  const network = (offline: boolean) =>
+    client.send("Network.emulateNetworkConditions", {
+      offline,
+      latency: 0,
+      downloadThroughput: -1,
+      uploadThroughput: -1,
+    });
+  await network(true);
+  await expect(message(page)).toContainText("You can make changes here");
+  return async () => {
+    await network(false);
+    await client.detach();
+  };
 }
 
 for (const choice of ["Use mine", "Keep theirs"]) {
   test(`offers ${choice} when a second device also renamed the trip`, async ({ page, context }) => {
     await lisbon(page);
-    await disconnect(page);
+    const other = await context.newPage();
+    await seedDemoSession(other);
+    await other.goto("/trips");
+    await lisbon(other);
+    const reconnect = await disconnectTab(page);
     await rename(page, "My Lisbon trip");
     await expect.poll(() => pending(page)).toBe(1);
-    await renameOnPod(page, "Lisbon together");
-    await context.setOffline(false);
+    await rename(other, "Lisbon together");
+    await expect(other.getByText("Saving to your pod…", { exact: true })).toBeHidden();
+    await other.close();
+    await reconnect();
     const conflict = page
       .locator("[data-sonner-toast]")
       .filter({ hasText: /changed somewhere else too/ });
@@ -314,4 +303,52 @@ test("opening Trips in another tab while creation is awaiting a reply saves one 
           ).length,
     ),
   ).toBe(1);
+});
+
+test("declining an offline move after someone gained access leaves the original booking alone", async ({
+  page,
+  context,
+}) => {
+  const destination = "Ghent by train";
+  const hotel = () =>
+    page.getByRole("article", { name: "Casa da Aurora (fictional)", exact: true });
+  await lisbon(page);
+  const other = await context.newPage();
+  await seedDemoSession(other);
+  await other.goto("/trips?view=past");
+  await other.getByRole("link", { name: destination, exact: true }).click();
+  await expect(other.getByRole("heading", { level: 1, name: destination })).toBeVisible();
+  const reconnect = await disconnectTab(page);
+  await press(page, "Actions for Casa da Aurora (fictional)");
+  await page.getByRole("menuitem", { name: "Move to another trip" }).press("ArrowRight");
+  await page.getByRole("menuitem", { name: destination, exact: true }).press("Enter");
+  await expect(hotel()).toHaveCount(0);
+  await expect.poll(() => pending(page)).toBe(1);
+  if (await button(other, "Share").isVisible()) await press(other, "Share");
+  else await choose(other, "More actions for this trip", "Share");
+  const guest = "https://guest.demo.pod/profile#me";
+  const dialog = other.getByRole("dialog", { name: new RegExp(destination) });
+  const people = dialog.getByRole("combobox", { name: "Add people", exact: true });
+  await people.fill(guest);
+  await people.press("Enter");
+  await dialog.getByRole("button", { name: /^Share( anyway)?$/ }).click();
+  await expect(
+    dialog.getByRole("listitem", { name: guest, exact: true }).getByRole("combobox"),
+  ).toContainText("Viewer");
+  await dialog.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(other.getByText("Shared with 1 person", { exact: true })).toBeVisible();
+  await other.close();
+  await reconnect();
+  const prompt = page
+    .locator("[data-sonner-toast]")
+    .filter({ hasText: /More people can now open/ });
+  await expect(prompt).toBeVisible();
+  await prompt.getByRole("button", { name: "Keep theirs", exact: true }).press("Enter");
+  await caughtUp(page);
+  await page.reload();
+  await expect(hotel()).toBeVisible();
+  await page.goto("/trips?view=past");
+  await page.getByRole("link", { name: destination, exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: destination })).toBeVisible();
+  await expect(hotel()).toHaveCount(0);
 });
