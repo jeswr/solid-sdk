@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi, onTestFinished as whenDone } from "vitest";
+import { afterEach, assert, beforeEach, expect, it, vi, onTestFinished as whenDone } from "vitest";
 import { StorageNotice } from "../src/apps/trips/components/storage-notice";
 import { tripChangesKey } from "../src/apps/trips/lib/data/offline-key";
 import { openTrips } from "../src/apps/trips/lib/data/open";
@@ -429,8 +429,10 @@ it("keeps upcoming tickets for the right account, opens them offline and clears 
   vi.stubGlobal("Blob", NodeBlob);
   const ticket = { name: "Seat", url: new URL("trips/tickets/seat.pdf", session.storageUrl).href };
   const data = opened();
-  data.snapshot.trips[0]!.endDate = "2099-01-01";
-  data.snapshot.reservations[0]!.tickets = [ticket];
+  assert.isDefined(data.snapshot.trips[0]);
+  assert.isDefined(data.snapshot.reservations[0]);
+  data.snapshot.trips[0].endDate = "2099-01-01";
+  data.snapshot.reservations[0].tickets = [ticket];
   vi.mocked(openTrips).mockResolvedValueOnce(data).mockRejectedValue(gone);
   const preferences = { offline: true };
   await show({ ready: false, preferences });
@@ -600,7 +602,8 @@ it("keeps a ticket with an offline booking through a reopen and retries a refuse
       );
     });
   await renderBooking();
-  const ticket = await page.tickets!.add(
+  assert.isDefined(page.tickets);
+  const ticket = await page.tickets.add(
     Object.assign(new NodeBlob(["%PDF-1.7 seat 12"]), {
       name: "Window seat.pdf",
     }) as unknown as File,
@@ -613,7 +616,7 @@ it("keeps a ticket with an offline booking through a reopen and retries a refuse
       tickets: [ticket],
     }),
   );
-  expect(page.tickets!.owns(ticket)).toBe(true);
+  expect(page.tickets.owns(ticket)).toBe(true);
   expect(upload).not.toHaveBeenCalled();
   const changes = tripChangesKey(session.webId, session.storageUrl);
   expect(localStorage.getItem(changes)).toContain("Window seat");
@@ -621,7 +624,8 @@ it("keeps a ticket with an offline booking through a reopen and retries a refuse
   root = createRoot(host);
   await renderBooking();
   expect(page.reservations[0]?.tickets).toEqual([ticket]);
-  expect(await (await page.tickets!.open(ticket)).text()).toBe("%PDF-1.7 seat 12");
+  assert.isDefined(page.tickets);
+  expect(await (await page.tickets.open(ticket)).text()).toBe("%PDF-1.7 seat 12");
   await setConnection("online");
   await vi.waitFor(() => expect(upload).toHaveBeenCalledOnce());
   expect(data.store.updateReservation).not.toHaveBeenCalled();

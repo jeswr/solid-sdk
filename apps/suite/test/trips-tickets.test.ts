@@ -2,7 +2,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import { createRequire } from "node:module";
 import type { Reservation, Trip } from "@jeswr/solid-trips";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, assert, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   changeText,
   differences,
@@ -381,7 +381,8 @@ it("replays the owner's offline ticket without restoring an editor whose booking
   const { webId, storageUrl } = kit.session;
   const id = await kit.make("Lisbon", [stay]);
   const url = documentOf(id);
-  const hotel = kit.booking("Casa Azul", id)!;
+  const hotel = kit.booking("Casa Azul", id);
+  assert.isDefined(hotel);
   const signal = new AbortController().signal;
   const sharing = new TripSharingAdapter(
     kit.session,
@@ -456,15 +457,18 @@ it("replays the owner's offline ticket without restoring an editor whose booking
   editorMode.offline = false;
   await editor.refresh();
   expect(puts).not.toHaveBeenCalled();
-  const held = edit.changes.read()!;
+  const held = edit.changes.read();
+  assert.isDefined(held);
   expect(held.paused).toBe("access");
   expect(differences(held.base, held.now).map(changeText).join(" ")).toContain("WAIT42");
   const now = await kit.store.load();
   expect(now.trips[0]?.reservations).toEqual([hotel.id]);
-  const room = now.reservations.find((item) => item.id === hotel.id)!;
+  const room = now.reservations.find((item) => item.id === hotel.id);
+  assert.isDefined(room);
   expect(room.reservationNumber).toBe("ROOM97");
   expect(room.tickets).toMatchObject([{ name: "Window seat" }]);
-  const file = room.tickets![0]!;
+  const file = room.tickets?.[0];
+  assert.isDefined(file);
   expect(await (await kit.store.readTicket(file.url)).text()).toBe("%PDF-1.7 seat");
   const visible = await (await kit.pod.fetch(documentOf(room.id))).text();
   expect(visible).toContain("ROOM97");

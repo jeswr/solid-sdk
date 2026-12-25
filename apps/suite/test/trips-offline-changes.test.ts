@@ -1,7 +1,7 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 import type { Reservation, Trip } from "@jeswr/solid-trips";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { assert, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   aboutOf,
   addressed,
@@ -572,7 +572,8 @@ it("keeps a new trip and its new bookings together if creating the trip is refus
   expect(queued(kept.read())).toHaveLength(2);
   kit.wire.refuse = undefined;
   expect((await replay(kept, kit.state, never)).failed).toHaveLength(0);
-  expect(kit.booking("Marisol", fresh.trips[0]!.id)).toBeDefined();
+  assert.isDefined(fresh.trips[0]);
+  expect(kit.booking("Marisol", fresh.trips[0].id)).toBeDefined();
 });
 it("keeps offline changes if a partial read misses the trip", async () => {
   const kept = keptChanges(device, "k");
@@ -738,8 +739,11 @@ it("keeps the previous offers of two waiting trips separate if one address chang
   const b = { ...lisbon, id: at("b") };
   const kept = keptChanges(device, "k");
   kept.add(base, { ...base, trips: [porto, a, b] });
-  expect(kept.start(kept.read()!, a)).toBe(true);
-  expect(kept.start(kept.read()!, b)).toBe(true);
+  for (const trip of [a, b]) {
+    const changes = kept.read();
+    assert.isDefined(changes);
+    expect(kept.start(changes, trip)).toBe(true);
+  }
   kept.readdress(a.id, at("server"));
   expect(kept.read()?.creating?.map(({ id }) => id)).toEqual([at("server"), b.id]);
   kept.settle({ kind: "new trip", id: at("server"), trip: { ...a, id: at("server") } });

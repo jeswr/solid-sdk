@@ -9,7 +9,7 @@ import {
   type RecordValue,
 } from "@jeswr/solid-places";
 import { StorageError } from "@jeswr/storage-client";
-import { beforeEach, expect, it, vi } from "vitest";
+import { assert, beforeEach, expect, it, vi } from "vitest";
 import { openPlaces } from "../src/apps/places/lib/data";
 import { type PlaceMode, placeCopies } from "../src/apps/places/lib/offline";
 import { placesController } from "../src/apps/places/state/controller";
@@ -122,7 +122,8 @@ it("adds a place offline, reopens it and submits it once with a stable key", asy
   expect(next.getSnapshot().pending).toHaveLength(0);
   expect(next.getSnapshot().snapshot.places).toHaveLength(3);
   expect(next.getSnapshot().copy).toBe(false);
-  expect(next.resolve(place!.url)).toBe(t.data.places[2]?.url);
+  assert.isDefined(place);
+  expect(next.resolve(place.url)).toBe(t.data.places[2]?.url);
   await next.reconnect();
   expect(t.repo.addPlace).toHaveBeenCalledTimes(1);
   expect(t.device.recall().map(({ data }) => data.name)).toContain("Bridge");
@@ -301,7 +302,8 @@ it("ignores damaged or imported queue entries and rejects an unreadable addition
   const t = fixture();
   const one = newPlace();
   t.device.add(one);
-  const key = Object.keys(localStorage)[0]!;
+  const key = Object.keys(localStorage)[0];
+  assert.isDefined(key);
   const broken = [
     "{",
     JSON.stringify({ ...one, data: {} }),
@@ -419,7 +421,8 @@ it("finds the one place the pod accepted even when its reply was lost before a r
   expect(saved).toHaveLength(1);
   expect(saved[0]?.data).toMatchObject(item("Footbridge"));
   expect(saved[0]?.data.importKey).toBeUndefined();
-  expect(second.resolve(pending!.url)).toBe(saved[0]?.url);
+  assert.isDefined(pending);
+  expect(second.resolve(pending.url)).toBe(saved[0]?.url);
   expect(accepted).toHaveLength(1);
   expect(failed).not.toHaveBeenCalled();
   second.dispose();

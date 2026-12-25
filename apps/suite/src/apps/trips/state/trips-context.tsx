@@ -26,7 +26,6 @@ import { useConnectionState } from "@/shell/sync/connection-state";
 import { useNeedsConnection } from "@/shell/sync/requires-online";
 import {
   addressed,
-  type KeptChanges,
   keptChanges,
   type Operation,
   offlineStore,

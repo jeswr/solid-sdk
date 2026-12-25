@@ -88,8 +88,8 @@ export function sharedChanges(
   };
   const offline = () => mode().offline || disconnected;
   const copy = (cause: unknown): SharedTrip => {
-    const saved = mode().keep && mode().active && recallTrips(device, key);
-    const trip = saved && saved.snapshot.trips[0];
+    const saved = mode().keep && mode().active ? recallTrips(device, key) : undefined;
+    const trip = saved?.snapshot.trips[0];
     if (!trip || trip.id !== url + "#it") throw cause;
     disconnected = true;
     return { trip, bookings: trip.inline ?? [], editable: true, unread: [], elsewhere: 0 };
@@ -101,7 +101,7 @@ export function sharedChanges(
     if (waiting && (!waiting.paused || retry) && mode().active) {
       try {
         // changeSharedTrip rechecks write access and the document version on every attempt.
-        let accepted: Trip;
+        let accepted!: Trip;
         await changeSharedTrip(
           fetch,
           url,
@@ -112,7 +112,7 @@ export function sharedChanges(
           signal,
         );
         // A successful change has always run the callback. The next read might fail.
-        remember(accepted!);
+        remember(accepted);
         for (const op of differences(waiting.base, waiting.now)) changes.settle(op);
       } catch (cause) {
         signal?.throwIfAborted();

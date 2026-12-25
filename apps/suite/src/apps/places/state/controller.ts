@@ -414,11 +414,13 @@ export function placesController(
   const addPlace = (data: Omit<PlaceData, "created" | "modified">, { canWait = false } = {}) => {
     let before = confirmed.places;
     // A visit also creates a place, but needs its pod address at once.
-    const local = canWait &&
-      device && {
-        storage: device,
-        addition: { key: crypto.randomUUID(), created: new Date(), data },
-      };
+    const local =
+      canWait && device
+        ? {
+            storage: device,
+            addition: { key: crypto.randomUUID(), created: new Date(), data },
+          }
+        : undefined;
     const work = async () => {
       before = confirmed.places;
       const waitingHere = (storage: PlaceCopies, addition: Addition) => {
@@ -435,11 +437,7 @@ export function placesController(
         confirmed = { ...confirmed, places: [...confirmed.places, place] };
         return place;
       } catch (error) {
-        if (
-          local &&
-          local.storage.mode().keep &&
-          (error instanceof TypeError || unreachable(error))
-        )
+        if (local?.storage.mode().keep && (error instanceof TypeError || unreachable(error)))
           return waitingHere(local.storage, local.addition);
         throw error;
       }

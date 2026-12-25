@@ -531,7 +531,7 @@ export function send(
     state.edit(
       op.id,
       (ops as readonly Extract<Operation, { kind: "field" }>[]).reduce(
-        (patch, { field, to }) => ({ ...patch, ...patchFor(trip as Trip, field, to) }),
+        (patch, { field, to }) => Object.assign(patch, patchFor(trip as Trip, field, to)),
         {},
       ),
     );
