@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { importProblem } from "../src/apps/music/lib/data/import";
 import { audience, audienceOf, canTell, tellPeople } from "../src/apps/music/lib/shared/access";
 import { sharedHref } from "../src/apps/music/lib/shared/address";
 import { filesToAdd } from "../src/apps/music/lib/shared/adopt";
@@ -240,6 +241,32 @@ describe("adding shared songs to one's own music", () => {
     await expect(only?.read()).rejects.toThrow("503");
     status = 200;
     expect((await only?.read())?.byteLength).toBe(5);
+  });
+  it("says why a song can't be had, and gives it without words or picture that can't", async () => {
+    let answer: (url: string) => Response = () => new Response(null, { status: 403 });
+    const { asked, source: from } = source((url) => answer(url));
+    const [song] = filesToAdd(from, list);
+    const problem = () =>
+      song?.read().then(
+        () => "read",
+        (error: unknown) => importProblem(error),
+      );
+    expect(await problem()).toBe("unshared");
+    answer = () => new Response(null, { status: 507 });
+    expect(await problem()).toBe("full");
+    answer = () => {
+      throw new TypeError("Failed to fetch");
+    };
+    expect(await problem()).toBe("offline");
+    expect([await song?.lyrics?.(), await song?.cover?.()]).toEqual([undefined, undefined]);
+    answer = () => new Response("[99:99.99]\u0000".repeat(3));
+    await song?.lyrics?.();
+    // A song that isn't added after all is not held on to.
+    answer = () => new Response("sound");
+    await song?.read();
+    song?.release?.();
+    await song?.read();
+    expect(asked.filter((name) => name === "a.mp3")).toHaveLength(5);
   });
 });
 

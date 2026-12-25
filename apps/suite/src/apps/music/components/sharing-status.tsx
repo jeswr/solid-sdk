@@ -30,8 +30,8 @@ export function problemOf(error: unknown): string {
   return PROBLEMS[importProblem(error)] ?? "Something went wrong. Try again.";
 }
 /** What an ending that failed means for the people it was shared with, and why it failed. */
-export function endingProblem(error: unknown, name = "a list that you shared"): string {
-  const what = name.startsWith("a list") ? name : `“${name}”`;
+export function endingProblem(error: unknown, name?: string): string {
+  const what = name === undefined ? "a list that you shared" : `“${name}”`;
   const closed = error instanceof UnfinishedEndingError && error.closed;
   return `${
     closed

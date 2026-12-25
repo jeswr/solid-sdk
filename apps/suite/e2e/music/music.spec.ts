@@ -267,7 +267,7 @@ test("create playlist, add three songs, reorder by keyboard and persist", async 
     page.getByRole("heading", { name: "This playlist is empty", exact: true }),
   ).toBeVisible();
   await accessible(page);
-  // A playlist goes at once and can be brought back; only songs and their files ask first.
+  // A playlist goes at once and can be brought back.
   await more.click();
   await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
   await expect(page).toHaveURL(/\/music\/playlists$/u);

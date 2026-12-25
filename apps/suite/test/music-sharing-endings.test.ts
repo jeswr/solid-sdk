@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { deletePlaylist, editPlaylist } from "../src/apps/music/lib/data/playlists";
 import { openFolder } from "../src/apps/music/lib/shared/folder";
 import { sharingStore } from "../src/apps/music/lib/shared/links";
+import type { SharedList } from "../src/apps/music/lib/shared/list";
+import { assertFits } from "../src/apps/music/lib/shared/reconcile";
 import { createPlaybackStore } from "../src/apps/music/playback/store";
 import { createSharingKeeper, type KeeperOptions } from "../src/apps/music/state/sharing-keeper";
 import type { PodSession } from "../src/lib/session/pod-session";
@@ -331,6 +333,45 @@ describe("copying", () => {
     expect((await found(pod.http, folder)).playable).toBe(620);
     expect(described).toBeLessThan(25);
   }, 60_000);
+  it("says that a list is too long to be described, before any of it is copied", async () => {
+    // Letters that take four bytes each: the longest titles there can be.
+    const title = "𝄞".repeat(500);
+    const list = (count: number): SharedList => {
+      const order = Array.from({ length: count }, (_, n) => `song-${n}`);
+      return {
+        kind: "album",
+        name: "Long",
+        description: "",
+        order,
+        songs: order.map((key) => ({ key, title, artists: ["A"], audio: `${key}.mp3` })),
+        albums: [],
+      };
+    };
+    const folder = `${storage}music/shared/0123456789abcdef/`;
+    await expect(assertFits(folder, list(2000))).resolves.toBeUndefined();
+    await expect(assertFits(folder, list(5000))).rejects.toThrow(
+      "This album is too long to share.",
+    );
+  }, 60_000);
+  it("goes by the server's clock when it clears away what a closed page left", async () => {
+    const pod = await library(1);
+    const folder = await share(pod, albumId);
+    await run(pod.http, albumId);
+    const stray = `${"a".repeat(24)}-${"b".repeat(32)}.mp3`;
+    await pod.put(`${folder}${stray}`, "left", "audio/mpeg");
+    let ahead = 0;
+    const dated: Http = async (input, init) => {
+      const response = await pod.http(input, init);
+      const headers = new Headers(response.headers);
+      headers.set("date", new Date(Date.now() + ahead).toUTCString());
+      return new Response(response.body, { status: response.status, headers });
+    };
+    await run(dated, albumId);
+    expect(await status(pod.http, `${folder}${stray}`)).toBe(200);
+    ahead = 2 * 60 * 60_000;
+    await run(dated, albumId);
+    expect(await status(pod.http, `${folder}${stray}`)).toBe(404);
+  });
   it("never deletes anything outside the folder, whatever the settings name", async () => {
     const pod = await library(1);
     const folder = await share(pod, albumId);

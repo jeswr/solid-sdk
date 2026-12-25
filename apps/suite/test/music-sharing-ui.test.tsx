@@ -623,6 +623,86 @@ it("looks again for songs that were still being copied, and keeps the page throu
   await until(() => expect(named("Play First")).toBeTruthy());
 });
 
+it("asks for the account again when it is no longer let in", async () => {
+  const own = await library(1);
+  readWithAccount({ webId: `${storage}profile#me` }, theirs, true);
+  let allowed = false;
+  const { http } = server((account) =>
+    account && allowed ? turtle("one") : new Response(null, { status: 403 }),
+  );
+  const grantResource = vi.fn(async () => ({ revoke: vi.fn() }));
+  const { view } = await open(page(theirs), http(own.http), {
+    mode: "solid",
+    grantResource,
+  } as unknown as Partial<PodSession>);
+  if (named("Open")) await click(named("Open"));
+  await until(() => expect(named("Open with your account")).toBeTruthy());
+  expect(words(view.host)).not.toContain("You can’t open this music");
+  allowed = true;
+  await click(named("Open with your account"));
+  await until(() => expect(named("Play First")).toBeTruthy());
+  readWithAccount({ webId: `${storage}profile#me` }, theirs, false);
+});
+
+it("doesn't promise songs that have not come for a while, and asks for them less often", async () => {
+  const own = await library(1);
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  let songs = "one two";
+  let asked = 0;
+  const { http } = server(() => {
+    asked++;
+    return turtle(songs);
+  });
+  const { view } = await open(page(theirs), http(own.http), { mode: "solid" });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  const pass = async (ms: number) => {
+    for (let gone = 0; gone < ms; gone += 15_000)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(15_000);
+      });
+  };
+  await click(named("Open"));
+  await pass(60_000);
+  expect(words(view.host)).toContain("1 song is still being copied");
+  await pass(150_000);
+  expect(words(view.host)).not.toContain("still being copied");
+  expect(words(view.host)).toContain("can’t be played here yet");
+  const before = asked;
+  await pass(10 * 60_000);
+  expect(asked - before).toBeLessThan(8);
+  songs = "one";
+  await pass(6 * 60_000);
+  expect(words(view.host)).not.toContain("yet");
+});
+
+it("says on every page that a deleted playlist may still be open to others, and tries again", async () => {
+  const pod = await library(1);
+  const folder = await share(pod, pod.playlist.id);
+  await run(pod.http, pod.playlist.id);
+  mocks.audience = "Shared with 1 person";
+  let refuse = true;
+  const http: Http = async (input, init) =>
+    refuse && String(input).startsWith(folder) && init?.method && init.method !== "GET"
+      ? new Response(null, { status: 503 })
+      : pod.http(input, init);
+  const { view } = await open(playlistPage(pod), http);
+  await until(() => expect(named("Stop sharing")).toBeTruthy());
+  await choose("More actions for Evening", "Delete");
+  await click(named("Delete", document.querySelector('[role="dialog"]') as Element));
+  await until(() => expect(mocks.toast.error).toHaveBeenCalled());
+  await view.unmount();
+  // Another visit, on another page.
+  await open(h(CopyingStatus), http);
+  await until(() => expect(document.querySelector('[role="alert"]')).not.toBeNull());
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+    "People may still be able to open a list",
+  );
+  refuse = false;
+  await click(named("Try again"));
+  await until(async () => expect((await pod.http(folder)).status).toBe(404));
+  await until(() => expect(document.querySelector('[role="alert"]')).toBeNull());
+});
+
 it("says when a list has ended, can't be reached or isn't one, and what to do", async () => {
   const own = await library(1);
   let answer: () => Response = () => new Response(null, { status: 404 });

@@ -89,7 +89,8 @@ function leavingFrom(folder: string, written: readonly string[] = []): Set<strin
   return names;
 }
 
-async function assertFits(folder: string, list: SharedList): Promise<void> {
+/** Says so when the description would be larger than what others can read. */
+export async function assertFits(folder: string, list: SharedList): Promise<void> {
   // The names of the copies, which all have this length.
   const copy = (original: string | undefined) => original && `${"a".repeat(57)}.mp3`;
   const songs = list.songs.map((song) => withFiles(song, copy));
