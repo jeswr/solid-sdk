@@ -169,10 +169,10 @@ export async function importMusic(
   };
   /** Whether to go on with this file; if not, it is accounted for. */
   const goesOn = (file: MusicFile) => {
-    if (!signal?.aborted && !stopped) return true;
-    file.release?.();
     if (signal?.aborted) left.push(file);
     else if (stopped) failed.push({ file, ...stopped });
+    else return true;
+    file.release?.();
     return false;
   };
   const discard = (songs: readonly Uploaded[]) =>

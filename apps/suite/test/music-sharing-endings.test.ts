@@ -7,6 +7,7 @@ import { openFolder } from "../src/apps/music/lib/shared/folder";
 import { sharingStore } from "../src/apps/music/lib/shared/links";
 import type { SharedList } from "../src/apps/music/lib/shared/list";
 import { assertFits } from "../src/apps/music/lib/shared/reconcile";
+import { endSharing } from "../src/apps/music/lib/shared/sharing";
 import { createPlaybackStore } from "../src/apps/music/playback/store";
 import { createSharingKeeper, type KeeperOptions } from "../src/apps/music/state/sharing-keeper";
 import type { PodSession } from "../src/lib/session/pod-session";
@@ -278,6 +279,30 @@ describe("who can open it", () => {
   });
 });
 
+describe("a pod that takes nothing down", () => {
+  const settingsRefused =
+    (http: Http): Http =>
+    async (input, init) =>
+      String(input).endsWith("music/sharing.json") && method(init) === "PUT"
+        ? new Response(null, { status: 507 })
+        : http(input, init);
+  it("still closes the folder that the page knows, and says that nothing is sure without it", async () => {
+    const pod = await library(1);
+    const folder = await share(pod, albumId);
+    await run(pod.http, albumId);
+    const known = (await pod.links.load()).lists[albumId];
+    const fetch = settingsRefused(pod.http);
+    const place = { fetch, storage, owner, links: sharingStore(fetch, storage) };
+    await expect(endSharing(albumId, place)).rejects.toMatchObject({ closed: false });
+    // A list that has only gone from the library may have another entry, so nothing is deleted.
+    await expect(endSharing(albumId, place, { known, gone: true })).rejects.toMatchObject({
+      closed: false,
+    });
+    expect(await status(pod.http, `${folder}list.ttl`)).toBe(200);
+    expect(await endSharing(albumId, place, { known })).toEqual({ recorded: false });
+    expect(await status(pod.http, folder)).toBe(404);
+  });
+});
 describe("copying", () => {
   it("stops when it is stopped in another tab, and only starts again when asked", async () => {
     const pod = await library(40);

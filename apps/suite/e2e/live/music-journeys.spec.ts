@@ -74,17 +74,38 @@ const hears = (page: Page) =>
     })
     .toBeGreaterThan(0.2);
 
-test("Music adds songs, chooses them into a playlist, and plays a download without a connection", async ({
+test("Music adds songs, undoes a deletion, and plays a download without a connection", async ({
   page,
 }) => {
   test.slow();
-  // The person's own, where they are signed in, and not the one that Playwright makes for a test.
-  const context = page.context();
   const rows = page.locator(".mus-row");
   await addSongs(page, { "Low tone": 220, "High tone": 440 });
   await expect(rows).toHaveCount(2);
   await makePlaylist(page, "Tones");
   await expect(rows).toHaveCount(2);
+
+  // A deleted song comes back with Undo, also to its place in the playlist.
+  const titles = () => rows.locator(".mus-track-name strong").allTextContents();
+  const order = await titles();
+  const deleteFirst = async () => {
+    await rows
+      .first()
+      .getByRole("button", { name: /^More actions for / })
+      .click();
+    await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+    await expect(page.getByText(/^Deleted “/).first()).toBeVisible();
+    await expect(rows).toHaveCount(1);
+  };
+  const list = page.url();
+  await page.goto("/music/tracks");
+  await expect(rows).toHaveCount(2);
+  await deleteFirst();
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(rows).toHaveCount(2);
+  await settled(page);
+  await page.goto(list);
+  await expect.poll(titles).toEqual(order);
+
   await page.getByRole("button", { name: "Download Tones", exact: true }).click();
   await expect(page.getByRole("button", { name: "Remove the download of Tones" })).toBeVisible({
     timeout: 30_000,
@@ -105,6 +126,20 @@ test("Music adds songs, chooses them into a playlist, and plays a download witho
   } finally {
     await page.context().setOffline(false);
   }
+
+  // Once Undo is over, the song's file goes from the server as well.
+  await page.goto("/music/tracks");
+  await expect(rows).toHaveCount(2);
+  const gone = page.waitForResponse(
+    (response) =>
+      response.request().method() === "DELETE" && response.url().includes("/music/files/"),
+    { timeout: 45_000 },
+  );
+  await deleteFirst();
+  await page.mouse.move(0, 0);
+  expect((await gone).ok()).toBe(true);
+  await page.reload();
+  await expect(rows).toHaveCount(1);
 });
 
 test.describe("two people", () => {
