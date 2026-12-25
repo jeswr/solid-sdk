@@ -45,6 +45,18 @@ const SAME = [
   "holiday cottage trip",
   "raise pay",
   "baby newborn",
+  "garage motors autos",
+  "landlord rent",
+  "boss manager",
+  "flooring floor carpet",
+  "decorator decorating painter",
+  "hallway hall landing",
+  "play musical panto audition",
+  "aunt auntie",
+  "family house household",
+  "dad father",
+  "mum mother",
+  "treatment physio tablets",
 ].map((group) => new Set(group.split(" ").map(stem)));
 
 const DAY =
@@ -162,6 +174,31 @@ const WORDINGS: readonly Wording[] = [
     asks: /\b(?:replac\w+|changing|need(?:s)? (?:doing|fixing))\b/u,
     says: /\b(?:want replacing|need replacing|needs? (?:a )?new|need changing|getting low)\b/iu,
   },
+  {
+    asks: /\bwhat (?:does|did|will) .{1,40}\b(?:want|charge)\b/u,
+    says: /\b(?:charge|quote|cost|price)\w*\b.{0,20}[£$€]\s?\d/iu,
+  },
+  {
+    asks: /\b(?:part|role) .{0,20}\bget\b|\bwhat (?:part|role)\b/u,
+    says: /\bwill be (?:our|playing)\b|\b(?:got the part|cast as|playing the part)\b/iu,
+  },
+  {
+    asks: /\b(?:fix|repair|mend)\b/u,
+    says: /\bneeds? (?:a |an )?new\b|\bto (?:fix|repair|mend)\b/iu,
+  },
+  { asks: /\b(?:coming )?back\b/u, says: /\bcan (?:do it|come) (?:on )?(?=\p{L}|\d)/iu },
+  {
+    asks: /\bis there\b/u,
+    says: /\bno (?:session|training|practice|lesson|class|club)\b/iu,
+  },
+  {
+    asks: /\b(?:making|bringing)\b/u,
+    says: /\b(?:i['’]?ll|i shall|i will|i['’]?m) (?:bring|make|making|bringing)\b/iu,
+  },
+  {
+    asks: /\b(?:be )?(?:home|back) for\b/u,
+    says: /\bdon['’]?t wait (?:up )?for me\b|\bwon['’]?t be (?:home|back)\b/iu,
+  },
   { asks: /\bbring\b/u, says: /\b(?:no (?:pets|dogs)|bring|pets welcome|dogs welcome)\b/iu },
 ];
 /** What asks or offers, and what is only a perhaps, is no answer. */
@@ -231,8 +268,11 @@ export function said(reading: Reading, corpus: Corpus): PodAnswer | undefined {
       if (!used.length && (!things.some(group) || things.length + names.size < 2)) return;
       if (!things.length && !names.size) return;
       const next = sentences[at + 1];
-      const shown =
+      const said =
         sentence.length < 60 && next && !UNSURE.test(next) ? `${sentence} ${next}` : sentence;
+      // "It should be with you on Thursday" needs the sentence that says what comes.
+      const led = things.length > 0 && !things.some((term) => has(new Set(stems(said)), term));
+      const shown = led && at > 0 ? `${sentences[at - 1]} ${said}` : said;
       // "On New Year's Eve" is not answered by who is coming on Boxing Day.
       if (period) {
         const meant = readPeriod(fold(shown), corpus.calendar, false).period;
