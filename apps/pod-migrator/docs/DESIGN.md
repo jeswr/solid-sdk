@@ -228,8 +228,12 @@ review. No destructive choice from a previous review is replayed.
 
 The execution record covers folders and files. It records an intent before creation or
 sharing, so a missing response never authorizes a blind repeat. A new plan inspects the
-actual resource and access document. Empty creations waiting for their lock can receive one
-conditionally. Otherwise only the app's exact owner lock with an unchanged recorded version
+actual resource and access document. A creation intent alone does not establish ownership.
+For an empty item still waiting for its lock, the person can choose to finish or leave it
+alone. For a file, this requires a strong version, including when the source is empty too.
+For a folder, check again before locking that no child has appeared. Prove the empty step
+and the lock again before copying, including under inherited WAC Read.
+Otherwise only the app's exact owner lock with an unchanged recorded version
 can be finished automatically. A folder containing unrelated items keeps its rules. A change
 of access-document address or version invalidates the earlier decision.
 

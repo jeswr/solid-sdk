@@ -708,7 +708,15 @@ async function buildPlan(opts: {
           return "different";
       }
       const length = head.headers.get("content-length");
-      if (length === "0" && bytes.length) return "empty";
+      if (
+        length === "0" &&
+        (bytes.length ||
+          (previous?.targetUrl === to &&
+            previous.pending &&
+            (["creating", "locking", "locked"].includes(previous.stage) ||
+              (previous.stage === "copying" && head.headers.get("content-type") !== contentType))))
+      )
+        return "empty"; // Even a zero-byte file still needs its original media type.
       const there = await target.http.get(to, { accept: contentType, signal: opts.signal });
       if (await holds(content.rewriteIris ? there.clone() : there, bytes, contentType))
         return "same";
@@ -912,15 +920,25 @@ async function buildPlan(opts: {
       strongTag(targetDocument?.etag) &&
       (resource.kind === "container" || strongTag(targetHead.headers.get("etag"))) &&
       (await isOwnLock(target, resource.targetUrl, targetDocument, targetSystem, dialect));
+    // A stop immediately after creation may leave an empty name inheriting
+    // WAC Read. It still needs a lock before any content or children. It might
+    // also belong to someone else, so require a choice even with an intent.
     const needsLock =
-      targetPrivate &&
+      exists &&
+      !guarded &&
+      !targetUnreadable &&
       untouched &&
       !targetDocument &&
-      (receipt?.stage === "creating" || receipt?.stage === "locking") &&
+      receipt?.pending === true &&
+      (receipt.stage === "creating" || receipt.stage === "locking") &&
       (!receipt.etag || receipt.etag === targetHead.headers.get("etag")) &&
+      (targetPrivate ||
+        (targetSystem === "wac" && admits(owned, changesOnly(targetEffective), proof))) &&
       (resource.kind === "container"
         ? !parents.has(resource.targetUrl)
-        : targetHead.headers.get("content-length") === "0");
+        : strongTag(targetHead.headers.get("etag")) &&
+          targetHead.headers.get("content-length") === "0" &&
+          empty.has(resource.sourceUrl));
     const resumeFolder =
       resource.kind === "container" &&
       (locked || needsLock) &&
@@ -931,7 +949,8 @@ async function buildPlan(opts: {
       resource.kind === "container" &&
       resource.targetUrl !== target.root &&
       !resumeFolder;
-    const canReplace = noWider && strongTag(targetHead.headers.get("etag")) && !targetUnreadable;
+    const canReplace =
+      (noWider || needsLock) && strongTag(targetHead.headers.get("etag")) && !targetUnreadable;
     const unchangedCopy = canReplace && untouched && unchangedCopies.has(resource.sourceUrl);
     // Empty files deliberately put there after a completed move are edits too.
     const fillEmpty =
@@ -941,7 +960,18 @@ async function buildPlan(opts: {
         (receipt.pending === true &&
           (!receipt.etag || receipt.etag === targetHead.headers.get("etag")))) &&
       empty.has(resource.sourceUrl);
-    if (resumeFolder)
+    if (needsLock && resumeFolder)
+      report.push({
+        ...reportItem(
+          "target-exists",
+          resource.sourceUrl,
+          "The last move started creating this item. It is empty and has no rules of its own.",
+          ["per-resource", "skip", "abort"],
+          "finish",
+        ),
+        kind: "finish",
+      });
+    else if (resumeFolder)
       report.push(
         reportItem(
           "target-exists",
@@ -1355,7 +1385,8 @@ function* review(
     // Whoever moves knows their own old account: for them that is not sharing.
     const shared = opens([state.source.ownerWebId]);
     const open = shared || opens();
-    const lacksSharing = !isOut && resourceState.targetPrivate;
+    const lacksSharing =
+      !isOut && (resourceState.targetPrivate || resourceState.needsLock === true);
     // An earlier run may have ended between copying a file and sharing it. Only this app's record
     // of that run tells it from a file that the person made private later.
     const shareOnly =
@@ -1508,7 +1539,8 @@ export function* proveExecutionPhases(
   const grants = active
     .filter(getsSharing)
     .sort((a, b) => b.state.resource.targetUrl.length - a.state.resource.targetUrl.length);
-  const total = active.length + grants.length + active.filter((e) => !e.state.exists).length;
+  const needsLock = (e: Entry) => !e.state.exists || e.state.needsLock;
+  const total = active.length + grants.length + active.filter(needsLock).length;
   let done = 0;
   const progress = (entry: Entry): Progress => ({
     phase: "prove",
@@ -1527,14 +1559,14 @@ export function* proveExecutionPhases(
     yield progress(entry);
   }
   for (const entry of active) {
-    if (!entry.state.exists) continue;
+    if (needsLock(entry)) continue;
     add(entry);
     prove(entry);
     done++;
     yield progress(entry);
   }
   for (const entry of [...containers, ...files]) {
-    if (entry.state.exists) continue;
+    if (!needsLock(entry)) continue;
     add(entry);
     prove(entry, true);
     done++;

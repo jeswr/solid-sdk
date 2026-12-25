@@ -4,6 +4,28 @@ import { executeMigration, finalizePlan, planMigration } from "../../src/engine/
 import { reasons } from "../../src/engine/places.js";
 import { acl, grant, pods, policy, resolve } from "./helpers.js";
 
+it.each([
+  true,
+  false,
+])("does not even change the rules of a competing file before locking (ETags %s)", async (tags) => {
+  const { source, target } = await pods("acp", "wac");
+  target.writeEtags = tags;
+  const from = `${source.root}a`,
+    to = `${target.root}a`;
+  source.store(from, "old");
+  source.store(`${source.root}z`, "other");
+  target.afterWrite = (url) => {
+    if (url === to) target.store(to, "competing version");
+  };
+  const sides = { source: source.side(), target: target.side() };
+  const plan = await planMigration(sides);
+  const result = await executeMigration(finalizePlan(plan, resolve(plan)), sides);
+  expect(new TextDecoder().decode(target.data.get(to)?.bytes)).toBe("competing version");
+  expect(target.access.has(target.acl(to))).toBe(false);
+  expect(result.skipped).toContainEqual({ url: from, reason: reasons.targetChanged });
+  expect(result.copied).toEqual([`${target.root}z`]);
+});
+
 it("does not count an excluded earlier match as a checked copy", async () => {
   const { source, target } = await pods("acp", "wac");
   const from = `${source.root}a`,

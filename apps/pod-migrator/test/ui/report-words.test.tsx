@@ -101,6 +101,21 @@ it("warns about a kept folder more people can open, and a file left empty", () =
   );
 });
 
+it("distinguishes finishing an empty creation from keeping an existing folder’s rules", () => {
+  const choices = ["per-resource", "skip", "abort"] as const;
+  const first = reportItem("target-exists", `${sourceRoot}new/`, "Empty.", [...choices], "finish");
+  const second = reportItem("target-exists", `${sourceRoot}old/`, "Kept.", [...choices]);
+  const onChange = show([{ ...first, kind: "finish" }, second]);
+  expect(screen.getByText(/An earlier move may have left this empty/)).toBeVisible();
+  const finish = screen.getByRole("radio", { name: /^Finish the move here/ });
+  expect(finish).toHaveAccessibleName(/sharing you choose/);
+  expect(
+    screen.getByRole("radio", { name: /Copy into the folder that is there/ }),
+  ).toHaveAccessibleName(/keeps its own sharing/);
+  fireEvent.click(finish);
+  expect(onChange).toHaveBeenCalledWith({ [first.id]: "per-resource" });
+});
+
 it("asks once whether copies that only the person can open are shared again", () => {
   const onChange = show([
     {

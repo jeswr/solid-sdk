@@ -87,6 +87,20 @@ const options: Record<OptionId, Words> = {
 };
 
 export const kindWords: Record<ReportKind, KindWords> = {
+  finish: {
+    title: "An unfinished copy",
+    about: "An earlier move may have left this empty. Check before you use it.",
+    options: {
+      "per-resource": {
+        label: "Finish the move here",
+        effect: "Give it the sharing you choose for the copy.",
+      },
+      skip: {
+        label: "Leave it as it is",
+        effect: "Nothing changes here. Anything inside this folder stays behind too.",
+      },
+    },
+  },
   "target-exists": {
     title: "Already in your new pod",
     about: "The new pod has something at the same address.",
@@ -244,7 +258,7 @@ export function noteWords({ kind, id }: Pick<ReportItem, "kind" | "id">): KindWo
     return {
       title: "Already in your new pod",
       about:
-        "The new pod has the same files, so they are not copied again. If your last move in this tab stopped before it shared some of them, they are shared now as in the old pod.",
+        "The new pod has the same files, so they are not copied again. If your last move stopped before sharing them, this move can finish sharing them.",
     };
   return kindWords[kind];
 }

@@ -344,7 +344,7 @@ export async function executeMigration(
     url: string,
     policy: EffectivePolicy,
     mergeDocument?: AccessDocument,
-    locking = false,
+    locking?: { etag?: string; resumedFolder: boolean },
     recheck?: () => Promise<boolean>,
   ): Promise<boolean> {
     const acl = accessAt(url);
@@ -357,6 +357,12 @@ export async function executeMigration(
       if (advertised) await assertSpecificAccess(url, advertised, targetInventory);
       if (advertised !== acl) throw new TypeError("Target access document changed before write");
       requireOk(head);
+      // A lock also changes access. A competing creation must keep its rules
+      // even if the later conditional content upload would have failed.
+      if (locking?.etag && head.headers.get("etag") !== locking.etag)
+        throw new SourceChanged(reasons.targetChanged);
+      if (locking?.resumedFolder && (await targetMembers(state.target, url, opts.signal)).length)
+        throw new TypeError("The folder is no longer empty. Make a new plan.");
     }
     const [, document] = await Promise.all([
       rediscover(acl),
@@ -414,7 +420,10 @@ export async function executeMigration(
   async function lock(entry: (typeof active)[number], etag?: string) {
     const url = entry.state.resource.targetUrl;
     await record(entry, "locking", { etag });
-    await writeAcl(url, ownerPolicy(state.target.ownerWebId, url.endsWith("/")), undefined, true);
+    await writeAcl(url, ownerPolicy(state.target.ownerWebId, url.endsWith("/")), undefined, {
+      etag,
+      resumedFolder: entry.state.exists && url.endsWith("/"),
+    });
     // CSS does not return an ETag on PUT. Pin the version of the exact owner
     // lock before sending any bytes or creating a child in this folder.
     const actual = await readWrittenAccess(url);
@@ -572,12 +581,11 @@ export async function executeMigration(
       );
       // The proof below must hold against today's source, not the one that was reviewed.
       if (!entry.state.unreadable) entry.state.sourceEffective = sourceEffective;
-      const actualPolicy =
-        entry.decision === "overwrite"
-          ? targetEffective
-          : entry.decision === "merge"
-            ? unionPolicies(targetEffective, scopePolicy(entry.policy, "resource"))
-            : entry.policy;
+      const actualPolicy = !getsSharing(entry)
+        ? targetEffective
+        : entry.decision === "merge"
+          ? unionPolicies(targetEffective, scopePolicy(entry.policy, "resource"))
+          : entry.policy;
       assertNotWider(sourceEffective, scopePolicy(actualPolicy, "resource"), context);
       const acl = aclLink(head, current, state.target.root);
       if (acl) {
@@ -728,8 +736,12 @@ export async function executeMigration(
         }
         createdTag = etag;
       }
+      if (!strongTag(etag)) {
+        created = undefined;
+        omit(entry, reasons.targetChanged, new TypeError("Safe content writes require an ETag"));
+        return;
+      }
       if (!entry.state.exists || entry.state.needsLock) await lock(entry, etag);
-      if (!strongTag(etag)) throw new TypeError("Safe content writes require an ETag");
       checkCancel();
       await record(entry, "copying", { hash, contentType, etag });
       const checkFill = async () => {
@@ -978,7 +990,7 @@ export async function executeMigration(
         current,
         policy,
         entry.decision === "merge" ? entry.state.targetDocument : undefined,
-        false,
+        undefined,
         stillSafe,
       );
       if (!shared) return;

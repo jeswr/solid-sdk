@@ -21,7 +21,7 @@ export type {
   Subject,
 } from "@jeswr/pod-access";
 /** `not-shared`: files that arrived before, and that only their new owner can open. */
-export type ReportKind = PolicyReportKind | "not-shared";
+export type ReportKind = PolicyReportKind | "not-shared" | "finish";
 export type ReportItem = Omit<PolicyReportItem, "kind"> & {
   kind: ReportKind;
   /** The previous move wrote and verified this version. Replacement still needs a choice. */

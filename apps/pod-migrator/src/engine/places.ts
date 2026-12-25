@@ -35,6 +35,7 @@ const SKIPS_CONTENT = new Set<string>([
   "too-complex",
   "protected-target",
   "target-exists",
+  "finish",
   "name-conflict",
 ]);
 

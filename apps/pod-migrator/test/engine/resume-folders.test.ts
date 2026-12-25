@@ -15,10 +15,125 @@ import { contentHash } from "../../src/engine/resource-body.js";
 import { accountPair, listMoves, openMove, removeMove } from "../../src/history.js";
 import { browserHistory } from "../ui/history-fake.js";
 import { FakePod } from "./fake-pod.js";
-import { acl, grant, policy, resolve, stranger } from "./helpers.js";
+import { acl, grant, pods, policy, resolve, stranger } from "./helpers.js";
 import { RdfNode } from "./rdf-node.js";
 
 const folders = ["public/", "one/"] as const;
+
+it.each([
+  "folder",
+  "file",
+  "empty file",
+  "empty file with a normalized media type",
+])("asks to finish a newly created %s that still inherits public Read after the tab closes", async (kind) => {
+  const { source, target } = await pods("acp", "wac");
+  const path = kind === "folder" ? "one/" : "one";
+  const from = source.root + path,
+    to = target.root + path;
+  const contents = kind === "file" ? "my notes" : "";
+  source.store(from, contents, kind === "folder" ? "text/turtle" : "text/plain");
+  const who = [[{ kind: "agent" as const, webId: stranger }]];
+  source.setAcl(from, await acl(source, from, policy(grant(who))));
+  if (kind === "folder") source.store(`${from}child`, "my notes");
+  target.setAcl(
+    target.root,
+    await acl(target, target.root, policy(grant(undefined, { appliesTo: "both" }))),
+  );
+  const previous = new Map<string, MoveRow>();
+  const options = {
+    source: source.side(),
+    target: target.side(),
+    leaving: true,
+    journal: {
+      previous,
+      put: async (row: MoveRow) => {
+        previous.set(row.sourceUrl, row);
+      },
+    },
+  };
+  const stop = new AbortController();
+  target.afterWrite = (url) => {
+    if (url === to) {
+      stop.abort();
+      stop.signal.throwIfAborted();
+    }
+  };
+  const first = await planMigration(options);
+  const interrupted = await executeMigration(finalizePlan(first, resolve(first)), {
+    ...options,
+    signal: stop.signal,
+  });
+  expect(interrupted.cancelled).toBe(true);
+  expect(previous.get(from)?.stage).toBe("creating");
+  if (kind === "empty file with a normalized media type") {
+    const stored = target.data.get(to);
+    if (stored) stored.type = "text/plain";
+  }
+  expect(target.data.get(to)?.bytes).toHaveLength(0);
+  expect(await target.permissions(to)).toEqual(new Set(["read"]));
+  const exposed: string[] = [];
+  target.afterWrite = async () => {
+    for (const [url, file] of target.data)
+      if (url.startsWith(to) && file.bytes.length && (await target.permissions(url)).size)
+        exposed.push(url);
+  };
+  const next = await planMigration(options);
+  const question = next.report.find(
+    (item) =>
+      item.resourceUrl === from &&
+      item.severity === "needs-decision" &&
+      item.options.some((o) => o.id === "skip"),
+  );
+  expect(question).toBeDefined();
+  if (!question) throw new Error("Expected a choice before resuming");
+  const declined = await executeMigration(
+    finalizePlan(next, { ...resolve(next), [question.id]: "skip" }),
+    options,
+  );
+  expect(declined.aclWritten).toEqual([]);
+  expect(declined.copied).toEqual([]);
+  expect(declined.skipped).toContainEqual({ url: from, reason: reasons.notChosen });
+  const result = await executeMigration(finalizePlan(next, resolve(next)), options);
+  expect(result).toMatchObject({ verified: true, failed: [] });
+  expect(await target.permissions(to)).toEqual(new Set());
+  expect(await target.permissions(to, { agent: stranger })).toEqual(new Set(["read"]));
+  const file = kind === "folder" ? `${to}child` : to;
+  expect(target.data.get(file)?.type).toBe("text/plain");
+  expect(new TextDecoder().decode(target.data.get(file)?.bytes)).toBe(
+    kind.startsWith("empty") ? "" : "my notes",
+  );
+  expect([...target.data.keys()]).toEqual([...new Set([target.root, to, file])]);
+  expect(exposed).toEqual([]);
+});
+
+it("leaves an interrupted folder alone when a new child arrives after review but before the lock", async () => {
+  const { source, target } = await pods("acp", "wac");
+  const from = `${source.root}empty/`,
+    to = `${target.root}empty/`;
+  source.store(from, "", "text/turtle");
+  source.setAcl(from, await acl(source, from, policy(grant())));
+  target.store(to, "", "text/turtle");
+  const options = {
+    source: source.side(),
+    target: target.side(),
+    leaving: true,
+    journal: {
+      previous: new Map<string, MoveRow>([
+        [from, { sourceUrl: from, targetUrl: to, stage: "creating", pending: true }],
+      ]),
+      put: async (row: MoveRow) => {
+        if (row.stage === "locking") target.store(`${to}mine`, "mine");
+      },
+    },
+  };
+  const plan = await planMigration(options);
+  expect(plan.report.some((item) => item.kind === "finish")).toBe(true);
+  const result = await executeMigration(finalizePlan(plan, resolve(plan)), options);
+  expect(target.data.has(`${to}mine`)).toBe(true);
+  expect(result.verified).toBe(false);
+  expect(target.access.has(target.acl(to))).toBe(false);
+  expect(target.requests.some((r) => r.method === "PUT" || r.method === "DELETE")).toBe(false);
+});
 
 // Serve the large, completely private part of the inventory in constant time per request.
 // The ordinary fake evaluates both folders with pending permissions independently.
