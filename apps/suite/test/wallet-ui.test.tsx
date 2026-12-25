@@ -1218,6 +1218,21 @@ it("takes the attached photo off a card", async () => {
   await press("Save changes");
   expect(savedCard(save).file).toBeUndefined();
 });
+it("explains the short Undo window and any file deletion before the person presses Delete", async () => {
+  state.repository.preview = vi.fn(async () => new Blob(["%PDF"], { type: "application/pdf" }));
+  await holding(
+    cardOf("a", { name: "Scanned", file: "https://pod.example/wallet/files/scan" }),
+    passport,
+  );
+  for (const name of ["Scanned", passport.name]) {
+    await press(name);
+    const description = button("Delete").getAttribute("aria-describedby");
+    const warning = document.getElementById(description ?? "")?.textContent;
+    expect(warning).toMatch(/8 seconds.*leave Wallet.*can't be undone/);
+    if (name === "Scanned") expect(warning).toContain("and its attached file");
+    await press("Close");
+  }
+});
 it("says what a delete takes with it", async () => {
   state.repository.preview = vi.fn(async () => new Blob(["%PDF"], { type: "application/pdf" }));
   await holding(

@@ -12,6 +12,8 @@ export interface UndoableDelete {
   item: WalletRecord;
   undo: () => void;
 }
+/** Leaving the wallet commits pending deletes sooner. */
+export const DELETE_UNDO_SECONDS = 8;
 export interface WalletSnapshot {
   phase: "loading" | "ready" | "error";
   items: WalletRecord[];
@@ -373,7 +375,7 @@ export function createWalletState(
         );
       });
     };
-    const timer = setTimeout(commitDelete, 8000);
+    const timer = setTimeout(commitDelete, DELETE_UNDO_SECONDS * 1000);
     deletionTimers.set(timer, commitDelete);
     return takeBack;
   }

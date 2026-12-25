@@ -708,10 +708,11 @@ test("finds a card while its name is typed, and opens it", async ({ page }) => {
 test("two cards deleted one after the other can both be brought back", async ({ page }) => {
   for (const name of ["Alice's passport", "Willow gym"]) {
     await page.getByRole("button", { name, exact: true }).click();
-    await page
+    const remove = page
       .getByRole("dialog", { name, exact: true })
-      .getByRole("button", { name: "Delete", exact: true })
-      .click();
+      .getByRole("button", { name: "Delete", exact: true });
+    await expect(remove).toHaveAccessibleDescription(/8 seconds.*leave Wallet.*can't be undone/);
+    await remove.click();
     await expect(page.getByText(`Deleted “${name}”`)).toBeVisible();
   }
   await page.keyboard.press("Control+z");

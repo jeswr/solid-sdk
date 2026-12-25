@@ -34,6 +34,7 @@ import { whyFileStays } from "../lib/files";
 import { noteLinks } from "../lib/note-links";
 import { readTicket } from "../lib/ticket";
 import { useWallet } from "../state/wallet-context";
+import { DELETE_UNDO_SECONDS } from "../state/wallet-state";
 import { AttachedFile } from "./attached-file";
 import { CardCodeView, useCardCode, useWakeLock } from "./card-code-view";
 import { CardFace } from "./card-face";
@@ -80,6 +81,7 @@ export function ItemDetail({
   const renewButton = useRef<HTMLButtonElement>(null);
   const [visible, setVisible] = useState(!type.secret);
   const hint = useId();
+  const deletion = useId();
   const [archiveError, setArchiveError] = useState(false);
   const entry = ticketEntry(item);
   const locked = snapshot.busy.includes(item.url);
@@ -261,19 +263,29 @@ export function ItemDetail({
                 <RenewalReminder item={{ ...item, expires: item.expires }} />
               )}
               {entry && <AddToCalendar session={session} entries={[entry]} disabled={locked} />}
-              <Button variant="ghost" className="wallet-delete" onClick={remove} disabled={locked}>
+              <Button
+                variant="ghost"
+                className="wallet-delete"
+                onClick={() => !locked && online && remove()}
+                disabled={locked}
+                aria-describedby={deletion}
+              >
                 <Trash2 aria-hidden="true" /> Delete
               </Button>
             </fieldset>
           </OnlineGate>
-          {(item.file || item.credential) && (
-            <p className="wallet-muted">
-              Deleting removes the card{item.file && !stays && " and its attached file"}.
-              {stays && ` Its attached file stays, because ${stays}.`}
-              {item.credential &&
-                " The attached credential stays in your Drive, in the wallet folder."}
-            </p>
-          )}
+          <p id={deletion} className="wallet-muted">
+            {(item.file || item.credential) && (
+              <>
+                Deleting removes the card{item.file && !stays && " and its attached file"}.
+                {stays && ` Its attached file stays, because ${stays}.`}
+                {item.credential &&
+                  " The attached credential stays in your Drive, in the wallet folder."}{" "}
+              </>
+            )}
+            You can undo a deletion for {DELETE_UNDO_SECONDS} seconds or until you leave Wallet.
+            After that, this can't be undone.
+          </p>
           {archive && (
             <div className="wallet-archive-choice">
               <Button
