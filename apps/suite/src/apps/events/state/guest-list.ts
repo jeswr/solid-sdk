@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 /**
  * The guest list that people with an event's link can see (`showsGuestList`). Only the host can
  * write it, so the host's own copy of this app keeps it up to date whenever it has read the
@@ -64,17 +65,19 @@ export async function bringUpToDate(
   const overtaken = () => turns.get(event.url) !== turn;
   const update = async (): Promise<HostedList> => {
     const replies = await everyReply(fetch, event.url, state);
-    const { latest, unverified } = summariseRsvps(replies, event);
+    let earlier = 0;
     const list = await repository.updateGuestList(event, ({ since }) => {
       if (overtaken()) throw new Error("A later update has started");
       const kept = replies.filter((reply) => !state.deleted?.has(reply.url));
+      // One person may appear on several dates, or only on a date beyond the public list.
+      const { latest, unverified } = summariseRsvps(kept, event);
+      earlier = [...latest, ...unverified].filter(
+        (reply) => (reply.receivedAt ?? reply.repliedAt) <= since,
+      ).length;
       return listedGuests(kept, event, since);
     });
     if (!list) return { status: "missing", earlier: 0 };
-    return {
-      status: "shown",
-      earlier: Math.max(0, latest.length + unverified.length - list.guests.length),
-    };
+    return { status: "shown", earlier };
   };
   try {
     return await update();

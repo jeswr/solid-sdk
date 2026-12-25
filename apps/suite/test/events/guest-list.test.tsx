@@ -1,6 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 import {
   createEventsRepository,
+  dayDate,
   EVENT_STATUS,
   type GuestList,
   type Invitation,
@@ -119,6 +121,38 @@ it("writes every page of answers, and counts the ones from before the list", asy
     { name: "Bo", response: yes },
     { name: "Cleo", response: yes },
   ]);
+});
+
+it("counts people who last answered before the list opened, not their dates", async () => {
+  const weekly = { ...event, repeats: "FREQ=WEEKLY", timeZone: "UTC" };
+  const { controller, state } = store();
+  const replies = [
+    reply("Bo"),
+    { ...reply("Cleo"), receivedAt: SINCE },
+    reply("Dee", -1),
+    { ...reply("Dee"), onDate: dayDate("2099-02-08") },
+    { ...reply("Early", -2), onDate: dayDate("2099-02-15") },
+    { ...reply("Early", -1), onDate: dayDate("2099-02-22") },
+  ];
+  expect(await bringUpToDate(controller, vi.fn(), weekly, loaded({ replies }))).toEqual({
+    status: "shown",
+    earlier: 2,
+  });
+  expect(state.list?.guests.map(({ name }) => name)).toEqual(["Bo", "Bo", "Dee", "Bo", "Bo"]);
+});
+it("does not count a removed reply or a later date outside the published list as early", async () => {
+  const { controller } = store();
+  const weekly = { ...event, repeats: "FREQ=WEEKLY", timeZone: "UTC" };
+  const gone = reply("Deleted", -1);
+  const replies = [gone, { ...reply("Far"), onDate: dayDate("2099-03-01") }];
+  expect(
+    await bringUpToDate(
+      controller,
+      vi.fn(),
+      weekly,
+      loaded({ replies, deleted: new Set([gone.url]) }),
+    ),
+  ).toEqual({ status: "shown", earlier: 0 });
 });
 
 let hosted: HostedList & { retry(): void };
