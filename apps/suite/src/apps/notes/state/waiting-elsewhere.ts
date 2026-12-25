@@ -4,9 +4,12 @@ import { useCallback, useEffect, useState } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
 import {
   type CaptureDraft,
+  DRAFT_SETTLED,
+  draftSettled,
   forOtherStorage,
   type KeptCaptureDraft,
   listCaptureDrafts,
+  submittingDrafts,
 } from "../lib/offline/capture-drafts";
 import { splitImages } from "../lib/offline/pictures";
 import { openedNotes } from "../lib/opened-notes";
@@ -66,6 +69,8 @@ export function useWaitingElsewhere({
       captures = listCaptureDrafts(localStorage, webId).filter(
         (draft) =>
           forOtherStorage(draft, storageUrl) &&
+          // Being saved, in its own storage or in this one.
+          !submittingDrafts.has(draft.key) &&
           (draft.saved.tabId === pending.tabId ||
             !heartbeatLive(localStorage, draft.saved.tabId as string, Date.now())),
       );
@@ -81,7 +86,11 @@ export function useWaitingElsewhere({
   useEffect(() => {
     reload();
     window.addEventListener("storage", reload);
-    return () => window.removeEventListener("storage", reload);
+    window.addEventListener(DRAFT_SETTLED, reload);
+    return () => {
+      window.removeEventListener("storage", reload);
+      window.removeEventListener(DRAFT_SETTLED, reload);
+    };
   }, [reload]);
   const { capture, elsewhere: notes, saveHere, discardQueued } = offline;
   const settle = (work: () => Promise<unknown> | undefined) => async () => {
@@ -91,9 +100,9 @@ export function useWaitingElsewhere({
       reload();
     }
   };
-  const forget = ({ key, text }: KeptCaptureDraft) => {
-    if (localStorage.getItem(key) === text) localStorage.removeItem(key);
-  };
+  /** False when the draft was saved, changed or moved since it was listed, or is being saved. */
+  const waits = ({ key, text }: KeptCaptureDraft) =>
+    !submittingDrafts.has(key) && localStorage.getItem(key) === text;
   return [
     ...notes.map(
       (entry): WaitingItem => ({
@@ -118,10 +127,21 @@ export function useWaitingElsewhere({
           storage: podRoot,
           pictures: hasPictures(input.body),
           saveHere: settle(async () => {
-            await capture({ ...input, labels }, pinned, colour, kept);
-            forget(draft);
+            if (!waits(draft)) return;
+            submittingDrafts.add(draft.key);
+            try {
+              await capture({ ...input, labels }, pinned, colour, kept);
+              if (localStorage.getItem(draft.key) === draft.text)
+                localStorage.removeItem(draft.key);
+            } finally {
+              submittingDrafts.delete(draft.key);
+              // The box for new notes waits for a draft in this tab's own place.
+              draftSettled(draft.key);
+            }
           }),
-          discard: settle(async () => forget(draft)),
+          discard: settle(async () => {
+            if (waits(draft)) localStorage.removeItem(draft.key);
+          }),
         },
       ];
     }),

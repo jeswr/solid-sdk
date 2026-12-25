@@ -12,9 +12,12 @@ import type { ChecklistItem } from "../lib/capture";
 import type { NoteColour } from "../lib/model/prefs";
 import {
   captureDraft,
+  DRAFT_SETTLED,
+  draftSettled,
   forOtherStorage,
   type KeptCaptureDraft,
   listCaptureDrafts,
+  submittingDrafts as submitting,
 } from "../lib/offline/capture-drafts";
 import type { QueuedPicture } from "../lib/offline/capture-queue";
 import { CAPTURE_DRAFT_PREFIX } from "../lib/offline/keys";
@@ -30,15 +33,12 @@ import { ColourPicker, LabelChips, LabelPicker } from "./controls";
 import { NoteCover } from "./note-cover";
 
 const capturePrefix = CAPTURE_DRAFT_PREFIX;
-const submitting = new Set<string>();
 const MAYBE_SAVED =
   "This note may already have been saved before the page closed. Check your notes before adding it again.";
 const UNKNOWN_STORAGE =
   "This text was kept without the storage it was for. Save it to the storage you have open, or discard it.";
 /** The argument of `create` for pictures that only this device has, when there are any. */
 const extra = (kept: QueuedPicture[]): [QueuedPicture[]?] => (kept.length ? [kept] : []);
-const recovering = new Set<string>();
-const captureSettled = "notes-capture-settled";
 const captureRetry = "notes-capture-retry";
 /** Whether the kept draft is still the text a failed save stored; unreadable storage counts as unchanged. */
 function keptUnchanged(key: string, kept: string | null) {
@@ -233,7 +233,7 @@ export function CaptureBar({ label }: { label?: string }) {
             },
           },
         });
-        window.dispatchEvent(new CustomEvent(captureSettled, { detail: captureKey }));
+        draftSettled(captureKey);
         return;
       }
       captureSnapshot.current = null;
@@ -262,7 +262,7 @@ export function CaptureBar({ label }: { label?: string }) {
     // Announce settlement only after this form has reset, so a capture that
     // restore() recovers into the bar is not wiped by the reset below.
     const announce = () => {
-      if (settled) window.dispatchEvent(new CustomEvent(captureSettled, { detail: captureKey }));
+      if (settled) draftSettled(captureKey);
     };
     if (!mounted.current) {
       announce();
@@ -315,12 +315,15 @@ export function CaptureBar({ label }: { label?: string }) {
         };
         const drafts = listCaptureDrafts(localStorage, session.webId).filter((draft) => {
           const { key, saved } = draft;
-          if (submitting.has(key) || recovering.has(key)) return false;
+          if (submitting.has(key)) return false;
           if (key !== captureKey && heartbeatLive(localStorage, saved.tabId as string, Date.now()))
             return false;
           if (!forOtherStorage(draft, session.storageUrl)) return true;
           // It waits for its own storage (`waiting-elsewhere.ts`), out of this box's way.
-          if (key === captureKey) setAside(draft);
+          if (key === captureKey) {
+            setAside(draft);
+            draftSettled(draft.key);
+          }
           return false;
         });
         const unknown = ({ podRoot }: KeptCaptureDraft["saved"]) => podRoot !== session.storageUrl;
@@ -363,14 +366,17 @@ export function CaptureBar({ label }: { label?: string }) {
             removeExact(orphan.key, orphan.text);
             continue;
           }
-          recovering.add(orphan.key);
+          submitting.add(orphan.key);
           void createNote
             .current({ ...input, labels }, pinned, colour, ...extra(kept))
             .then(() => removeExact(orphan.key, orphan.text))
             .catch(() => {
               /* Keep failed recoveries for the next mount. */
             })
-            .finally(() => recovering.delete(orphan.key));
+            .finally(() => {
+              submitting.delete(orphan.key);
+              draftSettled(orphan.key);
+            });
         }
       } catch {
         // Empty, invalid or unavailable storage leaves a fresh capture form.
@@ -393,10 +399,10 @@ export function CaptureBar({ label }: { label?: string }) {
       detail.handled = true;
       void latestClose.current();
     };
-    window.addEventListener(captureSettled, settled);
+    window.addEventListener(DRAFT_SETTLED, settled);
     window.addEventListener(captureRetry, retry);
     return () => {
-      window.removeEventListener(captureSettled, settled);
+      window.removeEventListener(DRAFT_SETTLED, settled);
       window.removeEventListener(captureRetry, retry);
     };
   }, [session.webId, session.storageUrl, captureKey, tabId]);

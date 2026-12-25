@@ -1,8 +1,12 @@
 // AUTHORED-BY Claude Opus 5.5
+import { useState } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
+import { CaptureBar } from "../src/apps/notes/components/capture-bar";
+import { draftSettled, submittingDrafts } from "../src/apps/notes/lib/offline/capture-drafts";
 import { enqueueCapture, listQueuedCaptures } from "../src/apps/notes/lib/offline/capture-queue";
 import { createNoteCopies } from "../src/apps/notes/lib/offline/copies";
 import { notesSnapshotKey, writeNotesSnapshot } from "../src/apps/notes/lib/offline/snapshot";
+import { getPendingDrafts } from "../src/apps/notes/state/draft-registry";
 import { NotesProvider, useNotesContext } from "../src/apps/notes/state/notes-context";
 import { CAPTURE_RETRY_MAX_MS, CAPTURE_RETRY_MS } from "../src/apps/notes/state/offline";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
@@ -60,9 +64,12 @@ function fixture(pod = createDemoPod({ root: POD })) {
     reset: async () => {},
   };
   let value!: ReturnType<typeof useNotesContext>;
+  let openBox: (open: boolean) => void = () => {};
   function Harness() {
     value = useNotesContext();
-    return null;
+    const [box, setBox] = useState(false);
+    openBox = setBox;
+    return box ? h(CaptureBar) : null;
   }
   const accounts = (webIds: string[], status: string) =>
     ({ status, accounts: webIds.map((webId) => ({ webId })) }) as unknown as AccountsContextValue;
@@ -82,6 +89,8 @@ function fixture(pod = createDemoPod({ root: POD })) {
         const url = input instanceof Request ? input.url : String(input);
         return !url.startsWith(`${POD}settings/`);
       }).length,
+    /** Go to a page that has the box for new notes. */
+    openBox: () => act(async () => openBox(true)),
     setMode(next: Mode) {
       mode = next;
     },
@@ -759,6 +768,101 @@ it("keeps a new note that was being written for another storage out of this one"
     await s.value.elsewhere[0]?.discard();
   });
   expect(localStorage.getItem(key)).toBeNull();
+  expect(s.value.elsewhere).toEqual([]);
+});
+
+/** A new note this very tab was writing for the other storage. */
+function ownDraft() {
+  const { tabId } = getPendingDrafts(WEBID);
+  const key = `notes-capture-draft:${tabId}`;
+  localStorage.setItem(
+    key,
+    JSON.stringify({
+      webId: WEBID,
+      podRoot: OTHER,
+      title: "Else",
+      body: "",
+      labels: [],
+      pinned: false,
+      colour: "default",
+      tabId,
+    }),
+  );
+  return key;
+}
+const keptDrafts = () =>
+  Object.keys(localStorage).filter((key) => key.startsWith("notes-capture-draft"));
+
+// The box moves this tab's draft to a key of its own. The list went on naming the old one, so
+// the note was saved again at each press and Discard deleted nothing.
+it("saves this tab's draft for another storage once, beside the box", async () => {
+  ownDraft();
+  const s = fixture();
+  await s.mount();
+  const before = s.value.elsewhere[0];
+  await s.openBox();
+  const [item] = s.value.elsewhere;
+  await act(async () => {
+    // Both what is listed now and what a press may still hold from before the box opened.
+    await before?.saveHere?.();
+    await item?.saveHere?.();
+    await item?.saveHere?.();
+  });
+  expect(s.value.notes.map((note) => note.title)).toEqual(["Else"]);
+  expect(s.value.elsewhere).toEqual([]);
+  expect(keptDrafts()).toEqual([]);
+});
+
+it("discards this tab's draft for another storage at the first press, beside the box", async () => {
+  ownDraft();
+  const s = fixture();
+  await s.mount();
+  await s.openBox();
+  expect(waitingTitles(s)).toEqual([["Else", OTHER]]);
+  await act(async () => {
+    await s.value.elsewhere[0]?.discard();
+  });
+  expect(keptDrafts()).toEqual([]);
+  expect(s.value.elsewhere).toEqual([]);
+  expect(s.value.notes).toEqual([]);
+});
+
+// Its create goes to its own storage: saving it here as well made a second note.
+it("lists a draft being sent to another storage only if that fails", async () => {
+  const key = ownDraft();
+  submittingDrafts.add(key);
+  const s = fixture();
+  await s.mount();
+  expect(s.value.elsewhere).toEqual([]);
+  submittingDrafts.delete(key);
+  await act(async () => draftSettled(key));
+  const [item] = s.value.elsewhere;
+  expect(item?.title).toBe("Else");
+  submittingDrafts.add(key);
+  await act(async () => {
+    await item?.saveHere?.();
+    await item?.discard();
+  });
+  submittingDrafts.delete(key);
+  expect(s.value.notes).toEqual([]);
+  expect(keptDrafts()).toEqual([key]);
+});
+
+it("keeps a draft that could not be saved here, and saves it once when pressed twice", async () => {
+  ownDraft();
+  const s = fixture();
+  await s.mount();
+  s.setMode("http");
+  await act(async () => {
+    await expect(s.value.elsewhere[0]?.saveHere?.()).rejects.toBeDefined();
+  });
+  expect(waitingTitles(s)).toEqual([["Else", OTHER]]);
+  s.setMode("ok");
+  const [item] = s.value.elsewhere;
+  await act(async () => {
+    await Promise.all([item?.saveHere?.(), item?.saveHere?.()]);
+  });
+  expect(s.value.notes.map((note) => note.title)).toEqual(["Else"]);
   expect(s.value.elsewhere).toEqual([]);
 });
 

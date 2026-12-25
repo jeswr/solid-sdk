@@ -43,6 +43,14 @@ export interface KeptCaptureDraft {
   saved: CaptureDraft;
 }
 
+/** The drafts, by key, that this page is saving as notes right now. */
+export const submittingDrafts = new Set<string>();
+/** Told to this page, which gets no `storage` event of its own, with the draft's key. */
+export const DRAFT_SETTLED = "notes-capture-settled";
+/** A draft was saved, could not be saved, or has another key now. */
+export const draftSettled = (key: string) =>
+  window.dispatchEvent(new CustomEvent(DRAFT_SETTLED, { detail: key }));
+
 /** This account's drafts, whatever storage they are for. Damaged and foreign ones are left alone. */
 export function listCaptureDrafts(
   storage: Pick<Storage, "key" | "length" | "getItem">,
