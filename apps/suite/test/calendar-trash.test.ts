@@ -170,6 +170,12 @@ describe("deleting an event", () => {
     expect(calendars.filter((at) => at.includes(".trash"))).toEqual([]);
     expect(on.notKept).not.toHaveBeenCalled();
   });
+  it("only sends a deletion that asks for no copy", async () => {
+    const send = vi.fn(async () => null);
+    await on.trash.removing({ kind: "delete", url, etag: '"1"' }, send);
+    expect(send).toHaveBeenCalledOnce();
+    expect(on.net.calls).toEqual([]);
+  });
   it("copies it before it goes", async () => {
     await on.remove();
     const copied = on.net.calls.findIndex(
