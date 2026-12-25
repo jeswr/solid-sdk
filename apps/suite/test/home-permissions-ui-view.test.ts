@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import type { AgentRow, PermissionLine } from "../src/apps/home/lib/permissions";
 import {
   accessLeft,
-  accessRequestsEnabled,
   accountLine,
   agentHref,
   agentId,
@@ -27,6 +26,7 @@ import {
   uncheckedNotice,
   visibleRows,
 } from "../src/apps/home/lib/permissions/view";
+import { accessRequestsEnabled } from "../src/shell/share/requests-on";
 
 const root = "https://pod.test/";
 const resource = {

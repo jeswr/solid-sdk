@@ -11,7 +11,7 @@ import { LINKS, PEOPLE, type Person } from "@/lib/demo-pod/story/facts";
 import { encodeRef } from "@/lib/refs";
 import { sharedItemHref } from "@/lib/shared/items";
 import type { SuiteNotification } from "../lib/notifications-model";
-import { REQUESTS_HREF } from "./request-source";
+import { REQUESTS_HREF } from "../share/requests-on";
 
 const HOUR = 3_600_000;
 /** The friends' pod. Not imported from the seed's constants: the native build has none of them. */

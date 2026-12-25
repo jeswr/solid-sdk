@@ -17,12 +17,10 @@ import {
   UNDATED,
 } from "../lib/notifications-model";
 import { readAskedItem } from "../share/asked-item";
+import { REQUESTS_HREF } from "../share/requests-on";
 import type { BlockedSenders } from "./blocked-senders";
 
 type Reader = Pick<PodSession, "fetch" | "webId" | "storageUrl" | "mode">;
-
-/** Where every access request is reviewed: Home's consent sheet previews what approval grants. */
-export const REQUESTS_HREF = "/permissions/requests";
 
 /**
  * A request is reviewed, approved or denied only at /permissions/requests, whose ConsentSheet
