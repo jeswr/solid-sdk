@@ -78,5 +78,23 @@ test("a trip reopens with no connection and sends the new booking on reconnect",
   await page.reload();
   await expect(onward).toContainText("WALK02");
   await expect(flight).toContainText("WALK01");
+
+  // When the person declined offline storage, an open trip is still readable but cannot take edits.
+  const tripUrl = page.url();
+  await page.goto("/settings/offline");
+  const copies = page.getByRole("checkbox", { name: "Keep my recent items available offline" });
+  await copies.uncheck();
+  await expect(copies).not.toBeChecked();
+  await settled(page);
+  await page.goto(tripUrl);
+  await expect(flight).toContainText("WALK01");
+  await ana.context.setOffline(true);
+  try {
+    await expect(page.getByRole("button", { name: "Add bookings", exact: true })).toBeDisabled();
+    await expect(onward).toContainText("WALK02");
+  } finally {
+    await ana.context.setOffline(false);
+  }
+  await expect(page.getByRole("button", { name: "Add bookings", exact: true })).toBeEnabled();
   await page.close();
 });
