@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 /** The functions that the engine suggests while a formula is typed, commonest first. */
-import { CommandType, type ICommandService, type IDisposable } from "@univerjs/core";
-import type { IShortcutService } from "@univerjs/preset-sheets-core";
+import { CommandType, type ICommandService, type IDisposable, type Injector } from "@univerjs/core";
+import { IEditorService, type IShortcutService } from "@univerjs/preset-sheets-core";
 
 /** The functions most formulas use, most used first. */
 const COMMON = (
@@ -37,18 +37,11 @@ export function commonFirst<T extends Suggestion>(search: FunctionSearch<T>): vo
 /** The engine waits this long after a key before it looks for functions, and then has to draw them. */
 const LOOKING_MS = 350;
 const TAB = 9;
+const ESCAPE = 27;
+/** The list's own keys, as the command that they run. */
+const LIST = "formula-embedding-editor.search_function";
 const FINISH = "suite.operation.finish-function";
 const TYPED = "doc.mutation.rich-text-editing";
-
-interface Editor {
-  getEditorId(): string;
-  getDocumentData(): { body?: { dataStream: string } | undefined };
-  getSelectionRanges(): { startOffset: number; collapsed: boolean }[];
-  replaceText(
-    text: string,
-    caret: { startOffset: number; endOffset: number; collapsed: boolean }[],
-  ): void;
-}
 
 /** What a formula becomes when its half-typed function is finished, and where the caret goes. */
 export function finished(
@@ -64,7 +57,7 @@ export function finished(
   if (
     // Part of a sheet's name, a range or some text.
     /[\w.!:'$#\]]$/.test(before.slice(0, start)) ||
-    (before.split('"').length - 1) % 2 === 1 ||
+    /["']/.test(before.replace(/"[^"]*"|'[^']*'/g, "")) ||
     // Something that is whole already.
     /^([a-z]{1,3}\d+|true|false)$/i.test(word) ||
     search.hasDefinedNameDescription(word)
@@ -86,20 +79,23 @@ export function finished(
 export function finishByTab({
   commands,
   shortcuts,
-  editor,
+  injector,
   search,
 }: {
   commands: Pick<ICommandService, "registerCommand" | "onCommandExecuted">;
   /** Null where nothing is drawn. */
   shortcuts: Pick<IShortcutService, "registerShortcut"> | null;
-  /** The one with the caret, in a cell or the formula bar. */
-  editor: () => Editor | null | undefined;
+  /** Knows which one has the caret, in a cell or the formula bar. */
+  injector: Pick<Injector, "get">;
   search: Parameters<typeof finished>[2];
 }): IDisposable {
   if (!shortcuts) return { dispose() {} };
   let typed = 0;
+  /** Escape closed the list, and nothing was typed since. */
+  let refused = false;
   const next = () => {
-    const now = editor();
+    if (refused) return undefined;
+    const now = injector.get(IEditorService).getFocusEditor();
     const [range, ...more] = now?.getSelectionRanges() ?? [];
     if (!now || !range?.collapsed || more.length > 0) return undefined;
     const text = now.getDocumentData().body?.dataStream.replace(/\r\n$/, "") ?? "";
@@ -107,8 +103,12 @@ export function finishByTab({
     return done && { ...done, editor: now };
   };
   const all = [
-    commands.onCommandExecuted(({ id }) => {
-      if (id === TYPED) typed = Date.now();
+    commands.onCommandExecuted(({ id, params }) => {
+      if (id === TYPED) {
+        typed = Date.now();
+        refused = false;
+      } else if (id.includes(LIST) && (params as { keyCode: number }).keyCode === ESCAPE)
+        refused = true;
     }),
     commands.registerCommand({
       id: FINISH,

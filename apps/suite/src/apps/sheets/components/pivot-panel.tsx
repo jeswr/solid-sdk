@@ -10,7 +10,9 @@ import {
   fieldFor,
   orderChoices,
   orderKey,
+  passing,
   pivotProblem,
+  ticked,
   valueFor,
   withFilter,
   withPart,
@@ -19,6 +21,7 @@ import {
 import { sourceText } from "../lib/pivot/formula";
 import {
   type DateGroup,
+  type PivotFilter,
   type PivotSettings,
   type PivotSource,
   type PivotTotals,
@@ -83,28 +86,26 @@ function Part({
   );
 }
 
+/** Boxes shown at once; the search finds the others. */
+const MOST_VALUES = 200;
+
 /** The values of one column that count, ticked. */
 function FilterValues({
   name,
   all,
-  chosen,
-  onChange,
+  filter,
+  onTick,
 }: {
   name: string;
   all: { value: string; shown: string }[];
-  chosen: ReadonlySet<string>;
-  onChange(values: string[]): void;
+  filter: PivotFilter | undefined;
+  onTick(values: string[], on: boolean): void;
 }) {
   const [search, setSearch] = useState("");
   const wanted = search.trim().toLowerCase();
   const listed = all.filter(({ shown }) => shown.toLowerCase().includes(wanted));
-  const set = (values: readonly string[], on: boolean) =>
-    onChange(
-      all.flatMap(({ value }) =>
-        (values.includes(value) ? on : chosen.has(value)) ? [value] : [],
-      ),
-    );
-  const every = listed.every(({ value }) => chosen.has(value));
+  const passes = passing(filter);
+  const every = listed.every(({ value }) => passes(value));
   return (
     <fieldset className="sht-pivot-values">
       <legend className="suite-sr-only">Show these values of {name}</legend>
@@ -122,7 +123,7 @@ function FilterValues({
           type="checkbox"
           checked={every}
           onChange={() =>
-            set(
+            onTick(
               listed.map(({ value }) => value),
               !every,
             )
@@ -131,17 +132,28 @@ function FilterValues({
         {wanted ? "All that were found" : "All"}
       </label>
       <div className="sht-pivot-scroll">
-        {listed.map(({ value, shown }) => (
+        {listed.slice(0, MOST_VALUES).map(({ value, shown }) => (
           <label key={value} className="sht-tool-check">
             <input
               type="checkbox"
-              checked={chosen.has(value)}
-              onChange={(event) => set([value], event.target.checked)}
+              checked={passes(value)}
+              onChange={(event) => onTick([value], event.target.checked)}
             />
             {shown || "(empty)"}
           </label>
         ))}
       </div>
+      {listed.length > MOST_VALUES && (
+        <p className="sht-tool-note">
+          These are the first {MOST_VALUES} of {listed.length.toLocaleString("en-GB")} values. Find
+          the others by typing part of them.
+        </p>
+      )}
+      {!all.some(({ value }) => passes(value)) && (
+        <p className="sht-tool-note" role="status">
+          Tick at least one value. Until then the table stays as it was.
+        </p>
+      )}
     </fieldset>
   );
 }
@@ -162,6 +174,8 @@ function Settings({
   const { columns } = source;
   /** Filters that let everything through so far, which the formula knows nothing of. */
   const [open, setOpen] = useState<number[]>([]);
+  /** Columns with every value unticked, on the way to choosing a few. */
+  const [cleared, setCleared] = useState<number[]>([]);
   const name = (index: number) => columnName(columns, index);
   const kind = (index: number) => columns.find((each) => each.index === index)?.kind;
   const orders = orderChoices(settings, columns);
@@ -338,6 +352,8 @@ function Settings({
             column,
           );
           const now = settings.filters.find((each) => each.column === column);
+          const filter = cleared.includes(column) ? { column, values: [] } : now;
+          const others = cleared.filter((each) => each !== column);
           return (
             <li key={column} className="sht-pivot-filter">
               <span className="sht-pivot-name">{name(column)}</span>
@@ -346,6 +362,7 @@ function Settings({
                 variant="ghost"
                 onClick={() => {
                   setOpen(open.filter((each) => each !== column));
+                  setCleared(others);
                   if (now)
                     onChange({
                       ...settings,
@@ -358,11 +375,14 @@ function Settings({
               <FilterValues
                 name={name(column)}
                 all={all}
-                chosen={new Set(now?.values ?? all.map(({ value }) => value))}
-                onChange={(values) => {
-                  if (!values.length) return;
+                filter={filter}
+                onTick={(values, on) => {
+                  const next = ticked(filter ?? { column, values: [], except: true }, values, on);
+                  const every = all.map(({ value }) => value);
                   if (!open.includes(column)) setOpen([...open, column]);
-                  onChange(withFilter(settings, { column, values }, all.length));
+                  if (!every.some(passing(next))) return setCleared([...others, column]);
+                  setCleared(others);
+                  onChange(withFilter(settings, next, every));
                 }}
               />
             </li>
@@ -491,7 +511,9 @@ export function PivotPanel({
     return (
       <ToolPanel title="Pivot table" onClose={onClose}>
         <p className="sht-tool-note">
-          The formula of this table was written by hand, so change it in the formula bar.
+          {pivot?.formula.includes("#REF!")
+            ? ERRORS["#REF!"]
+            : "The formula of this table was written by hand, so change it in the formula bar."}
         </p>
       </ToolPanel>
     );

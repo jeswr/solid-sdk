@@ -33,6 +33,8 @@ export interface CellLook {
   readonly degrees: number | "stacked";
   readonly pattern: string;
   readonly merged: boolean;
+  /** How many separate groups of cells are selected. What follows is about the last of them. */
+  readonly groups: number;
   /** How many rows and columns are selected, and whether they are whole ones. */
   readonly rows: number;
   readonly columns: number;
@@ -52,6 +54,8 @@ export interface CellLook {
   readonly gridlines: boolean;
   readonly frozen: boolean;
   readonly hiddenSheets: readonly { id: string; name: string }[];
+  /** Whether there is a filter on the sheet. */
+  readonly filtered: boolean;
 }
 
 const ALIGN: readonly CellLook["align"][] = [undefined, "left", "centre", "right"];
@@ -71,9 +75,10 @@ export interface BarDeps {
   workbook: () => FWorkbook;
   /** Whether cells can be changed now. */
   open: () => boolean;
+  filtered: () => boolean;
 }
 
-export function engineBar({ injector, commands, workbook, open }: BarDeps) {
+export function engineBar({ injector, commands, workbook, open, filtered }: BarDeps) {
   const here = () => {
     const book = workbook();
     return { unitId: book.getId(), subUnitId: book.getActiveSheet().getSheetId() };
@@ -82,7 +87,8 @@ export function engineBar({ injector, commands, workbook, open }: BarDeps) {
     const book = workbook();
     const sheet = book.getActiveSheet();
     const raw = sheet.getSheet();
-    const selection = injector.get(SheetsSelectionsService).getCurrentLastSelection();
+    const selections = injector.get(SheetsSelectionsService);
+    const selection = selections.getCurrentLastSelection();
     const range = selection?.range ?? { startRow: 0, endRow: 0, startColumn: 0, endColumn: 0 };
     const row = selection?.primary?.actualRow ?? range.startRow;
     const column = selection?.primary?.actualColumn ?? range.startColumn;
@@ -113,6 +119,7 @@ export function engineBar({ injector, commands, workbook, open }: BarDeps) {
             merge.startColumn <= range.endColumn &&
             merge.endColumn >= range.startColumn,
         ),
+      groups: selections.getCurrentSelections().length,
       rows: range.endRow - range.startRow + 1,
       columns: range.endColumn - range.startColumn + 1,
       whole: WHOLE[selection?.range.rangeType ?? 0],
@@ -131,6 +138,7 @@ export function engineBar({ injector, commands, workbook, open }: BarDeps) {
         .getSheets()
         .filter((each) => each.isSheetHidden())
         .map((each) => ({ id: each.getSheetId(), name: each.getSheetName() })),
+      filtered: filtered(),
     };
   };
   return {

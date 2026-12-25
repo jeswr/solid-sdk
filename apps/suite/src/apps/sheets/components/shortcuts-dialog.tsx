@@ -10,23 +10,30 @@ import {
   Kbd,
 } from "@jeswr/suite-ui";
 import { useState } from "react";
-import { keyText, onMac, SHORTCUTS } from "../lib/shortcuts";
+import { COMMENT_KEYS, keyText, onMac, SHORTCUTS } from "../lib/shortcuts";
 
-/** Every key that works in a spreadsheet, found by what it does or by the key. */
+/** Every key that works for this person in a spreadsheet, found by what it does or by the key. */
 export function ShortcutsDialog({
   open,
   onOpenChange,
   onClosed,
+  viewOnly,
+  comments,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** The keyboard goes back to the cells. */
   onClosed: () => void;
+  /** Only what a reader can use is listed. */
+  viewOnly: boolean;
+  /** Whether this person can comment. */
+  comments: boolean;
 }) {
   const [search, setSearch] = useState("");
   const mac = open && onMac();
   const words = search.toLowerCase().split(/\s+/).filter(Boolean);
-  const found = SHORTCUTS.filter(({ label, keys, group }) => {
+  const found = SHORTCUTS.filter(({ label, keys, group, reads }) => {
+    if (viewOnly && (!reads || (keys === COMMENT_KEYS && !comments))) return false;
     const text = `${label} ${keyText(keys, mac)} ${keys} ${group}`.toLowerCase();
     return words.every((word) => text.includes(word));
   });

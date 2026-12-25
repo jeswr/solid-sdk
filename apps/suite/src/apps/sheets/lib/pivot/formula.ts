@@ -5,6 +5,7 @@ import { formulaReferences } from "../refs/formula";
 import type { AxisRange, Reference } from "../refs/model";
 import { formatA1, parseA1 } from "../refs/notation";
 import {
+  ANY_ERROR,
   BY_NAME,
   type DateGroup,
   type PivotField,
@@ -50,8 +51,37 @@ const field = (source: PivotSource, { column, group }: PivotField) => {
 const beside = (parts: string[]) =>
   parts.length > 1 ? `HSTACK(${parts.join(",")})` : parts.join();
 const quoted = (value: string) => `"${value.replaceAll('"', '""')}"`;
-const filter = (source: PivotSource, { column, values }: PivotFilter) =>
-  `ISNUMBER(XMATCH(${columnRef(source, column)}&"",{${values.map(quoted).join(",")}}))`;
+
+/** Stands round each value of a filter. Nobody types it, and Excel can store it. */
+const EDGE = "\u241f";
+/** Excel takes no more than 255 characters between two quotes. */
+const LONGEST = 200;
+const longText = (text: string) =>
+  Array.from({ length: Math.ceil(text.length / LONGEST) }, (_, at) =>
+    quoted(text.slice(at * LONGEST, (at + 1) * LONGEST)),
+  ).join("&");
+/**
+ * Looks each cell up in one text of all the values. XMATCH would do, but the engine takes a `*` or
+ * `?` in the cell for a pattern, where Excel doesn't.
+ */
+const filterOf = (ref: string, values: readonly string[], except: boolean) =>
+  `${except ? "ISERROR" : "ISNUMBER"}(FIND(LOWER("${EDGE}"&IFERROR(${ref}&"","${ANY_ERROR}")&"${EDGE}"),LOWER(${longText(`${EDGE}${values.join(EDGE)}${EDGE}`)})))`;
+const filter = (source: PivotSource, { column, values, except }: PivotFilter) =>
+  filterOf(columnRef(source, column), values, !!except);
+const TEXT = '"(?:[^"]|"")*"';
+const FILTER = new RegExp(
+  `(ISNUMBER|ISERROR)\\(FIND\\(LOWER\\("${EDGE}"&IFERROR\\(([^"]*?)&"","${ANY_ERROR}"\\)&"${EDGE}"\\),LOWER\\((${TEXT}(?:&${TEXT})*)\\)\\)\\)`,
+  "gi",
+);
+/** How filters were written until December 2026. */
+const OLD_FILTER = new RegExp(
+  `ISNUMBER\\(XMATCH\\(([^"]*?)&"",\\{(${TEXT}(?:,${TEXT})*)\\}\\)\\)`,
+  "gi",
+);
+const textsOf = (list: string) =>
+  [...list.matchAll(new RegExp(TEXT, "g"))].map(([text]) =>
+    text.slice(1, -1).replaceAll('""', '"'),
+  );
 
 /** The column to order by, as PIVOTBY counts them: the fields first, and then the values. */
 const orderOf = ({ by, descending }: PivotOrder, fields: number) => {
@@ -135,8 +165,11 @@ function spelled(formula: string): string {
  * The settings behind a pivot formula. Undefined for one that the panel could not have written,
  * such as a formula changed by hand or one whose data is gone.
  */
-export function readPivot(formula: string): PivotSettings | undefined {
-  if (!isPivot(formula)) return undefined;
+export function readPivot(written: string): PivotSettings | undefined {
+  if (!isPivot(written)) return undefined;
+  const formula = written.replace(OLD_FILTER, (_, ref: string, list: string) =>
+    filterOf(ref, textsOf(list), false),
+  );
   const args = inside(formula.replace(/^=\s*(?:_xlfn\.)?/i, ""), "PIVOTBY")?.map((arg) =>
     arg.trim(),
   );
@@ -165,14 +198,14 @@ export function readPivot(formula: string): PivotSettings | undefined {
         FUNCTIONS[summary].toUpperCase() === text.replace(/^_xleta\.|\s/gi, "").toUpperCase(),
     ),
   );
-  const filters = at(9)
-    ? [...at(9).matchAll(/XMATCH\(([\s\S]*?)&"",\{((?:"(?:[^"]|"")*",?)+)\}\)/gi)].map(
-        ([, ref, list]) => ({
-          column: columnOf(ref as string)?.column ?? -1,
-          values: split(list as string).map((value) => value.slice(1, -1).replaceAll('""', '"')),
-        }),
-      )
-    : [];
+  const filters = [...at(9).matchAll(FILTER)].map(([, test, ref, list]): PivotFilter => {
+    const values = textsOf(list as string)
+      .join("")
+      .split(EDGE)
+      .slice(1, -1);
+    const column = columnOf(ref as string)?.column ?? -1;
+    return { column, values, ...(/^ISERROR/i.test(test as string) && { except: true }) };
+  });
   const rowFields = fields(0);
   const columnFields = fields(1);
   const settings: PivotSettings = {

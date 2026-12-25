@@ -12,11 +12,16 @@ The editor has one header (back, name, save state, comments, charts, Share), one
 (File, Edit, View, Insert, Format, Data, Help) and the suite's own toolbar
 (`components/sheet-toolbar.tsx`; Univer's is off). Below 1024 px the menus fold into one Menu
 button. On a computer, tools that don't fit move into "More tools"; on a phone the bar scrolls
-sideways, most used first. A view-only spreadsheet shows only zoom, comment and filter.
+sideways, most used first, and a list there opens on a tap, not as the finger lands. A view-only
+spreadsheet shows only zoom, filter and, on a phone, comment. The menus are one Tab stop: the left
+and right arrows and the mouse move an open one to its neighbour, as in Google Sheets.
 `lib/command-menus.ts` lists the menu entries and `lib/engine/commands.ts` maps each to a Univer
 command. `lib/engine/bar.ts` reads how the selected cells look (`engine.look()`), for the pressed
 states. `lib/shortcuts.ts` is the one list of keys: ours, which `hooks/use-shortcuts.ts` takes
-before Univer does, and Univer's own, for Help → Keyboard shortcuts (Ctrl+/). Number formats and
+before Univer does, and Univer's own, for Help → Keyboard shortcuts (Ctrl+/), where viewers see
+only those that they can use. "Mod" there is Command on a Mac and "Ctrl" is Control on both, where
+macOS keeps the Command keys for itself. Our keys do nothing in a text box, on a chart or behind a
+window. Number formats and
 the currency follow the language and region chosen in Settings (`lib/engine/number-formats.ts`).
 
 An entry runs after its menu has
@@ -100,7 +105,8 @@ where they are. Rows at the bottom whose formulas add up the rows above stay the
 formulas follow their row and keep their other references (`lib/engine/sort-plan.ts`); the
 dialog counts formulas elsewhere that read rows which move. Univer's own sort commands open
 the same dialog. A sort is one undo step, and closing the dialog returns focus to the cells.
-The menu also creates/removes a range filter and clears its criteria.
+The menu also creates/removes a range filter and clears its criteria. A filter has no key of its
+own: Ctrl+Shift+L aligns left, as in Google Sheets.
 The column header filter controls offer values and conditions. Filter resources round-trip
 in `workbook.json`; CSV exports and JSON-LD column inference always include every row.
 Sorting changes cell contents, so comment anchors, drafts and chart source addresses stay
@@ -119,8 +125,8 @@ Print menu gets the first 25 pages. Printing never writes. The phone app's web v
 so there the window says to use the browser.
 
 Edit → Find and replace opens Univer's search dialog with match case, whole cell,
-values/formulas and current sheet/all sheets options. Ctrl/Cmd+H opens it anywhere in the
-editor; Ctrl/Cmd+F opens it from the grid, leaving browser Find available elsewhere.
+values/formulas and current sheet/all sheets options. Ctrl+H (Control on a Mac too) opens it anywhere
+in the editor except behind a window; Ctrl/Cmd+F opens it from the grid, leaving browser Find available elsewhere.
 View-only users can find and filter locally; sort and replacement commands are blocked.
 Local viewer filters are omitted from snapshots used for copying/downloading and saving,
 and discarded when Write is restored. That transition also clears local undo history.
@@ -284,10 +290,10 @@ Malformed/foreign targets and empty or over-10,000-character bodies are isolated
 when listing; missing dates, body nodes and selector fields are rejected.
 
 The labelled Comments region contains a thread list with replies, own-comment
-edit/delete actions and resolve/reopen. The toolbar's Comment button and
-Ctrl+Alt+M capture the selected cell; selecting a thread navigates the grid, and
+edit/delete actions and resolve/reopen. The header's Comment button (the toolbar's on a
+phone), Insert → Comment and Ctrl+Alt+M (Option+Command+M on a Mac) capture the selected cell; selecting a thread navigates the grid, and
 selecting its cell highlights the thread. The toolbar counts threads on the active
-sheet. There is no canvas marker or thread-comment preset dependency. Append
+sheet. Somebody who can't comment, or is offline, finds these off, with the reason. There is no canvas marker or thread-comment preset dependency. Append
 permission on the comments container enables adding/replying even when the grid
 is view-only. Edit/delete appear only when the claimed creator matches the signed-in
 WebID and that comment resource advertises user Write in `WAC-Allow`. Resolution
@@ -351,18 +357,23 @@ View-only users get Column stats and Named ranges, which write nothing for them.
 
 - **Checkbox and drop-down** (Insert) are data validation rules. Space ticks the selected boxes.
   A drop-down starts from the values in the column.
-- **Remove duplicates** takes out whole rows, or only the table's part when other cells stand
+- **Remove duplicates** ignores capitals, as pivot tables do. It takes out whole rows, or only the table's part when other cells stand
   beside it, and refuses filtered or merged rows. **Trim whitespace** and **Split text to columns**
-  leave formulas alone; a split asks before it replaces filled cells.
+  leave formulas alone; a split asks before it replaces filled cells. A new column of a split becomes
+  numbers by the same rules as an imported one.
 - **Pivot tables** are one `PIVOTBY` formula on a new sheet, with the arguments of Excel's function
   (`lib/pivot`). There is no other record of them: the panel reads its settings back from the
   formula, and leaves one that it couldn't have written to the formula bar. Months are the first
-  day of the month, quarters are text and years are numbers.
-- **Named ranges** are the engine's defined names.
+  day of the month, quarters are text and years are numbers. A filter made by unticking keeps "all
+  but these", so values added later count. Filters compare text with FIND, without case; those
+  written with XMATCH until December 2026 are still read, and rewritten at the next change.
+- **Named ranges** are the engine's defined names. Deleting one breaks the formulas that use it; the
+  message's Undo puts both back.
 
 A formula that fills several cells saves only its own cell. `forgetSpillResults` has the engine work
 such formulas out again on opening, without a save, and `withSpills` fills the cells in for
-downloads and charts.
+downloads and charts. The list has no engine, so it asks the person to open such a workbook to
+download it (`lacksFilled`).
 
 ## Collaboration
 
@@ -575,18 +586,21 @@ file; `.tsv`/`.tab` names and the TSV media type select tab. Files the strict re
 (ragged rows, an ambiguous delimiter, bare CR line endings) fall back to the tolerant reader
 with the delimiter used most in the first record, and are padded to a rectangle. When that
 record has semicolons and every comma sits between two digits (`1,5;2,5`, a headerless export
-with decimal commas), semicolon is the delimiter. A column
-whose values are all canonically written numbers (`String(Number(v)) === v`) or lowercase
-`true`/`false` becomes number or boolean cells; a text header above such a column stays text.
-So does a column of amounts that all have the same decimals (`4.50`, `12.25`), whose zeros stay
-on show. Everything else stays text, including dates, formula-looking fields, leading-zero
-identifiers and a mix such as `1.9` and `1.10`. Imports accept what Excel import accepts: 2,000,000 cells, 100,000 rows, 16,384 columns and
+with decimal commas), semicolon is the delimiter. Where most
+values of a column are numbers they become number cells that look as they are written (`4.50`,
+`1,200`), and other words between them, such as N/A, stay text. A column stays text as a whole
+when it holds a number that would lose something or can't be read for sure: leading zeros, more
+than 15 digits, `1,5`, `£5`, `(5.00)`, or versions such as `1.9` and `1.10`. Dates written year
+first become dates; `05/01/2026` stays text, as the file doesn't say which number is the month.
+Columns of `true`/`false` or `TRUE`/`FALSE` become booleans. A heading above the values and
+formula-looking fields stay text. Imports accept what Excel import accepts: 2,000,000 cells, 100,000 rows, 16,384 columns and
 20 million characters (`DELIMITED_IMPORT_LIMITS`, from the xlsx `LIMITS` through
 `CSV_IMPORT_LIMITS`), and report "This file is too large to import…" beyond that. The csv
 library's own `CSV_LIMITS` (100,000 cells) still bound its other uses.
 Files that aren't UTF-8 are read as UTF-16 or Windows-1252; a few bad bytes in a UTF-8 file cost
 only those characters.
-The canonical per-sheet CSV projections are unchanged. Downloaded CSV files (File → Download
+The canonical per-sheet CSV projections write a day whose format is `yyyy-mm-dd` that way, and other
+dates as day numbers. Downloaded CSV files (File → Download
 as CSV and the all-sheets .zip) prefix text cells that start with `=`, `+`, `-`, `@`, tab or
 CR with `'`, so a spreadsheet application opening the file shows them as text instead of
 running them; number and boolean cells are unchanged. Drive's Open with

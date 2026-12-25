@@ -5,14 +5,15 @@ import { FormatDialog, type FormatDialogName } from "../src/apps/sheets/componen
 import { SheetToolbar } from "../src/apps/sheets/components/sheet-toolbar";
 import { ShortcutsDialog } from "../src/apps/sheets/components/shortcuts-dialog";
 import { useSheetShortcuts } from "../src/apps/sheets/hooks/use-shortcuts";
-import { fullScreen, paste } from "../src/apps/sheets/lib/command-menus";
+import { fullScreen } from "../src/apps/sheets/lib/command-menus";
 import type { SheetEngine } from "../src/apps/sheets/lib/contract";
 import type { CellLook } from "../src/apps/sheets/lib/engine/bar";
+import { paste } from "../src/apps/sheets/lib/shortcuts";
 import { act, click, h, key, mount } from "./drive-ui-dom";
 
 const written = (digits: string) => `#${digits}`;
 
-const toast = vi.hoisted(() => ({ error: vi.fn() }));
+const toast = vi.hoisted(() => Object.assign(vi.fn(), { error: vi.fn() }));
 vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<typeof import("@jeswr/suite-ui")>()),
   toast,
@@ -36,6 +37,7 @@ const PLAIN: CellLook = {
   merged: false,
   rows: 1,
   columns: 1,
+  groups: 1,
   whole: undefined,
   hiddenRows: false,
   hiddenColumns: false,
@@ -49,6 +51,7 @@ const PLAIN: CellLook = {
   gridlines: true,
   frozen: false,
   hiddenSheets: [],
+  filtered: false,
 };
 function fake(first: Partial<CellLook> = {}) {
   let look = { ...PLAIN, ...first };
@@ -67,7 +70,6 @@ function fake(first: Partial<CellLook> = {}) {
       return () => {};
     },
     focus: () => said.push("focus"),
-    hasFilter: () => false,
     run: note("run"),
     change: note("change"),
     setNumberFormat: note("format"),
@@ -107,6 +109,7 @@ async function type(input: HTMLElement, value: string) {
 }
 afterEach(() => {
   localStorage.clear();
+  toast.mockClear();
   toast.error.mockClear();
 });
 
@@ -144,6 +147,52 @@ it("shows how the selected cells look, and follows the selection", async () => {
     ["filter"],
     ["link"],
   ]);
+});
+
+// It still said "Create a filter", unpressed, over a filter.
+it("shows whether the sheet has a filter as soon as that changes", async () => {
+  const f = fake();
+  await mount(h(SheetToolbar, { ...props, engine: f.engine }));
+  expect(named("Create a filter").getAttribute("aria-pressed")).toBe("false");
+  await f.show({ filtered: true });
+  expect(named("Remove filter").getAttribute("aria-pressed")).toBe("true");
+  // Ctrl+Shift+L aligns left, as in Google Sheets.
+  expect(named("Remove filter").getAttribute("aria-keyshortcuts")).toBeNull();
+});
+
+// It showed "left" for a number, which is drawn on the right.
+it("claims no side for a cell that was given none", async () => {
+  const f = fake();
+  await mount(h(SheetToolbar, { ...props, engine: f.engine }));
+  const picture = () => named("Align").querySelector("svg")?.innerHTML;
+  const none = picture();
+  const sides = new Set([none]);
+  for (const align of ["left", "centre", "right"] as const) {
+    await f.show({ align });
+    sides.add(picture());
+  }
+  expect(sides.size).toBe(4);
+});
+
+// A swipe along a phone's bar opened whichever list the finger landed on.
+it("opens a list by touch when the finger lifts, and by mouse when it presses", async () => {
+  const f = fake();
+  await mount(h(SheetToolbar, { ...props, phone: true, engine: f.engine }));
+  const press = (type: string, pointerType: string) =>
+    act(() => {
+      const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0 });
+      Object.defineProperty(event, "pointerType", { value: pointerType });
+      named("Align").dispatchEvent(event);
+    });
+  const list = () => document.querySelector('[role="menu"]');
+  await press("pointerdown", "touch");
+  expect(list()).toBeNull();
+  await press("click", "touch");
+  expect(list()).not.toBeNull();
+  await key(named("Left"), "Escape");
+  await closed();
+  await press("pointerdown", "mouse");
+  expect(list()).not.toBeNull();
 });
 
 it("is one Tab stop, with arrow keys inside", async () => {
@@ -305,6 +354,23 @@ it("keeps only what a reader can use in a view-only spreadsheet", async () => {
   expect(names()).toEqual(["Zoom: 100%", "Add comment", "Create a filter"]);
   await click(named("Add comment"));
   expect(comment).toHaveBeenCalledOnce();
+  // It gave no form and no reason.
+  comment.mockClear();
+  await ui.render(
+    h(SheetToolbar, {
+      ...props,
+      engine: f.engine,
+      locked: true,
+      viewOnly: true,
+      comment,
+      commentOff: "Reconnect to comment.",
+    }),
+  );
+  expect(named("Add comment").getAttribute("aria-disabled")).toBe("true");
+  expect(named("Add comment").getAttribute("aria-description")).toBe("Reconnect to comment.");
+  await click(named("Add comment"));
+  expect(comment).not.toHaveBeenCalled();
+  expect(toast).toHaveBeenCalledWith("Reconnect to comment.");
   // Held only for a moment, the buttons stay where they are.
   const print = vi.fn();
   await ui.render(
@@ -334,6 +400,25 @@ it("puts what does not fit behind one button, by name, and everything on a phone
     expect(names().at(-1)).toBe("More tools");
     await click(named("More tools"));
     expect(named("Bold").textContent).toBe("Bold");
+    // The right arrow closed the panel and went to Undo, and up and down did nothing.
+    await act(() => named("Bold").focus());
+    await key(named("Bold"), "ArrowRight");
+    expect(document.activeElement).toBe(named("Bold"));
+    await key(named("Bold"), "ArrowDown");
+    expect(document.activeElement).toBe(named("Italic"));
+    await key(named("Italic"), "ArrowUp");
+    // Over the box for the size, where these keys change the size.
+    await key(named("Bold"), "ArrowUp");
+    await key(named("Bigger text"), "ArrowUp");
+    expect(document.activeElement).toBe(named("Smaller text"));
+    // On a button that opens a list, down goes on to the next one too.
+    await act(() => named("Align").focus());
+    await key(named("Align"), "ArrowDown");
+    expect(document.activeElement).toBe(named("Align up or down"));
+    await key(named("Align up or down"), "End");
+    expect(document.activeElement).toBe(named("Functions"));
+    await key(named("Functions"), "Home");
+    expect(document.activeElement).not.toBe(named("Functions"));
     await click(named("Bold"));
     await closed();
     expect(f.said).toEqual(["focus", ["run", "bold"]]);
@@ -349,7 +434,9 @@ it("puts what does not fit behind one button, by name, and everything on a phone
 it("finds shortcuts by what they do or by their keys", async () => {
   const onOpenChange = vi.fn();
   const onClosed = vi.fn();
-  const ui = await mount(h(ShortcutsDialog, { open: true, onOpenChange, onClosed }));
+  const ui = await mount(
+    h(ShortcutsDialog, { open: true, onOpenChange, onClosed, viewOnly: false, comments: true }),
+  );
   const found = () => [...document.querySelectorAll("dt")].map((each) => each.textContent);
   expect(found().length).toBeGreaterThan(40);
   const search = named("Search shortcuts");
@@ -363,9 +450,27 @@ it("finds shortcuts by what they do or by their keys", async () => {
   );
   await key(search, "Escape");
   expect(onOpenChange).toHaveBeenCalledWith(false);
-  await ui.render(h(ShortcutsDialog, { open: false, onOpenChange, onClosed }));
+  await ui.render(
+    h(ShortcutsDialog, { open: false, onOpenChange, onClosed, viewOnly: false, comments: true }),
+  );
   await closed();
   expect(onClosed).toHaveBeenCalledOnce();
+});
+
+it("lists printing, itself and ticking, and for a reader only what a reader can use", async () => {
+  const dialog = (viewOnly: boolean, comments: boolean) =>
+    h(ShortcutsDialog, { open: true, onOpenChange() {}, onClosed() {}, viewOnly, comments });
+  const ui = await mount(dialog(false, true));
+  const found = () => [...document.querySelectorAll("dt")].map((each) => each.textContent);
+  for (const label of ["Print", "Show this list", "Tick or clear a checkbox"])
+    expect(found()).toContain(label);
+  await ui.render(dialog(true, true));
+  for (const label of ["Copy", "Find", "Comment", "Print", "Show this list", "Zoom in", "Go right"])
+    expect(found()).toContain(label);
+  for (const label of ["Undo", "Paste", "Bold", "Delete values", "Edit what the cell holds"])
+    expect(found()).not.toContain(label);
+  await ui.render(dialog(true, false));
+  expect(found()).not.toContain("Comment");
 });
 
 it("sets the size of the selected rows and columns, or fits them to what they hold", async () => {
@@ -459,6 +564,55 @@ it("takes a shortcut in the grid, not while a cell is typed in or outside it, an
   expect(help).toHaveBeenCalledOnce();
 });
 
+// Shift+Space, easily pressed while typing capitals, typed no space and selected the whole row.
+it("leaves its keys to text fields, charts and open windows", async () => {
+  const f = fake();
+  Object.assign(f.engine, { selectWhole: (part: string) => f.said.push(["select", part]) });
+  const help = vi.fn();
+  function Host() {
+    useSheetShortcuts(f.engine, { locked: false, help });
+    return null;
+  }
+  await mount(h(Host));
+  const place = document.createElement("div");
+  place.innerHTML = `<div class="sht-univer">
+    <input id="box"><textarea id="area"></textarea><select id="choice"></select>
+    <span id="tab" contenteditable="true"></span>
+    <div id="__editor_range" data-u-comp="editor" contenteditable="true"></div>
+    <div class="sht-chart-layer"><div id="chart" tabindex="0"></div></div>
+    <div id="__editor___INTERNAL_EDITOR__DOCS_NORMAL" data-u-comp="editor" contenteditable="true"></div>
+    <button id="plain"></button>
+  </div><div class="sht-toolbar"><input id="size"></div>`;
+  document.body.append(place);
+  const send = async (id: string, init: KeyboardEventInit) => {
+    const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+    await act(() => {
+      document.getElementById(id)?.dispatchEvent(event);
+    });
+    return event.defaultPrevented;
+  };
+  const space = { key: " ", code: "Space", shiftKey: true };
+  try {
+    for (const id of ["box", "area", "choice", "tab", "__editor_range", "chart", "size"]) {
+      expect(await send(id, space), id).toBe(false);
+      expect(await send(id, { key: "V", ctrlKey: true, shiftKey: true }), id).toBe(false);
+    }
+    expect(f.said).toEqual([]);
+    expect(await send("__editor___INTERNAL_EDITOR__DOCS_NORMAL", space)).toBe(true);
+    expect(await send("plain", space)).toBe(true);
+    expect(f.said).toHaveLength(2);
+    // The list of shortcuts doesn't open over another window.
+    const slash = { key: "/", ctrlKey: true };
+    expect(await send("box", slash)).toBe(true);
+    expect(help).toHaveBeenCalledOnce();
+    place.insertAdjacentHTML("beforeend", '<div role="dialog"></div>');
+    expect(await send("box", slash)).toBe(true);
+    expect(help).toHaveBeenCalledOnce();
+  } finally {
+    place.remove();
+  }
+});
+
 it("says so when the browser keeps the clipboard or the full screen to itself", async () => {
   await paste({ run: async () => true } as unknown as SheetEngine, "paste");
   await paste(null, "paste");
@@ -468,9 +622,11 @@ it("says so when the browser keeps the clipboard or the full screen to itself", 
     { run: () => Promise.reject(new Error("denied")) } as unknown as SheetEngine,
     "pasteValues",
   );
-  expect(toast.error.mock.calls).toEqual(
-    Array(2).fill(["Your browser didn't let Sheets read what you copied. Press Ctrl+V to paste."]),
-  );
+  const refused = "Your browser didn't let Sheets read what you copied. Press Ctrl+V to paste";
+  expect(toast.error.mock.calls).toEqual([
+    [`${refused}.`],
+    [`${refused} all of it, formatting included.`],
+  ]);
   const root = document.documentElement as unknown as { requestFullscreen: unknown };
   root.requestFullscreen = vi.fn(async () => {});
   await fullScreen();

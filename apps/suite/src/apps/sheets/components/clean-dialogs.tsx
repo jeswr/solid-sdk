@@ -85,7 +85,7 @@ export function RemoveDuplicates({ engine, data, onClose }: ToolProps) {
   return (
     <ToolDialog
       title="Remove duplicates"
-      description={`Looks for rows of ${choice.range} that repeat an earlier one, and keeps the first.`}
+      description={`Looks for rows of ${choice.range} that repeat an earlier one, and keeps the first. Capital letters make no difference.`}
       engine={engine}
       onClose={onClose}
     >

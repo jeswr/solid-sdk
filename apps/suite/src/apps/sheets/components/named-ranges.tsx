@@ -54,17 +54,26 @@ export function NamedRanges({
     const result = data.removeName(name.id);
     if (result.status === "blocked") return void toast.error(result.reason);
     setNames(data.names());
-    toast(`Deleted “${name.name}”`, {
-      duration: 8000,
-      action: {
-        label: "Undo",
-        onClick: () => {
-          const back = data.saveName({ name: name.name, range: name.range });
-          if (back.status === "blocked") toast.error(back.reason);
-          setNames(data.names());
+    const { used, restore } = result;
+    const formulas = (count: number) => (count === 1 ? "1 formula" : `${count} formulas`);
+    toast(
+      `Deleted “${name.name}”${used ? `. ${formulas(used)} used it and can't be worked out now.` : ""}`,
+      {
+        duration: 8000,
+        action: {
+          label: "Undo",
+          onClick: () => {
+            const back = restore();
+            if (back.status === "blocked") toast.error(back.reason);
+            else if (back.lost)
+              toast.error(
+                `“${name.name}” is back, but ${formulas(back.lost)} that used it had been changed. Check ${back.lost === 1 ? "it" : "them"}.`,
+              );
+            setNames(data.names());
+          },
         },
       },
-    });
+    );
   };
   const form = draft && (
     <form

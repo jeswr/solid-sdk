@@ -284,6 +284,10 @@ test("each shortcut does what the list says", async ({ page }) => {
   await expect.poll(async () => (await cell(page, 0, 0)).ht).toBe(2);
   await page.keyboard.press(`${mod}+Shift+R`);
   await expect.poll(async () => (await cell(page, 0, 0)).ht).toBe(3);
+  // This put a filter over the data.
+  await page.keyboard.press(`${mod}+Shift+L`);
+  await expect.poll(async () => (await cell(page, 0, 0)).ht).toBe(1);
+  expect(await page.evaluate(() => window.__sheetsEngine?.hasFilter?.())).toBe(false);
   await page.keyboard.press(`${mod}+Backslash`);
   await expect.poll(async () => (await cell(page, 0, 0)).ht ?? 0).toBe(0);
   expect(await cell(page, 0, 0)).toMatchObject({ v: 1234.5 });
@@ -346,6 +350,124 @@ test("each shortcut does what the list says", async ({ page }) => {
   await select(page, "B2");
   await page.keyboard.press("F4");
   await expect.poll(() => cell(page, 1, 1)).toMatchObject({ bl: 1 });
+});
+
+// Shift+Space in these selected the row behind them, and wrote no space.
+test("leaves the keys to the name box and to a sheet's name while they are typed in", async ({
+  page,
+}) => {
+  test.skip(phone(page), "A phone has no name box");
+  await start(page, [["kept"]]);
+  const range = () => page.evaluate(() => window.__sheetsEngine?.selection?.().range);
+  const before = await range();
+  const name = page.locator('[data-u-comp="defined-name"] input');
+  await name.click();
+  await name.fill("B");
+  await page.keyboard.press("Shift+Space");
+  await page.keyboard.type("2");
+  await expect(name).toHaveValue("B 2");
+  expect(await range()).toBe(before);
+  await page.keyboard.press("Escape");
+
+  await page.locator('[data-u-comp="slide-tab-item"]').first().dblclick();
+  await page.keyboard.press("Control+a");
+  await page.keyboard.type("Spring");
+  await page.keyboard.press("Shift+Space");
+  await page.keyboard.type("costs");
+  await page.keyboard.press("Enter");
+  await expect
+    .poll(() => page.evaluate(() => window.__sheetsEngine?.activeSheet().name))
+    .toBe("Spring costs");
+  expect(await range()).toBe(before);
+  await expect.poll(() => csv(page)).toBe("kept\r\n");
+});
+
+// The button kept the state from before the filter, so a second press took the filter away.
+test("the filter button says whether this sheet has a filter", async ({ page }) => {
+  await start(page, [
+    ["Item", "Cost"],
+    ["Seeds", "4"],
+  ]);
+  const has = () => page.evaluate(() => window.__sheetsEngine?.hasFilter?.());
+  const button = async (name: string, on: boolean) => {
+    const own = await tool(page, /filter$/);
+    await expect(own).toHaveAccessibleName(name);
+    await expect(own).toHaveAttribute("aria-pressed", String(on));
+    return own;
+  };
+  await (await button("Create a filter", false)).click();
+  await expect.poll(has).toBe(true);
+  await button("Remove filter", true);
+  await page.keyboard.press("Escape");
+  await chooseFrom(page, "Insert", "New sheet");
+  await expect.poll(has).toBe(false);
+  await button("Create a filter", false);
+  await page.keyboard.press("Escape");
+  await page.locator('[data-u-comp="slide-tab-item"]').first().click();
+  await expect.poll(has).toBe(true);
+  await (await button("Remove filter", true)).click();
+  await expect.poll(has).toBe(false);
+});
+
+// Each menu had to be closed before the next one opened, and each was a Tab stop.
+test("moves between the menus with the arrow keys and the mouse, as one Tab stop", async ({
+  page,
+}) => {
+  test.skip((page.viewportSize()?.width ?? 0) < 1024, "The menus are in one button here");
+  await start(page);
+  const bar = page.getByRole("navigation", { name: "Spreadsheet menus" });
+  // Everything outside an open menu is hidden from the roles, its own button too.
+  const button = (name: string) => bar.locator("button", { hasText: new RegExp(`^${name}$`) });
+  const only = async (name: string) => {
+    await expect(bar.locator('button[aria-expanded="true"]')).toHaveText([name]);
+    await expect(page.getByRole("menu")).toHaveCount(1);
+  };
+  await expect(bar.locator('button[tabindex="0"]')).toHaveCount(1);
+  await button("File").focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(button("Edit")).toBeFocused();
+  await page.keyboard.press("End");
+  await expect(button("Help")).toBeFocused();
+  await expect(bar.locator('button[tabindex="0"]')).toHaveText(["Help"]);
+  await page.keyboard.press("Tab");
+  await expect(bar.locator("button:focus")).toHaveCount(0);
+
+  await button("File").focus();
+  await page.keyboard.press("Enter");
+  await only("File");
+  await page.keyboard.press("ArrowRight");
+  await only("Edit");
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowLeft");
+  await only("Help");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(button("Help")).toBeFocused();
+
+  await button("File").click();
+  await only("File");
+  await button("Edit").hover();
+  await only("Edit");
+  // A press on the one that the mouse has just opened leaves it open.
+  await button("Edit").click();
+  await only("Edit");
+  await button("Edit").click();
+  await expect(page.getByRole("menu")).toHaveCount(0);
+});
+
+// The entry did nothing at all.
+test("says why nobody can comment while offline", async ({ page }) => {
+  await start(page);
+  await page.evaluate(() => {
+    sessionStorage.setItem("sheets-offline", "1");
+    dispatchEvent(new Event("offline"));
+  });
+  await expect(page.getByRole("button", { name: "Share", exact: true })).toBeDisabled();
+  await openMenu(page, "Insert");
+  const entry = menuEntry(page, "Comment");
+  await expect(entry).toHaveAttribute("aria-disabled", "true");
+  await expect(entry).toHaveAccessibleDescription("Reconnect to comment.");
+  await expect(entry).toContainText("Reconnect to comment.");
 });
 
 test("lists the keyboard shortcuts, searchable, from the Help menu and Ctrl+/", async ({
@@ -443,5 +565,38 @@ test.describe("by touch", () => {
     await page.keyboard.type(" more");
     await page.locator('[data-u-comp="formula-bar-actions"] > span').nth(1).tap();
     await expect.poll(() => csv(page)).toBe("typed more\r\n");
+  });
+
+  // A swipe that began on Align opened its list.
+  test("a swipe along a phone's toolbar scrolls it and opens nothing, and a tap opens a list", async ({
+    page,
+  }) => {
+    test.skip(!phone(page), "Only a phone's toolbar scrolls");
+    await start(page);
+    const list = toolbar(page).getByRole("button", { name: /^Number format/ });
+    await list.scrollIntoViewIfNeeded();
+    const box = await list.boundingBox();
+    if (!box) throw new Error("No Number format button");
+    const left = () => toolbar(page).evaluate((element) => element.scrollLeft);
+    const before = await left();
+    const touch = await page.context().newCDPSession(page);
+    const y = box.y + box.height / 2;
+    const send = (type: "touchStart" | "touchMove" | "touchEnd", x?: number) =>
+      touch.send("Input.dispatchTouchEvent", {
+        type,
+        touchPoints: x === undefined ? [] : [{ x, y }],
+      });
+    const x = box.x + box.width / 2;
+    await send("touchStart", x);
+    for (let step = 1; step <= 6; step += 1) await send("touchMove", x - step * 20);
+    await send("touchEnd");
+    await expect.poll(left).toBeGreaterThan(before + 50);
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    await list.scrollIntoViewIfNeeded();
+    await list.tap();
+    await expect(page.getByRole("menu")).toBeVisible();
+    await page.getByRole("menuitemradio", { name: "Percent" }).tap();
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    await expect(list).toHaveAccessibleName("Number format: Percent");
   });
 });

@@ -1453,3 +1453,110 @@ it("reads the order of the rows once for an imported file, however long it is", 
     doc.destroy();
   }
 });
+
+/** Two people in a workbook of two sheets, where Ann can delete the one Bob is typing in. */
+async function deleting() {
+  const snapshot = initial();
+  const book = snapshot as unknown as IWorkbookData;
+  const data = book.sheets.data as IWorkbookData["sheets"][string];
+  data.cellData = { 0: { 0: { v: "o0" } }, 1: { 0: { v: "o1" } }, 2: { 0: { v: "o2" } } };
+  book.sheetOrder.push("other");
+  book.sheets.other = { ...structuredClone(data), id: "other", name: "Other", cellData: {} };
+  const p = await pair(snapshot);
+  const words = (side: typeof p.left) =>
+    Array.from({ length: side.data()?.rowCount ?? 0 }, (_, row) =>
+      String(side.data()?.cellData?.[row]?.[0]?.v ?? ""),
+    );
+  return {
+    ...p,
+    words,
+    remove: () =>
+      p.left.execute("sheet.command.remove-sheet", { unitId: snapshot.id, subUnitId: "data" }),
+    other: (value: string) =>
+      p.left.execute("sheet.command.set-range-values", {
+        unitId: snapshot.id,
+        subUnitId: "other",
+        value: { v: value },
+        range: { startRow: 0, endRow: 0, startColumn: 0, endColumn: 0 },
+      }),
+  };
+}
+
+it("shows what someone else typed in a deleted sheet once its deletion is undone", async () => {
+  // The sheet came back as it was when deleted, and stayed so while the workbook was open.
+  const p = await deleting();
+  try {
+    await p.remove();
+    await p.right.cell(1, 0, { v: "theirs" });
+    p.sync();
+    await p.left.undo();
+    expect(p.words(p.left)).toEqual(["o0", "theirs", "o2", "", "", ""]);
+    // Each undo brings back the copy the deletion took, however often it is done.
+    await p.left.redo();
+    await p.left.undo();
+    expect(p.words(p.left)).toEqual(["o0", "theirs", "o2", "", "", ""]);
+    await p.right.cell(2, 0, { v: "later" });
+    p.sync();
+    expect(p.words(p.left)).toEqual(p.words(p.right));
+    expect(p.words(p.left)).toEqual(["o0", "theirs", "later", "", "", ""]);
+  } finally {
+    p.dispose();
+  }
+});
+
+it("keeps edits in the rows they were typed in after a sheet with moved rows comes back", async () => {
+  // Rows added while the sheet was away were not in the grid, so edits went to other rows.
+  const p = await deleting();
+  try {
+    await p.remove();
+    await p.right.cell(1, 0, { v: "theirs" });
+    await p.right.structural("row", "insert", 0);
+    p.sync();
+    // An edit elsewhere meanwhile must not lose track of the rows the sheet had.
+    await p.other("Elsewhere");
+    await p.left.undo();
+    await p.left.undo();
+    expect(p.words(p.left)).toEqual(["", "o0", "theirs", "o2", "", "", ""]);
+    expect(readCharts(p.left.engine.snapshot()).charts[0]?.range).toBe("A2:B4");
+    await p.left.cell(3, 0, { v: "first" });
+    await p.left.cell(3, 0, { v: "second" });
+    await p.left.cell(0, 0, { v: "third" });
+    await p.right.cell(4, 0, { v: "mine after" });
+    p.sync();
+    const rows = ["third", "o0", "theirs", "second", "mine after", "", ""];
+    expect(p.words(p.left)).toEqual(rows);
+    expect(p.words(p.right)).toEqual(rows);
+    // And again, from the same undo step.
+    for (let time = 0; time < 3; time++) await p.left.undo();
+    await p.left.redo();
+    await p.left.redo();
+    await p.left.redo();
+    p.sync();
+    expect(p.words(p.left)).toEqual(p.words(p.right));
+  } finally {
+    p.dispose();
+  }
+});
+
+it("brings back an added sheet with what others wrote in it when adding it is redone", async () => {
+  const p = await deleting();
+  const sheet = () =>
+    (p.left.engine.snapshot() as unknown as IWorkbookData).sheets.added?.cellData?.[0]?.[0]?.v;
+  try {
+    await p.left.execute("sheet.command.insert-sheet", {
+      unitId: "collaborative",
+      sheet: { id: "added", name: "Added", rowCount: 3, columnCount: 2, cellData: {} },
+    });
+    await p.left.undo();
+    const state = sheetStates(p.left.doc).get("added") as Parameters<typeof cells>[0];
+    const { rowIds, colIds } = state.get("initial") as { rowIds: string[]; colIds: string[] };
+    p.left.doc.transact(
+      () => cells(state).set(`${rowIds[0]}|${colIds[0]}`, { v: "theirs", t: 1 }),
+      "remote",
+    );
+    await p.left.redo();
+    expect(sheet()).toBe("theirs");
+  } finally {
+    p.dispose();
+  }
+});

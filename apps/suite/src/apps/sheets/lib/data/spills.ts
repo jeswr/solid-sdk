@@ -4,6 +4,8 @@
 // whoever reads that copy: downloads, charts and projections.
 import type { ICellData, IRange, IWorkbookData, IWorksheetData } from "@univerjs/core";
 import type { Snapshot } from "../model/snapshot";
+import { formulaReferences } from "../refs/formula";
+import type { AxisRange } from "../refs/model";
 
 type Cells = Record<number, Record<number, ICellData | null>>;
 /** By sheet, the cells that formulas filled, and the ranges they fill. */
@@ -69,6 +71,40 @@ export function withSpills(
 /** Functions whose result can fill many cells. */
 const FILLS =
   /\b(?:PIVOTBY|GROUPBY|SORT|SORTBY|UNIQUE|FILTER|SEQUENCE|RANDARRAY|TRANSPOSE|HSTACK|VSTACK|TOCOL|TOROW|WRAPCOLS|WRAPROWS|TAKE|DROP|CHOOSECOLS|CHOOSEROWS|EXPAND|TEXTSPLIT|MAKEARRAY|MAP|SCAN|BYROW|BYCOL|LET|LAMBDA|XLOOKUP|FREQUENCY|MMULT|MINVERSE|MUNIT|LINEST|LOGEST|TREND|GROWTH|MODE\.MULT|INDEX|OFFSET|INDIRECT)\s*\(/i;
+
+/** A result of these is one value, whatever they are given. */
+const ONE_VALUE =
+  /^=\s*(?:SUM|SUMIFS?|SUMPRODUCT|COUNT|COUNTA|COUNTIFS?|COUNTBLANK|AVERAGE|AVERAGEIFS?|MIN|MAX|MEDIAN|ROWS|COLUMNS|TEXTJOIN|CONCAT)\([^()]*(?:\((?:[^()]|\([^()]*\))*\)[^()]*)*\)$/i;
+
+/** Whether a formula may fill cells beside its own. Unsure ones do. */
+export function mayFill(formula: string): boolean {
+  if (ONE_VALUE.test(formula)) return false;
+  const wide = formulaReferences(formula).filter(
+    ({ ref: { rows, columns } }) => !isOne(rows) || !isOne(columns),
+  );
+  // Cells named without a function, as in =A1:A5*2.
+  if (!/[\w.]\s*\(/.test(formula)) return wide.length > 0;
+  if (!FILLS.test(formula)) return false;
+  // One column to search and one to answer from give one value.
+  const found = formula.match(/\b(?:INDEX|XLOOKUP)\s*\(/gi) ?? [];
+  const others = FILLS.test(formula.replace(/\b(?:INDEX|XLOOKUP)\s*\(/gi, "("));
+  return (
+    others ||
+    wide.length > 2 * found.length ||
+    wide.some(({ ref: { rows, columns } }) => !isOne(rows) && !isOne(columns))
+  );
+}
+const isOne = (axis: AxisRange | null | undefined) => !!axis && axis.start.index === axis.end.index;
+
+/** Whether a stored workbook lacks cells that its formulas fill. */
+export const lacksFilled = (snapshot: Snapshot): boolean =>
+  Object.values((snapshot as unknown as Partial<IWorkbookData>).sheets ?? {}).some((sheet) =>
+    Object.values(sheet.cellData ?? {}).some((row) =>
+      Object.values((row ?? {}) as Record<number, ICellData | null>).some(
+        (cell) => !!cell?.f && mayFill(cell.f),
+      ),
+    ),
+  );
 
 /**
  * The engine works out a formula as a workbook opens only if it has no result yet, and then the

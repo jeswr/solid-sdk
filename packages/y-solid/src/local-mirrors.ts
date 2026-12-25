@@ -78,7 +78,15 @@ export async function openLocalMirror(name: string, doc: Doc, state?: Uint8Array
     doc.off("update", change);
   }
   const bytes = stored.updates.reduce((sum, update) => sum + update.length, 0);
-  if (stored.last !== undefined && bytes > MAX_COPIES_BYTES) await fold(mirror, bytes, stored.last);
+  try {
+    if (stored.last !== undefined && bytes > MAX_COPIES_BYTES)
+      await fold(mirror, bytes, stored.last);
+    // Another tab that clears its copies closes this one. An edit would then throw inside it.
+    (await mirror._db).transaction("updates", "readonly");
+  } catch (cause) {
+    void mirror.destroy().catch(() => {});
+    throw new LocalMirrorError(name, cause);
+  }
   return mirror;
 }
 

@@ -24,20 +24,22 @@ import {
 } from "@univerjs/preset-sheets-core";
 import { SheetDataValidationModel } from "@univerjs/preset-sheets-data-validation";
 import type { createUniver } from "@univerjs/presets";
+import { numberCells } from "../csv";
 import { looksLikeHeader, type SortArea } from "../engine/sort-plan";
 import type { Snapshot } from "../model/snapshot";
 import { isPivot, readPivot, readSource, writePivot } from "../pivot/formula";
 import { type PivotLayouts, type PlacedPivot, pivotLook } from "../pivot/function";
-import type { PivotSettings, PivotSource } from "../pivot/model";
+import { ANY_ERROR, type PivotSettings, type PivotSource } from "../pivot/model";
 import { isDatePattern, type ProfileCell, profile } from "../pivot/suggest";
+import { elapsed } from "../pivot/table";
 import type { AxisRange } from "../refs/model";
 import { indexToColumn, parseA1 } from "../refs/notation";
 import { choicesFrom, runs, takesTick, tidyChoices } from "./choices";
-import type { Blocked, ChosenPivot, DataTools, DuplicateRequest } from "./contract";
+import type { Blocked, ChosenPivot, DataTools, DuplicateRequest, RestoredName } from "./contract";
 import { duplicateRows, trimmed } from "./duplicates";
 import { nameProblem, nameRange } from "./names";
 import { type Spills, withSpills } from "./spills";
-import { findSeparator, partValue, type Separator, splitText } from "./split";
+import { findSeparator, type Separator, splitText } from "./split";
 
 type Workbook = ReturnType<ReturnType<typeof createUniver>["univerAPI"]["createWorkbook"]>;
 type Values = Record<number, Record<number, ICellData | null>>;
@@ -49,6 +51,16 @@ const PIVOT_SHEET = "Pivot table";
 /** The engine's word for a name that every sheet can use. */
 const WHOLE_WORKBOOK = "AllDefaultWorkbook";
 const MOST_CELLS = 50_000;
+/** The engine takes a cell with one of these for an error, also where somebody typed it. */
+const ERROR =
+  /^#(?:DIV\/0!|N\/A|NAME\?|NULL!|NUM!|REF!|VALUE!|SPILL!|CALC!|CYCLE!|ERROR!|GETTING_DATA)$/;
+/** A value as `&""` writes it in a formula, which keeps 15 digits of a number. */
+const asText = (value: ProfileCell["value"]): string =>
+  typeof value === "number"
+    ? String(Number(value.toPrecision(15)) || 0)
+    : typeof value === "boolean"
+      ? String(value).toUpperCase()
+      : (value ?? "");
 
 export interface DataToolsHost {
   container: HTMLElement;
@@ -202,7 +214,7 @@ export function dataTools(host: DataToolsHost): DataTools & Wiring {
     const parts = cells
       .map((cell) => ({ row: cell.row, parts: splitText(cell.text, by) }))
       .filter((cell) => cell.parts.length > 1);
-    return { area, texts: cells.map((cell) => cell.text), parts };
+    return { area, texts: cells.map((cell) => cell.text), parts, by };
   };
 
   const listAt = (range: IRange) => {
@@ -279,6 +291,39 @@ export function dataTools(host: DataToolsHost): DataTools & Wiring {
     const found = definedNames().find((each) => each.id === id);
     return found && { ...found, unitId: host.workbook().getId() };
   };
+  /** Formulas that used a name before it was there keep their error until told otherwise. */
+  const workOutAgain = (name: string) => {
+    injector.get(IFunctionService).deleteFormulaAstCacheKey(name);
+    void commands.executeCommand(
+      "formula.mutation.set-trigger-formula-calculation-start",
+      { commands: [], forceCalculation: true },
+      { onlyLocal: true },
+    );
+  };
+  /** Every formula in the workbook, by its place. */
+  const formulas = () => {
+    const found = new Map<
+      string,
+      { key: string; sheetId: string; row: number; column: number; f: string; si?: string }
+    >();
+    for (const each of host.workbook().getWorkbook().getSheets())
+      each.getCellMatrix().forValue((row, column, value) => {
+        const cell = value as Nullable<ICellData>;
+        if (!cell?.f) return;
+        const sheetId = each.getSheetId();
+        const key = `${sheetId} ${row} ${column}`;
+        found.set(key, { key, sheetId, row, column, f: cell.f, ...(cell.si && { si: cell.si }) });
+      });
+    return found;
+  };
+  const sizes = () =>
+    JSON.stringify(
+      host
+        .workbook()
+        .getWorkbook()
+        .getSheets()
+        .map((each) => [each.getSheetId(), each.getRowCount(), each.getColumnCount()]),
+    );
   /** The sheet and cells that a name stands for. */
   const placeOf = (range: string) => {
     try {
@@ -544,22 +589,20 @@ export function dataTools(host: DataToolsHost): DataTools & Wiring {
         const { startColumn } = plan.area;
         const wide = startColumn + Math.max(...plan.parts.map(({ parts }) => parts.length));
         const value: Values = {};
-        for (const { row, parts } of plan.parts)
-          value[row] = Object.fromEntries(
-            parts.map((part, at): [number, ICellData] => {
-              const v = partValue(part);
-              return [
-                startColumn + at,
-                {
-                  v: v === "" ? null : v,
-                  ...(v !== "" && { t: typeof v === "number" ? 2 : 1 }),
-                  f: null,
-                  si: null,
-                  p: null,
-                } as ICellData,
-              ];
-            }),
+        for (let column = startColumn; column < wide; column++) {
+          const rows = plan.parts.filter(({ parts }) => column - startColumn < parts.length);
+          const cells = numberCells(
+            rows.map(({ parts }) => parts[column - startColumn] as string),
+            plan.by,
           );
+          for (const [at, { row }] of rows.entries()) {
+            const cell = cells[at] as (typeof cells)[number];
+            value[row] = {
+              ...value[row],
+              [column]: { f: null, si: null, p: null, ...(cell.v === "" ? { v: null } : cell) },
+            };
+          }
+        }
         const columns = raw().getMaxColumns();
         const split = together(
           () =>
@@ -596,9 +639,9 @@ export function dataTools(host: DataToolsHost): DataTools & Wiring {
         heading,
         cells,
         dates: isDatePattern(pattern),
-        format: (value) =>
+        format: (value, total) =>
           pattern && pattern !== "General"
-            ? numfmt.format(pattern, value, { throws: false })
+            ? numfmt.format(total ? elapsed(pattern) : pattern, value, { throws: false })
             : value.toLocaleString("en-GB", { maximumFractionDigits: 2 }),
       };
     },
@@ -650,15 +693,19 @@ export function dataTools(host: DataToolsHost): DataTools & Wiring {
     pivotValues(source, column) {
       const on = host.workbook().getSheetByName(source.sheet);
       if (!on) return [];
-      const found = new Map<string, string>();
+      const found = new Map<string, { value: string; shown: string }>();
       const { startRow, endRow } = source;
       const shown = on.getRange(startRow, column, endRow - startRow + 1, 1).getDisplayValues();
       for (const [at, [text]] of shown.entries()) {
         const value = valueAt(startRow + at, column, on.getSheet());
-        const key = typeof value === "boolean" ? String(value).toUpperCase() : `${value ?? ""}`;
-        if (!found.has(key) && found.size < 1000) found.set(key, text ?? "");
+        const error = typeof value === "string" && ERROR.test(value);
+        const key = error ? ANY_ERROR : asText(value);
+        // Text that differs in capitals only is one group of the table, so it is one value here.
+        const same = key.toLowerCase();
+        if (!found.has(same))
+          found.set(same, { value: key, shown: error ? "Errors" : (text ?? "") });
       }
-      return [...found].map(([value, text]) => ({ value, shown: text }));
+      return [...found.values()];
     },
     chosenPivot() {
       const cell = host.workbook().getActiveCell();
@@ -742,21 +789,52 @@ export function dataTools(host: DataToolsHost): DataTools & Wiring {
           old ? "sheet.command.set-defined-name" : "sheet.command.insert-defined-name",
           params,
         );
-        // Formulas that used the name before it was there keep their error until told otherwise.
-        if (saved && !old) {
-          injector.get(IFunctionService).deleteFormulaAstCacheKey(name);
-          void commands.executeCommand(
-            "formula.mutation.set-trigger-formula-calculation-start",
-            { commands: [], forceCalculation: true },
-            { onlyLocal: true },
-          );
-        }
+        if (saved && !old) workOutAgain(name);
         return saved ? done({}) : FAILED;
       }),
     removeName: (id) =>
       change(() => {
         const params = nameParams(id);
-        return params && run("sheet.command.remove-defined-name", params) ? done({}) : FAILED;
+        const before = formulas();
+        const size = sizes();
+        if (!params || !run("sheet.command.remove-defined-name", params)) return FAILED;
+        const undo = injector.get(IUndoRedoService);
+        const step = undo.pitchTopUndoElement();
+        const after = formulas();
+        const used = [...before.values()].filter(({ key, f }) => after.get(key)?.f !== f);
+        const restore = (): RestoredName =>
+          change(() => {
+            if (step && undo.pitchTopUndoElement() === step)
+              return commands.syncExecuteCommand("univer.command.undo")
+                ? done({ lost: 0 })
+                : FAILED;
+            const { name } = params;
+            const problem = nameProblem(
+              name,
+              definedNames().map((each) => each.name),
+            );
+            if (problem) return blocked(problem);
+            if (sizes() !== size)
+              return blocked(
+                "Rows or columns have changed since. Press Ctrl+Z until the name is back.",
+              );
+            const now = formulas();
+            const left = used.filter(({ key }) => now.get(key)?.f === after.get(key)?.f);
+            const restored = together(
+              () =>
+                run("sheet.command.insert-defined-name", params) &&
+                left.every(({ sheetId, row, column, f, si }) =>
+                  run("sheet.command.set-range-values", {
+                    subUnitId: sheetId,
+                    value: { [row]: { [column]: { f, si: si ?? null, v: null } } },
+                  }),
+                ),
+            );
+            if (!restored) return FAILED;
+            workOutAgain(name);
+            return done({ lost: used.length - left.length });
+          });
+        return done({ used: used.length, restore });
       }),
     goToName(id) {
       const found = placeOf(nameParams(id)?.formulaOrRefString ?? "");

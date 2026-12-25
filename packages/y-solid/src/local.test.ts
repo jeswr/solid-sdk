@@ -537,3 +537,36 @@ it("opens the same with the document's state in hand, also when the copy holds m
   });
   await expect(again()).rejects.toBeInstanceOf(LocalMirrorError);
 });
+
+it("says a copy is unavailable when another tab clears it while it opens", async () => {
+  // Folding it threw an error that callers do not expect, and stopped the whole document opening.
+  // The probe reads, the copy loads, then a check that it is stored, and for a long one the fold.
+  for (const [length, during] of [
+    [10, 3],
+    [300_000, 3],
+    [300_000, 4],
+  ] as const) {
+    const name = `cleared ${length} ${during}`;
+    const doc = new Doc();
+    doc.getText("body").insert(0, "x".repeat(length));
+    for (let time = 0; time < 5; time++) {
+      const mirror = await openLocalMirror(name, doc);
+      doc.getText("body").insert(0, "a");
+      await mirror.destroy();
+    }
+    // Clearing a copy closes it in every tab that has it open.
+    let transactions = 0;
+    const { transaction } = FakeDatabase.prototype;
+    const spy = vi
+      .spyOn(FakeDatabase.prototype as IDBDatabase, "transaction")
+      .mockImplementation(function (this: IDBDatabase, ...args) {
+        const started = transaction.apply(this, args);
+        if (++transactions === during) this.close();
+        return started;
+      });
+    await expect(openLocalMirror(name, doc)).rejects.toBeInstanceOf(LocalMirrorError);
+    spy.mockRestore();
+    // Nothing is left listening: an edit would throw inside a closed copy.
+    expect(() => doc.getText("body").insert(0, "b")).not.toThrow();
+  }
+});

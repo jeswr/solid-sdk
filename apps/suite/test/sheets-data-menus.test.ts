@@ -15,6 +15,7 @@ import type {
   SortResult,
   SortScope,
 } from "../src/apps/sheets/lib/contract";
+import type { CellLook } from "../src/apps/sheets/lib/engine/bar";
 import { act, click, h, key, mount } from "./drive-ui-dom";
 
 vi.mock("@jeswr/suite-ui", async (original) => {
@@ -89,10 +90,8 @@ async function scope(value: SortScope) {
 const dialogText = () => document.querySelector('[role="dialog"]')?.textContent ?? "";
 function fixture() {
   let filtered = false;
-  let values = () => {};
-  let selection = () => {};
-  const unsubValues = vi.fn();
-  const unsubSelection = vi.fn();
+  let changed = () => {};
+  const unsubscribe = vi.fn();
   const engine: SheetEngine = {
     snapshot: () => ({}),
     load: vi.fn(),
@@ -111,28 +110,19 @@ function fixture() {
     sortRange: vi.fn((): SortResult => ({ status: "sorted" })),
     findReplace: vi.fn(async () => {}),
     editLink: vi.fn(async () => {}),
-    hasFilter: () => filtered,
+    look: () => ({ filtered, groups: 1, hiddenSheets: [] }) as unknown as CellLook,
+    onLook: (listener) => {
+      changed = listener;
+      return unsubscribe;
+    },
     toggleFilter: vi.fn(async () => {
       filtered = !filtered;
+      changed();
       return true;
     }),
     clearFilter: vi.fn(async () => true),
-    onValuesChange: (listener) => {
-      values = listener;
-      return unsubValues;
-    },
-    onSelection: (listener) => {
-      selection = () => listener(undefined);
-      return unsubSelection;
-    },
   };
-  return {
-    engine,
-    values: () => values(),
-    selection: () => selection(),
-    unsubValues,
-    unsubSelection,
-  };
+  return { engine, unsubscribe };
 }
 
 it("wires sorting, filter create/clear/remove and find to the engine", async () => {
@@ -177,13 +167,8 @@ it("wires sorting, filter create/clear/remove and find to the engine", async () 
   await click(item("Find and replace"));
   await closed();
   expect(f.engine.findReplace).toHaveBeenCalledOnce();
-  await act(() => {
-    f.values();
-    f.selection();
-  });
   await ui.unmount();
-  expect(f.unsubValues).toHaveBeenCalledOnce();
-  expect(f.unsubSelection).toHaveBeenCalledOnce();
+  expect(f.unsubscribe).toHaveBeenCalledOnce();
 });
 
 it("says so when there is nothing to sort, and respects a lock that arrives while the dialog is open", async () => {
@@ -241,7 +226,7 @@ it("keeps the sort dialog open and shows the engine's validation reason, then al
   await ui.unmount();
 });
 
-it("handles Ctrl/Cmd+H and grid Find while preserving browser Find elsewhere and cleaning up", async () => {
+it("handles Ctrl+H and grid Find while preserving browser Find elsewhere and cleaning up", async () => {
   const f = fixture();
   const ui = await mount(h(DataMenus, { engine: f.engine, locked: true }));
   const grid = document.createElement("div");
@@ -269,23 +254,44 @@ it("handles Ctrl/Cmd+H and grid Find while preserving browser Find elsewhere and
   expect((await shortcut(document, "f", { ctrlKey: true })).defaultPrevented).toBe(false);
   expect((await shortcut(button("Edit"), "f", { ctrlKey: true })).defaultPrevented).toBe(false);
   expect((await shortcut(document, "H", { ctrlKey: true })).defaultPrevented).toBe(true);
-  expect((await shortcut(grid, "h", { metaKey: true })).defaultPrevented).toBe(true);
   expect((await shortcut(grid, "F", { ctrlKey: true })).defaultPrevented).toBe(true);
+  expect(f.engine.findReplace).toHaveBeenCalledTimes(2);
+  // It opened behind another window. The engine's own window for finding is not in the way.
+  const window = document.createElement("div");
+  window.setAttribute("role", "alertdialog");
+  document.body.append(window);
+  expect((await shortcut(document, "h", { ctrlKey: true })).defaultPrevented).toBe(true);
+  expect(f.engine.findReplace).toHaveBeenCalledTimes(2);
+  window.setAttribute("role", "dialog");
+  window.className = "univer-fixed";
+  await shortcut(document, "h", { ctrlKey: true });
   expect(f.engine.findReplace).toHaveBeenCalledTimes(3);
+  window.remove();
+  // Command+H hides the window on a Mac.
   await ui.unmount();
+  const mac = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  const again = await mount(h(DataMenus, { engine: f.engine, locked: true }));
+  expect((await shortcut(grid, "h", { metaKey: true })).defaultPrevented).toBe(false);
+  expect((await shortcut(grid, "h", { ctrlKey: true })).defaultPrevented).toBe(true);
+  expect((await shortcut(grid, "f", { metaKey: true })).defaultPrevented).toBe(true);
+  expect(f.engine.findReplace).toHaveBeenCalledTimes(5);
+  await key(button("Edit"), "ArrowDown");
+  expect(item("Find and replace").getAttribute("data-keys")).toBe("⌃H");
+  expect(item("Undo").getAttribute("data-keys")).toBe("⌘Z");
+  await again.unmount();
+  mac.mockRestore();
   expect((await shortcut(grid, "h", { ctrlKey: true })).defaultPrevented).toBe(false);
   grid.remove();
 });
 
 it("handles unavailable engines and optional capabilities during loading and reload", async () => {
   const f = fixture();
-  delete f.engine.hasFilter;
+  delete f.engine.look;
+  delete f.engine.onLook;
   delete f.engine.toggleFilter;
   delete f.engine.clearFilter;
   delete f.engine.findReplace;
   delete f.engine.editLink;
-  delete f.engine.onValuesChange;
-  delete f.engine.onSelection;
   delete f.engine.sortRange;
   delete f.engine.sortChoices;
   const ui = await mount(h(DataMenus, { engine: null, locked: true }));
@@ -339,17 +345,18 @@ it("guards menu callbacks when an engine disappears while a menu is open", async
   await ui.unmount();
 });
 
-it("routes Ctrl/Cmd+K from the grid to cell links and blocks it while locked", async () => {
+it("routes Ctrl+K from the grid to cell links and blocks it while locked", async () => {
   const f = fixture();
   const ui = await mount(h(DataMenus, { engine: f.engine, locked: false }));
   const grid = document.createElement("div");
   grid.className = "sht-univer";
   document.body.append(grid);
-  async function shortcut(target: EventTarget, metaKey = false) {
+  const box = document.createElement("input");
+  grid.append(box);
+  async function shortcut(target: EventTarget) {
     const event = new KeyboardEvent("keydown", {
       key: "k",
-      ctrlKey: !metaKey,
-      metaKey,
+      ctrlKey: true,
       bubbles: true,
       cancelable: true,
     });
@@ -357,11 +364,13 @@ it("routes Ctrl/Cmd+K from the grid to cell links and blocks it while locked", a
     return event;
   }
   expect((await shortcut(document)).defaultPrevented).toBe(false);
-  for (const mac of [false, true]) expect((await shortcut(grid, mac)).defaultPrevented).toBe(true);
-  expect(f.engine.editLink).toHaveBeenCalledTimes(2);
+  // A field in one of the engine's own panels is not a cell.
+  expect((await shortcut(box)).defaultPrevented).toBe(false);
+  expect((await shortcut(grid)).defaultPrevented).toBe(true);
+  expect(f.engine.editLink).toHaveBeenCalledOnce();
   await ui.render(h(DataMenus, { engine: f.engine, locked: true }));
   expect((await shortcut(grid)).defaultPrevented).toBe(true);
-  expect(f.engine.editLink).toHaveBeenCalledTimes(2);
+  expect(f.engine.editLink).toHaveBeenCalledOnce();
   await ui.render(h(DataMenus, { engine: f.engine, locked: false }));
   delete f.engine.editLink;
   expect((await shortcut(grid)).defaultPrevented).toBe(true);
@@ -664,6 +673,150 @@ it("runs every command on the cells by name, and names how many rows and columns
     );
   });
   expect(dialogText()).toContain("Keyboard shortcuts");
+  await ui.unmount();
+});
+
+/** Radix's own pointer events, which jsdom has not got. */
+const point = (element: Element, type: string, pointerType = "mouse") =>
+  act(() => {
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0 });
+    Object.defineProperty(event, "pointerType", { value: pointerType });
+    element.dispatchEvent(event);
+  });
+const shownMenu = () => {
+  const lists = [...document.querySelectorAll('[role="menu"]')].filter(
+    (each) => (each as HTMLElement).dataset.state === "open",
+  );
+  const button = document.getElementById(lists[0]?.getAttribute("aria-labelledby") ?? "");
+  return lists.length === 1 ? button?.textContent : lists.length;
+};
+
+// Each menu was a Tab stop, and only closing one let another open.
+it("moves between the menus with the arrow keys, as one Tab stop", async () => {
+  const f = fixture();
+  const file = [{ label: "New spreadsheet", href: "/sheets/new" }];
+  const menus = (fileDisabled: boolean) =>
+    h(DataMenus, { engine: f.engine, locked: false, file, fileDisabled });
+  const ui = await mount(menus(false));
+  const stops = () =>
+    [...document.querySelectorAll<HTMLElement>("nav button")]
+      .filter((each) => each.tabIndex === 0)
+      .map((each) => each.textContent);
+  expect(stops()).toEqual(["File"]);
+  await act(() => button("File").focus());
+  await key(button("File"), "ArrowRight");
+  expect(document.activeElement).toBe(button("Edit"));
+  expect(stops()).toEqual(["Edit"]);
+  await key(button("Edit"), "End");
+  expect(document.activeElement).toBe(button("Help"));
+  await key(button("Help"), "ArrowRight");
+  expect(document.activeElement).toBe(button("File"));
+  await key(button("File"), "ArrowLeft");
+  await key(button("Help"), "Home");
+  await key(button("File"), "x");
+  expect(document.activeElement).toBe(button("File"));
+  expect(shownMenu()).toBe(0);
+  // Open, they change which menu is open.
+  await key(button("File"), "ArrowDown");
+  expect(shownMenu()).toBe("File");
+  await key(item("New spreadsheet"), "ArrowRight");
+  await closed();
+  expect(shownMenu()).toBe("Edit");
+  expect(document.activeElement).toBe(item("Undo"));
+  await key(item("Undo"), "ArrowLeft");
+  await key(item("New spreadsheet"), "ArrowLeft");
+  await closed();
+  expect(shownMenu()).toBe("Help");
+  await key(item("Keyboard shortcuts"), "Escape");
+  await closed();
+  expect(shownMenu()).toBe(0);
+  expect(document.activeElement).toBe(button("Help"));
+  // While File can't be used, the others can still be reached.
+  await act(() => button("File").focus());
+  await ui.render(menus(true));
+  expect(stops()).toEqual(["Edit"]);
+  await ui.unmount();
+});
+
+it("uses the arrow keys for the smaller menus first", async () => {
+  const f = fixture();
+  const ui = await mount(h(DataMenus, { engine: f.engine, locked: false }));
+  await key(button("Edit"), "ArrowDown");
+  await key(item("Delete"), "ArrowRight");
+  await closed();
+  await key(item("Values"), "ArrowLeft");
+  expect(button("Edit").dataset.state).toBe("open");
+  await key(item("Delete"), "ArrowRight");
+  await closed();
+  await key(item("Values"), "ArrowRight");
+  await closed();
+  expect(shownMenu()).toBe("View");
+  await ui.unmount();
+});
+
+// Pressing Edit with File open only closed File.
+it("moves an open menu to the one that the mouse is on or presses", async () => {
+  const f = fixture();
+  const ui = await mount(h(DataMenus, { engine: f.engine, locked: false }));
+  await point(button("Edit"), "pointerover");
+  expect(shownMenu()).toBe(0);
+  await point(button("Edit"), "pointerdown");
+  await closed();
+  expect(shownMenu()).toBe("Edit");
+  await point(button("Edit"), "pointerout");
+  await point(button("View"), "pointerover");
+  await closed();
+  expect(shownMenu()).toBe("View");
+  // A press right after the mouse came is not a press to close it. The next one is.
+  await point(button("View"), "pointerdown");
+  await closed();
+  expect(shownMenu()).toBe("View");
+  await point(button("View"), "pointerdown");
+  await closed();
+  expect(shownMenu()).toBe(0);
+  // A finger is over a button only as it presses it.
+  await point(button("View"), "pointerout");
+  await point(button("View"), "pointerdown", "touch");
+  await closed();
+  await point(button("Data"), "pointerover", "touch");
+  expect(shownMenu()).toBe("View");
+  await point(button("Data"), "pointerdown", "touch");
+  await closed();
+  expect(shownMenu()).toBe("Data");
+  await point(document.body, "pointerdown");
+  await closed();
+  expect(shownMenu()).toBe(0);
+  await ui.unmount();
+});
+
+it("switches off what can't be done, and says why", async () => {
+  const f = fixture();
+  const start = vi.fn();
+  f.engine.look = () => ({ rows: 2, columns: 1, groups: 2, hiddenSheets: [] }) as never;
+  const ui = await mount(
+    h(DataMenus, {
+      engine: f.engine,
+      locked: false,
+      insert: [
+        { label: "Comment", run: start, after: true, disabled: true, reason: "Reconnect first." },
+      ],
+    }),
+  );
+  await key(button("Insert"), "ArrowDown");
+  const comment = document.querySelector('[role="menuitem"][aria-label="Comment"]') as Element;
+  expect(comment.getAttribute("aria-disabled")).toBe("true");
+  expect(comment.getAttribute("aria-description")).toBe("Reconnect first.");
+  expect(comment.textContent).toContain("Reconnect first.");
+  await click(comment);
+  await closed();
+  expect(start).not.toHaveBeenCalled();
+  // The engine inserts beside one group of cells only.
+  for (const label of ["2 rows above", "2 rows below", "Column left", "Column right"])
+    expect(
+      document
+        .querySelector(`[role="menuitem"][aria-label="${label}"]`)
+        ?.getAttribute("aria-description"),
+    ).toBe("Select one group of cells first.");
   await ui.unmount();
 });
 

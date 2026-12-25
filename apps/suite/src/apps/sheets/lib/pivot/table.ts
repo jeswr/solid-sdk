@@ -200,6 +200,23 @@ function labelsOf({ group, total }: Line, fields: number): PivotCell[] {
   return labels;
 }
 
+/** Quoted text, escaped characters and parts in brackets, which a format shows or reads whole. */
+const WHOLE = '"[^"]*"|\\\\.|\\[[^\\]]*\\]';
+/** Hours added up go past a day, where `hh:mm` would start again from 0. */
+export function elapsed(pattern: string): string {
+  const bare = pattern.replace(new RegExp(WHOLE, "g"), "");
+  if (!/[hs]/i.test(bare) || /[dy]/i.test(bare) || /\[[hms]+\]/i.test(pattern)) return pattern;
+  const first = ["h", "m", "s"].find((unit) => bare.toLowerCase().includes(unit)) as string;
+  let found = false;
+  return pattern
+    .replace(/\s*(?:AM\/PM|A\/P)/gi, "")
+    .replace(new RegExp(`${WHOLE}|${first}+`, "gi"), (part) => {
+      if (found || part[0]?.toLowerCase() !== first) return part;
+      found = true;
+      return `[${first}]`;
+    });
+}
+
 /** The format that most of a value's own cells share, which its sums are then shown in. */
 function patternOf(cells: readonly PivotCell[]): string | undefined {
   return cells.find(({ value, pattern }) => typeof value === "number" && pattern)?.pattern;
@@ -234,7 +251,8 @@ export function pivotTable(input: PivotInput): PivotResult {
   }
   const patterns = summaries.map((summary, value) => {
     if (summary === "count" || summary === "distinct") return undefined;
-    return patternOf(input.values.slice(first).map((cells) => cells[value] as PivotCell));
+    const own = patternOf(input.values.slice(first).map((cells) => cells[value] as PivotCell));
+    return own && summary === "sum" ? elapsed(own) : own;
   });
   const measure = (row: Group, column: Group, value: number): PivotScalar => {
     const list = members.get(`${row.id} ${column.id}`);

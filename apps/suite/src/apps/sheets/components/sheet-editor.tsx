@@ -60,6 +60,7 @@ import { nameButtons } from "../lib/engine/names";
 import { rememberWorkbook } from "../lib/opened-shared";
 import { painted } from "../lib/pause";
 import { pendingSaves } from "../lib/pending-saves";
+import { COMMENT_KEYS } from "../lib/shortcuts";
 import { shownList } from "../lib/shown-list";
 import { csvImportFailure } from "../lib/univer-spike/csv";
 import { LIMITS, XlsxImportError } from "../lib/xlsx/common";
@@ -460,6 +461,8 @@ export function SheetEditor({ container }: { container: string }) {
   const [panel, setPanel] = useState<"comments" | "charts" | DataPanel>();
   const [commentTools, setCommentTools] = useState<HTMLElement | null>(null);
   const comments = useRef<CommentActions>(null);
+  /** Why nobody can comment from here now. */
+  const [cannotComment, setCannotComment] = useState<string>();
   const charts = useRef<ChartActions>(null);
   const printing = useRef<PrintActions>(null);
   /** For the File menu and the toolbar. */
@@ -787,7 +790,7 @@ export function SheetEditor({ container }: { container: string }) {
     { label: "Download as Excel (.xlsx)", run: downloadExcel },
     { label: "Download current sheet as CSV", run: download },
     { label: "Download all sheets as CSV (.zip)", run: downloadAllCsv },
-    { label: "Print…", run: openPrint, keys: "Ctrl+P", after: true, disabled: !chartEngine },
+    { label: "Print…", run: openPrint, keys: "Mod+P", after: true, disabled: !chartEngine },
     null,
     { label: "Version history", run: () => setDialog("history"), disabled: !history },
     {
@@ -822,6 +825,7 @@ export function SheetEditor({ container }: { container: string }) {
       run: () => setPanel(panel === "charts" ? undefined : "charts"),
     },
   ];
+  const commentsOff = commentsLoading ? "Comments are still loading." : cannotComment;
   const insert: MenuEntry[] = [
     {
       label: "Chart",
@@ -835,14 +839,15 @@ export function SheetEditor({ container }: { container: string }) {
     {
       label: "Comment",
       after: true,
-      disabled: commentsLoading || state.offlineCopy !== undefined,
-      keys: "Ctrl+Alt+M",
+      disabled: state.offlineCopy !== undefined || commentsOff !== undefined,
+      reason: commentsOff,
+      keys: COMMENT_KEYS,
       run: () => comments.current?.start(),
     },
     {
       label: "Link",
       disabled: locked,
-      keys: "Ctrl+K",
+      keys: "Mod+K",
       inGrid: true,
       run: () => engine.current?.editLink?.(),
     },
@@ -909,6 +914,8 @@ export function SheetEditor({ container }: { container: string }) {
           <DataMenus
             engine={chartEngine}
             locked={locked || viewingHistory}
+            viewOnly={state.readOnly}
+            comments={state.offlineCopy === undefined && commentsOff === undefined}
             file={file}
             view={view}
             insert={insert}
@@ -1058,10 +1065,12 @@ export function SheetEditor({ container }: { container: string }) {
             viewOnly={state.readOnly}
             phone={phone}
             print={openPrint}
-            {...(state.offlineCopy === undefined && {
-              comment: () => comments.current?.start(),
-              commentOff: commentsLoading,
-            })}
+            // Wider screens have this button in the header.
+            {...(phone &&
+              state.offlineCopy === undefined && {
+                comment: () => comments.current?.start(),
+                commentOff: commentsOff,
+              })}
             chart={() => {
               setPanel("charts");
               charts.current?.start();
@@ -1078,6 +1087,7 @@ export function SheetEditor({ container }: { container: string }) {
               toolbar={commentTools}
               open={panel === "comments"}
               onOpenChange={(open) => setPanel(open ? "comments" : undefined)}
+              onBlocked={setCannotComment}
               actions={comments}
             />
           )}

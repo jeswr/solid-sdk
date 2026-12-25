@@ -131,13 +131,16 @@ export function SheetVersionHistory({
   useEffect(() => {
     let active = true;
     live.current = true;
+    const untouched = sequence.current;
     void history.list().then(
       (entries) => {
         if (active) {
           setVersions(entries);
           setLoading(false);
           // Something to look at straight away: the newest is what most people come for.
-          if (entries[0] && !namingCurrent) void chooseRef.current(entries[0]);
+          // Not over a name that someone began to type while the list was on its way.
+          if (entries[0] && !namingCurrent && sequence.current === untouched)
+            void chooseRef.current(entries[0]);
         }
       },
       () => {

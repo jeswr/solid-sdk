@@ -47,6 +47,9 @@ export interface PivotData {
   columns: ColumnProfile[];
 }
 
+/** `lost`: formulas that were changed since the name went, and so still lack it. */
+export type RestoredName = ToolResult<{ lost: number }>;
+
 export interface DataTools {
   /** Tick boxes in the selected cells that are empty or hold true or false. */
   addCheckboxes(): ToolResult<{ cells: number }>;
@@ -68,14 +71,15 @@ export interface DataTools {
         range: string;
         heading: string;
         cells: StatCell[];
-        /** A number written as the column's own numbers are. */
-        format(value: number): string;
+        /** A number written as the column's own numbers are; `total` for one that adds them up. */
+        format(value: number, total?: boolean): string;
         dates: boolean;
       }
     | undefined;
   /** The table around the selection, or a range typed in; undefined when there is no such range. */
   pivotData(range?: string | PivotSource): PivotData | undefined;
-  /** The different things a column of the source holds, with how the sheet shows each. */
+  /** The different things a column of the source holds, as a filter compares them, with how the
+   * sheet shows each. */
   pivotValues(source: PivotSource, column: number): { value: string; shown: string }[];
   chosenPivot(): ChosenPivot | undefined;
   /** A new sheet with the table on it, in one step. */
@@ -87,7 +91,8 @@ export interface DataTools {
   selectedRange(): string;
   /** Adds a name, or changes the one with this id. */
   saveName(name: { id?: string | undefined; name: string; range: string }): ToolResult;
-  removeName(id: string): ToolResult;
+  /** `used`: how many formulas the name was in. */
+  removeName(id: string): ToolResult<{ used: number; restore(): RestoredName }>;
   goToName(id: string): void;
 }
 export type { Choice, DataName, StatCell };

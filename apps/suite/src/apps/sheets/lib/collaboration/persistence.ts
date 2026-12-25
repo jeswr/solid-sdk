@@ -80,6 +80,8 @@ const POLL_MS = 30_000;
  */
 const TOGETHER_GLANCE_MS = 1_500;
 const GLANCE_MS = 4_000;
+/** After downloading a listing, it waits at least a second for each hundred files in it. */
+const GLANCE_MS_PER_FILE = 10;
 
 /** How long a positive currency check lets later appends skip re-reading workbook.json. */
 const CURRENCY_TTL_MS = 2000;
@@ -121,23 +123,32 @@ export class WorkbookCollaboration {
   private readonly appending = new Set<Promise<unknown>>();
   private verifyTimer: ReturnType<typeof setTimeout> | undefined;
   /**
-   * Members this client has APPLIED to its doc, by URL: the only ones it may fold. y-solid
-   * reads every new member of a sync before it applies any of them, so a member read but
-   * not yet applied waits in {@link readPending} until its load or sync has integrated it.
+   * Members this client has APPLIED to its doc, by URL: the only ones it may fold. Its own
+   * appends came from the doc, so they count as soon as they are stored. y-solid reads every
+   * new member of a sync before it applies any of them, so a member read but not yet applied
+   * waits in {@link readPending} until its load or sync has integrated it.
    */
   private readonly readMembers = new Set<string>();
   private readonly readPending = new Set<string>();
   /** Set when a listed member was gone by the time it was read (compacted elsewhere). */
   private vanished = false;
   private compaction: Promise<void> | undefined;
-  /** Readable members (besides the seed) at open that start a compaction (sst-kenb). */
+  /**
+   * Members (besides the seed) in the document at open that start a compaction (sst-kenb).
+   * While the workbook is open it takes twice as many new ones, because everyone else with it
+   * open then downloads the merged member.
+   */
   static compactAfter = 100;
+  /** How many members there were after the last compaction, or the last attempt at one. */
+  private compactedAt = 0;
   private readonly retireListeners = new Set<() => void>();
   private readonly skipListeners = new Set<(skipped: number) => void>();
   private readonly storedListeners = new Set<(revision: string) => void>();
   /** Members this client has written, read or given up on: a glance looks for any other. */
   private readonly met = new Set<string>();
   private glancing = false;
+  private listing: string[] | undefined;
+  private listingWait = 0;
   private busyUntil = 0;
   localMirrorUnavailable = false;
   /** A view-only workbook shows edits made here earlier that never reached its owner's pod. */
@@ -176,6 +187,7 @@ export class WorkbookCollaboration {
       try {
         const result = await appended;
         this.met.add(result.url);
+        this.readMembers.add(result.url);
         if (this.instance) {
           this.unverified.push(result.url);
           this.verifyLater();
@@ -209,9 +221,9 @@ export class WorkbookCollaboration {
     // where collab/ does not inherit the read grant). Show that viewer the snapshot alone,
     // exactly like a workbook with no log yet, instead of failing the open.
     const listUpdates = store.listUpdateUrls.bind(store);
-    store.listUpdateUrls = async () => {
+    store.listUpdateUrls = async (options) => {
       try {
-        return await listUpdates();
+        return await listUpdates(options);
       } catch (error) {
         if (this.readOnly && listingRefused(error)) return [];
         throw error;
@@ -387,9 +399,7 @@ export class WorkbookCollaboration {
 
   async open(snapshot: Snapshot) {
     await this.load(snapshot);
-    const folded = [...this.readMembers].filter((url) => url !== this.seedUrl).length;
-    // Compaction deletes log members: in someone else's workbook that is left to its owner.
-    if (!this.readOnly && !this.instance?.foreign && folded >= WorkbookCollaboration.compactAfter) {
+    if (this.compactable(WorkbookCollaboration.compactAfter)) {
       // Compaction heads the sync chain (nothing has queued on it before open), so no sync
       // can read a member that compaction then counts as merged before it is applied. The
       // chain waits only for the merged member: the deletes run beside later syncs.
@@ -397,6 +407,30 @@ export class WorkbookCollaboration {
       this.syncing = merged;
       this.compaction = merged.then((result) => result?.deletes).catch(() => {});
     }
+  }
+
+  private foldable() {
+    return [...this.readMembers].filter((url) => url !== this.seedUrl);
+  }
+
+  private compactable(after: number) {
+    // Compaction deletes log members: in someone else's workbook that is left to its owner.
+    if (this.readOnly || this.instance?.foreign) return false;
+    return this.foldable().length - this.compactedAt >= after;
+  }
+
+  /**
+   * Compact again while the workbook is open, or a log grows for as long as the owner stays.
+   * This is part of a sync, so it is in the `syncing` chain like the compaction at open, and
+   * other screens are as safe: one that listed the members before they were deleted finds them
+   * gone, and lists again for the merged one, which was written first.
+   */
+  private async compactOpen() {
+    if (!this.compactable(2 * WorkbookCollaboration.compactAfter)) return;
+    const earlier = this.compaction;
+    const result = await this.compact().catch(() => undefined);
+    const deletes = result?.deletes.catch(() => {});
+    this.compaction = Promise.all([earlier, deletes]).then(() => {});
   }
 
   private async load(snapshot: Snapshot) {
@@ -471,13 +505,15 @@ export class WorkbookCollaboration {
    * provider already knows, so a sync beside the deletes never reads one of them again.
    */
   private async compact(): Promise<{ deletes: Promise<void> } | undefined> {
+    // Refused or too large, it is not tried again until as many more have come.
+    this.compactedAt = this.foldable().length;
     await this.provider.flush();
     const { pendingStructs, pendingDs } = this.doc.store;
     // A close right after open still compacts (destroy awaits this before it tears the
     // provider down); a retired log or an unrepaired failure never does (sst-797f).
     if (this.retired || this.failure || this.skippedUpdates) return;
     if (pendingStructs || pendingDs) return;
-    const folded = [...this.readMembers].filter((url) => url !== this.seedUrl);
+    const folded = this.foldable();
     if (Y.encodeStateAsUpdate(this.doc).byteLength > COMPACT_MAX_BYTES) return;
     // Write the merged member through the provider so it joins the provider's known
     // members and the next sync does not download it again (sst-797f). Every folded member
@@ -485,6 +521,7 @@ export class WorkbookCollaboration {
     const { url } = await this.provider.persistFullState();
     for (const member of folded) this.readMembers.delete(member);
     this.readMembers.add(url);
+    this.compactedAt = 1;
     // Wrapped: an async function returning the promise itself would wait for it.
     return { deletes: this.deleteFolded(folded) };
   }
@@ -643,14 +680,17 @@ export class WorkbookCollaboration {
         // A prior native replay may have failed after Yjs accepted its update.
         // Reconcile that live state again even when the log has no new members.
         this.doc.transact(() => {}, this.provider);
-        if (!this.readOnly) await this.flush();
+        if (this.readOnly) return;
+        await this.flush();
+        await this.compactOpen();
       });
     return this.syncing;
   }
 
   /**
-   * Ask whether anyone else has saved anything, and read it if so. Two small requests, where a
-   * sync goes through every cell, so it can be asked every few seconds.
+   * Ask whether anyone else has saved anything, and read it if so. A sync goes through every
+   * cell, where this is two requests: one has no body, and the other has none while the listing
+   * is as it was, if the server can say so. A long listing that did change is asked for less often.
    */
   private async glance() {
     if (this.glancing) return;
@@ -659,7 +699,9 @@ export class WorkbookCollaboration {
       // Charts, widths and new sheets are in workbook.json, which this looks at.
       await this.checkCurrent();
       if (this.stopped) return;
-      const listed = await this.provider.store.listUpdateUrls();
+      const listed = await this.provider.store.listUpdateUrls({ revalidate: true });
+      this.listingWait = listed === this.listing ? 0 : listed.length * GLANCE_MS_PER_FILE;
+      this.listing = listed;
       if (listed.some((url) => !this.met.has(url))) await this.sync();
     } catch {
       // The next glance asks again.
@@ -715,7 +757,7 @@ export class WorkbookCollaboration {
     const timer = setInterval(() => {
       const now = Date.now();
       if (!attention.present()) return;
-      if (now >= this.busyUntil && now - glanced < GLANCE_MS) return;
+      if (now - glanced < Math.max(now < this.busyUntil ? 0 : GLANCE_MS, this.listingWait)) return;
       glanced = now;
       void this.glance();
     }, TOGETHER_GLANCE_MS);

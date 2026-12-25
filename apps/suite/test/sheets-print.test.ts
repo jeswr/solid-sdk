@@ -9,6 +9,7 @@ import {
   printCell,
   type TextLook,
 } from "../src/apps/sheets/lib/print/cell";
+import { plainColour } from "../src/apps/sheets/lib/print/colour";
 import { printJob, printSource, readRange } from "../src/apps/sheets/lib/print/job";
 import { fontFamily, textMeasure } from "../src/apps/sheets/lib/print/measure";
 import {
@@ -897,4 +898,13 @@ describe("a workbook as a print", () => {
     };
     expect(printJob(printSource(missing, measure), options()).plan.pages).toEqual([]);
   });
+});
+
+// The colour of a drop-down's choice is any text that its workbook holds.
+it("draws only colours as colours", () => {
+  const colours = [hex("abc"), hex("a1b2c3"), "rgb(1, 2, 3)", "rgba(1,2,3,0.5)"];
+  expect(colours.map(plainColour)).toEqual(colours);
+  expect(
+    ["url(https://example.org/a.svg#b)", "var(--ink)", "", undefined].map(plainColour),
+  ).toEqual([undefined, undefined, undefined, undefined]);
 });

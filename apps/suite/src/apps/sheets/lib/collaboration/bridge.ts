@@ -68,6 +68,7 @@ const MOVE_RANGE = "sheet.mutation.move-range";
 // Number formats have mutations of their own, although each is stored in its cell's style.
 const SET_FORMAT = "sheet.mutation.set.numfmt";
 const REMOVE_FORMAT = "sheet.mutation.remove.numfmt";
+const INSERT_SHEET = "sheet.mutation.insert-sheet";
 const structure =
   /^sheet\.mutation\.(insert-row|insert-col|remove-rows|remove-col|move-rows|move-columns)$/;
 // Univer 1.2 sort writes reorder-range; single/bulk replace writes set-range-values.
@@ -105,6 +106,10 @@ interface MutationParams {
   to?: { subUnitId: string; value: Record<string, Record<string, unknown>> };
 }
 
+interface InsertedSheet {
+  sheet: { id: string };
+}
+
 /** Translate native mutations at stable row/column identities, once per user command. */
 export class CollaborationBridge {
   private readonly undo: Y.UndoManager;
@@ -118,7 +123,12 @@ export class CollaborationBridge {
   /** The command that made the pending changes, which commits them when it ends. */
   private owner: string | undefined;
   private leftover: ReturnType<typeof setTimeout> | undefined;
+  /** The rows and columns of each sheet when the grid last held it. */
   private positions = new Map<string, Axes>();
+  /** The rows and columns of each copy of a sheet that an undo or redo step puts back. */
+  private readonly copies = new WeakMap<object, Axes>();
+  /** Sheets a step has put back as they were, which the log may have changed since. */
+  private readonly returned = new Map<string, Axes | undefined>();
   private unitId: Snapshot[string] | undefined;
   /** The grid showed all of the log after the last reconcile; if not, the next compares it all. */
   private settled = false;
@@ -184,6 +194,7 @@ export class CollaborationBridge {
         const params = command.params as MutationParams;
         const before = this.pending.length;
         if (params?.unitId === this.unitId) {
+          if (command.id === INSERT_SHEET) this.returning(params as unknown as InsertedSheet);
           this.capture(command.id, params);
           this.unchecked ||= !collaborative(command.id);
         }
@@ -195,7 +206,11 @@ export class CollaborationBridge {
         if (this.owner !== undefined && this.owner !== command.id) return this.later();
         const { item, length } = this.latestStep();
         const previous = this.previousHistory.get(command);
-        this.commit(item !== previous?.item || length !== previous?.length ? item : undefined);
+        const step = item !== previous?.item || length !== previous?.length ? item : undefined;
+        this.commit(step);
+        this.remember(step);
+        // Before the next command, which would take the rows of the old copy for the log's.
+        if (this.returned.size) this.reconcile();
       } else if (command.type === CommandType.MUTATION) {
         if ((command.params as MutationParams | undefined)?.trigger) return;
         if (this.owner === undefined) this.commit();
@@ -220,6 +235,7 @@ export class CollaborationBridge {
     this.unchecked = true;
     this.undo.clear();
     this.positions.clear();
+    this.returned.clear();
     for (const [id, state] of sheetStates(this.doc)) {
       this.positions.set(id, snapshotAxes(snapshot, id, state));
     }
@@ -384,6 +400,20 @@ export class CollaborationBridge {
     return { item, length: item?.undoMutations.length };
   }
 
+  /** Undoing a deletion, or redoing an addition, puts back the sheet as it was at that command. */
+  private remember(item?: IUndoRedoItem) {
+    for (const { id, params } of item ? [...item.undoMutations, ...item.redoMutations] : []) {
+      if (id !== INSERT_SHEET) continue;
+      const { sheet } = params as InsertedSheet;
+      const position = this.positions.get(sheet.id);
+      if (position && !this.copies.has(sheet)) this.copies.set(sheet, { ...position });
+    }
+  }
+
+  private returning({ sheet }: InsertedSheet) {
+    if (sheetStates(this.doc).has(sheet.id)) this.returned.set(sheet.id, this.copies.get(sheet));
+  }
+
   /** Commit all the same if the command that made the changes failed and never says it ended. */
   private later() {
     clearTimeout(this.leftover);
@@ -432,7 +462,9 @@ export class CollaborationBridge {
         }
       }
     }
-    for (const [id, state] of sheetStates(this.doc)) this.positions.set(id, axes(state));
+    const { sheets } = this.live();
+    for (const [id, state] of sheetStates(this.doc))
+      if (Object.hasOwn(sheets, id)) this.positions.set(id, axes(state));
   }
 
   private execute(id: string, params: object) {
@@ -554,7 +586,7 @@ export class CollaborationBridge {
    * each of somebody else's key presses, or each undo, stopped the page for seconds.
    */
   private reconcile(changes?: Changed) {
-    const changed = this.settled ? changes : undefined;
+    const changed = this.settled && !this.returned.size ? changes : undefined;
     if (changed && !changed.cells.size && !changed.styles.size) return;
     this.settled = false;
     this.applying = true;
@@ -565,12 +597,16 @@ export class CollaborationBridge {
       for (const [id, next] of merged) {
         // The sheet list remains snapshot-managed.
         if (!Object.hasOwn(this.live().sheets, id)) continue;
-        if (!changed) this.reconcileAxes(id, this.positions.get(id) ?? { ...next }, next);
+        if (!changed) {
+          const shown = this.returned.get(id) ?? this.positions.get(id) ?? next;
+          this.reconcileAxes(id, { ...shown }, next);
+        }
         if (!changed || changed.cells.has(id))
           this.reconcileCells(id, merged, changed?.cells.get(id));
       }
       this.metadata("after", this.positions);
       this.settled = true;
+      this.returned.clear();
     } finally {
       this.applying = false;
     }

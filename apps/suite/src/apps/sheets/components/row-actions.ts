@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import { toast } from "@jeswr/suite-ui";
 import type { OpenedWorkbook, WorkbookService } from "../lib/contract";
+import { lacksFilled } from "../lib/data/spills";
 import { downloadAsExcel } from "../lib/download";
 import { pendingSaves } from "../lib/pending-saves";
 
@@ -16,12 +17,31 @@ async function sendPending(service: WorkbookService, container: string) {
   if (pending?.dirty) throw new Error("Unsaved changes");
 }
 
-/** Download a spreadsheet as an Excel file without opening it. */
-export async function downloadRow(service: WorkbookService, { container, title }: Row) {
+/**
+ * Download a spreadsheet as an Excel file without opening it. The stored workbook holds only the
+ * first cell of a pivot table or another formula that fills several, and only the open spreadsheet
+ * can work the others out, so the person is sent there.
+ */
+export async function downloadRow(
+  service: WorkbookService,
+  { container, title }: Row,
+  open?: (container: string) => void,
+) {
   const note = toast.loading(`Preparing “${title}”…`);
   try {
     await sendPending(service, container);
-    await downloadAsExcel(title, (await service.open(container)).snapshot);
+    const { snapshot } = await service.open(container);
+    if (lacksFilled(snapshot)) {
+      toast(
+        `Open “${title}” to download it. It has a pivot table or formula that is worked out only while it is open. Then choose File > Download as Excel.`,
+        {
+          duration: 12_000,
+          ...(open && { action: { label: "Open", onClick: () => open(container) } }),
+        },
+      );
+      return;
+    }
+    await downloadAsExcel(title, snapshot);
   } catch {
     toast.error(`Couldn't download “${title}”. Try again.`);
   } finally {

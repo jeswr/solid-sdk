@@ -3,7 +3,6 @@
 
 /** A separator by name, or any other text. */
 export type Separator = "auto" | "," | ";" | "\t" | " " | (string & {});
-export type SplitPart = string | number;
 
 /** The separator that most cells hold, the same number of times in as many as can be. */
 export function findSeparator(texts: readonly string[]): string {
@@ -47,10 +46,4 @@ export function splitText(text: string, separator: string): string[] {
     } else part += source[at++];
   }
   return [...parts, part].map((each) => each.trim());
-}
-
-/** Plain numbers become numbers; 007 and 1.50 are written as they were. */
-export function partValue(part: string): SplitPart {
-  const number = Number(part);
-  return part !== "" && String(number) === part && Number.isFinite(number) ? number : part;
 }

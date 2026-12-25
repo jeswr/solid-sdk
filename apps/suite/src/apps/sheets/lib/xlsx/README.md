@@ -33,8 +33,8 @@ back on export (outside string literals and quoted sheet names). LET's
 names are not carried over. The engine has no tables, so references to
 one (`Sales[Amount]`, `Sales[[#This Row],[Price]]`) are written as cell ranges (`table-refs.ts`).
 Formula text is preserved
-even when Excel cannot evaluate it, and formulas that refer to a renamed sheet are
-not rewritten. Excel recalculates formulas when opening exports. Frozen rows and
+even when Excel cannot evaluate it. Where a sheet gets another name on export, formulas, defined
+names and rules get it too, except for a name inside a text, as INDIRECT takes one. Excel recalculates formulas when opening exports. Frozen rows and
 columns are the first ones shown from the sheet view's top-left cell, as in Excel.
 Sheet names on export are limited to 31 characters, stripped of Excel-invalid
 characters and leading/trailing apostrophes, and made nonempty and unique. Cell

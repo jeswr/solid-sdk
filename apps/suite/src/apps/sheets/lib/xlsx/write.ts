@@ -32,6 +32,7 @@ import {
   VALIDATIONS,
   validationsXml,
 } from "./rules";
+import { renameSheetReferences } from "./sheet-refs";
 import { StyleSheetWriter, writeColor } from "./styles";
 
 interface SharedFormula {
@@ -48,7 +49,10 @@ interface SharedFormula {
  * cell is the top-left of the group, so those groups are written as shared formulas.
  * Other groups keep only their cached values.
  */
-function sharedFormulas(cellData: NonNullable<IWorksheetData["cellData"]>) {
+function sharedFormulas(
+  cellData: NonNullable<IWorksheetData["cellData"]>,
+  excelFormula: (formula: string) => string,
+) {
   const groups = new Map<
     string,
     {
@@ -82,7 +86,7 @@ function sharedFormulas(cellData: NonNullable<IWorksheetData["cellData"]>) {
       group.lastColumn = Math.max(group.lastColumn, column);
       if (cell.f) {
         group.masters += 1;
-        group.text = toExcelFormula(cell.f);
+        group.text = excelFormula(cell.f);
         group.row = row;
         group.column = column;
       }
@@ -142,10 +146,14 @@ function linksXml(cells: readonly [ref: string, cell: ICellData][]) {
 }
 
 /** What the engine's plugin of this name keeps in the workbook. */
-function resource<T>(workbook: IWorkbookData, name: string): Record<string, T> {
+function resource<T>(
+  workbook: IWorkbookData,
+  name: string,
+  change?: (key: string, value: unknown) => unknown,
+): Record<string, T> {
   const data = workbook.resources?.find((item) => item.name === name)?.data;
   try {
-    return (data && JSON.parse(data)) || {};
+    return (data && JSON.parse(data, change)) || {};
   } catch {
     return {};
   }
@@ -173,6 +181,17 @@ export function writeXlsx(snapshot: Snapshot): Uint8Array {
     return sheet;
   });
   const names = sheetNames(sheets.map((sheet) => sheet.name ?? "Sheet"));
+  // A name that Excel can't have is another one in the file, so its formulas have to follow.
+  const renames = new Map(
+    sheets.flatMap(({ name = "Sheet" }, index): [string, string][] =>
+      name === names[index] ? [] : [[name.toLowerCase(), names[index] as string]],
+    ),
+  );
+  const renamed = (formula: string) => renameSheetReferences(formula, renames);
+  const excelFormula = (formula: string) => toExcelFormula(renamed(formula));
+  /** The formulas anywhere in a rule. */
+  const inRules = (key: string, value: unknown) =>
+    key !== "" && typeof value === "string" && value.startsWith("=") ? renamed(value) : value;
   const styles = new StyleSheetWriter();
   const parts: Record<string, Uint8Array> = {};
   const put = (name: string, body: string) => {
@@ -185,8 +204,8 @@ export function writeXlsx(snapshot: Snapshot): Uint8Array {
     if (!cell.p || style?.cl || !cellLinkUrls(cell).length) return styles.id(style);
     return styles.id({ ...style, ...LINK_LOOK });
   };
-  const conditional = resource<ConditionalFormat[]>(workbook, CONDITIONAL_FORMATS);
-  const validation = resource<ISheetDataValidationRule[]>(workbook, VALIDATIONS);
+  const conditional = resource<ConditionalFormat[]>(workbook, CONDITIONAL_FORMATS, inRules);
+  const validation = resource<ISheetDataValidationRule[]>(workbook, VALIDATIONS, inRules);
   const filters = resource<{ ref?: IRange }>(workbook, FILTERS);
   const chartSpecs = readCharts(snapshot).charts as PlacedChart[];
   let chartCount = 0;
@@ -206,11 +225,11 @@ export function writeXlsx(snapshot: Snapshot): Uint8Array {
     let formula = "";
     if (fills && cell.f) {
       dynamic = true;
-      formula = `<f t="array" ref="${rangeRef(fills)}">${xml(toExcelFormula(cell.f))}</f>`;
+      formula = `<f t="array" ref="${rangeRef(fills)}">${xml(excelFormula(cell.f))}</f>`;
     } else if (group && group.row === row && group.column === column)
       formula = `<f t="shared" ref="${group.ref}" si="${group.index}">${xml(group.text)}</f>`;
     else if (group) formula = `<f t="shared" si="${group.index}"/>`;
-    else if (cell.f) formula = `<f>${xml(toExcelFormula(cell.f))}</f>`;
+    else if (cell.f) formula = `<f>${xml(excelFormula(cell.f))}</f>`;
     let value = cell.v;
     // Univer rich text ends with "\r\n" and separates paragraphs with "\r".
     if (cell.p?.body) value = linkPlainText(cell.p.body.dataStream).replace(/\r/g, "\n");
@@ -244,7 +263,7 @@ export function writeXlsx(snapshot: Snapshot): Uint8Array {
   );
   for (const [index, sheet] of sheets.entries()) {
     const id = workbook.sheetOrder[index] as string;
-    const shared = sharedFormulas(sheet.cellData ?? {});
+    const shared = sharedFormulas(sheet.cellData ?? {}, excelFormula);
     const arrays = new Map(
       (filled[workbook.sheetOrder[index] as string] ?? []).map((range) => [
         cellRef(range.startRow, range.startColumn),
@@ -354,15 +373,10 @@ export function writeXlsx(snapshot: Snapshot): Uint8Array {
     );
   }
   put("xl/styles.xml", styles.xml(MAIN, xml));
-  if (dynamic) {
-    put("xl/metadata.xml", DYNAMIC_ARRAYS);
-    overrides.push(
-      '<Override PartName="/xl/metadata.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheetMetadata+xml"/>',
-    );
-  }
   const definedNames = namesXml(
     Object.values(resource<DefinedName>(workbook, NAMES)),
     workbook.sheetOrder,
+    excelFormula,
   );
   put(
     "xl/workbook.xml",

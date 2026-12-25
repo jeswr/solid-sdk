@@ -197,7 +197,7 @@ function CellContent({ content }: { content: Content }) {
                 // Its own look holds the lines apart where the pieces are smaller than the page's.
                 ...lookStyle({ ...cell.look, underline: false, strike: false }),
                 ...(cell.chip && {
-                  background: cell.chip,
+                  backgroundColor: cell.chip,
                   margin: `0 ${CHIP.side - r}px 0 ${CHIP.side - l}px`,
                   padding: `1px ${CHIP.inside}px`,
                   alignSelf: "stretch",

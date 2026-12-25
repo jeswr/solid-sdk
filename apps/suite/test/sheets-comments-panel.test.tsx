@@ -297,6 +297,35 @@ it("requires a selected cell and explains offline controls", async () => {
   expect(button("Comment").parentElement?.title).toBe("Reconnect to comment.");
   Object.defineProperty(navigator, "onLine", { configurable: true, value: true });
 });
+// A Mac says Option+Command+M, which did nothing: only Control was looked for.
+it("starts a comment by the Mac's own keys", async () => {
+  vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  await mount();
+  const press = (init: KeyboardEventInit) =>
+    fireEvent.keyDown(window, { key: "µ", code: "KeyM", altKey: true, ...init });
+  press({ ctrlKey: true });
+  expect(screen.queryByRole("textbox")).toBeNull();
+  press({ metaKey: true });
+  expect(screen.getByLabelText("Comment on B3")).toBeTruthy();
+});
+// Insert > Comment and a phone's toolbar offered a form that never came.
+it("tells the editor why nobody can comment now", async () => {
+  const onBlocked = vi.fn();
+  vi.spyOn(store, "permissions").mockResolvedValue({ append: false, write: false });
+  const comments = () => (
+    <CellComments store={store} engine={engine} webId={webId} local onBlocked={onBlocked} />
+  );
+  const view = render(comments());
+  await waitFor(() =>
+    expect(onBlocked).toHaveBeenLastCalledWith(
+      expect.stringContaining("only people the owner lets comment"),
+    ),
+  );
+  vi.mocked(store.permissions).mockResolvedValue({ append: true, write: true });
+  fireEvent.focus(window);
+  await waitFor(() => expect(onBlocked).toHaveBeenLastCalledWith(undefined));
+  view.unmount();
+});
 it("retains drafts after failures, rejects empty/double submissions and refreshes on focus", async () => {
   await mount();
   const create = vi.spyOn(store, "create").mockRejectedValueOnce(new Error("Permission changed"));

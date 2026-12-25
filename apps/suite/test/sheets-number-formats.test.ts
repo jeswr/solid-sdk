@@ -87,6 +87,20 @@ it("names a cell's format, or its kind when it came from another program", () =>
   expect(name("h:ss")).toBe("Time");
   expect(name("0.000")).toBe("Number");
   expect(name("@@")).toBe("Custom");
+  // Letters in quotes and brackets were read as days and hours.
+  for (const pattern of [
+    "#,##0_);[Red](#,##0)",
+    '"USD "#,##0.00',
+    '"CHF "#,##0.00',
+    '0.0"h"',
+    "0\\d",
+    "[Blue]0",
+  ])
+    expect(name(pattern), pattern).toBe("Number");
+  expect(name('"£"#,##0.0')).toBe("Currency");
+  expect(name("[$CHF-807] #,##0.00")).toBe("Currency");
+  expect(name("[$-409]d mmmm yyyy")).toBe("Date");
+  expect(name("[h]:mm")).toBe("Time");
 });
 
 it("counts days from 30 December 1899 in local time", () => {

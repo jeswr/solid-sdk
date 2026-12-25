@@ -9,11 +9,9 @@ const PANEL = '[data-u-comp="sidebar"]';
 const adds = (root: ParentNode) => [
   ...root.querySelectorAll<HTMLElement>(`${PANEL} a:not([href])`),
 ];
-/** The options above a link. */
+/** The options above a link, which may have gone with its panel. */
 const options = (link: HTMLElement) => [
-  ...(link.parentElement as HTMLElement).querySelectorAll<HTMLInputElement>(
-    "input:not([type=radio])",
-  ),
+  ...(link.parentElement?.querySelectorAll<HTMLInputElement>("input:not([type=radio])") ?? []),
 ];
 const edit = (option: HTMLInputElement | undefined) => {
   option?.focus();

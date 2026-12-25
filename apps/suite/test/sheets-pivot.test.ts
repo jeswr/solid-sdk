@@ -5,7 +5,9 @@ import {
   fieldFor,
   orderChoices,
   orderKey,
+  passing,
   pivotProblem,
+  ticked,
   valueFor,
   withFilter,
   withPart,
@@ -18,9 +20,15 @@ import {
   sourceText,
   writePivot,
 } from "../src/apps/sheets/lib/pivot/formula";
-import { BY_NAME, type PivotSettings, summaryLabel } from "../src/apps/sheets/lib/pivot/model";
+import {
+  BY_NAME,
+  type PivotFilter,
+  type PivotSettings,
+  summaryLabel,
+} from "../src/apps/sheets/lib/pivot/model";
 import { profile, suggestPivot } from "../src/apps/sheets/lib/pivot/suggest";
 import {
+  elapsed,
   type PivotCell,
   type PivotInput,
   type PivotScalar,
@@ -226,6 +234,38 @@ describe("the table", () => {
     expect(priced("sum")).toEqual({ value: 457, pattern: '"£"0.00' });
     expect(priced("count")).toEqual({ value: 5 });
   });
+  // 32 hours and a half used to be shown as 08:30.
+  it.each([
+    ["hh:mm", "[h]:mm"],
+    ["h:mm:ss", "[h]:mm:ss"],
+    ["mm:ss", "[m]:ss"],
+    ["ss.0", "[s].0"],
+    ["[$-809]h:mm AM/PM", "[$-809][h]:mm"],
+    ['"hours" h"h"mm', '"hours" [h]"h"mm'],
+    ["[h]:mm", "[h]:mm"],
+    ["d mmm yyyy hh:mm", "d mmm yyyy hh:mm"],
+    ['"h"0.00', '"h"0.00'],
+    ["mmm", "mmm"],
+  ])("counts the hours of a sum on past a day: %s", (own, total) => {
+    expect(elapsed(own)).toBe(total);
+  });
+  it("shows only sums of times that way", () => {
+    const shifts = (summary: "sum" | "max") =>
+      pivotTable({
+        rows: [[cell("Al")], [cell("Al")]],
+        columns: [[], []],
+        values: [[{ value: 0.75, pattern: "hh:mm" }], [{ value: 0.5, pattern: "hh:mm" }]],
+        summaries: [summary],
+        header: false,
+        names: false,
+        rowTotals: 0,
+        columnTotals: 0,
+        rowOrder: [],
+        columnOrder: [],
+      }).cells[0]?.[1];
+    expect(shifts("sum")).toEqual({ value: 1.25, pattern: "[h]:mm" });
+    expect(shifts("max")).toEqual({ value: 0.75, pattern: "hh:mm" });
+  });
 });
 
 describe("one number from many", () => {
@@ -302,6 +342,7 @@ describe("the formula", () => {
         { column: 0, values: ["1"] },
       ],
     },
+    { filters: [{ column: 1, values: ["?", "it's", "x".repeat(700)], except: true }] },
   ])("says the same after it is read back: %j", (more) => {
     const written = settings(more);
     const formula = writePivot(written);
@@ -328,6 +369,15 @@ describe("the formula", () => {
     expect(readPivot(filtered)).toBeUndefined();
     expect(readPivot("=PIVOTBY('S'!$A$1:$A$3,,'S'!$B$1:$B$3,SUM,3,1,,1,,1)")).toBeUndefined();
     expect(isPivot(undefined)).toBe(false);
+  });
+  // Saved workbooks hold filters that were written with XMATCH.
+  it("reads filters as they used to be written", () => {
+    const filters = [
+      { column: 1, values: ['5" nail, long', "a*b"] },
+      { column: 0, values: [""] },
+    ];
+    const old = `=PIVOTBY('S'!$A$1:$A$9,,'S'!$B$1:$B$9,SUM,3,1,,1,,ISNUMBER(XMATCH(S!$B$1:$B$9&"",{"5"" nail, long","a*b"}))*ISNUMBER(XMATCH('S'!$A$1:$A$9&"",{""})))`;
+    expect(readPivot(old)?.filters).toEqual(filters);
   });
   it("takes a range as people write it", () => {
     const source = { sheet: "Data", startRow: 0, endRow: 8, startColumn: 0, endColumn: 2 };
@@ -450,9 +500,24 @@ describe("changing the settings", () => {
     expect(withSource(undefined, source, true, columns)).toEqual(settings);
   });
   it("has no filter that lets everything through", () => {
-    const some = withFilter(settings, { column: 0, values: ["North"] }, 2);
+    const all = ["North", "South"];
+    const some = withFilter(settings, { column: 0, values: ["North"] }, all);
     expect(some.filters).toEqual([{ column: 0, values: ["North"] }]);
-    expect(withFilter(some, { column: 0, values: ["North", "South"] }, 2).filters).toEqual([]);
+    expect(withFilter(some, { column: 0, values: all }, all).filters).toEqual([]);
+  });
+  // Unticking one of 1,500 used to list 999 others, and the rest were left out without a word.
+  it("keeps all but what was unticked, and lists what was ticked from nothing", () => {
+    const none: PivotFilter = { column: 0, values: [], except: true };
+    const but = ticked(none, ["North"], false);
+    expect(but).toEqual({ column: 0, values: ["North"], except: true });
+    expect(["north", "South", "new"].map(passing(but))).toEqual([false, true, true]);
+    expect(ticked(but, ["NORTH"], true)).toEqual(none);
+    expect(withFilter(settings, ticked(but, ["North"], true), ["North"]).filters).toEqual([]);
+    const only = ticked({ column: 0, values: [] }, ["North", "South"], true);
+    expect(only).toEqual({ column: 0, values: ["North", "South"] });
+    expect(ticked(only, ["South"], false).values).toEqual(["North"]);
+    expect(["North", "new"].map(passing(only))).toEqual([true, false]);
+    expect(passing(undefined)("anything")).toBe(true);
   });
   it("offers an order by name and by each value", () => {
     const choices = orderChoices(settings, columns);

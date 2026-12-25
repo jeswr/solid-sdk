@@ -123,7 +123,7 @@ const book = (rows: Value[][], more: object = {}): Snapshot =>
       data: {
         id: "data",
         name: "Data",
-        rowCount: 40,
+        rowCount: Math.max(40, rows.length),
         columnCount: 8,
         cellData: Object.fromEntries(
           rows.map((row, r) => [
@@ -389,6 +389,22 @@ describe("spaces and separators", () => {
     expect([0, 1].map(down)).toEqual([["Lee, Ann, 3", "Roe, Bo", "single", 7], ["kept"]]);
     expect(tools.splitText("|")).toMatchObject({ status: "blocked" });
   });
+  // The sum used to be 2.25: 1.50 and 3.10 stayed text because they end in 0.
+  it("makes amounts that add up, and shows them as they were written", async () => {
+    const { engine, tools, select, down, at } = await open(
+      book([["Milk, 1.50"], ["Bread, 2.25"], ["Eggs, 3.10"], [null, null, { f: "=SUM(B1:B3)" }]]),
+    );
+    select("A1:A3");
+    expect(tools.splitText("auto")).toEqual({ ...done, rows: 3 });
+    await settle();
+    expect(down(1)).toEqual([1.5, 2.25, 3.1]);
+    expect(at(3, 2)?.v).toBeCloseTo(6.85);
+    const { sheets, styles } = engine.snapshot() as unknown as IWorkbookData;
+    const style = sheets.data?.cellData?.[0]?.[1]?.s;
+    expect(typeof style === "string" ? styles[style] : style).toMatchObject({
+      n: { pattern: "0.00" },
+    });
+  });
   it("adds the columns that the sheet lacks, and one undo takes them away", async () => {
     const { tools, select, at, engine, undo } = await open(
       book([[null, null, null, null, null, null, null, "a;b;c"]]),
@@ -437,7 +453,82 @@ describe("names", () => {
     await settle();
     expect(at(7, 0)?.f).toBe("=SUM(spend)");
     expect((await reopen()).tools.names()).toMatchObject([{ name: "spend" }]);
-    expect(tools.removeName(name?.id ?? "")).toEqual(done);
+    expect(tools.removeName(name?.id ?? "")).toMatchObject({ ...done, used: 1 });
+    expect(tools.names()).toEqual([]);
+  });
+  const named = async () => {
+    const opened = await open(
+      book([
+        ["a"],
+        [1],
+        [2],
+        [],
+        [{ f: "=SUM(costs)" }],
+        [{ f: "=SUM(costs)*2" }],
+        [{ f: "=1+1" }],
+      ]),
+    );
+    opened.select("A2:A3");
+    opened.tools.saveName({ name: "costs", range: "A2:A3" });
+    await settle();
+    const removed = opened.tools.removeName(opened.tools.names()[0]?.id ?? "");
+    if (removed.status !== "done") throw new Error(removed.reason);
+    await settle();
+    expect(removed.used).toBe(2);
+    expect(opened.at(4, 0)?.f).toBe("=SUM(#REF!)");
+    const shown = () => [4, 5, 6].map((row) => [opened.at(row, 0)?.f, opened.at(row, 0)?.v]);
+    return { ...opened, restore: removed.restore, shown };
+  };
+  // The message's Undo used to bring back the name only, and every sum with it stayed #REF!.
+  it("puts a deleted name back with the formulas that used it", async () => {
+    const { restore, shown, reopen, tools } = await named();
+    expect(restore()).toEqual({ ...done, lost: 0 });
+    await settle();
+    const right = [
+      ["=SUM(costs)", 3],
+      ["=SUM(costs)*2", 6],
+      ["=1+1", 2],
+    ];
+    expect(shown()).toEqual(right);
+    expect(tools.names()).toMatchObject([{ name: "costs", range: "'Data'!$A$2:$A$3" }]);
+    expect((await reopen()).at(4, 0)?.f).toBe("=SUM(costs)");
+  });
+  it("puts it back after another change too, and says which formulas it left alone", async () => {
+    const { restore, shown, at, select, tools, undo } = await named();
+    select("A5");
+    tools.setChoiceList({ choices: [{ value: "x", color: "" }], strict: false });
+    const sheet = headless.made.current?.__getInjector().get(headless.core.ICommandService);
+    sheet?.syncExecuteCommand("sheet.command.set-range-values", {
+      unitId: "book",
+      subUnitId: "data",
+      value: { 5: { 0: { f: "=SUM(A2:A2)", v: null } } },
+    });
+    expect(restore()).toEqual({ ...done, lost: 1 });
+    await settle();
+    expect(shown().slice(0, 2)).toEqual([
+      ["=SUM(costs)", 3],
+      ["=SUM(A2:A2)", 1],
+    ]);
+    expect(restore()).toMatchObject({ status: "blocked" });
+    await undo();
+    expect(tools.names()).toEqual([]);
+    expect(at(4, 0)?.f).toBe("=SUM(#REF!)");
+  });
+  it("leaves it to Ctrl+Z once rows have moved the name's cells", async () => {
+    const { restore, tools } = await named();
+    await headless.made.current
+      ?.__getInjector()
+      .get(headless.core.ICommandService)
+      .executeCommand("sheet.command.insert-row", {
+        unitId: "book",
+        subUnitId: "data",
+        range: { startRow: 0, endRow: 0, startColumn: 0, endColumn: 7 },
+        direction: 0,
+      });
+    expect(restore()).toMatchObject({
+      status: "blocked",
+      reason: expect.stringContaining("Ctrl+Z"),
+    });
     expect(tools.names()).toEqual([]);
   });
 });
@@ -762,6 +853,79 @@ describe("pivot tables", () => {
       { value: "North", shown: "North" },
       { value: "South", shown: "South" },
     ]);
+  });
+});
+
+describe("what a pivot table's filter counts", () => {
+  /** The grand total with these values unticked, or with only these ticked. */
+  const totalOf = async (rows: Value[][], values: string[], except = true) => {
+    const { engine, tools, select } = await open(book([["Who", "Cost"], ...rows]));
+    select("A2");
+    await settle();
+    const settings = pivotOf(tools, {
+      rows: [{ column: 0 }],
+      values: [{ column: 1, summary: "sum" }],
+    });
+    const listed = tools.pivotValues({ ...settings.source, startRow: 1 }, 0);
+    const filters = [{ column: 0, values, ...(except && { except: true as const }) }];
+    expect(tools.addPivot({ ...settings, filters })).toEqual(done);
+    await settle();
+    expect(tools.chosenPivot()?.settings?.filters).toEqual(filters);
+    return { listed, total: engine.exportCsv().trim().split(",").at(-1) };
+  };
+  // Only the first 1,000 used to be listed, and the others were left out: the total was 999.
+  it("counts all but the one unticked of 1,500", async () => {
+    const rows = Array.from({ length: 1500 }, (_, at): Value[] => [`customer ${at}`, 1]);
+    const { listed, total } = await totalOf(rows, ["customer 7"]);
+    expect(listed).toHaveLength(1500);
+    expect(total).toBe("1499");
+  });
+  // The engine took a cell with `*` or `?` for a pattern that matched every ticked value.
+  it.each([
+    [["A", "B"], false, "3"],
+    [["?", "~*"], false, "36"],
+    [["*"], true, "47"],
+  ])("takes marks for marks: %j, all but these: %s", async (values, except, total) => {
+    const rows: Value[][] = [
+      ["A", 1],
+      ["B", 2],
+      ["?", 4],
+      ["C", 8],
+      ["*", 16],
+      ["~*", 32],
+    ];
+    expect((await totalOf(rows, values, except)).total).toBe(total);
+  });
+  it("counts worked-out numbers, errors, empty cells and either case under their one box", async () => {
+    const rows: Value[][] = [
+      [{ f: "=0.1+0.2", v: 0.30000000000000004, t: 2 }, 1],
+      ["Apple", 2],
+      ["apple", 4],
+      [{ f: "=1/0" }, 8],
+      [{ f: "=NA()" }, 16],
+      [null, 32],
+      ["other", 64],
+    ];
+    const { listed, total } = await totalOf(rows, ["0.3", "Apple"], false);
+    expect(listed.map(({ value }) => value)).toEqual(["0.3", "Apple", "#ERROR!", "", "other"]);
+    expect(total).toBe("7");
+    expect((await totalOf(rows, ["#ERROR!", ""])).total).toBe("71");
+  });
+  it("adds hours up past a day", async () => {
+    const hours = (v: number) => ({ v: v / 24, t: 2, s: { n: { pattern: "hh:mm" } } });
+    const { engine, tools, select } = await open(
+      book([["Who", "Hours"], ...[8, 8, 8, 8.5].map((each): Value[] => ["Al", hours(each)])]),
+    );
+    select("B2");
+    const column = tools.column();
+    expect([column?.format(32.5 / 24, true), column?.format(8 / 24)]).toEqual(["32:30", "08:00"]);
+    select("A2");
+    tools.addPivot(pivotOf(tools));
+    await settle();
+    const pivot = (engine.exportSnapshot?.() as unknown as IWorkbookData | undefined)?.sheets[
+      engine.activeSheet().id
+    ];
+    expect(pivot?.cellData?.[1]?.[1]?.s).toMatchObject({ n: { pattern: "[h]:mm" } });
   });
 });
 

@@ -1088,3 +1088,106 @@ it("stops glancing at a spreadsheet that was deleted", async () => {
   expect(runtime.isRetired).toBe(true);
   expect(list).not.toHaveBeenCalled();
 });
+
+it("downloads the log's listing again only when it has changed, and a long one less often", async () => {
+  // Every glance fetched and parsed the whole listing, which grows with each edit.
+  Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+  vi.useFakeTimers({
+    toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"],
+  });
+  let files = 1;
+  let modified = 1;
+  let validators = true;
+  let bodies = 0;
+  let asked = 0;
+  const log = new Map<string, Uint8Array>();
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    if (init?.method === "PUT") {
+      log.set(url, new Uint8Array(init.body as ArrayBuffer));
+      return new Response(null, { status: 201 });
+    }
+    if (url !== container)
+      return new Response(log.get(url) as BodyInit | undefined, {
+        status: log.has(url) ? 200 : 404,
+      });
+    asked++;
+    // Weak, as a proxy that compresses a listing makes it.
+    const etag = `W/"${modified}"`;
+    if (validators && new Headers(init?.headers).get("if-none-match") === etag)
+      return new Response(null, { status: 304 });
+    bodies++;
+    const urls = [...log.keys(), ...Array.from({ length: files }, (_, n) => `${container}f${n}`)];
+    return new Response(
+      `<${container}> <http://www.w3.org/ns/ldp#contains> ${urls.map((item) => `<${item}>`).join()} .`,
+      { headers: { "content-type": "text/turtle", ...(validators && { etag }) } },
+    );
+  };
+  const runtime = new WorkbookCollaboration(container, fetch, false);
+  await runtime.open(snapshot);
+  runtime.watch(() => () => {});
+  const during = async (ms: number) => {
+    bodies = asked = 0;
+    for (let passed = 0; passed < ms; passed += 500) await vi.advanceTimersByTimeAsync(500);
+    return { bodies, asked };
+  };
+  await during(10_000);
+  // Between the half-minute polls, which do read it whole.
+  const quiet = await during(15_000);
+  expect(quiet.asked).toBeGreaterThanOrEqual(3);
+  expect(quiet.bodies).toBe(0);
+  modified++;
+  files = 1_000;
+  await during(30_000);
+  window.dispatchEvent(new Event("keydown"));
+  // A server that can't say is asked for a thousand files once in ten seconds.
+  validators = false;
+  const long = await during(30_000);
+  expect(long.bodies).toBeGreaterThanOrEqual(3);
+  expect(long.bodies).toBeLessThanOrEqual(5);
+  await runtime.destroy();
+});
+
+it("opens the spreadsheet without its copy when another tab clears that copy meanwhile", async () => {
+  // The closed copy threw an error that stopped the spreadsheet opening.
+  const { IDBFactory, IDBKeyRange, IDBDatabase } = createRequire(
+    `${process.cwd()}/../../packages/solid-offline/package.json`,
+  )("fake-indexeddb") as {
+    IDBFactory: new () => IDBFactory;
+    IDBKeyRange: typeof globalThis.IDBKeyRange;
+    IDBDatabase: { prototype: IDBDatabase };
+  };
+  vi.stubGlobal("indexedDB", new IDBFactory());
+  vi.stubGlobal("IDBKeyRange", IDBKeyRange);
+  const { transaction } = IDBDatabase.prototype;
+  const started = vi.spyOn(IDBDatabase.prototype, "transaction");
+  try {
+    const h = await harness();
+    const book = await h.service.create({ title: "Budget", snapshot });
+    const name = workbookMirrorName(WEBID, book.container, String(book.snapshot.id));
+    let transactions = 0;
+    started.mockImplementation(function (this: IDBDatabase, ...args) {
+      const made = transaction.apply(this, args);
+      // After the check that the copy is stored.
+      if (this.name === name && ++transactions === 3) this.close();
+      return made;
+    });
+    const open = async () =>
+      (await h.service.collaborate?.(
+        book.container,
+        book.snapshot,
+        false,
+      )) as WorkbookCollaboration;
+    const runtime = await open();
+    expect(transactions).toBe(3);
+    expect(runtime.localMirrorUnavailable).toBe(true);
+    edit(runtime, "Still saved");
+    await runtime.destroy();
+    const again = await open();
+    expect(JSON.stringify(sheetStates(again.doc).toJSON())).toContain("Still saved");
+    await again.destroy();
+  } finally {
+    started.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});

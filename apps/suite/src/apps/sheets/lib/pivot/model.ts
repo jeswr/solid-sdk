@@ -13,11 +13,15 @@ export interface PivotValue {
   column: number;
   summary: Summary;
 }
-/** Only rows whose cell in this column holds one of these values, compared as text. */
+/** Only rows whose cell in this column holds one of these values, compared as text without case. */
 export interface PivotFilter {
   column: number;
   values: string[];
+  /** Every row but those, so that values added to the data later count too. */
+  except?: true | undefined;
 }
+/** What stands for every error in a filter. */
+export const ANY_ERROR = "#ERROR!";
 export interface PivotOrder {
   /** By the names of the groups, or by one of the values, counted from 0. */
   by: "label" | number;

@@ -51,6 +51,9 @@ it("writes a formula that fills cells as Excel's own growing formulas, with its 
   expect(parts["xl/metadata.xml"]).toContain("dynamicArrayProperties");
   expect(parts["xl/_rels/workbook.xml.rels"]).toContain('Target="metadata.xml"');
   expect(parts["[Content_Types].xml"]).toContain('PartName="/xl/metadata.xml"');
+  // Excel refuses a file that names a part twice, as this one once was.
+  const named = [...(parts["[Content_Types].xml"] ?? "").matchAll(/PartName="([^"]+)"/g)];
+  expect(new Set(named.map(([, part]) => part)).size).toBe(named.length);
   // Read back, the formula fills its cells again: their old results would be in its way.
   const cells = reread(writeXlsx(filled)).sheets.sheet1?.cellData;
   expect(cells?.[0]?.[0]?.f).toBe("=UNIQUE(C1:C9)");
@@ -135,4 +138,58 @@ it("keeps named ranges and the formulas that use them", () => {
   expect(Object.values(JSON.parse(kept as string))).toMatchObject([
     { name: "costs", formulaOrRefString: "'Data'!$C$1:$C$9" },
   ]);
+});
+
+// Excel used to find no such sheet, and showed #REF! or asked for a missing file.
+it("follows a sheet name that Excel can't have in formulas, names and rules", () => {
+  const long = "Bank statement export January 2026";
+  const from = `'${long}'!$B$1:$B$9`;
+  const data = (name: string, value: object) => ({ name, data: JSON.stringify(value) });
+  const file = writeXlsx({
+    id: "b",
+    name: "Book",
+    sheetOrder: ["a", "s"],
+    styles: {},
+    sheets: {
+      a: { id: "a", name: long, cellData: { 0: { 1: { v: 2, t: 2 } } } },
+      s: {
+        id: "s",
+        name: "Sum",
+        cellData: {
+          0: { 0: { f: `=SUM(${from})`, v: 2, t: 2 }, 1: { f: `='${long}'!B1`, si: "x" } },
+          1: { 0: { f: `=UNIQUE(${from})`, v: 2 }, 1: { si: "x" } },
+          3: { 0: { f: `="'${long}'!"&Sum!A1` } },
+        },
+      },
+    },
+    filledRanges: { s: [{ startRow: 1, endRow: 2, startColumn: 0, endColumn: 0 }] },
+    resources: [
+      data("SHEET_DEFINED_NAME_PLUGIN", {
+        n: { id: "n", name: "costs", formulaOrRefString: from },
+      }),
+      data("SHEET_DATA_VALIDATION_PLUGIN", {
+        s: [{ uid: "v", type: "list", ranges, formula1: `=${from}` }],
+      }),
+      data("SHEET_CONDITIONAL_FORMATTING_PLUGIN", {
+        s: [
+          {
+            cfId: "c",
+            ranges,
+            rule: {
+              type: "highlightCell",
+              subType: "formula",
+              value: `=SUM(${from})>1`,
+              style: {},
+            },
+          },
+        ],
+      }),
+    ],
+  } as unknown as Snapshot);
+  const parts = partsOf(file);
+  const all = `${parts["xl/workbook.xml"]}${parts["xl/worksheets/sheet2.xml"]}`;
+  const short = "&apos;Bank statement export January 2&apos;!";
+  expect(all.split(short)).toHaveLength(7);
+  // Words in quotes are not a sheet.
+  expect(all.split(long)).toHaveLength(2);
 });

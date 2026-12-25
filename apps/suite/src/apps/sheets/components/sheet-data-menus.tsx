@@ -12,9 +12,10 @@ import {
 } from "@jeswr/suite-ui";
 import { type Ref, useEffect, useRef, useState } from "react";
 import { useLook } from "../hooks/use-look";
-import { useSheetShortcuts } from "../hooks/use-shortcuts";
+import { behindWindow, typedElsewhere, useSheetShortcuts } from "../hooks/use-shortcuts";
 import { commandMenus } from "../lib/command-menus";
 import type { SheetEngine, SortChoice, SortScope } from "../lib/contract";
+import { FIND_KEYS, onMac, pressed } from "../lib/shortcuts";
 import { FormatDialog, type FormatDialogName } from "./format-panels";
 import { MenuBar, type MenuEntry, type NamedMenu } from "./menu-bar";
 import { ShortcutsDialog } from "./shortcuts-dialog";
@@ -28,6 +29,8 @@ export type { MenuEntry } from "./menu-bar";
 export function DataMenus({
   engine,
   locked,
+  viewOnly = false,
+  comments = true,
   file = [],
   insert = [],
   view = [],
@@ -38,6 +41,10 @@ export function DataMenus({
 }: {
   engine: SheetEngine | null;
   locked: boolean;
+  /** For good: the list of shortcuts holds only a reader's. */
+  viewOnly?: boolean;
+  /** Whether this person can comment. */
+  comments?: boolean;
   /** The editor's own entries: File, side panels to show, and what else to insert. */
   file?: MenuEntry[];
   view?: MenuEntry[];
@@ -56,7 +63,6 @@ export function DataMenus({
   const [column, setColumn] = useState(0);
   const [ascending, setAscending] = useState(true);
   const [header, setHeader] = useState(true);
-  const [filtered, setFiltered] = useState(false);
   const [error, setError] = useState<string>();
   const choose = (choice: SortChoice | undefined) => {
     if (!choice) return;
@@ -82,31 +88,20 @@ export function DataMenus({
   const notes = header ? choice?.withHeader : choice?.withoutHeader;
   useEffect(() => {
     if (!engine) return;
-    const refresh = () => setFiltered(engine.hasFilter?.() ?? false);
-    refresh();
-    const values = engine.onValuesChange?.(refresh);
-    const selection = engine.onSelection?.(refresh);
-    return () => {
-      values?.();
-      selection?.();
-    };
-  }, [engine]);
-  useEffect(() => {
-    if (!engine) return;
+    const mac = onMac();
     const shortcut = (event: KeyboardEvent) => {
-      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
-      if (!["h", "f", "k"].includes(event.key.toLowerCase())) return;
+      const find = pressed(FIND_KEYS, event, mac);
+      const link = pressed("Mod+K", event, mac);
+      if (!find && !link && !pressed("Mod+F", event, mac)) return;
+      const target = event.target instanceof Element ? event.target : undefined;
       // Find in the grid; preserve browser Find outside the spreadsheet canvas.
-      if (
-        ["f", "k"].includes(event.key.toLowerCase()) &&
-        !(event.target instanceof Element && event.target.closest(".sht-univer"))
-      )
-        return;
+      if (!find && !target?.closest(".sht-univer")) return;
+      if (link && target && typedElsewhere(target)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      if (event.key.toLowerCase() === "k") {
+      if (link) {
         if (!locked) void engine.editLink?.();
-      } else void engine.findReplace?.();
+      } else if (!behindWindow()) void engine.findReplace?.();
     };
     document.addEventListener("keydown", shortcut, true);
     return () => document.removeEventListener("keydown", shortcut, true);
@@ -136,13 +131,10 @@ export function DataMenus({
           disabled: locked,
         },
         {
-          label: filtered ? "Remove filter" : "Create a filter",
-          run: async () => {
-            await engine?.toggleFilter?.();
-            setFiltered(engine?.hasFilter?.() ?? false);
-          },
+          label: look?.filtered ? "Remove filter" : "Create a filter",
+          run: () => engine?.toggleFilter?.(),
         },
-        { label: "Clear filter", run: () => engine?.clearFilter?.(), disabled: !filtered },
+        { label: "Clear filter", run: () => engine?.clearFilter?.(), disabled: !look?.filtered },
         null,
         ...data,
         ...(data.length > 0 ? [null] : []),
@@ -171,7 +163,13 @@ export function DataMenus({
         engine={engine}
         look={look}
       />
-      <ShortcutsDialog open={help} onOpenChange={setHelp} onClosed={() => engine?.focus?.()} />
+      <ShortcutsDialog
+        open={help}
+        onOpenChange={setHelp}
+        onClosed={() => engine?.focus?.()}
+        viewOnly={viewOnly}
+        comments={comments}
+      />
       <Dialog open={sorting} onOpenChange={setSorting}>
         <DialogContent
           // Back to the cells, where Ctrl+Z undoes the sort.

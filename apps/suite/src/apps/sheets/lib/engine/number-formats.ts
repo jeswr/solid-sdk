@@ -143,18 +143,23 @@ const longDay = (date: Date) =>
 const KINDS: [RegExp, string][] = [
   [/%/, "Percent"],
   [/E\+/i, "Scientific"],
-  [/\p{Sc}/u, "Currency"],
   [/[yd]/i, "Date"],
   [/[hs]/i, "Time"],
   [/[0#]/, "Number"],
 ];
+
+/** Text in quotes or after a backslash, padding, colours and languages; "[h]" counts hours. */
+const WORDS = /"[^"]*"|\\.|_.|\*.|\[(?![hms]+\])[^\]]*\]/gi;
 
 /** The name of a cell's format, for the toolbar. One from another program has only its kind. */
 export function formatName({ list }: NumberFormats, pattern: string): string {
   if (!pattern || pattern === "General") return "Automatic";
   const known = list.flat().find((each) => each.pattern === pattern);
   if (known) return known.name;
-  return KINDS.find(([kind]) => kind.test(pattern))?.[1] ?? "Custom";
+  // "[$CHF-807]" is a currency's sign, and "[$-409]" only a language.
+  if (/\p{Sc}(?!-)/u.test(pattern)) return "Currency";
+  const bare = pattern.replace(WORDS, "");
+  return KINDS.find(([kind]) => kind.test(bare))?.[1] ?? "Custom";
 }
 
 /** A moment as the engine counts it: days since 30 December 1899, in local time. */

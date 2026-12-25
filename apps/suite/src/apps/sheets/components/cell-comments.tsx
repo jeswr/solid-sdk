@@ -38,6 +38,7 @@ import {
   MAX_COMMENTS,
 } from "../lib/comments/store";
 import type { SheetEngine } from "../lib/contract";
+import { COMMENT_KEYS, onMac, pressed } from "../lib/shortcuts";
 
 /** How long the grid waits for its comments before it opens for editing without them. */
 export const COMMENTS_WAIT_MS = 15_000;
@@ -73,6 +74,8 @@ export interface CommentPanelProps {
   open?: boolean | undefined;
   onOpenChange?: ((open: boolean) => void) | undefined;
   actions?: Ref<CommentActions> | undefined;
+  /** Told why a comment can't be started now, and undefined when one can. */
+  onBlocked?: ((reason: string | undefined) => void) | undefined;
 }
 
 export function WorkbookComments({
@@ -141,6 +144,7 @@ export function CellComments({
   open: controlledOpen,
   onOpenChange,
   actions,
+  onBlocked,
 }: CommentPanelProps & {
   store: CellCommentStore;
   engine: SheetEngine | null;
@@ -362,8 +366,9 @@ export function CellComments({
   });
   useImperativeHandle(actions, () => ({ start: () => startLatest.current("add") }), []);
   useEffect(() => {
+    const mac = onMac();
     const key = (event: KeyboardEvent) => {
-      if (event.ctrlKey && event.altKey && event.key.toLowerCase() === "m") {
+      if (pressed(COMMENT_KEYS, event, mac)) {
         event.preventDefault();
         startLatest.current("add");
       }
@@ -416,6 +421,7 @@ export function CellComments({
         : undefined
       : reason);
   const blocked = reason ?? (selection ? undefined : "Select a cell first.");
+  useEffect(() => onBlocked?.(blocked), [onBlocked, blocked]);
   const add = (
     <IconButton
       label="Comment"

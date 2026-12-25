@@ -954,8 +954,12 @@ describe("importing delimited files and workbook sheets", () => {
       (engine.snapshot().sheets as Record<string, { cellData: unknown }>).data?.cellData;
     expect(cells()).toEqual({
       0: { 0: { v: "Item", t: 1 }, 1: { v: "Count", t: 1 }, 2: { v: "Paid", t: 1 } },
-      1: { 0: { v: "Pen", t: 1 }, 1: { v: "3", t: 1 }, 2: { v: 1, t: 3 } },
-      2: { 0: { v: "Ink", t: 1 }, 1: { v: "1.50", t: 1 }, 2: { v: 0, t: 3 } },
+      1: { 0: { v: "Pen", t: 1 }, 1: { v: 3, t: 2 }, 2: { v: 1, t: 3 } },
+      2: {
+        0: { v: "Ink", t: 1 },
+        1: { v: 1.5, t: 2, s: { n: { pattern: "0.00" } } },
+        2: { v: 0, t: 3 },
+      },
     });
     engine.importCsv("a,b\tc\n1,5\t2", { mode: "replace-active", delimiter: "\t" });
     expect(cells()).toEqual({

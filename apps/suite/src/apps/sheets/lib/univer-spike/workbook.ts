@@ -90,12 +90,27 @@ export interface CsvExportOptions {
   readonly download?: boolean;
 }
 
-/** A date or time in its cell's own format; undefined for any other cell. */
-function shownDate({ v, s }: ICellData, styles: IWorkbookData["styles"]): string | undefined {
-  const pattern = (typeof s === "string" ? styles[s] : s)?.n?.pattern;
-  return typeof v === "number" && pattern && numfmt.isDateFormat(pattern)
-    ? numfmt.format(pattern, v, { locale: "en", throws: false })
-    : undefined;
+/**
+ * A date or time in its cell's own format; undefined for any other cell. The pod's projection takes
+ * only days written year first, which it reads back as dates.
+ */
+function shownDate(
+  { v, s }: ICellData,
+  styles: IWorkbookData["styles"] | undefined,
+  download: boolean,
+): string | undefined {
+  const pattern = (typeof s === "string" ? styles?.[s] : s)?.n?.pattern;
+  if (typeof v !== "number" || !pattern || !numfmt.isDateFormat(pattern)) return undefined;
+  const written = (value: number) => {
+    const shown = numfmt.format(pattern, value, { locale: "en", throws: false });
+    // A day or time that the format can't show.
+    return shown.includes("######") ? undefined : shown;
+  };
+  if (!download)
+    return pattern === "yyyy-mm-dd" && Number.isInteger(v) && v >= 61 ? written(v) : undefined;
+  const shown = written(Math.abs(v));
+  if (v >= 0 || !shown) return shown;
+  return /[dy]/i.test(pattern.replace(/"[^"]*"|\\.|\[[^\]]*\]/g, "")) ? undefined : `-${shown}`;
 }
 
 /** CSV is a value projection: cached formulas, plain rich text, no style metadata. */
@@ -134,8 +149,9 @@ export function workbookToCsv(
           if (cell.t === CellValueType.BOOLEAN) {
             return getCellValue(CellValueType.BOOLEAN, cell) ? "true" : "false";
           }
-          const date = download && shownDate(cell, snapshot.styles);
-          if (date) return text(date);
+          const date = shownDate(cell, snapshot.styles, download);
+          // A time below 0 is a value, like any number below 0.
+          if (date) return /^-[\d:.]+$/.test(date) ? date : text(date);
           // A cell marked as a number may still hold other text; only a real number is exempt.
           return typeof cell.v === "string" &&
             (cell.t !== CellValueType.NUMBER || !Number.isFinite(Number(cell.v)))

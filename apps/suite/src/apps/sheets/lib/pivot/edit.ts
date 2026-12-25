@@ -91,17 +91,31 @@ export function withSource(
   return next && !pivotProblem(next) ? settled(next) : suggestPivot(source, header, columns);
 }
 
-/** A filter that lets everything through is none. */
+const folded = (value: string) => value.toLowerCase();
+/** Whether a filter lets a value through. Everything passes where there is none. */
+export function passing(filter: PivotFilter | undefined): (value: string) => boolean {
+  const named = new Set(filter?.values.map(folded));
+  return (value) => !filter || named.has(folded(value)) !== !!filter.except;
+}
+
+/**
+ * The filter after ticking or unticking values. Unticking from everything keeps "all but these":
+ * a list of the others would leave out what is added to the data later.
+ */
+export function ticked(filter: PivotFilter, values: readonly string[], on: boolean): PivotFilter {
+  const changed = new Set(values.map(folded));
+  const kept = filter.values.filter((value) => !changed.has(folded(value)));
+  return { ...filter, values: on === !filter.except ? [...kept, ...values] : kept };
+}
+
+/** A filter that lets all of the column's values through is none. */
 export function withFilter(
   settings: PivotSettings,
   filter: PivotFilter,
-  all: number,
+  all: readonly string[],
 ): PivotSettings {
   const rest = settings.filters.filter(({ column }) => column !== filter.column);
-  return {
-    ...settings,
-    filters: filter.values.length >= all ? rest : [...rest, filter],
-  };
+  return { ...settings, filters: all.every(passing(filter)) ? rest : [...rest, filter] };
 }
 
 export interface OrderChoice {

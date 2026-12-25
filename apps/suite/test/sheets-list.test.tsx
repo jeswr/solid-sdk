@@ -208,6 +208,17 @@ it("copies and downloads from the list without leaving it", async () => {
   await vi.waitFor(() =>
     expect(downloads.downloadAsExcel).toHaveBeenCalledWith("Budget", snapshot),
   );
+  // The stored workbook holds a pivot table's first cell only, and so did the file.
+  const filled = { sheets: { s: { cellData: { 0: { 0: { f: "=UNIQUE(A1:A9)" } } } } } };
+  state.open.mockResolvedValueOnce({ snapshot: filled });
+  await choose("Download as Excel (.xlsx)");
+  await vi.waitFor(() =>
+    expect(notes).toHaveBeenCalledWith(
+      expect.stringMatching(/^Open “Budget” to download it\./),
+      expect.anything(),
+    ),
+  );
+  expect(downloads.downloadAsExcel).toHaveBeenCalledTimes(1);
   await choose("Make a copy");
   await vi.waitFor(() =>
     expect(notes.success).toHaveBeenCalledWith("Made “Budget (copy)”", expect.anything()),

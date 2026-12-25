@@ -16,7 +16,16 @@ import {
 } from "@jeswr/suite-ui";
 import { ArrowLeft, ChevronRight, Menu as MenuIcon } from "lucide-react";
 import Link from "next/link";
-import { type ReactElement, type ReactNode, type Ref, useEffect, useRef, useState } from "react";
+import {
+  type ComponentProps,
+  type KeyboardEvent,
+  type ReactElement,
+  type ReactNode,
+  type Ref,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import type { SheetEngine } from "../lib/contract";
 import { ariaKeys, keyText, onMac } from "../lib/shortcuts";
 
@@ -29,11 +38,13 @@ export type MenuEntry = {
   /** Opens to these. */
   entries?: MenuEntry[];
   disabled?: boolean | undefined;
+  /** Why it is disabled, written under its name. */
+  reason?: string | undefined;
   /** Set for something that is on or off. */
   checked?: boolean | undefined;
   /** What a number format makes of a number. */
   example?: string;
-  /** "Ctrl" is Command on a Mac. */
+  /** As in `lib/shortcuts.ts`: "Mod" is Command on a Mac. */
   keys?: string;
   /** Works on the cells, which take the keyboard back first. */
   inGrid?: boolean;
@@ -88,10 +99,12 @@ function Entries({
           </DropdownMenuSubContent>
         </DropdownMenuSub>
       );
-    const keys = entry.keys?.replace("Ctrl", "Mod");
+    const { keys } = entry;
+    const reason = disabled ? entry.reason : undefined;
     const shared = {
       disabled,
       ...(keys && { "aria-keyshortcuts": ariaKeys(keys, mac), "data-keys": keyText(keys, mac) }),
+      ...(reason && { "aria-label": label, "aria-description": reason }),
       onSelect: () => (entry.inGrid || entry.after ? choose(entry) : void entry.run?.()),
     };
     const words = entry.example ? (
@@ -100,6 +113,11 @@ function Entries({
         <span className="sht-example" aria-hidden="true">
           {entry.example}
         </span>
+      </>
+    ) : reason ? (
+      <>
+        {label}
+        <small className="sht-menu-reason">{reason}</small>
       </>
     ) : (
       label
@@ -116,29 +134,72 @@ function Entries({
   });
 }
 
+/** What one menu needs to work with the others beside it. */
+interface InBar {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  trigger: Pick<ComponentProps<"button">, "onPointerEnter" | "onPointerDown">;
+  /** Another menu is taking this one's place, and the keyboard with it. */
+  replaced: () => boolean;
+  /** Whether this is one of the bar's own buttons. */
+  holds: (target: EventTarget | null) => boolean;
+  move: (step: 1 | -1) => void;
+}
+
+/** Whether an arrow key means the next menu, in the direction that the page is read. */
+const onwards = (event: KeyboardEvent) =>
+  (event.key === "ArrowRight") === (getComputedStyle(event.currentTarget).direction !== "rtl");
+const sideways = (event: KeyboardEvent) => event.key === "ArrowLeft" || event.key === "ArrowRight";
+
 /** One menu's button and list. Commands on the cells give the keyboard back to the cells. */
 function Menu({
   trigger,
   align,
   engine,
+  bar,
   children,
 }: {
   trigger: ReactElement;
   align: "start" | "end";
   engine: SheetEngine | null;
+  bar?: InBar;
   children: (choose: Choose) => ReactNode;
 }) {
   const chosen = useRef<NonNullable<MenuEntry>>(undefined);
+  const inBar: Partial<ComponentProps<typeof DropdownMenuContent>> = bar
+    ? {
+        // The buttons decide for themselves what a press on them does.
+        onInteractOutside: (event) => {
+          if (bar.holds(event.target)) event.preventDefault();
+        },
+        onKeyDown: (event) => {
+          if (!sideways(event)) return;
+          const target = event.target as HTMLElement;
+          const next = onwards(event);
+          // These keys open and close the smaller menus first.
+          if (next && target.matches('[aria-haspopup="menu"]')) return;
+          if (!next && target.closest('[role="menu"]') !== event.currentTarget) return;
+          event.preventDefault();
+          bar.move(next ? 1 : -1);
+        },
+      }
+    : {};
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
+    <DropdownMenu {...(bar && { open: bar.open, onOpenChange: bar.onOpenChange })}>
+      <DropdownMenuTrigger asChild {...bar?.trigger}>
+        {trigger}
+      </DropdownMenuTrigger>
       <DropdownMenuContent
         align={align}
         className="sht-menu"
+        {...inBar}
         onCloseAutoFocus={(event) => {
           const entry = chosen.current;
           chosen.current = undefined;
-          if (!entry) return;
+          if (!entry) {
+            if (bar?.replaced()) event.preventDefault();
+            return;
+          }
           event.preventDefault();
           if (entry.inGrid) engine?.focus?.();
           void entry.run?.();
@@ -189,6 +250,97 @@ function Sections({ menus, choose }: { menus: NamedMenu[]; choose: Choose }) {
   );
 }
 
+/** The menus of a wide screen: one Tab stop, and an open menu follows the arrow keys and the mouse. */
+function Bar({
+  menus,
+  engine,
+  fileDisabled,
+  fileTrigger,
+}: Omit<ComponentProps<typeof MenuBar>, "compact">) {
+  const [open, setOpen] = useState<string>();
+  const [last, setLast] = useState<string>();
+  const latest = useRef(open);
+  latest.current = open;
+  const bar = useRef<HTMLDivElement>(null);
+  /** The menu that opened because the mouse came to it. */
+  const reached = useRef<string>(undefined);
+  const usable = menus
+    .map(({ name }) => name)
+    .filter((name) => (name === "File" ? !fileDisabled : engine));
+  const stop = last !== undefined && usable.includes(last) ? last : usable[0];
+  const beside = (name: string, step: 1 | -1) =>
+    usable.at((usable.indexOf(name) + step) % usable.length) as string;
+  const focus = (name: string | undefined) =>
+    [...(bar.current?.querySelectorAll("button") ?? [])]
+      .find((button) => button.textContent === name)
+      ?.focus();
+  return (
+    <nav aria-label="Spreadsheet menus">
+      <div
+        ref={bar}
+        role="toolbar"
+        aria-label="Menus"
+        className="sht-menubar"
+        data-open={open && ""}
+      >
+        {menus.map(({ name, entries }) => (
+          <Menu
+            key={name}
+            align="start"
+            engine={engine}
+            bar={{
+              open: open === name,
+              onOpenChange: (next) =>
+                setOpen((current) => (next ? name : current === name ? undefined : current)),
+              trigger: {
+                onPointerEnter: (event) => {
+                  if (event.pointerType === "touch" || !open || open === name) return;
+                  reached.current = name;
+                  setOpen(name);
+                },
+                onPointerDown: (event) => {
+                  // Somebody who goes to a menu and presses it wants it open.
+                  if (open === name && reached.current === name) event.preventDefault();
+                  reached.current = undefined;
+                },
+              },
+              replaced: () => latest.current !== undefined && latest.current !== name,
+              holds: (target) => target instanceof Node && !!bar.current?.contains(target),
+              move: (step) => setOpen(beside(name, step)),
+            }}
+            trigger={
+              <Button
+                ref={name === "File" ? fileTrigger : undefined}
+                variant="ghost"
+                size="sm"
+                disabled={!usable.includes(name)}
+                tabIndex={name === stop ? 0 : -1}
+                onFocus={() => setLast(name)}
+                onKeyDown={(event) => {
+                  const ends: Record<string, string | undefined> = {
+                    Home: usable[0],
+                    End: usable.at(-1),
+                  };
+                  const to = sideways(event)
+                    ? beside(name, onwards(event) ? 1 : -1)
+                    : ends[event.key];
+                  if (!to) return;
+                  event.preventDefault();
+                  focus(to);
+                }}
+              >
+                {name}
+              </Button>
+            }
+          >
+            {(choose) => <Entries entries={entries} choose={choose} />}
+          </Menu>
+        ))}
+      </div>
+    </nav>
+  );
+}
+
 export function MenuBar({
   menus,
   engine,
@@ -219,26 +371,6 @@ export function MenuBar({
       </Menu>
     );
   return (
-    <nav className="sht-menubar" aria-label="Spreadsheet menus">
-      {shown.map(({ name, entries }) => (
-        <Menu
-          key={name}
-          align="start"
-          engine={engine}
-          trigger={
-            <Button
-              ref={name === "File" ? fileTrigger : undefined}
-              variant="ghost"
-              size="sm"
-              disabled={name === "File" ? fileDisabled : !engine}
-            >
-              {name}
-            </Button>
-          }
-        >
-          {(choose) => <Entries entries={entries} choose={choose} />}
-        </Menu>
-      ))}
-    </nav>
+    <Bar menus={shown} engine={engine} fileDisabled={fileDisabled} fileTrigger={fileTrigger} />
   );
 }

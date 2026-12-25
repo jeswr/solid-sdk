@@ -1351,6 +1351,24 @@ describe("the app's own menus", () => {
         },
       ],
     ]);
+    // Only the last of several ranges used to change.
+    calls.length = 0;
+    const range = (row: number, column: number) => ({
+      range: { startRow: row, endRow: row, startColumn: column, endColumn: column },
+      primary: null,
+      style: null,
+    });
+    f.current.univer
+      .__getInjector()
+      .get(headless.sheets.SheetsSelectionsService)
+      .setSelections([range(1, 0), range(3, 1)]);
+    await f.engine.setNumberFormat?.("0");
+    expect(calls[0]?.[1]).toEqual({
+      values: [
+        { row: 1, col: 0, pattern: "0" },
+        { row: 3, col: 1, pattern: "0" },
+      ],
+    });
     // A view-only reader can still zoom: it changes nothing but their own screen.
     f.engine.setReadOnly(true);
     calls.length = 0;

@@ -386,3 +386,19 @@ it("puts versions under the day they were saved, by name or by time", async () =
   expect(heading()).toMatch(/^Yesterday, /);
   await ui.unmount();
 });
+
+it("keeps the name being typed when the list of versions arrives", async () => {
+  // Showing the newest version closed the form, and what had been typed was gone.
+  const f = fixture();
+  const listed = deferred<SheetVersion[]>();
+  f.history.list.mockReturnValueOnce(listed.promise);
+  await mount(h(SheetVersionHistory, f.props));
+  await click(button("Name current version"));
+  await fillName("Before the audit");
+  await act(async () => listed.resolve([f.version]));
+  expect(versionButton().getAttribute("aria-current")).toBeNull();
+  expect(document.querySelector("input")?.value).toBe("Before the audit");
+  expect(f.history.load).not.toHaveBeenCalled();
+  await submitName();
+  expect(f.history.capture).toHaveBeenCalled();
+});

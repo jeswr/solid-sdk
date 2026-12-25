@@ -48,7 +48,7 @@ export function ColumnStatsPanel({
           ...(column.dates
             ? []
             : [
-                ["Sum", column.format(numbers.sum)],
+                ["Sum", column.format(numbers.sum, true)],
                 ["Average", column.format(numbers.average)],
               ]),
           [column.dates ? "Earliest" : "Smallest", column.format(numbers.smallest)],

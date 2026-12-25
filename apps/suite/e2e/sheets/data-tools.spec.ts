@@ -230,6 +230,28 @@ test("a pivot table is made, changed, saved and downloaded", async ({ page }, in
   expect(part("xl/metadata.xml")).toContain("XLDAPR");
 });
 
+// Text between amounts used to take the ones ending in 0 out of the sum, and unticking a value
+// that held a `?` changed nothing.
+test("amounts that were split add up, and a pivot table leaves out just what was unticked", async ({
+  page,
+}) => {
+  await open(page, '"Milk?; 1.50"\n"Bread; 2.25"\n"Eggs; 3.10"');
+  await select(page, "A1:A3");
+  await chooseFrom(page, "Data", "Split text to columns…");
+  await page.getByRole("button", { name: "Split", exact: true }).click();
+  await expect.poll(() => rows(page)).toEqual(["Milk?,1.5", "Bread,2.25", "Eggs,3.1"]);
+  await select(page, "A1");
+  await chooseFrom(page, "Insert", "Pivot table");
+  await page.getByRole("button", { name: "Create pivot table" }).click();
+  await expect.poll(async () => (await rows(page))?.at(-1)).toBe("Grand total,6.85");
+  const panel = page.getByRole("region", { name: "Pivot table", exact: true });
+  if (!(await panel.isVisible()))
+    await page.getByRole("button", { name: "Edit pivot table" }).click();
+  await panel.getByLabel("Add to filters").selectOption({ label: "Column A" });
+  await panel.getByRole("checkbox", { name: "Milk?" }).uncheck();
+  await expect.poll(async () => (await rows(page))?.at(-1)).toBe("Grand total,5.35");
+});
+
 test("a pivot table follows its data", async ({ page }) => {
   await open(page, SALES);
   const sourceId = await page.evaluate(() => window.__sheetsEngine?.activeSheet().id);
@@ -310,6 +332,8 @@ test("a named range is added, used in a formula, renamed, deleted and brought ba
   await expect(panel.getByRole("button", { name: "Go to spend" })).toHaveCount(0);
   await page.getByRole("button", { name: "Undo", exact: true }).last().click();
   await panel.getByRole("button", { name: "Go to spend" }).click();
+  // The sum that used the name came back as #REF!.
+  await expect.poll(async () => (await rows(page))?.[0]).toBe("Region,Kind,Cost,,46");
   await expect
     .poll(() => page.evaluate(() => window.__sheetsEngine?.selection?.().range))
     .toBe("C2:C6");

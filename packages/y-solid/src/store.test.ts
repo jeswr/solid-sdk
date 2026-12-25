@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { assertWithinPodScope } from "@jeswr/guarded-fetch";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { SolidStoreError } from "./errors.js";
 import { SolidUpdateStore, UPDATE_CONTENT_TYPE } from "./store.js";
 import { makePod } from "./testPod.js";
@@ -455,5 +455,65 @@ describe("typed store errors — classify by field, not message text (sst-jkhh)"
       reason: "redirected",
       status: 302,
     });
+  });
+});
+
+describe("listUpdateUrls — revalidate", () => {
+  it("asks only for a changed listing, once its ETag has outlasted a change in the same second", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const members = [`${CONTAINER}a`];
+      const conditions: (string | null)[] = [];
+      let etag: string | undefined = '"1"';
+      const store = new SolidUpdateStore({
+        container: CONTAINER,
+        fetch: async (_input, init) => {
+          const condition = new Headers(init?.headers).get("if-none-match");
+          conditions.push(condition);
+          if (condition && condition === etag) return new Response(null, { status: 304 });
+          return new Response(
+            `<${CONTAINER}> <http://www.w3.org/ns/ldp#contains> ${members.map((url) => `<${url}>`).join()} .`,
+            { headers: { "content-type": "text/turtle", ...(etag && { etag }) } },
+          );
+        },
+      });
+      const list = () => store.listUpdateUrls({ revalidate: true });
+      expect(await list()).toHaveLength(1);
+      // Added within the second that the ETag stands for.
+      members.push(`${CONTAINER}b`);
+      expect(await list()).toHaveLength(2);
+      vi.advanceTimersByTime(2_000);
+      const settled = await list();
+      expect(conditions).toEqual([null, null, null]);
+      expect(await list()).toBe(settled);
+      expect(conditions.at(-1)).toBe('"1"');
+      // Unasked, a listing is never conditional.
+      expect(await store.listUpdateUrls()).toEqual(settled);
+      expect(conditions.at(-1)).toBeNull();
+      members.push(`${CONTAINER}c`);
+      etag = '"2"';
+      expect(await list()).toHaveLength(3);
+      expect(await list()).toHaveLength(3);
+      expect(conditions.slice(-2)).toEqual(['"1"', null]);
+      // Without an ETag it is downloaded every time.
+      etag = undefined;
+      await list();
+      vi.advanceTimersByTime(5_000);
+      await list();
+      await list();
+      expect(conditions.slice(-3)).toEqual([null, null, null]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("still refuses a 304 that it did not ask for", async () => {
+    const store = new SolidUpdateStore({
+      container: CONTAINER,
+      fetch: async () => new Response(null, { status: 304 }),
+    });
+    await expect(store.listUpdateUrls({ revalidate: true })).rejects.toBeInstanceOf(
+      SolidStoreError,
+    );
   });
 });

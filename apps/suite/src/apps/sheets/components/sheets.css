@@ -241,6 +241,10 @@
 .sht-editor [data-u-comp="status-bar-statistic-picker"] {
   color: var(--foreground);
 }
+/* The rest of the page takes no presses while a menu is open; the other menus do. */
+.sht-menubar[data-open] {
+  pointer-events: auto;
+}
 .sht-menubar button {
   font-weight: 400;
 }
@@ -268,6 +272,16 @@
   content: attr(data-keys) / "";
   margin-inline-start: auto;
   padding-inline-start: var(--space-4);
+  color: var(--foreground-muted);
+  font-size: var(--text-xs);
+}
+/* On a line of its own, below the name and the keys. */
+:has(> .sht-menu-reason) {
+  flex-wrap: wrap;
+}
+.sht-menu-reason {
+  flex-basis: 100%;
+  order: 1;
   color: var(--foreground-muted);
   font-size: var(--text-xs);
 }

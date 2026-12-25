@@ -14,6 +14,7 @@ import { iconMap } from "@univerjs/preset-sheets-conditional-formatting";
 import { FormulaDataModel } from "@univerjs/preset-sheets-core";
 import { SheetDataValidationModel } from "@univerjs/preset-sheets-data-validation";
 import type { Univer } from "@univerjs/presets";
+import { plainColour } from "../print/colour";
 import type { ShownCell, ShownSheet } from "../print/source";
 
 /** What conditional formats and validation add to a cell on its way to the screen. */
@@ -111,7 +112,8 @@ export function shownSheet(
       found.renderMode === DataValidationRenderMode.TEXT ||
       found.renderMode === DataValidationRenderMode.ARROW;
     if (plain || (cell.v ?? "") === "") return { blocks: true };
-    const colour = reader.getListWithColorMap(found)[String(cell.v)];
+    // The rule holds any text: only colours are drawn as colours.
+    const colour = plainColour(reader.getListWithColorMap(found)[String(cell.v)]);
     return { blocks: true, chip: colour || GREY };
   };
 
@@ -149,7 +151,7 @@ export function shownSheet(
         style,
         ...(coverable === false && { blocks: true }),
         ...((dataBar || iconSet) && fontRenderExtension?.isSkip && { hideValue: true }),
-        ...(dataBar && { bar: dataBar }),
+        ...(dataBar && plainColour(dataBar.color) && { bar: dataBar }),
         ...(icon && { icon }),
         ...checked,
       };

@@ -99,7 +99,14 @@ function start(data = book()) {
   const workbook = api.createWorkbook(data) as unknown as FWorkbook;
   injector.get(core.IUniverInstanceService).focusUnit("book");
   let open = true;
-  const bar = engineBar({ injector, commands, workbook: () => workbook, open: () => open });
+  let filtered = false;
+  const bar = engineBar({
+    injector,
+    commands,
+    workbook: () => workbook,
+    open: () => open,
+    filtered: () => filtered,
+  });
   ends.push(() => univer.dispose());
   const select = (range: string) => {
     const sheet = workbook.getActiveSheet();
@@ -114,6 +121,9 @@ function start(data = book()) {
     paint: (next: "off" | "once" | "continuous") => painting.next(next),
     settle: (next: boolean) => {
       settled = next;
+    },
+    filter: () => {
+      filtered = true;
     },
     lock: () => {
       open = false;
@@ -138,6 +148,7 @@ const PLAIN: CellLook = {
   merged: false,
   rows: 1,
   columns: 1,
+  groups: 1,
   whole: undefined,
   hiddenRows: false,
   hiddenColumns: false,
@@ -151,6 +162,7 @@ const PLAIN: CellLook = {
   gridlines: true,
   frozen: false,
   hiddenSheets: [{ id: "two", name: "Two" }],
+  filtered: false,
 };
 
 describe("how the selected cells look", () => {
@@ -235,7 +247,13 @@ describe("how the selected cells look", () => {
     sheet.setFreeze({ xSplit: 1, ySplit: 0, startRow: -1, startColumn: 1 });
     f.settle(false);
     f.paint("once");
-    expect(f.bar.look()).toMatchObject({ frozen: true, painting: "once", canPaint: true });
+    f.filter();
+    expect(f.bar.look()).toMatchObject({
+      frozen: true,
+      filtered: true,
+      painting: "once",
+      canPaint: true,
+    });
     // The engine takes no look from a cell until it has settled.
     f.paint("off");
     expect(f.bar.look()).toMatchObject({ painting: "off", canPaint: false });
@@ -375,6 +393,16 @@ describe("today, the time, whole rows and the next sheet", () => {
     f.select("B2:C3");
     await f.bar.selectWhole("rows");
     expect(f.bar.look()).toMatchObject({ whole: "rows", rows: 2, columns: 8 });
+    const at = (row: number) => ({
+      startRow: row,
+      endRow: row,
+      startColumn: 0,
+      endColumn: 0,
+    });
+    f.injector
+      .get(sheets.SheetsSelectionsService)
+      .setSelections([1, 3].map((row) => ({ range: at(row), primary: null, style: null })));
+    expect(f.bar.look()).toMatchObject({ groups: 2, rows: 1 });
     f.select("B2");
     await f.bar.selectWhole("columns");
     expect(f.bar.look()).toMatchObject({ whole: "columns", rows: 20, columns: 1 });
@@ -504,8 +532,9 @@ it("drops protections from an earlier version, which held nobody back and can't 
   ).toEqual(plain);
 });
 
-// Ctrl+\\ opened the engine's own list of keys as it cleared the formatting.
-it("gives the engine's keys for its own windows nothing to do", async () => {
+// Ctrl+\\ opened the engine's own list of keys as it cleared the formatting, and Ctrl+Shift+L put a
+// filter over the data as it aligned the cells left.
+it("gives the engine's keys that this app uses or has no window for nothing to do", async () => {
   const f = start();
   const taken: { id: string; binding: number; priority: number }[] = [];
   const dispose = vi.fn();
@@ -515,14 +544,18 @@ it("gives the engine's keys for its own windows nothing to do", async () => {
       return { dispose };
     },
   });
-  expect(taken.map(({ binding }) => binding)).toEqual([4096 + 220, 4096 + 1024 + 80]);
+  expect(taken.map(({ binding }) => binding)).toEqual([
+    4096 + 220,
+    4096 + 1024 + 80,
+    4096 + 1024 + 76,
+  ]);
   // More than the engine's own, which have none.
   for (const { id, priority } of taken) {
     expect(priority).toBeGreaterThan(0);
     expect(await f.commands.executeCommand(id)).toBe(true);
   }
   keys.dispose();
-  expect(dispose).toHaveBeenCalledTimes(2);
+  expect(dispose).toHaveBeenCalledTimes(3);
   expect(f.commands.hasCommand(taken[0]?.id as string)).toBe(false);
   expect(() => freeKeys(f.commands, null).dispose()).not.toThrow();
 });

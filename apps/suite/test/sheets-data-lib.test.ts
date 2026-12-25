@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import type { IWorkbookData } from "@univerjs/core";
 import { describe, expect, it } from "vitest";
+import { numberCells } from "../src/apps/sheets/lib/csv";
 import { CHOICE_COLOURS } from "../src/apps/sheets/lib/data/choice-colours";
 import {
   choicesFrom,
@@ -11,8 +12,14 @@ import {
 } from "../src/apps/sheets/lib/data/choices";
 import { duplicateRows, trimmed } from "../src/apps/sheets/lib/data/duplicates";
 import { nameProblem, nameRange, plainRange } from "../src/apps/sheets/lib/data/names";
-import { filledRanges, forgetSpillResults, withSpills } from "../src/apps/sheets/lib/data/spills";
-import { findSeparator, partValue, splitText } from "../src/apps/sheets/lib/data/split";
+import {
+  filledRanges,
+  forgetSpillResults,
+  lacksFilled,
+  mayFill,
+  withSpills,
+} from "../src/apps/sheets/lib/data/spills";
+import { findSeparator, splitText } from "../src/apps/sheets/lib/data/split";
 import { columnStats } from "../src/apps/sheets/lib/data/stats";
 import type { Snapshot } from "../src/apps/sheets/lib/model/snapshot";
 
@@ -58,7 +65,7 @@ describe("repeats and spaces", () => {
         ["b", null],
         ["b", ""],
       ]),
-    ).toEqual([3, 7]);
+    ).toEqual([3, 5, 7]);
   });
   it("trims like a person would, keeping line breaks", () => {
     expect(trimmed("  a \u00a0 b  \n  c  ")).toBe("a b\nc");
@@ -85,16 +92,16 @@ describe("splitting", () => {
     expect(splitText(" a - b", " - ")).toEqual(["a", "b"]);
     expect(splitText(" a ", "")).toEqual(["a"]);
   });
-  it("makes numbers of plain numbers only", () => {
-    expect(["12", "-1.5", "007", "1.50", "1e3", "", "Infinity"].map(partValue)).toEqual([
-      12,
-      -1.5,
-      "007",
-      "1.50",
-      "1e3",
-      "",
-      "Infinity",
-    ]);
+  // 1.50 used to stay text between numbers, so a total passed over it without a word.
+  it("makes numbers of a whole column or of none of it", () => {
+    const values = (...column: string[]) => numberCells(column, ",").map(({ v }) => v);
+    expect(values("1.50", "2.25", "3.10")).toEqual([1.5, 2.25, 3.1]);
+    expect(numberCells(["1.50"], ",")).toEqual([{ v: 1.5, t: 2, s: { n: { pattern: "0.00" } } }]);
+    expect(values("Price", "1.50", "")).toEqual(["Price", 1.5, ""]);
+    expect(values("12", "007", "1.50")).toEqual(["12", "007", "1.50"]);
+    expect(values("true", "TRUE")).toEqual(["true", "TRUE"]);
+    expect(values("2026-01-05", "2026-01-06")).toEqual(["2026-01-05", "2026-01-06"]);
+    expect(numberCells([], ",")).toEqual([]);
   });
 });
 
@@ -217,5 +224,29 @@ describe("cells that one formula fills", () => {
       3: null,
     });
     expect(forgetSpillResults({})).toEqual({});
+  });
+  it.each([
+    ["=PIVOTBY('S'!$A$1:$A$9,,'S'!$B$1:$B$9,SUM)", true],
+    ["=UNIQUE(A1:A9)", true],
+    ["=A1:A5*2", true],
+    ["=XLOOKUP(A2:A9,B:B,C:C)", true],
+    ["=XLOOKUP(A2,B:B,C:E)", true],
+    ["=XLOOKUP(A2,B2:B9,C2:E9)", true],
+    ["=INDEX(SORT(A1:A9),1)", true],
+    ["=OFFSET(A1,1,1,3,1)", true],
+    ["=A1+2", false],
+    ["=ROUND(A1,2)", false],
+    ["=SUM(FILTER(A1:A9,B1:B9>MAX(C1,2)))", false],
+    ["=XLOOKUP(A2,B:B,C:C)", false],
+    ["=IFERROR(INDEX(C2:C9,MATCH(A2,B2:B9,0)),0)", false],
+  ])("knows that %s may fill cells: %s", (formula, fills) => {
+    expect(mayFill(formula)).toBe(fills);
+    expect(lacksFilled(book({ 0: { 0: { f: formula }, 1: null, 2: { v: 1 } }, 1: null }))).toBe(
+      fills,
+    );
+  });
+  it("finds nothing to fill in a workbook without sheets or cells", () => {
+    expect(lacksFilled({})).toBe(false);
+    expect(lacksFilled({ sheets: { a: {} } })).toBe(false);
   });
 });

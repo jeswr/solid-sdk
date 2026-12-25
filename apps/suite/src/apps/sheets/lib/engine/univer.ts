@@ -19,7 +19,6 @@ import UniverPresetSheetsConditionalFormattingEnUS from "@univerjs/preset-sheets
 import {
   IDescriptionService,
   IEditorBridgeService,
-  IEditorService,
   ILayoutService,
   ISheetClipboardService,
   IShortcutService,
@@ -782,7 +781,7 @@ export const mountUniver: MountEngine = async (container, options) => {
   const finishing = finishByTab({
     commands,
     shortcuts,
-    editor: () => injector.get(IEditorService).getFocusEditor() || null,
+    injector,
     search: injector.get(IDescriptionService),
   });
   const textNumbers = markNumbersAsText(injector, interceptors, () => {
@@ -1099,11 +1098,13 @@ export const mountUniver: MountEngine = async (container, options) => {
       metadata,
     );
   }
+  const filtered = () => workbook.getActiveSheet().getFilter() !== null;
   const bar = engineBar({
     injector,
     commands,
     workbook: () => workbook,
     open: () => !readOnly && !commentsLoading,
+    filtered,
   });
   return {
     data: tools,
@@ -1199,13 +1200,13 @@ export const mountUniver: MountEngine = async (container, options) => {
       return commands.executeCommand(id, params);
     },
     async setNumberFormat(pattern) {
-      const range = workbook.getActiveSheet().getActiveRange();
-      if (readOnly || commentsLoading || !range) return false;
-      const { startRow, endRow, startColumn, endColumn } = range.getRange();
+      const selections = injector.get(SheetsSelectionsService).getCurrentSelections();
+      if (readOnly || commentsLoading || selections.length === 0) return false;
       const values = [];
-      for (let row = startRow; row <= endRow; row++)
-        for (let col = startColumn; col <= endColumn; col++)
-          values.push({ row, col, pattern: pattern || undefined });
+      for (const { range } of selections)
+        for (let row = range.startRow; row <= range.endRow; row++)
+          for (let col = range.startColumn; col <= range.endColumn; col++)
+            values.push({ row, col, pattern: pattern || undefined });
       return commands.executeCommand("sheet.command.numfmt.set.numfmt", { values });
     },
     async setZoom(ratio) {
@@ -1215,7 +1216,7 @@ export const mountUniver: MountEngine = async (container, options) => {
         zoomRatio: Math.min(4, Math.max(0.1, ratio)),
       });
     },
-    hasFilter: () => workbook.getActiveSheet().getFilter() !== null,
+    hasFilter: filtered,
     async toggleFilter() {
       return commands.executeCommand("sheet.command.smart-toggle-filter");
     },

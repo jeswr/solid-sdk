@@ -16,9 +16,11 @@ import {
   TooltipContent,
   TooltipProvider,
   TooltipTrigger,
+  toast,
 } from "@jeswr/suite-ui";
 import {
   AlignCenter,
+  AlignJustify,
   AlignLeft,
   AlignRight,
   ArrowDownToLine,
@@ -70,7 +72,7 @@ import type { SheetEngine } from "../lib/contract";
 import type { CellLook } from "../lib/engine/bar";
 import type { SheetAction } from "../lib/engine/commands";
 import { formatName, numberFormats } from "../lib/engine/number-formats";
-import { ariaKeys, keyText, onMac } from "../lib/shortcuts";
+import { ariaKeys, COMMENT_KEYS, keyText, onMac } from "../lib/shortcuts";
 import { BorderPanel, ColourPanel, pickColour } from "./format-panels";
 
 const FONTS = [
@@ -111,6 +113,8 @@ interface ToolProps extends Omit<ComponentProps<"button">, "children"> {
   labelled: boolean;
   menu?: boolean;
   off?: boolean | undefined;
+  /** Why it is off, for a button that says so when pressed. */
+  reason?: string | undefined;
   /** What the cell has now, in place of an icon. */
   shows?: string | undefined;
 }
@@ -126,6 +130,7 @@ function Tool({
   labelled,
   menu,
   off,
+  reason,
   shows,
   className = "",
   onClick,
@@ -140,12 +145,13 @@ function Tool({
       className={`sht-tool ${className}`}
       aria-label={shows ? `${label}: ${shows}` : label}
       aria-disabled={off || undefined}
+      aria-description={off ? reason : undefined}
       aria-keyshortcuts={keys && ariaKeys(keys, mac)}
       data-tool=""
       // The cells keep the keyboard, so that typing goes on after a press.
       onMouseDown={(event) => event.preventDefault()}
       {...props}
-      onClick={off ? undefined : onClick}
+      onClick={off ? (reason ? () => toast(reason) : undefined) : onClick}
       onPointerDown={off ? (event) => event.preventDefault() : onPointerDown}
       onKeyDown={
         off
@@ -193,9 +199,22 @@ function Choices({
   list: (choose: (run: () => unknown) => () => void) => ReactNode;
 } & ToolProps) {
   const chosen = useRef<() => unknown>(undefined);
+  const [open, setOpen] = useState(false);
+  const finger = useRef(false);
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
+    <DropdownMenu open={open} onOpenChange={setOpen}>
+      <DropdownMenuTrigger
+        asChild
+        // It opens as it is pressed, and a finger may be there to swipe the bar.
+        onPointerDown={(event) => {
+          finger.current = event.pointerType === "touch" || event.pointerType === "pen";
+          if (finger.current) event.preventDefault();
+        }}
+        onClick={() => {
+          if (finger.current) setOpen(true);
+          finger.current = false;
+        }}
+      >
         <Tool {...tool} menu />
       </DropdownMenuTrigger>
       <DropdownMenuContent
@@ -343,8 +362,8 @@ export interface SheetToolbarProps {
   /** File, Print. The button is there only when this is. */
   print?: (() => void) | undefined;
   comment?: (() => void) | undefined;
-  /** While comments are still being read. */
-  commentOff?: boolean;
+  /** Why nobody can comment now. */
+  commentOff?: string | undefined;
   chart?: (() => void) | undefined;
 }
 
@@ -359,14 +378,14 @@ export function SheetToolbar({
   phone,
   print,
   comment,
-  commentOff = false,
+  commentOff,
   chart,
 }: SheetToolbarProps) {
   const look = useLook(engine);
   const bar = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const [more, setMore] = useState(false);
-  const [filtered, setFiltered] = useState(false);
+  const filtered = look?.filtered ?? false;
   const formats = numberFormats();
   const off = locked || !engine;
   useEffect(() => {
@@ -377,8 +396,6 @@ export function SheetToolbar({
     setWidth(element.clientWidth);
     return () => observer.disconnect();
   }, []);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a filter comes and goes with the look
-  useEffect(() => setFiltered(engine?.hasFilter?.() ?? false), [engine, look]);
 
   const active = useRef<HTMLElement>(undefined);
   const tools = () => [...(bar.current?.querySelectorAll<HTMLElement>("[data-tool]") ?? [])];
@@ -398,6 +415,8 @@ export function SheetToolbar({
     }
     const all = tools();
     const at = all.indexOf(from);
+    // In More tools, which is elsewhere on the page.
+    if (at < 0) return;
     const rtl = getComputedStyle(from).direction === "rtl" ? -1 : 1;
     const next =
       event.key === "ArrowRight"
@@ -414,6 +433,25 @@ export function SheetToolbar({
     event.preventDefault();
     next.focus();
     next.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  };
+
+  /** More tools is a column. Up and down pass the box for a number, where they change the number. */
+  const climb = (event: KeyboardEvent) => {
+    const all = [...event.currentTarget.querySelectorAll<HTMLElement>("button[data-tool]")];
+    const at = all.indexOf(event.target as HTMLElement);
+    if (at < 0) return;
+    const places: Record<string, HTMLElement | undefined> = {
+      ArrowDown: all[at + 1],
+      ArrowUp: all[at - 1],
+      Home: all[0],
+      End: all.at(-1),
+    };
+    const next = places[event.key];
+    if (!next) return;
+    event.preventDefault();
+    // Down would open the list of a button that has one.
+    event.stopPropagation();
+    next.focus();
   };
 
   const run = (action: SheetAction) => () => engine?.run?.(action);
@@ -452,6 +490,7 @@ export function SheetToolbar({
     rest: Pick<Tooling, "group" | "phone"> & {
       keys?: string;
       off?: boolean;
+      reason?: string | undefined;
       reads?: boolean;
       on?: boolean;
       keeps?: boolean;
@@ -470,6 +509,7 @@ export function SheetToolbar({
         keys={rest.keys}
         labelled={labelled}
         off={rest.off ?? off}
+        reason={rest.reason}
         {...(rest.on !== undefined && { "aria-pressed": rest.on })}
         {...(rest.keeps && { "data-keeps-typing": "" })}
         onClick={() => todo(act)}
@@ -623,14 +663,14 @@ export function SheetToolbar({
       `Show as ${formats.currency.name.toLowerCase()}`,
       <span className="sht-tool-sign">{/\((.*)\)/.exec(formats.currency.name)?.[1]}</span>,
       () => engine?.setNumberFormat?.(formats.currency.pattern),
-      { group: "number", phone: 13, keys: "Mod+Shift+4" },
+      { group: "number", phone: 13, keys: "Ctrl+Shift+4" },
     ),
     press(
       "percent",
       "Show as a percentage",
       drawn(Percent),
       () => engine?.setNumberFormat?.(formats.percent),
-      { group: "number", phone: 14, keys: "Mod+Shift+5" },
+      { group: "number", phone: 14, keys: "Ctrl+Shift+5" },
     ),
     press("fewer", "Fewer decimal places", drawn(DecimalsArrowLeft), run("fewerDecimals"), {
       group: "number",
@@ -762,7 +802,8 @@ export function SheetToolbar({
     list(
       "align",
       "Align",
-      drawn(Aligned[look?.align ?? "left"]),
+      // A cell with no side of its own puts numbers right and text left.
+      drawn(look?.align ? Aligned[look.align] : AlignJustify),
       chosenList(look?.align ?? "", [
         { value: "left", label: "Left", icon: AlignLeft, run: run("alignLeft") },
         { value: "centre", label: "Centre", icon: AlignCenter, run: run("alignCentre") },
@@ -820,8 +861,9 @@ export function SheetToolbar({
             group: "insert",
             phone: 21,
             reads: true,
-            off: !engine || commentOff,
-            keys: "Mod+Alt+M",
+            off: !engine || commentOff !== undefined,
+            reason: commentOff,
+            keys: COMMENT_KEYS,
           }),
         ]
       : []),
@@ -841,7 +883,6 @@ export function SheetToolbar({
       {
         group: "insert",
         phone: 23,
-        keys: "Mod+Shift+L",
         off: !engine,
         reads: true,
         on: filtered,
@@ -925,6 +966,7 @@ export function SheetToolbar({
               collisionPadding={8}
               className="sht-more-tools"
               aria-label="More tools"
+              onKeyDownCapture={climb}
               onCloseAutoFocus={(event) => {
                 const todo = chosen.current;
                 chosen.current = undefined;

@@ -81,6 +81,13 @@ export const DEFAULT_MAX_UPDATE_BYTES = 64 * 1024 * 1024;
  */
 export const DEFAULT_MAX_LISTING_BYTES = 16 * 1024 * 1024;
 
+/**
+ * How far apart two listings must be for the ETag they share to stand for the second. Some
+ * servers make a container's ETag from its time of change in whole seconds, so a member added
+ * just after a listing can leave the ETag as it was.
+ */
+const LISTING_SETTLED_MS = 2_000;
+
 /** A single binary update read from (or to be written to) the log. */
 export interface StoredUpdate {
   /** Absolute URL of the update resource. */
@@ -213,6 +220,8 @@ export class SolidUpdateStore {
   private readonly fetch: typeof globalThis.fetch;
   private readonly maxUpdateBytes: number;
   private readonly maxListingBytes: number;
+  /** The latest listing with an ETag, and when that ETag was first given. */
+  private listed: { etag: string; since: number; settled: boolean; urls: string[] } | undefined;
 
   constructor(options: SolidUpdateStoreOptions) {
     // normalizePodBase throws on a non-http(s) / non-absolute container.
@@ -274,14 +283,23 @@ export class SolidUpdateStore {
    * container). The result is sorted by URL (lexicographic) — deterministic load
    * order (see the class doc on why correctness does not depend on it).
    *
+   * With `revalidate`, the server is asked for the listing only if it has changed (a GET with
+   * `If-None-Match`). If it has not, the result is the very array returned before.
+   *
    * @throws on any non-ok, non-404/410 response.
    */
-  async listUpdateUrls(): Promise<string[]> {
+  async listUpdateUrls({ revalidate = false } = {}): Promise<string[]> {
+    const known = revalidate && this.listed?.settled ? this.listed : undefined;
+    const asked = Date.now();
     const res = await this.fetch(this.container, {
       method: "GET",
       redirect: "manual",
-      headers: { accept: "text/turtle, application/ld+json;q=0.9" },
+      headers: {
+        accept: "text/turtle, application/ld+json;q=0.9",
+        ...(known && { "if-none-match": known.etag }),
+      },
     });
+    if (known && res.status === 304) return known.urls;
     assertNotRedirected(res, this.container, "list");
     if (res.status === 404 || res.status === 410) {
       return [];
@@ -306,10 +324,16 @@ export class SolidUpdateStore {
     const dataset = await parseRdf(body, res.headers.get("content-type"), {
       baseIRI: this.container,
     });
-    return parseContainerMembers(dataset, this.container, { scope: this.container })
+    const urls = parseContainerMembers(dataset, this.container, { scope: this.container })
       .filter((member) => !member.container)
       .map((member) => member.url)
       .sort();
+    const etag = res.headers.get("etag");
+    const since = etag && this.listed?.etag === etag ? this.listed.since : Date.now();
+    this.listed = etag
+      ? { etag, since, settled: asked - since >= LISTING_SETTLED_MS, urls }
+      : undefined;
+    return urls;
   }
 
   /**
