@@ -664,6 +664,27 @@ it("leaves a number that is there, and one that isn't a number, alone", async ()
   expect(field("Booking reference").value).toBe("EX4Q8R");
   expect(field("What it holds").value).toBe("12345");
 });
+it("a late photo scan cannot overwrite a manual code or bring back one just removed", async () => {
+  serveZxing();
+  await act(async () => root.render(<ItemForm type={ofType("ticket")} close={vi.fn()} />));
+  await chooseKind("qr");
+  const delayed = Promise.withResolvers<Found>();
+  vi.mocked(readCode).mockReturnValueOnce(delayed.promise);
+  await choosePhoto("From a photo", { state: "none" });
+  await fill("What it holds", "Use this code");
+  await act(async () => delayed.resolve({ state: "found", code: "qrCode:123456789" }));
+  expect(field("What it holds").value).toBe("Use this code");
+  expect(field("Booking reference").value).toBe("");
+  await drawn("QR code");
+
+  const next = Promise.withResolvers<Found>();
+  vi.mocked(readCode).mockReturnValueOnce(next.promise);
+  await choosePhoto("From a photo", { state: "none" });
+  await press("Remove code");
+  await act(async () => next.resolve({ state: "found", code: "qrCode:987654321" }));
+  expect(field("What it holds")).toBeNull();
+  expect(field("Booking reference").value).toBe("");
+});
 it("says so when a picture has no code, can't be opened or holds data it can't keep", async () => {
   await act(async () => root.render(<ItemForm type={ofType("ticket")} close={vi.fn()} />));
   await choosePhoto("From a photo", { state: "none" });

@@ -66,6 +66,16 @@ export function CodeField({
   // A photo takes a while to look through, and the card can be typed in meanwhile.
   const latest = useRef({ number, onFound });
   latest.current = { number, onFound };
+  const photoRead = useRef(0);
+  /** A later edit wins even if the code reader has already started working. */
+  function editCode(value: string) {
+    if (busy) {
+      ++photoRead.current;
+      setBusy(false);
+      setSaid("Kept your change. Stopped reading the photo.");
+    }
+    setCode(value);
+  }
   const live = useRef(true);
   useEffect(() => {
     live.current = true;
@@ -100,6 +110,8 @@ export function CodeField({
   }
   async function fromPhoto(photo: File | undefined) {
     if (!photo || busy) return;
+    const read = ++photoRead.current;
+    const current = () => live.current && read === photoRead.current;
     setProblem("");
     setSaid("");
     setBusy(true);
@@ -107,18 +119,19 @@ export function CodeField({
       const pixels = await pixelsOfPhoto(photo).catch(() => {
         throw new Error("This picture couldn't be opened. Try a JPEG or PNG.");
       });
+      if (!current()) return;
       const found = await readCode(pixels, true).catch(() => {
         throw new Error("The code reader didn't load. Check your connection and try again.");
       });
-      if (live.current) take(found);
+      if (current()) take(found);
     } catch (error) {
-      if (live.current) setProblem((error as Error).message);
+      if (current()) setProblem((error as Error).message);
     } finally {
-      if (live.current) setBusy(false);
+      if (current()) setBusy(false);
     }
   }
   function remove() {
-    setCode("");
+    editCode("");
     setProblem("");
     setSaid("Code removed.");
     refocus();
@@ -133,7 +146,7 @@ export function CodeField({
           const kind = event.target.value as CodeKind;
           setProblem("");
           setSaid("");
-          setCode(
+          editCode(
             parsed ? formatCode({ kind, content: parsed.content }) : codeOfNumber(kind, number),
           );
           // The list moves out of its fold, so the keyboard carries on from here.
@@ -205,7 +218,7 @@ export function CodeField({
                   autoComplete="off"
                   maxLength={3000}
                   onChange={(event) =>
-                    setCode(formatCode({ kind: parsed.kind, content: event.target.value }))
+                    editCode(formatCode({ kind: parsed.kind, content: event.target.value }))
                   }
                 />
               </div>

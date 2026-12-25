@@ -1371,3 +1371,43 @@ test("distinguishes a saved card from a blocked offline photo and lets the owner
   await expect(preview.getByRole("img", { name: "Pool entry" })).toBeVisible();
   await context.setOffline(false);
 });
+
+test("a code typed during a slow photo scan wins and survives a reload", async ({ page }) => {
+  await newCard(page).click();
+  await page.getByRole("button", { name: /^Ticket or booking/ }).click();
+  const form = page.getByRole("dialog", { name: "Add ticket or booking", exact: true });
+  await form.getByLabel("Name for this card").fill("Gallery evening");
+  await form.getByText("Set the code by hand").click();
+  await form.getByLabel("Kind of code").selectOption("qr");
+  await page.evaluate(() => {
+    const decode = window.createImageBitmap.bind(window);
+    const wait = new Promise<void>((resolve) => {
+      window.addEventListener("finish-test-photo", () => resolve(), { once: true });
+    });
+    Object.defineProperty(window, "createImageBitmap", {
+      configurable: true,
+      value: async (file: ImageBitmapSource) => {
+        if (file instanceof File && file.name === "slow.png") await wait;
+        return decode(file);
+      },
+    });
+  });
+  await form.getByLabel("From a photo").setInputFiles({
+    name: "slow.png",
+    mimeType: "image/png",
+    buffer: await codePicture("987654321", "QRCode"),
+  });
+  await expect(form.getByText("Looking for a code…")).toBeVisible();
+  await form.getByLabel("What it holds").fill("FRIDAY-42");
+  await expect(form.getByText("Kept your change. Stopped reading the photo.")).toBeAttached();
+  await page.evaluate(() => window.dispatchEvent(new Event("finish-test-photo")));
+  await expect(form.getByLabel("What it holds")).toBeFocused();
+  await expect(form.getByLabel("Booking reference")).toHaveValue("");
+  await form.getByRole("button", { name: "Add to wallet", exact: true }).click();
+  await expect(form).toBeHidden();
+  await saved(page);
+  await page.reload();
+  await page.getByRole("button", { name: "Gallery evening", exact: true }).click();
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await expect(page.getByLabel("What it holds")).toHaveValue("FRIDAY-42");
+});
