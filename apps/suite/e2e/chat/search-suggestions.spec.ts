@@ -26,10 +26,9 @@ test("lists conversations and messages while someone types", async ({ page }) =>
   await expect(matches.getByRole("option").first()).toContainText("Allotment plans");
   await accessible(page);
   await search.fill("beans");
-  const message = matches.getByRole("option", { name: /The beans are ready to pick/ });
-  await expect(message).toBeVisible();
+  await expect(matches.getByRole("option").first()).toContainText("The beans are ready");
   await search.press("ArrowDown");
-  await expect(message).toHaveAttribute("aria-selected", "true");
+  await expect(matches.getByRole("option").first()).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("Enter");
   await expect(
     page.getByRole("article").filter({ hasText: "The beans are ready to pick" }),
