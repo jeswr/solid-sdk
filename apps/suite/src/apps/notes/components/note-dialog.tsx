@@ -42,7 +42,7 @@ import { notesExtensions } from "../editor/extensions";
 import { syncBody } from "../editor/sync-body";
 import { notesMediaContainer } from "../lib/images";
 import { movedNote, notesLinkingTo } from "../lib/links";
-import { noticesFetch } from "../lib/live-note";
+import { noteVersion, noticesFetch } from "../lib/live-note";
 import { NoteMoveBlockedError } from "../lib/model/errors";
 import type { NoteRevision } from "../lib/model/note";
 import type { StoredNote } from "../lib/model/store";
@@ -59,7 +59,7 @@ import { useNotesContext } from "../state/notes-context";
 import { offerReminderPermission } from "../state/reminders";
 import { sharePictureOnceSaved } from "../state/share-pictures";
 import { type NoteMove, useMoveWithUndo } from "../state/undo-move";
-import { lookAtNote, useLiveNote } from "../state/use-live-note";
+import { goneFrom, lookAtNote, useLiveNote } from "../state/use-live-note";
 import { useNoteDraft } from "../state/use-note-draft";
 import { ChecklistActions } from "./checklist-actions";
 import { ColourPicker, ConfirmDialog, LabelChips, LabelPicker } from "./controls";
@@ -350,6 +350,39 @@ export function NoteDialog({ note }: { note: StoredNote }) {
       unlock();
     }
   };
+  /** The note isn't in the pod any more, so there is nothing to keep these words in or load. */
+  const [missing, setMissing] = useState(false);
+  useEffect(() => {
+    setMissing(false);
+    if (status !== "conflict") return;
+    let alive = true;
+    void noteVersion(note.url, session.fetch).then(
+      (at) => {
+        if (alive) setMissing(goneFrom(at) === "missing");
+      },
+      () => {},
+    );
+    return () => {
+      alive = false;
+    };
+  }, [status, note.url, session.fetch]);
+  const letGo = async (keep: boolean) => {
+    if (!lock()) return;
+    try {
+      if (keep)
+        await create(
+          { title: draft.title, body: draft.body, labels: draft.labels },
+          prefs.pinned.includes(note.url),
+          prefs.colours[note.url] ?? "default",
+        );
+      getPendingDrafts(session.webId).discard(note.url);
+      commit(note, undefined);
+      closeNote();
+    } catch {
+      toast.error("Couldn't save a new note. Your words are still here.");
+      unlock();
+    }
+  };
   const retry = async () => {
     if (!lock()) return;
     try {
@@ -608,7 +641,21 @@ export function NoteDialog({ note }: { note: StoredNote }) {
             </nav>
           )}
         </div>
-        {status === "conflict" && !viewOnly && (
+        {status === "conflict" && !viewOnly && missing && (
+          <div role="alert" className="notes-conflict">
+            <p>
+              This note was deleted or moved somewhere else. What you wrote since is only on this
+              device.
+            </p>
+            <Button ref={reviewChoice} disabled={busy} onClick={() => void letGo(true)}>
+              Save as a new note
+            </Button>
+            <Button variant="outline" disabled={busy} onClick={() => void letGo(false)}>
+              Discard my changes
+            </Button>
+          </div>
+        )}
+        {status === "conflict" && !viewOnly && !missing && (
           <div role="alert" className="notes-conflict">
             <p>
               This note changed somewhere else, in the same words as yours. Keep mine keeps your

@@ -392,6 +392,51 @@ it("closes without waiting for the save, and never holds a person in a note that
   expect(Object.values({ ...localStorage }).join()).toContain("Written in a shop");
 });
 
+// Both choices read the note again, which failed, and Close only moved the focus to them.
+it.each([
+  ["Save as a new note", 1],
+  ["Discard my changes", 0],
+])("lets go of a note that was deleted elsewhere while words wait for it: %s", async (choice, made) => {
+  const store = mocks.context.store as { save: ReturnType<typeof vi.fn> };
+  const session = mocks.context.session as { fetch: ReturnType<typeof vi.fn>; webId: string };
+  const open = note();
+  store.save.mockRejectedValue(new NoteConflictError(open.url));
+  session.fetch.mockImplementation(async () => new Response(null, { status: 404 }));
+  await mount(h(NoteDialog, { note: open }));
+  await fill("Note title", "Still wanted");
+  await vi.waitFor(() => expect(document.body.textContent).toContain("deleted or moved"), 3000);
+  expect(document.body.textContent).not.toContain("Keep mine");
+  await click(button("Close"));
+  expect(document.activeElement).toBe(button("Save as a new note"));
+  await click(button(choice));
+  await vi.waitFor(() => expect(mocks.context.closeNote).toHaveBeenCalledOnce());
+  expect(mocks.context.create).toHaveBeenCalledTimes(made);
+  if (made)
+    expect(mocks.context.create).toHaveBeenCalledWith(
+      { title: "Still wanted", body: "<p>Body</p>", labels: [] },
+      false,
+      "default",
+    );
+  expect(getPendingDrafts(session.webId).get(open.url)).toBeUndefined();
+  expect(mocks.context.commit).toHaveBeenCalledWith(open, undefined);
+});
+
+it("keeps the words of a deleted note when a new one can't be made of them", async () => {
+  const store = mocks.context.store as { save: ReturnType<typeof vi.fn> };
+  const session = mocks.context.session as { fetch: ReturnType<typeof vi.fn>; webId: string };
+  const open = note();
+  store.save.mockRejectedValue(new NoteConflictError(open.url));
+  session.fetch.mockImplementation(async () => new Response(null, { status: 410 }));
+  mocks.context.create = vi.fn().mockRejectedValue(new Error("full"));
+  await mount(h(NoteDialog, { note: open }));
+  await fill("Note title", "Still wanted");
+  await vi.waitFor(() => expect(document.body.textContent).toContain("deleted or moved"), 3000);
+  await click(button("Save as a new note"));
+  await vi.waitFor(() => expect(button("Save as a new note").disabled).toBe(false));
+  expect(mocks.context.closeNote).not.toHaveBeenCalled();
+  expect(getPendingDrafts(session.webId).get(open.url)?.draft.title).toBe("Still wanted");
+});
+
 it("lists the notes that link to the open one, to go back along the link", async () => {
   const target = note();
   const from = {
