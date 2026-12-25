@@ -142,8 +142,12 @@ export async function commitIrreversible<T>(
   for (const check of options.identityChecks ?? []) await check();
   // The checks of one group don't depend on each other. Asked together, each is also nearer to the
   // write it is for than when they were asked in turn.
+  // What must not be there is asked for after what must: an access document put in while the
+  // others were being read is then still found.
+  const others = options.finalIdentities ?? [];
   for (const group of [
-    options.finalIdentities ?? [],
+    others.filter(({ etag }) => etag !== null),
+    others.filter(({ etag }) => etag === null),
     options.target ? [options.target] : [],
     options.afterTarget ?? [],
   ])
