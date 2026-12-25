@@ -187,6 +187,25 @@ function refusedAtProvider(error: unknown): boolean {
   return false;
 }
 
+/** Refused to a reader without an account: the document is there, but it isn't public. */
+const refusesVisitors = (status: number) => status === 401 || status === 403;
+
+/**
+ * The profile of the account just signed in to answered 401 or 403 when pod-auth read it to check
+ * the provider. The library gives the status only in the text of its error, which it raises for
+ * profiles alone; any other text stays a plain failure.
+ */
+function profileRefused(error: unknown): boolean {
+  let current: unknown = error;
+  for (let depth = 0; depth < 4 && current instanceof Error; depth++) {
+    const status = / could not be retrieved \((\d{3})\)$/u.exec(current.message)?.[1];
+    if (current.name === "ReactiveAuthenticationError" && status && refusesVisitors(Number(status)))
+      return true;
+    current = current.cause;
+  }
+  return false;
+}
+
 function signInFailure(error: unknown): SignInError {
   if (error instanceof SignInError) return error;
   if (error instanceof IssuerNotAuthorizedError) return new SignInError("issuer-not-authorized");
@@ -211,6 +230,7 @@ function signInFailure(error: unknown): SignInError {
   )
     return new SignInError("cancelled");
   if (refusedAtProvider(error)) return new SignInError("cancelled");
+  if (profileRefused(error)) return new SignInError("profile-closed");
   recordSignInDiagnostic(error);
   return new SignInError("failed");
 }
@@ -231,6 +251,13 @@ interface LiveAccount {
 
 function requestUrl(input: RequestInfo | URL): string {
   return typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+}
+
+/** The address of the document a URL is in, without its fragment. */
+function documentOf(url: string): string {
+  const document = new URL(url);
+  document.hash = "";
+  return document.href;
 }
 
 /** A URL's origin, or nothing for an unparseable or opaque one. */
@@ -1185,14 +1212,28 @@ export class SolidBackend implements SessionBackend {
       };
       refused("issuer" in hint ? undefined : hint.webId);
       let target: Awaited<ReturnType<typeof resolveLoginTarget>>;
+      // Only an account ID names a profile, and only its own document's answer counts: a provider
+      // address, or a sign-in service that refuses to be looked up, says nothing about one.
+      const profile =
+        "webId" in hint &&
+        classifyLoginInput(input, { allowInsecureLoopback: insecure }) === "webid"
+          ? documentOf(input.trim())
+          : undefined;
+      let profileClosed = false;
       try {
         target = await (this.#options.resolveTarget ?? resolveLoginTarget)(input, {
-          fetch: this.#publicFetch,
+          fetch: async (request, init) => {
+            const response = await this.#publicFetch(request, init);
+            if (profile !== undefined && documentOf(requestUrl(request)) === profile)
+              profileClosed = refusesVisitors(response.status);
+            return response;
+          },
           signal: AbortSignal.any([attempt.signal, AbortSignal.timeout(15_000)]),
           allowInsecureLoopback: this.#insecure,
         });
       } catch {
-        throw new SignInError(attempt.signal.aborted ? "cancelled" : "invalid-url");
+        if (attempt.signal.aborted) throw new SignInError("cancelled");
+        throw new SignInError(profileClosed ? "profile-closed" : "invalid-url");
       }
       // Preserve the field's meaning: a provider address must resolve to an issuer, and vice versa.
       if ("issuer" in hint ? target.kind !== "issuer" : target.kind !== "webid")

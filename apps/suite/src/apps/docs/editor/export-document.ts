@@ -37,18 +37,16 @@ export async function readExportImage(
   };
 }
 /**
- * Resolves to what to tell the person. A Word file holds its images, so images on other sites
- * are requested only if `images`, the choice made in the open document, allows them.
+ * The Word file, and how many images it lacks. It holds its images, so images on other sites are
+ * requested only if `images`, the choice made in the open document, allows them.
  */
-export async function downloadDocument(
+export async function makeDocx(
   json: JSONContent,
-  title: string,
-  format: DownloadFormat,
   session: PodSession,
   resource?: string,
   images: ImageConsent = imageConsent(session, () => resource),
   page: PageSetup = {},
-) {
+): Promise<{ blob: Blob; leftOut: number }> {
   const leftOut = new Set<string>();
   const readImage = (src: string) => {
     const url = normaliseImageDestination(src);
@@ -58,26 +56,39 @@ export async function downloadDocument(
     }
     return readExportImage(session, src, resource);
   };
+  const blob = await Packer.toBlob(await toDocx(json, readImage, page));
+  return { blob, leftOut: leftOut.size };
+}
+/** Resolves to what to tell the person. */
+export async function downloadDocument(
+  json: JSONContent,
+  title: string,
+  format: DownloadFormat,
+  session: PodSession,
+  resource?: string,
+  images?: ImageConsent,
+  page: PageSetup = {},
+) {
   const name = `${title || "Untitled document"}.${format}`;
-  const blob =
+  const textFile = () =>
     format === "md"
       ? new Blob([exportMarkdown(contentsAsList(json))], { type: "text/markdown;charset=utf-8" })
-      : format === "html"
-        ? new Blob(
-            [
-              htmlDocument(
-                embedPageSetup(
-                  generateHTML(contentsAsList(json), baseExtensions(globalThis.fetch)),
-                  page,
-                ),
-                title,
+      : new Blob(
+          [
+            htmlDocument(
+              embedPageSetup(
+                generateHTML(contentsAsList(json), baseExtensions(globalThis.fetch)),
+                page,
               ),
-            ],
-            {
-              type: "text/html;charset=utf-8",
-            },
-          )
-        : await Packer.toBlob(await toDocx(json, readImage, page));
+              title,
+            ),
+          ],
+          { type: "text/html;charset=utf-8" },
+        );
+  const { blob, leftOut: count } =
+    format === "docx"
+      ? await makeDocx(json, session, resource, images, page)
+      : { blob: textFile(), leftOut: 0 };
   const url = downloadBlobUrl(blob);
   const link = document.createElement("a");
   link.href = url;
@@ -86,7 +97,6 @@ export async function downloadDocument(
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-  const count = leftOut.size;
   if (!count) return `Downloaded ${name}`;
   return count === 1
     ? `Downloaded ${name} without 1 image from another site. To include it, open the document, load the image, then download from there.`

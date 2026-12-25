@@ -17,7 +17,7 @@ import {
   UnknownAccountError,
   UnlockRefusedError,
 } from "@jeswr/pod-auth/accounts";
-import { NotALoginAddressError, type resolveLoginTarget } from "@jeswr/pod-auth/directory";
+import { NotALoginAddressError, resolveLoginTarget } from "@jeswr/pod-auth/directory";
 import {
   type AuthSessionPlugin,
   createNativeCodeDriver,
@@ -2203,6 +2203,55 @@ describe("Solid shell over the account manager", () => {
       new SignInError("invalid-url"),
     );
     expect(h.manager.add).not.toHaveBeenCalled();
+  });
+
+  describe("an account ID whose profile refuses visitors", () => {
+    // The real lookup, over a transport that answers for the profile and nothing else.
+    const lookUp = async (
+      hint: { webId: string } | { issuer: string },
+      answer: (url: string) => Response | Promise<Response>,
+    ) => {
+      const h = harness({
+        resolveTarget: resolveLoginTarget,
+        publicFetch: async (input) => answer(new Request(input).url),
+      });
+      const failure = await h.backend.signIn(hint).catch((error: unknown) => error);
+      expect(h.manager.add).not.toHaveBeenCalled();
+      return (failure as SignInError).code;
+    };
+    const profile = alice.webId.split("#")[0];
+    const notFound = () => new Response(null, { status: 404 });
+
+    it.each([401, 403])("says that the profile isn't public: %i", async (status) => {
+      expect(
+        await lookUp({ webId: ` ${alice.webId}` }, (url) =>
+          url === profile ? new Response(null, { status }) : notFound(),
+        ),
+      ).toBe("profile-closed");
+    });
+
+    it.each([
+      ["the profile is missing", notFound],
+      ["the server is failing", () => new Response(null, { status: 503 })],
+      ["the page is no profile", () => new Response("hello")],
+      ["there is no answer", () => Promise.reject(new TypeError("offline"))],
+    ])("does not say so when %s", async (_case, answer) => {
+      expect(await lookUp({ webId: alice.webId }, answer)).toBe("invalid-url");
+    });
+
+    it("does not say so when only the sign-in service lookup is refused", async () => {
+      expect(
+        await lookUp({ webId: alice.webId }, (url) =>
+          url === profile ? notFound() : new Response(null, { status: 403 }),
+        ),
+      ).toBe("invalid-url");
+    });
+
+    it("does not say so for a provider's address", async () => {
+      const closed = () => new Response(null, { status: 401 });
+      expect(await lookUp({ issuer: "https://id.example/" }, closed)).toBe("invalid-url");
+      expect(await lookUp({ webId: "https://id.example/" }, closed)).toBe("invalid-url");
+    });
   });
 
   it("preserves the field semantics when directory resolution finds the other kind", async () => {

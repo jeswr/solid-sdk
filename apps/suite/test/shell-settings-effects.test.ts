@@ -124,7 +124,7 @@ function fakeStorage(
 const signal = () => new AbortController().signal;
 
 describe("storage usage from listing sizes", () => {
-  it("counts what the person keeps in the demo, not the samples shipped with it", () => {
+  it("counts every demo file at its listed size, samples included", () => {
     const include = vi.fn();
     const sample = assetMarker({ path: "/samples/photos/a.jpg", size: 90_000 });
     const resources = [
@@ -132,8 +132,9 @@ describe("storage usage from listing sizes", () => {
       ["https://demo.example/photos/own.jpg", { body: new Uint8Array(12) }],
       ["https://demo.example/docs/a.ttl", { body: new Uint8Array(3) }],
     ] as const;
-    expect(demoUsage(resources, include)).toEqual({ status: "known", used: 15 });
+    expect(demoUsage(resources, include)).toEqual({ status: "known", used: 90_015 });
     expect(include.mock.calls).toEqual([
+      ["https://demo.example/photos/sample.jpg", 90_000],
       ["https://demo.example/photos/own.jpg", 12],
       ["https://demo.example/docs/a.ttl", 3],
     ]);

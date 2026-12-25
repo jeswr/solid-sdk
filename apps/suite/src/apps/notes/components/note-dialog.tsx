@@ -466,8 +466,9 @@ export function NoteDialog({ note }: { note: StoredNote }) {
         data-note-colour={prefs.colours[note.url] ?? "default"}
         showCloseButton={false}
         onEscapeKeyDown={(event) => {
-          // Escape in the search closes the search, and the note stays open.
-          if ((event.target as Element).closest?.(".notes-find")) event.preventDefault();
+          // Escape in the search or the "@" list closes only that, and the note stays open.
+          if ((event.target as Element).closest?.(".notes-find, .suite-chip-picker"))
+            event.preventDefault();
         }}
         onKeyDown={(event) => {
           if (event.key.toLowerCase() !== "f" || event.shiftKey || event.altKey) return;

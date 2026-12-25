@@ -1071,6 +1071,7 @@ function SharingContent({
                 value={addRoles.includes(role) ? role : "viewer"}
                 roles={addRoles}
                 onChange={setRole}
+                {...(pending ? { onEnter: () => void add() } : {})}
               />
               {tells && (
                 <>
@@ -1127,6 +1128,65 @@ function SharingContent({
               {saving === "add" && <span role="status">Saving access…</span>}
             </fieldset>
           </section>
+        </>
+      )}
+      {/* Before the list of people, so that Tab reaches Share without passing every one of them.
+          The style sheet shows it last. */}
+      <div className={styles.footer}>
+        <Button
+          variant="outline"
+          onClick={async () => {
+            try {
+              await navigator.clipboard.writeText(suiteHref);
+              if (alive.current) setCopied(true);
+            } catch {
+              if (alive.current) setError("Couldn't copy the link. Try again.");
+            }
+          }}
+        >
+          Copy link
+        </Button>
+        <span role="status">{copied ? "Link copied" : ""}</span>
+        <span role="status" className="suite-sr-only">
+          {announcement}
+        </span>
+        {/* A save in flight must finish (or fail) before the dialog can close. */}
+        {pending ? (
+          <RequiresOnline>
+            <Button
+              key="share"
+              disabled={grantsDisabled}
+              onClick={(event) => {
+                // Closes the box's list, or it would now cover the place that was pressed.
+                event.currentTarget.focus();
+                void add();
+              }}
+              // Focus stays in the box until the click, or its list would close and move this
+              // button away from the pointer first.
+              onMouseDown={(event) => event.preventDefault()}
+              // A held Enter is one press: the next one confirms an address just shown.
+              onKeyDown={(event) => {
+                if (event.repeat) event.preventDefault();
+              }}
+            >
+              {accounts.missing.length && !query.trim() ? "Share anyway" : "Share"}
+            </Button>
+          </RequiresOnline>
+        ) : (
+          <Button
+            key="done"
+            disabled={!!saving || blocked}
+            onClick={(event) => {
+              // It takes the place of Share: the second half of a double-click isn't meant for it.
+              if (event.detail < 2) onOpenChange(false);
+            }}
+          >
+            Done
+          </Button>
+        )}
+      </div>
+      {state && (
+        <>
           <section className={styles.section} aria-label="People with access">
             <h2 tabIndex={-1} data-share-people-heading="">
               People with access
@@ -1470,59 +1530,6 @@ function SharingContent({
           <NoticesOffer session={session} title="Hear when someone asks for access" />
         </Suspense>
       )}
-      <div className={styles.footer}>
-        <Button
-          variant="outline"
-          onClick={async () => {
-            try {
-              await navigator.clipboard.writeText(suiteHref);
-              if (alive.current) setCopied(true);
-            } catch {
-              if (alive.current) setError("Couldn't copy the link. Try again.");
-            }
-          }}
-        >
-          Copy link
-        </Button>
-        <span role="status">{copied ? "Link copied" : ""}</span>
-        <span role="status" className="suite-sr-only">
-          {announcement}
-        </span>
-        {/* A save in flight must finish (or fail) before the dialog can close. */}
-        {pending ? (
-          <RequiresOnline>
-            <Button
-              key="share"
-              disabled={grantsDisabled}
-              onClick={(event) => {
-                // Closes the box's list, or it would now cover the place that was pressed.
-                event.currentTarget.focus();
-                void add();
-              }}
-              // Focus stays in the box until the click, or its list would close and move this
-              // button away from the pointer first.
-              onMouseDown={(event) => event.preventDefault()}
-              // A held Enter is one press: the next one confirms an address just shown.
-              onKeyDown={(event) => {
-                if (event.repeat) event.preventDefault();
-              }}
-            >
-              {accounts.missing.length && !query.trim() ? "Share anyway" : "Share"}
-            </Button>
-          </RequiresOnline>
-        ) : (
-          <Button
-            key="done"
-            disabled={!!saving || blocked}
-            onClick={(event) => {
-              // It takes the place of Share: the second half of a double-click isn't meant for it.
-              if (event.detail < 2) onOpenChange(false);
-            }}
-          >
-            Done
-          </Button>
-        )}
-      </div>
     </>
   );
 }
