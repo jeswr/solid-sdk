@@ -1212,6 +1212,8 @@ export function CalendarScreen({
         setSavedEvent(undefined);
         return;
       }
+      // Asked for from the message: the view is on its way there.
+      if (savedEvent.asked) return;
       const show = () => setSavedEvent({ ...savedEvent, at: Date.now(), asked: true });
       const hidden = place === "hidden";
       setSavedEvent(undefined);

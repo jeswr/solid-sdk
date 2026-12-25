@@ -183,6 +183,8 @@ test("an address fills in a new event as plain text and saves nothing", async ({
     "href",
     "https://www.google.com/maps/dir/?api=1&destination=1%20High%20Street%2C%20Ghent",
   );
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
   await accessible(page);
 });
 
