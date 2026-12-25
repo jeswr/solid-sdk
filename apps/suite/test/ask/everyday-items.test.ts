@@ -59,6 +59,30 @@ describe("the meal plan", () => {
       ["A recipe that isn't in your pod", "2026-12-27", "/recipes"],
     ]);
   });
+  it("has breakfasts, lunches and every dish of a dinner", async () => {
+    const soup = `${ROOT}recipes/soup.ttl#it`;
+    const bread = `${ROOT}recipes/bread.ttl#it`;
+    const turtle = await serializeMealPlan(`${ROOT}meal-plans/week.ttl`, {
+      name: "2026-12-21",
+      thursday: soup,
+      thursdayAlso: [bread],
+      thursdayLunch: [soup],
+      saturdayBreakfast: [bread],
+    });
+    const items = await read([
+      await recipe("Soup"),
+      await recipe("Bread"),
+      parsed("meal-plans/week.ttl", turtle),
+    ]);
+    const planned = items.filter((item) => facts(item).type === "planned meal");
+    expect(planned.map(({ title, date, group }) => [title, date, group])).toEqual([
+      ["Soup", "2026-12-24", "Lunch"],
+      ["Soup", "2026-12-24", "Dinner"],
+      ["Bread", "2026-12-24", "Dinner"],
+      ["Bread", "2026-12-26", "Breakfast"],
+    ]);
+    expect(new Set(planned.map(({ url }) => url)).size).toBe(4);
+  });
   it("takes no plan from a folder that Recipes doesn't use, or without a Monday", async () => {
     const elsewhere = await read([await week("drive/week.ttl")]);
     expect(elsewhere.filter((item) => facts(item).type)).toEqual([]);
@@ -244,7 +268,8 @@ describe("the demo pod", () => {
   }, 120_000);
   it.each([
     ["What's for dinner tonight?", "Red lentil dal"],
-    ["What's on the meal plan this week?", "Blueberry oat pancakes"],
+    ["What's on the meal plan this week?", "“Blueberry oat pancakes” for breakfast on Saturday"],
+    ["What's for lunch today?", "Roasted tomato"],
     ["What did I eat yesterday?", "dinner: "],
     ["What have I been listening to?", "Most recently you played “"],
     ["Who do I listen to most?", "Sol Anara most"],
