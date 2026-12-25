@@ -74,7 +74,10 @@ export function AlbumsScreen() {
       {state.status === "loading" ? (
         <LoadingSkeleton preset="grid" label="Loading albums…" />
       ) : state.status === "error" || (failed > 0 && !albums.length) ? (
-        <ErrorState error="unreachable" actions={{ retry }}>
+        <ErrorState
+          error={state.status === "error" ? state.failure : "unreachable"}
+          actions={{ retry }}
+        >
           {failed > 0 && <p>{failure}</p>}
         </ErrorState>
       ) : !albums.length ? (

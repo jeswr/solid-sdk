@@ -11,15 +11,15 @@ test("the search box finds places, albums and photos while someone types", async
   });
   if ((page.viewportSize()?.width ?? 1280) < 768)
     await page.getByRole("button", { name: "Search in Photos", exact: true }).click();
-  const box = page.getByRole("searchbox", { name: "Search in Photos" });
+  const box = page.getByRole("combobox", { name: "Search in Photos" });
   await box.click();
   await box.pressSequentially("ghe");
-  const matches = page.getByRole("list", { name: "Matches in Photos", exact: true });
-  await expect(matches.getByRole("link", { name: /^Ghent trip.*Album/ })).toBeVisible();
+  const matches = page.getByRole("group", { name: "Matches in Photos", exact: true });
+  await expect(matches.getByRole("option", { name: /^Ghent trip.*Album/ })).toBeVisible();
   await box.fill("cat on");
-  await expect(matches.getByRole("link", { name: /^Cat on the bed.*Photo$/ })).toBeVisible();
+  await expect(matches.getByRole("option", { name: /^Cat on the bed.*Photo$/ })).toBeVisible();
   await box.fill("ghe");
-  await matches.getByRole("link", { name: /^Ghent.*Place/ }).click();
+  await matches.getByRole("option", { name: /^Ghent.*Place/ }).click();
   await expect(page).toHaveURL(/\/photos\/search\?q=Ghent$/);
   await expect(page.locator(".pho-page .pho-grid")).toHaveAttribute("data-count", "8");
 });

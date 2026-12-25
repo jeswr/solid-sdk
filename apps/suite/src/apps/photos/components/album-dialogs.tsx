@@ -14,7 +14,9 @@ import {
   toast,
 } from "@jeswr/suite-ui";
 import { Plus } from "lucide-react";
-import { type RefObject, useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import { type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { encodeRef } from "@/lib/refs";
 import { changeMembers, type StoredAlbum } from "../lib/data/albums";
 import { albumPhotos, countItems, recentAlbums } from "../lib/data/collections";
 import { usePhotos } from "../state/photos-context";
@@ -42,7 +44,9 @@ export function AlbumDialog({
   sharing?: string | undefined;
 }) {
   const photos = usePhotos();
+  const router = useRouter();
   const focus = useDialogFocus();
+  const field = useRef<HTMLInputElement>(null);
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
@@ -64,6 +68,10 @@ export function AlbumDialog({
     setError(false);
   }, [open, sharing]);
   const naming = createOnly || creating || !albums.length;
+  // The button that was pressed is gone, so the only field takes its place.
+  useLayoutEffect(() => {
+    if (creating) field.current?.focus();
+  }, [creating]);
   async function save(work: () => Promise<string | undefined>, saved: string) {
     setBusy(true);
     setError(false);
@@ -73,7 +81,10 @@ export function AlbumDialog({
       setError(true);
       return;
     }
-    if (!createOnly) toast(saved);
+    if (!createOnly)
+      toast(saved, {
+        action: { label: "Open", onClick: () => router.push(`/photos/a/${encodeRef(url)}`) },
+      });
     onClose();
     onDone?.(url);
   }
@@ -84,7 +95,16 @@ export function AlbumDialog({
         if (!value && !busy) onClose();
       }}
     >
-      <DialogContent className="pho-dialog" {...focus}>
+      <DialogContent
+        className="pho-dialog"
+        {...focus}
+        onOpenAutoFocus={(event) => {
+          focus.onOpenAutoFocus();
+          if (!field.current) return;
+          event.preventDefault();
+          field.current.focus();
+        }}
+      >
         <DialogHeader>
           <DialogTitle>
             {sharing ? `Share ${items(refs.length)}` : naming ? "New album" : "Add to album"}
@@ -107,6 +127,7 @@ export function AlbumDialog({
             <label className="pho-field" htmlFor="pho-album-name">
               Album name
               <Input
+                ref={field}
                 id="pho-album-name"
                 value={name}
                 required
@@ -152,7 +173,7 @@ export function AlbumDialog({
                             (await photos.editAlbum(
                               album.url,
                               (value) => changeMembers(value, refs, true),
-                              `Added to ${album.name}`,
+                              "",
                             ))
                               ? album.url
                               : undefined,
