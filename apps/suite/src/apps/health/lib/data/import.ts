@@ -119,10 +119,10 @@ const nameOf = (iri: string) => iri.slice(iri.indexOf("#") + 1);
  * the end of a month the same row can fall in another one when the file is imported in another
  * time zone. A row that is known in the month next door stays there.
  */
-async function byKnownMonth(
+export async function byKnownMonth<T extends FromFile>(
   store: HealthStore,
-  samples: readonly FromFile[],
-): Promise<Map<string, FromFile[]>> {
+  samples: readonly T[],
+): Promise<Map<string, T[]>> {
   const groups = byMonth(samples);
   const names = new Map<string, Set<string>>();
   const known = async (month: string) => {
@@ -134,7 +134,7 @@ async function byKnownMonth(
     names.set(month, all);
     return all;
   };
-  const result = new Map<string, FromFile[]>();
+  const result = new Map<string, T[]>();
   for (const [month, group] of groups) {
     for (const sample of group) {
       let home = month;

@@ -22,6 +22,7 @@ import { climbText, dateText, distanceText } from "../lib/format";
 import type { WorkoutSummary } from "../lib/model";
 import { useHealth } from "../state/health-context";
 import { CsvImport } from "./csv-import";
+import { FhirImport } from "./fhir-import";
 import { ImportOutcome, WorkoutOutcome } from "./import-outcome";
 import { ImportProgressBar, Outcome, useFileProgress } from "./import-progress";
 
@@ -43,19 +44,19 @@ export function ImportView() {
       <header className="hlt-page-header">
         <div>
           <h1>Import</h1>
-          <p className="hlt-muted">Add readings and routes from files on your device.</p>
+          <p className="hlt-muted">Add readings, records and workouts from files on your device.</p>
         </div>
       </header>
       <div className="hlt-import-grid">
         <AppleImport />
         <GpxImport />
         <CsvImport />
+        <FhirImport />
       </div>
       <p className="hlt-bottom-note">
         <LockKeyhole size={16} aria-hidden="true" />
-        Files are processed on this device. Only the readings and workouts are saved from Apple
-        Health, and the readings from spreadsheets; the files themselves stay on your device. GPX
-        route files are saved privately with your workouts.
+        Files are read on this device. Only the items you import go to your private Health folder.
+        GPX route files are saved with your workouts.
       </p>
     </div>
   );

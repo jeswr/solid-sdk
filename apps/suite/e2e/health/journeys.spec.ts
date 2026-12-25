@@ -3,7 +3,7 @@
 import { fileURLToPath } from "node:url";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { seedDemoSession } from "../demo-session";
-import { accessible, ready, resetHealthDemo } from "./helpers";
+import { accessible, emptyHealth, ready, resetHealthDemo } from "./helpers";
 
 test.use({ locale: "en-GB", timezoneId: "Europe/London" });
 test.beforeEach(async ({ page }) => {
@@ -18,52 +18,6 @@ const noSidewaysScroll = async (page: Page) =>
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
   );
-
-/** Leaves the demo pod's Health folder with nothing recorded, as in a pod that is new. */
-async function emptyHealth(page: Page) {
-  await ready(page, "/health", "Summary");
-  await saved(page);
-  await page.route("**/__health-test-empty", (route) =>
-    route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Empty</title>" }),
-  );
-  await page.goto("/__health-test-empty");
-  const removed = await page.evaluate(async () => {
-    const answer = <T>(request: IDBRequest<T>) =>
-      new Promise<T>((resolve, reject) => {
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = () => reject(request.error);
-      });
-    const kept =
-      /^(\..*|(observations|records|conditions|medications|immunisations|workouts|diary|doses)\/(\.acl)?)?$/;
-    const drop = (url: string) => {
-      const at = url.indexOf("/health/");
-      return at >= 0 && !kept.test(url.slice(at + "/health/".length));
-    };
-    const database = await answer(indexedDB.open("solid-suite-demo"));
-    const transaction = database.transaction("pods", "readwrite");
-    const pods = transaction.objectStore("pods");
-    let count = 0;
-    for (const key of await answer(pods.getAllKeys())) {
-      const record = await answer(pods.get(key));
-      const snapshot = record.snapshot ?? record;
-      for (const field of ["resources", "containers"])
-        snapshot[field] = snapshot[field].filter(([url]: [string]) => {
-          if (drop(url)) count++;
-          return !drop(url);
-        });
-      for (const [, container] of snapshot.containers)
-        for (const [name, value] of Object.entries(container ?? {}))
-          if (Array.isArray(value))
-            container[name] = value.filter((item) => typeof item !== "string" || !drop(item));
-      pods.put(record, key);
-    }
-    await new Promise((resolve) => {
-      transaction.oncomplete = resolve;
-    });
-    return count;
-  });
-  expect(removed).toBeGreaterThan(20);
-}
 
 test("with nothing recorded, Health says where to start and takes the first reading", async ({
   page,

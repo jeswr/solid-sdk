@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
 
@@ -48,7 +49,7 @@ export interface ExportCounts {
   doses: number;
 }
 
-const SIMPLE = {
+export const SIMPLE = {
   heartRate: { metric: "heartRate", unit: "/min" },
   steps: { metric: "steps", unit: "{steps}" },
   weight: { metric: "weight", unit: "kg" },
@@ -58,7 +59,9 @@ const SIMPLE = {
   height: { metric: "height", unit: "cm" },
 } as const;
 
-function schedule(record: ClinicalRecord) {
+export function schedule(
+  record: Pick<ClinicalRecord, "frequency" | "times" | "timeZone" | "repeat">,
+) {
   const zone = record.timeZone.trim();
   const times = new Intl.ListFormat("en-GB").format(record.times);
   const at = zone ? `${times} (${zone})` : times;

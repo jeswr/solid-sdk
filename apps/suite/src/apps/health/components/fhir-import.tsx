@@ -1,0 +1,251 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+"use client";
+
+import { Button } from "@jeswr/suite-ui";
+import { FileJson } from "lucide-react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { schedule } from "../lib/data/export";
+import {
+  type HealthFile,
+  previewHealthFile,
+  type RestoreProgress,
+  saveHealthFile,
+} from "../lib/data/fhir-import";
+import { dateText } from "../lib/format";
+import { useHealth } from "../state/health-context";
+import { Outcome } from "./import-progress";
+
+const numberOf = (n: number, noun: string) => `${n.toLocaleString()} ${noun}${n === 1 ? "" : "s"}`;
+const initial = { added: 0, kept: 0, full: 0 };
+function result({ added, kept, full }: RestoreProgress) {
+  return [
+    `Added ${numberOf(added, "item")}.`,
+    kept ? `${kept.toLocaleString()} left unchanged.` : "",
+    full ? `No room for ${numberOf(full, "reading")} in the month.` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+const Preview = memo(function Preview({ file }: { file: HealthFile }) {
+  const [shown, setShown] = useState(25);
+  const { readings, records, unsupported, doses, workouts } = file;
+  const leftOut = [
+    doses && numberOf(doses, "logged dose"),
+    workouts && numberOf(workouts, "workout"),
+    unsupported && numberOf(unsupported, "unrecognised item"),
+  ]
+    .filter(Boolean)
+    .join(", ");
+  return (
+    <div className="hlt-import-preview">
+      <h3>In this file</h3>
+      <dl>
+        <div>
+          <dt>Readings</dt>
+          <dd>{readings.length.toLocaleString()}</dd>
+        </div>
+        <div>
+          <dt>Medicines</dt>
+          <dd>{records.filter((item) => item.kind === "medications").length}</dd>
+        </div>
+        <div>
+          <dt>Conditions</dt>
+          <dd>{records.filter((item) => item.kind === "conditions").length}</dd>
+        </div>
+        <div>
+          <dt>Immunisations</dt>
+          <dd>{records.filter((item) => item.kind === "immunisations").length}</dd>
+        </div>
+      </dl>
+      {leftOut && <p>Left out — {leftOut}.</p>}
+      {records.length > 0 && (
+        <details open={records.length <= 10}>
+          <summary>Check names and dates</summary>
+          <ul>
+            {records.slice(0, shown).map(({ kind, draft, id }) => (
+              <li key={`${kind}-${id}`}>
+                <strong>{draft.name}</strong> · {dateText(draft.date)}
+                {draft.endDate && ` to ${dateText(draft.endDate)}`}
+                {kind === "medications" && (
+                  <div>{[draft.dose, schedule(draft)].filter(Boolean).join(", ")}</div>
+                )}
+              </li>
+            ))}
+          </ul>
+          {shown < records.length && (
+            <Button variant="outline" size="sm" onClick={() => setShown(shown + 25)}>
+              Show more records
+            </Button>
+          )}
+        </details>
+      )}
+      <p>Matching readings and records with the same name and date stay as they are.</p>
+    </div>
+  );
+});
+
+export function FhirImport() {
+  const { store, session, mutate } = useHealth();
+  const [file, setFile] = useState<HealthFile | null>(null);
+  const [includeMedicines, setIncludeMedicines] = useState(false);
+  const [phase, setPhase] = useState<
+    "idle" | "reading" | "preview" | "saving" | "stopping" | "stopped" | "error" | "done"
+  >("idle");
+  const [error, setError] = useState("");
+  const [progress, setProgress] = useState(initial);
+  const active = useRef<AbortController>(null);
+  useEffect(() => () => active.current?.abort(), []);
+  const busy = phase === "saving" || phase === "stopping";
+  const hasMedicines = file?.records.some((item) => item.kind === "medications");
+  const selected = useMemo(
+    () => file?.records.filter((item) => item.kind !== "medications" || includeMedicines) ?? [],
+    [file, includeMedicines],
+  );
+  const count = (file?.readings.length ?? 0) + selected.length;
+  const choose = async (next?: File) => {
+    if (!next || busy) return;
+    setProgress(initial);
+    setIncludeMedicines(false);
+    setFile(null);
+    setError("");
+    setPhase("reading");
+    if (next.size > 64_000_000) {
+      setError("Choose a file up to 64 MB. You can export a shorter date range.");
+      setPhase("idle");
+      return;
+    }
+    try {
+      setFile(previewHealthFile(await next.text()));
+      setPhase("preview");
+    } catch {
+      setError(
+        "Choose a JSON file exported by Health. Other FHIR files aren’t supported. Nothing was saved.",
+      );
+      setPhase("idle");
+    }
+  };
+  const save = async () => {
+    if (!file || !count || active.current) return;
+    const controller = new AbortController();
+    active.current = controller;
+    setProgress(initial);
+    setError("");
+    setPhase("saving");
+    try {
+      await mutate(
+        () =>
+          saveHealthFile(
+            store,
+            session.webId,
+            { ...file, records: selected },
+            setProgress,
+            controller.signal,
+          ),
+        undefined,
+        true,
+      );
+      setPhase("done");
+    } catch (cause) {
+      if (controller.signal.aborted && cause === controller.signal.reason) setPhase("stopped");
+      else {
+        setPhase("error");
+        setError(
+          "Couldn’t confirm the last save. Check your connection and private access. You can retry without adding the same item twice.",
+        );
+      }
+    } finally {
+      active.current = null;
+    }
+  };
+  return (
+    <section className="hlt-panel hlt-import-card" aria-labelledby="hlt-fhir-title">
+      <div className="hlt-import-icon">
+        <FileJson size={24} aria-hidden="true" />
+      </div>
+      <h2 id="hlt-fhir-title">Health FHIR file</h2>
+      <p className="hlt-muted">
+        Restore readings, medicines, conditions and immunisations from your own Health export. Check
+        that the file is yours.
+      </p>
+      <label htmlFor="hlt-fhir-file" className="hlt-file-label">
+        Choose a Health FHIR file
+      </label>
+      <input
+        type="file"
+        id="hlt-fhir-file"
+        accept=".json,application/json,application/fhir+json"
+        disabled={busy || phase === "reading"}
+        onClick={(event) => {
+          event.currentTarget.value = "";
+        }}
+        onChange={(event) => void choose(event.target.files?.[0])}
+      />
+      <p role="status" aria-atomic="true" aria-label="FHIR preview status">
+        {phase === "reading"
+          ? "Checking your file…"
+          : phase === "preview" && file
+            ? file.readings.length + file.records.length === 0
+              ? "Nothing in this file can be restored."
+              : `${numberOf(count, "item")} selected.`
+            : ""}
+      </p>
+      {file && phase !== "done" && (
+        <>
+          <Preview file={file} />
+          {hasMedicines && (
+            <>
+              <p>
+                Logged doses aren’t restored. Check the medicines, times and doses before adding
+                them to your summary.
+              </p>
+              <label className="hlt-check" htmlFor="hlt-include-medicines">
+                <input
+                  id="hlt-include-medicines"
+                  type="checkbox"
+                  checked={includeMedicines}
+                  disabled={busy}
+                  onChange={(event) => setIncludeMedicines(event.target.checked)}
+                />
+                Include these medicines and dose times
+              </label>
+            </>
+          )}
+          {busy ? (
+            <>
+              <Outcome>
+                {phase === "stopping"
+                  ? "Stopping after this save…"
+                  : `${progress.added + progress.kept + progress.full} of ${count} checked. Keep this page open.`}
+              </Outcome>
+              <Button
+                variant="outline"
+                disabled={phase === "stopping"}
+                onClick={() => {
+                  setPhase("stopping");
+                  active.current?.abort();
+                }}
+              >
+                Stop import
+              </Button>
+            </>
+          ) : (
+            <>
+              {(phase === "stopped" || phase === "error") && (
+                <Outcome>
+                  {phase === "stopped" && "Import stopped. "}
+                  {result(progress)}
+                </Outcome>
+              )}
+              <Button disabled={count === 0} onClick={save}>
+                {phase === "error" ? "Retry import" : `Import ${numberOf(count, "item")}`}
+              </Button>
+            </>
+          )}
+        </>
+      )}
+      {phase === "done" && <Outcome>{result(progress)}</Outcome>}
+      {error && <p role="alert">{error}</p>}
+    </section>
+  );
+}

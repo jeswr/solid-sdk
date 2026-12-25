@@ -2,7 +2,25 @@
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Claude Opus 5.6 -->
 
+<!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
 # Health FHIR R4 export (HLT-L6)
+
+## Bringing a Health download back
+
+Import accepts a JSON download from Health up to 64 MB. The preview runs locally and checks
+the bundle with `assertFhirBundle`. It rejects named patient references and never follows
+links. Readings, conditions and immunisations can be restored. Medicines require a separate
+choice after reviewing the times. Only the schedules written by Health can be read back.
+Workouts, logged doses and unsupported entries are counted and left out. A download contains
+no private record notes. It cannot serve as a complete pod backup.
+
+`lib/data/fhir-import.ts` compares readings in the same units and precision as the export.
+It gives equal observations in one file distinct, repeatable addresses. A blood pressure pair
+uses one address stem and is added together. Edited and deleted imports keep their addresses.
+Within each kind, an existing clinical record with the same name and date is left unchanged.
+No prescription is updated by an import.
+
+## Export
 
 Pure TypeScript; no I/O, React, RDF, conversions or dependencies. Import from
 `index.ts`. `buildFhirBundle(records, options)` returns fresh JSON-compatible
